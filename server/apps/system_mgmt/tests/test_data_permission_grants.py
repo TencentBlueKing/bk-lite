@@ -6,6 +6,7 @@
 
 import pytest
 from django.contrib.auth.hashers import make_password
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
 from apps.system_mgmt import nats_api
@@ -58,6 +59,55 @@ def _ids(payload):
     return [item.get("id") for item in payload.get("instance") or []]
 
 
+def _team_ids(payload):
+    ids = []
+    for item in payload.get("team") or []:
+        ids.append(item.get("id") if isinstance(item, dict) else item)
+    return ids
+
+
+def _team_permission(payload, group_id):
+    for item in payload.get("team") or []:
+        if isinstance(item, dict) and item.get("id") == group_id:
+            return item.get("permission")
+    return None
+
+
+def test_user_without_rule_keeps_full_team_permission():
+    group = Group.objects.create(name="grant-none-rule", parent_id=0)
+    user = _user("grant-none-rule-user", group.id)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert _team_permission(payload, group.id) == ["View", "Operate"]
+    assert payload["instance"] == []
+
+
+def test_same_org_view_and_operate_rules_union_permissions():
+    group = Group.objects.create(name="grant-union", parent_id=0)
+    user = _user("grant-union-user", group.id)
+    view_rule = GroupDataRule.objects.create(
+        name="union-view",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": [{"id": "0", "permission": ["View"]}]}}},
+    )
+    operate_rule = GroupDataRule.objects.create(
+        name="union-operate",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": [{"id": "0", "permission": ["View", "Operate"]}]}}},
+    )
+    _bind(user.username, view_rule)
+    _bind(user.username, operate_rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert set(_team_permission(payload, group.id)) == {"View", "Operate"}
+
+
 def test_view_only_all_keeps_siblings_and_puts_the_org_on_team():
     group = Group.objects.create(name="grant-view", parent_id=0)
     user = _user("grant-view-user", group.id)
@@ -72,7 +122,8 @@ def test_view_only_all_keeps_siblings_and_puts_the_org_on_team():
 
     payload = _rules(group, user.username, "cmdb", "instances", "host")
 
-    assert group.id in payload["team"]
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View"]
     assert _ids(payload) == ["uuid-1", "uuid-2"]
     assert [item.get("permission") for item in payload["instance"]] == [
         ["View", "Operate"],
@@ -103,7 +154,8 @@ def test_operate_all_appends_team_and_keeps_a_view_sibling():
 
     payload = _rules(group, user.username, "cmdb", "instances", "host")
 
-    assert group.id in payload["team"]
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View", "Operate"]
     assert _ids(payload) == ["uuid-3"]
     assert payload["instance"][0].get("permission") == ["View"]
 
@@ -121,11 +173,12 @@ def test_missing_type_stays_on_team_and_explicit_none_does_not():
     _bind(user.username, rule)
 
     missing = _rules(group, user.username, "cmdb", "instances", "host")
-    assert group.id in missing["team"]
+    assert group.id in _team_ids(missing)
+    assert _team_permission(missing, group.id) == ["View", "Operate"]
     assert missing["instance"] == []
 
     none_type = _rules(group, user.username, "cmdb", "instances", "router")
-    assert group.id not in none_type["team"]
+    assert group.id not in _team_ids(none_type)
     assert none_type["instance"] == []
 
 
@@ -143,7 +196,7 @@ def test_string_none_marker_hides_the_type():
 
     payload = _rules(group, user.username, "opspilot", "bot")
 
-    assert group.id not in payload["team"]
+    assert group.id not in _team_ids(payload)
     assert payload["instance"] == []
 
 
@@ -174,11 +227,34 @@ def test_save_writes_unopened_types_as_no_instances_and_leaves_other_rows():
     saved_db = _rules(group, saved_user.username, "cmdb", "instances", "db")
     old_db = _rules(group, old_user.username, "cmdb", "instances", "db")
 
-    assert group.id in saved_host["team"]
+    assert group.id in _team_ids(saved_host)
+    assert _team_permission(saved_host, group.id) == ["View"]
     assert _ids(saved_host) == ["uuid-1", "uuid-2"]
-    assert group.id not in saved_db["team"]
+    assert group.id not in _team_ids(saved_db)
     assert saved_db["instance"] == []
-    assert group.id in old_db["team"]
+    assert group.id in _team_ids(old_db)
+    assert _team_permission(old_db, group.id) == ["View", "Operate"]
+
+
+def test_perform_create_refuses_save_when_catalog_fails():
+    view = GroupDataRuleViewSet()
+
+    def boom(app):
+        raise ValidationError("resource catalog is unavailable")
+
+    view._catalog_for = boom
+
+    class DummySerializer:
+        validated_data = {
+            "app": "opspilot",
+            "rules": {"bot": [{"id": "0", "name": "All", "permission": ["View"]}]},
+        }
+
+        def save(self, **kwargs):
+            raise AssertionError("save must not run when catalog loading fails")
+
+    with pytest.raises(ValidationError):
+        view.perform_create(DummySerializer())
 
 
 def test_perform_create_fills_catalog_gaps():
@@ -210,8 +286,9 @@ def test_perform_create_fills_catalog_gaps():
 
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id in bot["team"]
-    assert group.id not in skill["team"]
+    assert group.id in _team_ids(bot)
+    assert _team_permission(bot, group.id) == ["View"]
+    assert group.id not in _team_ids(skill)
     assert skill["instance"] == []
 
 
@@ -232,17 +309,26 @@ def test_copy_keeps_stored_rules_only_for_the_same_app_and_org():
     assert copy_rule(source, app="opspilot", org_id=other.id, name="cross-org") is None
     assert GroupDataRule.objects.count() == before
 
-    created = copy_rule(source, app="opspilot", org_id=group.id, name="same-scope")
+    created = copy_rule(
+        source,
+        app="opspilot",
+        org_id=group.id,
+        name="same-scope",
+        catalog=[{"name": "bot"}, {"name": "skill"}],
+    )
     assert created is not None
     assert created.id != source.id
-    assert created.rules == source.rules
+    assert created.rules["bot"] == source.rules["bot"]
+    assert created.rules["skill"] == [{"id": "-1", "name": "specific", "permission": []}]
 
     user = _user("grant-copy-user", group.id)
     _bind(user.username, created)
     bot = _rules(group, user.username, "opspilot", "bot")
     skill = _rules(group, user.username, "opspilot", "skill")
-    assert group.id in bot["team"]
-    assert group.id in skill["team"]
+    assert group.id in _team_ids(bot)
+    assert _team_permission(bot, group.id) == ["View"]
+    assert group.id not in _team_ids(skill)
+    assert skill["instance"] == []
 
 
 def test_copy_endpoint_inserts_nothing_for_a_different_org():
@@ -272,11 +358,65 @@ def test_copy_endpoint_inserts_nothing_for_a_different_org():
     assert denied.json()["data"] is None
     assert GroupDataRule.objects.count() == before
 
-    allowed = client.post(
-        f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
-        {"name": "same-place", "app": "opspilot", "group_id": group.id},
-        format="json",
-    )
+    from unittest.mock import patch
+
+    with patch.object(
+        GroupDataRuleViewSet,
+        "_catalog_for",
+        return_value=[{"name": "bot"}, {"name": "skill"}],
+    ):
+        allowed = client.post(
+            f"/api/v1/system_mgmt/group_data_rule/{source.id}/copy/",
+            {"name": "same-place", "app": "opspilot", "group_id": group.id},
+            format="json",
+        )
     assert allowed.status_code == 200
     assert allowed.json()["data"]["name"] == "same-place"
     assert GroupDataRule.objects.filter(name="same-place", app="opspilot", group_id=group.id).count() == 1
+
+
+def test_flat_rule_keeps_all_and_specific_resources_for_auth():
+    group = Group.objects.create(name="grant-records", parent_id=0)
+    user = _user("grant-records-user", group.id)
+    stored = [
+        {"id": "0", "name": "All", "permission": ["View"]},
+        {"id": "A", "name": "A", "permission": ["View", "Operate"]},
+        {"id": "B", "name": "B", "permission": ["View", "Operate"]},
+        {"id": "C", "name": "C", "permission": ["View", "Operate"]},
+    ]
+    rule = GroupDataRule.objects.create(
+        name="records",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"network": {"host": stored}}},
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+    rule.refresh_from_db()
+
+    assert rule.rules["instances"]["network"]["host"] == stored
+    assert group.id in _team_ids(payload)
+    assert _team_permission(payload, group.id) == ["View"]
+    assert sorted(_ids(payload)) == ["A", "B", "C"]
+    permissions = {item["id"]: item["permission"] for item in payload["instance"]}
+    assert permissions["A"] == ["View", "Operate"]
+    assert permissions["B"] == ["View", "Operate"]
+    assert permissions["C"] == ["View", "Operate"]
+
+
+def test_metadata_update_preserves_missing_catalog_entries_and_instance_ids(monkeypatch):
+    from apps.system_mgmt.serializers import GroupDataRuleSerializer
+
+    original = {"instances": {"network": {"host": [HOST[1]]}}}
+    rule = GroupDataRule.objects.create(name="legacy", app="cmdb", group_id=41, group_name="test", rules=original)
+    view = GroupDataRuleViewSet()
+    monkeypatch.setattr(view, "_catalog_for", lambda app: pytest.fail("metadata update must not rebuild grants"))
+    data = {"name": "renamed", "description": "updated", "app": "cmdb", "group_id": 41, "group_name": "test"}
+    serializer = GroupDataRuleSerializer(rule, data=data)
+    serializer.is_valid(raise_exception=True)
+    view.perform_update(serializer)
+    rule.refresh_from_db()
+    assert (rule.name, rule.description) == ("renamed", "updated")
+    assert rule.rules == original

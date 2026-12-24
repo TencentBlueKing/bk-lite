@@ -37,6 +37,7 @@ from apps.job_mgmt.services.template_revision import (
     resolve_playbook_archive,
 )
 from apps.job_mgmt.utils.i18n import job_message
+from apps.job_mgmt.views.instance_access import authorize_job_instance
 from apps.job_mgmt.views.organization_batch import OrganizationBatchMixin
 from apps.job_mgmt.views.script import authorize_job_template
 from apps.system_mgmt.utils.operation_log_utils import log_operation
@@ -63,7 +64,7 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
     filterset_class = PlaybookFilter
     search_fields = ["name", "version"]
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "playbook"
 
     batch_delete_serializer_class = PlaybookBatchDeleteSerializer
     batch_delete_log_label = "作业"
@@ -109,6 +110,9 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         response = super().retrieve(request, *args, **kwargs)
         label = (request.query_params.get("revision") or "").strip()
         if not label:
+            return response
+        payload = getattr(response, "data", None)
+        if payload is None or (isinstance(payload, dict) and payload.get("result") is False):
             return response
         playbook = self.get_object()
         not_after, invalid = _revision_as_of(request.query_params.get("as_of"))
@@ -212,6 +216,9 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
         }
         """
         instance = self.get_object()
+        access_error = self._validate_update_access(request, instance, request.data)
+        if access_error is not None:
+            return access_error
         serializer = self.get_serializer(instance, data=request.data)
         serializer.is_valid(raise_exception=True)
         instance = serializer.update(instance, serializer.validated_data)
@@ -228,7 +235,9 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
 
         返回 Playbook 压缩包文件流
         """
-        instance = self.get_object()
+        instance, denied = authorize_job_instance(self, request, view_only=True)
+        if denied is not None:
+            return denied
 
         if not instance.file:
             return drf_detail(job_message(request, "error.file_not_found", "File not found"), status=status.HTTP_404_NOT_FOUND)
@@ -357,7 +366,9 @@ class PlaybookViewSet(OrganizationBatchMixin, AuthViewSet):
             404: 文件不存在
             413: 文件过大
         """
-        instance = self.get_object()
+        instance, denied = authorize_job_instance(self, request, view_only=True)
+        if denied is not None:
+            return denied
 
         # 获取 file_path 参数
         file_path = request.query_params.get("file_path")

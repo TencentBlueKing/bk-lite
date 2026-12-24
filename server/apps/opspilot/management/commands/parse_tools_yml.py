@@ -11,6 +11,7 @@ from django.core.management import BaseCommand, CommandError
 from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import SkillTools
 from apps.opspilot.services.asset_tags import system_tags_for_tool
+from apps.opspilot.services.builtin_http_tools import rewrite_stored_skill_tools
 
 
 class Command(BaseCommand):
@@ -167,6 +168,10 @@ class Command(BaseCommand):
         removed, _details = SkillTools.objects.filter(is_build_in=True, name__in=hidden_names).delete()
         if removed:
             self.stdout.write(self.style.WARNING(f"已从工具目录移除 {removed} 个不展示的内置工具"))
+
+        rewritten = rewrite_stored_skill_tools()
+        if rewritten:
+            self.stdout.write(self.style.WARNING(f"已把 {rewritten} 个技能上的旧内置工具换成 HTTP 工具"))
 
         # 显示统计信息
         self.stdout.write(self.style.SUCCESS(f"\n完成！创建 {created_count} 个，更新 {updated_count} 个工具集"))

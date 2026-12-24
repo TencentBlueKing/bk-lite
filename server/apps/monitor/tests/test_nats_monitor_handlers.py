@@ -326,6 +326,40 @@ class TestMonitorMetricsHandler:
         assert next(m for m in out["data"] if m["name"] == "cpu")["monitor_plugin_name"] == "NMMPlugin"
         cpu = next(m for m in out["data"] if m["name"] == "cpu")
         assert cpu["option_label"] == f"{cpu['display_name']}（NMMPlugin）"
+        assert cpu["description"] == "d"
+        assert cpu["display_description"] == "d"
+        assert "query" in cpu
+        assert "dimensions" in cpu
+        assert "view_query" in cpu
+
+    def test_compact_returns_option_fields_only(self):
+        obj = MonitorObject.objects.create(name="NMMCompactObj", level="base")
+        plugin = MonitorPlugin.objects.create(name="NMMCompactPlugin")
+        group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="g")
+        Metric.objects.create(
+            monitor_object=obj,
+            monitor_plugin=plugin,
+            metric_group=group,
+            name="cpu",
+            display_name="CPU",
+            description="long description",
+            query="cpu_usage{}",
+            dimensions=[{"name": "mode"}],
+        )
+        full = nm.monitor_metrics(obj.id, user_info={"locale": "en"})
+        compact = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="true")
+        assert compact["result"] is True
+        cpu = compact["data"][0]
+        assert set(cpu) == {"id", "option_label", "name", "display_name", "unit"}
+        assert cpu["id"] == full["data"][0]["id"]
+        assert cpu["option_label"] == full["data"][0]["option_label"]
+        assert cpu["name"] == "cpu"
+        assert cpu["display_name"] == full["data"][0]["display_name"]
+        assert "monitor_plugin_name" not in cpu
+        assert full["data"][0]["monitor_plugin_name"] == "NMMCompactPlugin"
+        omitted = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="false")
+        assert omitted["data"][0]["description"] == "long description"
+        assert omitted["data"][0]["query"] == "cpu_usage{}"
 
 
 class TestMonitorObjectInstancesHandler:
@@ -341,13 +375,14 @@ class TestMonitorObjectInstancesHandler:
 
     def test_returns_authorized_instances(self, mocker):
         obj = MonitorObject.objects.create(name="NMIObj2", level="base")
-        MonitorInstance.objects.create(
+        instance = MonitorInstance.objects.create(
             id="('h1',)",
             name="h1",
             monitor_object=obj,
             is_active=True,
             is_deleted=False,
         )
+        MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=1)
         mocker.patch(
             "apps.monitor.nats.monitor.get_permission_rules",
             return_value={"team": [1], "instance": [{"id": "('h1',)", "permission": ["View"]}]},
@@ -363,7 +398,7 @@ class TestMonitorObjectInstancesHandler:
         )
         assert out["result"] is True
         assert out["data"][0]["id"] == "('h1',)"
-        assert out["data"][0]["permission"] == ["View"]
+        assert out["data"][0]["permission"] == ["View", "Operate"]
         assert out["data"][0]["ip"] is None
         assert out["data"][0]["instance_id"] == "h1"
         assert "cmdb_id" not in out["data"][0]

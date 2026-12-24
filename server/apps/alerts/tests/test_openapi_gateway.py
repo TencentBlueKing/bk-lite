@@ -167,6 +167,26 @@ def test_list_forged_team_is_rejected(tenants):
     assert response.json()["code"] == "SCHEMA_INVALID"
 
 
+def test_list_unknown_status_is_rejected(tenants):
+    _create_alert(tenant=tenants.a, suffix="status-open")
+
+    response = APIClient().get(LIST_URL, {"status": "firing"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 400, response.json()
+    assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_list_known_status_still_returns_matching_alert(tenants):
+    own = _create_alert(tenant=tenants.a, suffix="status-pending", status=AlertStatus.PENDING)
+    _create_alert(tenant=tenants.a, suffix="status-closed", status=AlertStatus.CLOSED)
+
+    response = APIClient().get(LIST_URL, {"status": "pending"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 200, response.json()
+    ids = {item["alert_id"] for item in response.json()["data"]["items"]}
+    assert own.alert_id in ids
+
+
 def test_list_filters_resource_type_and_id(tenants):
     host = _create_alert(tenant=tenants.a, suffix="host", resource_type="host", resource_id="host-9")
     _create_alert(tenant=tenants.a, suffix="pod", resource_type="pod", resource_id="pod-9")
@@ -696,9 +716,71 @@ def test_api_tenant_can_update_own_shield(tenants):
     data = response.json()["data"]
     assert data["match_type"] == "filter"
     assert data["match_rules"] == [[{"key": "title", "operator": "eq", "value": "cpu"}]]
+    assert data["suppression_time"] == {"type": "day", "start_time": "01:00:00", "end_time": "02:00:00"}
     shield = AlertShield.objects.get(name=name)
     assert shield.match_type == "filter"
     assert OperatorLog.objects.filter(operator_object="告警屏蔽策略-修改", overview=f"修改告警屏蔽策略[{name}]").exists()
+
+
+def test_api_tenant_can_create_multi_window_shield_and_legacy_object_stays_object(tenants):
+    legacy_name = f"shield-legacy-{uuid.uuid4().hex[:8]}"
+    legacy = APIClient().post(
+        SHIELD_CREATE_URL,
+        _shield_payload(legacy_name),
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert legacy.status_code == 200, legacy.json()
+    assert legacy.json()["data"]["suppression_time"] == {
+        "type": "day",
+        "start_time": "00:00:00",
+        "end_time": "23:59:59",
+    }
+
+    name = f"shield-windows-{uuid.uuid4().hex[:8]}"
+    windows = {
+        "windows": [
+            {"type": "week", "week_month": [6, 7], "start_time": "00:00:00", "end_time": "23:59:59"},
+            {"type": "one", "start_time": "2026-10-01 00:00:00", "end_time": "2026-10-07 23:59:59"},
+            {"type": "one", "start_time": "2026-01-01 00:00:00", "end_time": "2026-01-03 23:59:59"},
+        ]
+    }
+    created = APIClient().post(
+        SHIELD_CREATE_URL,
+        _shield_payload(name, suppression_time=windows),
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert created.status_code == 200, created.json()
+    assert created.json()["data"]["suppression_time"]["windows"] == windows["windows"]
+    stored = AlertShield.objects.get(name=name)
+    assert stored.created_by == tenants.a.user.username
+    assert stored.suppression_time["windows"] == windows["windows"]
+
+    rejected = APIClient().post(
+        SHIELD_CREATE_URL,
+        _shield_payload(f"shield-array-{uuid.uuid4().hex[:8]}", suppression_time=windows["windows"]),
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert rejected.status_code == 400
+    assert rejected.json()["code"] == "SCHEMA_INVALID"
+
+    updated = APIClient().put(
+        SHIELD_URL,
+        {
+            "name": name,
+            "match_type": "all",
+            "match_rules": [],
+            "suppression_time": windows,
+        },
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert updated.status_code == 200, updated.json()
+    assert updated.json()["data"]["suppression_time"]["windows"] == windows["windows"]
+    stored.refresh_from_db()
+    assert stored.suppression_time["windows"] == windows["windows"]
 
 
 def test_api_tenant_cannot_update_other_org_shield(tenants):

@@ -317,6 +317,30 @@ async def test_configuration_plugin_classifies_auth_failure_for_internal_rotatio
 
 
 @pytest.mark.asyncio
+async def test_configuration_plugin_keeps_the_probe_credential_code():
+    class Service:
+        def __init__(self, params):
+            pass
+
+        async def collect(self):
+            return StructuredMetricsPayload(data={}, error="credential_user_or_password")
+
+    outcome = await ConfigurationCollectionPlugin(service_factory=Service).collect(
+        "10.10.24.1",
+        {"credential_id": "credential-1"},
+        TargetCollectionContext(
+            task_id="config-auth-detail",
+            plugin_ref="mysql.config",
+            fence=1,
+            params={"model_id": "mysql", "executor_type": "protocol"},
+        ),
+    )
+
+    assert outcome.status == CollectOutcomeStatus.AUTH_FAILED
+    assert outcome.error_code == "credential_user_or_password"
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error,expected_status,expected_code",
     [

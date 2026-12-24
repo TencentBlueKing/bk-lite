@@ -7,7 +7,7 @@
       "alert_name": "传输设备${resource_name} 温度过高，当前 ${value}",
       "description": "监控 Ifotec 工业光纤收发与光传输设备的机箱或模块温度，持续高于阈值时提示散热异常、环境温度过高或硬件过载风险。",
       "metric_name": "device_temperature_celsius",
-      "algorithm": "last_over_time",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
@@ -24,7 +24,12 @@
           "value": 65,
           "method": ">"
         }
-      ]
+      ],
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

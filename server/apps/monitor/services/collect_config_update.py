@@ -928,6 +928,8 @@ class CollectConfigUpdateService:
             instance = MonitorInstance.objects.filter(id=instance_id).first()
             node_ids = CollectConfigUpdateService._instance_node_ids(instance_id, instance, tagged_parent_ids=tagged_parent_ids)
             for row in matching_process_rows(instance, node_ids=node_ids):
+                if not row.collector_id:
+                    continue
                 plugin = CollectConfigUpdateService._plugin_for_collector(row.collector.name)
                 if plugin is not None and plugin.id not in present:
                     found[plugin.id] = plugin
@@ -1050,7 +1052,8 @@ class CollectConfigUpdateService:
 
         # 先处理已定位的进程，再读正文。双重命中由监控行去重，不覆盖其他实例。
         for row in matching_process_rows(instance, collector_names, node_ids):
-            attach_base(row.id, row.collector.name)
+            if row.collector_id:
+                attach_base(row.id, row.collector.name)
         for config_id, name, content in base_template_candidates(instance_id):
             if content_tags_instance(content or "", instance_id):
                 attach_base(config_id, name)
@@ -1288,6 +1291,27 @@ class CollectConfigUpdateService:
                 "event=collect_config_restart_skipped instance_id=%s plugin_id=%s failed_stage=restart error_type=%s",
                 instance_id,
                 plugin.id,
+                type(exc).__name__,
+            )
+
+    @staticmethod
+    def restart_failed_postgres_telegraf(*, config_obj=None, node_ids=None, instance_id=None):
+        """PostgreSQL 子配置写好或删掉后，节点上失败的 Telegraf 立即 restart。下发失败不影响已写入的配置。"""
+        if config_obj is not None:
+            if str(getattr(config_obj, "config_type", "") or "").lower() != "postgres":
+                return
+            instance_id = getattr(config_obj, "monitor_instance_id", instance_id)
+        try:
+            from apps.node_mgmt.tasks.collector_auto_restart import restart_failed_collector_on_nodes
+
+            ids = [node_id for node_id in (node_ids or []) if node_id]
+            if not ids and instance_id:
+                ids = CollectConfigUpdateService._instance_node_ids(instance_id)
+            restart_failed_collector_on_nodes(ids, "Telegraf")
+        except Exception as exc:
+            logger.warning(
+                "event=postgres_telegraf_restart_skipped instance_id=%s failed_stage=restart error_type=%s",
+                instance_id or "-",
                 type(exc).__name__,
             )
 

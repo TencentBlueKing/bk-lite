@@ -24,6 +24,12 @@ export interface ImmediateRun {
   logs: ImmediateRunLog[];
 }
 
+export interface ImmediateIpDiscoveryInstances {
+  subnet_uuids?: unknown;
+  scan_method?: unknown;
+  ports?: unknown;
+}
+
 export interface ImmediateTaskView {
   name?: string;
   model_id?: string;
@@ -31,7 +37,7 @@ export interface ImmediateTaskView {
   driver_type?: string;
   ip_range?: string | null;
   params?: Record<string, unknown> | null;
-  instances?: Array<Record<string, unknown>> | null;
+  instances?: Array<Record<string, unknown>> | ImmediateIpDiscoveryInstances | null;
   credential?: Array<Record<string, unknown>> | Record<string, unknown> | null;
   access_point?: Array<{ id?: string; name?: string }> | null;
 }
@@ -55,13 +61,48 @@ const ERROR_TEXT: Record<string, string> = {
   collect_failed: '目标资源没有采集成功',
   collection_failed: '目标资源没有采集成功',
   snmp_no_response: '设备没有 SNMP 响应',
-  authentication_failed: '凭据没有通过认证',
+  snmp_authorization_failed: '认证失败',
+  snmp_capability_denied: '权限不足',
+  protocol_probe_no_response: '无响应',
+  authentication_failed: '认证失败',
+  credential_user: '用户名不正确',
+  credential_password: '密码不正确',
+  credential_user_or_password: '用户名或密码不正确',
+  credential_database: '数据库名不正确',
+  credential_token: '令牌不正确',
   target_unreachable: '目标不可达',
   tls_validation_failed: '证书校验没有通过',
   plugin_timeout: '采集超时',
   empty_raw: '这一轮没有读到可写入的数据',
   all_raw_failed: '这一轮采集结果全部失败',
   partial: '有一部分数据没有写入',
+  credential_ok: '凭据可用',
+  probe_ok: '探测通过',
+  network_unreachable: '网络不通',
+  credential_rejected: '凭据不正确',
+  permission_denied: '权限不足',
+  no_response: '无响应',
+  protocol_or_tls: '协议或证书不符',
+  service_unavailable: '服务不可用',
+  rate_limited: '请求被限流',
+  unsupported: '不能测',
+  probe_error: '探测异常',
+  system_error: '系统错误',
+  no_credential: '凭据未配置',
+  tcp_connection_refused: '连接被拒绝',
+  tcp_connect_timeout: '连接超时',
+  tcp_connect_failed: '连接失败',
+  tcp_no_route: '没有路由',
+  dns_resolution_failed: '解析失败',
+  domain_missing: '域名缺失',
+  tls_handshake_failed: '握手失败',
+  service_credential_rejected: '服务凭据不正确',
+  enable_rejected: 'Enable 未通过',
+  local_channel_ok: '本机执行通道可用',
+  capability_denied: '权限不足',
+  protocol_mismatch: '对端不是预期协议',
+  redfish_protocol_mismatch: '对端不是预期协议',
+  influxdb_protocol_mismatch: '对端不是预期协议',
 };
 
 const GENERIC_FAILURE = new Set([
@@ -173,7 +214,7 @@ export function progressStatus(run: ImmediateRun | null) {
 
 export function errorCodeText(code: string) {
   if (!code || STACK_TEXT.test(code)) return '';
-  return ERROR_TEXT[code] || '';
+  return ERROR_TEXT[code] || '未能判定具体原因';
 }
 
 export function visibleFailureDetail(result: string, reason: string) {
@@ -218,7 +259,16 @@ export function collectTargetLabel(task: ImmediateTaskView | null) {
   const params = task?.params || {};
   const range = textValue(task?.ip_range) || textValue(params.ip_range);
   if (range) return range;
-  const instance = (task?.instances || []).find((item) => item && typeof item === 'object') || null;
+  const instances = task?.instances;
+  const instance = Array.isArray(instances)
+    ? instances.find((item) => item && typeof item === 'object') || null
+    : null;
+  if (!Array.isArray(instances) && instances && typeof instances === 'object') {
+    const subnetUuids = instances.subnet_uuids;
+    if (Array.isArray(subnetUuids) && subnetUuids.length > 0) {
+      return `${subnetUuids.length} 个子网`;
+    }
+  }
   const host =
     TARGET_KEYS.map((key) => textValue(params[key])).find(Boolean) ||
     textValue(instance?.ip_addr) ||

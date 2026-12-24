@@ -447,7 +447,7 @@ class TestSkillChannelCrud:
 
 class TestPlatformListAndEmbeddedGate:
     def test_platform_list_filters_by_usage_team(self):
-        skill = _skill(usage_team=[1])
+        skill = _skill(usage_team=[1], guide="查询助手\n[查看日志]")
         SkillChannel.objects.create(
             skill=skill,
             channel_type=SkillChannelChoices.PLATFORM,
@@ -473,6 +473,7 @@ class TestPlatformListAndEmbeddedGate:
         body = resp.content.decode()
         assert "p1" in body
         assert "p2" not in body
+        assert [channel["guide"] for channel in json.loads(body)["data"]] == [skill.guide]
 
     def test_web_chat_list_filters_by_usage_team(self):
         skill = _skill(usage_team=[1], enable_conversation_history=True)

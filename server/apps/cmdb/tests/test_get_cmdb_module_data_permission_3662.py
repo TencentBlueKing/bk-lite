@@ -71,7 +71,7 @@ class TestGetCmdbModuleDataPermission:
         call_kwargs = mock_list.call_args[1]
         assert call_kwargs["permission_map"] is fake_permission_map, "instance_list 必须使用从 user_info 构建的真实 permission_map，不得传入 {}"
         assert call_kwargs["permission_map"] != {}, "permission_map 不得为空字典（空字典会绕过权限过滤）"
-        assert result == {"count": 1, "items": [{"name": "host-001", "id": "host-001"}]}
+        assert result == {"count": 1, "items": [{"name": "host-001", "id": "uuid-host-001"}]}
 
     def test_empty_permission_map_dict_would_bypass_filter(self):
         """回归测试：若 permission_map={} 传入 instance_list，确认可被检测。

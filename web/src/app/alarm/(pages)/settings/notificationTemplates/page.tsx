@@ -87,8 +87,8 @@ export default function NotificationTemplatesPage() {
       render: (_: unknown, row: NotificationTemplateItem) => (
         <Space size={[4, 4]} wrap>
           {row.contents.map((content) => (
-            <Tag key={content.channel_type} color={content.channel_type === 'email' ? 'blue' : 'green'}>
-              {channelLabel(content.channel_type)}
+            <Tag key={content.channel_id ? `channel:${content.channel_id}` : content.channel_type} color={content.channel_type === 'email' ? 'blue' : 'green'}>
+              {content.channel_id ? `${channelLabel(content.channel_type)} #${content.channel_id}` : channelLabel(content.channel_type)}
             </Tag>
           ))}
         </Space>

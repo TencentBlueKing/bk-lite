@@ -1,4 +1,6 @@
 # -- coding: utf-8 --
+from types import SimpleNamespace
+
 from django.db import transaction
 from rest_framework import status
 from rest_framework.decorators import action
@@ -209,54 +211,84 @@ class SystemSettingModelViewSet(ModelViewSet):
         获取告警通知通道列表: 排除普通 nats（内部直推），但并入平台托管的 NATS 触发通道。
         企微应用消息与已启用的 IM 应用通知一并作为分派/模板候选。
         """
+        from apps.alerts.notification_templates.channel_format import (
+            EXCLUDED,
+            TEMPLATE_PARAMS,
+            classify_channel,
+            parameter_declaration,
+            uses_channel_instance,
+        )
         from apps.system_mgmt.models.channel import Channel
         from apps.system_mgmt.models.im_notification_channel import IMNotificationChannel
+
+        def channel_payload(channel_id, name, channel_type, team, channel=None):
+            target = channel or SimpleNamespace(channel_type=channel_type, config={})
+            delivery = classify_channel(target)
+            item = {
+                "id": channel_id,
+                "name": name,
+                "channel_type": channel_type,
+                "team": team,
+                "delivery": delivery,
+            }
+            if delivery == TEMPLATE_PARAMS:
+                declaration = parameter_declaration(target)
+                item["parameter_mode"] = declaration["mode"]
+                if declaration["mode"] == "named":
+                    item["parameter_names"] = declaration["names"]
+                else:
+                    item["parameter_count"] = declaration["count"]
+            return item
 
         result = []
 
         team_ids = get_query_group_ids(request)
         channel_list = apply_team_scope_with_group_ids(Channel.objects.exclude(channel_type="nats"), team_ids)
         for channel in channel_list:
-            result.append(
-                {
-                    "id": channel.id,
-                    "name": f"{channel.name}【{channel.get_channel_type_display()}】",
-                    "channel_type": channel.channel_type,
-                    "team": channel.team,
-                }
+            display_name = channel.name if uses_channel_instance(channel) else f"{channel.name}【{channel.get_channel_type_display()}】"
+            payload = channel_payload(
+                channel.id,
+                display_name,
+                channel.channel_type,
+                channel.team,
+                channel,
             )
+            if payload["delivery"] != EXCLUDED:
+                result.append(payload)
 
         im_list = apply_team_scope_with_group_ids(IMNotificationChannel.objects.filter(enabled=True), team_ids)
         for channel in im_list:
             result.append(
-                {
-                    "id": channel.id,
-                    "name": f"{channel.name}【IM Notification】",
-                    "channel_type": IMNotificationChannel.CHANNEL_TYPE,
-                    "team": channel.team,
-                }
+                channel_payload(
+                    channel.id,
+                    f"{channel.name}【IM Notification】",
+                    IMNotificationChannel.CHANNEL_TYPE,
+                    channel.team,
+                )
             )
 
         # 并入 OpsPilot 托管的 NATS 触发通道（普通 nats 仍排除）
         for ch in SystemMgmtUtils.search_opspilot_nats_channels(teams=team_ids):
             result.append(
-                {
-                    "id": ch["id"],
-                    "name": ch["name"],
-                    "channel_type": "nats",
-                    "team": ch.get("team", []),
-                }
+                channel_payload(
+                    ch["id"],
+                    ch["name"],
+                    "nats",
+                    ch.get("team", []),
+                    SimpleNamespace(channel_type="nats", config={"source": "opspilot"}),
+                )
             )
 
         # 编排中心已启用的 NATS 入口与 OpsPilot 一样作为可选通知通道。
         for ch in SystemMgmtUtils.search_workflow_nats_channels(teams=team_ids):
             result.append(
-                {
-                    "id": ch["id"],
-                    "name": ch["name"],
-                    "channel_type": "nats",
-                    "team": ch.get("team", []),
-                }
+                channel_payload(
+                    ch["id"],
+                    ch["name"],
+                    "nats",
+                    ch.get("team", []),
+                    SimpleNamespace(channel_type="nats", config={"source": "workflow"}),
+                )
             )
 
         return WebUtils.response_success(result)

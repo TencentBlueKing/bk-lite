@@ -138,9 +138,14 @@ def test_format_node_metrics_drops_falsy_fields(monkeypatch):
 # --------------------------------------------------------------------------
 def test_format_pod_metrics_with_node_and_workload_assos(monkeypatch):
     r = _runner(monkeypatch)
-    # workload index 需含 replicaset 键以建立 deployment 关联
+    # Pod 关联只认 owner 指标，并按命名空间区分 ReplicaSet
     r.collection_metrics_dict["workload"] = [
-        {"replicaset": "web-rs-abc", "owner_name": "web-deploy"},
+        {
+            "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+            "namespace": "default",
+            "replicaset": "web-rs-abc",
+            "owner_name": "web-deploy",
+        },
     ]
     r.collection_metrics_dict["pod"] = [
         {
@@ -198,6 +203,103 @@ def test_format_pod_metrics_replicaset_without_workload_falls_back_to_namespace(
     from apps.cmdb.collection.constants import POD_NAMESPACE_RELATION
 
     assert POD_NAMESPACE_RELATION in asso_models
+
+
+def test_format_pod_metrics_ignores_replicaset_rows_after_owner(monkeypatch):
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["workload"] = [
+        {
+            "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+            "namespace": "default",
+            "replicaset": "web-rs-abc",
+            "owner_kind": "Deployment",
+            "owner_name": "web-deploy",
+        },
+        {"index_key": K8S_WORKLOAD_REPLICASET, "namespace": "default", "replicaset": "web-rs-abc"},
+        {"index_key": "prometheus_kube_replicaset_labels", "namespace": "default", "replicaset": "web-rs-abc", "label_app": "web"},
+    ]
+    r.collection_metrics_dict["pod"] = [
+        {
+            "index_key": K8S_POD_INFO,
+            "pod": "web-rs-abc-x1",
+            "namespace": "default",
+            "created_by_kind": "ReplicaSet",
+            "created_by_name": "web-rs-abc",
+            "node": "node-1",
+        },
+    ]
+    r.format_pod_metrics()
+    pod = r.result["k8s_pod"][0]
+    assert pod["k8s_workload"] == "web-deploy"
+    assert any(asso["inst_name"] == f"web-deploy({CLUSTER}/default)" for asso in pod["assos"])
+
+
+def test_format_pod_metrics_same_replicaset_name_stays_in_namespace(monkeypatch):
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["workload"] = [
+        {
+            "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+            "namespace": "ns-a",
+            "replicaset": "shared-rs",
+            "owner_name": "deploy-a",
+        },
+        {
+            "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+            "namespace": "ns-b",
+            "replicaset": "shared-rs",
+            "owner_name": "deploy-b",
+        },
+    ]
+    r.collection_metrics_dict["pod"] = [
+        {
+            "index_key": K8S_POD_INFO,
+            "pod": "shared-rs-a",
+            "namespace": "ns-a",
+            "created_by_kind": "ReplicaSet",
+            "created_by_name": "shared-rs",
+        },
+        {
+            "index_key": K8S_POD_INFO,
+            "pod": "shared-rs-b",
+            "namespace": "ns-b",
+            "created_by_kind": "ReplicaSet",
+            "created_by_name": "shared-rs",
+        },
+    ]
+    r.format_pod_metrics()
+    pods = {pod["name"]: pod for pod in r.result["k8s_pod"]}
+    assert pods["shared-rs-a"]["k8s_workload"] == "deploy-a"
+    assert pods["shared-rs-b"]["k8s_workload"] == "deploy-b"
+    assert any(asso["inst_name"] == f"deploy-a({CLUSTER}/ns-a)" for asso in pods["shared-rs-a"]["assos"])
+    assert any(asso["inst_name"] == f"deploy-b({CLUSTER}/ns-b)" for asso in pods["shared-rs-b"]["assos"])
+
+
+def test_format_pod_metrics_empty_owner_falls_back_to_namespace(monkeypatch):
+    r = _runner(monkeypatch)
+    r.collection_metrics_dict["workload"] = [
+        {
+            "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+            "namespace": "default",
+            "replicaset": "lonely-rs",
+            "owner_kind": "",
+            "owner_name": "",
+        },
+    ]
+    r.collection_metrics_dict["pod"] = [
+        {
+            "index_key": K8S_POD_INFO,
+            "pod": "lonely-rs-x",
+            "namespace": "default",
+            "created_by_kind": "ReplicaSet",
+            "created_by_name": "lonely-rs",
+        },
+    ]
+    r.format_pod_metrics()
+    pod = r.result["k8s_pod"][0]
+    assert "k8s_workload" not in pod
+    from apps.cmdb.collection.constants import POD_NAMESPACE_RELATION
+
+    assert any(asso["model_asst_id"] == POD_NAMESPACE_RELATION for asso in pod["assos"])
 
 
 def test_format_pod_metrics_direct_workload_kind(monkeypatch):
@@ -263,9 +365,9 @@ def test_format_workload_metrics_replicaset_with_owner(monkeypatch):
     r.format_workload_metrics()
     out = r.result["k8s_workload"]
     wl = out[0]
-    # 有有效 owner → 归属到 deployment
-    assert wl["workload_type"] == "deployment"
-    assert wl["name"] == "web-deploy"
+    # 有有效 owner 时仍是 ReplicaSet 自身；实例名保留所有者，便于按原实例更新
+    assert wl["workload_type"] == "replicaset"
+    assert wl["name"] == "web-rs"
     assert wl["replicaset_name"] == "web-rs"
     assert wl["inst_name"] == f"web-rs({CLUSTER}/web-deploy)"
 
@@ -285,6 +387,62 @@ def test_format_workload_metrics_replicaset_without_owner(monkeypatch):
     # 无 owner → 独立 replicaset
     assert wl["workload_type"] == "replicaset"
     assert wl["name"] == "lonely-rs"
+
+
+def test_owned_replicasets_keep_their_own_workload_type(monkeypatch):
+    """k8s-onedc-prd / sdops-im-prod：1 个 Deployment 与 3 个归属它的 ReplicaSet。
+
+    列表应保留 4 条，工作负载类型分别是对象自身类型，Deployment 单独一条。
+    副本数沿用现场核对结果：三条 ReplicaSet 为 0、0、2，Deployment 期望副本为 2。
+    """
+    cluster = "k8s-onedc-prd"
+    namespace = "sdops-im-prod"
+    deployment = "ops-im-admin"
+    replicasets = (
+        ("ops-im-admin-5c4fd8694", 0),
+        ("ops-im-admin-5b699b43bc", 0),
+        ("ops-im-admin-5743c8b4cd", 2),
+    )
+    replicas_map = {
+        "deployment": {(namespace, deployment): 2},
+        "replicaset": {(namespace, name): replicas for name, replicas in replicasets},
+    }
+    monkeypatch.setattr(CollectK8sMetrics, "search_replicas", lambda self: replicas_map)
+    runner = CollectK8sMetrics(cluster_name=cluster)
+    rows = [
+        {
+            "index_key": "prometheus_kube_deployment_created",
+            "deployment": deployment,
+            "namespace": namespace,
+            "instance_id": cluster,
+        }
+    ]
+    for name, _replicas in replicasets:
+        rows.append(
+            {
+                "index_key": K8S_WORKLOAD_REPLICASET,
+                "replicaset": name,
+                "namespace": namespace,
+                "instance_id": cluster,
+            }
+        )
+        rows.append(
+            {
+                "index_key": K8S_WORKLOAD_REPLICASET_OWNER,
+                "replicaset": name,
+                "namespace": namespace,
+                "owner_kind": "Deployment",
+                "owner_name": deployment,
+            }
+        )
+    runner.collection_metrics_dict["workload"] = rows
+    runner.format_workload_metrics()
+
+    actual = sorted(
+        (item["name"], item["workload_type"], item.get("replicaset_name", ""), item["replicas"]) for item in runner.result["k8s_workload"]
+    )
+    expected = sorted([(deployment, "deployment", "", 2)] + [(name, "replicaset", name, replicas) for name, replicas in replicasets])
+    assert actual == expected
 
 
 # --------------------------------------------------------------------------
@@ -401,6 +559,57 @@ def test_collect_data_and_params(monkeypatch):
 # --------------------------------------------------------------------------
 # query_data（VM 边界打桩）
 # --------------------------------------------------------------------------
+def test_run_collects_owned_replicaset_with_replica_query(monkeypatch):
+    import time
+
+    now_ts = time.time()
+
+    def _metric(name, value="1", **labels):
+        return {"metric": {"__name__": name, **labels}, "value": [now_ts, str(value)]}
+
+    resource_rows = [
+        _metric("prometheus_kube_namespace_labels", namespace="sdops-im-prod"),
+        _metric("prometheus_kube_deployment_created", deployment="ops-im-admin", namespace="sdops-im-prod", instance_id="k8s-onedc-prd"),
+        _metric("prometheus_kube_replicaset_created", replicaset="ops-im-admin-5743c8b4cd", namespace="sdops-im-prod", instance_id="k8s-onedc-prd"),
+        _metric(
+            "prometheus_kube_replicaset_owner",
+            replicaset="ops-im-admin-5743c8b4cd",
+            namespace="sdops-im-prod",
+            owner_kind="Deployment",
+            owner_name="ops-im-admin",
+        ),
+        _metric(
+            K8S_POD_INFO,
+            pod="ops-im-admin-5743c8b4cd-abcde",
+            namespace="sdops-im-prod",
+            created_by_kind="ReplicaSet",
+            created_by_name="ops-im-admin-5743c8b4cd",
+            node="node-1",
+        ),
+        _metric("prometheus_kube_node_info", node="node-1", internal_ip="10.0.0.8"),
+    ]
+    replica_rows = [
+        _metric("prometheus_kube_deployment_spec_replicas", "2", deployment="ops-im-admin", namespace="sdops-im-prod"),
+        _metric("prometheus_kube_replicaset_spec_replicas", "2", replicaset="ops-im-admin-5743c8b4cd", namespace="sdops-im-prod"),
+    ]
+
+    def _query(self, sql, **kwargs):
+        if "snapshot_timestamp" in sql:
+            return {"data": {"result": []}}
+        replica_only = ("spec_replicas" in sql or "statefulset_replicas" in sql) and "kube_pod_info" not in sql
+        return {"data": {"result": replica_rows if replica_only else resource_rows}}
+
+    monkeypatch.setattr("apps.cmdb.collection.query_vm.Collection.query", _query)
+    runner = CollectK8sMetrics(cluster_name="k8s-onedc-prd", collector_cluster_id="k8s-onedc-prd")
+    result = runner.run()
+    workloads = {item["name"]: item for item in result["k8s_workload"]}
+    assert workloads["ops-im-admin"]["workload_type"] == "deployment"
+    assert workloads["ops-im-admin"]["replicas"] == 2
+    assert workloads["ops-im-admin-5743c8b4cd"]["workload_type"] == "replicaset"
+    assert workloads["ops-im-admin-5743c8b4cd"]["replicas"] == 2
+    assert result["k8s_pod"][0]["k8s_workload"] == "ops-im-admin"
+
+
 def test_query_data_parses_vm_response(monkeypatch):
     r = _runner(monkeypatch)
     vm_resp = {"data": {"result": [{"metric": {"__name__": "x"}, "value": [1, "2"]}]}}
@@ -478,8 +687,9 @@ def test_workload_annotation_and_replica_lookup_preserves_kind_namespace_and_ord
     ]
     runner.format_workload_metrics()
 
-    job, deployment = runner.result["k8s_workload"]
+    job, replica_set = runner.result["k8s_workload"]
     assert (job["name"], job["labels"], job["replicas"]) == ("work", "tier=job", 0)
-    assert (deployment["name"], deployment["labels"], deployment["replicas"]) == ("web", "tier=web", 4)
+    assert (replica_set["name"], replica_set["labels"], replica_set["replicas"]) == ("work", "tier=web", 4)
     assert "replicaset_name" not in job
-    assert deployment["replicaset_name"] == "work"
+    assert replica_set["replicaset_name"] == "work"
+    assert replica_set["inst_name"] == f"work({CLUSTER}/web)"

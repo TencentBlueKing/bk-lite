@@ -156,20 +156,8 @@ class TestLoadTools:
         mocker.patch.object(ToolsLoader, "_discover_specific_tool", return_value=[])
         assert ToolsLoader.load_tools("langchain:kubernetes") == []
 
-    def test_monitor_真实模块精确加载七个工具且不追加额外提示(self):
-        from apps.opspilot.metis.llm.tools import monitor
-
-        original_descriptions = {name: getattr(monitor, name).description for name in monitor.__all__ if name != "CONSTRUCTOR_PARAMS"}
-
-        tools = ToolsLoader.load_tools(
-            "langchain:monitor",
-            extra_tools_prompt="MUST_NOT_APPEAR_IN_MONITOR_DESCRIPTION",
-            extra_param_prompt={"credential": "MUST_NOT_APPEAR_IN_MONITOR_DESCRIPTION"},
-        )
-
-        assert {tool.name for tool in tools} == set(original_descriptions)
-        assert len(tools) == len(original_descriptions)
-        assert {tool.name: tool.description for tool in tools} == original_descriptions
+    def test_monitor_不再作为可加载工具类别(self):
+        assert ToolsLoader.load_tools("langchain:monitor") == []
 
 
 class TestToolModulesRegistry:
@@ -180,8 +168,7 @@ class TestToolModulesRegistry:
             assert isinstance(path, str)
             assert isinstance(enable, bool)
 
-    def test_monitor_注册为不启用额外提示的真实模块(self):
-        assert ToolsLoader.TOOL_MODULES["monitor"] == (
-            "apps.opspilot.metis.llm.tools.monitor",
-            False,
-        )
+    def test_monitor_已从注册表撤下并记入退役名单(self):
+        assert "monitor" not in ToolsLoader.TOOL_MODULES
+        assert "monitor" in ToolsLoader.RETIRED_BUILTIN_TOOL_NAMES
+        assert "mlops" in ToolsLoader.TOOL_MODULES

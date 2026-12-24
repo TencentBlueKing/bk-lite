@@ -654,6 +654,92 @@ class TestModelMigrateWithDB:
         assert "is_only" not in ip_attr
         assert any(attr["attr_id"] == "os" for attr in written_attrs)
 
+    def test_sync_added_attrs_appends_missing_enum_options_on_builtin_init(self, monkeypatch):
+        m, mod = self._make(monkeypatch, {})
+        monkeypatch.setattr(mod.ExcludeFieldsCache, "refresh_cache", classmethod(lambda cls: True))
+
+        existing_attrs = [
+            {
+                "attr_id": "workload_type",
+                "attr_type": "enum",
+                "attr_name": "工作负载类型",
+                "option": [
+                    {"id": "deployment", "name": "Deployment"},
+                    {"id": "job", "name": "客户自定义Job"},
+                    {"id": "custom", "name": "Custom"},
+                ],
+            }
+        ]
+        existing_model_map = {"k8s_workload": {"_id": "n1", "model_id": "k8s_workload", "attrs": json.dumps(existing_attrs)}}
+        attrs_by_model = {
+            "k8s_workload": [
+                {
+                    "attr_id": "workload_type",
+                    "attr_type": "enum",
+                    "attr_name": "工作负载类型",
+                    "option": [
+                        {"id": "deployment", "name": "Deployment"},
+                        {"id": "job", "name": "Job"},
+                        {"id": "replicaset", "name": "ReplicaSet"},
+                    ],
+                }
+            ]
+        }
+        ag = FakeGraph()
+        res = m._sync_added_attrs_to_existing_models(ag, attrs_by_model, existing_model_map)
+
+        assert res["updated_attr_count"] == 1
+        write_calls = [call for call in ag.calls if call[0] == "set_entity_properties"]
+        written_attrs = json.loads(write_calls[0][1][2]["attrs"])
+        workload_type = next(attr for attr in written_attrs if attr["attr_id"] == "workload_type")
+        assert workload_type["option"] == [
+            {"id": "deployment", "name": "Deployment"},
+            {"id": "job", "name": "客户自定义Job"},
+            {"id": "custom", "name": "Custom"},
+            {"id": "replicaset", "name": "ReplicaSet"},
+        ]
+
+        existing_model_map["k8s_workload"]["attrs"] = json.dumps(written_attrs)
+        ag_repeat = FakeGraph()
+        repeat = m._sync_added_attrs_to_existing_models(ag_repeat, attrs_by_model, existing_model_map)
+        assert repeat["updated_attr_count"] == 0
+        assert not any(call[0] == "set_entity_properties" for call in ag_repeat.calls)
+
+    def test_sync_added_attrs_skips_public_library_enum_on_builtin_init(self, monkeypatch):
+        m, mod = self._make(monkeypatch, {})
+        monkeypatch.setattr(mod.ExcludeFieldsCache, "refresh_cache", classmethod(lambda cls: True))
+
+        existing_attrs = [
+            {
+                "attr_id": "status",
+                "attr_type": "enum",
+                "attr_name": "状态",
+                "enum_rule_type": "public_library",
+                "public_library_id": "lib-status",
+                "option": [{"id": "online", "name": "在线"}],
+            }
+        ]
+        existing_model_map = {"host": {"_id": "n1", "model_id": "host", "attrs": json.dumps(existing_attrs)}}
+        attrs_by_model = {
+            "host": [
+                {
+                    "attr_id": "status",
+                    "attr_type": "enum",
+                    "attr_name": "状态",
+                    "enum_rule_type": "custom",
+                    "option": [
+                        {"id": "online", "name": "在线"},
+                        {"id": "offline", "name": "离线"},
+                    ],
+                }
+            ]
+        }
+        ag = FakeGraph()
+        res = m._sync_added_attrs_to_existing_models(ag, attrs_by_model, existing_model_map)
+
+        assert res["updated_attr_count"] == 0
+        assert not any(call[0] == "set_entity_properties" for call in ag.calls)
+
     def test_sync_added_attrs_updates_existing_attr_config_on_import(self, monkeypatch):
         m, mod = self._make(monkeypatch, {}, is_pre=False)
         monkeypatch.setattr(mod.ExcludeFieldsCache, "refresh_cache", classmethod(lambda cls: True))

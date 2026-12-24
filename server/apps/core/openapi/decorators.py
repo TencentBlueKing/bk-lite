@@ -20,6 +20,7 @@ def openapi_expose(
     param_map: dict = None,
     summary: str = "",
     operation_log: OperationLogSpec | None = None,
+    pass_caller: bool = False,
 ):
     def decorator(func):
         default_registry.register(
@@ -35,6 +36,7 @@ def openapi_expose(
             param_map=param_map,
             summary=summary,
             operation_log=operation_log,
+            pass_caller=pass_caller,
         )
         return func
 

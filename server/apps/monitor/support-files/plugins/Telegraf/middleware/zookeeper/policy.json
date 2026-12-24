@@ -3,79 +3,86 @@
   "plugin": "Zookeeper",
   "templates": [
     {
-      "name": "请求延迟过高",
-      "alert_name": "ZooKeeper节点 ${resource_name} 响应延迟，当前 ${value}",
-      "description": "监控平均请求处理延迟，高延迟会影响依赖ZK的协调服务。需检查网络和磁盘IO性能。",
-      "metric_name": "zookeeper_avg_latency",
-      "algorithm": "max_over_time",
+      "name": "Zookeeper 请求排队",
+      "alert_name": "Zookeeper 实例 ${resource_name} 请求排队，当前 ${value}",
+      "description": "排队等待处理的请求数。持续偏高说明处理能力不足或磁盘写入慢。",
+      "metric_name": "zookeeper_outstanding_requests",
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 500,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 300,
-          "method": ">="
-        },
-        {
-          "level": "warning",
           "value": 100,
           "method": ">="
-        }
-      ],
-      "group_algorithm": "max"
-    },
-    {
-      "name": "数据节点暴增",
-      "alert_name": "ZooKeeper集群 ${resource_name} znode过多，当前 ${value}",
-      "description": "监控znode总数，过量znode会导致内存压力和同步延迟。需清理临时节点或扩容集群。",
-      "metric_name": "zookeeper_znode_count",
-      "algorithm": "max_over_time",
-      "threshold": [
-        {
-          "level": "critical",
-          "value": 1000000,
-          "method": ">="
         },
         {
           "level": "error",
-          "value": 500000,
+          "value": 50,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 100000,
+          "value": 10,
           "method": ">="
         }
       ],
-      "group_algorithm": "max"
+      "group_algorithm": "max",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     },
     {
-      "name": "网络包异常",
-      "alert_name": "ZooKeeper节点 ${resource_name} 流量异常，当前 ${value}",
-      "description": "监控接收的网络包数量，突增可能表明客户端异常或攻击行为。",
-      "metric_name": "zookeeper_packets_received",
-      "algorithm": "last_over_time",
+      "name": "Zookeeper 文件句柄使用率过高",
+      "alert_name": "Zookeeper 实例 ${resource_name} 文件句柄使用率过高，当前 ${value}",
+      "description": "已用文件句柄占上限的比例。耗尽后无法接受新连接。",
+      "query_condition": {
+        "type": "formula",
+        "result_name": "文件句柄使用率",
+        "expression": "A / B * 100",
+        "queries": [
+          {
+            "ref": "A",
+            "metric_name": "zookeeper_open_file_descriptor_count",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          },
+          {
+            "ref": "B",
+            "metric_name": "zookeeper_max_file_descriptor_count",
+            "filter": [],
+            "group_algorithm": "max",
+            "group_by": [
+              "instance_id"
+            ]
+          }
+        ]
+      },
+      "algorithm": "min_over_time",
       "threshold": [
         {
           "level": "critical",
-          "value": 1000,
-          "method": ">="
-        },
-        {
-          "level": "error",
-          "value": 500,
+          "value": 95,
           "method": ">="
         },
         {
           "level": "warning",
-          "value": 200,
+          "value": 85,
           "method": ">="
         }
       ],
-      "group_algorithm": "avg"
+      "group_algorithm": "max",
+      "group_by": [
+        "instance_id"
+      ],
+      "metric_unit": "percent",
+      "calculation_unit": "percent",
+      "period": {
+        "type": "min",
+        "value": 5
+      }
     }
   ]
 }

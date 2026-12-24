@@ -14,8 +14,10 @@ from typing import Any, Dict, List, Optional
 from django.utils import timezone
 
 from apps.alerts.common.notify.base import NotifyParamsFormat
+from apps.alerts.constants.constants import NotifyResultStatus
+from apps.alerts.models.alert_operator import NotifyResult
 from apps.alerts.notification_templates.binding import load_event_context, render_bound_template, select_template_id
-from apps.alerts.notification_templates.channel_format import TEMPLATE_PARAMS, classify_channel
+from apps.alerts.notification_templates.channel_format import TEMPLATE_PARAMS, classify_channel, uses_channel_instance
 from apps.core.logger import alert_logger as logger
 from apps.system_mgmt.models.channel import Channel, ChannelChoices
 
@@ -67,6 +69,26 @@ def build_channel_params(
     params: List[Dict[str, Any]] = []
     event_state: Dict[Any, Dict[str, Any]] = {}
 
+    def record_skip(channel, reason, template_id=None, error_type="TemplateBindingError"):
+        logger.warning(
+            "[AlertNotify] 模板类渠道未投递: object_id=%s channel_id=%s template_id=%s failed_stage=%s error_type=%s",
+            object_id,
+            channel.get("id"),
+            template_id,
+            "render_template",
+            error_type,
+        )
+        if object_id:
+            NotifyResult.objects.create(
+                notify_people=username_list,
+                notify_channel=channel.get("channel_type"),
+                notify_channel_name=str(channel.get("name") or channel.get("id") or ""),
+                notify_result=NotifyResultStatus.FAILED,
+                failure_reason=str(reason)[:500],
+                notify_object=str(object_id),
+                notify_type=notify_action_object,
+            )
+
     def load_events_once(alert, sources):
         key = getattr(alert, "pk", None) or id(alert)
         state = event_state.setdefault(key, {})
@@ -82,6 +104,14 @@ def build_channel_params(
         channel_obj = Channel.objects.filter(pk=channel.get("id"), channel_type=channel.get("channel_type")).first()
         if channel_obj is None:
             channel_obj = SimpleNamespace(channel_type=channel.get("channel_type"), config={}, team=[])
+        channel_kind = classify_channel(channel_obj)
+        if uses_channel_instance(channel_obj) and template_id is None:
+            if channel_kind == TEMPLATE_PARAMS:
+                record_skip(channel, "短信、语音和模板类渠道必须绑定通知模板", error_type="TemplateUnbound")
+            continue
+        if channel_kind == TEMPLATE_PARAMS and (len(alerts) != 1 or title is not None or content is not None):
+            record_skip(channel, "模板类渠道只支持单条告警的模板变量发送", template_id, "TemplateSendUnsupported")
+            continue
         if template_id is not None and len(alerts) == 1 and title is None and content is None:
             try:
                 rendered = render_bound_template(
@@ -107,6 +137,9 @@ def build_channel_params(
                     template_snapshot["missing_fields"] = rendered.missing_fields
             except Exception as exc:
                 error_detail = " ".join(str(exc).split())[:200]
+                if channel_kind == TEMPLATE_PARAMS:
+                    record_skip(channel, error_detail or "模板变量渲染失败", template_id, type(exc).__name__)
+                    continue
                 logger.warning(
                     "[AlertNotify] 自定义模板渲染失败，使用默认内容: object_id=%s channel_id=%s template_id=%s error_type=%s error=%s",
                     object_id,
@@ -115,8 +148,6 @@ def build_channel_params(
                     type(exc).__name__,
                     error_detail,
                 )
-                if classify_channel(channel_obj) == TEMPLATE_PARAMS:
-                    continue
                 template_snapshot = {
                     "id": template_id,
                     "scene": scene,

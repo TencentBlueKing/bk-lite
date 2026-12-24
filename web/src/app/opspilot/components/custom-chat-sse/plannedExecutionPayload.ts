@@ -1,5 +1,5 @@
 /**
- * 识别误入正文的 DeepAgent 规划载荷，避免 CUSTOM 事件被当成聊天气泡。
+ * 识别误入正文的 历史规划载荷，避免 CUSTOM 事件被当成聊天气泡。
  */
 
 export type PlannedExecutionKind = 'status' | 'step';

@@ -1,5 +1,6 @@
 "use client";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { useTranslation } from "./host";
 import { Image } from "antd";
 import MarkdownIt from "markdown-it";
 import DOMPurify from "dompurify";
@@ -89,6 +90,61 @@ export const renderChatMarkdown = (content: string, legacyHtml = false) =>
     (legacyHtml ? legacyMarkdown : markdown).render(content),
     legacyHtml,
   );
+// Both hosts supply sanitized HTML, including the test pane's hydrated file links.
+export function ChatMarkdownBody({
+  sanitizedHtml,
+  onClick,
+}: {
+  sanitizedHtml: string;
+  onClick?: React.MouseEventHandler<HTMLDivElement>;
+}) {
+  const body = useRef<HTMLDivElement>(null);
+  const { t } = useTranslation();
+  const copy = t("conversation.copyCode");
+  const copied = t("chat.repairCommands.copied");
+  const failed = t("conversation.copyFailed");
+  useEffect(() => {
+    if (!body.current?.closest(".bk-conversation")) return;
+    const cleanups = Array.from(body.current.querySelectorAll("pre > code"), code => {
+      const pre = code.parentElement!;
+      const bar = document.createElement("div");
+      bar.className = "bk-code-header";
+      const lang = document.createElement("span");
+      lang.textContent = Array.from(code.classList).find(name => name.startsWith("language-"))?.slice(9) || "";
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = copy;
+      button.setAttribute("aria-live", "polite");
+      bar.append(lang, button);
+      pre.before(bar);
+      let timer: ReturnType<typeof setTimeout>;
+      button.onclick = async event => {
+        event.stopPropagation();
+        clearTimeout(timer);
+        try {
+          await navigator.clipboard.writeText(code.textContent || "");
+          button.textContent = copied;
+        } catch {
+          button.textContent = failed;
+        }
+        if (bar.isConnected) timer = setTimeout(() => { button.textContent = copy; }, 1600);
+      };
+      return () => {
+        clearTimeout(timer);
+        bar.remove();
+      };
+    });
+    return () => cleanups.forEach(cleanup => cleanup());
+  }, [sanitizedHtml, copy, copied, failed]);
+
+  return (
+    <div ref={body} className="chat-markdown"
+      dangerouslySetInnerHTML={{ __html: sanitizedHtml }}
+      onClick={onClick}
+    />
+  );
+}
+
 export function ChatMarkdown({
   content,
 }: {
@@ -104,9 +160,8 @@ export function ChatMarkdown({
   }
   return (
     <>
-      <div
-        className="chat-markdown"
-        dangerouslySetInnerHTML={{ __html: renderChatMarkdown(content) }}
+      <ChatMarkdownBody
+        sanitizedHtml={renderChatMarkdown(content)}
         onClick={(event) => {
           const target = event.target;
           if (target instanceof HTMLImageElement) setPreview(target.src);

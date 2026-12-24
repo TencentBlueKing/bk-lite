@@ -119,6 +119,28 @@ def test_script_output_detail_is_forwarded():
     assert messages[0]["detail"] == "10.11.27.147 的脚本输出不符合解析条件，无法解析。脚本输出：<<<not-json weird output %%%"
 
 
+def test_all_unreachable_stops_at_collect_not_upload():
+    messages = build_progress_messages(
+        params={"progress_subject": "receive_collection_progress", "collect_task_id": 15, "tags": {"instance_id": "cmdb_15"}},
+        round_key="round-15",
+        summary={
+            "total": 2,
+            "collection_succeeded": 0,
+            "collection_failed": 0,
+            "unreachable": 2,
+            "collection_error_code": "dns_resolution_failed",
+            "failure_samples": "bad.example|collect|dns_resolution_failed",
+        },
+        status="completed_with_errors",
+    )
+
+    assert [item["stage"] for item in messages] == ["collect"]
+    assert messages[0]["result"] == "failed"
+    assert messages[0]["error_code"] == "dns_resolution_failed"
+    assert messages[0]["failed"] == 2
+    assert messages[0]["failures"] == "bad.example|collect|dns_resolution_failed"
+
+
 def test_config_file_round_stops_after_collect_progress():
     messages = build_progress_messages(
         params={

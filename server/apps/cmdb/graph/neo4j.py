@@ -232,16 +232,18 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
         case_sensitive: bool = True,
         include_count: bool = True,
         fields: list[str] | None = None,
+        condition_params: list = None,
+        condition_logic: str = "AND",
         order_clause: str | None = None,
     ):
         """
         查询实体
         """
         label_str = f":{label}" if label else ""
+        collector = ParameterCollector()
 
         # 处理权限或创建人的OR条件
         if format_permission_dict:
-            collector = ParameterCollector()
             base_params, _ = self.format_search_params(params, param_type=param_type, collector=collector)
             permission_filters = []
             for organization_id, query_list in format_permission_dict.items():
@@ -261,20 +263,19 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
             creator = permission_or_creator_filter.get("creator")
 
             # 构建OR条件：有权限的实例 OR 自己创建的实例（参数化，避免注入）
-            perm_collector = ParameterCollector()
             or_conditions = []
             if inst_names:
-                perm_param = perm_collector.add_param(inst_names, prefix="perm_inst")
-                or_conditions.append(f"n.inst_name IN {perm_param}")
+                perm_param = collector.add_param(inst_names, prefix="perm_inst")
+                or_conditions.append(f"n.inst_uuid IN {perm_param}")
             if creator:
-                perm_param = perm_collector.add_param(creator, prefix="perm_creator")
+                perm_param = collector.add_param(creator, prefix="perm_creator")
                 or_conditions.append(f"n._creator = {perm_param}")
 
             or_condition_str = " OR ".join(or_conditions)
 
             # 将OR条件与其他条件结合
-            params_str, query_params = self.format_search_params(params, param_type=param_type, collector=perm_collector)
-            query_params = perm_collector.get_params()
+            params_str, query_params = self.format_search_params(params, param_type=param_type, collector=collector)
+            query_params = collector.get_params()
             if params_str:
                 params_str = f"({params_str}) AND ({or_condition_str})"
             else:
@@ -284,8 +285,21 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
             if permission_params:
                 params_str = f"{params_str} AND {permission_params}"
         else:
-            # 原有逻辑
-            params_str, query_params = self.format_final_params(params, search_param_type=param_type, permission_params=permission_params)
+            params_str, _ = self.format_search_params(params, param_type=param_type, collector=collector)
+            if permission_params:
+                params_str = f"{params_str} AND {permission_params}" if params_str else permission_params
+            query_params = collector.get_params()
+
+        if condition_params:
+            condition_logic_name = "OR" if str(condition_logic or "AND").upper() == "OR" else "AND"
+            condition_str, _ = self.format_search_params(
+                list(condition_params),
+                param_type=condition_logic_name,
+                collector=collector,
+            )
+            if condition_str:
+                params_str = f"({params_str}) AND ({condition_str})" if params_str else condition_str
+                query_params = collector.get_params()
 
         params_str = f"WHERE {params_str}" if params_str else params_str
 
@@ -777,7 +791,7 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
             instance_names = perm_param.get("inst_names", [])
             if model_id and instance_names:
                 # 对于有具体实例权限的模型，只统计指定的实例
-                condition = f"(n.model_id = '{model_id}' AND n.inst_name IN {instance_names})"
+                condition = f"(n.model_id = '{model_id}' AND n.inst_uuid IN {instance_names})"
                 instance_conditions.append(condition)
                 model_list.append(model_id)
 

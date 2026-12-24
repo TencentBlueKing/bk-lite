@@ -40,6 +40,21 @@ class HighgoInfo:
             connect_timeout=self.timeout,
         )
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _read():
+            self._query("SELECT version() AS v")
+
+        try:
+            await asyncio.to_thread(_read)
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+
     def _query(self, sql, dbname=None):
         conn = self._connect(dbname=dbname)
         try:

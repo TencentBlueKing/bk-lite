@@ -99,8 +99,22 @@ def resolve_token(pk, *, allow_disabled=False, expected_url=None):
         raise ItsmError("ITSM 凭据不可用，请重新配置令牌") from None
 
 
+def _gateway_origin(url):
+    parsed = urlsplit(url or "")
+    port = parsed.port
+    if port in (None, 443):
+        port = None
+    return parsed.scheme, (parsed.hostname or "").lower(), port
+
+
+def _same_gateway(left, right):
+    return bool(left and right and _gateway_origin(left) == _gateway_origin(right))
+
+
 def _validate_target_change(instance, values, token):
     if not instance or instance.config.get("url") == values["url"]:
+        return
+    if _same_gateway(instance.config.get("url", ""), values["url"]):
         return
     links = AlertItsmTicket.objects.filter(connection=instance.reference)
     if links.filter(ticket_id__isnull=False).exists() or links.filter(current_execution__status__in=["running", "unknown"]).exists():
@@ -117,7 +131,10 @@ def _probe_configuration(instance, values):
     if not token:
         if not instance:
             raise serializers.ValidationError({"detail": "首次配置必须提供认证令牌"})
-        token = resolve_token(instance.pk, allow_disabled=True, expected_url=values["url"])
+        expected_url = values["url"]
+        if _same_gateway(instance.config.get("url", ""), values["url"]):
+            expected_url = instance.config.get("url")
+        token = resolve_token(instance.pk, allow_disabled=True, expected_url=expected_url)
     ItsmClient({"url": values["url"], "ca_pem": values.get("ca_pem", "")}, token=token).test_connection()
 
 
@@ -159,8 +176,11 @@ def save_configuration(team_id, data, operator):
                 raise serializers.ValidationError({"detail": "凭据加密失败，配置未保存"}) from None
         if not instance.encrypted_token:
             raise serializers.ValidationError({"detail": "首次配置必须提供认证令牌"})
+        previous_url = "" if created else instance.config.get("url", "")
         instance.name, instance.enabled, instance.config = name, enabled, values
         instance.save()
+        if previous_url and previous_url != values["url"] and _same_gateway(previous_url, values["url"]):
+            AlertItsmTicket.objects.filter(connection=instance.reference).update(instance_id=instance.connection_config()["instance_id"])
         record_operator_log_deferred_mirror(
             action=LogAction.MODIFY,
             target_type=LogTargetType.SYSTEM,

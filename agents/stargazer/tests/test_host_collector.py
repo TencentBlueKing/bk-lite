@@ -1212,6 +1212,15 @@ class TestAnsibleFailureSummary:
 
         assert classify_ansible_failure(summary) == expected
 
+    def test_winrm_rejected_credentials_are_authentication_failed_even_if_unreachable(self):
+        summary = {
+            "error": "ansible adhoc failed with exit code 4",
+            "host_status": "UNREACHABLE",
+            "stderr": "basic: the specified credentials were rejected by the server",
+        }
+
+        assert classify_ansible_failure(summary) == "authentication_failed"
+
     def test_logs_ssh_algorithm_mismatch_without_rewriting_unreachable_status(self, caplog):
         stderr = (
             "Failed to connect to the host via ssh: Unable to negotiate with the host port 22: "
@@ -1389,11 +1398,7 @@ class TestHostCollectorCredentialDecoding:
         assert config["host_credentials"][0]["password"] == "literal%23password"
 
 
-SOLARIS_LEGACY_SSH_EXTRA_ARGS = (
-    "-o KexAlgorithms=+diffie-hellman-group14-sha1 "
-    "-o HostKeyAlgorithms=+ssh-rsa "
-    "-o PubkeyAcceptedKeyTypes=+ssh-rsa"
-)
+SOLARIS_LEGACY_SSH_EXTRA_ARGS = "-o KexAlgorithms=+diffie-hellman-group14-sha1 " "-o HostKeyAlgorithms=+ssh-rsa " "-o PubkeyAcceptedKeyTypes=+ssh-rsa"
 
 
 class TestSolarisLegacySshArgs:

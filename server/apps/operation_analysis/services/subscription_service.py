@@ -224,22 +224,14 @@ class DashboardSubscriptionService:
         if transient:
             return "transient"
 
-        team_rules = rules.get("team") or []
-        try:
-            if current_team_id in {int(t) for t in team_rules}:
-                return "allowed"
-        except (TypeError, ValueError):
-            pass
+        from apps.core.utils.permission_utils import grant_team_ids
 
-        if include_children:
-            allowed_teams = set()
-            for item in team_rules:
-                try:
-                    allowed_teams.add(int(item))
-                except (TypeError, ValueError):
-                    continue
-            if allowed_teams & set(user_groups):
-                return "allowed"
+        allowed_teams = set(grant_team_ids(rules.get("team") or [], "View"))
+        if current_team_id in allowed_teams:
+            return "allowed"
+
+        if include_children and allowed_teams & set(user_groups):
+            return "allowed"
 
         instance_list = []
         for item in rules.get("instance") or []:

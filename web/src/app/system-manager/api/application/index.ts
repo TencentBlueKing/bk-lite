@@ -2,6 +2,7 @@ import useApiClient from '@/utils/request';
 export const useRoleApi = () => {
   const { get, post, put, del } = useApiClient();
   return {
+    getAccessibleGroups: async () => get('/system_mgmt/group_data_rule/accessible_groups/'),
     getRoles: async (params: any) => await post('/system_mgmt/role/search_role_list/', params),
     addRole: async (params: { client_id: string; name: string; description?: string }) =>
       await post('/system_mgmt/role/create_role/', params),

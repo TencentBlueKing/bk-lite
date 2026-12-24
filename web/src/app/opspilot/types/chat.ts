@@ -20,7 +20,7 @@ export type AgentStepProgressValue = AgentStepProgressData;
 export interface PlannedExecutionStepValue {
   phase: 'start' | 'end' | string;
   step_index: number;
-  total_steps: number;
+  total_steps?: number;
   objective: string;
   tools?: string[];
   tools_invoked?: string[];
@@ -29,7 +29,7 @@ export interface PlannedExecutionStepValue {
   error?: string;
 }
 
-/** DeepAgent 规划阶段状态（非思考内容，仅告诉用户「正在规划」） */
+/** 历史规划阶段状态（非思考内容，仅告诉用户「正在规划」） */
 export interface PlannedExecutionStatusValue {
   phase: 'planning' | 'replanning' | 'planned' | 'idle' | string;
   step_count?: number;
@@ -204,7 +204,12 @@ export interface RepairCommands extends RepairCommandsValue {
 }
 
 export interface CustomChatSSEProps {
-  handleSendMessage?: (message: string, currentMessages?: any[]) => Promise<{
+  testConversation?: {
+    skillId: number;
+    sessionId: string;
+    onSession: (sessionId: string) => void;
+  };
+  handleSendMessage?: (message: string, currentMessages?: any[], userMessage?: CustomChatMessage) => Promise<{
     url: string;
     payload: any;
     interruptRequest?: {
@@ -270,10 +275,4 @@ export interface AGUIMessage {
   code?: string;
   name?: string;
   value?: BrowserStepProgressValue | BrowserTaskReceivedValue | ApprovalRequestValue | UserChoiceRequestValue | AgentStepProgressValue | SubAgentProgressValue | SkillViewValue | ConfigAnalysisReportValue | PlannedExecutionStepValue | Record<string, unknown>;
-}
-
-export interface GuideParseResult {
-  text: string;
-  items: string[];
-  renderedHtml: string;
 }

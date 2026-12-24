@@ -6,13 +6,15 @@ AGUI协议聊天流式处理模块
 
 import json
 import re
-import threading
 import time
 import uuid
+from contextlib import aclosing
 
 from asgiref.sync import sync_to_async
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.harness.delivery import agui_stream
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.chain.entity import is_ephemeral_agui_custom_event
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import (
     append_exception_content,
@@ -28,7 +30,6 @@ from apps.opspilot.services.conversation_skill_package import try_commit_convers
 from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
-from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.run_locale import reset_run_locale, set_run_locale
 from apps.opspilot.utils.stream_common import make_sse_response
 from apps.opspilot.utils.stream_common import process_think_content as _process_think_content
@@ -388,6 +389,10 @@ def _handle_text_message_end_event(data_json: dict, state: dict, show_think: boo
 
 def _handle_agui_data_event(data_json: dict, state: dict, show_think: bool, enable_thinking_split: bool) -> tuple[str, list[str]]:
     event_type = data_json.get("type")
+    if event_type == "CUSTOM" and data_json.get("name") == "assistant_text_retract":
+        state["pending_content_events"].clear()
+        state["think_buffer"] = ""
+        state["in_think_block"] = False
     if event_type == "TEXT_MESSAGE_START":
         state["active_message_id"] = data_json.get("message_id")
         state["pending_content_events"].clear()
@@ -474,11 +479,8 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
             for event in events:
                 yield _build_sse_line(event)
             return
-        # F044: 把取模型 / 格式化参数 / 创建 Agent 实例（构造 request/graph）的同步前置工作
-        # 移入生成器内执行，经 sync_to_async 调用，避免在首个 flush 前阻塞请求线程，改善 TTFB。
-        # 仍处于 try 内，任何异常仍以原有 ERROR 事件形状返回，线缆形状不变。
         chat_kwargs = await sync_to_async(_prepare_agui_chat_kwargs, thread_sensitive=True)(params)
-        graph, request = await sync_to_async(create_agent_instance, thread_sensitive=True)(skill_type, chat_kwargs)
+        request = RunRequest(**chat_kwargs)
         token_usage_accumulator = TokenUsageAccumulator()
         accumulated_content = []
         state = _init_agui_stream_state()
@@ -494,11 +496,6 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
             accumulated_content.append(skill_view_event)
             yield _build_sse_line(skill_view_event)
 
-        # Wiki 知识库引用:chat_service.format_chat_server_kwargs 在 prepare 阶段已检索 wiki 文档
-        # 并把 citations 放入 extra_config["wiki_citations"],但 augment_prompt 不在 langgraph 节点
-        # coroutine 内,无法直接 dispatch_custom_event。这里在 AGUI 流开始前补一个 CUSTOM event,
-        # 前端 aguiMessageHandler.handleWikiCitations 监听 name === 'wiki_citations' 渲染 WikiCitations。
-        # 同步已有的 skill_view_event 模式;空列表不发送,避免空事件污染。
         wiki_citations = (request.extra_config or {}).get("wiki_citations")
         if wiki_citations:
             wiki_citations_event = {
@@ -510,35 +507,30 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
             accumulated_content.append(wiki_citations_event)
             yield _build_sse_line(wiki_citations_event)
 
-        logger.info(f"[AGUI Chat] 开始 graph.agui_stream, request_id={getattr(request, 'thread_id', '?')}")
         try:
-            async for sse_line in graph.agui_stream(
-                request,
-                token_usage_accumulator=token_usage_accumulator,
-            ):
-                # 中断由 graph SSE 主循环的 InterruptWatch 统一处理，此处不再每帧查库。
-                output_line = sse_line
-                immediate_lines = []
-                if sse_line.startswith("data: "):
-                    try:
-                        data_json = json.loads(sse_line[6:].strip())
-                        output_line, immediate_lines = _handle_agui_data_event(data_json, state, show_think, enable_thinking_split)
-                        if not is_ephemeral_agui_custom_event(data_json):
-                            accumulated_content.append(data_json)
-                    except (json.JSONDecodeError, ValueError) as parse_err:
-                        sample = sse_line[6:].strip()[:200]
-                        logger.warning(f"[AGUI Chat] 跳过无法解析的 SSE 行: {parse_err}; 内容样本: {sample!r}")
+            async with aclosing(agui_stream(request, token_usage_accumulator=token_usage_accumulator)) as frames:
+                async for sse_line in frames:
+                    output_line = sse_line
+                    immediate_lines = []
+                    if sse_line.startswith("data: "):
+                        try:
+                            data_json = json.loads(sse_line[6:].strip())
+                            output_line, immediate_lines = _handle_agui_data_event(data_json, state, show_think, enable_thinking_split)
+                            if not is_ephemeral_agui_custom_event(data_json):
+                                accumulated_content.append(data_json)
+                        except (json.JSONDecodeError, ValueError) as parse_err:
+                            logger.warning("event=agui_invalid_frame error_type=%s", type(parse_err).__name__)
 
-                for line in immediate_lines:
-                    yield line
+                    for line in immediate_lines:
+                        yield line
 
-                if output_line:
-                    yield output_line
+                    if output_line:
+                        yield output_line
         except Exception as stream_err:
             classification = classify_llm_error(stream_err)
             logger.error(
                 format_llm_failure_log(
-                    stage="agui_chat.graph_stream",
+                    stage="agui_chat.pi_stream",
                     classification=classification,
                     endpoint=summarize_llm_endpoint(request),
                 )
@@ -550,11 +542,9 @@ async def _generate_agui_stream(params, skill_name, skill_type, show_think, fina
         final_stats["llm_call_count"] = token_usage_accumulator.call_count
         final_stats["usage_calls"] = token_usage_accumulator.as_call_details()
         if final_stats["content"]:
-
-            def log_in_background():
-                _log_and_update_tokens_agui(final_stats, skill_name, skill_id, current_ip, kwargs, user_message, show_think, history_log)
-
-            threading.Thread(target=log_in_background, daemon=True).start()
+            await sync_to_async(_log_and_update_tokens_agui, thread_sensitive=True)(
+                final_stats, skill_name, skill_id, current_ip, kwargs, user_message, show_think, history_log
+            )
 
     except OrganizationChoiceRequired:
         raise

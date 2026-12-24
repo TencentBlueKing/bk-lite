@@ -25,10 +25,15 @@ describe('application association context hint', () => {
   });
 
   it('does not add a membership column', () => {
-    expect(page).not.toMatch(/dataIndex:\s*['"][^'"]*(membership|context_link|计入)[^'"]*['"]/);
+    const fields = Array.from(
+      page.matchAll(/(?:dataIndex:|tableColumn\()\s*['"]([^'"]+)['"]/g),
+      match => match[1],
+    );
+    expect(fields).toEqual([
+      'model_asst_id', 'src_model_id', 'dst_model_id', 'mapping',
+      'quick_filter', 'required', 'island_count', 'asst_id',
+    ]);
     expect(page).not.toContain('计入应用成员');
-    expect(page).toContain("dataIndex: 'required'");
-    expect(page).toContain("dataIndex: 'island_count'");
   });
 
   it('puts the override in More and calls the context link API', () => {

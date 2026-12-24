@@ -2,7 +2,7 @@
 
 from rest_framework import serializers
 
-from apps.core.openapi.serializers import OpenAPIRequestSerializer, PaginatedRequestSerializer
+from apps.core.openapi.serializers import OpenAPIDateTimeField, OpenAPIRequestSerializer, PaginatedRequestSerializer
 from apps.log.utils.locale_text import serializer_text
 
 
@@ -18,9 +18,14 @@ class LogSearchQuerySerializer(OpenAPIRequestSerializer):
     """日志检索。时间窗最长 1 小时，单次最多 100 条。"""
 
     log_group_id = serializers.CharField(max_length=200)
-    start = serializers.DateTimeField()
-    end = serializers.DateTimeField()
-    query = serializers.CharField(required=False, default="*", max_length=512)
+    start = OpenAPIDateTimeField()
+    end = OpenAPIDateTimeField()
+    query = serializers.CharField(
+        required=False,
+        default="*",
+        max_length=512,
+        help_text="LogsQL。单独的 ERROR、WARN 这类级别词会同时匹配 level 字段和正文。",
+    )
     limit = serializers.IntegerField(required=False, default=20, min_value=1, max_value=100)
 
 

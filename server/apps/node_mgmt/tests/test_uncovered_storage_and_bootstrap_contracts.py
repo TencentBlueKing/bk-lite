@@ -5,22 +5,12 @@ import io
 import pytest
 
 from apps.core.utils.crypto.aes_crypto import AESCryptor
-from apps.node_mgmt.constants.cloudregion_service import (
-    CloudRegionServiceConstants,
-)
-from apps.node_mgmt.constants.database import (
-    CloudRegionConstants,
-    EnvVariableConstants,
-)
+from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
+from apps.node_mgmt.constants.database import CloudRegionConstants, EnvVariableConstants
 from apps.node_mgmt.management.services.node_init.cloud_init import cloud_init
-from apps.node_mgmt.models.cloud_region import (
-    CloudRegion,
-    CloudRegionService,
-    SidecarEnv,
-)
+from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService, SidecarEnv
 from apps.node_mgmt.utils import s3
 from apps.rpc import object_store
-
 
 pytestmark = pytest.mark.unit
 
@@ -104,9 +94,7 @@ async def test_storage_download_delete_and_listing_close_their_connections(
         "agent.tar.gz",
     )
     await s3.delete_s3_file("packages/agent")
-    assert await s3.list_s3_files() == [
-        {"name": "agent.tar.gz", "size": 11}
-    ]
+    assert await s3.list_s3_files() == [{"name": "agent.tar.gz", "size": 11}]
 
     assert [instance.calls for instance in fake_jetstream] == [
         [("connect",), ("get", "packages/agent"), ("close",)],
@@ -143,18 +131,20 @@ def test_cloud_init_is_idempotent_and_classifies_environment_values(
     monkeypatch.setenv("DEFAULT_ZONE_VAR_NATS_TLS_CA", "certificate")
 
     cloud_init()
+    region = CloudRegion.objects.get(pk=CloudRegionConstants.DEFAULT_CLOUD_REGION_ID)
+    region.name = "renamed-default-zone"
+    region.introduction = "renamed introduction"
+    region.save(update_fields=["name", "introduction"])
     monkeypatch.setenv("DEFAULT_ZONE_VAR_TDD_NORMAL", "updated-plain")
     monkeypatch.setenv("DEFAULT_ZONE_VAR_TDD_PASSWORD", "updated-secret")
     cloud_init()
 
-    region = CloudRegion.objects.get(
-        pk=CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
-    )
-    assert region.name == CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME
+    region.refresh_from_db()
+    assert region.name == "renamed-default-zone"
+    assert region.introduction == "renamed introduction"
+    assert region.zone_name == CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME
     services = CloudRegionService.objects.filter(cloud_region=region)
-    assert set(services.values_list("name", flat=True)) == set(
-        CloudRegionServiceConstants.SERVICES
-    )
+    assert set(services.values_list("name", flat=True)) == set(CloudRegionServiceConstants.SERVICES)
     assert services.filter(
         status=CloudRegionServiceConstants.NORMAL,
         deployed_status=CloudRegionServiceConstants.DEPLOYED,
@@ -171,6 +161,4 @@ def test_cloud_init_is_idempotent_and_classifies_environment_values(
     assert values["TDD_NORMAL"].type == EnvVariableConstants.TYPE_NORMAL
     assert values["NATS_TLS_CA"].type == EnvVariableConstants.TYPE_TEXT
     assert values["TDD_PASSWORD"].type == EnvVariableConstants.TYPE_SECRET
-    assert (
-        AESCryptor().decode(values["TDD_PASSWORD"].value) == "updated-secret"
-    )
+    assert AESCryptor().decode(values["TDD_PASSWORD"].value) == "updated-secret"

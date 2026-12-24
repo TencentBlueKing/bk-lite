@@ -14,11 +14,11 @@ from asgiref.sync import sync_to_async
 from django.core.cache import cache
 from langchain_core.messages import AIMessage, AIMessageChunk, HumanMessage, SystemMessage, ToolMessage
 from pydantic import BaseModel, Field, ValidationError
+from pydantic.json_schema import SkipJsonSchema
 
-from apps.opspilot.metis.llm.agent.tool_execution_planner import attachment_delivery_receipt
-from apps.opspilot.metis.llm.chain.nested_stream import isolated_child_callback_context
 from apps.opspilot.metis.llm.chain.token_utils import count_llm_request_tokens
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import LLM_ERROR_TIMEOUT, classify_llm_error
+from apps.opspilot.metis.llm.common.tool_receipts import attachment_delivery_receipt
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
 from apps.opspilot.utils.pending_question import PENDING_QUESTION_TTL_SECONDS, job_confirmation_owner, resolve_conversation_key_from_mapping
 
@@ -42,18 +42,33 @@ class JobReportFindingFields(BaseModel):
 
 class JobReportFinding(JobReportFindingFields):
     evidence: str = Field(min_length=1, max_length=_EVIDENCE_LENGTH, description="逐字引用单个目标成功采集的 stdout，保留值与单位")
+    evidence_source: SkipJsonSchema[str] = Field(default="", exclude_if=lambda value: not value)
 
 
-class JobReportDraft(BaseModel):
+class JobReportFields(BaseModel):
     title: str = Field(min_length=1, max_length=100)
     summary: str = Field(min_length=1, max_length=_SUMMARY_LENGTH)
-    findings: list[JobReportFinding] = Field(min_length=1, max_length=16)
     limitations: list[str] = Field(default_factory=list, max_length=10)
 
 
-class JobReportFindingRepair(JobReportFindingFields):
+class JobReportDraft(JobReportFields):
+    findings: list[JobReportFinding] = Field(min_length=1, max_length=16)
+
+
+class IndexedFinding(JobReportFindingFields):
+    evidence_id: int = Field(ge=1, strict=True, description="支持本条判断的作业输出或已读取补充证据的行首编号")
+
+
+class IndexedReport(JobReportFields):
+    findings: list[IndexedFinding] = Field(min_length=1, max_length=16)
+
+    def resolve(self, evidence: "ReportEvidence") -> JobReportDraft:
+        findings = [evidence.resolve(item) for item in self.findings]
+        return JobReportDraft(findings=findings, **self.model_dump(exclude={"findings"}))
+
+
+class JobReportFindingRepair(IndexedFinding):
     index: int = Field(ge=1, le=16, description="待修条目的原始序号")
-    evidence_id: int = Field(ge=1, description="回执输出中能够支持本条判断的证据编号")
 
 
 class JobReportRepair(BaseModel):
@@ -70,6 +85,45 @@ class JobReportTask(BaseModel):
     collection_verified: bool = False
     draft: JobReportDraft | None = None
     analysis_draft: JobReportDraft | None = None
+
+
+class ReportEvidence:
+    """本轮宿主提供给 Pi 的编号索引。仅选中的引文和来源随已核验草稿保存。"""
+
+    def __init__(self, report: JobReportTask, stdout: dict[int, str]):
+        self._binding = (report.execution_id, report.task_id)
+        self._stdout = stdout
+        self._supplements: dict[int, tuple[str, str]] = {}
+
+    def add(self, source: str, text: str, *, max_chars: int | None = None) -> str:
+        if not source.strip():
+            raise ValueError("补充证据缺少来源")
+        if max_chars is not None and len(text) > max_chars:
+            raise ValueError("补充证据超出单次读取限制")
+        pending = {}
+        size = 0
+        for line in text.splitlines():
+            for start in range(0, len(line), _EVIDENCE_LENGTH):
+                quote = line[start : start + _EVIDENCE_LENGTH]
+                if not quote.strip():
+                    continue
+                index = len(self._stdout) + len(self._supplements) + len(pending) + 1
+                size += len(str(index)) + 2 + len(quote) + bool(pending)
+                if max_chars is not None and size > max_chars:
+                    raise ValueError("补充证据超出单次读取限制")
+                pending[index] = (source, quote)
+        self._supplements.update(pending)
+        return "\n".join(f"{index}: {quote}" for index, (_, quote) in pending.items())
+
+    def resolve(self, item: IndexedFinding) -> JobReportFinding:
+        if item.evidence_id in self._stdout:
+            source, quote = "", self._stdout[item.evidence_id]
+        else:
+            source, quote = self._supplements[item.evidence_id]
+        return JobReportFinding(evidence=quote, evidence_source=source, **item.model_dump(exclude={"evidence_id"}))
+
+    def supports(self, report: JobReportTask, finding: JobReportFinding) -> bool:
+        return self._binding == (report.execution_id, report.task_id) and (finding.evidence_source, finding.evidence) in self._supplements.values()
 
 
 _submitting_report: ContextVar[tuple[str, str] | None] = ContextVar("opspilot_submitting_report", default=None)
@@ -221,19 +275,21 @@ async def _collect_report_stream(model, messages: list, config: dict) -> tuple[s
     return "".join(parts).strip(), ""
 
 
-def _has_report_evidence(finding: JobReportFinding, sources: list[str]) -> bool:
+def _has_report_evidence(finding: JobReportFinding, sources: list[str], *, report=None, evidence=None) -> bool:
+    if finding.evidence_source:
+        return evidence is not None and evidence.supports(report, finding)
     quoted = _lines(finding.evidence)
     return bool(quoted and any(quoted in source for source in sources))
 
 
-def _indexed_receipt(receipt: dict) -> tuple[dict, dict[int, str]]:
+def indexed_report_receipt(receipt: dict) -> tuple[dict, dict[int, str]]:
     targets = []
     evidence = {}
     for target in receipt.get("targets") or []:
         if not isinstance(target, dict):
             continue
         indexed = dict(target)
-        if isinstance(target.get("stdout"), str):
+        if _collected_report_targets([target]):
             snippets = []
             for line in target["stdout"].splitlines():
                 for snippet in wrap(_lines(line), width=_EVIDENCE_LENGTH, break_on_hyphens=False):
@@ -267,79 +323,76 @@ async def _draft_report(
     indexed_receipt, evidence = None, {}
     try:
         async with asyncio.timeout(120):
-            with isolated_child_callback_context():
-                runnable_config = {**config, "callbacks": []}
-                while True:
-                    pending = (
-                        {index: item for index, item in enumerate(draft.findings, 1) if not _has_report_evidence(item, sources)} if draft else {}
+            runnable_config = {**config, "callbacks": []}
+            while True:
+                pending = {index: item for index, item in enumerate(draft.findings, 1) if not _has_report_evidence(item, sources)} if draft else {}
+                if draft and not pending:
+                    if repaired:
+                        summary = "\n".join(f"- {_lines(item.area)}：{_lines(item.assessment)}" for item in draft.findings)
+                        if len(summary) > _SUMMARY_LENGTH:
+                            note = "\n- 其余发现见报告正文。"
+                            summary = summary[: _SUMMARY_LENGTH - len(note)].rsplit("\n", 1)[0] + note
+                        draft = draft.model_copy(update={"summary": summary})
+                    return draft, ""
+                if pending:
+                    reason = f"第{'、'.join(map(str, pending))}条发现的引用不在作业回执中"
+                    if checkpoint is not None and not await checkpoint(draft):
+                        return None, "本会话已切换到另一项报告任务"
+                schema_type = JobReportRepair if pending else JobReportDraft
+                instruction = "严格按这个 JSON Schema 返回完整 JSON，不要 Markdown 围栏。\n"
+                if pending:
+                    items = [{"index": index, **item.model_dump()} for index, item in pending.items()]
+                    if indexed_receipt is None:
+                        indexed_receipt, evidence = indexed_report_receipt(receipt)
+                    instruction = (
+                        "只为以下序号提供替换项。保留原序号，从回执输出中选一行能支持判断的证据，填写行首的 evidence_id。\n"
+                        "如果原判断的对象、值或单位无证据支持，按实际证据改写判断和建议。\n"
+                        f"待修条目：{json.dumps({'findings': items}, ensure_ascii=False)}\n{instruction}"
                     )
-                    if draft and not pending:
-                        if repaired:
-                            summary = "\n".join(f"- {_lines(item.area)}：{_lines(item.assessment)}" for item in draft.findings)
-                            if len(summary) > _SUMMARY_LENGTH:
-                                note = "\n- 其余发现见报告正文。"
-                                summary = summary[: _SUMMARY_LENGTH - len(note)].rsplit("\n", 1)[0] + note
-                            draft = draft.model_copy(update={"summary": summary})
-                        return draft, ""
-                    if pending:
-                        reason = f"第{'、'.join(map(str, pending))}条发现的引用不在作业回执中"
-                        if checkpoint is not None and not await checkpoint(draft):
-                            return None, "本会话已切换到另一项报告任务"
-                    schema_type = JobReportRepair if pending else JobReportDraft
-                    instruction = "严格按这个 JSON Schema 返回完整 JSON，不要 Markdown 围栏。\n"
-                    if pending:
-                        items = [{"index": index, **item.model_dump()} for index, item in pending.items()]
-                        if indexed_receipt is None:
-                            indexed_receipt, evidence = _indexed_receipt(receipt)
-                        instruction = (
-                            "只为以下序号提供替换项。保留原序号，从回执输出中选一行能支持判断的证据，填写行首的 evidence_id。\n"
-                            "如果原判断的对象、值或单位无证据支持，按实际证据改写判断和建议。\n"
-                            f"待修条目：{json.dumps({'findings': items}, ensure_ascii=False)}\n{instruction}"
-                        )
-                    else:
-                        instruction = "evidence 逐字引用回执中的一行或一小段。\n" + instruction
+                else:
+                    instruction = "evidence 逐字引用回执中的一行或一小段。\n" + instruction
+                if format_failed:
+                    instruction = "上次没有返回符合要求的完整 JSON。请按此结构重新输出。\n" + instruction
+                schema = json.dumps(schema_type.model_json_schema(), ensure_ascii=False)
+                data = {"request": report.request, "job_receipt": indexed_receipt if pending else receipt}
+                messages = [
+                    system_message,
+                    HumanMessage(content=json.dumps(data, ensure_ascii=False)),
+                    HumanMessage(content=instruction + schema),
+                ]
+                if type(input_budget) is int and input_budget > 0 and count_llm_request_tokens(messages) > input_budget:
+                    return None, "报告分析请求超过当前模型的输入窗口"
+                text, stream_failure = await _collect_report_stream(model, messages, runnable_config)
+                if stream_failure:
+                    return None, stream_failure
+                try:
+                    json_block = _JSON_FENCE.fullmatch(text)
+                    result = schema_type.model_validate_json(json_block[1] if json_block else text)
+                except ValidationError:
+                    reason = "报告草稿校验失败，缺少完整 JSON、结论、证据或建议"
                     if format_failed:
-                        instruction = "上次没有返回符合要求的完整 JSON。请按此结构重新输出。\n" + instruction
-                    schema = json.dumps(schema_type.model_json_schema(), ensure_ascii=False)
-                    data = {"request": report.request, "job_receipt": indexed_receipt if pending else receipt}
-                    messages = [
-                        system_message,
-                        HumanMessage(content=json.dumps(data, ensure_ascii=False)),
-                        HumanMessage(content=instruction + schema),
-                    ]
-                    if type(input_budget) is int and input_budget > 0 and count_llm_request_tokens(messages) > input_budget:
-                        return None, "报告分析请求超过当前模型的输入窗口"
-                    text, stream_failure = await _collect_report_stream(model, messages, runnable_config)
-                    if stream_failure:
-                        return None, stream_failure
-                    try:
-                        json_block = _JSON_FENCE.fullmatch(text)
-                        result = schema_type.model_validate_json(json_block[1] if json_block else text)
-                    except ValidationError:
-                        reason = "报告草稿校验失败，缺少完整 JSON、结论、证据或建议"
-                        if format_failed:
-                            return None, reason
-                        format_failed = True
-                        continue
-                    format_failed = False
-                    if isinstance(result, JobReportDraft):
-                        draft = result
-                        continue
-
-                    updated = list(draft.findings)
-                    remaining = set(pending)
-                    for item in result.findings:
-                        quote = evidence.get(item.evidence_id)
-                        if item.index not in remaining or not quote:
-                            continue
-                        replacement = JobReportFinding(evidence=quote, **item.model_dump(exclude={"index", "evidence_id"}))
-                        if _has_report_evidence(replacement, sources):
-                            updated[item.index - 1] = replacement
-                            remaining.remove(item.index)
-                    if len(remaining) == len(pending):
                         return None, reason
-                    draft = draft.model_copy(update={"findings": updated})
-                    repaired = True
+                    format_failed = True
+                    continue
+                format_failed = False
+                if isinstance(result, JobReportDraft):
+                    draft = result
+                    continue
+
+                updated = list(draft.findings)
+                remaining = set(pending)
+                for item in result.findings:
+                    quote = evidence.get(item.evidence_id)
+                    if item.index not in remaining or not quote:
+                        continue
+                    replacement = JobReportFinding(evidence=quote, **item.model_dump(exclude={"index", "evidence_id"}))
+                    if _has_report_evidence(replacement, sources):
+                        updated[item.index - 1] = replacement
+                        remaining.remove(item.index)
+                if len(remaining) == len(pending):
+                    return None, reason
+                draft = draft.model_copy(update={"findings": updated})
+                repaired = True
     except TimeoutError:
         return None, f"分析作业回执超时{f'，上一轮结果为{reason}' if reason else ''}"
     except Exception as exc:
@@ -357,7 +410,8 @@ def _report_markdown(report: JobReportTask) -> str:
     parts.extend(["## 结论", draft.summary, "## 配置分析与建议"])
     for item in draft.findings:
         evidence = _lines(item.evidence).replace("`", "'")
-        parts.extend((f"### {_lines(item.area)}", f"实测证据：`{evidence}`", f"判断：{item.assessment}", f"建议：{item.recommendation}"))
+        label = f"补充证据（{item.evidence_source}）" if item.evidence_source else "实测证据"
+        parts.extend((f"### {_lines(item.area)}", f"{label}：`{evidence}`", f"判断：{item.assessment}", f"建议：{item.recommendation}"))
     if draft.limitations:
         parts.extend(["## 尚需核实", *(f"- {_lines(item)}" for item in draft.limitations if item.strip())])
     return "\n\n".join(parts)
@@ -398,7 +452,7 @@ def _delivered_report_answer(job: str, report: JobReportTask) -> str:
     return "\n\n".join(parts)
 
 
-async def deliver_job_report(*, scope, report, config, model, publisher, receipt, allow_query, progress) -> tuple[list, str, str]:
+async def deliver_job_report(*, scope, report, config, model, publisher, receipt, allow_query, progress, evidence=None) -> tuple[list, str, str]:
     """Return attachment messages, the user conclusion and an optional plan failure reason."""
     job = f"作业 #{report.task_id}"
     if publisher is None:
@@ -445,7 +499,7 @@ async def deliver_job_report(*, scope, report, config, model, publisher, receipt
             draft, reason = await _draft_report(model, config, report, report_receipt, sources, checkpoint=save_checkpoint)
             if draft is None:
                 return [], f"{job}已返回，报告分析尚未完成。{reason}。回复「继续」可沿用这份回执。", reason
-        elif not all(_has_report_evidence(finding, sources) for finding in draft.findings):
+        elif not all(_has_report_evidence(finding, sources, report=report, evidence=evidence) for finding in draft.findings):
             return _no_report_data(job, report.task_id, status, "已保存草稿的引用缺少对应的采集输出")
 
         current = await restore_job_report(scope)
@@ -477,12 +531,12 @@ async def deliver_job_report(*, scope, report, config, model, publisher, receipt
             "execution_id": report.execution_id,
             "attachment_id": REPORT_ATTACHMENT_ID,
             "attachment_run_token": f"job-report:{report.execution_id}",
+            "attachment_versioning": False,
         },
         "callbacks": [],
     }
     try:
-        with isolated_child_callback_context():
-            result = await publisher.ainvoke({"type": "tool_call", "name": REPORT_TOOL, "args": arguments, "id": call_id}, config=publish_config)
+        result = await publisher.ainvoke({"type": "tool_call", "name": REPORT_TOOL, "args": arguments, "id": call_id}, config=publish_config)
     except Exception as exc:
         reason = f"附件发布失败（{type(exc).__name__}）"
         return [], f"{job}的分析已保存。{reason}。回复「继续」可重新发布这份报告。", reason

@@ -4,11 +4,31 @@ from functools import partial
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
 from apps.core.operation_log import OperationAction
+from apps.monitor.nats.monitor import (
+    get_host_resource_snapshot,
+    get_host_resource_top_by_time,
+    monitor_instance_metrics,
+    query_latest_active_alerts,
+    query_monitor_alert_segments,
+    summarize_metric_trend,
+)
+from apps.monitor.nats.policy_admin import (
+    get_monitor_instance_policy,
+    get_monitor_policy_group,
+    get_standalone_monitor_policy,
+    list_monitor_condition_metrics,
+    list_monitor_policy_groups,
+    list_standalone_monitor_policies,
+)
+from apps.monitor.nats.policy_admin_write import apply_monitor_policy_change, preview_monitor_policy_change
 from apps.monitor.openapi_serializers import (
     MonitorClusterCollectorCreateSerializer,
     MonitorClusterInstallCommandSerializer,
     MonitorClusterStatusQuerySerializer,
     MonitorConditionMetricQuerySerializer,
+    MonitorHostSnapshotQuerySerializer,
+    MonitorHostTopQuerySerializer,
+    MonitorInstanceMetricsQuerySerializer,
     MonitorInstanceQuerySerializer,
     MonitorIntegrationCreateSerializer,
     MonitorIntegrationDeleteSerializer,
@@ -16,10 +36,21 @@ from apps.monitor.openapi_serializers import (
     MonitorMetricNameRangeQuerySerializer,
     MonitorMetricQuerySerializer,
     MonitorMetricRangeQuerySerializer,
+    MonitorMetricTrendQuerySerializer,
     MonitorMetricValueQuerySerializer,
     MonitorObjectQuerySerializer,
     MonitorPluginFormQuerySerializer,
     MonitorPluginQuerySerializer,
+    MonitorPolicyAdminApplySerializer,
+    MonitorPolicyAdminConditionMetricsSerializer,
+    MonitorPolicyAdminGroupListSerializer,
+    MonitorPolicyAdminGroupQuerySerializer,
+    MonitorPolicyAdminInstanceQuerySerializer,
+    MonitorPolicyAdminPreviewSerializer,
+    MonitorPolicyAdminStandaloneListSerializer,
+    MonitorPolicyAdminStandaloneQuerySerializer,
+    MonitorPolicyAlertQuerySerializer,
+    MonitorPolicyAlertSegmentQuerySerializer,
     MonitorPolicyChangeApplySerializer,
     MonitorPolicyChangePreviewSerializer,
     MonitorPolicyGroupQuerySerializer,
@@ -602,3 +633,368 @@ def openapi_preview_delete_standalone(payload, organization_id=None, *, team=Non
 )
 def openapi_apply_delete_standalone(payload, confirm_token, organization_id=None, *, team=None, user_info=None):
     return _apply_change("delete_standalone", payload, confirm_token, organization_id, team, user_info)
+
+
+def _monitor_actor(user_info, team):
+    payload = dict(user_info or {})
+    ids = list(team or [])
+    payload["team"] = ids[0] if ids else None
+    payload["include_children"] = bool(payload.get("include_children", False))
+    return payload
+
+
+def _time_text(value):
+    if hasattr(value, "isoformat"):
+        return value.isoformat()
+    return value
+
+
+def _present(**fields):
+    return {key: value for key, value in fields.items() if value is not None}
+
+
+_QUERY_SCOPE = "组织口径：按调用人的活动组织和包含子组织标记过滤"
+
+
+@openapi_expose(
+    path="monitor/metrics/trend",
+    method="GET",
+    schema=MonitorMetricTrendQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"汇总指标趋势，不返回原始点（{_QUERY_SCOPE}）",
+)
+def openapi_metric_trend(
+    monitor_obj_id,
+    metric,
+    lookback_days=None,
+    horizon_days=None,
+    threshold=None,
+    instance_ids=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    return summarize_metric_trend(
+        _present(
+            monitor_obj_id=monitor_obj_id,
+            metric=metric,
+            lookback_days=lookback_days,
+            horizon_days=horizon_days,
+            threshold=threshold,
+            instance_ids=instance_ids,
+        ),
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+@openapi_expose(
+    path="monitor/hosts/snapshot",
+    method="GET",
+    schema=MonitorHostSnapshotQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"查询主机资源快照（{_QUERY_SCOPE}）",
+)
+def openapi_host_snapshot(scope="", instance_ids=None, start=None, end=None, *, team=None, user_info=None):
+    window = [_time_text(start), _time_text(end)] if start is not None and end is not None else None
+    return get_host_resource_snapshot(
+        scope=scope,
+        instance_ids=instance_ids or [],
+        time=window,
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+@openapi_expose(
+    path="monitor/hosts/top",
+    method="GET",
+    schema=MonitorHostTopQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"按明确起止时间排主机资源（{_QUERY_SCOPE}）",
+)
+def openapi_host_top(metric_type, start, end, aggregation="", limit=None, *, team=None, user_info=None):
+    return get_host_resource_top_by_time(
+        metric_type,
+        start=_time_text(start),
+        end=_time_text(end),
+        aggregation=aggregation or None,
+        limit=limit,
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+@openapi_expose(
+    path="monitor/instances/metrics",
+    method="GET",
+    schema=MonitorInstanceMetricsQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"查询一个监控实例上的指标（{_QUERY_SCOPE}）",
+)
+def openapi_instance_metrics(
+    monitor_obj_id,
+    instance_id,
+    page=1,
+    page_size=20,
+    only_with_data=False,
+    lookback="1h",
+    *,
+    team=None,
+    user_info=None,
+):
+    return monitor_instance_metrics(
+        _present(
+            monitor_obj_id=monitor_obj_id,
+            instance_id=instance_id,
+            page=page,
+            page_size=page_size,
+            only_with_data=only_with_data,
+            lookback=lookback,
+        ),
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+@openapi_expose(
+    path="monitor/policy-alerts/active",
+    method="GET",
+    schema=MonitorPolicyAlertQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"查询仍在活动的策略告警（{_QUERY_SCOPE}）",
+)
+def openapi_active_policy_alerts(
+    page=1,
+    page_size=20,
+    monitor_obj_id=None,
+    instance_ids=None,
+    level=None,
+    alert_type=None,
+    order="",
+    limit=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    del page, page_size
+    return query_latest_active_alerts(
+        _present(
+            monitor_obj_id=monitor_obj_id,
+            instance_ids=instance_ids,
+            level=level,
+            alert_type=alert_type,
+            order=order or None,
+            limit=limit,
+        ),
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+@openapi_expose(
+    path="monitor/policy-alerts/segments",
+    method="GET",
+    schema=MonitorPolicyAlertSegmentQuerySerializer,
+    inject="team_list_with_user",
+    permission="view_list-View",
+    permission_app="monitor",
+    summary=f"查询策略告警时间段（{_QUERY_SCOPE}）",
+)
+def openapi_policy_alert_segments(
+    monitor_obj_id,
+    start,
+    end,
+    page=1,
+    page_size=20,
+    instance_ids=None,
+    level=None,
+    alert_type=None,
+    order="",
+    limit=None,
+    instance_id="",
+    status=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    del order, limit
+    return query_monitor_alert_segments(
+        _present(
+            monitor_obj_id=monitor_obj_id,
+            start=_time_text(start),
+            end=_time_text(end),
+            page=page,
+            page_size=page_size,
+            instance_ids=instance_ids,
+            instance_id=instance_id or None,
+            status=status,
+            level=level,
+            alert_type=alert_type,
+        ),
+        user_info=_monitor_actor(user_info, team),
+    )
+
+
+_POLICY_ADMIN_SCOPE = "组织口径：按调用人的活动组织和包含子组织标记过滤。子组织只读"
+
+
+_POLICY_WRITE_PERMISSION = "strategy_list-Add,strategy_list-Edit,strategy_list-Delete"
+
+
+def _unwrap_nats(result):
+    if isinstance(result, dict) and result.get("result") is False:
+        return result
+    if isinstance(result, dict) and "data" in result:
+        return result["data"]
+    return result
+
+
+@openapi_expose(
+    path="monitor/policy-admin/groups",
+    method="GET",
+    schema=MonitorPolicyAdminGroupListSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"列出当前组织可见的监控策略组，不含规则正文（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_list_policy_admin_groups(
+    page=1,
+    page_size=20,
+    name="",
+    monitor_object_id=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    return _unwrap_nats(
+        list_monitor_policy_groups(
+            monitor_object_id=monitor_object_id,
+            name=name or None,
+            page=page,
+            page_size=page_size,
+            user_info=_monitor_actor(user_info, team),
+        )
+    )
+
+
+@openapi_expose(
+    path="monitor/policy-admin/group",
+    method="GET",
+    schema=MonitorPolicyAdminGroupQuerySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"查看一个策略组的规则、检测频率和通知（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_get_policy_admin_group(group_id, *, team=None, user_info=None):
+    return _unwrap_nats(get_monitor_policy_group(group_id=group_id, user_info=_monitor_actor(user_info, team)))
+
+
+@openapi_expose(
+    path="monitor/policy-admin/standalone-policies",
+    method="GET",
+    schema=MonitorPolicyAdminStandaloneListSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"列出单策略。组内规则不在这里（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_list_policy_admin_standalone(
+    page=1,
+    page_size=20,
+    name="",
+    monitor_object_id=None,
+    instance_id=None,
+    *,
+    team=None,
+    user_info=None,
+):
+    return _unwrap_nats(
+        list_standalone_monitor_policies(
+            monitor_object_id=monitor_object_id,
+            name=name or None,
+            instance_id=instance_id or None,
+            page=page,
+            page_size=page_size,
+            user_info=_monitor_actor(user_info, team),
+        )
+    )
+
+
+@openapi_expose(
+    path="monitor/policy-admin/standalone-policy",
+    method="GET",
+    schema=MonitorPolicyAdminStandaloneQuerySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"查看一条单策略的告警条件。组内规则拒绝并带回策略组编号（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_get_policy_admin_standalone(policy_id, *, team=None, user_info=None):
+    return _unwrap_nats(get_standalone_monitor_policy(policy_id=policy_id, user_info=_monitor_actor(user_info, team)))
+
+
+@openapi_expose(
+    path="monitor/policy-admin/instance-policy",
+    method="GET",
+    schema=MonitorPolicyAdminInstanceQuerySerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"查看一台实例所在的策略组和覆盖它的单策略（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_get_policy_admin_instance(instance_id, *, team=None, user_info=None):
+    return _unwrap_nats(get_monitor_instance_policy(instance_id=instance_id, user_info=_monitor_actor(user_info, team)))
+
+
+@openapi_expose(
+    path="monitor/policy-admin/condition-metrics",
+    method="GET",
+    schema=MonitorPolicyAdminConditionMetricsSerializer,
+    inject="team_list_with_user",
+    permission="strategy_list-View",
+    permission_app="monitor",
+    summary=f"列出某个监控对象上可以用来编写告警条件的指标，不含查询语句（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_list_policy_admin_condition_metrics(monitor_object_id, *, team=None, user_info=None):
+    return _unwrap_nats(list_monitor_condition_metrics(monitor_object_id=monitor_object_id, user_info=_monitor_actor(user_info, team)))
+
+
+@openapi_expose(
+    path="monitor/policy-admin/preview",
+    method="POST",
+    schema=MonitorPolicyAdminPreviewSerializer,
+    inject="team_list_with_user",
+    permission=_POLICY_WRITE_PERMISSION,
+    permission_app="monitor",
+    summary=f"预览一次监控策略修改，不保存，并返回 confirm_token（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_preview_policy_admin_change(action, payload, *, team=None, user_info=None):
+    return _unwrap_nats(preview_monitor_policy_change(action=action, payload=payload, user_info=_monitor_actor(user_info, team)))
+
+
+@openapi_expose(
+    path="monitor/policy-admin/apply",
+    method="POST",
+    schema=MonitorPolicyAdminApplySerializer,
+    inject="team_list_with_user",
+    permission=_POLICY_WRITE_PERMISSION,
+    permission_app="monitor",
+    summary=f"按预览时的同一份 action、payload 和 confirm_token 保存监控策略（{_POLICY_ADMIN_SCOPE}）",
+)
+def openapi_apply_policy_admin_change(action, payload, confirm_token, *, team=None, user_info=None):
+    return _unwrap_nats(
+        apply_monitor_policy_change(
+            action=action,
+            payload=payload,
+            confirm_token=confirm_token,
+            user_info=_monitor_actor(user_info, team),
+        )
+    )

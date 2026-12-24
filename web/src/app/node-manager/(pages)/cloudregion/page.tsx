@@ -106,31 +106,40 @@ const CloudRegion = () => {
   const buildCloudRegionMenuItems = (
     data: CloudRegionItem
   ): MoreActionsDropdownItem[] | undefined => {
-    if (data?.is_default) return undefined;
-    return [
+    const items: MoreActionsDropdownItem[] = [
       {
         key: 'edit',
         label: t('common.edit'),
         permission: 'Edit',
         onClick: () =>
-          openModal({ title: 'editform', type: 'edit', form: data }),
-      },
-      {
-        key: 'delete',
-        label: t('common.delete'),
-        permission: 'Delete',
-        danger: true,
-        confirm: {
-          title: t('node-manager.cloudregion.deleteform.title'),
-          content: t('node-manager.cloudregion.deleteform.deleteInfo'),
-        },
-        onClick: async () => {
-          await deleteCloudRegion(data.id);
-          message.success(t('common.successfullyDeleted'));
-          fetchCloudRegions();
-        },
+          openModal({
+            title: 'editform',
+            type: 'edit',
+            form: {
+              ...data,
+              name: data.originalName,
+              introduction: data.originalDescription,
+            },
+          }),
       },
     ];
+    if (data?.is_default) return items;
+    items.push({
+      key: 'delete',
+      label: t('common.delete'),
+      permission: 'Delete',
+      danger: true,
+      confirm: {
+        title: t('node-manager.cloudregion.deleteform.title'),
+        content: t('node-manager.cloudregion.deleteform.deleteInfo'),
+      },
+      onClick: async () => {
+        await deleteCloudRegion(data.id);
+        message.success(t('common.successfullyDeleted'));
+        fetchCloudRegions();
+      },
+    });
+    return items;
   };
 
   const renderCloudRegionMeta = (item: CloudRegionItem) => (

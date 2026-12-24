@@ -1,10 +1,10 @@
 import os
-from apps.core.logger import node_logger as logger
 
+from apps.core.logger import node_logger as logger
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.constants.database import CloudRegionConstants, EnvVariableConstants
-from apps.node_mgmt.models.cloud_region import CloudRegion, SidecarEnv, CloudRegionService
+from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService, SidecarEnv
 
 
 def cloud_init():
@@ -12,14 +12,17 @@ def cloud_init():
     初始化云区域
     """
     try:
-        CloudRegion.objects.update_or_create(
+        region, created = CloudRegion.objects.get_or_create(
             id=CloudRegionConstants.DEFAULT_CLOUD_REGION_ID,
             defaults={
-                "id": CloudRegionConstants.DEFAULT_CLOUD_REGION_ID,
                 "name": CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME,
+                "zone_name": CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME,
                 "introduction": CloudRegionConstants.DEFAULT_CLOUD_REGION_INTRODUCTION,
             },
         )
+        if not created and not (region.zone_name or "").strip():
+            region.zone_name = CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME
+            region.save(update_fields=["zone_name"])
 
         default_service_defaults = {
             CloudRegionServiceConstants.STARGAZER_SERVICE_NAME: {

@@ -34,8 +34,10 @@ class ConfigFileNodeParams(ConfigArtifactNodeParamsMixin, SSHNodeParamsMixin, Ba
         return host_str.split("[", 1)[0].strip()
 
     def get_hosts(self):
-        target = self._current_target_instance()
-        return "hosts", self._get_instance_host(target)
+        if self._active_target_instance is not None:
+            return "hosts", self._get_instance_host(self._active_target_instance)
+        hosts = [self._get_instance_host(item) for item in self._target_instances()]
+        return "hosts", ",".join(host for host in hosts if host)
 
     def set_credential(self, *args, **kwargs):
         credential_data = super().set_credential(*args, **kwargs)

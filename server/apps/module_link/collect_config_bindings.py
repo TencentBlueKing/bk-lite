@@ -53,14 +53,14 @@ def child_template_candidates(marker, *, with_collector=False):
 
 
 def base_template_candidates(marker):
-    return CollectorConfiguration.objects.filter(config_template__contains=str(marker)).values_list("id", "collector__name", "config_template")
+    return CollectorConfiguration.objects.filter(config_template__contains=str(marker), collector_id__isnull=False).values_list("id", "collector__name", "config_template")
 
 
 def process_candidates(node_ids, collector_names, *, host=None):
     """仅在关联节点上按采集器或地址匹配，不做全库地址扫描。"""
     if not node_ids or not (collector_names or host):
         return []
-    rows = CollectorConfiguration.objects.filter(nodes__id__in=node_ids)
+    rows = CollectorConfiguration.objects.filter(nodes__id__in=node_ids, collector_id__isnull=False)
     if host:
         rows = rows.filter(env_config__icontains=host)
     if collector_names:

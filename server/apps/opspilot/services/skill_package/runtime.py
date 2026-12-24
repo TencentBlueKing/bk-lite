@@ -124,7 +124,7 @@ def build_skill_package_prompt(
     """把已启用技能包以渐进披露目录写入 system prompt。
 
     只注入名称 / 短说明 / 触发词 / 依赖工具，**不**塞入完整 ``skill_markdown``。
-    完整正文由 DeepAgent ``SkillsMiddleware`` 物化为 ``SKILL.md``，模型按需
+    完整正文由 工作区 物化为 ``SKILL.md``，模型按需
     ``read_file`` 读取，避免寒暄类问题也烧掉整包 token。
     """
     # 列出所有已启用的技能包(不靠 keyword 匹配筛,避免"今天天气"也强塞正文)。
@@ -303,7 +303,7 @@ def _manifest_with_storage_overlay(stored_package) -> dict[str, Any]:
     设计原因:用户编辑磁盘上的 SKILL.md 后希望能立即热生效,而不用每次都重导 ZIP。
     - DB manifest 是导入时落盘的快照,可能落后于磁盘文件。
     - skill.yaml 与 SKILL.md frontmatter 同时存在时,SKILL.md frontmatter 优先
-      (用户改 SKILL.md 比改 skill.yaml 频繁,且 SKILL.md 是 deepagent 沙箱的真相源)。
+      (用户改 SKILL.md 比改 skill.yaml 频繁,且 SKILL.md 是 本地工作区的真相源)。
     - 磁盘文件不存在 / 不含某策略字段时,沿用 DB manifest 的值
       (后向兼容历史数据,避免删 skill.yaml 后能力丢失)。
     """

@@ -67,7 +67,7 @@ def test_module_auditor_expands_org_scope_without_admin_permission_blob(module_a
     role.name = "module_admin"
     role.save()
     admin_result = get_user_rules_by_module(other.id, user.username, user.domain, "cmdb", "instance", True)
-    assert set(admin_result["data"]["all"]["team"]) == {other.id, child.id}
+    assert {item["id"] for item in admin_result["data"]["all"]["team"]} == {other.id, child.id}
 
 
 def test_viewset_expands_real_descendants_for_module_role(module_actor):

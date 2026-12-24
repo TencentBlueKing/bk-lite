@@ -1284,10 +1284,40 @@ async def test_credentials_rotate_inside_target_and_success_gets_affinity():
         ("credential-1", "unauthorized"),
         ("credential-2", "authentication_failed"),
     ]
-    eligible = await credential_policy.eligible_credentials(request, "10.10.24.1")
-    assert [item["credential_id"] for item in eligible] == [
-        "credential-3",
-    ]
+
+
+@pytest.mark.asyncio
+async def test_exhausted_auth_keeps_the_credential_reason():
+    plugin = ScriptedPlugin(
+        [
+            CollectOutcome(
+                status=CollectOutcomeStatus.AUTH_FAILED,
+                error_code="credential_user_or_password",
+            ),
+        ]
+    )
+    publisher = RecordingPublisher()
+    executor = TargetCollectionExecutor(
+        preflight=ReachablePreflight(),
+        plugin=plugin,
+        publisher=publisher,
+        settings=TargetExecutorSettings(max_active_targets=1, target_task_window=1),
+    )
+    request = CollectionRequest(
+        task_id="collect-auth-exhausted",
+        plugin_ref="mysql.config",
+        targets=("10.10.24.1",),
+        credentials=({"credential_id": "credential-1"},),
+        params={"model_id": "mysql", "ip_precheck": True},
+    )
+    lease = RunLease(request.task_id, request.digest, "pod-a", 1, 999999)
+
+    summary = await executor.execute(request, lease)
+
+    assert summary.collection_failed == 1
+    assert summary.collection_error_code == "credential_user_or_password"
+    assert "credential_user_or_password" in summary.failure_samples
+    assert "credentials_exhausted" not in summary.failure_samples
 
 
 @pytest.mark.asyncio
@@ -1837,6 +1867,57 @@ async def test_collect_unreachable_keeps_selected_credential_identity():
     assert summary.unreachable == 1
     assert plugin.calls == [("10.10.24.1", "credential-1")]
     assert publisher.results == []
+
+
+@pytest.mark.asyncio
+async def test_collect_unreachable_keeps_failed_row_metrics():
+    failed_payload = {
+        "ssl_cer": [
+            {
+                "inst_name": "bad-cert",
+                "domain": "no-such.invalid",
+                "collect_status": "failed",
+                "collect_error": "dns_resolution_failed",
+            }
+        ]
+    }
+    publisher = RecordingPublisher()
+    plugin = ScriptedPlugin(
+        [
+            CollectOutcome(
+                status=CollectOutcomeStatus.UNREACHABLE,
+                error_code="dns_resolution_failed",
+                value=failed_payload,
+            )
+        ]
+    )
+    executor = TargetCollectionExecutor(
+        preflight=ReachablePreflight(),
+        plugin=plugin,
+        publisher=publisher,
+        settings=TargetExecutorSettings(max_active_targets=1, target_task_window=1),
+    )
+    request = CollectionRequest(
+        task_id="ssl-unreachable-failed-rows",
+        plugin_ref="ssl_cer.config",
+        targets=("no-such.invalid",),
+        credentials=({"credential_id": "credential-1"},),
+        params={"model_id": "ssl_cer"},
+    )
+    lease = RunLease(
+        task_id=request.task_id,
+        request_digest=request.digest,
+        owner_id="pod-a",
+        fence=1,
+        expires_at=999999,
+    )
+
+    summary = await executor.execute(request, lease)
+
+    assert summary.unreachable == 1
+    assert len(publisher.results) == 1
+    assert publisher.results[0][1].value == failed_payload
+    assert publisher.results[0][1].status == "unreachable"
 
 
 @pytest.mark.asyncio

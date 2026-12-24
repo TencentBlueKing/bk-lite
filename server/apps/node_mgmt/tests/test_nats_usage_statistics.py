@@ -30,7 +30,7 @@ def _grant(mocker, team=1):
             "is_superuser": False,
         },
     )
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [team]})
+    mocker.patch("apps.node_mgmt.services.node.get_node_data_permission", return_value={"team": [team]})
 
 
 @pytest.mark.parametrize(

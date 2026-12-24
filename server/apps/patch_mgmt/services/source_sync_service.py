@@ -18,6 +18,7 @@ from apps.patch_mgmt.constants import (
 )
 from apps.patch_mgmt.models import PatchSource
 from apps.patch_mgmt.services.linux_platform import package_manager_family
+from apps.patch_mgmt.services.catalog_update_ids import normalize_update_ids
 from apps.patch_mgmt.services.patch_source_service import PatchSourceService
 from apps.patch_mgmt.utils.architecture import X86_64, normalize_architecture, normalize_architectures
 
@@ -605,7 +606,7 @@ class SourceSyncService:
                     update_fields.append("team")
                 patch.save(update_fields=update_fields)
 
-                WindowsPatchDetail.objects.update_or_create(
+                detail, _created_detail = WindowsPatchDetail.objects.update_or_create(
                     patch=patch,
                     defaults={
                         "kb_number": normalized_kb,
@@ -614,6 +615,10 @@ class SourceSyncService:
                         "ms_bulletin": (upd.security_bulletins[0] if upd.security_bulletins else ""),
                     },
                 )
+                update_ids = normalize_update_ids([*(detail.update_ids or []), upd.update_id])
+                if update_ids and detail.update_ids != update_ids:
+                    detail.update_ids = update_ids
+                    detail.save(update_fields=["update_ids"])
                 if is_new:
                     created += 1
                 else:

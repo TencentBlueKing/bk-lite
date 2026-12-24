@@ -177,6 +177,7 @@ BUILTIN_CMDB_OUTPUT_PROJECTION = [
     {"source": "bak_operator"},
     {"source": "os_type"},
     {"source": "cloud"},
+    {"source": "cloud_display"},
     {"source": "application.inst_name"},
     {"source": "application.app_id"},
     {"source": "system.operator"},

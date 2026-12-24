@@ -328,6 +328,13 @@ tools:
         description: 按作业号查询当前组织的作业；未指定时查询本会话最近的作业，不重新提交。
       job_mgmt_schedule_watch:
         description: 用户同意后按间隔查看同一个作业号，不重新执行。
+  openapi_http:
+    name: OpenAPI
+    description: |
+      以当前用户的权限为基准，调用平台内部的 OpenAPI 接口。
+    tools:
+      openapi_http:
+        description: 先 GET system-mgmt/openapi-catalog，再按返回的方法和路径调用。
   cmdb:
     name: CMDB
     description: |

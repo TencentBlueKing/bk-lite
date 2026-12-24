@@ -47,6 +47,8 @@ class CollectorConfigurationService:
             node = Node.objects.get(id=node_id)
             collector_configuration = CollectorConfiguration.objects.get(id=collector_configuration_id)
             collector = collector_configuration.collector
+            if collector is None:
+                return False, f"采集器配置{collector_configuration_id}未绑定采集器"
 
             # 检查节点是否已经有该配置文件对应的采集器关联的配置文件
             existing_configurations = node.collectorconfiguration_set.filter(collector=collector)

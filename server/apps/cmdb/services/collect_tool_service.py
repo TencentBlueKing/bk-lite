@@ -175,7 +175,7 @@ class CollectToolService:
             cloud_region = node.cloud_region if hasattr(node, "cloud_region") else None
             cloud_name = ""
             if cloud_region:
-                cloud_name = getattr(cloud_region, "name", "") or ""
+                cloud_name = getattr(cloud_region, "routing_name", "") or getattr(cloud_region, "name", "") or ""
 
             if not cloud_name:
                 # 尝试通过 cloud_region_id 查询
@@ -185,7 +185,7 @@ class CollectToolService:
 
                     cr = CloudRegion.objects.filter(id=cloud_region_id).first()
                     if cr:
-                        cloud_name = cr.name or ""
+                        cloud_name = cr.routing_name or ""
 
             if not cloud_name:
                 cloud_name = "default"

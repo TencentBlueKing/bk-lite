@@ -15,6 +15,7 @@ class DangerousPathViewSet(BaseDangerousItemViewSet):
     """高危路径视图集"""
 
     queryset = DangerousPath.objects.all()
+    permission_key = "system.dangerous_path"
     serializer_class = DangerousPathSerializer
     filterset_class = DangerousPathFilter
     search_fields = ["name", "pattern"]
@@ -48,8 +49,15 @@ class DangerousPathViewSet(BaseDangerousItemViewSet):
     @HasPermission("dangerous_path-View")
     def enabled_paths(self, request):
         """获取当前组启用的所有高危路径规则"""
-        current_team = self._validate_current_team_permission(request)
-        paths = [path for path in DangerousPath.objects.filter(is_enabled=True) if not path.team or current_team in path.team]
+        queryset = DangerousPath.objects.filter(is_enabled=True)
+        if getattr(request.user, "is_superuser", False):
+            current_team = self._validate_current_team_permission(request)
+            paths = [path for path in queryset if path.is_builtin or not path.team or current_team in path.team]
+        else:
+            custom_queryset = self.get_queryset_by_permission(request, queryset.filter(is_builtin=False))
+            if hasattr(custom_queryset, "status_code"):
+                return custom_queryset
+            paths = list(queryset.filter(is_builtin=True)) + list(custom_queryset)
 
         result = {
             DangerousLevel.CONFIRM: {MatchType.EXACT: [], MatchType.REGEX: []},

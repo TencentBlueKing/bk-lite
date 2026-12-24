@@ -446,6 +446,18 @@ def _normalize_result(result: Any) -> dict[str, Any]:
     return {"stdout": str(result) if result is not None else "", "stderr": "", "exit_code": 0}
 
 
+def _mark_executor_receipt_failure(result: dict[str, Any]) -> dict[str, Any]:
+    """with_status 失败回执没有 error 键。超时等没有非 0 退出码时，补上 error 以免被当成成功。"""
+    if result.get("success") is not False or result.get("error"):
+        return result
+    exit_code = result.get("exit_code")
+    if exit_code is not None and int(exit_code) != 0:
+        return result
+    marked = dict(result)
+    marked["error"] = str(result.get("stderr") or result.get("code") or "executor failed")
+    return marked
+
+
 def _execute_command(
     target: PatchTarget,
     command: str,
@@ -467,15 +479,21 @@ def _execute_command(
     if route.transport == TargetTransport.NODE_EXECUTOR:
         # 执行器空 shell 默认 sh。Windows 节点没有 sh，评估、安装和重启都要显式用 powershell。
         local_shell = "powershell" if shell is None and target.os_type == OSType.WINDOWS else shell
-        return _normalize_result(
+        # Windows 安装结果写在 stdout 协议里。节点执行器在 PowerShell 退出码非 0 时
+        # 默认会把回执收成异常，必须保留回执，才能按 InstallResult 判定成败。
+        result = _normalize_result(
             executor.execute_local_stream(
                 command,
                 timeout=timeout,
                 shell=local_shell,
                 execution_id=execution_id,
                 stream_log_topic=stream_log_topic,
+                with_status=target.os_type == OSType.WINDOWS,
             )
         )
+        if target.os_type == OSType.WINDOWS:
+            return _mark_executor_receipt_failure(result)
+        return result
 
     if route.transport != TargetTransport.NATS_SSH:
         raise RuntimeError(f"不支持的目标执行链路: {route.transport}")

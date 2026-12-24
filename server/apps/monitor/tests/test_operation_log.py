@@ -143,6 +143,8 @@ def _builtin_template(obj, plugin, name="CPU"):
 
 def _patch_scope(monkeypatch, module_path):
     monkeypatch.setattr(f"{module_path}.resolve_current_team_data_scope", lambda request: _scope())
+    if module_path in {"apps.monitor.views.monitor_policy", "apps.monitor.views.monitor_instance"}:
+        monkeypatch.setattr("apps.monitor.utils.actor_context.resolve_current_team_data_scope", lambda request: _scope())
 
 
 def _quiet_policy(monkeypatch):
@@ -337,7 +339,7 @@ def _pop_onboarding_credential(data, actor_context=None):
 
 
 def _case_create_integration(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
         staticmethod(_pop_onboarding_credential),
@@ -368,7 +370,7 @@ def _case_create_integration(monkeypatch):
 
 
 def _case_update_collect_config(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr("apps.monitor.services.vault_credential.apply.update_instance_collect_config", lambda *args, **kwargs: None)
     _call(
         NodeMgmtView,
@@ -391,7 +393,7 @@ def _case_update_collect_config(monkeypatch):
 
 
 def test_inline_and_mixed_credentials_are_omitted(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
         staticmethod(lambda data, actor_context=None: ["inst-inline"]),
@@ -443,7 +445,7 @@ def test_inline_and_mixed_credentials_are_omitted(monkeypatch):
 
 
 def _case_update_template_configs(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.collect_config_update.CollectConfigUpdateService.update_instances",
         staticmethod(lambda *args, **kwargs: {"command": COMMAND_SENTINEL}),
@@ -821,7 +823,7 @@ def _case_import_plugin(monkeypatch):
 
 
 def _case_restore_plugin(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     plugin = _plugin(_object("plug-restore-obj"), "plug-restore")
     monkeypatch.setattr("apps.node_mgmt.utils.package_permission.require_collector_pack_write", lambda request: None)
     monkeypatch.setattr(

@@ -42,7 +42,7 @@ import {
   type ChatState,
   type LlmContextUsage,
 } from '@webchat/core';
-import type { ChatProps } from './chatProps';
+import type { ChatProps, ForkDraft } from './chatProps';
 import type { SessionAttachmentFile } from './sessionFiles';
 import { WC } from './chrome';
 import { ConversationSkeleton } from './components/ConversationSkeleton';
@@ -67,6 +67,7 @@ interface MountedChatSession {
   id: string;
   appId: string;
   messages: Message[];
+  draft?: ForkDraft;
   usage: LlmContextUsage | null;
 }
 
@@ -105,6 +106,7 @@ function PlatformSessionChat({
       {...props}
       customData={customData}
       initialMessages={session.messages}
+      initialDraft={session.draft}
       initialContextUsage={session.usage}
       onStateChange={onStateChange}
       onMessageReceived={onMessageReceived}
@@ -648,9 +650,15 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
   const currentAppId = currentApp?.id;
   const currentChannelId = currentApp?.channelId;
   const feedbackUrl = platform.feedbackUrl;
+  const pendingForks = useRef(new Map<string, ForkDraft>());
+  const [failedForkId, setFailedForkId] = useState<string>();
+  const selection = useRef({ currentAppId, sessionId });
+  selection.current = { currentAppId, sessionId };
   const mountedChat = mountedChats.find(chat => chat.appId === currentAppId && chat.id === sessionId);
 
   useEffect(() => {
+    pendingForks.current.clear();
+    setFailedForkId(undefined);
     setMountedChats([]);
     setFilesBySession({});
     setDraftTitles({});
@@ -709,19 +717,22 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
         setMessagesLoading(false);
         return;
       }
+      const draft = pendingForks.current.get(sessionId);
+      if (draft && failedForkId === sessionId) return;
       const mountChat = (messages: Message[], usage: LlmContextUsage | null) => {
+        pendingForks.current.delete(sessionId);
         setMountedChats(current => current.some(chat => chat.appId === currentAppId && chat.id === sessionId)
           ? current
-          : [...current, { id: sessionId, appId: currentAppId, messages, usage }]);
+          : [...current, { id: sessionId, appId: currentAppId, messages, usage, draft }]);
       };
-      if (isPlatformDraftSession(sessionId, sessions)) {
+      if (!draft && isPlatformDraftSession(sessionId, sessions)) {
         loadedSessionIdRef.current = sessionId;
         setMessagesLoading(false);
         mountChat([], null);
         return;
       }
       if (
-        !shouldFetchPlatformMessages({
+        !draft && !shouldFetchPlatformMessages({
           sessionId,
           loadedSessionId: loadedSessionIdRef.current,
           sessions,
@@ -740,7 +751,9 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
           mountChat(next.messages, next.usage);
         }
       } catch {
-        if (!cancelled) {
+        if (!cancelled && draft) {
+          setFailedForkId(sessionId);
+        } else if (!cancelled) {
           loadedSessionIdRef.current = sessionId;
           mountChat([], null);
         }
@@ -754,7 +767,7 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
     return () => {
       cancelled = true;
     };
-  }, [currentAppId, mountedChat, platform, requestInit, sessionId, sessions]);
+  }, [currentAppId, failedForkId, mountedChat, platform, requestInit, sessionId, sessions]);
 
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
@@ -824,6 +837,7 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
       }
       const next = removePlatformSession(sessions, id, sessionId);
       setSessions(next.sessions);
+      pendingForks.current.delete(id);
       setMountedChats(current => current.filter(chat => chat.id !== id));
       setDraftTitles(current => {
         const nextTitles = { ...current };
@@ -857,10 +871,19 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
     if (!currentChannelId) return;
     void fetchPlatformSessions(platform, { channelId: currentChannelId }, requestInit)
       .then((nextSessions) => {
-        setSessions(nextSessions);
+        if (selection.current.currentAppId === currentAppId) setSessions(nextSessions);
       })
       .catch(() => undefined);
-  }, [currentChannelId, platform, requestInit]);
+  }, [currentAppId, currentChannelId, platform, requestInit]);
+
+  const handleForkSession = useCallback((id: string, draft: ForkDraft = { text: '' }) => {
+    if (selection.current.currentAppId !== currentAppId) return;
+    pendingForks.current.set(id, draft);
+    setDraftTitles(current => ({ ...current, [id]: sessionTitleFromUserContent(draft.text) }));
+    refreshSessions();
+    // A background response must not take focus from another conversation.
+    if (selection.current.sessionId === sessionId) handleSelectSession(id);
+  }, [currentAppId, handleSelectSession, refreshSessions, sessionId]);
 
   const handleChatStateChange = useCallback(
     (id: string, from: ChatState, state: ChatState) => {
@@ -915,15 +938,21 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
   }, [reloadApps]);
 
   useEffect(() => {
-    if (collapsed || !isFullscreen) return undefined;
+    if (collapsed || !(isFullscreen || appMenuOpen || historyOpen || filePanelOpen)) return undefined;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setIsFullscreen(false);
-      }
+      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      const panel = menuRef.current?.parentElement;
+      if (!panel || (!event.composedPath().includes(panel) && document.activeElement !== document.body)) return;
+      event.preventDefault();
+      if (appMenuOpen) setAppMenuOpen(false);
+      else if (confirmingDeleteId) setConfirmingDeleteId(null);
+      else if (historyOpen) setHistoryOpen(false);
+      else if (filePanelOpen) setFilePanelOpen(false);
+      else setIsFullscreen(false);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [collapsed, isFullscreen]);
+  }, [collapsed, isFullscreen, appMenuOpen, confirmingDeleteId, historyOpen, filePanelOpen]);
 
   const showLauncher = shouldShowPlatformLauncher({
     appCount: apps.length,
@@ -1020,7 +1049,7 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
   ]);
   const listItems: PlatformSession[] = [
     ...Array.from(localDraftIds)
-      .filter(id => isPlatformDraftSession(id, sessions))
+      .filter(id => isPlatformDraftSession(id, sessions) || (id in draftTitles && !isPersistedPlatformSession(id, sessions)))
       .map(id => ({ id, title: draftTitles[id] || t('session.new', '新会话') })),
     ...sessions,
   ];
@@ -1248,6 +1277,7 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
                     <PlatformSessionChat
                       {...chatProps}
                       session={chat}
+                      onForkSession={handleForkSession}
                       onAnswerFeedback={feedbackUrl
                         ? (messageId, feedback, detail) => saveAnswerFeedback(feedbackUrl, currentApp.channelId, chat.id, messageId, feedback, requestInit, detail)
                         : undefined}
@@ -1256,12 +1286,14 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
                       sseUrl={chatUrl}
                       showHeader={false}
                       conversationHistoryEnabled={currentApp.enableConversationHistory !== false}
+                      guide={currentApp.guide}
                       jobMgmtEnabled={currentApp.jobMgmtEnabled === true}
                       enableStorage={false}
                       apiKey={apiKey}
                       credentials={requestInit.credentials}
                       requestHeaders={requestInit.headers}
                       platform={platform}
+                      runChannelId={currentApp.channelId}
                       historyLoading={false}
                       onSessionFilesChange={handleSessionFilesChange}
                       wideLayout={isFullscreen}
@@ -1273,7 +1305,12 @@ const PlatformChatInner = React.memo(React.forwardRef<HTMLDivElement, PlatformCh
                     />
                   </div>
                 ))}
-                {messagesLoading && !mountedChat ? <div className="flex-1 p-4"><ConversationSkeleton /></div> : null}
+                {failedForkId === sessionId && !mountedChat && (
+                  <button type="button" className="m-auto text-sm" onClick={() => setFailedForkId(undefined)}>
+                    {t('session.retryLoad')}
+                  </button>
+                )}
+                {messagesLoading && !mountedChat && failedForkId !== sessionId ? <div className="flex-1 p-4"><ConversationSkeleton /></div> : null}
               </React.Suspense>
             ) : (
               <div className="flex-1 p-4">

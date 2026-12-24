@@ -207,8 +207,8 @@ def test_serving_id_outside_the_bound_list_is_rejected_before_any_log_fetch(monk
 
 
 def test_named_group_instruction_points_at_log_list_groups():
-    assert "log_list_groups" in mlops_predict_log_clustering.description
-    assert "log_list_groups" in mlops_predict_log_clustering.args_schema.model_fields["log_group_ids"].description
+    assert "GET log/search" in mlops_predict_log_clustering.description
+    assert "GET log/groups" in mlops_predict_log_clustering.args_schema.model_fields["log_group_ids"].description
 
 
 def test_unbound_serving_fails_before_any_log_fetch(monkeypatch):

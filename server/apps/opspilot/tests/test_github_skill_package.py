@@ -8,7 +8,6 @@ import pytest
 from django.core.cache import cache
 from django.test import override_settings
 
-from apps.opspilot.metis.llm.middleware.conversation_skill_package import ConversationSkillPackageMiddleware
 from apps.opspilot.models import SkillPackage
 from apps.opspilot.services import github_skill_source
 from apps.opspilot.services.conversation_skill_package import (
@@ -21,6 +20,7 @@ from apps.opspilot.services.conversation_skill_package import (
     skill_package_rewrite_pending,
     try_commit_conversation_skill_package,
 )
+from apps.opspilot.services.tool_policies.conversation_skill_package import SkillPackageDraft
 from apps.opspilot.tests.test_conversation_skill_package import _config, _confirm_params, _request, _skill, _user, authoring_context
 from apps.opspilot.utils.pending_question import peek_pending_question
 
@@ -1184,7 +1184,7 @@ def _github_turn(monkeypatch, skill, message, opener):
     monkeypatch.setattr(github_skill_source, "open_github", opener)
     authoring = authoring_context(_user(), "skill_test")
     request = _request(skill, message, authoring)
-    result = ConversationSkillPackageMiddleware().before_model({"messages": []}, SimpleNamespace(config=_config(request)))
+    result = SkillPackageDraft().prepare_github({"messages": []}, SimpleNamespace(config=_config(request)))
     return request, result
 
 
@@ -1199,7 +1199,7 @@ def test_public_python_library_confirms_before_the_model_writes(monkeypatch):
         }
     )
     _request, result = _github_turn(monkeypatch, skill, "请把 https://github.com/acme/demo 转成技能包", opener)
-    assert result["jump_to"] == "end"
+    assert result["messages"]
     content = result["messages"][-1].content
     assert "要写入「" in content
     assert "scripts/cowsay.py" in content
@@ -1223,7 +1223,7 @@ def test_private_github_stops_before_the_model_invents_a_package(monkeypatch):
         "请把 https://github.com/acme/demo 转成技能包",
         _opener({}, private=True),
     )
-    assert result["jump_to"] == "end"
+    assert result["messages"]
     assert result["messages"][-1].content == "当前只能读取公开的 GitHub 仓库，平台没有保存可用的仓库凭证。"
     assert peek_pending_question("thread:thread-1") is None
 
@@ -1237,7 +1237,7 @@ def test_github_without_python_stops_without_the_readme_body(monkeypatch):
         "请把 https://github.com/acme/demo 转成技能包",
         _opener({"README.md": "# notes\nBODY_SENTINEL\n"}),
     )
-    assert result["jump_to"] == "end"
+    assert result["messages"]
     assert result["messages"][-1].content == "当前只会安装 Python 依赖，这个项目不能在技能里直接跑。"
     assert "BODY_SENTINEL" not in result["messages"][-1].content
     assert skill_package_rewrite_pending(request) is False

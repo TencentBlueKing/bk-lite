@@ -208,6 +208,19 @@ class OracleInfo:
             "oracle_pdb": pdb_models,
         }
 
+    async def probe(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        try:
+            async with await oracledb.connect_async(**self._connect_kwargs()) as connection:
+                async with connection.cursor() as cursor:
+                    await cursor.execute(self.SQL_QUERIES["version"])
+                    await cursor.fetchone()
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+
     async def list_all_resources(self) -> dict[str, Any]:
         """Public method to collect all info and format it for Prometheus."""
         try:

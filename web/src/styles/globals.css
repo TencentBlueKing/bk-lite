@@ -71,6 +71,7 @@
   --table-row-hover: #F8FAFD;
   --table-row-selected: #EDF4FF;
   --table-row-selected-hover: #E5EFFF;
+  --table-row-selected-border: #D3E4F8;
   --table-text: #344054;
   --table-text-secondary: #667085;
   --table-text-placeholder: #98a2b3;
@@ -95,6 +96,7 @@ html.dark {
   --table-row-hover: var(--color-modal-header-color);
   --table-row-selected: var(--color-primary-bg-active);
   --table-row-selected-hover: color-mix(in srgb, var(--color-primary-bg-active) 90%, var(--color-primary));
+  --table-row-selected-border: color-mix(in srgb, var(--color-primary) 18%, var(--table-row-selected));
   --table-text: rgba(255, 255, 255, 0.88);
   --table-text-secondary: rgba(255, 255, 255, 0.55);
   --table-text-placeholder: rgba(255, 255, 255, 0.38);
@@ -111,6 +113,10 @@ html.dark {
 .ant-table-wrapper .ant-table-tbody > tr > td {
   color: var(--table-text);
   font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td {
+  border-bottom-color: var(--table-row-selected-border);
 }
 
 .ant-table-wrapper .ant-table-tbody > tr > td [class*='color-text-3']:not(a):not(button):not(.ant-btn):not(.ant-tag) {

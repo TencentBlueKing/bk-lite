@@ -37,8 +37,15 @@ class NetworkConfigFileNodeParams(ConfigArtifactNodeParamsMixin, BaseNodeParams)
         return normalize_network_config_instance(self._current_target_instance())
 
     def get_hosts(self):
-        target = self._current_target_instance()
-        return "hosts", (target.get("ip_addr") or target.get("host") or "").strip()
+        if self._active_target_instance is not None:
+            target = self._current_target_instance()
+            return "hosts", (target.get("ip_addr") or target.get("host") or "").strip()
+        hosts = []
+        for item in self._target_instances():
+            host = (item.get("ip_addr") or item.get("host") or "").strip()
+            if host:
+                hosts.append(host)
+        return "hosts", ",".join(hosts)
 
     def _secret_env_name(self, field_name):
         return f"PASSWORD_{field_name}_{self._instance_id}"

@@ -19,7 +19,9 @@ def delete_chat_attachment_file_on_delete(sender, instance, **kwargs):
         if not file_name or storage is None:
             return
         try:
-            storage.delete(file_name)
+            # A branch owns a separate message binding to the same immutable object.
+            if not ChatAttachment.objects.using(kwargs.get("using")).filter(file=file_name).exists():
+                storage.delete(file_name)
         except Exception as exc:
             logger.exception(
                 "chat_attachment file delete failed: attachment_id=%s failed_stage=%s error_type=%s",

@@ -23,6 +23,36 @@ class SapHanaInfo:
         self.user = kwargs.get("user", "SYSTEM")
         self.password = kwargs.get("password", "")
 
+    async def probe(self):
+        import asyncio
+        import socket
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_probe_failure
+
+        def _connect():
+            try:
+                from hdbcli import dbapi
+            except ImportError:
+                with socket.create_connection((self.host, self.port), timeout=10):
+                    return "tcp"
+            conn = dbapi.connect(address=self.host, port=self.port, user=self.user, password=self.password)
+            try:
+                cursor = conn.cursor()
+                cursor.execute("SELECT VERSION FROM M_DATABASE")
+                cursor.fetchone()
+            finally:
+                conn.close()
+            return "login"
+
+        try:
+            mode = await asyncio.to_thread(_connect)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        if mode == "tcp":
+            return AccessProbeResult(status=AccessProbeStatus.NOT_SUPPORTED)
+        return AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """G5.2 占位实现:SAP HANA license 不可达 + hdbcli driver 未装,返回空 list。
 
@@ -33,7 +63,6 @@ class SapHanaInfo:
         4. 实现 schema / table / user 列表采集
         """
         logger.warning(
-            "G5.2 sap_hana collector blocked: SAP license + hdbcli driver unavailable "
-            "from public channels; see phase5-execution-report 2026-07-08"
+            "G5.2 sap_hana collector blocked: SAP license + hdbcli driver unavailable " "from public channels; see phase5-execution-report 2026-07-08"
         )
         return []

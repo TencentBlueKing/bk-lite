@@ -11,10 +11,9 @@ from apps.alerts.aggregation.recovery.match_key import build_recovery_match_key
 from apps.alerts.constants.constants import AlertShieldMatchType, AlertStatus, EventAction, EventStatus
 from apps.alerts.models.alert_operator import AlertShield
 from apps.alerts.models.models import Alert, Event
-from apps.alerts.notification_templates.timefmt import resolve_display_timezone
 from apps.alerts.utils.monitor_source_rules import MonitorSourceRuleMatcher
 from apps.alerts.utils.rule_catalog import model_fields
-from apps.alerts.utils.time_range_checker import TimeRangeChecker
+from apps.alerts.utils.suppression_windows import shield_in_range
 from apps.core.logger import alert_logger as logger
 from apps.core.utils.numeric import int_or_default
 
@@ -93,12 +92,7 @@ def _in_effect_token(shields):
     now = timezone.now()
     in_effect = []
     for shield in shields:
-        checker = TimeRangeChecker(
-            shield.suppression_time,
-            now,
-            resolve_display_timezone([getattr(shield, "created_by", None)]),
-        )
-        if checker.is_in_range():
+        if shield_in_range(shield, now):
             in_effect.append(str(shield.pk))
     return ",".join(in_effect)
 
@@ -191,12 +185,7 @@ def _still_shielded(event, shields):
     now = timezone.now()
     matcher = None
     for shield in shields:
-        checker = TimeRangeChecker(
-            shield.suppression_time,
-            now,
-            resolve_display_timezone([getattr(shield, "created_by", None)]),
-        )
-        if not checker.is_in_range():
+        if not shield_in_range(shield, now):
             continue
         if shield.match_type == AlertShieldMatchType.ALL:
             return True

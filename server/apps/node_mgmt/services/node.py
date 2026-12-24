@@ -10,11 +10,10 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.current_team_scope import CurrentTeamDataScope, _normalize_organization_ids
 from apps.core.utils.numeric import int_or_default
-from apps.core.utils.permission_utils import get_permission_rules, permission_filter
 from apps.core.utils.projection import pick_attrs
+from apps.core.utils.permission_utils import permission_filter
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.controller import ControllerConstants
-from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.models import NodeCollectorInstallStatus
 from apps.node_mgmt.models.action import CollectorActionTask, CollectorActionTaskNode
 from apps.node_mgmt.models.sidecar import ChildConfig, Collector, CollectorConfiguration, CollectorDispatchHold, Node
@@ -32,6 +31,7 @@ from apps.node_mgmt.services.collector_dispatch import (
 from apps.node_mgmt.services.node_status_filter import apply_display_collector_status
 from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.tasks.action_task import ACTION_TASK_TIMEOUT_SECONDS, timeout_collector_action_task
+from apps.node_mgmt.utils.permission import get_node_data_permission
 from apps.node_mgmt.utils.region_display_ip import load_region_display_ips
 from apps.rpc.system_mgmt import SystemMgmt
 from apps.system_mgmt.models import User
@@ -87,12 +87,11 @@ class NodeService:
         if not authorized_groups or current_team not in authorized_groups:
             return {}, None
 
-        permission = get_permission_rules(
+        permission = get_node_data_permission(
             user_obj,
             current_team,
-            "node_mgmt",
-            NodeConstants.MODULE,
             include_children=include_children,
+            organization_ids=authorized_groups,
         )
         scope = CurrentTeamDataScope(
             current_team=current_team,
@@ -329,6 +328,8 @@ class NodeService:
         try:
             collector_configuration = CollectorConfiguration.objects.select_related("collector").get(id=collector_configuration_id)
             collector = collector_configuration.collector
+            if collector is None:
+                return False, "采集器配置未绑定采集器。"
 
             nodes = Node.objects.filter(id__in=node_ids).prefetch_related("collectorconfiguration_set")
             for node in nodes:

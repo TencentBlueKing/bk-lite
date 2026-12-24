@@ -168,7 +168,7 @@
       "unit": "[{\"name\":\"采集失败\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"采集成功\",\"id\":1,\"color\":\"#1ac44a\"}]",
       "dimensions": [],
       "description": "1 when stub_status collection succeeds, and 0 when it fails.",
-      "query": "(nginx_active{__$labels__} >= bool 0) default 0"
+      "query": "max by (instance_id) (nginx_active{__$labels__} >= bool 0) or max by (instance_id) (last_over_time(nginx_active{__$labels__}[1d])) * 0"
     },
     {
       "metric_group": "Performance",

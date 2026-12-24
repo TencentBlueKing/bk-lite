@@ -53,6 +53,7 @@ from apps.cmdb.services.asset_overview_query import (
     query_cloud_region_resource_counts,
 )
 from apps.cmdb.services.classification import ClassificationManage
+from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_to_instance, attach_cloud_region_display_to_mapping
 from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.context_permission import authorized_teams_for_identity
 from apps.cmdb.services.context_permission import build_permission_map as _build_nats_permission_map
@@ -197,6 +198,15 @@ def _resolve_nats_cmdb_language(user_info=None):
     user = user_info.get("user")
     raw_language = user_info.get("locale") or user_info.get("language") or getattr(user, "locale", None) or user_info.get("LANGUAGE_CODE") or "zh-CN"
     return "en" if str(raw_language).lower().startswith("en") else "zh-Hans"
+
+
+def _resolve_cmdb_catalog_language(language=None, locale=None, user_info=None):
+    raw = language or locale
+    if not raw and isinstance(user_info, dict):
+        raw = user_info.get("locale") or user_info.get("language")
+    if not raw:
+        return "en"
+    return "en" if str(raw).lower().startswith("en") else "zh-Hans"
 
 
 def _get_collect_task_queryset(user_info):
@@ -397,18 +407,17 @@ def _format_asset_instances_response(model_id, instances):
     return [_format_instance_for_asset_query(dict(instance), attrs, group_name_map, user_info_map, enum_name_maps) for instance in instances]
 
 
-_PICKER_SEARCH_LIMIT = 1000
-
-
 def _model_has_ip_addr(model_id):
     attrs = ExcludeFieldsCache.get_model_attrs(model_id) or []
     return any(isinstance(attr, dict) and str(attr.get("attr_id") or "") == "ip_addr" for attr in attrs)
 
 
 def _picker_item(instance):
-    identity = instance.get("inst_name")
+    identity = instance.get("inst_uuid")
+    if identity in (None, ""):
+        return None
     item = {
-        "id": "" if identity in (None, "") else str(identity),
+        "id": str(identity),
         "name": instance.get("inst_name") or "",
     }
     ip = instance.get("ip_addr")
@@ -428,7 +437,7 @@ def _listed_in_org(values, group_id) -> bool:
     return any(str(item) == target for item in values)
 
 
-def _instance_page(model_id, group_id, page, page_size, permission_map, extra_params):
+def _instance_page(model_id, group_id, page, page_size, permission_map, extra_params, condition_params=None, condition_logic="AND"):
     params = [{"field": "organization", "type": "list[]", "value": [int(group_id)]}, *extra_params]
     return InstanceManage.instance_list(
         model_id=model_id,
@@ -438,40 +447,58 @@ def _instance_page(model_id, group_id, page, page_size, permission_map, extra_pa
         order="",
         creator="",
         permission_map=permission_map,
+        condition_params=condition_params,
+        condition_logic=condition_logic,
     )
 
 
-def _search_instances(model_id, group_id, page, page_size, permission_map, query):
+def _parse_picker_ids(ids):
+    if ids in (None, ""):
+        return []
+    if isinstance(ids, (list, tuple, set)):
+        values = ids
+    else:
+        values = str(ids).split(",")
+    parsed = []
+    seen = set()
+    for item in values:
+        text = str(item or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        parsed.append(text)
+    return parsed
+
+
+def _search_instances(model_id, group_id, page, page_size, permission_map, query, ids=None):
     """Name search, plus IP only when the model has ip_addr.
 
-    Graph filters AND their conditions, so a name hit and an IP hit are two
-    queries. The picker pages the union.
+    Name and IP are combined with OR in the graph query so paging and totals
+    stay on the same filtered set. Selected ids are looked up by inst_uuid.
     """
+    selected = _parse_picker_ids(ids)
+    extra = []
+    if selected:
+        extra.append({"field": "inst_uuid", "type": "str[]", "value": selected})
     needle = str(query or "").strip()
     if not needle:
-        return _instance_page(model_id, group_id, page, page_size, permission_map, [])
-    name_filter = [{"field": "inst_name", "type": "str*", "value": needle}]
+        return _instance_page(model_id, group_id, page, page_size, permission_map, extra)
+    name_filter = {"field": "inst_name", "type": "str*", "value": needle}
     if not _model_has_ip_addr(model_id):
-        return _instance_page(model_id, group_id, page, page_size, permission_map, name_filter)
-    name_rows, _name_count = _instance_page(model_id, group_id, 1, _PICKER_SEARCH_LIMIT, permission_map, name_filter)
-    ip_rows, _ip_count = _instance_page(
+        return _instance_page(model_id, group_id, page, page_size, permission_map, extra + [name_filter])
+    return _instance_page(
         model_id,
         group_id,
-        1,
-        _PICKER_SEARCH_LIMIT,
+        page,
+        page_size,
         permission_map,
-        [{"field": "ip_addr", "type": "str*", "value": needle}],
+        extra,
+        condition_params=[
+            name_filter,
+            {"field": "ip_addr", "type": "str*", "value": needle},
+        ],
+        condition_logic="OR",
     )
-    merged = []
-    seen = set()
-    for row in list(name_rows) + list(ip_rows):
-        key = row.get("inst_name") or row.get("inst_uuid")
-        if key in seen:
-            continue
-        seen.add(key)
-        merged.append(row)
-    start = (page - 1) * page_size
-    return merged[start : start + page_size], len(merged)
 
 
 @nats_client.register
@@ -482,7 +509,7 @@ def _search_instances(model_id, group_id, page, page_size, permission_map, query
     inject="user_info",
     summary="cmdb 实例模块数据（组织口径：以锚点做子树级联展开，锚点须为直属组织）",
 )
-def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query=""):
+def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query="", ids=""):
     """
     获取cmdb模块实例数据
 
@@ -497,6 +524,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
     """
     page = int(page)
     page_size = int(page_size)
+    selected_ids = set(_parse_picker_ids(ids))
     if module == PERMISSION_TASK:
         rows = [
             row
@@ -506,6 +534,13 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
             ).values("id", "name", "model_id", "team")
             if _listed_in_org(row.get("team"), group_id)
         ]
+        needle = str(query or "").strip().lower()
+        if needle:
+            rows = [
+                row for row in rows if needle in str(row.get("name") or "").lower() or needle in f"{row.get('model_id')}_{row.get('name')}".lower()
+            ]
+        if selected_ids:
+            rows = [row for row in rows if str(row.get("id")) in selected_ids]
         count = len(rows)
         start = (page - 1) * page_size
         end = page * page_size
@@ -516,19 +551,28 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
         permission_map = _build_nats_permission_map(user_info, model_id=child_module)
         if permission_map is None:
             return {"count": 0, "items": []}
-        instances, count = _search_instances(child_module, group_id, page, page_size, permission_map, query)
-        queryset = [_picker_item(instance) for instance in instances]
+        instances, count = _search_instances(child_module, group_id, page, page_size, permission_map, query, ids=ids)
+        queryset = [item for item in (_picker_item(instance) for instance in instances) if item]
     elif module == PERMISSION_MODEL:
-        # search_model 只在 permissions_map 里使用 classification_ids。这里没有权限范围，
-        # 分类、所属组织和分页都在返回后做，否则选择器每一页都是全部模型。
+        # 模型按分类和模型归属组织过滤，不套用实例的 organization 字段。
+        # 权限图只用操作人真实规则，不把默认组织的公共可查看模型扩成可授权模型。
+        permission_map = _build_nats_permission_map(user_info, permission_type=PERMISSION_MODEL)
+        if permission_map is None:
+            return {"count": 0, "items": []}
         models = [
             model
-            for model in ModelManage.search_model()
+            for model in ModelManage.search_model(
+                language=_resolve_cmdb_catalog_language(user_info=user_info),
+                permissions_map=permission_map,
+                classification_ids=[str(child_module)],
+            )
             if str(model.get("classification_id") or "") == str(child_module) and _listed_in_org(model.get("group"), group_id)
         ]
         needle = str(query or "").strip().lower()
         if needle:
             models = [model for model in models if needle in str(model.get("model_name") or "").lower()]
+        if selected_ids:
+            models = [model for model in models if str(model.get("model_id")) in selected_ids]
         count = len(models)
         # 页码超过最后一页时回到最后一页。否则总数还在，当前页却是空的。
         if count and (page - 1) * page_size >= count:
@@ -544,11 +588,12 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
 
 
 @nats_client.register
-def get_cmdb_module_list():
+def get_cmdb_module_list(language=None, locale=None, user_info=None, **_kwargs):
     """
     获取cmdb模块列表
     """
-    classifications = ClassificationManage.search_model_classification()
+    catalog_language = _resolve_cmdb_catalog_language(language=language, locale=locale, user_info=user_info)
+    classifications = ClassificationManage.search_model_classification(language=catalog_language)
     classification_list = []
     model_children = []
     for classification in classifications:
@@ -565,7 +610,7 @@ def get_cmdb_module_list():
     """
         根据模型分类id进行数据封装
     """
-    models = ModelManage.search_model()
+    models = ModelManage.search_model(language=catalog_language)
     model_map = {}
     for model in models:
         if model["classification_id"] not in model_map:
@@ -613,7 +658,7 @@ def search_instances(params):
     result = instances[0] if instances else {}
     if result and not allowed_org_ids.intersection(_normalize_allowed_org_ids_for_scope(result.get("organization"))):
         return {}
-    return _serialize_instance_for_transport(result)
+    return attach_cloud_region_display_to_instance(_serialize_instance_for_transport(result))
 
 
 def _instance_org_ids(instance):
@@ -656,7 +701,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(instances, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     if not model_id and inst_uuids:
         from apps.cmdb.services.instance_identity import optional_inst_uuid
 
@@ -678,7 +723,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(matches, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     result = InstanceManage.search_inst_batch(
         model_id=params["model_id"],
         inst_uuids=inst_uuids,
@@ -688,7 +733,7 @@ def search_instances_batch(params):
     for key, instance in result.items():
         if allowed_org_ids & _instance_org_ids(instance):
             filtered[key] = _serialize_instance_for_transport(instance)
-    return filtered
+    return attach_cloud_region_display_to_mapping(filtered)
 
 
 def _normalize_allowed_org_ids_for_scope(raw_allowed):
@@ -1138,8 +1183,14 @@ def _record_config_file_sync(payload: dict, result: dict) -> None:
     if task is None:
         return
     callback_status = str(payload.get("status") or "error").lower()
+    collect_failed = callback_status != "success"
     written = callback_status == "success" and not str((result or {}).get("error") or "")
-    ImmediateCollectionService.apply_direct_sync(task, written=written)
+    ImmediateCollectionService.apply_direct_sync(
+        task,
+        written=written,
+        collect_failed=collect_failed,
+        instance_uuid=str(payload.get("instance_uuid") or ""),
+    )
 
 
 @nats_client.register

@@ -1,5 +1,6 @@
 import base64
 import json
+import logging
 import os
 import shlex
 import subprocess
@@ -310,10 +311,10 @@ def test_get_node_permission_rejects_forged_current_team(monkeypatch):
             return {"result": True, "data": []}
 
     def _unexpected_permission(*args, **kwargs):
-        raise AssertionError("get_permission_rules should not be called for forged current_team")
+        raise AssertionError("get_node_data_permission should not be called for forged current_team")
 
     monkeypatch.setattr(node_permission, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_permission, "get_permission_rules", _unexpected_permission)
+    monkeypatch.setattr(node_permission, "get_node_data_permission", _unexpected_permission)
 
     request = _make_permission_request()
     request.COOKIES["current_team"] = "2"
@@ -346,19 +347,18 @@ def test_get_node_permission_uses_scoped_current_team(monkeypatch):
             captured["include_children"] = include_children
             return {"result": True, "data": [1, 11]}
 
-    def _fake_permission(user, current_team, app_name, permission_key, include_children=False):
+    def _fake_permission(user, current_team, include_children=False, organization_ids=None):
         captured["permission_args"] = {
             "username": user.username,
             "domain": user.domain,
             "current_team": current_team,
-            "app_name": app_name,
-            "permission_key": permission_key,
             "include_children": include_children,
+            "organization_ids": list(organization_ids or []),
         }
         return {"instance": [], "team": [1, 11]}
 
     monkeypatch.setattr(node_permission, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_permission, "get_permission_rules", _fake_permission)
+    monkeypatch.setattr(node_permission, "get_node_data_permission", _fake_permission)
 
     request = _make_permission_request()
     request.COOKIES["include_children"] = "1"
@@ -380,9 +380,8 @@ def test_get_node_permission_uses_scoped_current_team(monkeypatch):
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
-            "app_name": "node_mgmt",
-            "permission_key": NodeConstants.MODULE,
             "include_children": True,
+            "organization_ids": [1, 11],
         },
     }
 
@@ -912,10 +911,10 @@ def test_get_node_list_rejects_forged_current_team(monkeypatch):
             return {"result": True, "data": []}
 
     def _unexpected_permission(*args, **kwargs):
-        raise AssertionError("get_permission_rules should not be called for forged current_team")
+        raise AssertionError("get_node_data_permission should not be called for forged current_team")
 
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_service, "get_permission_rules", _unexpected_permission)
+    monkeypatch.setattr(node_service, "get_node_data_permission", _unexpected_permission)
 
     result = node_service.NodeService.get_node_list(
         organization_ids=[],
@@ -965,14 +964,13 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             captured["include_children"] = include_children
             return {"result": True, "data": [1]}
 
-    def _fake_permission(user, current_team, app_name, permission_key, include_children=False):
+    def _fake_permission(user, current_team, include_children=False, organization_ids=None):
         captured["permission_args"] = {
             "username": user.username,
             "domain": user.domain,
             "current_team": current_team,
-            "app_name": app_name,
-            "permission_key": permission_key,
             "include_children": include_children,
+            "organization_ids": list(organization_ids or []),
         }
         return {"instance": [], "team": [1]}
 
@@ -982,7 +980,7 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             return _FakeNodeQuerySet([allowed_node])
 
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_service, "get_permission_rules", _fake_permission)
+    monkeypatch.setattr(node_service, "get_node_data_permission", _fake_permission)
     monkeypatch.setattr(node_service.Node, "objects", _NodeManager())
 
     result = node_service.NodeService.get_authorized_nodes_by_ids(
@@ -1019,9 +1017,8 @@ def test_get_authorized_nodes_by_ids_uses_scoped_current_team(monkeypatch):
             "username": "permission-test-user",
             "domain": "domain.com",
             "current_team": 1,
-            "app_name": "node_mgmt",
-            "permission_key": NodeConstants.MODULE,
             "include_children": True,
+            "organization_ids": [1],
         },
     }
 
@@ -1829,7 +1826,7 @@ def test_update_node_client_uses_cpu_architecture_tag_before_task_fallback(monke
 
 
 @pytest.mark.django_db
-def test_update_node_client_defaults_container_node_cpu_architecture_to_x86(monkeypatch):
+def test_update_node_client_keeps_container_node_cpu_architecture_empty_when_unreported(monkeypatch):
     cloud_region = CloudRegion.objects.create(
         name="sidecar-container-default-arch-region",
         introduction="test",
@@ -1864,7 +1861,7 @@ def test_update_node_client_defaults_container_node_cpu_architecture_to_x86(monk
 
     assert response.status_code == 202
     assert node.node_type == ControllerConstants.NODE_TYPE_CONTAINER
-    assert node.cpu_architecture == NodeConstants.X86_64_ARCH
+    assert node.cpu_architecture == ""
 
 
 @pytest.mark.django_db
@@ -1958,7 +1955,7 @@ def test_update_node_client_does_not_overwrite_existing_cpu_architecture_with_em
 
 
 @pytest.mark.django_db
-def test_update_node_client_updates_architecture_without_rebinding_existing_default_configs(monkeypatch):
+def test_update_node_client_rebinds_existing_default_configs_when_architecture_changes(monkeypatch):
     cloud_region = CloudRegion.objects.create(
         name="sidecar-rebind-arch-region",
         introduction="test",
@@ -2055,7 +2052,10 @@ def test_update_node_client_updates_architecture_without_rebinding_existing_defa
 
     assert response.status_code == 202
     assert node.cpu_architecture == NodeConstants.ARM64_ARCH
-    assert telegraf_config.collector_id == generic_telegraf.id
+    assert telegraf_config.id == "cfg-sidecar-rebind-telegraf"
+    assert telegraf_config.collector_id == "telegraf_linux_rebind_arm64"
+    assert telegraf_config.config_template == "[[inputs.cpu]]"
+    assert CollectorConfiguration.objects.filter(name=f"Telegraf-{node.id}").count() == 1
 
 
 @pytest.mark.django_db
@@ -4205,7 +4205,7 @@ def test_nats_batch_create_child_configs_rejects_legacy_x86_parent_for_arm64_nod
     )
     generic_config.nodes.add(node)
 
-    with pytest.raises(BaseAppException, match="Collector configuration not found"):
+    with pytest.raises(BaseAppException, match="node_cpu_architecture=arm64") as exc_info:
         NatsService().batch_create_child_configs(
             [
                 {
@@ -4219,6 +4219,8 @@ def test_nats_batch_create_child_configs_rejects_legacy_x86_parent_for_arm64_nod
                 }
             ]
         )
+    assert "parent_collector_cpu_architecture=" in str(exc_info.value)
+    assert "Collector configuration not found" in str(exc_info.value)
 
 
 @pytest.mark.django_db
@@ -4815,6 +4817,7 @@ def test_cloud_region_env_batch_loader_uses_one_query_for_cache_misses():
         [
             CloudRegion(
                 name=f"region-env-batch-{index}",
+                zone_name=f"region-env-batch-{index}",
                 introduction="test",
                 created_by="tester",
                 updated_by="tester",
@@ -5948,3 +5951,1133 @@ def test_backfill_node_cpu_architecture_skips_nodes_without_credentials(capsys):
 
     assert node.cpu_architecture == ""
     assert "no reusable install credentials" in output
+
+
+def _architecture_collector(*, collector_id, name, cpu_architecture, default_run=True):
+    return Collector.objects.create(
+        id=collector_id,
+        name=name,
+        service_type="exec",
+        node_operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=cpu_architecture,
+        executable_path=f"/opt/{collector_id}",
+        execute_parameters="--config %s",
+        introduction=collector_id,
+        icon=name.lower(),
+        controller_default_run=default_run,
+        default_config={"nats": "[[inputs.cpu]]"},
+        tags=[],
+        package_name=collector_id,
+        created_by="tester",
+        updated_by="tester",
+    )
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("reported", "expected"),
+    [
+        ({"architecture": "arm64"}, NodeConstants.ARM64_ARCH),
+        ({"architecture": "aarch64"}, NodeConstants.ARM64_ARCH),
+        ({"tags_arch": "arm64"}, NodeConstants.ARM64_ARCH),
+        ({"tags_arch": "aarch64"}, NodeConstants.ARM64_ARCH),
+        ({"architecture": "x86_64"}, NodeConstants.X86_64_ARCH),
+        ({"tags_arch": "amd64"}, NodeConstants.X86_64_ARCH),
+    ],
+)
+def test_container_node_registers_reported_cpu_architecture(monkeypatch, reported, expected):
+    cloud_region = CloudRegion.objects.create(
+        name=f"container-report-{expected}-{reported}",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    monkeypatch.setattr(Sidecar, "create_default_config", lambda *args, **kwargs: None)
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+
+    tags = [
+        f"zone:{cloud_region.id}",
+        f"{ControllerConstants.NODE_TYPE_TAG}:{ControllerConstants.NODE_TYPE_CONTAINER}",
+    ]
+    node_details = {
+        "ip": "10.0.0.80",
+        "operating_system": "Linux",
+        "collector_configuration_directory": "/etc/collector",
+        "metrics": {},
+        "status": {},
+        "tags": tags,
+        "log_file_list": [],
+    }
+    if "architecture" in reported:
+        node_details["architecture"] = reported["architecture"]
+    if "tags_arch" in reported:
+        tags.append(f"{Sidecar.CPU_ARCHITECTURE_TAG}:{reported['tags_arch']}")
+
+    node_id = f"node-container-report-{expected}-{reported.get('architecture') or reported.get('tags_arch')}"
+    response = Sidecar.update_node_client(
+        SimpleNamespace(headers={}, META={}, data={"node_name": node_id, "node_details": node_details}),
+        node_id,
+    )
+    node = Node.objects.get(id=node_id)
+
+    assert response.status_code == 202
+    assert node.node_type == ControllerConstants.NODE_TYPE_CONTAINER
+    assert node.cpu_architecture == expected
+
+
+@pytest.mark.django_db
+def test_empty_container_heartbeat_does_not_overwrite_existing_cpu_architecture(monkeypatch):
+    cloud_region = CloudRegion.objects.create(
+        name="container-keep-arch-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    node = Node.objects.create(
+        id="node-container-keep-arch",
+        name="node-container-keep-arch",
+        ip="10.0.0.81",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        node_type=ControllerConstants.NODE_TYPE_CONTAINER,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={"status": 0},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+
+    response = Sidecar.update_node_client(
+        SimpleNamespace(
+            headers={},
+            META={},
+            data={
+                "node_name": node.name,
+                "node_details": {
+                    "ip": node.ip,
+                    "operating_system": "Linux",
+                    "collector_configuration_directory": "/etc/collector",
+                    "metrics": {},
+                    "status": {},
+                    "tags": [
+                        f"zone:{cloud_region.id}",
+                        f"{ControllerConstants.NODE_TYPE_TAG}:{ControllerConstants.NODE_TYPE_CONTAINER}",
+                    ],
+                    "log_file_list": [],
+                },
+            },
+        ),
+        node.id,
+    )
+    node.refresh_from_db()
+
+    assert response.status_code == 202
+    assert node.cpu_architecture == NodeConstants.ARM64_ARCH
+
+
+@pytest.mark.django_db
+def test_architecture_correction_keeps_child_config_and_allows_new_telegraf_child(monkeypatch):
+    cloud_region = CloudRegion.objects.create(
+        name="arch-correct-child-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    SidecarEnv.objects.create(
+        cloud_region=cloud_region,
+        key="SIDECAR_INPUT_MODE",
+        value="nats",
+        type="text",
+    )
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    node = Node.objects.create(
+        id="node-arch-correct-child",
+        name="node-arch-correct-child",
+        ip="10.0.0.82",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={"status": 0},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_correct_x86",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    arm_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_correct_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-arch-correct-telegraf",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template="[[inputs.cpu]]",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    ChildConfig.objects.create(
+        id="child-existing-telegraf",
+        collect_type="host",
+        config_type="cpu",
+        content="[[inputs.cpu]]",
+        collector_config=parent,
+        env_config={},
+        created_by="tester",
+        updated_by="tester",
+    )
+
+    Sidecar.update_node_client(
+        SimpleNamespace(
+            headers={},
+            META={},
+            data={
+                "node_name": node.name,
+                "node_details": {
+                    "ip": node.ip,
+                    "operating_system": "Linux",
+                    "collector_configuration_directory": "/etc/collector",
+                    "metrics": {},
+                    "status": {},
+                    "tags": [f"zone:{cloud_region.id}"],
+                    "log_file_list": [],
+                    "architecture": "arm64",
+                },
+            },
+        ),
+        node.id,
+    )
+
+    parent.refresh_from_db()
+    existing_child = ChildConfig.objects.get(id="child-existing-telegraf")
+    assert parent.id == "cfg-arch-correct-telegraf"
+    assert parent.collector_id == arm_telegraf.id
+    assert existing_child.collector_config_id == parent.id
+
+    NatsService().batch_create_child_configs(
+        [
+            {
+                "id": "child-new-telegraf",
+                "collect_type": "host",
+                "type": "mem",
+                "content": "[[inputs.mem]]",
+                "node_id": node.id,
+                "collector_name": "Telegraf",
+                "env_config": {},
+            }
+        ]
+    )
+    new_child = ChildConfig.objects.get(id="child-new-telegraf")
+    assert new_child.collector_config_id == parent.id
+
+
+@pytest.mark.django_db
+def test_saving_child_config_rebinds_mismatched_default_parent_before_create():
+    cloud_region = CloudRegion.objects.create(
+        name="child-rebind-parent-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    SidecarEnv.objects.create(
+        cloud_region=cloud_region,
+        key="SIDECAR_INPUT_MODE",
+        value="nats",
+        type="text",
+    )
+    node = Node.objects.create(
+        id="node-child-rebind-parent",
+        name="node-child-rebind-parent",
+        ip="10.0.0.83",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_child_rebind_x86",
+        name="Telegraf",
+        cpu_architecture="",
+    )
+    arm_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_child_rebind_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-child-rebind-telegraf",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template="[[inputs.cpu]]",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+
+    NatsService().batch_create_child_configs(
+        [
+            {
+                "id": "child-after-parent-rebind",
+                "collect_type": "host",
+                "type": "mem",
+                "content": "[[inputs.mem]]",
+                "node_id": node.id,
+                "collector_name": "Telegraf",
+                "env_config": {},
+            }
+        ]
+    )
+
+    parent.refresh_from_db()
+    child = ChildConfig.objects.get(id="child-after-parent-rebind")
+    assert parent.id == "cfg-child-rebind-telegraf"
+    assert parent.collector_id == arm_telegraf.id
+    assert parent.config_template == "[[inputs.cpu]]"
+    assert child.collector_config_id == parent.id
+
+
+@pytest.mark.django_db
+def test_rebind_fails_collector_without_target_architecture_registration(monkeypatch):
+    cloud_region = CloudRegion.objects.create(
+        name="rebind-missing-arch-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    node = Node.objects.create(
+        id="node-rebind-missing-arch",
+        name="node-rebind-missing-arch",
+        ip="10.0.0.84",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={"status": 0},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_otel = _architecture_collector(
+        collector_id="otel_linux_x86_only",
+        name="OTel-Collector",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-rebind-missing-otel",
+        name=f"OTel-Collector-{node.id}",
+        collector=x86_otel,
+        config_template="receivers:",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    ChildConfig.objects.create(
+        id="child-existing-otel",
+        collect_type="host",
+        config_type="cpu",
+        content="receivers:",
+        collector_config=parent,
+        env_config={},
+        created_by="tester",
+        updated_by="tester",
+    )
+
+    Sidecar.update_node_client(
+        SimpleNamespace(
+            headers={},
+            META={},
+            data={
+                "node_name": node.name,
+                "node_details": {
+                    "ip": node.ip,
+                    "operating_system": "Linux",
+                    "collector_configuration_directory": "/etc/collector",
+                    "metrics": {},
+                    "status": {},
+                    "tags": [f"zone:{cloud_region.id}"],
+                    "log_file_list": [],
+                    "architecture": "arm64",
+                },
+            },
+        ),
+        node.id,
+    )
+    parent.refresh_from_db()
+    node.refresh_from_db()
+    existing_child = ChildConfig.objects.get(id="child-existing-otel")
+
+    assert node.cpu_architecture == NodeConstants.ARM64_ARCH
+    assert parent.id == "cfg-rebind-missing-otel"
+    assert parent.collector_id is None
+    assert parent.config_template == "receivers:"
+    assert existing_child.collector_config_id == parent.id
+
+    with pytest.raises(BaseAppException, match="node_cpu_architecture=arm64") as exc_info:
+        NatsService().batch_create_child_configs(
+            [
+                {
+                    "id": "child-otel-missing-arm",
+                    "collect_type": "host",
+                    "type": "cpu",
+                    "content": "receivers:",
+                    "node_id": node.id,
+                    "collector_name": "OTel-Collector",
+                    "env_config": {},
+                }
+            ]
+        )
+    error_text = str(exc_info.value)
+    assert "parent_collector_cpu_architecture=" in error_text
+    assert "node_cpu_architecture=arm64" in error_text
+    parent.refresh_from_db()
+    existing_child.refresh_from_db()
+    assert parent.collector_id is None
+    assert existing_child.collector_config_id == parent.id
+    assert not ChildConfig.objects.filter(id="child-otel-missing-arm").exists()
+
+
+@pytest.mark.django_db
+def test_install_collector_selects_arm64_package_for_arm64_node():
+    cloud_region = CloudRegion.objects.create(
+        name="install-arm-node-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id="node-install-arm64",
+        name="node-install-arm64",
+        ip="10.0.0.85",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_package = PackageVersion.objects.create(
+        type="collector",
+        os="linux",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+        object="Telegraf",
+        version="1.30.0",
+        name="telegraf-x86_64.tar.gz",
+        created_by="tester",
+        updated_by="tester",
+    )
+    arm_package = PackageVersion.objects.create(
+        type="collector",
+        os="linux",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        object="Telegraf",
+        version="1.30.0",
+        name="telegraf-arm64.tar.gz",
+        created_by="tester",
+        updated_by="tester",
+    )
+
+    task_id = InstallerService.install_collector(x86_package.id, [node.id])
+    from apps.node_mgmt.models.installer import CollectorTask
+
+    task = CollectorTask.objects.get(id=task_id)
+    assert task.package_version_id == arm_package.id
+
+
+@pytest.mark.django_db
+def test_repair_node_architecture_bindings_dry_run_apply_and_rollback(tmp_path):
+    cloud_region = CloudRegion.objects.create(
+        name="repair-arch-binding-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id="node-repair-arch-binding",
+        name="node-repair-arch-binding",
+        ip="10.0.0.86",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=["cpu_architecture:arm64"],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    other = Node.objects.create(
+        id="node-repair-arch-other",
+        name="node-repair-arch-other",
+        ip="10.0.0.87",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_repair_bind_x86",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    arm_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_repair_bind_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-repair-arch-binding",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template="[[inputs.cpu]]",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    other_parent = CollectorConfiguration.objects.create(
+        id="cfg-repair-arch-other",
+        name=f"Telegraf-{other.id}",
+        collector=x86_telegraf,
+        config_template="[[inputs.cpu]]",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    other_parent.nodes.add(other)
+
+    dry_out = StringIO()
+    call_command("repair_node_architecture_bindings", "--dry-run", "--node-id", node.id, stdout=dry_out)
+    parent.refresh_from_db()
+    other_parent.refresh_from_db()
+    dry_text = dry_out.getvalue()
+    assert parent.collector_id == x86_telegraf.id
+    assert other_parent.collector_id == x86_telegraf.id
+    assert node.id in dry_text
+    assert "arm64" in dry_text
+    assert "x86_64" in dry_text
+
+    record_path = tmp_path / "architecture-bindings.json"
+    apply_out = StringIO()
+    call_command(
+        "repair_node_architecture_bindings",
+        "--node-id",
+        node.id,
+        "--record",
+        str(record_path),
+        stdout=apply_out,
+    )
+    parent.refresh_from_db()
+    other_parent.refresh_from_db()
+    assert parent.collector_id == arm_telegraf.id
+    assert parent.config_template == "[[inputs.cpu]]"
+    assert other_parent.collector_id == x86_telegraf.id
+    assert record_path.exists()
+
+    rollback_out = StringIO()
+    call_command("repair_node_architecture_bindings", "--rollback", str(record_path), stdout=rollback_out)
+    parent.refresh_from_db()
+    assert parent.collector_id == x86_telegraf.id
+    assert parent.id == "cfg-repair-arch-binding"
+
+
+_LOG_FORMATTER = logging.Formatter("%(levelname)s %(message)s")
+_SECRET_SENTINEL = "SECRET_SENTINEL_ARCH_TOKEN"
+_REBIND_FAILED_TEMPLATE = (
+    "event=default_parent_rebind_failed node_id=%s collector_name=%s config_id=%s "
+    "node_cpu_architecture=%s parent_collector_cpu_architecture=%s "
+    "failed_stage=rebind_default_parent error_type=missing_target_collector"
+)
+_REBOUND_TEMPLATE = "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s"
+_REBOUND_SUMMARY_TEMPLATE = "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s"
+_REPAIR_FINISHED_TEMPLATE = "event=repair_node_architecture_bindings_finished rebound_count=%s failed_count=%s mismatch_count=%s"
+_REPAIR_ROLLED_BACK_TEMPLATE = "event=repair_node_architecture_bindings_rolled_back node_count=%s config_count=%s"
+
+
+def _assert_log_record(caplog, *, template, level, args, message, forbidden):
+    matches = [record for record in caplog.records if record.msg == template]
+    assert len(matches) == 1
+    record = matches[0]
+    assert record.levelno == level
+    assert record.args == args
+    rendered = record.getMessage()
+    formatted = _LOG_FORMATTER.format(record)
+    assert rendered == message
+    blob = "\n".join([rendered, formatted, caplog.text, str(record.args)])
+    assert forbidden not in blob
+    return record
+
+
+@pytest.mark.django_db
+def test_rebind_missing_target_collector_logs_warning_and_unbinds_parent(monkeypatch, caplog):
+    cloud_region = CloudRegion.objects.create(
+        name="rebind-missing-arch-log-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    node = Node.objects.create(
+        id="node-rebind-missing-arch-log",
+        name="node-rebind-missing-arch-log",
+        ip="10.0.0.88",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[f"token:{_SECRET_SENTINEL}"],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_otel = _architecture_collector(
+        collector_id="otel_linux_x86_only_log",
+        name="OTel-Collector",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-rebind-missing-otel-log",
+        name=f"OTel-Collector-{node.id}",
+        collector=x86_otel,
+        config_template=f"receivers: {_SECRET_SENTINEL}",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+
+    with caplog.at_level(logging.DEBUG, logger="node"):
+        result = Sidecar.rebind_default_parent_configs(node)
+
+    parent.refresh_from_db()
+    assert result["rebound"] == []
+    assert result["failed"] == [
+        {
+            "node_id": node.id,
+            "config_id": parent.id,
+            "collector_name": "OTel-Collector",
+            "collector_id": x86_otel.id,
+            "node_cpu_architecture": NodeConstants.ARM64_ARCH,
+            "parent_collector_cpu_architecture": NodeConstants.X86_64_ARCH,
+        }
+    ]
+    assert parent.collector_id is None
+    assert parent.id == "cfg-rebind-missing-otel-log"
+    _assert_log_record(
+        caplog,
+        template=_REBIND_FAILED_TEMPLATE,
+        level=logging.WARNING,
+        args=(
+            node.id,
+            "OTel-Collector",
+            parent.id,
+            NodeConstants.ARM64_ARCH,
+            NodeConstants.X86_64_ARCH,
+        ),
+        message=(
+            "event=default_parent_rebind_failed node_id=node-rebind-missing-arch-log "
+            "collector_name=OTel-Collector config_id=cfg-rebind-missing-otel-log "
+            "node_cpu_architecture=arm64 parent_collector_cpu_architecture=x86_64 "
+            "failed_stage=rebind_default_parent error_type=missing_target_collector"
+        ),
+        forbidden=_SECRET_SENTINEL,
+    )
+    _assert_log_record(
+        caplog,
+        template=_REBOUND_SUMMARY_TEMPLATE,
+        level=logging.INFO,
+        args=(node.id, NodeConstants.ARM64_ARCH, 0, 1),
+        message=(
+            "event=default_parent_configs_rebound node_id=node-rebind-missing-arch-log " "cpu_architecture=arm64 rebound_count=0 failed_count=1"
+        ),
+        forbidden=_SECRET_SENTINEL,
+    )
+    assert not any(record.levelno >= logging.ERROR and record.msg == _REBIND_FAILED_TEMPLATE for record in caplog.records)
+
+    with pytest.raises(BaseAppException, match="node_cpu_architecture=arm64") as exc_info:
+        NatsService().batch_create_child_configs(
+            [
+                {
+                    "id": "child-otel-missing-arm-log",
+                    "collect_type": "host",
+                    "type": "cpu",
+                    "content": "receivers:",
+                    "node_id": node.id,
+                    "collector_name": "OTel-Collector",
+                    "env_config": {},
+                }
+            ]
+        )
+    error = exc_info.value
+    assert type(error) is BaseAppException
+    assert "parent_collector_cpu_architecture=" in str(error)
+    parent.refresh_from_db()
+    assert parent.collector_id is None
+    assert not ChildConfig.objects.filter(id="child-otel-missing-arm-log").exists()
+
+
+@pytest.mark.django_db
+def test_rebind_success_logs_debug_item_and_info_summary(caplog):
+    cloud_region = CloudRegion.objects.create(
+        name="rebind-success-log-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id="node-rebind-success-log",
+        name="node-rebind-success-log",
+        ip="10.0.0.89",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[f"token:{_SECRET_SENTINEL}"],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_rebind_log_x86",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    arm_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_rebind_log_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-rebind-success-log",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template=f"[[inputs.cpu]] {_SECRET_SENTINEL}",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+
+    with caplog.at_level(logging.DEBUG, logger="node"):
+        result = Sidecar.rebind_default_parent_configs(node)
+
+    parent.refresh_from_db()
+    assert result["failed"] == []
+    assert result["rebound"][0]["collector_id"] == arm_telegraf.id
+    assert parent.collector_id == arm_telegraf.id
+    assert parent.config_template == f"[[inputs.cpu]] {_SECRET_SENTINEL}"
+    _assert_log_record(
+        caplog,
+        template=_REBOUND_TEMPLATE,
+        level=logging.DEBUG,
+        args=(node.id, parent.id, "Telegraf", x86_telegraf.id, arm_telegraf.id),
+        message=(
+            "event=default_parent_rebound node_id=node-rebind-success-log "
+            "config_id=cfg-rebind-success-log collector_name=Telegraf "
+            "previous_collector_id=telegraf_linux_rebind_log_x86 "
+            "collector_id=telegraf_linux_rebind_log_arm64"
+        ),
+        forbidden=_SECRET_SENTINEL,
+    )
+    _assert_log_record(
+        caplog,
+        template=_REBOUND_SUMMARY_TEMPLATE,
+        level=logging.INFO,
+        args=(node.id, NodeConstants.ARM64_ARCH, 1, 0),
+        message=("event=default_parent_configs_rebound node_id=node-rebind-success-log " "cpu_architecture=arm64 rebound_count=1 failed_count=0"),
+        forbidden=_SECRET_SENTINEL,
+    )
+
+
+@pytest.mark.django_db
+def test_repair_node_architecture_bindings_logs_apply_and_rollback(tmp_path, caplog):
+    cloud_region = CloudRegion.objects.create(
+        name="repair-arch-binding-log-region",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id="node-repair-arch-binding-log",
+        name="node-repair-arch-binding-log",
+        ip="10.0.0.90",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=["cpu_architecture:arm64", f"token:{_SECRET_SENTINEL}"],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_repair_log_x86",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    arm_telegraf = _architecture_collector(
+        collector_id="telegraf_linux_repair_log_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    x86_otel = _architecture_collector(
+        collector_id="otel_linux_repair_log_x86",
+        name="OTel-Collector",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id="cfg-repair-arch-binding-log",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template=f"[[inputs.cpu]] {_SECRET_SENTINEL}",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    otel_parent = CollectorConfiguration.objects.create(
+        id="cfg-repair-arch-otel-log",
+        name=f"OTel-Collector-{node.id}",
+        collector=x86_otel,
+        config_template=f"receivers: {_SECRET_SENTINEL}",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    otel_parent.nodes.add(node)
+
+    record_path = tmp_path / "architecture-bindings-log.json"
+    with caplog.at_level(logging.DEBUG, logger="node"):
+        call_command(
+            "repair_node_architecture_bindings",
+            "--node-id",
+            node.id,
+            "--record",
+            str(record_path),
+            stdout=StringIO(),
+        )
+    parent.refresh_from_db()
+    otel_parent.refresh_from_db()
+    assert parent.collector_id == arm_telegraf.id
+    assert otel_parent.collector_id is None
+    assert otel_parent.id == "cfg-repair-arch-otel-log"
+    _assert_log_record(
+        caplog,
+        template=_REPAIR_FINISHED_TEMPLATE,
+        level=logging.INFO,
+        args=(1, 1, 2),
+        message="event=repair_node_architecture_bindings_finished rebound_count=1 failed_count=1 mismatch_count=2",
+        forbidden=_SECRET_SENTINEL,
+    )
+
+    caplog.clear()
+    with caplog.at_level(logging.DEBUG, logger="node"):
+        call_command("repair_node_architecture_bindings", "--rollback", str(record_path), stdout=StringIO())
+    parent.refresh_from_db()
+    otel_parent.refresh_from_db()
+    assert parent.collector_id == x86_telegraf.id
+    assert otel_parent.collector_id == x86_otel.id
+    _assert_log_record(
+        caplog,
+        template=_REPAIR_ROLLED_BACK_TEMPLATE,
+        level=logging.INFO,
+        args=(1, 2),
+        message="event=repair_node_architecture_bindings_rolled_back node_count=1 config_count=2",
+        forbidden=_SECRET_SENTINEL,
+    )
+
+
+def _unbound_parent_fixture(*, suffix, host_ip="10.0.0.91"):
+    cloud_region = CloudRegion.objects.create(
+        name=f"unbound-parent-region-{suffix}",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id=f"node-unbound-parent-{suffix}",
+        name=f"node-unbound-parent-{suffix}",
+        ip=host_ip,
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    _architecture_collector(
+        collector_id=f"telegraf_linux_unbound_{suffix}_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id=f"cfg-unbound-parent-{suffix}",
+        name=f"Telegraf-{node.id}",
+        collector=None,
+        config_template=f"instance_id: unbound-readers-instance-{suffix}",
+        env_config={"HOST": host_ip},
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    child = ChildConfig.objects.create(
+        id="cmdb_91" if suffix == "readers" else f"child-unbound-parent-{suffix}",
+        collect_type="http",
+        config_type="cpu",
+        content="receivers:",
+        collector_config=parent,
+        env_config={},
+        created_by="tester",
+        updated_by="tester",
+    )
+    return cloud_region, node, parent, child
+
+
+@pytest.mark.django_db
+def test_unbound_parent_config_does_not_crash_monitor_or_node_readers(monkeypatch):
+    from apps.monitor.models import MonitorInstance, MonitorObject, MonitorPlugin
+    from apps.monitor.services.collect_config_rerender import matching_process_rows
+    from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+    from apps.node_mgmt.management.commands.repair_node_config import Command as RepairNodeConfigCommand
+    from apps.node_mgmt.services.collector_configuration import CollectorConfigurationService
+    from apps.node_mgmt.services.node import NodeService
+    from apps.node_mgmt.services.node_collection_exit import NodeCollectionExitService
+    from apps.node_mgmt.services.telegraf_oneshot import TelegrafOneShotService
+
+    cloud_region, node, parent, child = _unbound_parent_fixture(suffix="readers")
+    monitor_object = MonitorObject.objects.create(name="UnboundHost", display_name="UnboundHost")
+    instance = MonitorInstance.objects.create(
+        id="unbound-readers-instance-readers",
+        name="unbound-readers-instance-readers",
+        monitor_object=monitor_object,
+        ip=node.ip,
+        node_id=node.id,
+        summary_facts={"asset.ip": node.ip},
+    )
+    plugin = MonitorPlugin.objects.create(
+        name="TelegrafHost",
+        display_name="TelegrafHost",
+        collector="Telegraf",
+        collect_type="host",
+    )
+    plugin.monitor_object.add(monitor_object)
+
+    rows = matching_process_rows(instance, collector_names=None, node_ids=[node.id])
+    assert all(row.collector_id for row in rows)
+    assert parent.id not in {row.id for row in rows}
+
+    found_plugins = CollectConfigUpdateService._plugins_tagged_on_instances([instance.id])
+    assert plugin.id not in {item.id for item in found_plugins}
+    adopted = CollectConfigUpdateService._adopt_tagged_rows(instance.id, plugin)
+    assert adopted == []
+
+    RepairNodeConfigCommand()._reconcile_default_pre_configs_for_architecture(node)
+    parent.refresh_from_db()
+    assert parent.collector_id is None
+
+    NodeCollectionExitService.apply(node)
+    parent.refresh_from_db()
+    child.refresh_from_db()
+    assert parent.id == "cfg-unbound-parent-readers"
+    assert child.collector_config_id == parent.id
+
+    target = Node.objects.create(
+        id="node-unbound-parent-target",
+        name="node-unbound-parent-target",
+        ip="10.0.0.92",
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    NodeCollectionExitService.move_configs_to_node([child.id], target, [child.id])
+    child.refresh_from_db()
+    assert child.collector_config_id == parent.id
+
+    applied, _message = CollectorConfigurationService.apply_to_node(node.id, parent.id)
+    assert applied is False
+    bound, _bind_message = NodeService.batch_binding_node_configuration([node.id], parent.id)
+    assert bound is False
+
+    NodeOrganization.objects.create(node=node, organization=1)
+    oneshot = TelegrafOneShotService.run_telegraf_child_configs_once(
+        request_id="unbound-oneshot",
+        config_ids=["cmdb_91"],
+        expected_node_id=node.id,
+        organization_ids=[1],
+    )
+    assert oneshot["status"] == "failed"
+
+
+def _heartbeat_rebind_fixture(*, suffix, ip):
+    cloud_region = CloudRegion.objects.create(
+        name=f"heartbeat-rebind-region-{suffix}",
+        introduction="test",
+        created_by="tester",
+        updated_by="tester",
+    )
+    node = Node.objects.create(
+        id=f"node-heartbeat-rebind-{suffix}",
+        name=f"node-heartbeat-rebind-{suffix}",
+        ip=ip,
+        operating_system=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+        collector_configuration_directory="/etc/collector",
+        metrics={},
+        status={"status": 0},
+        tags=[],
+        log_file_list=[],
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    x86_telegraf = _architecture_collector(
+        collector_id=f"telegraf_linux_heartbeat_{suffix}_x86",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+    )
+    _architecture_collector(
+        collector_id=f"telegraf_linux_heartbeat_{suffix}_arm64",
+        name="Telegraf",
+        cpu_architecture=NodeConstants.ARM64_ARCH,
+    )
+    parent = CollectorConfiguration.objects.create(
+        id=f"cfg-heartbeat-rebind-{suffix}",
+        name=f"Telegraf-{node.id}",
+        collector=x86_telegraf,
+        config_template="[[inputs.cpu]]",
+        is_pre=True,
+        cloud_region=cloud_region,
+        created_by="tester",
+        updated_by="tester",
+    )
+    parent.nodes.add(node)
+    return cloud_region, node, parent, x86_telegraf
+
+
+def _heartbeat_request(node, cloud_region, *, architecture, etag=None):
+    headers = {}
+    if etag:
+        headers["If-None-Match"] = etag
+    return SimpleNamespace(
+        headers=headers,
+        META={},
+        data={
+            "node_name": node.name,
+            "node_details": {
+                "ip": node.ip,
+                "operating_system": "Linux",
+                "collector_configuration_directory": "/etc/collector",
+                "metrics": {},
+                "status": {},
+                "tags": [f"zone:{cloud_region.id}"],
+                "log_file_list": [],
+                "architecture": architecture,
+            },
+        },
+    )
+
+
+@pytest.mark.django_db
+def test_update_node_client_rolls_back_architecture_when_rebind_fails(monkeypatch):
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    cloud_region, node, parent, x86_telegraf = _heartbeat_rebind_fixture(suffix="202", ip="10.0.0.93")
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("rebind failed")
+
+    monkeypatch.setattr(Sidecar, "rebind_default_parent_configs", _boom)
+    with pytest.raises(RuntimeError, match="rebind failed"):
+        Sidecar.update_node_client(_heartbeat_request(node, cloud_region, architecture="arm64"), node.id)
+
+    node.refresh_from_db()
+    parent.refresh_from_db()
+    assert node.cpu_architecture == NodeConstants.X86_64_ARCH
+    assert parent.collector_id == x86_telegraf.id
+    assert parent.config_template == "[[inputs.cpu]]"
+
+
+@pytest.mark.django_db
+def test_cached_heartbeat_rolls_back_architecture_when_rebind_fails(monkeypatch):
+    monkeypatch.setattr(Sidecar, "trigger_converge_tasks_if_needed", lambda *args, **kwargs: None)
+    cloud_region, node, parent, x86_telegraf = _heartbeat_rebind_fixture(suffix="304", ip="10.0.0.94")
+    first = Sidecar.update_node_client(_heartbeat_request(node, cloud_region, architecture="x86_64"), node.id)
+    assert first.status_code == 202
+    etag = first["ETag"]
+
+    def _boom(*args, **kwargs):
+        raise RuntimeError("rebind failed")
+
+    monkeypatch.setattr(Sidecar, "rebind_default_parent_configs", _boom)
+    with pytest.raises(RuntimeError, match="rebind failed"):
+        Sidecar.update_node_client(
+            _heartbeat_request(node, cloud_region, architecture="arm64", etag=etag),
+            node.id,
+        )
+
+    node.refresh_from_db()
+    parent.refresh_from_db()
+    assert node.cpu_architecture == NodeConstants.X86_64_ARCH
+    assert parent.collector_id == x86_telegraf.id
+    assert parent.config_template == "[[inputs.cpu]]"

@@ -10,7 +10,7 @@ from apps.alerts.nats.nats import _build_permission_user, _get_authorized_alert_
 from apps.alerts.services.generic_query import GenericQueryError, ensure_payload_limit
 from apps.alerts.services.generic_query import query_alert_center as run_alert_center_query
 from apps.core.logger import alert_logger as logger
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.viewset_utils import GenericViewSetFun, build_json_membership_query
 
 
@@ -96,7 +96,7 @@ def _event_queryset(user_info: dict):
     if not isinstance(permission_data, dict):
         permission_data = {}
     instance_ids = [item["id"] for item in permission_data.get("instance", []) if isinstance(item, dict) and item.get("id") is not None]
-    permission_teams = permission_data.get("team") or []
+    permission_teams = grant_team_ids(permission_data.get("team") or [], "View")
     if not instance_ids and not permission_teams:
         return Event.objects.none()
     permission_query = Q()

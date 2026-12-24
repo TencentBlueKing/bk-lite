@@ -82,11 +82,12 @@ class CloudRegionViewSet(
         self.serializer_class = CloudRegionUpdateSerializer
         cloud_region_id = kwargs.get("pk")
         cloud_region = self.get_object()
-        RegionService.ensure_user_managed_region(cloud_region)
 
         old_proxy_address = cloud_region.proxy_address if cloud_region else None
         new_proxy_address = request.data.get("proxy_address")
         proxy_address_changed = new_proxy_address is not None and old_proxy_address != new_proxy_address
+        if cloud_region.is_default and proxy_address_changed:
+            raise BaseAppException("默认云区域由平台统一维护，不支持此操作")
         if proxy_address_changed and cloud_region.cloudregionservice_set.filter(deployed_status=CloudRegionServiceConstants.DEPLOYED).exists():
             raise BaseAppException("已部署云区域请通过代理地址变更流程修改地址")
 

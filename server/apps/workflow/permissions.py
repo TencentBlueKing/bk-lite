@@ -7,7 +7,13 @@ from django.contrib.auth import get_user_model
 from django.db.models import Q, QuerySet
 
 from apps.core.constants import DEFAULT_PERMISSION
-from apps.core.utils.permission_utils import get_instance_permission_map, get_permission_rules
+from apps.core.utils.permission_utils import (
+    get_instance_permission_map,
+    get_permission_rules,
+    grant_team_ids,
+    grant_team_permissions,
+    union_grant_permissions,
+)
 from apps.core.utils.platform_scope import has_unrestricted_org_scope, is_readonly_scope
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 
@@ -30,6 +36,8 @@ def _normalized_ids(values) -> set[str]:
 class WorkflowPermissionScope:
     organization_ids: set[str]
     team_rule_ids: set[str]
+    operate_team_rule_ids: set[str]
+    team_grants: list
     instance_permissions: dict[str, list[str]]
 
 
@@ -56,9 +64,12 @@ def _scope_for_user(user, current_team: int, *, include_children: bool = False) 
     )
     if not isinstance(rules, dict):
         rules = {}
+    team_grants = rules.get("team") or []
     return WorkflowPermissionScope(
         organization_ids=organization_ids,
-        team_rule_ids=_normalized_ids(rules.get("team")),
+        team_rule_ids={str(team_id) for team_id in grant_team_ids(team_grants, "View")},
+        operate_team_rule_ids={str(team_id) for team_id in grant_team_ids(team_grants, "Operate")},
+        team_grants=team_grants if isinstance(team_grants, list) else [],
         instance_permissions=get_instance_permission_map(rules),
     )
 
@@ -78,10 +89,14 @@ def _permissions_from_scope(scope: WorkflowPermissionScope, workflow, user=None)
     workflow_teams = _normalized_ids(getattr(workflow, "team", []))
     if not (workflow_teams & scope.organization_ids):
         return []
+    team_permissions = []
     if workflow_teams & scope.team_rule_ids:
-        permissions = list(DEFAULT_PERMISSION)
+        team_permissions = grant_team_permissions(scope.team_grants, workflow_teams) or list(DEFAULT_PERMISSION)
+    named = scope.instance_permissions.get(str(workflow.pk))
+    if named is not None:
+        permissions = union_grant_permissions(team_permissions, named) or list(named)
     else:
-        permissions = list(scope.instance_permissions.get(str(workflow.pk), []))
+        permissions = team_permissions
     if is_readonly_scope(user, APP_NAME):
         return [item for item in permissions if item != "Operate"]
     return permissions
@@ -110,8 +125,9 @@ def filter_workflow_queryset(
         if ("Operate" if require_operate else "View") in permissions or (not require_operate and "Operate" in permissions)
     ]
     permission_query = Q(pk__in=permitted_instances)
-    if scope.team_rule_ids:
-        permission_query |= build_json_membership_query(queryset, "team", scope.team_rule_ids)
+    team_ids = scope.operate_team_rule_ids if require_operate else scope.team_rule_ids
+    if team_ids:
+        permission_query |= build_json_membership_query(queryset, "team", team_ids)
     return queryset.filter(organization_query & permission_query)
 
 

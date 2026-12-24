@@ -20,16 +20,16 @@ MAX_SERIES = 100
 CONCURRENCY = 5
 WALL_SECONDS = 240
 PREDICT_RPC_TIMEOUT_SECONDS = 140
-NO_SERIES_ERROR = "监控查询没有返回序列。请先调用 monitor_query_metric_data，再传相同的 metric。"
+NO_SERIES_ERROR = "监控查询没有返回序列。请先用 openapi_http 调用 GET monitor/metrics/range，再把返回的 metric_id 作为 metric 传入。"
 NO_MATCHED_INSTANCE_ERROR = "监控结果里没有请求的实例"
 
 _TOOL_DESCRIPTION = (
     "用已绑定的 MLOps 时序预测服务预测未来。不要自己心算外推。"
     "view=summary 用于比较多条序列，回答哪台最危险、峰值何时出现，只返回每条的最大值、最终值和到达时间；"
     "view=trend 只允许 1 条序列，这时才列出预测点，同时返回摘要。"
-    "监控路径传 metric 和 instance_ids，二者都原样复制本轮 monitor_query_metric_data 的同名参数。"
+    "监控路径传 metric 和 instance_ids。metric 原样复制 GET monitor/metrics/range 返回的 metric_id，instance_ids 原样复制这次查询的实例标识。"
     "工具只使用本轮已经查到的序列，不会重新查询监控。"
-    "instance_ids 的值来自 monitor_list_object_instances 的 instance_id，禁止改成 IP 或主机名，也不要把点写入 data。"
+    "禁止把实例标识改成 IP 或主机名，也不要把点写入 data。"
     "用户贴出的单条序列传 data。metric 和 data 只能有一个。"
     "horizon_days 是用户要看的未来天数，必须是正数。steps 是未来点数不是天数，等于跨度除以输入点间隔。"
     "向用户表述预测跨度时，用返回的频率乘以 steps 换算成真实时间。"
@@ -169,10 +169,10 @@ def mlops_predict_timeseries_impl(
 def mlops_predict_timeseries(
     view: Annotated[str, Field(description="summary 比较多条序列；trend 只看 1 条序列")],
     horizon_days: Annotated[float, Field(description="用户要看的未来天数")],
-    metric: Annotated[Optional[str], Field(description="原样复制 monitor_query_metric_data 的 metric")] = None,
+    metric: Annotated[Optional[str], Field(description="原样复制 GET monitor/metrics/range 返回的 metric_id")] = None,
     instance_ids: Annotated[
         Optional[list],
-        Field(description="原样复制 monitor_query_metric_data 的 instance_ids，值是 monitor_list_object_instances 的 instance_id，禁止改成 IP"),
+        Field(description="原样复制 GET monitor/metrics/range 的实例标识，禁止改成 IP"),
     ] = None,
     serving_id: Annotated[Optional[int], Field(description="绑定多个预测服务时必填，值来自工具说明中的 id")] = None,
     data: Annotated[Optional[list], Field(description="仅用户自己贴出单条序列时传入；本轮已查监控时不要传")] = None,

@@ -23,6 +23,8 @@ DEFAULT_LOOKBACK = "1h"
 # 轮次窗口相对 round_ts 的额外缓冲（秒），吸收时钟偏差与 flush 延迟。
 ROUND_LOOKBACK_BUFFER_SECONDS = 120
 MIN_ROUND_LOOKBACK_SECONDS = 60
+# VictoriaMetrics 默认 search.latencyOffset=30s，0s 会被拒绝。采集同步要读刚写入的样本。
+SEARCH_LATENCY_OFFSET = "1ms"
 
 
 class Collection:
@@ -97,7 +99,7 @@ class Collection:
         retry_interval,
         evaluation_time=None,
     ):
-        params = {"query": query}
+        params = {"query": query, "latency_offset": SEARCH_LATENCY_OFFSET}
         if evaluation_time is not None:
             params["time"] = evaluation_time
         attempts = max(1, int(retries))

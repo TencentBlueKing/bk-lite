@@ -12,7 +12,7 @@ from apps.core.logger import opspilot_logger as logger
 
 DEFAULT_SKILL_PACKAGE_ROOT = Path(__file__).resolve().parents[4] / ".skill" / "packages"
 
-# SKILL.md body 必填段: deepagent 路径上 LLM 必须知道怎么用技能脚本。
+# SKILL.md body 必填段: 按需加载时 LLM 必须知道怎么用技能脚本。
 # 老包 warn-only 不阻断,新包可通过 env ``OPSPILOT_REQUIRE_RUNTIME_SECTION=true`` 强制。
 _RUNTIME_SECTION_RE = re.compile(r"(?m)^##\s*Runtime\b", re.IGNORECASE)
 _RUNTIME_FIELDS_RE = re.compile(r"(?m)^(?:[-*]\s+)?(`?)(command|tools|artifact)\1\s*:", re.IGNORECASE)
@@ -22,7 +22,7 @@ def _check_runtime_section(skill_body: str) -> bool:
     """校验 SKILL.md body 是否含 ``## Runtime`` 段且列出 command/tools/artifact 至少一项。
 
     详见 Phase 3 plan:SKILL.md 必填 ``## Runtime``(命令模板 + 依赖工具 + 预期产物),
-    deepagent 路径上 LLM 靠这段才知道怎么调技能脚本(否则会用内联 Python 绕过,
+    按需加载时 LLM 靠这段才知道怎么调技能脚本(否则会用内联 Python 绕过,
     写出来的产物路径跟 read_file 跨工具不可见,造成"写入成功但读取失败")。
     """
     if not _RUNTIME_SECTION_RE.search(skill_body):
@@ -108,9 +108,7 @@ class SkillPackageImporter:
         try:
             source_dir.relative_to(storage_root_resolved)
         except ValueError:
-            raise ValueError(
-                f"技能包目录必须在 {storage_root_resolved} 之下(防越界),实际: {source_dir}"
-            ) from None
+            raise ValueError(f"技能包目录必须在 {storage_root_resolved} 之下(防越界),实际: {source_dir}") from None
 
         # 拒绝软链接(防 TOCTOU / 路径替换)。
         if source_dir.is_symlink():
@@ -176,7 +174,7 @@ class SkillPackageImporter:
             if os.getenv("OPSPILOT_REQUIRE_RUNTIME_SECTION", "").lower() == "true":
                 raise ValueError(
                     f"技能包 {skill_id} 的 SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact),"
-                    "LLM 在 deepagent 路径上可能不知道如何调用本技能包脚本。"
+                    "LLM 在 按需加载时可能不知道如何调用本技能包脚本。"
                     "建议在 SKILL.md 加 '## Runtime' 段并列出 command/tools/artifact 至少一项。"
                 )
             logger.warning("event=skill_package_runtime_missing source=%s SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact)", source)
@@ -209,9 +207,7 @@ class SkillPackageImporter:
         package_root: PurePosixPath,
     ) -> str | None:
         matches = [
-            item.filename
-            for item in members
-            if PurePosixPath(item.filename).name == filename and PurePosixPath(item.filename).parent == package_root
+            item.filename for item in members if PurePosixPath(item.filename).name == filename and PurePosixPath(item.filename).parent == package_root
         ]
         if not matches:
             return None

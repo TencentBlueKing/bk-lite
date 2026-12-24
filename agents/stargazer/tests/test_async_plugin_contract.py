@@ -194,3 +194,60 @@ class Collector:
         "success": True,
         "result": {"total_timeout": 300, "max_pages": 1000},
     }
+
+
+@pytest.mark.asyncio
+async def test_plugin_executor_runs_sync_list_all_resources(monkeypatch, tmp_path):
+    module_name = "sync_collect_plugin"
+    (tmp_path / f"{module_name}.py").write_text(
+        """
+class Collector:
+    def __init__(self, params):
+        self.params = params
+
+    def list_all_resources(self):
+        return {"success": True, "result": {"demo": [{"host": self.params["host"]}]}}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop(module_name, None)
+    config = ExecutorConfig(
+        executor_type="protocol",
+        config={"collector": {"module": module_name, "class": "Collector"}},
+        plugin_config={"metadata": {}},
+    )
+
+    result = await PluginExecutor("demo", config, {"host": "10.0.0.8"}).execute()
+
+    assert result == {"success": True, "result": {"demo": [{"host": "10.0.0.8"}]}}
+
+
+@pytest.mark.asyncio
+async def test_plugin_executor_sync_collect_does_not_stall_event_loop(monkeypatch, tmp_path):
+    module_name = "slow_sync_collect_plugin"
+    (tmp_path / f"{module_name}.py").write_text(
+        """
+import time
+
+class Collector:
+    def __init__(self, params):
+        pass
+
+    def list_all_resources(self):
+        time.sleep(0.05)
+        return {"success": True, "result": {"demo": []}}
+""",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    sys.modules.pop(module_name, None)
+    config = ExecutorConfig(
+        executor_type="protocol",
+        config={"collector": {"module": module_name, "class": "Collector"}},
+        plugin_config={"metadata": {}},
+    )
+
+    result = await _assert_event_loop_responsive(PluginExecutor("demo", config, {}).execute())
+
+    assert result == {"success": True, "result": {"demo": []}}

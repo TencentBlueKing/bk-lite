@@ -1,19 +1,8 @@
-"""ShellGuardMiddleware 单测（纯逻辑，无 DB/网络/LLM）。
-
-覆盖：高危命令命中黑名单被拒、正常技能命令放行、只管 execute 工具、
-环境开关与 wrap_tool_call/awrap_tool_call 拦截行为。
-"""
-
-import asyncio
-from types import SimpleNamespace
+"""技能 execute 的高危命令拦截。"""
 
 import pytest
 
-from apps.opspilot.metis.llm.middleware.shell_guard import (
-    ShellGuardMiddleware,
-    _load_deny_rules,
-    match_denied_rule,
-)
+from apps.opspilot.services.skill_executor.shell_guard import _load_deny_rules, match_denied_rule, validate_command
 
 pytestmark = pytest.mark.unit
 
@@ -81,65 +70,9 @@ def test_normal_skill_commands_pass(cmd):
 
 
 # --------------------------------------------------------------------------- #
-# 中间件 wrap_tool_call 行为
-# --------------------------------------------------------------------------- #
-def _req(name, command=None):
-    args = {"command": command} if command is not None else {}
-    return SimpleNamespace(tool_call={"name": name, "args": args, "id": "call_1"})
-
-
-def test_wrap_blocks_execute_dangerous_without_calling_handler():
-    mw = ShellGuardMiddleware()
-    called = {"n": 0}
-
-    def handler(req):
-        called["n"] += 1
-        return "EXECUTED"
-
-    result = mw.wrap_tool_call(_req("execute", "rm -rf /"), handler)
-    assert called["n"] == 0  # 高危命令未真正执行
-    assert getattr(result, "status", None) == "error"
-    assert "拦截" in result.content
-
-
-def test_wrap_allows_execute_safe_command():
-    mw = ShellGuardMiddleware()
-    out = mw.wrap_tool_call(_req("execute", "uvx markitdown a.pdf"), lambda r: "OK")
-    assert out == "OK"
-
-
-def test_wrap_ignores_non_execute_tools():
-    mw = ShellGuardMiddleware()
-    # 即便参数里有危险串，只要不是 execute 工具就放行
-    out = mw.wrap_tool_call(_req("knowledge_retrieve", "rm -rf /"), lambda r: "OK")
-    assert out == "OK"
-
-
-def test_async_wrap_blocks_dangerous():
-    mw = ShellGuardMiddleware()
-
-    async def handler(req):
-        return "EXECUTED"
-
-    loop = asyncio.new_event_loop()
-    try:
-        result = loop.run_until_complete(mw.awrap_tool_call(_req("execute", "mkfs.ext4 /dev/sda"), handler))
-    finally:
-        loop.close()
-        # 还原一个可用的 event loop，避免污染同进程后续依赖 get_event_loop 的测试
-        asyncio.set_event_loop(asyncio.new_event_loop())
-    assert getattr(result, "status", None) == "error"
-
-
-def test_disabled_via_env(monkeypatch):
+def test_custom_rule(monkeypatch):
+    monkeypatch.setenv("OPSPILOT_SHELL_DENY_EXTRA", "forbidden")
+    with pytest.raises(PermissionError):
+        validate_command("echo forbidden")
     monkeypatch.setenv("OPSPILOT_SHELL_GUARD_DISABLE", "1")
-    mw = ShellGuardMiddleware()
-    out = mw.wrap_tool_call(_req("execute", "rm -rf /"), lambda r: "OK")
-    assert out == "OK"  # 关闭后不拦截
-
-
-def test_extra_rule_via_env(monkeypatch):
-    monkeypatch.setenv("OPSPILOT_SHELL_DENY_EXTRA", r"\bnpm\s+publish\b")
-    mw = ShellGuardMiddleware()
-    blocked = mw.wrap_tool_call(_req("execute", "npm publish"), lambda r: "OK")
-    assert getattr(blocked, "status", None) == "error"
+    validate_command("echo forbidden")

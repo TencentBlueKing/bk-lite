@@ -489,14 +489,16 @@ test('AD uses the same password form and other password-less bindings stay hidde
   );
   const builtin = { id: 1, name: '平台账号密码登录', provider_key: 'bk_lite_builtin', client_login: { evidence_modes: [] } };
   const ad = { id: 5, name: 'AD', provider_key: 'ad', client_login: { evidence_modes: [] } };
+  const ldap = { id: 6, name: 'LDAP', provider_key: 'ldap', client_login: { evidence_modes: [] } };
   const wechat = { id: 2, name: '微信', provider_key: 'wechat', client_login: { evidence_modes: [] } };
   const feishu = { id: 3, name: '飞书', provider_key: 'feishu', client_login: { evidence_modes: ['oauth'] } };
 
   assert.equal(isPasswordLoginBinding(ad), true);
+  assert.equal(isPasswordLoginBinding(ldap), true);
   assert.equal(isPasswordLoginBinding(wechat), false);
   assert.deepEqual(
-    selectMobileLoginBindings([builtin, ad, wechat, feishu], 'Mozilla/5.0 (iPhone)').map((item) => item.id),
-    [1, 5, 3],
+    selectMobileLoginBindings([builtin, ad, ldap, wechat, feishu], 'Mozilla/5.0 (iPhone)').map((item) => item.id),
+    [1, 5, 6, 3],
   );
 });
 

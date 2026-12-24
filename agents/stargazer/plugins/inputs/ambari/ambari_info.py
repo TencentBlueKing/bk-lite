@@ -23,6 +23,29 @@ class AmbariInfo:
         self.user = kwargs.get("user", "admin")
         self.password = kwargs.get("password", "")
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_http_status, classify_probe_failure
+
+        def _read():
+            import requests
+
+            resp = requests.get(
+                f"http://{self.host}:{self.ambari_port}/api/v1/clusters",
+                auth=(self.user, self.password),
+                timeout=10,
+            )
+            return resp.status_code
+
+        try:
+            status = await asyncio.to_thread(_read)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        classified = classify_http_status(status)
+        return classified or AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """G5.2 占位实现:Ambari 无官方 docker,需手动安装,返回空 list。
 
@@ -34,7 +57,6 @@ class AmbariInfo:
         5. 实现 cluster / host / service 列表采集
         """
         logger.warning(
-            "G5.2 ambari collector blocked: Ambari needs manual install on "
-            "ubuntu + JDK + PostgreSQL; see phase5-execution-report 2026-07-08"
+            "G5.2 ambari collector blocked: Ambari needs manual install on " "ubuntu + JDK + PostgreSQL; see phase5-execution-report 2026-07-08"
         )
         return []

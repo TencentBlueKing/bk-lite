@@ -203,6 +203,7 @@ def test_format_login_method_display_empty_is_unrecorded_not_domain():
     assert login_log_utils.format_login_method_display("", False) == "未记录"
     assert login_log_utils.format_login_method_display("domain.com", False) == "domain.com"
     assert login_log_utils.format_login_method_display("bk_lite_builtin", False) == "本地密码"
+    assert login_log_utils.format_login_method_display("ldap", False) == "通用 LDAP"
     assert login_log_utils.format_login_method_display("unknown-src", False) == "unknown-src"
     assert login_log_utils.format_client_display("", "") == "未记录"
     assert login_log_utils.format_client_display("macOS", "Chrome") == "macOS Chrome"

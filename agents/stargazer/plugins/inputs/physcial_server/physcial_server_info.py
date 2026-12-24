@@ -74,33 +74,132 @@ class PhyscialServerInfo(SSHPlugin):
         return result
 
 
+_IPMI_PRIVILEGE_LEVELS = {
+    "callback": 1,
+    "user": 2,
+    "operator": 3,
+    "administrator": 4,
+}
+
+
+def _normalize_ipmi_privilege(value):
+    """CMDB 下发 callback/user/operator/administrator，pyghmi 只接受整数级别。"""
+    if value in (None, ""):
+        return None
+    if isinstance(value, int):
+        return value
+    text = str(value).strip().lower()
+    if text.isdigit():
+        return int(text)
+    return _IPMI_PRIVILEGE_LEVELS.get(text)
+
+
+def _open_ipmi_command(host, username, password, port, privilege):
+    from pyghmi.ipmi.command import Command
+
+    # pyghmi 默认 keepalive 会把会话留在进程里。长驻 Stargazer 上第二次探测会卡住。
+    return Command(
+        bmc=host,
+        userid=username,
+        password=password,
+        port=port,
+        privlevel=privilege,
+        keepalive=False,
+    )
+
+
+def _ipmi_text(value):
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "replace")
+    return "" if value is None else str(value)
+
+
+def _logout_ipmi_session(session):
+    logout = getattr(session, "logout", None)
+    if not callable(logout):
+        return
+    try:
+        logout()
+    except Exception as error:  # noqa: BLE001
+        logger.debug("event=ipmi_logout_failed error_type=%s", type(error).__name__)
+        return
+
+
+def _close_ipmi_command(command, host, username, password, port):
+    session = getattr(command, "ipmi_session", None) if command is not None else None
+    if session is not None:
+        _logout_ipmi_session(session)
+    # pyghmi 登录失败时 Command() 直接抛错，broken session 会留在 initting_sessions。
+    # 键里的 userid/password 仍是原始字符串，_mark_broken 用 utf-8 bytes 删不掉。
+    try:
+        from pyghmi.ipmi.private.session import Session
+
+        for key, leftover in list(Session.initting_sessions.items()):
+            bmc, userid, sess_password, sess_port, _kg = key
+            same_target = (
+                _ipmi_text(bmc) == _ipmi_text(host)
+                and _ipmi_text(userid) == _ipmi_text(username)
+                and _ipmi_text(sess_password) == _ipmi_text(password)
+                and int(sess_port or 623) == int(port or 623)
+            )
+            if leftover is session or same_target:
+                if leftover is not session:
+                    _logout_ipmi_session(leftover)
+                Session.initting_sessions.pop(key, None)
+    except Exception as error:  # noqa: BLE001
+        logger.debug("event=ipmi_session_cleanup_failed error_type=%s", type(error).__name__)
+        return
+
+
 class PhyscialServerIPMIInfo:
     def __init__(self, kwargs):
         self.host = kwargs.get("host", "")
         self.port = int(kwargs.get("port", 623))
         self.username = kwargs.get("username", kwargs.get("user", ""))
         self.password = kwargs.get("password", "")
-        self.privilege = kwargs.get("privilege")
+        self.privilege = _normalize_ipmi_privilege(kwargs.get("privilege"))
         self.model_id = kwargs.get("model_id", "physcial_server")
+
+    async def probe(self):
+        return await asyncio.to_thread(self._probe_sync)
+
+    def _probe_sync(self):
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+
+        command = None
+        try:
+            command = _open_ipmi_command(self.host, self.username, self.password, self.port, self.privilege)
+            command.get_power()
+            return AccessProbeResult(status=AccessProbeStatus.READY)
+        except ImportError:
+            return AccessProbeResult(status=AccessProbeStatus.SERVICE_UNAVAILABLE, error_code="service_unavailable")
+        except Exception as error:  # noqa: BLE001
+            text = str(error).lower()
+            # pyghmi 在管理口无响应时抛出 IpmiException，消息经常是 None。
+            if text in {"", "none"} or "timeout" in text or "timed out" in text:
+                return AccessProbeResult(status=AccessProbeStatus.NO_RESPONSE, error_code="protocol_probe_no_response")
+            if "authentication" in text or "credential" in text or "unauthorized" in text or "password" in text:
+                return AccessProbeResult(status=AccessProbeStatus.AUTH_FAILED, error_code="authentication_failed")
+            if "privilege" in text or "permission" in text:
+                return AccessProbeResult(status=AccessProbeStatus.CAPABILITY_DENIED, error_code="capability_denied")
+            if "connection refused" in text or "unreachable" in text or "no route" in text:
+                return AccessProbeResult(status=AccessProbeStatus.TARGET_UNREACHABLE, error_code="target_unreachable")
+            return AccessProbeResult(status=AccessProbeStatus.SERVICE_UNAVAILABLE, error_code="service_unavailable")
+        finally:
+            _close_ipmi_command(command, self.host, self.username, self.password, self.port)
 
     async def list_all_resources(self):
         return await asyncio.to_thread(self._list_all_resources_sync)
 
     def _list_all_resources_sync(self):
+        command = None
         try:
             try:
-                from pyghmi.ipmi.command import Command
-            except Exception as exc:  # noqa: BLE001
+                command = _open_ipmi_command(self.host, self.username, self.password, self.port, self.privilege)
+            except ImportError as exc:
                 raise RuntimeError("pyghmi is required for physcial_server IPMI collection") from exc
 
             # 这里只做带外 identity / FRU 风格数据采集，不尝试补齐 SSH 路径负责的 disk/memory/nic/gpu。
-            command = Command(
-                bmc=self.host,
-                userid=self.username,
-                password=self.password,
-                port=self.port,
-                privlevel=self.privilege,
-            )
             inventory = dict(command.get_inventory())
             system_info = inventory.get("System", {}) or {}
 
@@ -126,6 +225,8 @@ class PhyscialServerIPMIInfo:
         except Exception as err:  # noqa: BLE001
             logger.error(f"{self.__class__.__name__} main error! {err}")
             return {"result": {"cmdb_collect_error": str(err)}, "success": False}
+        finally:
+            _close_ipmi_command(command, self.host, self.username, self.password, self.port)
 
 
 def first_value(data: Dict[str, Any], *keys: str):

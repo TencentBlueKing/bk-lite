@@ -2,7 +2,7 @@
 # @File: protocol_collect.py
 # @Time: 2025/11/12 14:02
 # @Author: windyzhao
-from apps.cmdb.collection.collect_plugin.base import CollectBase
+from apps.cmdb.collection.collect_plugin.base import CollectBase, is_failed_vm_metric
 from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.collection.plugins.base import bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
@@ -26,7 +26,10 @@ class ProtocolCollectMetrics(CollectBase):
         return {self.model_id: bind_collection_mapping(self, getattr(plugin_cls, "field_mapping", {}))}
 
     def format_data(self, data):
-        self._group_metric_samples(data["result"], require_success=True)
+        for name, value, metric in self._metric_samples(data["result"], require_success=False):
+            if "collect_status" not in metric or is_failed_vm_metric({"metric": metric}):
+                continue
+            self.collection_metrics_dict[name].append(dict(index_key=name, index_value=value, **metric))
 
     def format_metrics(self):
         """格式化数据"""

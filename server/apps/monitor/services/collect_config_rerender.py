@@ -768,7 +768,9 @@ def _env_bare_value(env, name):
 
 def _configuration_target(row):
     env = row.env_config if isinstance(row.env_config, dict) else {}
-    return {"id": row.id, "env_config": env, "collector_name": row.collector.name}
+    collector = getattr(row, "collector", None)
+    collector_name = collector.name if collector is not None else ""
+    return {"id": row.id, "env_config": env, "collector_name": collector_name}
 
 
 def _collector_has_placeholders(collector_name) -> bool:

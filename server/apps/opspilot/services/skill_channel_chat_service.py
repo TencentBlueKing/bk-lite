@@ -11,6 +11,7 @@ from typing import Any
 
 from asgiref.sync import sync_to_async
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import Case, CharField, Count, Exists, F, OuterRef, Q, Value, When
 from django.http import StreamingHttpResponse
 from django.utils import timezone as django_timezone
@@ -896,6 +897,61 @@ def _history_job_receipts(rows: list[SkillConversationMessage]) -> tuple[dict[in
     return rendered, represented_notes
 
 
+ACTION_EVENTS = (
+    "approval_request",
+    "approval_result",
+    "user_choice_request",
+    "user_choice_result",
+    "job_record",
+    "job_script_output",
+    "job_submitted",
+    "job_task_outcome",
+)
+
+
+def replayable_events(events):
+    """Only complete calls with server-recorded read-only provenance can be replayed."""
+    pending = set()
+    for event in events:
+        if not isinstance(event, dict):
+            return False
+        kind = str(event.get("type"))
+        if kind == "CUSTOM" and event.get("name") in ACTION_EVENTS:
+            return False
+        if not kind.startswith("TOOL_CALL_"):
+            continue
+        key = event.get("toolCallId") or event.get("tool_call_id")
+        if not isinstance(key, str) or not key:
+            return False
+        if kind == "TOOL_CALL_START":
+            raw = event.get("rawEvent") or event.get("raw_event")
+            if key in pending or not isinstance(raw, dict) or raw.get("read_only") is not True:
+                return False
+            pending.add(key)
+        elif key not in pending or kind not in {"TOOL_CALL_ARGS", "TOOL_CALL_END", "TOOL_CALL_RESULT"}:
+            return False
+        elif kind == "TOOL_CALL_RESULT":
+            pending.remove(key)
+    return not pending
+
+
+def protect_historical_questions(rows):
+    """Legacy platform sessions may predate run receipts and choice flags."""
+    for index, row in enumerate(rows):
+        if row.role != "assistant" or not row.content.lstrip().startswith("["):
+            continue
+        try:
+            events = json.loads(row.content)
+        except json.JSONDecodeError:
+            continue
+        if index and not replayable_events(events):
+            rows[index - 1].can_replay = False
+        if index + 1 < len(rows) and any(
+            isinstance(event, dict) and event.get("type") == "CUSTOM" and event.get("name") == "user_choice_request" for event in events
+        ):
+            rows[index + 1].can_replay = False
+
+
 def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id: int | None = None) -> list[dict]:
     messages = conv.messages.order_by("created_at", "id")
     if from_message_id is not None:
@@ -905,6 +961,7 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
         created = anchor["created_at"]
         messages = messages.filter(Q(created_at__gt=created) | Q(created_at=created, pk__gte=from_message_id))
     rows = list(messages[:ADMIN_MESSAGE_FETCH_MAX])
+    protect_historical_questions(rows)
     receipt_content, represented_notes = _history_job_receipts(rows)
     grouped: dict[int, list[dict]] = {}
     if rows:
@@ -927,6 +984,7 @@ def serialize_skill_session_messages(conv: SkillConversation, *, from_message_id
             {
                 "id": msg.id,
                 "conversation_role": msg.role,
+                **({"can_replay": False} if msg.role == SkillConversationMessage.ROLE_USER and not msg.can_replay else {}),
                 **({"feedback": msg.feedback} if msg.role == SkillConversationMessage.ROLE_ASSISTANT else {}),
                 **(
                     {
@@ -1159,7 +1217,7 @@ def _generated_attachment_note(events: list) -> str:
     return "已生成文件：" + "、".join(filenames) if filenames else ""
 
 
-def visible_assistant_text(content: str) -> str:
+def visible_assistant_text(content: str, *, instructions: list[str] | None = None) -> str:
     """给模型的上下文只用可见正文，丢掉计划/工具等 AG-UI 事件。成功生成的文件名保留。"""
     content = model_visible_text(content)
     if not content:
@@ -1167,9 +1225,41 @@ def visible_assistant_text(content: str) -> str:
     events = _history_events(content.strip())
     if not events or not isinstance(events[0], dict) or not events[0].get("type"):
         return content
-
-    deltas = (str(event.get("delta") or "") for event in _text_events(events))
-    text = "".join(delta for delta in deltas if delta and not _looks_like_planned_execution_delta(delta)).strip()
+    parts = []
+    inline_activity = False
+    message_id = None
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "RUN_STARTED":
+            raw = event.get("rawEvent") or event.get("raw_event")
+            inline_activity = isinstance(raw, dict) and raw.get("inline_activity") is True
+        if inline_activity and event.get("type") == "TEXT_MESSAGE_START" and event.get("role") != "user":
+            next_id = event.get("messageId") or event.get("message_id")
+            if isinstance(next_id, str) and next_id.strip():
+                if message_id and message_id != next_id:
+                    parts.clear()
+                message_id = next_id
+        if inline_activity and event.get("type") == "CUSTOM" and event.get("name") == "conversation_steer":
+            value = event.get("value")
+            if isinstance(value, dict) and isinstance(value.get("message"), str) and instructions is not None:
+                instructions.append(value["message"])
+            parts.clear()
+            message_id = None
+        if inline_activity and (
+            event.get("type") == "TOOL_CALL_START" or (event.get("type") == "CUSTOM" and event.get("name") == "assistant_text_retract")
+        ):
+            # The transcript keeps the progress text. Only the final answer goes into the next model request.
+            parts.clear()
+            message_id = None
+        if event.get("type") not in ("TEXT_MESSAGE_CONTENT", "TEXT_MESSAGE_CHUNK"):
+            continue
+        delta = event.get("delta") or ""
+        if delta and _looks_like_planned_execution_delta(str(delta)):
+            continue
+        if delta:
+            parts.append(str(delta))
+    text = "".join(parts).strip()
     note = _generated_attachment_note(events)
     if note and note.split("：", 1)[-1] not in text:
         return f"{text}\n{note}".strip()
@@ -1209,7 +1299,9 @@ def _history_from_conversation(
     for msg in items:
         content = msg.content
         if msg.role == SkillConversationMessage.ROLE_ASSISTANT:
-            content = visible_assistant_text(content)
+            instructions = []
+            content = visible_assistant_text(content, instructions=instructions)
+            raw.extend({"role": "user", "content": text} for text in instructions)
         suffix = suffixes.get(msg.id)
         if suffix:
             content = f"{content}\n\n{suffix}" if content else suffix
@@ -1417,6 +1509,27 @@ def _remember_dashboard_canvas(params: dict, page_context) -> None:
         params["edit_state_too_long"] = True
 
 
+def _append_turn_message(conversation, role, content, *, organization_id, execution_id):
+    if not execution_id:
+        return append_message(conversation, role, content, organization_id=organization_id)
+
+    from apps.opspilot.models.conversation_run import ConversationRun
+
+    # Cancellation can close the stream before either receipt reaches the event consumer.
+    # Commit the history row and its replay identity together.
+    with transaction.atomic():
+        run = ConversationRun.objects.select_for_update().get(execution_id=execution_id)
+        if run.status not in (ConversationRun.Status.RUNNING, ConversationRun.Status.STOPPING):
+            raise SkillChannelChatError("本轮已结束", status=409)
+        if role == SkillConversationMessage.ROLE_USER and run.status == ConversationRun.Status.STOPPING:
+            raise SkillChannelChatError("本轮已停止", status=409)
+        row = append_message(conversation, role, content, organization_id=organization_id)
+        field = "user_message_id" if role == SkillConversationMessage.ROLE_USER else "assistant_message_id"
+        setattr(run, field, row.pk)
+        run.save(update_fields=[field])
+        return row
+
+
 def stream_skill_channel_chat(
     *,
     channel: SkillChannel,
@@ -1433,6 +1546,7 @@ def stream_skill_channel_chat(
     choice_option: str | None = None,
     choice_options: list[str] | None = None,
     reply_to_choice_id: str | None = None,
+    execution_id: str | None = None,
 ) -> StreamingHttpResponse:
     skill = channel.skill
     user = identity_user or request.user
@@ -1447,7 +1561,9 @@ def stream_skill_channel_chat(
         organization_id = caller["team_id"]
     persist_text, attachments = _turn_material(user_message, attachment_ids, distribute_file_ids, external_user_id, request)
     conversation = get_or_create_conversation(channel, external_user_id, session_id)
-    user_row = append_message(conversation, SkillConversationMessage.ROLE_USER, persist_text, organization_id=organization_id)
+    user_row = _append_turn_message(
+        conversation, SkillConversationMessage.ROLE_USER, persist_text, organization_id=organization_id, execution_id=execution_id
+    )
     if attachments:
         bind_attachments(attachments, conversation=conversation, message=user_row)
         if not (conversation.title or "").strip() and not (persist_text or "").strip():
@@ -1481,6 +1597,10 @@ def stream_skill_channel_chat(
         per_file_cap=token_budget,
         organization_id=organization_id,
     )
+    if execution_id:
+        params["execution_id"] = execution_id
+        if not skill.enable_conversation_history:
+            params["chat_history"] = []
     params["skill_session_id"] = conversation.session_id
     from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, issue_attachment_grant
 
@@ -1561,6 +1681,8 @@ def stream_skill_channel_chat(
         conversation.id,
         organization_id=organization_id,
         include_message_receipt=include_message_receipt,
+        user_message_id=user_row.pk if execution_id else None,
+        execution_id=execution_id,
     )
 
 
@@ -1575,7 +1697,13 @@ async def _aiter_stream(iterable):
 
 
 def _wrap_stream_persist_assistant(
-    response: StreamingHttpResponse, conversation_id: int, *, organization_id: int | None = None, include_message_receipt: bool = False
+    response: StreamingHttpResponse,
+    conversation_id: int,
+    *,
+    organization_id: int | None = None,
+    include_message_receipt: bool = False,
+    user_message_id: int | None = None,
+    execution_id: str | None = None,
 ) -> StreamingHttpResponse:
     """包装 SSE：落库 AG-UI 事件数组（或 OpenAI 正文）。失败不影响流式输出。"""
 
@@ -1585,6 +1713,9 @@ def _wrap_stream_persist_assistant(
         events: list[dict] = []
         saved_message = None
         terminal_frames = []
+        if user_message_id:
+            receipt = {"type": "CUSTOM", "name": "user_message_saved", "value": {"message_id": user_message_id}}
+            yield f"data: {json.dumps(receipt)}\n\n"
         try:
             async for piece in _aiter_stream(original):
                 text = piece.decode("utf-8") if isinstance(piece, (bytes, bytearray)) else str(piece)
@@ -1605,11 +1736,12 @@ def _wrap_stream_persist_assistant(
             if content:
                 try:
                     conversation = await sync_to_async(SkillConversation.objects.select_related("skill").get)(id=conversation_id)
-                    saved_message = await sync_to_async(append_message)(
+                    saved_message = await sync_to_async(_append_turn_message)(
                         conversation,
                         SkillConversationMessage.ROLE_ASSISTANT,
                         content,
                         organization_id=organization_id,
+                        execution_id=execution_id,
                     )
                     await sync_to_async(maybe_schedule_skill_memory_write)(conversation)
                 except Exception:

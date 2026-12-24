@@ -6,9 +6,8 @@ import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useEffect, useState } from 'react';
 import MatchRule from '@/app/alarm/(pages)/settings/components/matchRule';
-import EffectiveTime, {
-  defaultEffectiveTime,
-} from '@/app/alarm/(pages)/settings/components/effectiveTime';
+import { defaultEffectiveTime } from '@/app/alarm/(pages)/settings/components/effectiveTime';
+import ShieldEffectiveTimes from './shieldEffectiveTimes';
 import { useTranslation } from '@/utils/i18n';
 import { useSettingApi } from '@/app/alarm/api/settings';
 import { useCommon } from '@/app/alarm/context/common';
@@ -179,7 +178,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
           initialValue={defaultEffectiveTime}
           rules={required(t('common.selectTip'))}
         >
-          <EffectiveTime open={open} />
+          <ShieldEffectiveTimes open={open} />
         </Form.Item>
       </Form>
     </Drawer>

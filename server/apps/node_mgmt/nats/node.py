@@ -4,7 +4,7 @@ from collections import defaultdict
 from datetime import timedelta
 
 from django.db import IntegrityError, connection, transaction
-from django.db.models import Count, F
+from django.db.models import Count, F, Q
 from django.utils import timezone as dj_timezone
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
@@ -13,7 +13,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
 from apps.core.utils.crypto.aes_crypto import AESCryptor
 from apps.core.utils.current_team_scope import _normalize_organization_ids
-from apps.core.utils.projection import pick_attrs
+from apps.core.utils.permission_utils import permission_filter
 from apps.core.utils.safe_template import build_sandboxed_env
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.database import DatabaseConstants, EnvVariableConstants
@@ -34,6 +34,7 @@ from apps.node_mgmt.services.cloudregion import RegionService
 from apps.node_mgmt.services.installer import InstallerService
 from apps.node_mgmt.services.node import NodeService
 from apps.node_mgmt.services.node_status_filter import ACTIVE_WINDOW_SECONDS
+from apps.node_mgmt.services.sidecar import Sidecar
 from apps.node_mgmt.services.sidecar_cache import invalidate_bulk_child_config_etags, invalidate_bulk_config_node_etags
 from apps.node_mgmt.tasks.installer import install_collector as install_collector_task
 from apps.node_mgmt.tasks.installer import install_controller as install_controller_task
@@ -65,19 +66,29 @@ def _observe_legacy_node_list_callsite(declared_callsite: str) -> None:
     )
 
 
-def _configuration_architectures(node_arch: str | None) -> tuple[str, ...]:
-    # NATS 配置写入时，架构未知的节点同 x86 一样先选明确架构，再选旧版空架构。
-    if normalize_cpu_architecture(node_arch) == NodeConstants.ARM64_ARCH:
-        return (NodeConstants.ARM64_ARCH,)
-    return (NodeConstants.X86_64_ARCH, "")
-
-
-def _parent_architecture(raw: str | None) -> str | None:
-    # 仅真正的空字符串代表历史 x86，不能让未识别的非空值参与兜底。
-    return "" if raw == "" else normalize_cpu_architecture(raw) or None
-
-
 class NatsService:
+    @staticmethod
+    def _allowed_architectures(node_arch: str) -> list[str]:
+        normalized_arch = normalize_cpu_architecture(node_arch)
+        if normalized_arch == NodeConstants.ARM64_ARCH:
+            return [NodeConstants.ARM64_ARCH]
+        if normalized_arch == NodeConstants.X86_64_ARCH:
+            return [NodeConstants.X86_64_ARCH, ""]
+        return ["", NodeConstants.X86_64_ARCH]
+
+    @staticmethod
+    def _resolve_collector_for_node(node: Node, collector_name: str):
+        node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
+        allowed_architectures = NatsService._allowed_architectures(node_arch)
+        collectors = list(
+            Collector.objects.filter(
+                name=collector_name,
+                node_operating_system=node.operating_system,
+                cpu_architecture__in=allowed_architectures,
+            ).order_by("cpu_architecture", "id")
+        )
+        return NatsService._resolve_collector_from_candidates(node, collectors)
+
     def _ensure_parent_configs_for_child_configs(self, configs: list):  # noqa: C901
         if not configs:
             return
@@ -85,16 +96,48 @@ class NatsService:
         required_pairs = {(config["node_id"], config["collector_name"]) for config in configs}
         node_ids = [node_id for node_id, _ in required_pairs]
         collector_names = [collector_name for _, collector_name in required_pairs]
-        existing_pairs = set(
-            CollectorConfiguration.objects.filter(nodes__id__in=node_ids, collector__name__in=collector_names)
-            .values_list("nodes__id", "collector__name")
-            .distinct()
-        )
-        missing_pairs = required_pairs - existing_pairs
+        existing_rows = NatsService._existing_parent_config_rows(node_ids, collector_names, required_pairs)
+        node_map = {}
+        if existing_rows:
+            node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
+            mismatched_names_by_node = {}
+            for row in existing_rows:
+                node = node_map.get(row["nodes__id"])
+                node_arch = getattr(node, "cpu_architecture", "") if node else ""
+                if not row["collector_id"] or not Sidecar.collector_architecture_matches_node(row["collector__cpu_architecture"], node_arch):
+                    mismatched_names_by_node.setdefault(row["nodes__id"], set()).add(row["collector__name"])
+            for node_id, names in mismatched_names_by_node.items():
+                node = node_map.get(node_id)
+                if not node:
+                    continue
+                rebind_result = Sidecar.rebind_default_parent_configs(node, collector_names=names)
+                if rebind_result["failed"]:
+                    failure = rebind_result["failed"][0]
+                    raise BaseAppException(
+                        Sidecar.architecture_mismatch_error(
+                            failure["node_id"],
+                            failure["collector_name"],
+                            failure["node_cpu_architecture"],
+                            failure["parent_collector_cpu_architecture"],
+                        )
+                    )
+            existing_rows = NatsService._existing_parent_config_rows(node_ids, collector_names, required_pairs)
+
+        existing_pairs = set()
+        existing_any_pairs = set()
+        for row in existing_rows:
+            pair = (row["nodes__id"], row["collector__name"])
+            existing_any_pairs.add(pair)
+            node = node_map.get(row["nodes__id"])
+            node_arch = getattr(node, "cpu_architecture", "") if node else ""
+            if row["collector_id"] and Sidecar.collector_architecture_matches_node(row["collector__cpu_architecture"], node_arch):
+                existing_pairs.add(pair)
+        missing_pairs = required_pairs - existing_pairs - existing_any_pairs
         if not missing_pairs:
             return
 
-        node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
+        if not node_map:
+            node_map = {node.id: node for node in Node.objects.filter(id__in=node_ids).select_related("cloud_region")}
         collectors_by_name_and_os = {}
         for collector in Collector.objects.filter(
             name__in={collector_name for _, collector_name in missing_pairs},
@@ -278,47 +321,100 @@ class NatsService:
 
     @staticmethod
     def _resolve_collector_from_candidates(node: Node, collectors: list[Collector]):
-        for arch in _configuration_architectures(getattr(node, "cpu_architecture", "")):
-            for collector in collectors:
-                if _parent_architecture(collector.cpu_architecture) == arch:
-                    return collector
-        return None
+        node_arch = normalize_cpu_architecture(getattr(node, "cpu_architecture", ""))
+        if node_arch == NodeConstants.ARM64_ARCH:
+            return next(
+                (item for item in collectors if normalize_cpu_architecture(item.cpu_architecture) == NodeConstants.ARM64_ARCH),
+                None,
+            )
+
+        x86_match = next(
+            (item for item in collectors if normalize_cpu_architecture(item.cpu_architecture) == NodeConstants.X86_64_ARCH),
+            None,
+        )
+        legacy_x86_match = next((item for item in collectors if item.cpu_architecture == ""), None)
+        return x86_match or legacy_x86_match
 
     @staticmethod
-    def _parent_configuration_index(configs: list[dict]) -> dict[tuple[str, str, str], list[str]]:
-        base_configs = (
-            CollectorConfiguration.objects.filter(
-                nodes__id__in=[config["node_id"] for config in configs],
-                collector__name__in=[config["collector_name"] for config in configs],
-            )
-            .values("id", "nodes__id", "collector__name", "collector__cpu_architecture")
+    def _existing_parent_config_rows(node_ids, collector_names, required_pairs):
+        canonical_names = [f"{collector_name}-{node_id}" for node_id, collector_name in required_pairs]
+        rows = list(
+            CollectorConfiguration.objects.filter(nodes__id__in=node_ids)
+            .filter(Q(collector__name__in=collector_names) | Q(name__in=canonical_names))
+            .values("id", "name", "nodes__id", "collector_id", "collector__name", "collector__cpu_architecture")
             .distinct()
         )
-
-        parent_ids = defaultdict(list)
-        for parent in base_configs:
-            arch = _parent_architecture(parent.get("collector__cpu_architecture", ""))
-            if arch is not None:
-                parent_ids[(parent["nodes__id"], parent["collector__name"], arch)].append(parent["id"])
-        return parent_ids
+        for row in rows:
+            row["collector__name"] = Sidecar.default_parent_collector_name(
+                row.get("name"),
+                row.get("nodes__id"),
+                row.get("collector__name") or "",
+            )
+        return rows
 
     @staticmethod
-    def _resolve_child_parent_config_id(
-        parent_ids: dict[tuple[str, str, str], list[str]], node_id: str, collector_name: str, node_arch: str | None
-    ) -> str:
-        for arch in _configuration_architectures(node_arch):
-            matches = parent_ids.get((node_id, collector_name, arch))
-            if not matches:
+    def _resolve_child_parent_config_id(base_configs: list[dict], node_id: str, collector_name: str, node_arch: str) -> str:
+        exact_matches = []
+        x86_matches = []
+        legacy_x86_matches = []
+
+        normalized_node_arch = normalize_cpu_architecture(node_arch)
+
+        for item in base_configs:
+            if item["nodes__id"] != node_id or item["collector__name"] != collector_name:
                 continue
-            if len(matches) > 1:
-                label = {
-                    NodeConstants.ARM64_ARCH: "exact architecture",
-                    NodeConstants.X86_64_ARCH: "x86_64",
-                    "": "legacy x86-compatible",
-                }[arch]
-                raise BaseAppException(f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple {label} matches")
-            return matches[0]
-        raise BaseAppException(f"Collector configuration not found for node {node_id} and collector {collector_name}")
+            if not item.get("collector_id"):
+                continue
+
+            collector_arch = normalize_cpu_architecture(item.get("collector__cpu_architecture"))
+            if normalized_node_arch == NodeConstants.ARM64_ARCH:
+                if collector_arch == NodeConstants.ARM64_ARCH:
+                    exact_matches.append(item["id"])
+                continue
+
+            if collector_arch == NodeConstants.X86_64_ARCH:
+                x86_matches.append(item["id"])
+            elif item.get("collector__cpu_architecture", "") == "":
+                legacy_x86_matches.append(item["id"])
+
+        mismatched_parent_archs = []
+        for item in base_configs:
+            if item["nodes__id"] != node_id or item["collector__name"] != collector_name:
+                continue
+            if item["id"] in exact_matches or item["id"] in x86_matches or item["id"] in legacy_x86_matches:
+                continue
+            mismatched_parent_archs.append(item.get("collector__cpu_architecture") or ("none" if not item.get("collector_id") else "legacy"))
+
+        if len(exact_matches) > 1:
+            raise BaseAppException(
+                f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple exact architecture matches"
+            )
+        if exact_matches:
+            return exact_matches[0]
+
+        if normalized_node_arch != NodeConstants.ARM64_ARCH:
+            if len(x86_matches) > 1:
+                raise BaseAppException(
+                    f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple x86_64 matches"
+                )
+            if x86_matches:
+                return x86_matches[0]
+
+            if len(legacy_x86_matches) > 1:
+                raise BaseAppException(
+                    f"Ambiguous collector configuration for node {node_id} and collector {collector_name}: multiple legacy x86-compatible matches"
+                )
+            if legacy_x86_matches:
+                return legacy_x86_matches[0]
+
+        raise BaseAppException(
+            Sidecar.architecture_mismatch_error(
+                node_id,
+                collector_name,
+                normalized_node_arch,
+                ",".join(mismatched_parent_archs) if mismatched_parent_archs else "none",
+            )
+        )
 
     @staticmethod
     def _encrypt_password_fields(env_config: dict) -> dict:
@@ -444,11 +540,21 @@ class NatsService:
         conf_objs, node_config_assos = [], []
         for config in configs:
             cloud_region_id, operating_system, cpu_architecture = cloud_region_map[config["node_id"]]
-            collector_id = None
-            for arch in _configuration_architectures(cpu_architecture):
-                collector_id = collector_map.get((config["collector_name"], operating_system, arch))
-                if collector_id:
-                    break
+            normalized_arch = normalize_cpu_architecture(cpu_architecture)
+            if normalized_arch == NodeConstants.ARM64_ARCH:
+                candidate_keys = [(config["collector_name"], operating_system, NodeConstants.ARM64_ARCH)]
+            elif normalized_arch == NodeConstants.X86_64_ARCH:
+                candidate_keys = [
+                    (config["collector_name"], operating_system, NodeConstants.X86_64_ARCH),
+                    (config["collector_name"], operating_system, ""),
+                ]
+            else:
+                candidate_keys = [
+                    (config["collector_name"], operating_system, NodeConstants.X86_64_ARCH),
+                    (config["collector_name"], operating_system, ""),
+                ]
+
+            collector_id = next((collector_map.get(key) for key in candidate_keys if collector_map.get(key)), None)
             if not collector_id:
                 raise BaseAppException(
                     f"Collector {config['collector_name']} not found for {operating_system}/{cpu_architecture or NodeConstants.X86_64_ARCH}"
@@ -504,9 +610,15 @@ class NatsService:
 
         self._ensure_parent_configs_for_child_configs(configs)
 
-        parent_ids = self._parent_configuration_index(configs)
+        required_pairs = {(config["node_id"], config["collector_name"]) for config in configs}
+        base_configs = NatsService._existing_parent_config_rows(
+            [config["node_id"] for config in configs],
+            [config["collector_name"] for config in configs],
+            required_pairs,
+        )
+
         node_arch_map = {
-            item["id"]: item.get("cpu_architecture")
+            item["id"]: normalize_cpu_architecture(item.get("cpu_architecture"))
             for item in Node.objects.filter(id__in=[config["node_id"] for config in configs]).values("id", "cpu_architecture")
         }
 
@@ -514,7 +626,7 @@ class NatsService:
         for config in configs:
             node_arch = node_arch_map.get(config["node_id"], "")
             collector_config_id = self._resolve_child_parent_config_id(
-                parent_ids=parent_ids,
+                base_configs=base_configs,
                 node_id=config["node_id"],
                 collector_name=config["collector_name"],
                 node_arch=node_arch,
@@ -561,8 +673,13 @@ class NatsService:
         child_configs = ChildConfig.objects.filter(id__in=ids).select_related("collector_config__collector")
         return [
             {
-                **pick_attrs(config, "id", "collect_type", "config_type", "content", "env_config", "collector_config_id"),
-                "collector_name": config.collector_config.collector.name,
+                "id": config.id,
+                "collect_type": config.collect_type,
+                "config_type": config.config_type,
+                "content": config.content,
+                "env_config": config.env_config,
+                "collector_config_id": config.collector_config_id,
+                "collector_name": config.collector_config.collector.name if config.collector_config.collector_id else "",
             }
             for config in child_configs
         ]
@@ -646,7 +763,12 @@ class NatsService:
         configs = CollectorConfiguration.objects.filter(id__in=ids)
 
         return [
-            {"id": config.id, "name": config.name, "config_template": config.config_template, "env_config": config.env_config}
+            {
+                "id": config.id,
+                "name": config.name,
+                "config_template": config.config_template,
+                "env_config": config.env_config,
+            }
             for config in configs
         ]
 
@@ -765,7 +887,7 @@ def cloudregion_tls_env_by_node_id(node_id):
 def cloud_region_list():
     """获取云区域列表"""
     objs = CloudRegion.objects.all()
-    return [{"id": obj.id, "name": obj.name} for obj in objs]
+    return [{"id": obj.id, "name": obj.name, "zone_name": obj.routing_name} for obj in objs]
 
 
 @nats_client.register
@@ -854,27 +976,40 @@ def get_cloud_region_proxy_address(cloud_region_id: str, organization_ids: list 
 @nats_client.register
 def node_list(query_data: dict):
     """获取节点列表"""
+    organization_ids = query_data.get("organization_ids")
+    cloud_region_id = query_data.get("cloud_region_id")
+    name = query_data.get("name")
+    ip = query_data.get("ip")
+    os = query_data.get("os")
+    page = query_data.get("page", 1)
+    page_size = query_data.get("page_size", 10)
+    is_active = query_data.get("is_active")
+    is_manual = query_data.get("is_manual")
+    is_container = query_data.get("is_container")
+    permission_data = query_data.get("permission_data", {})
     skip_permission = query_data.get("skip_permission", False)
+    keyword = query_data.get("keyword")
+    sink_child_config = query_data.get("sink_child_config")
     if skip_permission:
         declared_callsite = query_data.get("legacy_callsite")
         if not isinstance(declared_callsite, str) or declared_callsite not in LEGACY_NODE_LIST_CALLSITES:
             declared_callsite = "unknown"
         _observe_legacy_node_list_callsite(declared_callsite)
     return NodeService.get_node_list(
-        query_data.get("organization_ids"),
-        query_data.get("cloud_region_id"),
-        query_data.get("name"),
-        query_data.get("ip"),
-        query_data.get("os"),
-        query_data.get("page", 1),
-        query_data.get("page_size", 10),
-        query_data.get("is_active"),
-        query_data.get("is_manual"),
-        query_data.get("is_container"),
-        query_data.get("permission_data", {}),
+        organization_ids,
+        cloud_region_id,
+        name,
+        ip,
+        os,
+        page,
+        page_size,
+        is_active,
+        is_manual,
+        is_container,
+        permission_data,
         skip_permission,
-        keyword=query_data.get("keyword"),
-        sink_child_config=query_data.get("sink_child_config"),
+        keyword=keyword,
+        sink_child_config=sink_child_config,
     )
 
 
@@ -932,9 +1067,16 @@ def _collect_task_organization_ids(collect_task_id):
     if task_id <= 0:
         raise BaseAppException("collect_task_id 参数非法")
 
-    from apps.cmdb.services.job_host_discovery_policy import job_task_team
+    from apps.cmdb.models import CollectModels
+    from apps.cmdb.models.scan_model import ScanExecution
 
-    team = job_task_team(task_id)
+    task = CollectModels.objects.filter(id=task_id, driver_type="job").only("team").first()
+    team = task.team if task is not None else None
+    if team is None:
+        execution = ScanExecution.objects.select_related("task").filter(id=task_id).only("id", "task__team").first()
+        if execution is None:
+            raise BaseAppException("Job 采集任务不存在")
+        team = execution.task.team
     if not team:
         raise BaseAppException("Job 采集任务缺少组织范围")
     organization_ids = list(_normalize_organization_ids(team))
@@ -1269,13 +1411,48 @@ def node_ingest_from_source(params):
     return NodeModuleIngestService.ingest(dict(params or {}))
 
 
+def _user_info_permission_data(user_info):
+    user_info = user_info or {}
+    user = user_info.get("user")
+    username = user if isinstance(user, str) else getattr(user, "username", None)
+    domain = user_info.get("domain") or getattr(user, "domain", None)
+    if not isinstance(username, str) or not username.strip() or not isinstance(domain, str) or not domain.strip():
+        return None
+    return {
+        "username": username,
+        "domain": domain,
+        "current_team": user_info.get("team"),
+        "include_children": user_info.get("include_children", False),
+        "is_superuser": user_info.get("is_superuser", False),
+    }
+
+
+def _authorized_node_queryset(user_info):
+    permission_data = _user_info_permission_data(user_info)
+    if not permission_data or permission_data.get("current_team") in (None, ""):
+        return Node.objects.none()
+    permission, scope = NodeService._build_scoped_permission(permission_data)
+    if scope is None:
+        return Node.objects.none()
+    return (
+        permission_filter(
+            Node,
+            permission,
+            team_key="nodeorganization__organization__in",
+            id_key="id__in",
+        )
+        .filter(nodeorganization__organization__in=scope.data_team_ids)
+        .distinct()
+    )
+
+
 def _node_is_online(status):
     return isinstance(status, dict) and status.get("status") == 0
 
 
 @nats_client.register
 def get_node_usage_statistics(user_info=None, **kwargs):
-    node_qs = NodeService.authorized_node_queryset_for_user_info(user_info)
+    node_qs = _authorized_node_queryset(user_info)
     node_total = node_qs.count()
     online_count = sum(1 for status in node_qs.values_list("status", flat=True) if _node_is_online(status))
     cloud_region_total = node_qs.values("cloud_region_id").distinct().count()
@@ -1302,7 +1479,7 @@ def get_cloud_region_node_top(user_info=None, limit=10, **kwargs):
         limit = 10
     if limit > 100:
         limit = 100
-    node_qs = NodeService.authorized_node_queryset_for_user_info(user_info)
+    node_qs = _authorized_node_queryset(user_info)
     rows = (
         node_qs.order_by()
         .values("cloud_region_id", "cloud_region__name")

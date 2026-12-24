@@ -1,10 +1,30 @@
+import re
+from datetime import datetime
 from typing import Any, Dict, List, Optional
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from apps.opspilot.metis.llm.tools.monitor.utils import call_monitor_rpc, to_monitor_epoch_ms, wrap_error
-from apps.opspilot.metis.llm.tools.user_clock import timezone_name_from_config
+from apps.opspilot.metis.llm.tools.monitor.utils import _UNIX_MS_MIN, call_monitor_rpc, wrap_error
+from apps.opspilot.metis.llm.tools.user_clock import parse_user_wall_time, timezone_name_from_config
+
+
+def _alert_epoch_seconds(value: Any, tz_name: str) -> int | float:
+    """告警片段 RPC 按 Unix 秒解析时间，指标查询另用毫秒。"""
+    if isinstance(value, bool):
+        raise TypeError("timestamp must not be a boolean")
+    if isinstance(value, str) and re.fullmatch(r"[+-]?\d+", value.strip()):
+        value = int(value)
+    if isinstance(value, (str, datetime)):
+        return parse_user_wall_time(value, tz_name).timestamp()
+    if not isinstance(value, (int, float)):
+        raise TypeError("timestamp must be unix seconds, milliseconds, or ISO datetime")
+    try:
+        seconds = value / 1000 if abs(value) >= _UNIX_MS_MIN else value
+        datetime.fromtimestamp(seconds)
+    except (ValueError, OverflowError, OSError) as exc:
+        raise ValueError("timestamp out of range, use Unix seconds or milliseconds") from exc
+    return seconds
 
 
 @tool(
@@ -67,14 +87,14 @@ def monitor_query_alert_segments(
         return wrap_error("end is required")
     try:
         tz_name = timezone_name_from_config(config)
-        start_ms = to_monitor_epoch_ms(start, tz_name)
-        end_ms = to_monitor_epoch_ms(end, tz_name)
-    except ValueError as exc:
+        start_seconds = _alert_epoch_seconds(start, tz_name)
+        end_seconds = _alert_epoch_seconds(end, tz_name)
+    except (TypeError, ValueError, OverflowError, OSError) as exc:
         return wrap_error(str(exc))
     query_data = {
         "monitor_obj_id": monitor_obj_id,
-        "start": start_ms,
-        "end": end_ms,
+        "start": start_seconds,
+        "end": end_seconds,
         "instance_ids": instance_ids or [],
         "status": status,
         "level": level,

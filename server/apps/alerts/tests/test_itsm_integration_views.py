@@ -223,6 +223,370 @@ def test_new_target_never_receives_old_token_and_existing_tickets_keep_target(it
 
 
 @pytest.mark.django_db
+def test_same_gateway_path_change_rebinds_existing_tickets(itsm_api_client):
+    from apps.alerts.models.itsm import AlertItsmIntegration, AlertItsmTicket
+    from apps.alerts.tests.test_itsm_service import alert
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = AlertItsmIntegration.objects.get(team_id=1)
+    old_instance_id = instance.connection_config()["instance_id"]
+    AlertItsmTicket.objects.create(alert=alert(), connection=instance.reference, ticket_id="123", instance_id=old_instance_id, team=[1])
+    migrated = payload()
+    migrated["url"] = "https://itsm.example/openapi/v1/itsm/openapi/v1"
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    link = AlertItsmTicket.objects.get(ticket_id="123")
+    assert instance.config["url"] == migrated["url"]
+    assert link.instance_id == instance.connection_config()["instance_id"]
+    assert link.instance_id != old_instance_id
+
+
+def _saved_instance():
+    from apps.alerts.models.itsm import AlertItsmIntegration
+
+    return AlertItsmIntegration.objects.get(team_id=1)
+
+
+def _bind_ticket(instance, ticket_id="123", **kwargs):
+    from apps.alerts.models.itsm import AlertItsmTicket
+    from apps.alerts.tests.test_itsm_service import alert
+
+    values = {
+        "alert": alert(),
+        "connection": instance.reference,
+        "ticket_id": ticket_id,
+        "instance_id": instance.connection_config()["instance_id"],
+        "team": [1],
+    }
+    values.update(kwargs)
+    return AlertItsmTicket.objects.create(**values)
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_change_lets_existing_ticket_sync_again(itsm_api_client):
+    from django.utils import timezone
+
+    from apps.alerts.itsm.config import ItsmError, get_connection
+    from apps.alerts.itsm.sync import sync_ticket
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    old_instance_id = instance.connection_config()["instance_id"]
+    link = _bind_ticket(instance)
+    migrated = payload()
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    link.refresh_from_db()
+    with pytest.raises(ItsmError, match="实例标识"):
+        get_connection(instance.reference, [1], old_instance_id)
+    assert get_connection(instance.reference, [1], link.instance_id)["url"] == migrated["url"]
+    AlertItsmTicket = link.__class__
+    AlertItsmTicket.objects.filter(pk=link.pk).update(next_sync_at=timezone.now())
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch(
+        "requests.Session.request",
+        return_value=response({"result": True, "code": "20000", "data": {"ticket": {"id": "123", "status": "running"}}}),
+    ):
+        sync_ticket(link.pk)
+    link.refresh_from_db()
+    assert link.sync_error == ""
+    assert link.ticket_status == "running"
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_change_without_tickets_reuses_saved_token(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    migrated = payload()
+    migrated["token"] = ""
+    seen = []
+
+    def remote(*args, **kwargs):
+        seen.append((args[1], kwargs["headers"]["Authorization"]))
+        return response({"result": True, "code": "20000", "data": {"results": [], "count": 0}})
+
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch("requests.Session.request", side_effect=remote):
+        assert itsm_api_client.put(BASE + "configure/", migrated, format="json").status_code == 200
+    assert any("/openapi/v1/itsm/openapi/v1/" in url for url, _ in seen)
+    assert all(auth == "Bearer SENSITIVE-TEST-TOKEN" for _, auth in seen)
+    assert _saved_instance().config["url"] == migrated["url"]
+
+
+@pytest.mark.django_db
+def test_same_gateway_treats_default_https_port_and_host_case_as_same_target(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    _bind_ticket(instance)
+    migrated = payload()
+    migrated["url"] = "https://ITSM.EXAMPLE:443/openapi/v1/itsm/openapi/v1"
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    assert instance.config["url"] == "https://itsm.example/openapi/v1/itsm/openapi/v1"
+
+
+@pytest.mark.django_db
+def test_different_port_is_still_blocked_when_tickets_exist(itsm_api_client):
+    assert save_tested(itsm_api_client, payload()).status_code == 200
+    instance = _saved_instance()
+    _bind_ticket(instance)
+    changed = payload()
+    changed["url"] = "https://itsm.example:8443/openapi/v1/itsm/openapi/v1"
+    changed["token"] = ""
+    result = save_tested(itsm_api_client, changed)
+    assert result.status_code == 400
+    assert "不能更换目标地址" in str(result.data)
+    assert _saved_instance().config["url"] == payload()["url"]
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("status", ["running", "unknown"])
+def test_same_gateway_path_change_allows_in_flight_execution(itsm_api_client, status):
+    from apps.alerts.models.action import ActionExecution
+    from apps.alerts.tests.test_itsm_service import alert
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    current = alert()
+    execution = ActionExecution.objects.create(alert=current, trigger_event="created", status=status, action_type="itsm")
+    link = _bind_ticket(instance, ticket_id=None, alert=current, current_execution=execution)
+    migrated = payload()
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    link.refresh_from_db()
+    assert link.instance_id == instance.connection_config()["instance_id"]
+
+
+@pytest.mark.django_db
+def test_different_host_still_blocks_unknown_execution(itsm_api_client):
+    from apps.alerts.models.action import ActionExecution
+    from apps.alerts.tests.test_itsm_service import alert
+
+    assert save_tested(itsm_api_client, payload()).status_code == 200
+    instance = _saved_instance()
+    current = alert()
+    execution = ActionExecution.objects.create(alert=current, trigger_event="created", status="unknown", action_type="itsm")
+    _bind_ticket(instance, ticket_id=None, alert=current, current_execution=execution)
+    changed = payload()
+    changed["url"] = "https://another.example/api"
+    changed["token"] = "NEW-DESTINATION-TOKEN"
+    result = save_tested(itsm_api_client, changed)
+    assert result.status_code == 400
+    assert "不能更换目标地址" in str(result.data)
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_change_rebinds_unlinked_rows_and_leaves_other_team(itsm_api_client):
+    from apps.alerts.models.itsm import AlertItsmIntegration, AlertItsmTicket
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    first = _saved_instance()
+    unbound = _bind_ticket(first, ticket_id=None)
+    itsm_api_client.cookies["current_team"] = "2"
+    other = payload()
+    other["url"] = old["url"]
+    other["token"] = "TEAM-TWO-TOKEN"
+    assert save_tested(itsm_api_client, other).status_code == 200
+    second = AlertItsmIntegration.objects.get(team_id=2)
+    foreign = _bind_ticket(second, ticket_id="999", team=[2])
+    foreign_instance_id = foreign.instance_id
+    itsm_api_client.cookies["current_team"] = "1"
+    migrated = payload()
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    first.refresh_from_db()
+    unbound.refresh_from_db()
+    foreign.refresh_from_db()
+    assert unbound.instance_id == first.connection_config()["instance_id"]
+    assert foreign.instance_id == foreign_instance_id
+    assert AlertItsmTicket.objects.filter(connection=second.reference).count() == 1
+
+
+@pytest.mark.django_db
+def test_unchanged_url_keeps_ticket_instance_id(itsm_api_client):
+    assert save_tested(itsm_api_client, payload()).status_code == 200
+    instance = _saved_instance()
+    link = _bind_ticket(instance)
+    old_instance_id = link.instance_id
+    update = payload()
+    update["token"] = ""
+    update["name"] = "重命名"
+    assert save_tested(itsm_api_client, update).status_code == 200
+    link.refresh_from_db()
+    assert link.instance_id == old_instance_id
+
+
+@pytest.mark.django_db
+def test_disabled_same_gateway_path_change_still_rebinds_tickets(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    link = _bind_ticket(instance)
+    migrated = payload()
+    migrated["token"] = ""
+    migrated["enabled"] = False
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    link.refresh_from_db()
+    assert instance.enabled is False
+    assert instance.config["url"] == migrated["url"]
+    assert link.instance_id == instance.connection_config()["instance_id"]
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_change_can_rotate_token(itsm_api_client):
+    from apps.alerts.itsm.integration import resolve_token
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    _bind_ticket(instance)
+    migrated = payload()
+    migrated["token"] = "ROTATED-PATH-TOKEN"
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    assert resolve_token(instance.pk) == "ROTATED-PATH-TOKEN"
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_can_change_back_and_rebind_again(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    link = _bind_ticket(instance)
+    first_id = link.instance_id
+    migrated = payload()
+    migrated["token"] = ""
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    link.refresh_from_db()
+    second_id = link.instance_id
+    assert second_id != first_id
+    revert = payload()
+    revert["url"] = old["url"]
+    revert["token"] = ""
+    assert save_tested(itsm_api_client, revert).status_code == 200
+    link.refresh_from_db()
+    assert link.instance_id == first_id
+
+
+@pytest.mark.django_db
+def test_connection_probe_accepts_same_gateway_path_draft(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    _bind_ticket(_saved_instance())
+    draft = payload()
+    draft["token"] = ""
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch(
+        "requests.Session.request", return_value=response({"result": True, "code": "20000", "data": {"results": [], "count": 0}})
+    ) as http:
+        result = itsm_api_client.post(BASE + "test_connection/", draft, format="json")
+    assert result.status_code == 200
+    assert "/openapi/v1/itsm/openapi/v1/" in http.call_args.args[1]
+    assert http.call_args.kwargs["headers"]["Authorization"] == "Bearer SENSITIVE-TEST-TOKEN"
+
+
+@pytest.mark.django_db
+def test_failed_same_gateway_probe_does_not_rebind_tickets(itsm_api_client):
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    link = _bind_ticket(instance)
+    old_instance_id = link.instance_id
+    migrated = payload()
+    migrated["token"] = ""
+    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch(
+        "requests.Session.request", return_value=response({"result": False, "code": "40100", "message": "denied"}, status=401)
+    ):
+        result = itsm_api_client.put(BASE + "configure/", migrated, format="json")
+    assert result.status_code == 400
+    instance.refresh_from_db()
+    link.refresh_from_db()
+    assert instance.config["url"] == old["url"]
+    assert link.instance_id == old_instance_id
+
+
+@pytest.mark.django_db
+def test_connection_probe_still_blocks_different_host_when_tickets_exist(itsm_api_client):
+    assert save_tested(itsm_api_client, payload()).status_code == 200
+    _bind_ticket(_saved_instance())
+    draft = payload()
+    draft["url"] = "https://another.example/api"
+    draft["token"] = "NEW-DESTINATION-TOKEN"
+    with patch("requests.Session.request") as http:
+        result = itsm_api_client.post(BASE + "test_connection/", draft, format="json")
+    assert result.status_code == 400
+    assert "不能更换目标地址" in str(result.data)
+    http.assert_not_called()
+
+
+@pytest.mark.django_db
+def test_same_gateway_path_change_can_rotate_ca(itsm_api_client):
+    from datetime import datetime, timedelta, timezone
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    old = payload()
+    old["url"] = "https://itsm.example/openapi/v1/itsm/bklite_expand/api/v2"
+    assert save_tested(itsm_api_client, old).status_code == 200
+    instance = _saved_instance()
+    link = _bind_ticket(instance)
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ITSM Path CA")])
+    now = datetime.now(timezone.utc)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(now)
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    migrated = payload()
+    migrated["token"] = ""
+    migrated["ca_pem"] = certificate.public_bytes(serialization.Encoding.PEM).decode()
+    assert save_tested(itsm_api_client, migrated).status_code == 200
+    instance.refresh_from_db()
+    link.refresh_from_db()
+    assert instance.config["ca_pem"] == migrated["ca_pem"].strip()
+    assert link.instance_id == instance.connection_config()["instance_id"]
+
+
+@pytest.mark.django_db
+def test_different_host_without_tickets_still_requires_new_token(itsm_api_client):
+    assert save_tested(itsm_api_client, payload()).status_code == 200
+    changed = payload()
+    changed["url"] = "https://another.example/api"
+    changed["token"] = ""
+    result = save_tested(itsm_api_client, changed)
+    assert result.status_code == 400
+    assert "必须重新提供令牌" in str(result.data)
+    assert _saved_instance().config["url"] == payload()["url"]
+
+
+@pytest.mark.django_db
 @pytest.mark.parametrize("suffix", ["v1", "v1/"])
 def test_same_target_across_teams_has_one_ticket_namespace(itsm_api_client, suffix):
     from django.db import IntegrityError, transaction

@@ -46,6 +46,25 @@ class NacosInfo:
             verify=False,
         )
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_http_status, classify_probe_failure
+
+        def _read():
+            resp = self._get("/nacos/v2/console/server/health")
+            if resp.status_code == 404:
+                resp = self._get("/nacos/v1/console/health/readiness")
+            return resp.status_code
+
+        try:
+            status = await asyncio.to_thread(_read)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        classified = classify_http_status(status)
+        return classified or AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """返回标准格式:{"result": {"nacos": [model_data]}, "success": True}。"""
         model_data = {

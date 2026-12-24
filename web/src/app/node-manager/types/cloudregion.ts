@@ -173,6 +173,7 @@ interface CloudRegionItem extends BaseEntityWithDescription {
   is_default?: boolean;
   services?: ServiceItem[];
   originalName?: string;
+  originalDescription?: string;
   proxy_address?: string;
   tagList?: Array<{
     name: string;

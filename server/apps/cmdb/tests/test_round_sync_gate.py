@@ -256,7 +256,10 @@ def test_query_instance_ids_with_vm_data_batches_compatibility_probe():
     assert instance_ids == {"cmdb_11", "cmdb_13"}
     post.assert_called_once_with(
         Collection().url,
-        data={"query": "count by (instance_id) (last_over_time({instance_id=~'^(cmdb_11|cmdb_12|cmdb_13)$'}[1h]))"},
+        data={
+            "query": "count by (instance_id) (last_over_time({instance_id=~'^(cmdb_11|cmdb_12|cmdb_13)$'}[1h]))",
+            "latency_offset": "1ms",
+        },
         timeout=10,
     )
 
@@ -347,10 +350,12 @@ def test_query_uses_completed_round_window_and_raw_sample_timestamps():
     assert value_request.kwargs["data"] == {
         "query": "last_over_time((metric_a or metric_b)[221s])",
         "time": round_completed_at,
+        "latency_offset": "1ms",
     }
     assert timestamp_request.kwargs["data"] == {
         "query": "tlast_over_time((metric_a or metric_b)[221s]) keep_metric_names",
         "time": round_completed_at,
+        "latency_offset": "1ms",
     }
     result = payload["data"]["result"]
     assert len(result) == 1

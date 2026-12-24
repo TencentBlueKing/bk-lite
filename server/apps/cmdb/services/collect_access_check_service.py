@@ -14,35 +14,23 @@ from apps.cmdb.models.collect_access_check import CollectAccessCheck, CollectAcc
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.immediate_collection_run import ImmediateCollectionRun
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
+from apps.cmdb.services.immediate_collection import oneshot_config_ids
 from apps.cmdb.utils.change_record import create_change_record
 from apps.core.logger import cmdb_logger as logger
 from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.rpc.node_mgmt import NodeMgmt
 
-ACCESS_CHECK_MODEL_IDS = frozenset(
-    {
-        "mysql",
-        "postgresql",
-        "mssql",
-        "influxdb",
-        "aliyun_account",
-        "qcloud",
-        "hwcloud",
-        "volcengine_account",
-        "fusioninsight",
-        "vmware_vc",
-        "hyperv_host",
-        "storage",
-        "netapp_ontap",
-    }
-)
+ACCESS_CHECK_EXCLUDED_MODEL_IDS = frozenset({"k8s", "k8s_cluster", "ip", "ip_discovery"})
+ACCESS_CHECK_EXCLUDED_TASK_TYPES = frozenset({"k8s", "ip"})
+NO_LOGIN_MODEL_IDS = frozenset({"ssl_cer"})
 CONCLUSIONS = frozenset(
     {
         "pending",
         "network_unreachable",
         "not_tested",
         "credential_ok",
+        "probe_ok",
         "credential_rejected",
         "permission_denied",
         "no_response",
@@ -177,7 +165,11 @@ def _restore_access_check(task, snapshot):
 class CollectAccessCheckService:
     @staticmethod
     def in_scope(task) -> bool:
-        return getattr(task, "model_id", "") in ACCESS_CHECK_MODEL_IDS
+        model_id = str(getattr(task, "model_id", "") or "")
+        task_type = str(getattr(task, "task_type", "") or "")
+        if model_id in ACCESS_CHECK_EXCLUDED_MODEL_IDS or task_type in ACCESS_CHECK_EXCLUDED_TASK_TYPES:
+            return False
+        return True
 
     @classmethod
     def get(cls, task):
@@ -255,11 +247,11 @@ class CollectAccessCheckService:
                     {"data": cls.serialize(check), "result": True, "message": ""},
                     status=202,
                 )
-        config_id = f"cmdb_{task.id}_test"
+        config_ids = oneshot_config_ids(task, test=True)
         try:
             result = NodeMgmt().run_telegraf_child_configs_once(
                 request_id=f"access-check-{check.id}",
-                config_ids=[config_id],
+                config_ids=config_ids,
                 expected_node_id=_node_id(task),
                 organization_ids=list(task.team or []),
             )
@@ -275,19 +267,24 @@ class CollectAccessCheckService:
                 error_message="连通性测试未能开始",
                 status_code=503,
             )
+        channels = result.get("channels") if isinstance(result, dict) else {}
+        if not isinstance(channels, dict):
+            channels = {}
         channel = {}
-        if isinstance(result, dict):
-            channels = result.get("channels")
-            if isinstance(channels, dict):
-                channel = channels.get(config_id) or {}
-        if channel.get("error_type") == "periodic_in_progress":
-            _restore_access_check(task, previous_check)
-            return WebUtils.response_error(
-                {"error_code": "collect_running"},
-                error_message="任务正在采集",
-                status_code=409,
-            )
-        if str(channel.get("status") or "") in {"accepted", "duplicate_active"}:
+        accepted = True
+        for config_id in config_ids:
+            channel = channels.get(config_id) or {}
+            if channel.get("error_type") == "periodic_in_progress":
+                _restore_access_check(task, previous_check)
+                return WebUtils.response_error(
+                    {"error_code": "collect_running"},
+                    error_message="任务正在采集",
+                    status_code=409,
+                )
+            if str(channel.get("status") or "") not in {"accepted", "duplicate_active"}:
+                accepted = False
+                break
+        if accepted:
             return JsonResponse(
                 {"data": cls.serialize(CollectAccessCheck.objects.get(pk=check.pk)), "result": True, "message": ""},
                 status=202,
@@ -355,6 +352,7 @@ class CollectAccessCheckService:
         node = NodeParamsFactory.get_node_params(task, resolve_credentials=False)
         targets = _collect_targets(task, node)
         credentials = task.credential if isinstance(task.credential, list) else []
+        no_login = str(getattr(task, "model_id", "") or "") in NO_LOGIN_MODEL_IDS
         rows = []
         for target in targets:
             matched = []
@@ -374,6 +372,15 @@ class CollectAccessCheckService:
                 )
             if matched:
                 rows.extend(matched)
+            elif no_login:
+                rows.append(
+                    {
+                        "target": target[:255],
+                        "credential_id": "",
+                        "credential_name": "",
+                        "conclusion": "pending",
+                    }
+                )
             else:
                 rows.append(
                     {

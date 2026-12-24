@@ -11,6 +11,8 @@ from core.collection.runtime import CollectionRequest
 from core.logger import logger, safe_log_value
 
 _CLOUD_MODELS = frozenset({"aliyun", "aliyun_account", "qcloud", "hwcloud", "fusioninsight", "volcengine", "volcengine_account"})
+NO_LOGIN_MODELS = frozenset({"ssl_cer"})
+SUCCESS_CONCLUSIONS = frozenset({"credential_ok", "probe_ok"})
 _SHARED_PREFLIGHT = frozenset({"tcp", "remote", "https", "tls"})
 _IDENTITY_KEYS = (
     "credential_id",
@@ -30,6 +32,10 @@ def credential_is_present(credential: Mapping[str, object] | None) -> bool:
     if not credential:
         return False
     return any(str(credential.get(key) or "").strip() for key in _IDENTITY_KEYS)
+
+
+def request_is_no_login(request: CollectionRequest) -> bool:
+    return str(request.params.get("model_id") or "").strip() in NO_LOGIN_MODELS
 
 
 def credential_label(credential: Mapping[str, object], index: int) -> str:
@@ -55,8 +61,10 @@ def stops_remaining_credentials(request: CollectionRequest, status: AccessProbeS
     return status == AccessProbeStatus.TARGET_UNREACHABLE and shared_endpoint(request)
 
 
-def conclusion_for(status: AccessProbeStatus) -> tuple[str, bool]:
+def conclusion_for(status: AccessProbeStatus, *, no_login: bool = False, detail_code: str = "") -> tuple[str, bool]:
     if status == AccessProbeStatus.READY:
+        if no_login or detail_code == "local_channel_ok":
+            return "probe_ok", True
         return "credential_ok", True
     if status == AccessProbeStatus.AUTH_FAILED:
         return "credential_rejected", True
@@ -77,9 +85,20 @@ def conclusion_for(status: AccessProbeStatus) -> tuple[str, bool]:
     return "probe_error", True
 
 
-def preflight_rows(target: str, credentials, error_code: str) -> tuple[AccessCheckRow, ...]:
+def preflight_rows(target: str, credentials, error_code: str, *, no_login: bool = False) -> tuple[AccessCheckRow, ...]:
     present = [credential for credential in credentials if credential_is_present(credential)]
     if not present:
+        if no_login:
+            return (
+                AccessCheckRow(
+                    target=target,
+                    credential_id="",
+                    credential_name="",
+                    conclusion="network_unreachable",
+                    detail_code=error_code,
+                    attempted=False,
+                ),
+            )
         return (
             AccessCheckRow(
                 target=target,

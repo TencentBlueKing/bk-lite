@@ -625,3 +625,36 @@ async def test_failed_plugin_result_is_not_logged_as_success(monkeypatch):
     assert not any("Starting collection V2" in item for item in info_logs)
     assert not any("Plugin collection completed" in item for item in info_logs)
     assert not any("Collection completed successfully" in item for item in info_logs)
+
+
+def test_failed_ssl_rows_keep_domain_and_error():
+    service = CollectionService(
+        {
+            "plugin_name": "ssl_cer_info",
+            "model_id": "ssl_cer",
+            "executor_type": "protocol",
+            "host": "no-such.invalid",
+        }
+    )
+    processed = service._process_result(
+        {
+            "success": False,
+            "result": {
+                "ssl_cer": [
+                    {
+                        "inst_name": "bad-cert",
+                        "domain": "no-such.invalid",
+                        "collect_status": "failed",
+                        "collect_error": "dns_resolution_failed",
+                    }
+                ],
+                "cmdb_collect_error": "dns_resolution_failed",
+            },
+        }
+    )
+
+    row = processed["ssl_cer"][0]
+    assert row["inst_name"] == "bad-cert"
+    assert row["domain"] == "no-such.invalid"
+    assert row["collect_status"] == "failed"
+    assert row["collect_error"] == "dns_resolution_failed"

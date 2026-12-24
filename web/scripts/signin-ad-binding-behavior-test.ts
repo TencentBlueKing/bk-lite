@@ -23,6 +23,14 @@ const adBinding = {
   provider_key: 'ad',
 };
 
+const ldapBinding = {
+  id: 4,
+  name: 'Generic LDAP',
+  icon: 'LDAP',
+  description: 'Generic LDAP',
+  provider_key: 'ldap',
+};
+
 const feishuBinding = {
   id: 3,
   name: 'Feishu',
@@ -34,8 +42,10 @@ const feishuBinding = {
 assert.equal(resolveSigninSurface('bindings-empty', null), 'builtin-password');
 assert.equal(resolveSigninSurface('bindings-ready', builtinBinding), 'builtin-password');
 assert.equal(resolveSigninSurface('bindings-ready', adBinding), 'binding-password');
+assert.equal(resolveSigninSurface('bindings-ready', ldapBinding), 'binding-password');
 assert.equal(resolveSigninSurface('bindings-ready', feishuBinding), 'binding-redirect');
 assert.equal(isBindingPasswordSignin(adBinding), true);
+assert.equal(isBindingPasswordSignin(ldapBinding), true);
 assert.equal(isBindingPasswordSignin(feishuBinding), false);
 assert.equal(
   isBindingSelectionLocked({ authStep: 'login', viewState: 'waiting' }),
@@ -46,7 +56,20 @@ assert.equal(
   false,
 );
 
-assert.deepEqual(getBindingPasswordCopy(adBinding), {
+const t = (id: string, _defaultMessage?: string, values?: Record<string, string>) => {
+  const bindingName = values?.bindingName || '';
+  const messages: Record<string, string> = {
+    'signin.loginAuth.bindingPassword.usernameLabel': `${bindingName} Username`,
+    'signin.loginAuth.bindingPassword.usernamePlaceholder': `Enter your ${bindingName} username`,
+    'signin.loginAuth.bindingPassword.passwordLabel': `${bindingName} Password`,
+    'signin.loginAuth.bindingPassword.passwordPlaceholder': `Enter your ${bindingName} password`,
+    'signin.loginAuth.bindingPassword.submitText': `Sign in with ${bindingName}`,
+    'signin.loginAuth.bindingPassword.loadingText': `Signing in with ${bindingName}...`,
+  };
+  return messages[id] || id;
+};
+
+assert.deepEqual(getBindingPasswordCopy(adBinding, t), {
   usernameLabel: 'AD Username',
   usernamePlaceholder: 'Enter your AD username',
   passwordLabel: 'AD Password',
@@ -55,7 +78,16 @@ assert.deepEqual(getBindingPasswordCopy(adBinding), {
   loadingText: 'Signing in with AD...',
 });
 
-assert.deepEqual(getBindingPasswordCopy(feishuBinding), {
+assert.deepEqual(getBindingPasswordCopy(ldapBinding, t), {
+  usernameLabel: 'Generic LDAP Username',
+  usernamePlaceholder: 'Enter your Generic LDAP username',
+  passwordLabel: 'Generic LDAP Password',
+  passwordPlaceholder: 'Enter your Generic LDAP password',
+  submitText: 'Sign in with Generic LDAP',
+  loadingText: 'Signing in with Generic LDAP...',
+});
+
+assert.deepEqual(getBindingPasswordCopy(feishuBinding, t), {
   usernameLabel: 'Feishu Username',
   usernamePlaceholder: 'Enter your Feishu username',
   passwordLabel: 'Feishu Password',

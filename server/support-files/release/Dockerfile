@@ -1,8 +1,15 @@
+FROM node:24-bookworm-slim AS opspilot-pi
+WORKDIR /pi
+COPY apps/opspilot/pi/package*.json ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+COPY apps/opspilot/pi/extension ./extension
+RUN node node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js --version
+
 FROM ghcr.io/tencentblueking/bk-lite/server-base:latest
 
 # CVE-2026-111497：更新系统解码库；软件源未提供补丁时禁止生成发行镜像。
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends libbrotli1 fonts-wqy-microhei && \
+    apt-get install -y --no-install-recommends cabextract libbrotli1 fonts-wqy-microhei && \
     . /etc/os-release && \
     case "$ID:$VERSION_ID" in \
       debian:12) minimum='1.0.9-2+deb12u1' ;; \
@@ -24,6 +31,8 @@ ADD ./support-files/release/supervisor/workflow_worker.conf  /etc/supervisor/con
 ADD ./support-files/release/supervisor/snmp_trap_bridge.conf  /etc/supervisor/conf.d/snmp_trap_bridge.conf
 
 ADD . .
+COPY --from=opspilot-pi /usr/local/bin/node /usr/local/bin/node
+COPY --from=opspilot-pi /pi /apps/apps/opspilot/pi
 
 RUN if [ -n "$NEXUS_PYTHON_REPOSITY" ]; then \
     pip3 config set global.index-url "$NEXUS_PYTHON_REPOSITY" && \
@@ -32,6 +41,7 @@ RUN if [ -n "$NEXUS_PYTHON_REPOSITY" ]; then \
 
 RUN pip3 install -e ".[cmdb,dev,mlops,opspilot]"
 RUN sh ./support-files/release/rebuild_pillow.sh
+RUN sh ./support-files/release/rebuild_numpy.sh
 
 # Prefetch tiktoken encodings at build time so runtime does not contact Azure.
 ENV TIKTOKEN_CACHE_DIR=/opt/tiktoken_cache

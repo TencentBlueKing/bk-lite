@@ -13,8 +13,14 @@ import {
   rowMatches,
   configFromGrants,
   grantsFromConfig,
-  mergeEffectiveGrants,
+  flattenGrants,
+  replaceAllGrant,
+  setGrantsPermission,
+  scanResourceRows,
+  withLiveResource,
+  formatCollapsedGrantSummary,
   typeGrantSummary,
+  upsertGrant,
 } from '../grantEditor';
 
 describe('grant editor', () => {
@@ -57,15 +63,18 @@ describe('grant editor', () => {
     expect(selected.has('uuid-1')).toBe(true);
   });
 
-  it('rewrites a legacy name to the instance uuid and keeps a later rename', () => {
+  it('keeps the saved identity and only refreshes the name of the same id', () => {
     const saved = retargetGrants(
       [{ id: 'web-1', name: 'web-1', view: true, operate: false }],
       [{ id: 'uuid-1', name: 'web-1', ip: '10.0.0.8' }],
     );
     expect(saved).toEqual([
-      { id: 'uuid-1', name: 'web-1', view: true, operate: false },
+      { id: 'web-1', name: 'web-1', view: true, operate: false },
     ]);
-    expect(retargetGrants(saved, [{ id: 'uuid-1', name: 'web-renamed' }])).toEqual([
+    expect(retargetGrants(
+      [{ id: 'uuid-1', name: 'web-1', view: true, operate: false }],
+      [{ id: 'uuid-1', name: 'web-renamed' }],
+    )).toEqual([
       { id: 'uuid-1', name: 'web-renamed', view: true, operate: false },
     ]);
   });
@@ -97,6 +106,28 @@ describe('grant editor', () => {
     expect(typeGrantSummary(undefined)).toEqual({ all: false, count: 0, view: false, operate: false });
   });
 
+  it('summarizes collapsed grants without double-counting the same resource', () => {
+    const t = (key: string, fallback?: string, values?: Record<string, string>) => {
+      const template = fallback || key;
+      if (!values) {
+        return template;
+      }
+      return template.replace(/\{(\w+)\}/g, (_, name: string) => values[name] ?? `{${name}}`);
+    };
+    expect(formatCollapsedGrantSummary([], t)).toBe('暂未配置授权');
+    expect(formatCollapsedGrantSummary([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+    ], t)).toBe('全部仅查看');
+    expect(formatCollapsedGrantSummary([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+      { key: 'op', scope: 'specific', permission: 'operate', instances: [{ id: '1', name: 'a' }, { id: '1', name: 'a' }] },
+    ], t)).toBe('全部仅查看，另有 1 个可操作');
+    expect(formatCollapsedGrantSummary([
+      { key: 'v', scope: 'specific', permission: 'view', instances: [{ id: '1', name: 'a' }, { id: '2', name: 'b' }] },
+      { key: 'o', scope: 'specific', permission: 'operate', instances: [{ id: '2', name: 'b' }] },
+    ], t)).toBe('1 个仅查看，1 个可操作');
+  });
+
   it('flattens several grants and keeps the higher permission on a shared instance', () => {
     const flat = configFromGrants({
       type: 'specific',
@@ -125,9 +156,9 @@ describe('grant editor', () => {
       { id: 'web-1', name: 'web-1', ip: undefined, view: true, operate: true },
       { id: 'web-2', name: 'web-2', ip: undefined, view: true, operate: true },
     ]);
+    expect(flat).not.toHaveProperty('grants');
     const saved = convertPermissionsForApi(flat);
-    expect(saved.find((item) => item.id === '0')?.permission).toEqual(['View', 'Operate']);
-    expect(saved.find((item) => item.id === 'web-1')?.permission).toEqual(['View', 'Operate']);
+    expect(saved.map((item) => item.id)).toEqual(['0', 'web-1', 'web-2']);
   });
 
   it('does not copy an all-instances permission onto specific rows', () => {
@@ -149,7 +180,94 @@ describe('grant editor', () => {
     ]);
   });
 
-  it('reopens a saved rule as one grant per permission', () => {
+  it('combines equal permission groups after confirmation', () => {
+    const kept = grantsFromConfig(flattenGrants([
+      {
+        key: 'a',
+        scope: 'specific',
+        permission: 'view',
+        instances: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }],
+      },
+      {
+        key: 'b',
+        scope: 'specific',
+        permission: 'view',
+        instances: [{ id: 'C', name: 'C' }, { id: 'D', name: 'D' }],
+      },
+      {
+        key: 'c',
+        scope: 'specific',
+        permission: 'operate',
+        instances: [{ id: 'E', name: 'E' }],
+      },
+    ]));
+    expect(kept.map((grant) => [grant.key, grant.scope, grant.permission, grant.instances.map((row) => row.id)])).toEqual([
+      ['specific-view', 'specific', 'view', ['A', 'B', 'C', 'D']],
+      ['specific-operate', 'specific', 'operate', ['E']],
+    ]);
+  });
+
+  it('keeps the higher permission across overlapping selections', () => {
+    const next = upsertGrant([
+      {
+        key: 'specific-view',
+        scope: 'specific',
+        permission: 'view',
+        instances: [{ id: 'A', name: 'A' }],
+      },
+    ], {
+      key: 'grant-2',
+      scope: 'specific',
+      permission: 'operate',
+      instances: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }],
+    });
+    expect(grantsFromConfig(flattenGrants(next)).map((grant) => [grant.key, grant.permission, grant.instances.map((row) => row.id)])).toEqual([
+      ['specific-operate', 'operate', ['A', 'B']],
+    ]);
+  });
+
+  it('round trips all and overlapping specific selections as flat resource IDs', () => {
+    const grants = [
+      { key: 'g1', scope: 'all' as const, permission: 'view' as const, instances: [] },
+      { key: 'g2', scope: 'specific' as const, permission: 'operate' as const, instances: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }] },
+      { key: 'g3', scope: 'specific' as const, permission: 'operate' as const, instances: [{ id: 'B', name: 'B' }, { id: 'C', name: 'C' }] },
+    ];
+    const saved = convertPermissionsForApi(configFromGrants({
+      type: 'specific',
+      allPermissions: { view: false, operate: false },
+      specificData: [],
+    }, grants));
+    expect(saved).toEqual([
+      { id: '0', name: 'All', permission: ['View'] },
+      ...['A', 'B', 'C'].map((id) => ({ id, name: id, permission: ['View', 'Operate'] })),
+    ]);
+    const opened = grantsFromConfig(convertApiDataToFormData(saved));
+    expect(opened.map((grant) => grant.key)).toEqual(['all', 'specific-operate']);
+    const remaining = opened.filter((grant) => grant.scope === 'all');
+    expect(convertPermissionsForApi(configFromGrants(convertApiDataToFormData(saved), remaining)))
+      .toEqual([saved[0]]);
+  });
+
+  it('allows an explicit downgrade of one selected resource without changing the others', () => {
+    const original = convertApiDataToFormData([
+      { id: 'A', name: 'A', permission: ['View', 'Operate'] },
+      { id: 'B', name: 'B', permission: ['View', 'Operate'] },
+      { id: 'C', name: 'C', permission: ['View'] },
+    ]);
+    const grants = grantsFromConfig(original);
+    const edited = upsertGrant(grants, {
+      key: 'specific-operate', scope: 'specific', permission: 'operate',
+      instances: [{ id: 'A', name: 'A', permission: 'view' }, { id: 'B', name: 'B' }],
+    });
+    const saved = convertPermissionsForApi(configFromGrants(original, edited));
+    expect(saved).toEqual([
+      { id: 'C', name: 'C', permission: ['View'] },
+      { id: 'A', name: 'A', permission: ['View'] },
+      { id: 'B', name: 'B', permission: ['View', 'Operate'] },
+    ]);
+  });
+
+  it('reopens a flattened legacy rule as one grant per permission', () => {
     const opened = grantsFromConfig(convertApiDataToFormData([
       { id: '0', name: 'All', permission: ['View'] },
       { id: 'web-1', name: 'web-1', permission: ['View'] },
@@ -174,55 +292,91 @@ describe('grant editor', () => {
     ]);
   });
 
-  it('merges the higher permission and keeps the grant scope text', () => {
-    const population = [
-      { id: 'A', name: '主机 A' },
-      { id: 'B', name: '主机 B' },
-      { id: 'C', name: '主机 C' },
-      { id: 'D', name: '主机 D' },
-    ];
-    const grants = [
-      { key: '1', scope: 'all' as const, permission: 'view' as const, instances: [] },
-      {
-        key: '2',
-        scope: 'specific' as const,
-        permission: 'operate' as const,
-        instances: [{ id: 'A', name: '主机 A' }, { id: 'B', name: '主机 B' }],
-      },
-      {
-        key: '3',
-        scope: 'specific' as const,
-        permission: 'view' as const,
-        instances: [
-          { id: 'B', name: '主机 B' },
-          { id: 'C', name: '主机 C' },
-          { id: 'E', name: '主机 E' },
-        ],
-      },
-    ];
-    const merged = mergeEffectiveGrants(grants, population, {
-      allLabel: '全部实例',
-      populationComplete: true,
+  it('refills stored instance names and IPs from the live resource scan', async () => {
+    const live = await scanResourceRows(async () => ({
+      count: 1,
+      items: [{ id: 'host-1', name: 'order-web-01', ip: '10.0.0.8' }],
+    }), {
+      app: 'cmdb',
+      module: 'instances',
+      childModule: 'host',
+      groupId: '1',
     });
 
-    expect(merged.futurePermission).toBe('view');
-    expect(merged.rows.map((row) => [row.id, row.permission, row.missing, row.sources.join('|')])).toEqual([
-      ['A', 'operate', false, '全部实例|主机 A、主机 B'],
-      ['B', 'operate', false, '全部实例|主机 A、主机 B|主机 B、主机 C、主机 E'],
-      ['C', 'view', false, '全部实例|主机 B、主机 C、主机 E'],
-      ['D', 'view', false, '全部实例'],
-      ['E', 'view', true, '主机 B、主机 C、主机 E'],
-    ]);
-
-    const specificOnly = mergeEffectiveGrants([grants[1]], [], {
-      allLabel: '全部实例',
-      populationComplete: true,
+    expect(withLiveResource({ id: 'host-1', name: 'host-1' }, live.get('host-1'))).toEqual({
+      id: 'host-1',
+      name: 'order-web-01',
+      ip: '10.0.0.8',
     });
-    expect(specificOnly.futurePermission).toBeNull();
-    expect(specificOnly.rows.map((row) => [row.id, row.missing])).toEqual([
-      ['A', false],
-      ['B', false],
+  });
+
+  it('keeps covered specific grants until the user removes them', () => {
+    expect(grantsFromConfig(flattenGrants([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+      { key: 'specific-view', scope: 'specific', permission: 'view', instances: [{ id: 'A', name: 'A' }] },
+      { key: 'specific-operate', scope: 'specific', permission: 'operate', instances: [{ id: 'B', name: 'B' }] },
+    ]))).toEqual([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+      { key: 'specific-view', scope: 'specific', permission: 'view', instances: [{ id: 'A', name: 'A' }] },
+      { key: 'specific-operate', scope: 'specific', permission: 'operate', instances: [{ id: 'B', name: 'B' }] },
     ]);
+    expect(replaceAllGrant('view')).toEqual([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+    ]);
+  });
+
+  it('changes permission on existing grants without widening the scope', () => {
+    expect(setGrantsPermission([
+      { key: 'all', scope: 'all', permission: 'operate', instances: [] },
+      {
+        key: 'picked',
+        scope: 'specific',
+        permission: 'operate',
+        instances: [{ id: 'A', name: 'A', permission: 'operate' }, { id: 'B', name: 'B' }],
+      },
+    ], 'view')).toEqual([
+      { key: 'all', scope: 'all', permission: 'view', instances: [] },
+      {
+        key: 'picked',
+        scope: 'specific',
+        permission: 'view',
+        instances: [{ id: 'A', name: 'A', permission: 'view' }, { id: 'B', name: 'B', permission: 'view' }],
+      },
+    ]);
+  });
+
+  it('looks up selected ids in batches instead of one long query', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    const ids = Array.from({ length: 51 }, (_, index) => `id-${index + 1}`);
+    const live = await scanResourceRows(async ({ params }) => {
+      calls.push(params);
+      const batch = String(params.ids || '').split(',').filter(Boolean);
+      return {
+        count: batch.length,
+        items: batch.map((id) => ({ id, name: id })),
+      };
+    }, {
+      app: 'cmdb',
+      module: 'instances',
+      childModule: 'host',
+      groupId: '1',
+      ids,
+    });
+
+    expect(calls).toHaveLength(2);
+    expect(String(calls[0].ids).split(',')).toHaveLength(50);
+    expect(String(calls[1].ids).split(',')).toHaveLength(1);
+    expect(live.size).toBe(51);
+  });
+
+  it('does not treat a failed id lookup as an empty resource list', async () => {
+    await expect(scanResourceRows(async () => ({ result: false, items: undefined }), {
+      app: 'cmdb',
+      module: 'instances',
+      childModule: 'host',
+      groupId: '1',
+      ids: ['uuid-1'],
+    })).rejects.toThrow('resource lookup failed');
   });
 
   it('lists catalog leaves instead of tab parents', () => {

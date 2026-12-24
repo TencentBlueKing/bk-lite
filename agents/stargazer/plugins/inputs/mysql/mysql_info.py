@@ -390,7 +390,13 @@ class MysqlInfo:
                 "list_all_resources",
                 type(err).__name__,
             )
-            inst_data = {"result": {"cmdb_collect_error": str(err)}, "success": False}
+            classified = classify_mysql_failure(
+                err,
+                user_present=bool(str(self.user or "").strip()),
+                password_present=bool(self.password),
+            )
+            error_text = classified.error_code if classified is not None else str(err)
+            inst_data = {"result": {"cmdb_collect_error": error_text}, "success": False}
 
         finally:
             await self.close()

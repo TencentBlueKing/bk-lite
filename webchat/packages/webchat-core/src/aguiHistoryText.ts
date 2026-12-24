@@ -1,4 +1,5 @@
 import { normalizePythonJson, splitTopLevelObjects } from '@bk-lite/chat-content/historyJson';
+import { parseSteer } from '@bk-lite/chat-content/timeline';
 import { applyPlannedExecutionStep, attachToolCallToCurrentStep, createPlannedExecutionState, finalizePlannedExecutionSteps, plannedStepIndexFromToolEvent, type PlannedExecutionStepData } from '@bk-lite/chat-content/plannedExecution';
 import { replayChatContent, isChatContentEvent, type ChatContentState } from '@bk-lite/chat-content/core';
 const AGUI_TEXT_EVENT_TYPES = new Set([
@@ -7,6 +8,7 @@ const AGUI_TEXT_EVENT_TYPES = new Set([
 ]);
 
 const SKIP_CUSTOM_EVENTS = new Set([
+  'conversation_steer',
   'agent_step_progress',
   'sub_agent_progress',
   'browser_step_progress',
@@ -155,7 +157,8 @@ export type HistoryToolCall = {
 };
 
 export type HistoryContentChunk =
-  | { type: 'text'; content: string }
+  | { type: 'text'; content: string; activity?: true }
+  | { type: 'steer'; id: string; content: string }
   | { type: 'toolCalls'; toolCalls: HistoryToolCall[] };
 
 function eventToolCallId(event: Record<string, unknown>): string {
@@ -178,16 +181,17 @@ function eventToolCallName(event: Record<string, unknown>): string {
   return 'Unknown Tool';
 }
 
-function assembleContentChunksFromEvents(events: Record<string, unknown>[]): HistoryContentChunk[] {
+function assembleContentChunksFromEvents(events: Record<string, unknown>[], inline: boolean): HistoryContentChunk[] {
   const chunks: HistoryContentChunk[] = [];
   const toolsById = new Map<string, HistoryToolCall>();
   let textBuffer = '';
+  let textMessageId: string | undefined;
 
-  const flushText = () => {
+  const flushText = (activity = false) => {
     if (!textBuffer) {
       return;
     }
-    chunks.push({ type: 'text', content: textBuffer });
+    chunks.push({ type: 'text', content: textBuffer, ...(activity ? { activity: true } : {}) });
     textBuffer = '';
   };
 
@@ -222,7 +226,29 @@ function assembleContentChunksFromEvents(events: Record<string, unknown>[]): His
     if (typeof type !== 'string') {
       continue;
     }
+    if (inline && type === 'TEXT_MESSAGE_START' && event.role !== 'user') {
+      const next = event.messageId ?? event.message_id;
+      if (typeof next === 'string' && next) {
+        if (textMessageId && textMessageId !== next) flushText(true);
+        textMessageId = next;
+      }
+      continue;
+    }
+    if (inline && type === 'CUSTOM' && event.name === 'conversation_steer') {
+      const steer = parseSteer(event.value);
+      if (steer) {
+        flushText(true);
+        chunks.push(steer);
+        textMessageId = undefined;
+      }
+      continue;
+    }
+    if (inline && type === 'CUSTOM' && event.name === 'assistant_text_retract') {
+      textBuffer = '';
+      continue;
+    }
     if (type === 'TOOL_CALL_START') {
+      textMessageId = undefined;
       upsertTool(eventToolCallId(event), {
         name: eventToolCallName(event),
         status: 'running',
@@ -299,16 +325,24 @@ export function assembleAguiHistoryParts(
     return null;
   }
   let plan = createPlannedExecutionState();
+  let inline = false;
   for (const event of events) {
+    if (event.type === 'RUN_STARTED') {
+      const raw = event.rawEvent ?? event.raw_event;
+      inline = isRecord(raw) && raw.inline_activity === true;
+    }
     if (event.type === 'CUSTOM' && event.name === 'planned_execution_step') plan = applyPlannedExecutionStep(plan, event.value as Record<string, unknown>);
     if (event.type === 'TOOL_CALL_START') plan = attachToolCallToCurrentStep(plan, String(event.toolCallId || ''), plannedStepIndexFromToolEvent(event));
   }
+  const contentChunks = assembleContentChunksFromEvents(events, inline);
+  const last = contentChunks[contentChunks.length - 1];
+  const answer = last?.type === 'text' && !last.activity ? last.content.trim() : '';
   return {
     plannedSteps: events.some(event => event.type === 'RUN_FINISHED') ? finalizePlannedExecutionSteps(plan).steps : plan.steps,
     structured: replayChatContent(events),
-    text: assembleTextFromEvents(events),
+    text: inline ? answer : assembleTextFromEvents(events),
     thinking: assembleThinkingFromEvents(events),
-    contentChunks: assembleContentChunksFromEvents(events),
+    contentChunks,
   };
 }
 

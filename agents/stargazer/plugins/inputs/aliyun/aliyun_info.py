@@ -292,14 +292,12 @@ class CwAliyun(object):
 
     async def probe(self):
         from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_cloud_failure
 
         result = await asyncio.to_thread(self._probe_connection)
         if isinstance(result, dict) and result.get("result"):
             return AccessProbeResult(status=AccessProbeStatus.READY)
-        return AccessProbeResult(
-            status=AccessProbeStatus.SERVICE_UNAVAILABLE,
-            error_code="aliyun_connection_failed",
-        )
+        return classify_cloud_failure(result)
 
     async def list_all_resources(self, **kwargs):
         manager = self.__getattr__("list_all_resources")
@@ -377,7 +375,20 @@ class Aliyun(object):
     # 地域、规格与计费
     list_regions = _CloudAliyun.list_regions
     list_zones = _CloudAliyun.list_zones
-    get_connection_result = _CloudAliyun.get_connection_result
+
+    def get_connection_result(self):
+        """
+        根据能否获取地域信息判断是否连接成功
+        :return:
+        """
+        connection_result = self.list_regions()
+        payload = {"result": connection_result["result"]}
+        if not connection_result["result"]:
+            message = connection_result.get("message")
+            if message:
+                payload["message"] = message
+        return payload
+
     get_spec_type = _CloudAliyun.get_spec_type
     get_spec_list = _CloudAliyun.get_spec_list
     list_instance_type_families = _CloudAliyun.list_instance_type_families

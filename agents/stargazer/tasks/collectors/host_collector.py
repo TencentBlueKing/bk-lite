@@ -41,6 +41,10 @@ _AUTH_FAILURE_MARKERS = (
     "auth fail",
     "invalid user",
     "sshpass",
+    "credentials were rejected",
+    "unauthorized",
+    "status code 401",
+    "http 401",
 )
 _UNREACHABLE_MARKERS = (
     "unreachable",
@@ -182,10 +186,11 @@ def classify_ansible_failure(summary: Dict[str, Any]) -> str:
     text = " ".join(str(summary.get(key) or "") for key in ("error", "stderr", "host_status")).lower()
     if any(marker in text for marker in _SSH_ALGORITHM_MISMATCH_MARKERS):
         return "ssh_algorithm_mismatch"
-    if host_status.startswith("UNREACHABLE"):
-        return "target_unreachable"
+    # Ansible 把 WinRM 凭据拒绝也标成 UNREACHABLE。认证片段必须先于该状态识别。
     if any(marker in text for marker in _AUTH_FAILURE_MARKERS):
         return "authentication_failed"
+    if host_status.startswith("UNREACHABLE"):
+        return "target_unreachable"
     if any(marker in text for marker in _UNREACHABLE_MARKERS):
         return "target_unreachable"
     return "collection_failed"

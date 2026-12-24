@@ -6,6 +6,7 @@ import { Button, Drawer, Spin, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
+import { accessCheckDetailText } from '../accessCheckScope';
 
 export interface AccessCheckRow {
   target: string;
@@ -28,7 +29,7 @@ export interface AccessCheckPayload {
   rows: AccessCheckRow[];
 }
 
-const SUCCESS = new Set(['credential_ok']);
+const SUCCESS = new Set(['credential_ok', 'probe_ok']);
 const DANGER = new Set(['network_unreachable', 'credential_rejected', 'permission_denied', 'system_error']);
 const NEUTRAL = new Set(['pending', 'not_tested', 'no_credential']);
 const UNCOUNTED = new Set(['pending', 'not_tested']);
@@ -89,7 +90,7 @@ const AccessCheckDrawer: React.FC<AccessCheckDrawerProps> = ({
   const columns: ColumnsType<AccessCheckRow> = [
     { title: t('Collection.accessCheck.target'), dataIndex: 'target', key: 'target' },
     recordColumn('credential_name', t('Collection.accessCheck.credential'), {
-      render: (value: string) => value || '--',
+      render: (value: string) => value || '',
     }),
     recordColumn('conclusion', t('Collection.accessCheck.conclusion'), {
       render: (value: string) => (
@@ -99,8 +100,7 @@ const AccessCheckDrawer: React.FC<AccessCheckDrawerProps> = ({
       ),
     }),
     recordColumn('detail_code', t('Collection.accessCheck.detail'), {
-      render: (value: string) =>
-        value ? t(`Collection.accessCheck.${value}`, '') : '',
+      render: (value: string) => accessCheckDetailText(value, t),
     }),
   ];
 

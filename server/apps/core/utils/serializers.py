@@ -2,7 +2,7 @@ from django.db.models import Q
 from rest_framework import serializers
 from rest_framework.fields import empty
 
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_permissions, union_grant_permissions
 from apps.core.utils.team_utils import get_current_team
 from apps.system_mgmt.models import Group, User
 
@@ -191,7 +191,12 @@ class AuthSerializer(UsernameSerializer):
         return None
 
     def get_permissions(self, instance):
+        team_permissions = []
         if hasattr(instance, "team"):
-            if self.auth_team and instance.team and set(self.auth_team).intersection(set(instance.team)):
-                return ["View", "Operate"]
-        return self.rule_map.get(instance.id, ["View", "Operate"])
+            team_permissions = grant_team_permissions(self.auth_team, instance.team or [])
+        explicit = self.rule_map.get(instance.id)
+        if explicit is not None:
+            return union_grant_permissions(team_permissions, explicit) or list(explicit)
+        if team_permissions:
+            return team_permissions
+        return ["View", "Operate"]

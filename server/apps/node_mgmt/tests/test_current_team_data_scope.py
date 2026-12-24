@@ -90,7 +90,7 @@ def _patch_broad_permission(monkeypatch):
     monkeypatch.setattr(current_team_scope, "SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
         node_permission,
-        "get_permission_rules",
+        "get_node_data_permission",
         lambda *args, **kwargs: {"team": [1, 2], "instance": []},
     )
 
@@ -115,7 +115,7 @@ def test_node_service_superuser_scope_intersects_object_permission(monkeypatch):
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
         node_service,
-        "get_permission_rules",
+        "get_node_data_permission",
         lambda *args, **kwargs: {"team": [1, 2], "instance": []},
     )
 
@@ -148,7 +148,7 @@ def test_execution_target_projection_adds_runtime_fields_without_changing_legacy
     monkeypatch.setattr(node_service, "SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
         node_service,
-        "get_permission_rules",
+        "get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
     permission_data = {
@@ -309,7 +309,7 @@ def test_get_node_permission_rejects_noncanonical_authorized_group_range(
     )
     monkeypatch.setattr(
         node_permission,
-        "get_permission_rules",
+        "get_node_data_permission",
         lambda *args, **kwargs: pytest.fail("非规范授权组织范围不得进入对象权限查询"),
     )
 

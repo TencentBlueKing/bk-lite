@@ -124,15 +124,17 @@ export function listPermissionLeaves(
 
   const walk = (module: string, node: ModuleItem, parents: string[]) => {
     const name = node.display_name || node.name;
+    if (isCatalogGroup(module, node, parents)) {
+      node.children?.forEach((child) => walk(module, child, [...parents, name]));
+      return;
+    }
     if (!node.children?.length) {
       rows.push({
         module,
         subModule: parents.length === 0 ? undefined : node.name,
         label: parents.length === 0 ? name : [...parents, name].join(' / '),
       });
-      return;
     }
-    node.children.forEach((child) => walk(module, child, [...parents, name]));
   };
 
   modules.forEach((module) => {
@@ -145,6 +147,135 @@ export function listPermissionLeaves(
   });
 
   return rows;
+}
+
+function isStoredGrantList(value: unknown): boolean {
+  return Array.isArray(value);
+}
+
+export function catalogFromStoredRules(rules: Record<string, unknown> | undefined): ModuleItem[] {
+  if (!rules) {
+    return [];
+  }
+
+  const toNode = (name: string, value: unknown): ModuleItem => {
+    if (!value || typeof value !== 'object' || isStoredGrantList(value)) {
+      return { name, display_name: name };
+    }
+    const children = Object.keys(value as Record<string, unknown>).map((child) => (
+      toNode(child, (value as Record<string, unknown>)[child])
+    ));
+    return children.length > 0
+      ? { name, display_name: name, children }
+      : { name, display_name: name };
+  };
+
+  return Object.keys(rules).map((module) => toNode(module, rules[module]));
+}
+
+export interface PermissionCatalogNode {
+  key: string;
+  module: string;
+  title: string;
+  leaf?: PermissionLeaf;
+  children: PermissionCatalogNode[];
+}
+
+function isCatalogGroup(module: string, node: ModuleItem, parents: string[]): boolean {
+  // CMDB 实例的第一层是模型分类，日志类型和云区域也会返回空 children，但可直接授权。
+  const isInstanceCategory = module === 'instances' && parents.length === 1;
+  return Array.isArray(node.children) && (node.children.length > 0 || isInstanceCategory);
+}
+
+export function buildPermissionCatalog(
+  modules: string[],
+  moduleTree: Record<string, ModuleItem>,
+): PermissionCatalogNode[] {
+  const leaves = listPermissionLeaves(modules, moduleTree);
+  const leafByKey = new Map(leaves.map((leaf) => [`${leaf.module}:${leaf.subModule || ''}`, leaf]));
+
+  const build = (module: string, node: ModuleItem, parents: string[]): PermissionCatalogNode => {
+    const title = node.display_name || node.name;
+    if (isCatalogGroup(module, node, parents)) {
+      return {
+        key: `${module}:${[...parents, node.name].join('/')}`,
+        module,
+        title,
+        children: (node.children || []).map((child) => build(module, child, [...parents, title])),
+      };
+    }
+    if (!node.children?.length) {
+      const subModule = parents.length === 0 ? undefined : node.name;
+      const key = `${module}:${subModule || ''}`;
+      return {
+        key,
+        module,
+        title,
+        leaf: leafByKey.get(key),
+        children: [],
+      };
+    }
+    return {
+      key: `${module}:${[...parents, node.name].join('/')}`,
+      module,
+      title,
+      children: node.children.map((child) => build(module, child, [...parents, title])),
+    };
+  };
+
+  return modules.map((module) => {
+    const node = moduleTree[module];
+    if (!node) {
+      const key = `${module}:`;
+      return {
+        key,
+        module,
+        title: module,
+        leaf: leafByKey.get(key),
+        children: [],
+      };
+    }
+    return build(module, node, []);
+  });
+}
+
+export function listCatalogLeaves(nodes: PermissionCatalogNode[]): PermissionLeaf[] {
+  const rows: PermissionLeaf[] = [];
+  const walk = (node: PermissionCatalogNode) => {
+    if (node.leaf) {
+      rows.push(node.leaf);
+    }
+    node.children.forEach(walk);
+  };
+  nodes.forEach(walk);
+  return rows;
+}
+
+export function filterPermissionCatalog(
+  nodes: PermissionCatalogNode[],
+  query: string,
+): PermissionCatalogNode[] {
+  const needle = query.trim().toLowerCase();
+  if (!needle) {
+    return nodes;
+  }
+  const walk = (node: PermissionCatalogNode): PermissionCatalogNode | null => {
+    const titleHit = node.title.toLowerCase().includes(needle)
+      || Boolean(node.leaf?.label.toLowerCase().includes(needle));
+    if (node.leaf) {
+      return titleHit ? node : null;
+    }
+    if (titleHit) {
+      return node;
+    }
+    const children = node.children
+      .map((child) => walk(child))
+      .filter((child): child is PermissionCatalogNode => Boolean(child));
+    return children.length > 0 ? { ...node, children } : null;
+  };
+  return nodes
+    .map((node) => walk(node))
+    .filter((node): node is PermissionCatalogNode => Boolean(node));
 }
 
 /**

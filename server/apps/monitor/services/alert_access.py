@@ -5,6 +5,7 @@ from django.db.models import Q
 from apps.core.constants import DEFAULT_PERMISSION
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.permission_utils import get_instance_permissions, get_permissions_rules
+from apps.core.utils.permission_utils import grant_team_ids
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
@@ -35,7 +36,7 @@ def instance_permission_alert_q(permissions_data, organization_ids, *, require_o
         return Q(pk__in=[])
 
     scope_ids = {int(value) for value in organization_ids or [] if value not in (None, "")}
-    admin_teams = {int(value) for value in (permissions_data.get("all") or {}).get("team", []) or [] if value not in (None, "")}
+    admin_teams = set(grant_team_ids((permissions_data.get("all") or {}).get("team", []), "Operate" if require_operate else "View"))
     if admin_teams & scope_ids:
         return Q()
 
@@ -44,7 +45,7 @@ def instance_permission_alert_q(permissions_data, organization_ids, *, require_o
     for object_type_id, permission in permissions_data.items():
         if object_type_id == "all" or not isinstance(permission, dict):
             continue
-        team_perm = {int(value) for value in (permission.get("team") or []) if value not in (None, "")}
+        team_perm = set(grant_team_ids(permission.get("team") or [], "Operate" if require_operate else "View"))
         if team_perm & scope_ids:
             try:
                 team_level_object_ids.append(int(object_type_id))

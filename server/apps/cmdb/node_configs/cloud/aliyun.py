@@ -20,6 +20,8 @@ class AliyunNodeParams(BaseNodeParams):
         _access_secret = f"PASSWORD_secret_key_{self._instance_id}"
         regions_id = self.credential["regions"]["resource_id"]
         credential_data = {"secret_id": "${" + _access_key + "}", "secret_key": "${" + _access_secret + "}", "region_id": regions_id}
+        if self.credential.get("credential_id"):
+            credential_data["credential_id"] = self.credential.get("credential_id")
         return credential_data
 
     def env_config(self, *args, **kwargs):

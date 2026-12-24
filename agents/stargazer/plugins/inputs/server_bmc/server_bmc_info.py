@@ -46,6 +46,22 @@ class ServerBmcInfo:
             verify=False,
         )
 
+    async def probe(self):
+        import asyncio
+
+        from core.collection.contracts import AccessProbeResult, AccessProbeStatus
+        from core.collection.minimal_probe import classify_http_status, classify_probe_failure
+
+        def _read():
+            return self._get("/redfish/v1/").status_code
+
+        try:
+            status = await asyncio.to_thread(_read)
+        except Exception as error:  # noqa: BLE001
+            return classify_probe_failure(error)
+        classified = classify_http_status(status)
+        return classified or AccessProbeResult(status=AccessProbeStatus.READY)
+
     def list_all_resources(self):
         """返回标准格式:{"result": {"server_bmc": [model_data]}, "success": True}。"""
         model_data = {

@@ -19,6 +19,7 @@ OTP_DISPLAY_SUFFIX = "(OTP)"
 LOGIN_METHOD_LABELS = {
     LOGIN_METHOD_BUILTIN: "本地密码",
     "ad": "AD",
+    "ldap": "通用 LDAP",
     "feishu": "飞书",
     "wecom": "企业微信",
     "wechat": "微信",

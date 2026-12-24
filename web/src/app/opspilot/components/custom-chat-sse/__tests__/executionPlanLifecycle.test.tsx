@@ -23,7 +23,7 @@ it('执行、重新规划和待确认期间保持展开，终止后收拢并保�
     renderTools: (items: typeof tools) => items.map(item => <span key={item.id}>{item.name}</span>),
   };
   const view = render(<ExecutionPlanPanel {...props} isStreaming />);
-  const plan = () => view.getByRole('button', { name: /^执行计划/ });
+  const plan = () => view.getByRole('button', { name: /^执行过程/ });
   expect(plan().getAttribute('aria-expanded')).toBe('true');
   expect(view.getByText('先读取当前状态。')).toBeTruthy();
   expect(view.getByText('查看状态')).toBeTruthy();
@@ -65,7 +65,7 @@ it('以作业任务状态显示结论，保留预检步骤以及可操作的确�
     </>
   );
   const view = render(renderPlan());
-  const plan = () => view.getByRole('button', { name: /^执行计划/ });
+  const plan = () => view.getByRole('button', { name: /^执行过程/ });
   expect(plan().textContent).toContain('未提交作业');
   expect(plan().textContent).not.toContain('已完成 1 步');
   expect(plan().getAttribute('aria-expanded')).toBe('false');
@@ -85,7 +85,7 @@ it('以作业任务状态显示结论，保留预检步骤以及可操作的确�
 
 it('只有任务状态时直接显示状态', () => {
   const view = render(<ExecutionPlanPanel renderTools={() => null} outcome={{ status: 'verification_failed' }} />);
-  expect(view.getByText('执行计划 · 核验未通过')).toBeTruthy();
+  expect(view.getByText('执行过程 · 核验未通过')).toBeTruthy();
   expect(view.queryByRole('button')).toBeNull();
 });
 
@@ -106,7 +106,7 @@ it('报告活动显示在对应执行步骤，阶段结束后仍可回看步骤'
   expect(view.getByRole('status').textContent).toContain('正在发布作业 #137 的报告');
 
   view.rerender(<ExecutionPlanPanel steps={[{ ...publishStep, status: 'done' }]} renderTools={() => null} />);
-  const plan = view.getByRole('button', { name: /^执行计划/ });
+  const plan = view.getByRole('button', { name: /^执行过程/ });
   expect(plan.getAttribute('aria-expanded')).toBe('false');
   fireEvent.click(plan);
   expect(view.getByText('生成可下载报告', { exact: false })).toBeTruthy();

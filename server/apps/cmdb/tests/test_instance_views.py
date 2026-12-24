@@ -187,28 +187,28 @@ def test_add_instance_permission_by_org():
 
 
 def test_add_instance_permission_by_inst_name():
-    instances = [{"_creator": "bob", "inst_name": "VC3", "organization": [6]}]
+    instances = [{"_creator": "bob", "inst_name": "VC3", "inst_uuid": "VC3", "organization": [6]}]
     pmap = {6: {"permission_instances_map": {"VC3": ["View"]}}}
     InstanceViewSet.add_instance_permission(instances, pmap, creator="alice")
     assert instances[0]["permission"] == ["View"]
 
 
 def test_add_instance_permission_same_name_other_org_denied():
-    instances = [{"_creator": "bob", "inst_name": "prod-vc", "organization": [9]}]
+    instances = [{"_creator": "bob", "inst_name": "prod-vc", "inst_uuid": "prod-vc", "organization": [9]}]
     pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
     InstanceViewSet.add_instance_permission(instances, pmap, creator="alice")
     assert instances[0]["permission"] == []
 
 
 def test_add_instance_permission_same_name_same_org_allowed():
-    instances = [{"_creator": "bob", "inst_name": "prod-vc", "organization": [6]}]
+    instances = [{"_creator": "bob", "inst_name": "prod-vc", "inst_uuid": "prod-vc", "organization": [6]}]
     pmap = {6: {"permission_instances_map": {"prod-vc": ["View"]}}}
     InstanceViewSet.add_instance_permission(instances, pmap, creator="alice")
     assert instances[0]["permission"] == ["View"]
 
 
 def test_add_instance_permission_same_name_ignores_other_org_permissions():
-    instances = [{"_creator": "bob", "inst_name": "prod-vc", "organization": [6]}]
+    instances = [{"_creator": "bob", "inst_name": "prod-vc", "inst_uuid": "prod-vc", "organization": [6]}]
     pmap = {
         6: {"permission_instances_map": {"prod-vc": ["View"]}},
         8: {"permission_instances_map": {"prod-vc": ["Operate"]}},

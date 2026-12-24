@@ -1,8 +1,6 @@
 """LLM客户端工厂类,用于创建不同用途的LLM客户端"""
 
-import os
 from functools import cached_property
-from typing import Union
 
 import anthropic
 import httpx
@@ -16,12 +14,15 @@ from apps.core.utils.ssrf_validator import SSRFValidator
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.anthropic_capabilities import build_anthropic_runtime_capabilities
 from apps.opspilot.metis.llm.common.anthropic_compatible_adapter import AnthropicCompatibleChatClient, normalize_anthropic_compatible_api_base
+from apps.opspilot.metis.llm.common.provider_options import (
+    _build_openai_thinking_extra_body,
+    _isolated_thinking_extra_body,
+    openai_compat_user_agent_headers,
+    resolve_gateway_temperature,
+    resolve_model_timeout,
+)
 from apps.opspilot.metis.llm.common.vendor_tls import sdk_http_options
 
-# Vendor test uses requests GET /models; chat uses the OpenAI Python SDK
-# (User-Agent OpenAI/Python + X-Stainless-*). Some reverse proxies return
-# 403 "Your request was blocked" for the SDK while curl/Postman still work.
-_OPENAI_COMPAT_USER_AGENT = "curl/8.7.1"
 _OPENAI_SDK_STAINLESS_HEADER_NAMES = (
     "X-Stainless-Lang",
     "X-Stainless-Package-Version",
@@ -33,15 +34,10 @@ _OPENAI_SDK_STAINLESS_HEADER_NAMES = (
 )
 
 
-def openai_compat_user_agent_headers() -> dict[str, str]:
-    """Public ChatOpenAI headers. Values must be str; langchain rejects omit."""
-    return {"User-Agent": _OPENAI_COMPAT_USER_AGENT}
-
-
 def openai_compat_sdk_headers() -> dict:
     """Native OpenAI() headers: curl UA and drop SDK fingerprint headers."""
     return {
-        "User-Agent": _OPENAI_COMPAT_USER_AGENT,
+        **openai_compat_user_agent_headers(),
         **{name: omit for name in _OPENAI_SDK_STAINLESS_HEADER_NAMES},
     }
 
@@ -54,51 +50,6 @@ def _attach_openai_compat_sdk_headers(llm) -> None:
         if client is None or not hasattr(client, "_custom_headers"):
             continue
         client._custom_headers = {**client._custom_headers, **headers}
-
-
-def _build_openai_thinking_extra_body(model: str, show_think: bool) -> dict:
-    """Build OpenAI-compatible ``extra_body`` toggles for thinking/reasoning mode.
-
-    DeepSeek V4（含 ``deepseek-v4-flash``）默认开启 thinking。官方 API 用
-    ``thinking.type``，DashScope 等兼容网关用 ``enable_thinking``；两边都写，
-    避免 ``show_think=false`` 时仍默认思考并把旁白打进正文。
-
-    未识别的模型不写这些字段，避免官方 OpenAI 因未知参数返回 400。
-    ``suppress_default_thinking`` 只强制已识别、默认会开思考的厂商族写关闭字段，
-    不会给未识别模型补 ``enable_thinking`` / ``thinking``。
-
-    Qwen3 同类：DashScope 认顶层 ``enable_thinking``，vLLM / 本地 OpenAI 兼容
-    服务只认 ``chat_template_kwargs.enable_thinking``。只写顶层字段会被静默忽略，
-    思考占满 ``max_tokens`` 后 ``content`` 为空。网关模型 ID ``auto`` 按 Qwen 处理。
-    """
-    model_lower = (model or "").lower()
-    if model_lower == "auto" or "qwen" in model_lower:
-        return {
-            "enable_thinking": show_think,
-            "chat_template_kwargs": {"enable_thinking": show_think},
-        }
-    if "deepseek" in model_lower:
-        return {
-            "thinking": {"type": "enabled" if show_think else "disabled"},
-            "enable_thinking": show_think,
-        }
-    if "gemma" in model_lower:
-        return {"chat_template_kwargs": {"enable_thinking": show_think}}
-    return {}
-
-
-def _isolated_thinking_extra_body(request) -> dict:
-    """Thinking flags for an isolated call.
-
-    Known families that default thinking on get an explicit disable payload.
-    ``suppress_default_thinking`` forces that disable payload even when
-    ``show_think`` is set. Unrecognized models, including official OpenAI ids,
-    stay empty so unknown ``enable_thinking`` / ``thinking`` keys cannot 400.
-    """
-    extra = request.extra_config or {}
-    suppress = bool(extra.get("suppress_default_thinking"))
-    show_think = False if suppress else bool(extra.get("show_think", False))
-    return _build_openai_thinking_extra_body(request.model, show_think)
 
 
 def _coerce_optional_int(value):
@@ -175,29 +126,12 @@ def _thinking_extra_body_flags(thinking_body):
     return enable, template_enable
 
 
-_TRUNCATION_REASONS = {"length", "max_tokens", "max_output_tokens", "token_limit"}
-_ANTHROPIC_TOKEN_FIELDS = ("input_tokens", "output_tokens")
-
-
-def _record_isolated_finish(request: BasicLLMRequest, finish_reason: str, usage, *, token_fields: tuple[str, str]) -> None:
-    request.extra_config = {
-        **(request.extra_config or {}),
-        "_isolated_finish_reason": finish_reason,
-        "_isolated_output_truncated": finish_reason.casefold() in _TRUNCATION_REASONS,
-    }
-    if usage is not None:
-        request.extra_config = {
-            **request.extra_config,
-            "_isolated_usage": {field: int(getattr(usage, field, 0) or 0) for field in token_fields},
-        }
-
-
 def _attach_isolated_openai_result(request, *, thinking_body, finish_reason, usage, message, text):
     thinking_enable, thinking_template_enable = _thinking_extra_body_flags(thinking_body)
     extra = {
         **(request.extra_config or {}),
         "_isolated_finish_reason": finish_reason,
-        "_isolated_output_truncated": str(finish_reason or "").casefold() in _TRUNCATION_REASONS,
+        "_isolated_output_truncated": str(finish_reason or "").casefold() in {"length", "max_tokens", "max_output_tokens", "token_limit"},
         "_isolated_thinking_enable": thinking_enable,
         "_isolated_thinking_template_enable": thinking_template_enable,
         "_isolated_has_reasoning_content": _message_has_reasoning_content(message),
@@ -238,41 +172,10 @@ def _normalize_message_content(content) -> str:
     return str(content)
 
 
-# 部分推理/新一代模型网关拒绝自定义 temperature（即使传 1 也会 400）。
-_FIXED_UNIT_TEMPERATURE_PREFIXES = ("gpt-5", "o1", "o3", "o4-mini", "kimi", "moonshot", "k3")
 DEFAULT_CHAT_TEMPERATURE = 1.0
 # 用户对话忽略技能表/请求滑条，固定 DEFAULT_CHAT_TEMPERATURE。
 # 内部节点（如意图分类）通过该键显式保留低温采样，仍经 resolve_gateway_temperature 省略。
 INTERNAL_SAMPLING_TEMPERATURE_KEY = "internal_sampling_temperature"
-
-
-def _normalize_llm_model_id(model_name: str) -> str:
-    name = str(model_name or "").strip().lower()
-    if "/" in name:
-        name = name.rsplit("/", 1)[-1]
-    return name
-
-
-def _is_fixed_unit_temperature_model(model_name: str, vendor_type: str = "") -> bool:
-    name = _normalize_llm_model_id(model_name)
-    vendor = str(vendor_type or "").strip().lower()
-    if vendor in {"kimi", "moonshot"}:
-        return True
-    for prefix in _FIXED_UNIT_TEMPERATURE_PREFIXES:
-        if name == prefix or name.startswith(f"{prefix}-") or name.startswith(f"{prefix}."):
-            return True
-    return False
-
-
-def resolve_gateway_temperature(model_name: str, requested: float | None, vendor_type: str = "") -> float | None:
-    """Return the requested temperature, or None when the gateway rejects the field.
-
-    None means omit ``temperature`` from the HTTP body. Sending the documented
-    unit value (1) is not safer: some o1 / gpt-5 / Kimi gateways still 400.
-    """
-    if _is_fixed_unit_temperature_model(model_name, vendor_type):
-        return None
-    return requested
 
 
 def _request_temperature(request: BasicLLMRequest) -> float | None:
@@ -326,24 +229,7 @@ class _VendorTLSChatAnthropic(ChatAnthropic):
 class LLMClientFactory:
     """LLM客户端工厂"""
 
-    @staticmethod
-    def _resolve_timeout(request: BasicLLMRequest = None, timeout=None, default: float = 300.0) -> float:
-        """解析 LLM 客户端超时，允许请求级 extra_config 覆盖全局环境变量。"""
-        if timeout is not None:
-            raw_timeout = timeout
-        else:
-            extra_config = request.extra_config if request and request.extra_config else {}
-            raw_timeout = os.getenv("LLM_INVOKE_TIMEOUT", "300")
-            for config_key in ("timeout", "request_timeout", "llm_timeout"):
-                configured_timeout = extra_config.get(config_key)
-                if configured_timeout is not None:
-                    raw_timeout = configured_timeout
-                    break
-        try:
-            resolved_timeout = float(raw_timeout)
-        except (TypeError, ValueError):
-            resolved_timeout = default
-        return max(resolved_timeout, 1.0)
+    _resolve_timeout = staticmethod(resolve_model_timeout)
 
     @staticmethod
     def create_client(request: BasicLLMRequest, disable_stream=False, isolated=False, timeout=None, max_retries=None) -> BaseChatModel:
@@ -353,7 +239,7 @@ class LLMClientFactory:
         Args:
             request: LLM请求对象
             disable_stream: 是否禁用流式输出
-            isolated: 是否创建独立客户端(不被LangGraph跟踪),用于内部调用如问题改写
+            isolated: 是否禁用客户端回调，用于独立的内部调用
             timeout: 可选，单次 LLM 调用超时（秒）；不传时使用 LLM_INVOKE_TIMEOUT，默认 300 秒
             max_retries: 可选，HTTP 重试次数；不传时沿用各 SDK 默认
 
@@ -372,7 +258,6 @@ class LLMClientFactory:
         else:
             llm = LLMClientFactory._create_openai_client(request, disable_stream, timeout, max_retries=max_retries)
 
-        # 如果需要隔离,则禁用callbacks以避免被LangGraph捕获
         if isolated:
             llm.callbacks = None
 
@@ -489,23 +374,6 @@ class LLMClientFactory:
         )
 
     @staticmethod
-    def create_isolated_client(request: BasicLLMRequest) -> Union[OpenAI, anthropic.Anthropic]:
-        """
-        创建独立的原生客户端,完全绕过LangChain/LangGraph追踪
-        适用于内部调用场景,如问题改写、知识路由等
-
-        Args:
-            request: LLM请求对象
-
-        Returns:
-            原生客户端实例 (OpenAI 或 Anthropic)
-        """
-        if request.protocol_type == "anthropic":
-            return LLMClientFactory._create_isolated_anthropic_client(request)
-        else:
-            return LLMClientFactory._create_isolated_openai_client(request)
-
-    @staticmethod
     def _create_isolated_openai_client(request: BasicLLMRequest) -> OpenAI:
         """创建独立的原生 OpenAI 客户端"""
         kwargs = {
@@ -548,7 +416,7 @@ class LLMClientFactory:
     @staticmethod
     def invoke_isolated(request: BasicLLMRequest, messages: list) -> str:
         """
-        使用独立客户端调用LLM,不会被LangGraph捕获
+        使用原生 SDK 完成单次模型调用。
 
         Args:
             request: LLM请求对象
@@ -563,11 +431,23 @@ class LLMClientFactory:
             return LLMClientFactory._invoke_isolated_openai(request, messages)
 
     @staticmethod
-    def _openai_completion(request: BasicLLMRequest, messages: list, *, stream: bool):
+    def _request_isolated_openai(request: BasicLLMRequest, messages: list, *, stream: bool):
         client = LLMClientFactory._create_isolated_openai_client(request)
+
+        openai_messages = []
+        for msg in messages:
+            if isinstance(msg, HumanMessage):
+                openai_messages.append({"role": "user", "content": msg.content})
+            elif isinstance(msg, dict):
+                openai_messages.append(msg)
+            else:
+                role = getattr(msg, "type", "user")
+                content = getattr(msg, "content", str(msg))
+                openai_messages.append({"role": role, "content": content})
+
         call_kwargs = {
             "model": request.model,
-            "messages": LLMClientFactory._normalize_openai_messages(messages),
+            "messages": openai_messages,
         }
         if stream:
             call_kwargs["stream"] = True
@@ -579,12 +459,10 @@ class LLMClientFactory:
         if response_format:
             call_kwargs["response_format"] = response_format
 
-        # 隔离调用默认关闭 thinking，避免规划/结构化输出被 reasoning 占满输出额度
         thinking_body = _isolated_thinking_extra_body(request)
         if thinking_body:
             call_kwargs["extra_body"] = thinking_body
 
-        # 直接调用原生 OpenAI API；部分网关不支持 response_format，自动降级重试
         try:
             response = client.chat.completions.create(**call_kwargs)
         except Exception as exc:
@@ -596,7 +474,7 @@ class LLMClientFactory:
 
     @staticmethod
     def _invoke_isolated_openai(request: BasicLLMRequest, messages: list) -> str:
-        response, thinking_body = LLMClientFactory._openai_completion(request, messages, stream=False)
+        response, thinking_body = LLMClientFactory._request_isolated_openai(request, messages, stream=False)
         usage = getattr(response, "usage", None)
         finish_reason = str(getattr(response.choices[0], "finish_reason", "") or "")
         message = response.choices[0].message
@@ -617,11 +495,9 @@ class LLMClientFactory:
         return text
 
     @staticmethod
-    def _anthropic_call_kwargs(request: BasicLLMRequest, messages: list) -> dict:
-        # Anthropic 只保留最后一条 system 指令，且必须单独传给 SDK。
+    def _isolated_anthropic_params(request: BasicLLMRequest, messages: list) -> dict:
         anthropic_messages = []
         system_message = None
-
         for msg in messages:
             if isinstance(msg, HumanMessage):
                 anthropic_messages.append({"role": "user", "content": msg.content})
@@ -639,26 +515,37 @@ class LLMClientFactory:
                     mapped_role = "assistant" if role in {"assistant", "ai"} else "user"
                     anthropic_messages.append({"role": mapped_role, "content": content})
 
-        # 准备调用参数
         call_kwargs = {
             "model": request.model,
             "messages": anthropic_messages,
-            "max_tokens": request.max_output_tokens or 4096,  # Anthropic 要求必须指定 max_tokens
+            "max_tokens": request.max_output_tokens or 4096,
         }
         _apply_temperature(call_kwargs, request)
-
         if system_message:
             call_kwargs["system"] = system_message
-
         return call_kwargs
+
+    @staticmethod
+    def _record_anthropic_usage(request: BasicLLMRequest, response) -> None:
+        usage = getattr(response, "usage", None)
+        finish_reason = str(getattr(response, "stop_reason", "") or "")
+        extra = {
+            **(request.extra_config or {}),
+            "_isolated_finish_reason": finish_reason,
+            "_isolated_output_truncated": finish_reason.casefold() in {"length", "max_tokens", "max_output_tokens", "token_limit"},
+        }
+        if usage is not None:
+            extra["_isolated_usage"] = {
+                "input_tokens": int(getattr(usage, "input_tokens", 0) or 0),
+                "output_tokens": int(getattr(usage, "output_tokens", 0) or 0),
+            }
+        request.extra_config = extra
 
     @staticmethod
     def _invoke_isolated_anthropic(request: BasicLLMRequest, messages: list) -> str:
         client = LLMClientFactory._create_isolated_anthropic_client(request)
-        response = client.messages.create(**LLMClientFactory._anthropic_call_kwargs(request, messages))
-        usage = getattr(response, "usage", None)
-        finish_reason = str(getattr(response, "stop_reason", "") or "")
-        _record_isolated_finish(request, finish_reason, usage, token_fields=_ANTHROPIC_TOKEN_FIELDS)
+        response = client.messages.create(**LLMClientFactory._isolated_anthropic_params(request, messages))
+        LLMClientFactory._record_anthropic_usage(request, response)
         return _normalize_message_content(response.content)
 
     @staticmethod
@@ -674,22 +561,8 @@ class LLMClientFactory:
             yield from LLMClientFactory._stream_isolated_openai(request, messages)
 
     @staticmethod
-    def _normalize_openai_messages(messages: list) -> list:
-        openai_messages = []
-        for msg in messages:
-            if isinstance(msg, HumanMessage):
-                openai_messages.append({"role": "user", "content": msg.content})
-            elif isinstance(msg, dict):
-                openai_messages.append(msg)
-            else:
-                role = getattr(msg, "type", "user")
-                content = getattr(msg, "content", str(msg))
-                openai_messages.append({"role": role, "content": content})
-        return openai_messages
-
-    @staticmethod
     def _stream_isolated_openai(request: BasicLLMRequest, messages: list):
-        stream, _ = LLMClientFactory._openai_completion(request, messages, stream=True)
+        stream, _ = LLMClientFactory._request_isolated_openai(request, messages, stream=True)
         finish_reason = ""
         usage = None
         for chunk in stream:
@@ -708,20 +581,26 @@ class LLMClientFactory:
             if text:
                 yield text
 
-        _record_isolated_finish(request, finish_reason, usage, token_fields=("prompt_tokens", "completion_tokens"))
+        request.extra_config = {
+            **(request.extra_config or {}),
+            "_isolated_finish_reason": finish_reason,
+            "_isolated_output_truncated": finish_reason.casefold() in {"length", "max_tokens", "max_output_tokens", "token_limit"},
+        }
+        if usage is not None:
+            request.extra_config = {
+                **(request.extra_config or {}),
+                "_isolated_usage": {
+                    "prompt_tokens": int(getattr(usage, "prompt_tokens", 0) or 0),
+                    "completion_tokens": int(getattr(usage, "completion_tokens", 0) or 0),
+                },
+            }
 
     @staticmethod
     def _stream_isolated_anthropic(request: BasicLLMRequest, messages: list):
         client = LLMClientFactory._create_isolated_anthropic_client(request)
-        call_kwargs = LLMClientFactory._anthropic_call_kwargs(request, messages)
-        finish_reason = ""
-        usage = None
-        with client.messages.stream(**call_kwargs) as stream:
+        with client.messages.stream(**LLMClientFactory._isolated_anthropic_params(request, messages)) as stream:
             for text in stream.text_stream:
                 if text:
                     yield text
             final = stream.get_final_message()
-            finish_reason = str(getattr(final, "stop_reason", "") or "")
-            usage = getattr(final, "usage", None)
-
-        _record_isolated_finish(request, finish_reason, usage, token_fields=_ANTHROPIC_TOKEN_FIELDS)
+        LLMClientFactory._record_anthropic_usage(request, final)

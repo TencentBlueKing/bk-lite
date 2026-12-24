@@ -24,11 +24,11 @@ from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
-from apps.opspilot.metis.llm.middleware.terminal_user_choice import finalize_user_choice
 from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage
 from apps.opspilot.services.github_skill_source import download_selected_github, find_github_url, load_public_github
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT
 from apps.opspilot.services.skill_package.skill_deps import script_dependencies
+from apps.opspilot.services.tool_policies.terminal_user_choice import finalize_user_choice
 from apps.opspilot.utils.pending_question import (
     build_choice_request,
     consume_pending_question,

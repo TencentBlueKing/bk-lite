@@ -3,11 +3,14 @@
 覆盖：group_data_rule / custom_menu_group / login_module / operation_log / error_log。
 只 mock 真实外部边界（log_operation、celery delay、clear_users_permission_cache）。
 """
+import logging
 from unittest.mock import patch
 
 import pytest
+from rest_framework.exceptions import ValidationError
 from rest_framework.test import APIClient
 
+from apps.core.logger import SafeLogException
 from apps.system_mgmt.models import CustomMenuGroup, ErrorLog, Group, GroupDataRule, LoginModule, OperationLog
 
 pytestmark = pytest.mark.django_db
@@ -32,7 +35,14 @@ def super_client(db):
 # ---------------------------------------------------------------------------
 # group_data_rule
 # ---------------------------------------------------------------------------
-def test_group_data_rule_list_and_create():
+@pytest.fixture
+def cmdb_catalog():
+    catalog = [{"name": "instances", "children": [{"name": "host"}]}]
+    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.CMDB.get_module_list", return_value=catalog):
+        yield
+
+
+def test_group_data_rule_list_and_create(cmdb_catalog):
     from apps.base.models import User as BaseUser
 
     admin = BaseUser.objects.create_user(username="gdradmin", password="pw", domain="domain.com", locale="en")
@@ -60,13 +70,70 @@ def test_group_data_rule_list_and_create():
     assert lst.status_code == 200
 
 
+def test_group_data_rule_list_search_matches_name(super_client):
+    GroupDataRule.objects.create(name="itsm-rule", app="cmdb", group_id=1, group_name="g", rules={})
+    GroupDataRule.objects.create(name="other-rule", app="cmdb", group_id=1, group_name="g", rules={})
+
+    matched = super_client.get(f"{V}/group_data_rule/?app=cmdb&search=itsm&page=1&page_size=20")
+    assert matched.status_code == 200
+    names = [item["name"] for item in matched.json()["data"]["items"]]
+    assert names == ["itsm-rule"]
+
+
+def test_catalog_for_logs_sanitized_failure(caplog):
+    from apps.system_mgmt.viewset.group_data_rule_viewset import GroupDataRuleViewSet
+
+    sentinel = "catalog-save-secret"
+    caught = {}
+
+    def boom():
+        error = RuntimeError(sentinel)
+        caught["error"] = error
+        raise error
+
+    view = GroupDataRuleViewSet()
+    fake_client = type("C", (), {"get_module_list": staticmethod(boom)})()
+    with patch.object(GroupDataRuleViewSet, "get_client", return_value=fake_client), caplog.at_level(logging.ERROR, logger="system-manager"):
+        with pytest.raises(ValidationError, match="resource catalog is unavailable"):
+            view._catalog_for("cmdb")
+
+    records = [record for record in caplog.records if "event=data_rule_catalog_failed" in record.getMessage()]
+    assert len(records) == 1
+    record = records[0]
+    error = caught["error"]
+    assert record.msg == "event=data_rule_catalog_failed failed_stage=get_module_list app=%s error_type=%s"
+    assert record.args == ("cmdb", "RuntimeError")
+    assert record.getMessage() == "event=data_rule_catalog_failed failed_stage=get_module_list app=cmdb error_type=RuntimeError"
+    assert record.exc_info[0] is SafeLogException
+    assert record.exc_info[1] is not error
+    assert record.exc_info[2] is error.__traceback__
+    formatted = logging.Formatter("%(levelname)s %(message)s").format(record)
+    assert sentinel not in formatted
+    assert sentinel not in caplog.text
+    assert str(error) == sentinel
+
+
+def test_accessible_groups_hides_archived_organizations(super_client):
+    active = Group.objects.create(name="rule-active-org", parent_id=0, is_delete=False)
+    archived = Group.objects.create(name="rule-archived-org", parent_id=0, is_delete=True)
+    guest = Group.objects.create(name="OpsPilotGuest", parent_id=0, is_delete=False)
+
+    resp = super_client.get(f"{V}/group_data_rule/accessible_groups/")
+
+    assert resp.status_code == 200
+    ids = {item["id"] for item in resp.json()["data"]}
+    assert active.id in ids
+    assert archived.id not in ids
+    assert guest.id not in ids
+
+
 def test_group_data_rule_retrieve_disabled(super_client):
     rule = GroupDataRule.objects.create(name="r", app="cmdb", group_id=1, group_name="g", rules={})
     resp = super_client.get(f"{V}/group_data_rule/{rule.id}/")
     assert resp.status_code == 405
 
 
-def test_group_data_rule_update_and_destroy(super_client):
+def test_group_data_rule_update_and_destroy(super_client, cmdb_catalog):
     rule = GroupDataRule.objects.create(name="r", app="cmdb", group_id=1, group_name="g", rules={})
     with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"), patch(
         "apps.system_mgmt.viewset.group_data_rule_viewset.clear_users_permission_cache"
@@ -118,6 +185,88 @@ def test_group_data_rule_get_app_module(super_client):
         resp = super_client.get(f"{V}/group_data_rule/get_app_module/?app=cmdb")
     assert resp.status_code == 200
     assert resp.json()["result"] is True
+
+
+def test_group_data_rule_get_app_module_catalog_failure_is_client_error(super_client, caplog):
+    sentinel = "catalog-secret-token"
+    caught = {}
+
+    def boom():
+        error = RuntimeError(sentinel)
+        caught["error"] = error
+        raise error
+
+    fake_client = type("C", (), {"get_module_list": staticmethod(boom)})()
+    with patch.object(
+        __import__("apps.system_mgmt.viewset.group_data_rule_viewset", fromlist=["GroupDataRuleViewSet"]).GroupDataRuleViewSet,
+        "get_client",
+        return_value=fake_client,
+    ), caplog.at_level(logging.ERROR, logger="system-manager"):
+        resp = super_client.get(f"{V}/group_data_rule/get_app_module/?app=cmdb")
+
+    assert resp.status_code == 400
+    assert resp.json() == {"result": False, "message": "Failed to load the resource catalog. Try again later."}
+    records = [record for record in caplog.records if "event=data_rule_catalog_failed" in record.getMessage()]
+    assert len(records) == 1
+    record = records[0]
+    error = caught["error"]
+    assert record.msg == "event=data_rule_catalog_failed failed_stage=get_app_module app=%s error_type=%s"
+    assert record.args == ("cmdb", "RuntimeError")
+    assert record.getMessage() == "event=data_rule_catalog_failed failed_stage=get_app_module app=cmdb error_type=RuntimeError"
+    assert record.exc_info[0] is SafeLogException
+    assert record.exc_info[1] is not error
+    assert record.exc_info[2] is error.__traceback__
+    formatted = logging.Formatter("%(levelname)s %(message)s").format(record)
+    assert sentinel not in formatted
+    assert sentinel not in caplog.text
+    assert str(error) == sentinel
+
+
+def test_group_data_rule_get_app_module_rejects_non_list_catalog(super_client):
+    fake_client = type("C", (), {"get_module_list": staticmethod(lambda: {"result": False})})()
+    with patch.object(
+        __import__("apps.system_mgmt.viewset.group_data_rule_viewset", fromlist=["GroupDataRuleViewSet"]).GroupDataRuleViewSet,
+        "get_client",
+        return_value=fake_client,
+    ):
+        resp = super_client.get(f"{V}/group_data_rule/get_app_module/?app=cmdb")
+    assert resp.status_code == 400
+    assert resp.json() == {"result": False, "message": "Failed to load the resource catalog. Try again later."}
+
+
+def test_group_data_rule_get_app_data_resource_failure_is_client_error(super_client, caplog):
+    sentinel = "resource-secret-token"
+    caught = {}
+
+    def boom(**_kwargs):
+        error = RuntimeError(sentinel)
+        caught["error"] = error
+        raise error
+
+    fake_client = type("C", (), {"get_module_data": staticmethod(boom)})()
+    with patch.object(
+        __import__("apps.system_mgmt.viewset.group_data_rule_viewset", fromlist=["GroupDataRuleViewSet"]).GroupDataRuleViewSet,
+        "get_client",
+        return_value=fake_client,
+    ), caplog.at_level(logging.ERROR, logger="system-manager"):
+        resp = super_client.get(f"{V}/group_data_rule/get_app_data/?app=cmdb&module=instances&child_module=host&page=1&page_size=10&group_id=1")
+
+    assert resp.status_code == 400
+    assert resp.json() == {"result": False, "message": "Failed to load resource data. Try again later."}
+    records = [record for record in caplog.records if "event=data_rule_resource_failed" in record.getMessage()]
+    assert len(records) == 1
+    record = records[0]
+    error = caught["error"]
+    assert record.msg == "event=data_rule_resource_failed failed_stage=get_app_data app=%s error_type=%s"
+    assert record.args == ("cmdb", "RuntimeError")
+    assert record.getMessage() == "event=data_rule_resource_failed failed_stage=get_app_data app=cmdb error_type=RuntimeError"
+    assert record.exc_info[0] is SafeLogException
+    assert record.exc_info[1] is not error
+    assert record.exc_info[2] is error.__traceback__
+    formatted = logging.Formatter("%(levelname)s %(message)s").format(record)
+    assert sentinel not in formatted
+    assert sentinel not in caplog.text
+    assert str(error) == sentinel
 
 
 # ---------------------------------------------------------------------------

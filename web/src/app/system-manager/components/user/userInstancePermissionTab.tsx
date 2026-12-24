@@ -1,8 +1,6 @@
 'use client';
 
-import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Modal, message } from 'antd';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -12,10 +10,12 @@ import { useClientData } from '@/context/client';
 import CustomTable from '@/components/custom-table';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { clientsForRoleTree, flattenTreeSelectNodes, type TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
-import { transformPermissionRulesForApi } from '@/app/system-manager/utils/permissionTreeUtils';
-import { buildModulesMap, type ModuleItem } from '@/app/system-manager/constants/application';
+import { buildRuleFields, type RuleFormSubmitValues } from '@/app/system-manager/hooks/useDataManagement';
+import type { ModuleItem } from '@/app/system-manager/constants/application';
 import type { RuleAssignments } from '@/app/system-manager/utils/ruleAssignments';
-import { describeRuleRange, moduleDisplayNames } from '@/app/system-manager/utils/ruleRange';
+import { describeRuleRangeEntries, moduleDisplayParts, type CatalogNameParts, type RuleRangeEntry } from '@/app/system-manager/utils/ruleRange';
+import { PERMISSION_STATIC_OVERLAY_Z_INDEX } from '@/app/system-manager/utils/permissionOverlay';
+import RuleRangeSummary from '@/app/system-manager/components/application/ruleRangeSummary';
 import type { DataItem, PermissionFormValues } from '@/app/system-manager/types/permission';
 import UserRuleFormModal from './userRuleFormModal';
 import PermissionModal from './permissionModal';
@@ -56,6 +56,7 @@ export function ruleReplaceConfirmConfig(
       newName,
       currentNames,
     }),
+    centered: true,
   };
 }
 
@@ -69,13 +70,27 @@ function asRuleList(data: unknown): OrgDataRule[] {
   return [];
 }
 
-const DATA_RULE_PAGE_SIZE = 200;
+async function fetchRulesByIds(
+  getGroupDataRule: (args: { params: Record<string, unknown> }) => Promise<unknown>,
+  groupId: string,
+  ids: Array<string | number>,
+): Promise<OrgDataRule[]> {
+  const unique = [...new Set(ids.map((id) => String(id)).filter(Boolean))];
+  const rows: OrgDataRule[] = [];
+  for (let index = 0; index < unique.length; index += 50) {
+    const batch = unique.slice(index, index + 50);
+    rows.push(...asRuleList(await getGroupDataRule({
+      params: { group_id: groupId, ids: batch.join(',') },
+    })));
+  }
+  return rows;
+}
 
 interface InstanceRow {
   key: string;
   app: string;
   appLabel: string;
-  rangeText: string;
+  rangeParts: RuleRangeEntry[];
   ruleId?: number;
   ruleName?: string;
   current?: OrgDataRule;
@@ -93,11 +108,13 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   onRemoveApp,
   onApplyOrgRules,
 }) => {
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
   const { clientData } = useClientData();
   const { getGroupDataRule, addGroupDataRule, updateGroupDataRule, getAppModules } = useRoleApi();
-  const getGroupDataRuleRef = useLatestRef(getGroupDataRule);
-  const getAppModulesRef = useLatestRef(getAppModules);
+  const getGroupDataRuleRef = useRef(getGroupDataRule);
+  getGroupDataRuleRef.current = getGroupDataRule;
+  const getAppModulesRef = useRef(getAppModules);
+  getAppModulesRef.current = getAppModules;
   const orgNodes = useMemo(() => flattenTreeSelectNodes(treeData), [treeData]);
   const orgs = useMemo(
     () => selectedGroups.map((id) => {
@@ -132,7 +149,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
   const [formApp, setFormApp] = useState('');
   const [previewRule, setPreviewRule] = useState<DataItem | null>(null);
   const [createLoading, setCreateLoading] = useState(false);
-  const [moduleLabelsByApp, setModuleLabelsByApp] = useState<Record<string, Record<string, string>>>({});
+  const [moduleLabelsByApp, setModuleLabelsByApp] = useState<Record<string, Record<string, CatalogNameParts>>>({});
 
   useEffect(() => {
     if (focusOrgId) {
@@ -152,27 +169,39 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
 
   const orgIdsKey = orgs.map((org) => org.id).join('\0');
 
-  useCurrentEffect(({ guard }) => {
+  useEffect(() => {
     if (!orgIdsKey || !canViewRules) {
       setRulesByOrg({});
       setRulesLoading(false);
       return;
     }
+    let cancelled = false;
     setRulesLoading(true);
     const ids = orgIdsKey.split('\0');
     Promise.all(ids.map(async (orgId) => {
       try {
-        const data = await getGroupDataRuleRef.current({
-          params: { group_id: orgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
-        });
-        return [orgId, asRuleList(data)] as const;
+        const assignedIds = Object.values(ruleAssignments[orgId] ?? {}).flat().filter(Boolean);
+        if (assignedIds.length === 0) {
+          return [orgId, [] as OrgDataRule[]] as const;
+        }
+        const data = await fetchRulesByIds(getGroupDataRuleRef.current, orgId, assignedIds);
+        return [orgId, data] as const;
       } catch {
         return [orgId, [] as OrgDataRule[]] as const;
       }
-    })).then(guard((entries) => {
-      setRulesByOrg(Object.fromEntries(entries));
-    })).finally(guard(() => { setRulesLoading(false); }));
-  }, [orgIdsKey, canViewRules]);
+    })).then((entries) => {
+      if (!cancelled) {
+        setRulesByOrg(Object.fromEntries(entries));
+      }
+    }).finally(() => {
+      if (!cancelled) {
+        setRulesLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [orgIdsKey, canViewRules, ruleAssignments]);
 
   useEffect(() => {
     if (!focusOrgId) {
@@ -187,22 +216,31 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     .sort()
     .join('\0');
 
-  useCurrentEffect(({ guard }) => {
+  useEffect(() => {
     if (!listedAppsKey) {
       return;
     }
+    let cancelled = false;
     const apps = listedAppsKey.split('\0');
     Promise.all(apps.map(async (app) => {
       try {
-        const modules = await getAppModulesRef.current({ params: { app } }) as ModuleItem[];
-        return [app, moduleDisplayNames(modules)] as const;
+        const modules = await getAppModulesRef.current({
+          params: { app },
+          suppressErrorNotification: true,
+        }) as ModuleItem[];
+        return [app, moduleDisplayParts(modules, { app, t })] as const;
       } catch {
         return [app, {}] as const;
       }
-    })).then(guard((entries) => {
-      setModuleLabelsByApp((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
-    }));
-  }, [listedAppsKey]);
+    })).then((entries) => {
+      if (!cancelled) {
+        setModuleLabelsByApp((prev) => ({ ...prev, ...Object.fromEntries(entries) }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [listedAppsKey, locale]);
   const activeOrgName = orgs.find((org) => org.id === activeOrgId)?.name || activeOrgId;
 
   const assignedApps = ruleAssignments[activeOrgId] ?? {};
@@ -224,11 +262,18 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     title: pickOrgName,
   }), [pickOrgId, pickOrgName]);
 
-  const fetchRulesForModal = async ({ params }: { params: { group_id: string } }) => {
-    const data = await getGroupDataRule({
-      params: { group_id: params.group_id, page: 1, page_size: DATA_RULE_PAGE_SIZE },
+  const fetchRulesForModal = async ({ params }: { params: { group_id: string; page?: number; page_size?: number; search?: string; app?: string; ids?: string } }) => {
+    return getGroupDataRule({
+      params: {
+        group_id: params.group_id,
+        ...(params.ids ? { ids: params.ids } : {
+          page: params.page || 1,
+          page_size: params.page_size || 20,
+        }),
+        ...(params.search ? { search: params.search } : {}),
+        ...(params.app ? { app: params.app } : {}),
+      },
     });
-    return asRuleList(data);
   };
 
   const openCreate = (orgId: string, app: string) => {
@@ -239,38 +284,37 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     setFormOpen(true);
   };
 
-  const persistRule = async (
-    values: { name: string; description: string; app: string; permissionRule: Record<string, unknown> },
-  ) => {
+  const persistRule = async (values: RuleFormSubmitValues) => {
     const targetApp = values.app || formApp;
-    const modules = buildModulesMap(await getAppModules({ params: { app: targetApp } }));
     const payload = {
       name: values.name,
       description: values.description,
       group_id: activeOrgId,
       group_name: activeOrgName,
       app: targetApp,
-      rules: transformPermissionRulesForApi(values.permissionRule, modules),
+      ...await buildRuleFields(values, targetApp, activeOrgId, formMode === 'edit' ? previewRule : null, getAppModules),
     };
     if (formMode === 'edit' && previewRule?.id != null) {
       await updateGroupDataRule({
         id: previewRule.id,
         ...payload,
       });
-      const data = await getGroupDataRule({
-        params: { group_id: activeOrgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
-      });
-      setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: asRuleList(data) }));
+      const assignedIds = Object.values(assignedApps).flat().filter(Boolean);
+      const data = assignedIds.length
+        ? await fetchRulesByIds(getGroupDataRule, activeOrgId, assignedIds)
+        : [];
+      setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: data }));
       setFormOpen(false);
       message.success(t('system.user.form.ruleUpdatedImmediately'));
       return;
     }
     const created = await addGroupDataRule(payload);
     const newId = Number(created?.id);
-    const data = await getGroupDataRule({
-      params: { group_id: activeOrgId, page: 1, page_size: DATA_RULE_PAGE_SIZE },
-    });
-    setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: asRuleList(data) }));
+    const assignedIds = [...Object.values(assignedApps).flat().filter(Boolean), newId].filter((id) => !Number.isNaN(Number(id)));
+    const data = assignedIds.length
+      ? await fetchRulesByIds(getGroupDataRule, activeOrgId, assignedIds)
+      : [];
+    setRulesByOrg((prev) => ({ ...prev, [activeOrgId]: data }));
     setFormOpen(false);
     if (Number.isNaN(newId)) {
       return;
@@ -289,6 +333,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
       .join(', ');
     Modal.confirm({
       ...ruleReplaceConfirmConfig(t, values.name || String(newId), currentNames),
+      zIndex: PERMISSION_STATIC_OVERLAY_Z_INDEX,
       onOk: bindCreated,
     });
   };
@@ -314,7 +359,7 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
         key: app,
         app,
         appLabel: appLabelOf(app),
-        rangeText: current ? describeRuleRange(current.rules, t, moduleLabelsByApp[app]) : '—',
+        rangeParts: current ? describeRuleRangeEntries(current.rules, t, moduleLabelsByApp[app]) : [],
         ruleId,
         ruleName: current?.name || (ruleId != null ? String(ruleId) : undefined),
         current,
@@ -369,14 +414,16 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
     },
     {
       title: t('system.user.form.ruleRange'),
-      dataIndex: 'rangeText',
+      dataIndex: 'rangeParts',
       width: USER_INSTANCE_RANGE_COL_WIDTH,
-      render: (text: string) => (
-        <EllipsisWithTooltip
-          text={text}
-          className="w-full truncate"
-          getPopupContainer={() => document.body}
-        />
+      render: (rangeParts: RuleRangeEntry[], record: InstanceRow) => (
+        record.ruleId == null ? '—' : (
+          <RuleRangeSummary
+            parts={rangeParts || []}
+            rules={record.current?.rules}
+            emptyText={t('system.permission.noGrantScope', '未配置授权范围')}
+          />
+        )
       ),
     },
     {
@@ -419,18 +466,27 @@ const UserInstancePermissionTab: React.FC<UserInstancePermissionTabProps> = ({
                 <Button
                   type="link"
                   disabled={!canViewRules && !canAddRules}
-                  className="inline-flex h-auto items-center !gap-1 p-0 text-[13px]"
+                  className="h-auto p-0 text-[13px]"
                   onClick={() => {
                     setActiveOrgId(org.id);
                     setPickOrgId(org.id);
                     setPickOpen(true);
                   }}
                 >
-                  <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
-                    <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
-                  </svg>
-                  {t('system.user.form.addRule')}
+                  {t('system.user.form.pickExistingRule')}
                 </Button>
+                {canAddRules ? (
+                  <Button
+                    type="link"
+                    className="inline-flex h-auto items-center !gap-1 p-0 text-[13px]"
+                    onClick={() => openCreate(org.id, '')}
+                  >
+                    <svg viewBox="0 0 12 12" className="h-3 w-3 shrink-0" aria-hidden>
+                      <path d="M6 1.25v9.5M1.25 6h9.5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    </svg>
+                    {t('system.user.form.createRule')}
+                  </Button>
+                ) : null}
                 {rows.length > 0 ? (
                   <Button
                     type="link"

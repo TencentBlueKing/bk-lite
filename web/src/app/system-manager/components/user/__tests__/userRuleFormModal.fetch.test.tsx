@@ -1,6 +1,6 @@
 import React from 'react';
+import '@ant-design/v5-patch-for-react-19';
 import { cleanup, render, waitFor, within } from '@testing-library/react';
-import { message } from 'antd';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import UserRuleFormModal from '../userRuleFormModal';
@@ -9,7 +9,7 @@ const getAppModules = vi.hoisted(() => vi.fn());
 const getAppData = vi.hoisted(() => vi.fn());
 
 vi.mock('@/utils/i18n', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: (key: string) => key === 'system.modules.skill' ? '智能体' : key }),
 }));
 
 vi.mock('next/navigation', () => ({
@@ -28,7 +28,15 @@ vi.mock('antd', async (importOriginal) => {
 });
 
 vi.mock('@/components/group-tree-select', () => ({
-  default: () => <div data-testid="group-tree-select" />,
+  default: ({ disabled }: { disabled?: boolean }) => (
+    <div data-testid="group-tree-select" data-disabled={disabled ? 'true' : 'false'} />
+  ),
+}));
+
+vi.mock('@/context/userInfo', () => ({
+  useUserInfoContext: () => ({
+    groups: [{ id: 1, name: '默认' }],
+  }),
 }));
 
 vi.mock('@/app/system-manager/api/application', () => ({
@@ -63,9 +71,60 @@ beforeAll(() => {
   });
 });
 
+async function clickVisibleSelectOption(
+  _findAllByText: (text: string, options?: { selector?: string }) => Promise<HTMLElement[]>,
+  name: string,
+) {
+  return waitFor(() => {
+    const dropdowns = [...document.querySelectorAll('.ant-select-dropdown')].filter(
+      (node) => !node.classList.contains('ant-select-dropdown-hidden'),
+    );
+    const dropdown = dropdowns.at(-1);
+    const match = dropdown
+      ? [...dropdown.querySelectorAll('.ant-select-item-option-content')].find((node) => node.textContent === name)
+      : undefined;
+    if (!match) {
+      throw new Error(`visible select option not found: ${name}`);
+    }
+    return match as HTMLElement;
+  });
+}
+
+async function addAllGrant(
+  user: ReturnType<typeof userEvent.setup>,
+  findByRole: (role: string, options?: { name?: string | RegExp }) => Promise<HTMLElement>,
+  findByText: (text: string, options?: { selector?: string }) => Promise<HTMLElement>,
+  findAllByText: (text: string, options?: { selector?: string }) => Promise<HTMLElement[]>,
+  queryByRole: (role: string) => HTMLElement | null,
+  typeName: string,
+  objectName?: string,
+) {
+  await user.click(await findByRole('button', { name: 'system.permission.addGrant' }));
+  const dialog = await findByRole('dialog');
+  await user.click(within(dialog).getByRole('combobox'));
+  await user.click(await clickVisibleSelectOption(findAllByText, objectName || typeName));
+  if (objectName) {
+    const search = within(dialog).getAllByRole('combobox')[1];
+    await user.click(search);
+    await user.type(search, '主机管理');
+    await user.click(await findByText('主机管理', { selector: '.ant-select-tree-title' }));
+    expect(dialog.querySelector('button.ant-btn-primary')).toHaveProperty('disabled', true);
+    await user.click(await findByText(typeName, { selector: '.ant-select-tree-title' }));
+    expect(within(dialog).getByTitle('主机管理 / Linux')).toBeTruthy();
+  }
+  const allInstances = within(dialog).queryByRole('radio', { name: 'system.permission.allInstances' });
+  const allResources = within(dialog).queryByRole('radio', { name: 'system.permission.allResources' });
+  await user.click((allInstances || allResources) as HTMLElement);
+  await user.click(dialog.querySelector('button.ant-btn-primary') as HTMLButtonElement);
+  await waitFor(() => {
+    expect(queryByRole('dialog')).toBeNull();
+  });
+}
+
 describe('UserRuleFormModal module fetch', () => {
   afterEach(() => {
     cleanup();
+    document.querySelectorAll('.ant-modal-root').forEach((node) => node.remove());
     vi.clearAllMocks();
   });
 
@@ -73,7 +132,7 @@ describe('UserRuleFormModal module fetch', () => {
     getAppModules.mockImplementation(
       () => new Promise((resolve) => {
         setTimeout(() => {
-          resolve([{ name: 'bot', display_name: '智能体' }]);
+          resolve([{ name: 'bot', display_name: 'Agent' }]);
         }, 20);
       }),
     );
@@ -81,6 +140,7 @@ describe('UserRuleFormModal module fetch', () => {
 
     render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="create"
         app="opspilot"
@@ -97,13 +157,17 @@ describe('UserRuleFormModal module fetch', () => {
     });
 
     expect(getAppModules).toHaveBeenCalledTimes(1);
-    expect(getAppModules).toHaveBeenCalledWith({ params: { app: 'opspilot' } });
+    expect(getAppModules).toHaveBeenCalledWith({
+      params: { app: 'opspilot' },
+      suppressErrorNotification: true,
+    });
   });
 
   it('does not fetch app modules until an application is chosen', async () => {
-    getAppModules.mockResolvedValue([{ name: 'bot', display_name: '智能体' }]);
+    getAppModules.mockResolvedValue([{ name: 'bot', display_name: 'Agent' }]);
     render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="create"
         app=""
@@ -129,6 +193,7 @@ describe('UserRuleFormModal module fetch', () => {
 
     const { container, getByDisplayValue } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="preview"
         app="monitor"
@@ -167,6 +232,7 @@ describe('UserRuleFormModal module fetch', () => {
 
     const view = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="preview"
         app="cmdb"
@@ -189,6 +255,7 @@ describe('UserRuleFormModal module fetch', () => {
     getAppModules.mockImplementation(() => new Promise(() => undefined));
     view.rerender(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="preview"
         app="opspilot"
@@ -216,6 +283,7 @@ describe('UserRuleFormModal module fetch', () => {
     getAppData.mockResolvedValue({ items: [], count: 0 });
     const { queryByDisplayValue, queryByText, findByDisplayValue } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="edit"
         app="opspilot"
@@ -246,6 +314,7 @@ describe('UserRuleFormModal module fetch', () => {
 
     const { getByText, queryByText, getByDisplayValue } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="preview"
         app="monitor"
@@ -266,17 +335,18 @@ describe('UserRuleFormModal module fetch', () => {
       expect(getByDisplayValue('OpsPilotGuest数据权限')).toBeTruthy();
       expect(getByDisplayValue('监控中心')).toBeTruthy();
     });
-    expect(getByText('system.user.form.ruleRangeUnconfigured')).toBeTruthy();
+    expect(getByText('system.permission.noGrantScope')).toBeTruthy();
     expect(queryByText('system.permission.allData')).toBeNull();
     expect(getAppData).not.toHaveBeenCalled();
   });
 
-  it('shows the saved grant on the type list while previewing a rule', async () => {
-    getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
+  it('still shows saved grants when previewing after the catalog fails', async () => {
+    getAppModules.mockRejectedValue(new Error('catalog down'));
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
-    const { findByRole, getByText, queryByRole } = render(
+    const { findByText, getByText } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="preview"
         app="opspilot"
@@ -296,19 +366,80 @@ describe('UserRuleFormModal module fetch', () => {
       />,
     );
 
-    expect(await findByRole('tab', { name: 'Agent' })).toBeTruthy();
-    expect(queryByRole('button', { name: 'system.permission.addInstanceType' })).toBeNull();
-    expect(queryByRole('button', { name: 'system.permission.addGrant' })).toBeNull();
-    expect(getByText('Kubernetes 数据汇总')).toBeTruthy();
+    expect(await findByText('智能体')).toBeTruthy();
+    expect(getByText('system.permission.specifiedResources')).toBeTruthy();
     expect(getByText('system.permission.viewAndOperate')).toBeTruthy();
+    expect(getByText('system.permission.catalogPreviewFallback')).toBeTruthy();
   });
 
-  it('adds a type from search and saves one all-instances grant from the dialog', async () => {
+  it('shows the saved grant on the type list while previewing a rule', async () => {
     getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
-    const { findByRole, findByPlaceholderText, getByRole, getByText, queryByRole } = render(
+    const { findByText, getByText, queryByRole } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
+        open
+        mode="preview"
+        app="opspilot"
+        orgId="1"
+        orgName="默认"
+        rule={{
+          id: 'r3',
+          name: '测试2',
+          description: '测试2',
+          group_id: '1',
+          rules: {
+            skill: [
+              { id: '12', name: 'Kubernetes 数据汇总', permission: ['View', 'Operate'] },
+            ],
+          },
+        }}
+      />,
+    );
+
+    expect(await findByText('智能体')).toBeTruthy();
+    expect(queryByRole('button', { name: 'system.permission.batchAddTypes' })).toBeNull();
+    expect(queryByRole('button', { name: 'system.permission.addGrant' })).toBeNull();
+    expect(getByText('system.permission.specifiedResources')).toBeTruthy();
+    expect(getByText('system.permission.viewAndOperate')).toBeTruthy();
+  });
+
+  it('disables the organization selector while previewing a rule', async () => {
+    getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByTestId, getByTestId } = render(
+      <UserRuleFormModal
+        onCancel={vi.fn()}
+        open
+        mode="preview"
+        app="cmdb"
+        appLocked
+        orgLocked={false}
+        orgId="1"
+        orgName="默认"
+        rule={{
+          id: 'r-preview-org',
+          name: '预览组织',
+          description: '',
+          group_id: '1',
+          rules: {},
+        }}
+      />,
+    );
+
+    expect(await findByTestId('group-tree-select')).toBeTruthy();
+    expect(getByTestId('group-tree-select').getAttribute('data-disabled')).toBe('true');
+  });
+
+  it('selects a single flat object automatically and saves its grant', async () => {
+    getAppModules.mockResolvedValue([{ name: 'skill', display_name: 'Agent' }]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByRole, getByRole, getByText, queryByRole, queryByText } = render(
+      <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="create"
         app="opspilot"
@@ -318,47 +449,39 @@ describe('UserRuleFormModal module fetch', () => {
     );
 
     const user = userEvent.setup();
-    expect(await findByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    await user.click(await findByRole('button', { name: 'system.permission.addInstanceType' }));
-    const search = await findByPlaceholderText('system.permission.searchInstanceType');
-    await user.type(search, 'Ag');
-    expect((await findByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
+    expect(queryByRole('button', { name: 'system.permission.batchAddTypes' })).toBeNull();
+    expect(await findByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
+    expect(queryByText('智能体')).toBeNull();
+    expect(getByText('system.permission.noResourceType')).toBeTruthy();
     await user.click(await findByRole('button', { name: 'system.permission.addGrant' }));
-    const dialog = getByRole('dialog');
-    await user.click(within(dialog).getByRole('tab', { name: 'system.permission.specificInstances' }));
+    const dialog = await findByRole('dialog');
+    expect(within(dialog).queryByRole('combobox')).toBeNull();
+    expect(within(dialog).getByRole('radio', { name: 'system.permission.allResources' })).toHaveProperty('checked', true);
     await user.click(dialog.querySelector('button.ant-btn-primary') as HTMLButtonElement);
-    expect(getByRole('dialog').textContent).toContain('system.permission.pickInstancesRequired');
-
-    await user.click(within(getByRole('dialog')).getByRole('tab', { name: 'system.permission.allInstances' }));
-    await user.click(getByRole('dialog').querySelector('button.ant-btn-primary') as HTMLButtonElement);
     await waitFor(() => {
       expect(queryByRole('dialog')).toBeNull();
     });
-    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    expect(getByText('system.permission.allInstances')).toBeTruthy();
+    expect(getByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
+    expect(getByText('system.permission.allResources')).toBeTruthy();
     expect(getByText('system.permission.viewOnly')).toBeTruthy();
-    if (!queryByRole('checkbox', { name: 'Agent' })) {
-      await user.click(getByRole('button', { name: 'system.permission.addInstanceType' }));
-    }
-    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
 
-    const warn = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
-    await user.click(getByRole('button', { name: 'Agent system.permission.removeType' }));
-    expect(warn).toHaveBeenCalledWith('system.permission.keepOneInstanceType');
-    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
-    warn.mockRestore();
-  });
+    await user.click(getByRole('button', { name: '智能体 system.permission.removeType' }));
+    await waitFor(() => {
+      expect(queryByRole('button', { name: '智能体 system.permission.removeType' })).toBeNull();
+    });
+    expect(getByText('system.permission.noResourceType')).toBeTruthy();
+  }, 20000);
 
-  it('keeps the current tab selected when another type is added', async () => {
+  it('adds another type from the grant dialog and keeps existing grants', async () => {
     getAppModules.mockResolvedValue([
       { name: 'skill', display_name: 'Agent' },
       { name: 'tool', display_name: 'Tool' },
     ]);
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
-    const { findByRole, getByRole, queryByRole } = render(
+    const { findByRole, findByText, findAllByText, getByRole, getByText, queryByRole } = render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="create"
         app="opspilot"
@@ -368,33 +491,86 @@ describe('UserRuleFormModal module fetch', () => {
     );
 
     const user = userEvent.setup();
-    expect(await findByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    await user.click(getByRole('button', { name: 'system.permission.addInstanceType' }));
-    expect((await findByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
-    await user.click(await findByRole('checkbox', { name: 'Tool' }));
-    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    expect(getByRole('tab', { name: /Tool/, selected: false })).toBeTruthy();
+    expect(queryByRole('button', { name: 'system.permission.batchAddTypes' })).toBeNull();
+    expect(await findByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
+    expect(getByText('system.permission.noResourceType')).toBeTruthy();
 
-    await user.click(getByRole('checkbox', { name: 'Tool' }));
-    expect(queryByRole('tab', { name: /Tool/ })).toBeNull();
-    const warn = vi.spyOn(message, 'warning').mockImplementation(() => undefined as never);
-    await user.click(getByRole('checkbox', { name: 'Agent' }));
-    expect(warn).toHaveBeenCalledWith('system.permission.keepOneInstanceType');
-    expect((getByRole('checkbox', { name: 'Agent' }) as HTMLInputElement).checked).toBe(true);
-    expect(getByRole('tab', { name: /Agent/, selected: true })).toBeTruthy();
-    warn.mockRestore();
-  });
+    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, '智能体');
+    expect(await findByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
+
+    await addAllGrant(user, findByRole, findByText, findAllByText, queryByRole, 'Tool');
+    expect(await findByRole('button', { name: 'Tool system.permission.removeType' })).toBeTruthy();
+    expect(getByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
+
+    await user.click(getByRole('button', { name: 'Tool system.permission.removeType' }));
+    await waitFor(() => {
+      expect(queryByRole('button', { name: 'Tool system.permission.removeType' })).toBeNull();
+    });
+    expect(getByRole('button', { name: '智能体 system.permission.removeType' })).toBeTruthy();
+
+    await user.click(getByRole('button', { name: '智能体 system.permission.removeType' }));
+    await waitFor(() => {
+      expect(getByText('system.permission.noResourceType')).toBeTruthy();
+    });
+    expect(getByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
+  }, 20000);
+
+  it('keeps parent groups when searching a nested catalog type', async () => {
+    getAppModules.mockResolvedValue([
+      {
+        name: 'model',
+        display_name: 'Model',
+        children: [{ name: 'host', display_name: 'Host' }],
+      },
+      {
+        name: 'instances',
+        display_name: 'Instance',
+        children: [{
+          name: 'host_cls',
+          display_name: '主机管理',
+          children: [{ name: 'linux', display_name: 'Linux' }],
+        }],
+      },
+    ]);
+    getAppData.mockResolvedValue({ items: [], count: 0 });
+
+    const { findByRole, findByText, findAllByText, getByRole, queryByRole, queryByText } = render(
+      <UserRuleFormModal
+        onCancel={vi.fn()}
+        open
+        mode="create"
+        app="cmdb"
+        orgId="1"
+        orgName="默认"
+      />,
+    );
+
+    const user = userEvent.setup();
+    await addAllGrant(
+      user,
+      findByRole,
+      findByText,
+      findAllByText,
+      queryByRole,
+      'Linux',
+      'system.user.form.objectTypeAssetInstance',
+    );
+    expect(await findByRole('button', { name: 'system.permission.addGrant' })).toBeTruthy();
+    expect(getByRole('button', { name: /Linux system.permission.removeType/ })).toBeTruthy();
+    expect(queryByText('Instance / 主机管理 / Linux')).toBeNull();
+  }, 20000);
 
   it('does not loop when the create-rule permission tree mounts', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
     getAppModules.mockResolvedValue([
-      { name: 'bot', display_name: '智能体' },
+      { name: 'bot', display_name: 'Agent' },
       { name: 'knowledge', display_name: '知识库' },
     ]);
     getAppData.mockResolvedValue({ items: [], count: 0 });
 
     render(
       <UserRuleFormModal
+        onCancel={vi.fn()}
         open
         mode="create"
         app="opspilot"

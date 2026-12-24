@@ -23,7 +23,6 @@ class DistributionFileViewSet(AuthViewSet):
 
     queryset = DistributionFile.objects.all()
     serializer_class = DistributionFileSerializer
-    permission_key = "job"
     http_method_names = ["post"]
 
     @action(detail=False, methods=["post"], parser_classes=[MultiPartParser])

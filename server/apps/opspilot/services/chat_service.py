@@ -12,20 +12,38 @@ from asgiref.sync import ThreadSensitiveContext
 from apps.core.logger import opspilot_logger as logger
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
-from apps.opspilot.metis.llm.chain.report_renderers import strip_phantom_tool_calls
+from apps.opspilot.harness.delivery import execute
+from apps.opspilot.harness.types import RunRequest
 from apps.opspilot.metis.llm.common.job_target_choice import OTHER_JOB_TARGET
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE, INTERNAL_SAMPLING_TEMPERATURE_KEY, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.llm_error_diagnostics import append_exception_content, exception_content, provider_llm_failure
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.metis.llm.tools.resident_builtins import install_resident_tools
+from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 from apps.opspilot.models import LLMModel, SkillTools, SkillTypeChoices
+from apps.opspilot.services.builtin_http_tools import rewrite_skill_builtin_tools
 from apps.opspilot.services.builtin_tools import (
     BUILTIN_ACTIVEDIRECTORY_TOOL_NAME,
+    BUILTIN_ATTACHMENT_FILE_TOOL_NAME,
     BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME,
+    BUILTIN_LOG_TOOL_ID,
     BUILTIN_LOG_TOOL_NAME,
     BUILTIN_MLOPS_TOOL_NAME,
-    BUILTIN_TOOLS,
+    BUILTIN_MSSQL_TOOL_NAME,
+    BUILTIN_MYSQL_TOOL_NAME,
+    BUILTIN_OPENAPI_HTTP_TOOL_NAME,
+    BUILTIN_ORACLE_TOOL_NAME,
+    BUILTIN_REDIS_TOOL_NAME,
     IDENTITY_ONLY_BUILTIN_TOOLS,
+    build_builtin_activedirectory_runtime_tool,
+    build_builtin_attachment_file_runtime_tool,
+    build_builtin_conversation_skill_package_runtime_tool,
+    build_builtin_mlops_runtime_tool,
+    build_builtin_mssql_runtime_tool,
+    build_builtin_mysql_runtime_tool,
+    build_builtin_openapi_http_runtime_tool,
+    build_builtin_oracle_runtime_tool,
+    build_builtin_redis_runtime_tool,
     selected_tools_include_conversation_skill_package,
 )
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY
@@ -44,7 +62,6 @@ from apps.opspilot.services.wiki.chat_material_service import (
 )
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, load_wiki_budget_config
 from apps.opspilot.services.wiki.wiki_context_service import augment_prompt_with_trace, should_skip_wiki_retrieval
-from apps.opspilot.utils.agent_factory import create_agent_instance
 from apps.opspilot.utils.auto_mode import normalize_auto_request, set_unattended_flag
 from apps.opspilot.utils.pending_question import (
     KIND_USER_CHOICE,
@@ -307,7 +324,7 @@ class ChatService:
         token = set_run_locale(chat_kwargs.get("locale") or "en")
         try:
             _agent_timeout = execution_timeout_seconds if execution_timeout_seconds is not None else _resolve_agent_execute_timeout()
-            graph, request = create_agent_instance(skill_type, chat_kwargs)
+            request = RunRequest(**chat_kwargs)
 
             if _is_eventlet_environment():
                 raise RuntimeError("当前 Celery worker 使用 eventlet 池，不支持异步执行，请改用 --pool threads 或 solo")
@@ -322,18 +339,18 @@ class ChatService:
             worker_result: Dict[str, Any] = {}
             worker_done = threading.Event()
 
-            async def _execute_graph():
+            async def _execute_run():
                 # 外层同步调用可能占着全局/请求线程池等待本轮结束。
                 # 本轮 ORM 桥接使用独立单线程池，退出时由上下文回收。
-                async with ThreadSensitiveContext(), asyncio.timeout(execution_timeout_seconds):
-                    return await graph.execute(request)
+                async with ThreadSensitiveContext(), asyncio.timeout(_agent_timeout):
+                    return await execute(request)
 
             def _run_in_new_loop():
                 loop = asyncio.new_event_loop()
                 asyncio.set_event_loop(loop)
                 close_old_connections()
                 try:
-                    return loop.run_until_complete(_execute_graph())
+                    return loop.run_until_complete(_execute_run())
                 finally:
                     try:
                         if not loop.is_closed() and not timed_out_holder["value"]:
@@ -409,13 +426,6 @@ class ChatService:
                 content = re.sub(r"<think>.*?</think>", "", result["message"], flags=re.DOTALL).strip()
                 result["message"] = content
 
-            # 抹掉 LLM 幻觉的 phantom <tool_call> 文本
-            # 流式 agui_stream 路径已在 _handle_chat_model_stream_content /
-            # _handle_chat_model_end_event 中 strip,这里是非流式 invoke_chat 路径
-            # 的兜底,避免漏到 wiki 候选/调用方。
-            if result.get("message"):
-                result["message"] = strip_phantom_tool_calls(result["message"])
-
             # 自动落候选:在 chat 完成后,如果 kwargs 标记保存且有 wiki 引用,把回答落为待审核候选页
             saved_page = _maybe_save_answer_as_wiki_candidate(kwargs, result, doc_map)
             if saved_page is not None:
@@ -475,22 +485,194 @@ class ChatService:
             reset_run_locale(token)
 
     @staticmethod
-    def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):
-        rows, tool_map, selected_builtin_kwargs = _select_chat_tools(kwargs)
+    def _process_tools_and_extra_config(kwargs, chat_kwargs, extra_config):  # noqa: C901
+        """处理工具配置和 extra_config 构建"""
+        selected_tools = rewrite_skill_builtin_tools(bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id")))
+        selected_builtin_kwargs = {}
+        builtin_tool_names = {
+            BUILTIN_ATTACHMENT_FILE_TOOL_NAME: None,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: None,
+            BUILTIN_REDIS_TOOL_NAME: None,
+            BUILTIN_MYSQL_TOOL_NAME: None,
+            BUILTIN_ORACLE_TOOL_NAME: None,
+            BUILTIN_MSSQL_TOOL_NAME: None,
+            BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: None,
+            BUILTIN_MLOPS_TOOL_NAME: None,
+            BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: None,
+        }
+        builtin_builders = {
+            BUILTIN_ATTACHMENT_FILE_TOOL_NAME: build_builtin_attachment_file_runtime_tool,
+            BUILTIN_OPENAPI_HTTP_TOOL_NAME: build_builtin_openapi_http_runtime_tool,
+            BUILTIN_REDIS_TOOL_NAME: build_builtin_redis_runtime_tool,
+            BUILTIN_MYSQL_TOOL_NAME: build_builtin_mysql_runtime_tool,
+            BUILTIN_ORACLE_TOOL_NAME: build_builtin_oracle_runtime_tool,
+            BUILTIN_MSSQL_TOOL_NAME: build_builtin_mssql_runtime_tool,
+            BUILTIN_ACTIVEDIRECTORY_TOOL_NAME: build_builtin_activedirectory_runtime_tool,
+            BUILTIN_MLOPS_TOOL_NAME: build_builtin_mlops_runtime_tool,
+            BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME: build_builtin_conversation_skill_package_runtime_tool,
+        }
+
+        selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
+        # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密。
+        # 旧监控工具已在 rewrite 时换成 HTTP，历史凭据不会进入解密。
+        skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
+        skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
+
+        def _resolved_tool_name(tool):
+            tool_id = tool.get("id")
+            if tool_id in IDENTITY_ONLY_BUILTIN_TOOLS:
+                return IDENTITY_ONLY_BUILTIN_TOOLS[tool_id]
+            if isinstance(tool_id, int) and tool_id > 0:
+                skill_tool = skill_tools_by_id.get(tool_id)
+                return skill_tool.name if skill_tool else tool.get("name")
+            if (
+                tool.get("rawName") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME
+                or tool.get("name") == BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME
+            ):
+                return BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME
+            raw_name = tool.get("rawName") or tool.get("name")
+            if raw_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
+                return raw_name
+            return tool.get("name")
+
+        selected_tools = rewrite_skill_builtin_tools(
+            [
+                {**tool, "name": _resolved_tool_name(tool), "rawName": _resolved_tool_name(tool)} if isinstance(tool, dict) else tool
+                for tool in selected_tools
+            ]
+        )
+        selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
+        skill_tools_queryset = list(SkillTools.objects.filter(id__in=selected_tool_ids))
+        skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in skill_tools_queryset}
+
+        def _runtime_tool_kwargs(tool):
+            return {
+                item["key"]: item["value"]
+                for item in tool.get("kwargs", [])
+                if item.get("key") and item["key"] not in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}
+            }
+
+        for tool in selected_tools:
+            resolved_name = _resolved_tool_name(tool)
+            if resolved_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
+                # 身份只来自 caller_identity，旧配置中的 kwargs 在解密前清空。
+                tool["kwargs"] = []
+            else:
+                for item in tool.get("kwargs", []):
+                    if item.get("key") in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}:
+                        continue
+                    if item.get("type") == "password":
+                        EncryptMixin.decrypt_field("value", item)
+            if resolved_name in builtin_tool_names:
+                selected_builtin_kwargs[resolved_name] = _runtime_tool_kwargs(tool)
+
+        tool_map = {tool["id"]: _runtime_tool_kwargs(tool) for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0}
+
         tools = []
-        for row in rows:
-            settings = tool_map.get(row.id, {})
-            params = _saved_tool_params(row, settings)
-            _apply_cluster_context(params, settings, extra_config)
-            tools.append(params)
+        loaded_tool_names = set()
 
-        loaded_names = {row.name for row in rows}
-        for name, builder in BUILTIN_TOOLS.items():
-            if name in selected_builtin_kwargs and name not in loaded_names:
-                tools.append(builder.runtime(selected_builtin_kwargs[name]))
+        for skill_tool in skill_tools_queryset:
+            if skill_tool.name in ToolsLoader.RETIRED_BUILTIN_TOOL_NAMES:
+                continue
+            loaded_tool_names.add(skill_tool.name)
+            is_builtin = skill_tool.is_build_in or skill_tool.name in builtin_tool_names
+            tool_kwargs_for_builtin = tool_map.get(skill_tool.id, {})
+            if skill_tool.name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
+                builder = builtin_builders.get(skill_tool.name)
+                tool_params = builder(tool_kwargs_for_builtin) if builder else skill_tool.params.copy()
+            else:
+                tool_params = skill_tool.params.copy()
+                tool_params.pop("kwargs", None)
+                omit_slot_keys(tool_params)
 
-        _publish_tool_settings(extra_config, rows, tool_map, selected_builtin_kwargs)
-        _attach_execution_context(kwargs, chat_kwargs, extra_config, include_flow_id=True)
+            if is_builtin and skill_tool.name not in IDENTITY_ONLY_BUILTIN_TOOLS.values():
+                tool_params["url"] = f"langchain:{skill_tool.name}"
+                builder = builtin_builders.get(skill_tool.name)
+                if builder:
+                    built = builder(tool_kwargs_for_builtin)
+                    tool_params["extra_tools_prompt"] = built["extra_tools_prompt"]
+                    if "extra_param_prompt" in built:
+                        tool_params["extra_param_prompt"] = built["extra_param_prompt"]
+
+            # 多实例检测（不区分 builtin 与否）
+            tool_kwargs = tool_map.get(skill_tool.id, {})
+            k8s_instances_raw = tool_kwargs.get("kubernetes_instances")
+            # 使用 parse_kubernetes_instances 正确解析（支持 JSON 字符串和 list）
+            from apps.opspilot.metis.llm.tools.kubernetes.connection import parse_kubernetes_instances
+
+            k8s_instances = parse_kubernetes_instances(k8s_instances_raw) if k8s_instances_raw else []
+            if len(k8s_instances) == 1:
+                instance = k8s_instances[0]
+                if instance.get("name"):
+                    extra_config["instance_name"] = instance["name"]
+                if instance.get("id"):
+                    extra_config["instance_id"] = instance["id"]
+            elif len(k8s_instances) > 1:
+                instance_names = [inst.get("name", "") for inst in k8s_instances if inst.get("name")]
+                if instance_names:
+                    options_json = ", ".join(f'"{name}"' for name in instance_names)
+                    count = len(instance_names)
+                    cluster_guidance = (
+                        "无人值守：先依据事件或查询结果确定集群；只读查询可按任务范围逐个检查。" "目标仍不明确时说明原因，不得选择第一个集群执行变更。\n"
+                        if not allows_user_questions(extra_config)
+                        else (
+                            "- 用户提到了某个具体工作负载名称（如 'payment-gateway'）→ 用 search_workload_across_namespaces 搜索它在哪些集群中存在。"
+                            "如果只在一个集群找到则直接操作；如果多个集群都有则必须调用 request_user_choice 让用户选择目标集群后再执行。\n"
+                            "- 用户要执行 K8s 操作但没有指定集群名 → 必须先调用 request_user_choice，让用户从真实集群名中选择一个目标集群后再执行\n"
+                            "- 用户说 '所有工作负载/全部工作负载' 只是工作负载范围，不是全部集群范围；多集群时仍然必须先选择目标集群\n"
+                        )
+                    )
+                    k8s_prompt = (
+                        f"\n[多集群环境] 当前有 {count} 个可用集群: [{options_json}]。\n"
+                        "【重要】如果用户只是打招呼（hello/你好/hi等）或闲聊，直接用纯文本回复问候，"
+                        "不要调用任何工具，不要调用 request_user_choice，不要提及集群。\n\n"
+                        "以下集群选择规则仅在用户明确要求执行 Kubernetes 操作时生效：\n"
+                        f"{cluster_guidance}"
+                        "- 用户明确说了集群名 → 直接操作该集群\n"
+                        "【禁止】用户说'所有工作负载'时，不要调用 search_workload_across_namespaces，那是用于搜索特定名称的。\n"
+                        "【禁止】用户说全部/所有工作负载做配置检查时，调用 analyze_deployment_configurations 不得传 name，"
+                        "也不得擅自传用户未提及的 namespace（例如 kube-system）；应分析约定范围内全部 Deployment，"
+                        "确保 config_analysis_report 扫描对象数与范围一致。\n"
+                        "【禁止】用户已经指定了工作负载名称时，不允许跳过搜索直接问用户选集群。必须先搜索。"
+                    )
+                    tool_params["extra_tools_prompt"] = tool_params.get("extra_tools_prompt", "") + k8s_prompt
+                    extra_config["_multi_instance_options"] = instance_names
+            tools.append(tool_params)
+
+        for name, builder in builtin_builders.items():
+            if name in selected_builtin_kwargs and name not in loaded_tool_names:
+                tools.append(builder(selected_builtin_kwargs[name]))
+
+        # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在合并工具配置时导入。
+        from apps.opspilot.metis.llm.tools.mlops.bindings import MLOPS_BINDINGS, copy_mlops_bindings
+
+        binding_keys = {item.config_key for item in MLOPS_BINDINGS}
+        for item in tool_map.values():
+            published = {key: value for key, value in item.items() if key not in binding_keys}
+            extra_config.update(without_slot_keys(published))
+        mlops_source = {}
+        for skill_tool in skill_tools_queryset:
+            if skill_tool.name == BUILTIN_MLOPS_TOOL_NAME:
+                mlops_source.update(tool_map.get(skill_tool.id) or {})
+        mlops_source.update(selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {})
+        copy_mlops_bindings(extra_config, mlops_source)
+        # 负 ID 内置工具不进 tool_map。AD 连接在 ad_instances 里，单次上限写在每个域控上。
+        # 旧的工具级 ad_fetch_limit 仍传入，只在某个域控没填自己的上限时兜底。
+        ad_kwargs = selected_builtin_kwargs.get(BUILTIN_ACTIVEDIRECTORY_TOOL_NAME) or {}
+        for key in ("ad_instances", "ad_default_instance_id", "ad_fetch_limit"):
+            if ad_kwargs.get(key) not in (None, ""):
+                extra_config[key] = ad_kwargs[key]
+        extra_config.update({"execution_id": chat_kwargs["execution_id"]})
+        if kwargs.get("attachment_id"):
+            extra_config["attachment_id"] = kwargs["attachment_id"]
+        if kwargs.get("node_id"):
+            extra_config["node_id"] = kwargs["node_id"]
+        if kwargs.get("flow_id"):
+            extra_config["flow_id"] = kwargs["flow_id"]
+        if kwargs.get("trigger_type"):
+            extra_config["trigger_type"] = kwargs["trigger_type"]
+        if kwargs.get("entry_type"):
+            extra_config["entry_type"] = kwargs["entry_type"]
         if isinstance(kwargs.get("dashboard_canvas"), dict):
             extra_config["dashboard_canvas"] = kwargs["dashboard_canvas"]
         editing_dashboard_id = kwargs.get("editing_dashboard_id")
@@ -499,10 +681,11 @@ class ChatService:
         if kwargs.get("edit_state_too_long") is True:
             extra_config["edit_state_too_long"] = True
 
-        chat_kwargs.update(tools_servers=tools, extra_config=extra_config)
+        chat_kwargs.update({"tools_servers": tools})
+        chat_kwargs.update({"extra_config": extra_config})
 
     @staticmethod
-    def format_chat_server_kwargs(kwargs, llm_model):
+    def format_chat_server_kwargs(kwargs, llm_model):  # noqa: C901
         """
         格式化聊天服务器请求参数
 
@@ -513,8 +696,9 @@ class ChatService:
         Returns:
             chat_kwargs字典、doc_map字典、title_map字典
         """
+        show_think = False
         title_map = doc_map = {}
-        extra_config = {"show_think": False, "user_timezone": str(kwargs.get("user_timezone") or "").strip()}
+        extra_config = {"show_think": show_think, "user_timezone": str(kwargs.get("user_timezone") or "").strip()}
 
         user_message, image_data = history_service.process_user_message_and_images(kwargs["user_message"])
         if image_data:
@@ -533,9 +717,34 @@ class ChatService:
         # 处理 skill_params: 解密并替换 prompt 中的 {{key}} 占位符
         resolved_prompt = resolve_skill_params(kwargs["skill_prompt"], kwargs.get("skill_params", []))
 
+        # Wiki 知识库复用:若技能选择了 Wiki 知识库,则检索并把上下文注入系统提示词。
+        # 寒暄/闲聊跳过检索与 Wiki 答疑预算收口，按普通对话回复。
+        # 非强制只把知识库当参考，保留工具循环；强制才收成单次 grounded 回答。
+        wiki_budget_trace = {}
+        wiki_kb_ids = kwargs.get("wiki_kb_ids")
         force_wiki_grounded = bool(kwargs.get("force_wiki_grounded"))
         allow_wiki_material_write = skill_allows_wiki_material_write(kwargs.get("skill_id"))
-        resolved_prompt, wiki_active = _chat_wiki_context(kwargs, llm_model, user_message, resolved_prompt, extra_config)
+        wiki_active = bool(wiki_kb_ids) and not should_skip_wiki_retrieval(user_message)
+        if wiki_kb_ids and not wiki_active:
+            wiki_budget_trace = {
+                "overview_status": "skipped_chitchat",
+                "overview_scopes": [],
+                "overview_tokens": 0,
+                "llm_budget": {"used_calls": 0},
+            }
+            extra_config["wiki_budget"] = wiki_budget_trace
+            logger.debug("wiki_chat_retrieval_skipped reason=chitchat")
+        if wiki_active:
+            resolved_prompt, wiki_citations, wiki_budget_trace = augment_prompt_with_trace(
+                resolved_prompt,
+                wiki_kb_ids,
+                user_message,
+                llm_model_id=llm_model.pk,
+                **_wiki_context_options(kwargs),
+            )
+            if wiki_citations:
+                extra_config["wiki_citations"] = wiki_citations
+            extra_config["wiki_budget"] = wiki_budget_trace
 
         memory_block = kwargs.get("skill_memory_block") or ""
         if memory_block:
@@ -554,7 +763,10 @@ class ChatService:
         # 对话温度固定 1；技能表与请求里的旧滑条值忽略。
         # 内部节点可通过 internal_sampling_temperature 保留低温采样；
         # 固定单位模型仍经 resolve_gateway_temperature 省略该字段。
-        requested_temperature = kwargs.get(INTERNAL_SAMPLING_TEMPERATURE_KEY, DEFAULT_CHAT_TEMPERATURE)
+        if INTERNAL_SAMPLING_TEMPERATURE_KEY in kwargs:
+            requested_temperature = kwargs[INTERNAL_SAMPLING_TEMPERATURE_KEY]
+        else:
+            requested_temperature = DEFAULT_CHAT_TEMPERATURE
         sampling_temperature = resolve_gateway_temperature(llm_model.model_name, requested_temperature, vendor_type)
 
         # 构建聊天参数
@@ -579,7 +791,9 @@ class ChatService:
             "locale": kwargs.get("locale", "en"),
         }
 
-        scene_output_default = load_wiki_budget_config().qa_max_output_tokens if wiki_active else DEFAULT_CHAT_SCENE_OUTPUT_TOKENS
+        scene_output_default = DEFAULT_CHAT_SCENE_OUTPUT_TOKENS
+        if wiki_active:
+            scene_output_default = load_wiki_budget_config().qa_max_output_tokens
         derived = _inject_llm_working_budget(
             chat_kwargs,
             extra_config,
@@ -591,15 +805,21 @@ class ChatService:
             _attach_wiki_answer_budget(
                 chat_kwargs,
                 extra_config,
-                extra_config["wiki_budget"],
+                wiki_budget_trace,
                 derived,
                 force_wiki_grounded=wiki_grounded_uses_single_model_call(
                     force_wiki_grounded=force_wiki_grounded,
                     allow_wiki_material_write=allow_wiki_material_write,
                 ),
             )
-        chat_kwargs["thread_id"] = str(kwargs.get("thread_id") or kwargs.get("execution_id") or uuid.uuid4())
-        chat_kwargs["execution_id"] = kwargs.get("execution_id") or chat_kwargs["thread_id"]
+        if kwargs.get("thread_id"):
+            chat_kwargs["thread_id"] = str(kwargs["thread_id"])
+        elif kwargs.get("execution_id"):
+            chat_kwargs["thread_id"] = str(kwargs["execution_id"])
+        else:
+            chat_kwargs["thread_id"] = str(uuid.uuid4())
+
+        chat_kwargs["execution_id"] = kwargs.get("execution_id") or chat_kwargs.get("thread_id")
 
         if kwargs.get("browser_use_force_task"):
             extra_config.update(
@@ -610,248 +830,84 @@ class ChatService:
                 }
             )
 
-        _chat_skill_packages(kwargs, extra_config, authoring)
+        if kwargs.get("matched_skill_packages") is not None:
+            logger.debug("chat_skill_packages matched_count=%s", len(kwargs["matched_skill_packages"] or []))
+            extra_config.update(
+                {
+                    "matched_skill_packages": kwargs.get("matched_skill_packages") or [],
+                    "skill_package_capabilities": kwargs.get("skill_package_capabilities") or [],
+                    "skill_package_reports": kwargs.get("skill_package_reports") or {},
+                    "skill_package_workflows": kwargs.get("skill_package_workflows") or {},
+                }
+            )
+
+        # 用户显式选中的技能包全集(独立于 matched_skill_packages),
+        # 用于 backend 物化,绕开 substring 匹配丢包。
+        if kwargs.get("enabled_skill_packages") is not None:
+            extra_config["enabled_skill_packages"] = kwargs.get("enabled_skill_packages") or []
+        if kwargs.get("skill_id") is not None:
+            extra_config["skill_id"] = kwargs.get("skill_id")
+        if isinstance(authoring, dict) and authoring.get("enabled"):
+            extra_config[AUTHORING_EXTRA_KEY] = {
+                "enabled": True,
+                "entry": str(authoring.get("entry") or ""),
+                "can_add": bool(authoring.get("can_add")),
+                "username": str(authoring.get("username") or ""),
+                "domain": str(authoring.get("domain") or ""),
+            }
+        if kwargs.get("skill_package_params_overlay") is not None:
+            extra_config["skill_package_params_overlay"] = kwargs.get("skill_package_params_overlay")
+
         if kwargs["skill_type"] != SkillTypeChoices.KNOWLEDGE_TOOL:
             ChatService._process_tools_and_extra_config(kwargs, chat_kwargs, extra_config)
         elif extra_config:
-            _attach_execution_context(kwargs, chat_kwargs, extra_config, include_flow_id=False)
-            chat_kwargs["extra_config"] = extra_config
+            extra_config.update({"execution_id": chat_kwargs["execution_id"]})
+            if kwargs.get("attachment_id"):
+                extra_config["attachment_id"] = kwargs["attachment_id"]
+            if kwargs.get("node_id"):
+                extra_config["node_id"] = kwargs["node_id"]
+            if kwargs.get("trigger_type"):
+                extra_config["trigger_type"] = kwargs["trigger_type"]
+            if kwargs.get("entry_type"):
+                extra_config["entry_type"] = kwargs["entry_type"]
+            chat_kwargs.update({"extra_config": extra_config})
 
         install_resident_tools(chat_kwargs, kwargs["skill_type"])
 
-        _apply_server_runtime(chat_kwargs, kwargs, one_way_reply=one_way_reply, unattended=unattended)
+        # caller_identity 是服务端受理快照的保留键。工具 kwargs 无权创建或
+        # 覆盖它；仅当服务端显式提供非 None 值时，才在所有配置合并后最终写入。
+        runtime_extra_config = chat_kwargs.get("extra_config")
+        if runtime_extra_config is not None:
+            runtime_extra_config.pop(CALLER_IDENTITY_CONFIG_KEY, None)
+            server_caller_identity = kwargs.get(CALLER_IDENTITY_CONFIG_KEY)
+            if server_caller_identity is not None:
+                runtime_extra_config[CALLER_IDENTITY_CONFIG_KEY] = server_caller_identity
+
+        runtime_extra = chat_kwargs.setdefault("extra_config", {})
+        from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
+
+        runtime_extra.pop(TOOL_ACTOR_KEY, None)
+        runtime_extra.pop("feishu_text_choice", None)
+        tool_actor = server_tool_actor_payload(kwargs.get(TOOL_ACTOR_KEY))
+        if tool_actor is None:
+            if isinstance(kwargs, dict):
+                kwargs.pop(TOOL_ACTOR_KEY, None)
+        else:
+            runtime_extra[TOOL_ACTOR_KEY] = tool_actor
+            if kwargs.get("feishu_text_choice") is True:
+                runtime_extra["feishu_text_choice"] = True
+        runtime_extra.pop(ATTACHMENT_GRANT_KEY, None)
+        if kwargs.get(ATTACHMENT_GRANT_KEY):
+            runtime_extra[ATTACHMENT_GRANT_KEY] = kwargs[ATTACHMENT_GRANT_KEY]
+
+        runtime_extra.pop("reply_channel", None)
+        if one_way_reply:
+            runtime_extra["reply_channel"] = "WECOM_BOT"
+        set_unattended_flag(runtime_extra, unattended)
         _attach_pending_question(chat_kwargs, kwargs)
         _attach_wiki_material_write(chat_kwargs, kwargs)
         publish_cluster_turn(chat_kwargs, kwargs)
         return chat_kwargs, doc_map, title_map
-
-
-def _resolved_tool_name(tool, skill_tools_by_id):
-    tool_id = tool.get("id")
-    if tool_id in IDENTITY_ONLY_BUILTIN_TOOLS:
-        return IDENTITY_ONLY_BUILTIN_TOOLS[tool_id]
-    if isinstance(tool_id, int) and tool_id > 0:
-        skill_tool = skill_tools_by_id.get(tool_id)
-        return skill_tool.name if skill_tool else tool.get("name")
-    if BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME in (tool.get("rawName"), tool.get("name")):
-        return BUILTIN_CONVERSATION_SKILL_PACKAGE_TOOL_NAME
-    raw_name = tool.get("rawName") or tool.get("name")
-    if raw_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
-        return raw_name
-    return tool.get("name")
-
-
-def _runtime_tool_kwargs(tool):
-    return {
-        item["key"]: item["value"]
-        for item in tool.get("kwargs", [])
-        if item.get("key") and item["key"] not in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}
-    }
-
-
-def _select_chat_tools(kwargs):
-    selected_tools = bind_chat_tools(kwargs.get("tools", []), kwargs.get("skill_id"))
-    selected_builtin_kwargs = {}
-
-    selected_tool_ids = [tool["id"] for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0]
-    # 正 ID 的工具名称以服务端记录为准。查询必须早于密码解密，才能在客户端
-    # 伪装 name 时仍先识别 Monitor 并丢弃历史凭据。
-    rows = list(SkillTools.objects.filter(id__in=selected_tool_ids))
-    skill_tools_by_id = {skill_tool.id: skill_tool for skill_tool in rows}
-
-    for tool in selected_tools:
-        resolved_name = _resolved_tool_name(tool, skill_tools_by_id)
-        if resolved_name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
-            # 身份只来自 caller_identity，旧配置中的 kwargs 在解密前清空。
-            tool["kwargs"] = []
-        else:
-            for item in tool.get("kwargs", []):
-                if item.get("key") in {CALLER_IDENTITY_CONFIG_KEY, TOOL_ACTOR_KEY}:
-                    continue
-                if item.get("type") == "password":
-                    EncryptMixin.decrypt_field("value", item)
-        if resolved_name in BUILTIN_TOOLS:
-            selected_builtin_kwargs[resolved_name] = _runtime_tool_kwargs(tool)
-
-    tool_map = {tool["id"]: _runtime_tool_kwargs(tool) for tool in selected_tools if isinstance(tool.get("id"), int) and tool["id"] > 0}
-
-    return rows, tool_map, selected_builtin_kwargs
-
-
-def _saved_tool_params(row, settings):
-    builder = BUILTIN_TOOLS.get(row.name)
-    if row.name in IDENTITY_ONLY_BUILTIN_TOOLS.values():
-        return builder.runtime(settings) if builder else row.params.copy()
-    params = row.params.copy()
-    params.pop("kwargs", None)
-    omit_slot_keys(params)
-    if row.is_build_in or builder:
-        params["url"] = f"langchain:{row.name}"
-    if builder:
-        built = builder.runtime(settings)
-        params["extra_tools_prompt"] = built["extra_tools_prompt"]
-        if "extra_param_prompt" in built:
-            params["extra_param_prompt"] = built["extra_param_prompt"]
-    return params
-
-
-def _apply_cluster_context(tool_params, tool_kwargs, extra_config):
-    # Instances may be passed as a list or encoded as JSON, including on non-builtin tools.
-    from apps.opspilot.metis.llm.tools.kubernetes.connection import parse_kubernetes_instances
-
-    instances = parse_kubernetes_instances(tool_kwargs.get("kubernetes_instances"))
-    if len(instances) == 1:
-        instance = instances[0]
-        for key in ("name", "id"):
-            if instance.get(key):
-                extra_config[f"instance_{key}"] = instance[key]
-        return
-    instance_names = [item["name"] for item in instances if item.get("name")]
-    if not instance_names:
-        return
-    options_json = ", ".join(f'"{name}"' for name in instance_names)
-    count = len(instance_names)
-    cluster_guidance = (
-        "无人值守：先依据事件或查询结果确定集群；只读查询可按任务范围逐个检查。目标仍不明确时说明原因，不得选择第一个集群执行变更。\n"
-        if not allows_user_questions(extra_config)
-        else (
-            "- 用户提到了某个具体工作负载名称（如 'payment-gateway'）→ 用 search_workload_across_namespaces 搜索它在哪些集群中存在。"
-            "如果只在一个集群找到则直接操作；如果多个集群都有则必须调用 request_user_choice 让用户选择目标集群后再执行。\n"
-            "- 用户要执行 K8s 操作但没有指定集群名 → 必须先调用 request_user_choice，让用户从真实集群名中选择一个目标集群后再执行\n"
-            "- 用户说 '所有工作负载/全部工作负载' 只是工作负载范围，不是全部集群范围；多集群时仍然必须先选择目标集群\n"
-        )
-    )
-    k8s_prompt = (
-        f"\n[多集群环境] 当前有 {count} 个可用集群: [{options_json}]。\n"
-        "【重要】如果用户只是打招呼（hello/你好/hi等）或闲聊，直接用纯文本回复问候，"
-        "不要调用任何工具，不要调用 request_user_choice，不要提及集群。\n\n"
-        "以下集群选择规则仅在用户明确要求执行 Kubernetes 操作时生效：\n"
-        f"{cluster_guidance}"
-        "- 用户明确说了集群名 → 直接操作该集群\n"
-        "【禁止】用户说'所有工作负载'时，不要调用 search_workload_across_namespaces，那是用于搜索特定名称的。\n"
-        "【禁止】用户说全部/所有工作负载做配置检查时，调用 analyze_deployment_configurations 不得传 name，"
-        "也不得擅自传用户未提及的 namespace（例如 kube-system）；应分析约定范围内全部 Deployment，"
-        "确保 config_analysis_report 扫描对象数与范围一致。\n"
-        "【禁止】用户已经指定了工作负载名称时，不允许跳过搜索直接问用户选集群。必须先搜索。"
-    )
-    tool_params["extra_tools_prompt"] = tool_params.get("extra_tools_prompt", "") + k8s_prompt
-    extra_config["_multi_instance_options"] = instance_names
-
-
-def _publish_tool_settings(extra_config, rows, tool_map, selected_builtin_kwargs):
-    # 导入 bindings 会执行 mlops 包初始化，连带加载聚类工具和日志 RPC。只在合并工具配置时导入。
-    from apps.opspilot.metis.llm.tools.mlops.bindings import MLOPS_BINDINGS, copy_mlops_bindings
-
-    binding_keys = {item.config_key for item in MLOPS_BINDINGS}
-    for item in tool_map.values():
-        published = {key: value for key, value in item.items() if key not in binding_keys}
-        extra_config.update(without_slot_keys(published))
-    mlops_source = {}
-    for skill_tool in rows:
-        if skill_tool.name == BUILTIN_MLOPS_TOOL_NAME:
-            mlops_source.update(tool_map.get(skill_tool.id) or {})
-    mlops_source.update(selected_builtin_kwargs.get(BUILTIN_MLOPS_TOOL_NAME) or {})
-    copy_mlops_bindings(extra_config, mlops_source)
-    # 负 ID 内置工具不进 tool_map。AD 连接在 ad_instances 里，单次上限写在每个域控上。
-    # 旧的工具级 ad_fetch_limit 仍传入，只在某个域控没填自己的上限时兜底。
-    ad_kwargs = selected_builtin_kwargs.get(BUILTIN_ACTIVEDIRECTORY_TOOL_NAME) or {}
-    for key in ("ad_instances", "ad_default_instance_id", "ad_fetch_limit"):
-        if ad_kwargs.get(key) not in (None, ""):
-            extra_config[key] = ad_kwargs[key]
-
-
-def _attach_execution_context(kwargs, chat_kwargs, extra_config, *, include_flow_id):
-    extra_config["execution_id"] = chat_kwargs["execution_id"]
-    for key in ("attachment_id", "node_id", "flow_id", "trigger_type", "entry_type"):
-        if key == "flow_id" and not include_flow_id:
-            continue
-        if kwargs.get(key):
-            extra_config[key] = kwargs[key]
-
-
-def _chat_wiki_context(kwargs, llm_model, user_message, resolved_prompt, extra_config):
-    """Skip retrieval and the Wiki answer limit for greetings; keep the audit trace."""
-    ids = kwargs.get("wiki_kb_ids")
-    if not ids:
-        return resolved_prompt, False
-    if should_skip_wiki_retrieval(user_message):
-        extra_config["wiki_budget"] = {
-            "overview_status": "skipped_chitchat",
-            "overview_scopes": [],
-            "overview_tokens": 0,
-            "llm_budget": {"used_calls": 0},
-        }
-        logger.debug("wiki_chat_retrieval_skipped reason=chitchat")
-        return resolved_prompt, False
-    prompt, citations, trace = augment_prompt_with_trace(
-        resolved_prompt, ids, user_message, llm_model_id=llm_model.pk, **_wiki_context_options(kwargs)
-    )
-    if citations:
-        extra_config["wiki_citations"] = citations
-    extra_config["wiki_budget"] = trace
-    return prompt, True
-
-
-def _chat_skill_packages(kwargs, extra_config, authoring):
-    if kwargs.get("matched_skill_packages") is not None:
-        matched = kwargs.get("matched_skill_packages") or []
-        logger.debug("chat_skill_packages matched_count=%s", len(matched))
-        extra_config.update(
-            matched_skill_packages=matched,
-            skill_package_capabilities=kwargs.get("skill_package_capabilities") or [],
-            skill_package_reports=kwargs.get("skill_package_reports") or {},
-            skill_package_workflows=kwargs.get("skill_package_workflows") or {},
-        )
-
-    # 用户显式选中的技能包全集(独立于 matched_skill_packages),
-    # 用于 backend 物化,绕开 substring 匹配丢包。
-    if kwargs.get("enabled_skill_packages") is not None:
-        extra_config["enabled_skill_packages"] = kwargs.get("enabled_skill_packages") or []
-    if kwargs.get("skill_id") is not None:
-        extra_config["skill_id"] = kwargs.get("skill_id")
-    if isinstance(authoring, dict) and authoring.get("enabled"):
-        extra_config[AUTHORING_EXTRA_KEY] = {
-            "enabled": True,
-            "entry": str(authoring.get("entry") or ""),
-            "can_add": bool(authoring.get("can_add")),
-            "username": str(authoring.get("username") or ""),
-            "domain": str(authoring.get("domain") or ""),
-        }
-    if kwargs.get("skill_package_params_overlay") is not None:
-        extra_config["skill_package_params_overlay"] = kwargs.get("skill_package_params_overlay")
-
-
-def _apply_server_runtime(chat_kwargs, kwargs, *, one_way_reply, unattended):
-    # caller_identity 是服务端受理快照的保留键。工具 kwargs 无权创建或
-    # 覆盖它；仅当服务端显式提供非 None 值时，才在所有配置合并后最终写入。
-    runtime_extra_config = chat_kwargs.get("extra_config")
-    if runtime_extra_config is not None:
-        runtime_extra_config.pop(CALLER_IDENTITY_CONFIG_KEY, None)
-        server_caller_identity = kwargs.get(CALLER_IDENTITY_CONFIG_KEY)
-        if server_caller_identity is not None:
-            runtime_extra_config[CALLER_IDENTITY_CONFIG_KEY] = server_caller_identity
-
-    runtime_extra = chat_kwargs.setdefault("extra_config", {})
-    from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY
-
-    runtime_extra.pop(TOOL_ACTOR_KEY, None)
-    runtime_extra.pop("feishu_text_choice", None)
-    tool_actor = server_tool_actor_payload(kwargs.get(TOOL_ACTOR_KEY))
-    if tool_actor is None:
-        if isinstance(kwargs, dict):
-            kwargs.pop(TOOL_ACTOR_KEY, None)
-    else:
-        runtime_extra[TOOL_ACTOR_KEY] = tool_actor
-        if kwargs.get("feishu_text_choice") is True:
-            runtime_extra["feishu_text_choice"] = True
-    runtime_extra.pop(ATTACHMENT_GRANT_KEY, None)
-    if kwargs.get(ATTACHMENT_GRANT_KEY):
-        runtime_extra[ATTACHMENT_GRANT_KEY] = kwargs[ATTACHMENT_GRANT_KEY]
-
-    runtime_extra.pop("reply_channel", None)
-    if one_way_reply:
-        runtime_extra["reply_channel"] = "WECOM_BOT"
-    set_unattended_flag(runtime_extra, unattended)
 
 
 def publish_cluster_turn(chat_kwargs: dict, kwargs: dict) -> None:
@@ -874,7 +930,7 @@ def publish_cluster_turn(chat_kwargs: dict, kwargs: dict) -> None:
         text = ""
     extra["cluster_user_text"] = text
     extra["cluster_attachment_ids"] = _cluster_attachment_ids(request.get("cluster_attachment_ids"))
-    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers"))
+    extra["log_tool_selected"] = _log_package_selected(chat_kwargs.get("tools_servers")) or _request_selected_log_tool(request.get("tools"))
 
 
 def _cluster_attachment_ids(raw) -> list:
@@ -899,6 +955,20 @@ def _log_package_selected(tools_servers) -> bool:
         if not isinstance(server, dict):
             continue
         if server.get("name") == BUILTIN_LOG_TOOL_NAME or server.get("url") == log_url:
+            return True
+    return False
+
+
+def _request_selected_log_tool(tools) -> bool:
+    """日志工具会被改写成 OpenAPI。聚类仍按改写前是否选了日志判断。"""
+    if not isinstance(tools, list):
+        return False
+    for tool in tools:
+        if not isinstance(tool, dict):
+            continue
+        if tool.get("id") == BUILTIN_LOG_TOOL_ID:
+            return True
+        if tool.get("rawName") == BUILTIN_LOG_TOOL_NAME or tool.get("name") == BUILTIN_LOG_TOOL_NAME:
             return True
     return False
 

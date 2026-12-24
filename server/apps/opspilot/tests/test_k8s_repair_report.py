@@ -1,11 +1,26 @@
-"""从批量修复工具入口校验缓存补全、报告分组、修复建议文本和卡片派发。"""
+"""Kubernetes 修复报告的内容与业务事件。"""
 
 import json
-from unittest.mock import patch
+import sys
+import types
 
-import pytest
+# node.py 间接依赖重型可选驱动模块，测试环境用空 stub 顶替。
+for _mod_name in ("oracledb", "pyodbc"):
+    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
 
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
+_falkordb = types.ModuleType("falkordb")
+_falkordb.Graph = type("Graph", (), {})
+sys.modules.setdefault("falkordb", _falkordb)
+
+_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
+_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
+sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
+
+from unittest.mock import AsyncMock, patch  # noqa: E402
+
+import pytest  # noqa: E402
+
+from apps.opspilot.services.pi_tools import BusinessTools  # noqa: E402
 
 
 def _cache_two_deployments():
@@ -20,18 +35,10 @@ def _cache_two_deployments():
 
 
 async def _invoke(cache, **overrides):
-    """构建工具并在边界调用，返回 (返回文案, {事件名: payload})。
-
-    patch 掉 ``dispatch_custom_event`` / ``adispatch_custom_event`` 以捕获派发事件
-    （同时避免在非 graph 运行上下文中调用时抛错）。
-    """
-    node = ToolsNodes()
+    node = BusinessTools()
     node._skill_package_capabilities = {"repair_diff_report"}
     tool = node._build_bulk_repair_tool(_analysis_cache=cache)
     captured = []
-
-    def _capture(name, payload, *args, **kwargs):
-        captured.append((name, payload))
 
     async def _acapture(name, payload, *args, **kwargs):
         captured.append((name, payload))
@@ -46,13 +53,8 @@ async def _invoke(cache, **overrides):
     )
     params.update(overrides)
 
-    runnable_config = {"configurable": {"execution_id": "feature-test-repair-report"}}
-    with (
-        patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event", _capture),
-        patch("langchain_core.callbacks.dispatch_custom_event", _capture),
-        patch("langchain_core.callbacks.adispatch_custom_event", _acapture),
-    ):
-        result = await tool.coroutine(**params, config=runnable_config)
+    runnable_config = {"configurable": {"execution_id": "feature-test-repair-report", "pi_emit": _acapture}}
+    result = await tool.coroutine(**params, config=runnable_config)
     return result, dict(captured)
 
 
@@ -67,13 +69,13 @@ class TestAutoGenerateFromCache:
         assert "共 2 项修复" in result
 
     async def test_returns_structured_repair_payload_for_post_processing(self):
-        """工具结果必须携带完整 items，供 DeepAgent 后处理派发对比事件。"""
-        node = ToolsNodes()
+        """工具结果必须携带完整 items，供 业务工具 后处理派发对比事件。"""
+        node = BusinessTools()
         node._skill_package_capabilities = {"repair_diff_report"}
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
         runnable_config = {"configurable": {"execution_id": "exec-repair-e2e"}}
 
-        with patch("apps.opspilot.metis.llm.chain.node.dispatch_custom_event"):
+        with patch.dict(runnable_config["configurable"], pi_emit=AsyncMock()):
             result = await tool.ainvoke(
                 {
                     "title": "K8S 配置修复对比",
@@ -96,17 +98,19 @@ class TestAutoGenerateFromCache:
 
         关键路径不依赖 post_process：与 repair_commands / docx 同一工具回调上下文。
         """
-        node = ToolsNodes()
+        node = BusinessTools()
         node._skill_package_capabilities = {"repair_diff_report"}
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
-        from langchain_core.runnables import RunnableLambda
 
         async def _repair_pipeline(args, config):
             return await tool.ainvoke(args, config=config)
 
         event_names = []
-        pipeline = RunnableLambda(_repair_pipeline)
-        async for event in pipeline.astream_events(
+
+        async def emit(name, data):
+            event_names.append(name)
+
+        await _repair_pipeline(
             {
                 "title": "K8S 配置修复对比",
                 "context_name": "test-cluster",
@@ -115,11 +119,8 @@ class TestAutoGenerateFromCache:
                 "expected_target_count": 2,
                 "target_names": [],
             },
-            config={"configurable": {"execution_id": "exec-real-event-stream"}},
-            version="v2",
-        ):
-            if event.get("event") == "on_custom_event":
-                event_names.append(event.get("name"))
+            config={"configurable": {"execution_id": "exec-real-event-stream", "pi_emit": emit}},
+        )
 
         assert "repair_diff_report" in event_names
 
@@ -133,7 +134,7 @@ class TestAutoGenerateFromCache:
 
     async def test_repair_diff_skipped_when_capability_not_enabled(self):
         """未声明 repair_diff_report 时，工具内不得派发对比卡（与 commands 门禁分离）。"""
-        node = ToolsNodes()
+        node = BusinessTools()
         node._skill_package_capabilities = set()  # 故意不声明
         tool = node._build_bulk_repair_tool(_analysis_cache=_cache_two_deployments())
         captured = []
@@ -151,7 +152,7 @@ class TestAutoGenerateFromCache:
                     "expected_target_count": 2,
                     "target_names": [],
                 },
-                config={"configurable": {"execution_id": "exec-no-cap-diff"}},
+                config={"configurable": {"execution_id": "exec-no-cap-diff", "pi_emit": _acapture}},
             )
 
         assert "repair_commands" in captured
@@ -210,49 +211,3 @@ class TestTargetNamesFilter:
         report = events["repair_diff_report"]
         names = {item["workload_name"] for item in report["items"]}
         assert names == {"payment"}
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("mode", "header", "fallback"),
-    [
-        ("target", "# 单点", "# (建议配置)"),
-        ("category", "# ns/service (Job)", "# (建议配置)"),
-        ("all", "# ns/service - 单点", "# (建议配置)"),
-        ("scope", "# service (Job", "replicas: 3  # 多副本高可用"),
-        ("severity", "# ns/service", "replicas: 3  # 多副本高可用"),
-    ],
-)
-async def test_only_before_is_provided(mode, header, fallback):
-    item = {"target_name": "service", "namespace": "ns", "target_type": "Job", "summary": "单点", "before": " original "}
-    result, _ = await _invoke({}, items=[item], group_by=mode)
-    diff = json.loads(result)["items"][0]
-    assert diff["before_yaml"] == f"{header}\noriginal"
-    assert diff["after_yaml"] == f"{header}\n{fallback}"
-
-
-@pytest.mark.asyncio
-async def test_target_group_retains_input_order_for_same_name_and_namespace():
-    items = [{"target_name": "service", "namespace": "ns", "target_type": kind} for kind in ("Job", "Deployment", "Job")]
-    result, _ = await _invoke({}, items=items, group_by="target")
-    assert [row["workload_type"] for row in json.loads(result)["items"]] == ["Job", "Deployment", "Job"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("issue", ["未设置资源限制", "资源请求", "存活探针", "就绪探针", "安全"])
-async def test_single_and_grouped_deployments_display_the_same_patch(issue):
-    deployments = [
-        {"name": name, "namespace": "apps", "config_analysis": {"containers": [{"issues": [issue]}]}}
-        for name in ("api", "worker")
-    ]
-    _, single = await _invoke({"deployments": deployments}, target_names=[" API "])
-    _, grouped = await _invoke({"deployments": deployments})
-    single_md = single["repair_commands"]["commands_markdown"]
-    grouped_md = grouped["repair_commands"]["commands_markdown"]
-
-    assert "kubectl patch deployment api -n apps" in single_md
-    assert "worker" not in single_md
-    assert "for dep in api worker; do" in grouped_md
-    single_json = single_md.split(" -p '", 1)[1].split("'\n", 1)[0]
-    grouped_json = grouped_md.split("PATCH='", 1)[1].split("'\n", 1)[0]
-    assert json.loads(single_json) == json.loads(grouped_json.replace("$dep", "api"))

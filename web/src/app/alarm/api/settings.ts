@@ -103,7 +103,7 @@ export const useSettingApi = () => {
       del(`/alerts/api/notification_templates/${id}/`, { suppressErrorNotification: true }),
     previewNotificationTemplate: (params: NotificationTemplatePreviewRequest) =>
       post('/alerts/api/notification_templates/preview/', params, { suppressErrorNotification: true }),
-    getNotificationTemplateOptions: (params?: { channel_type?: string }) =>
+    getNotificationTemplateOptions: (params?: { channel_type?: string; channel_id?: number }) =>
       get('/alerts/api/notification_templates/options/', { params }),
     getNotificationTemplateCatalog: () =>
       get('/alerts/api/notification_templates/catalog/', { suppressErrorNotification: true }),

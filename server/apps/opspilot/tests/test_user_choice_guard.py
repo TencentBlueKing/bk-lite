@@ -1,8 +1,8 @@
 import pytest
 
-from apps.opspilot.metis.llm.chain.node import ToolsNodes
 from apps.opspilot.metis.llm.tools.common.user_choice_guard import ChoiceOptionGuard, validate_user_choice_options
 from apps.opspilot.metis.llm.tools.kubernetes.user_choice_guard import build_kubernetes_cluster_choice_guard
+from apps.opspilot.services.pi_tools import BusinessTools
 
 
 def test_common_guard_blocks_fabricated_options_for_any_target_type():
@@ -257,7 +257,7 @@ def test_kubernetes_guard_allows_real_cluster_options():
 
 @pytest.mark.asyncio
 async def test_choice_tool_blocks_single_k8s_instance_fabricated_cluster_options(mocker):
-    choice_tool = ToolsNodes()._build_choice_tool()
+    choice_tool = BusinessTools()._build_choice_tool()
     configurable = {
         "kubernetes_instances": [
             {
@@ -285,13 +285,9 @@ async def test_choice_tool_blocks_single_k8s_instance_fabricated_cluster_options
     finalize_mock.assert_not_called()
 
 
-def test_choice_tool_type_hints_resolve_for_langgraph_toolnode():
-    """DeepAgent 建图时 ToolNode 会 get_type_hints；future annotations 下 Optional 必须在模块全局。"""
-    from typing import get_type_hints
+def test_choice_tool_schema_includes_options():
+    from langchain_core.utils.function_calling import convert_to_openai_tool
 
-    from langgraph.prebuilt import ToolNode
-
-    choice_tool = ToolsNodes()._build_choice_tool()
-    hints = get_type_hints(choice_tool.coroutine, include_extras=True)
-    assert "options" in hints
-    ToolNode([choice_tool])
+    schema = convert_to_openai_tool(BusinessTools()._build_choice_tool())["function"]
+    assert "options" in schema["parameters"]["properties"]
+    assert "config" not in schema["parameters"]["properties"]

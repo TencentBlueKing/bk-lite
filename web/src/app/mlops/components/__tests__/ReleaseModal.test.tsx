@@ -69,7 +69,10 @@ it('编辑失败时保留弹窗，允许用相同参数重试', async () => {
   vi.spyOn(console, 'error').mockImplementation(vi.fn());
   client.patch.mockRejectedValueOnce(new Error('test'));
   const onSuccess = openModal('classification', 'edit');
-  fireEvent.click(screen.getByText('common.confirm'));
+  await act(async () => {
+    fireEvent.click(screen.getByText('common.confirm'));
+  });
+  expect(client.patch).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(error).toHaveBeenCalledWith('common.error'));
   expect(onSuccess).not.toHaveBeenCalled();
   expect(message.success).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@ from apps.core.logger import cmdb_logger as logger
 def is_failed_vm_metric(row):
     """识别仅用于原始详情展示、不能进入 CMDB 计算的失败指标。"""
     metric = row.get("metric", {}) if isinstance(row, dict) else {}
-    return str(metric.get("collect_status", "")).lower() == "failed" or bool(metric.get("cmdb_collect_error"))
+    return str(metric.get("collect_status", "")).lower() == "failed" or bool(metric.get("cmdb_collect_error")) or bool(metric.get("collect_error"))
 
 
 class CollectBase(metaclass=ABCMeta):

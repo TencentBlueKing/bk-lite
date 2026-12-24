@@ -45,7 +45,7 @@ def report_delivery(monkeypatch):
 
     publisher = Mock(ainvoke=AsyncMock(side_effect=publish))
 
-    async def invoke(receipt, *, allow_query=False):
+    async def invoke(receipt, *, allow_query=False, evidence=None):
         return await delivery.deliver_job_report(
             scope="test-report-scope",
             report=report,
@@ -55,9 +55,90 @@ def report_delivery(monkeypatch):
             receipt=receipt,
             allow_query=allow_query,
             progress=AsyncMock(),
+            evidence=evidence,
         )
 
     return report, draft, invoke, draft_report, publisher, persist
+
+
+def indexed_draft(evidence, *ids):
+    return delivery.IndexedReport(
+        title="版本",
+        summary="运行状态",
+        findings=[dict(area="指标", evidence_id=index, assessment="实测", recommendation="复查", evidence="伪造原文", evidence_source="伪造来源") for index in ids],
+    ).resolve(evidence)
+
+
+def test_supplement_limits_include_line_numbers_and_do_not_consume_ids(report_delivery):
+    report, *_ = report_delivery
+    evidence = delivery.ReportEvidence(report, {1: "version: 3"})
+    assert not evidence.add("metrics", " \t\n   ")
+    with pytest.raises(ValueError):
+        evidence.add("", "missing source")
+    with pytest.raises(ValueError):
+        evidence.add("metrics", "oversized", max_chars=3)
+    with pytest.raises(ValueError):
+        evidence.add("metrics", "A\nB", max_chars=8)
+    with pytest.raises(KeyError):
+        indexed_draft(evidence, 2)
+    assert evidence.add("metrics", "A\nB", max_chars=9) == "2: A\n3: B"
+    line = "甲" * 550 + "  乙"
+    assert evidence.add("samples", line) == f"4: {line[:550]}\n5:   乙"
+    assert "".join(item.evidence for item in indexed_draft(evidence, 4, 5).findings) == line
+
+
+@pytest.mark.asyncio
+async def test_report_publishes_only_resolved_lines_and_keeps_sources_on_resume(report_delivery):
+    report, _, invoke, draft_report, publisher, persist = report_delivery
+    receipt = {"task_id": 210, "status": "成功", "targets": [{"exit_code": 0, "stdout": "version: 3"}]}
+    evidence = delivery.ReportEvidence(report, delivery.indexed_report_receipt(receipt)[1])
+    assert evidence.add("metrics", "latency: 24 ms\nnot selected") == "2: latency: 24 ms\n3: not selected"
+    assert evidence.add("inventory", "release: beta") == "4: release: beta"
+    with pytest.raises(KeyError):
+        indexed_draft(evidence, 5)
+    report.draft = indexed_draft(evidence, 1, 2, 4)
+
+    outputs, _, reason = await invoke(receipt, evidence=evidence)
+    assert outputs and not reason
+    body = publisher.ainvoke.await_args.args[0]["args"]["content"]
+    assert all(value in body for value in ("version: 3", "metrics", "latency: 24 ms", "inventory", "release: beta"))
+    assert "not selected" not in body and "伪造" not in body
+    assert "not selected" not in report.model_dump_json()
+    report.draft = delivery.JobReportTask.model_validate_json(report.model_dump_json()).draft
+    resumed, _, reason = await invoke(None)
+    assert resumed and not reason and publisher.ainvoke.await_args.args[0]["args"]["content"] == body
+    draft_report.assert_not_awaited()
+    persist.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("invalid", ["substring", "source", "stdout", "execution", "task", "unread", "failed"])
+async def test_report_rejects_unbound_or_changed_evidence(invalid, report_delivery):
+    report, _, invoke, _, publisher, persist = report_delivery
+    target = {"exit_code": 0, "stdout": "version: 3"}
+    receipt = {"task_id": 210, "status": "成功", "targets": [target]}
+    evidence = delivery.ReportEvidence(report, delivery.indexed_report_receipt(receipt)[1])
+    evidence.add("metrics", "latency: 24 ms")
+    report.draft = indexed_draft(evidence, 1, 2)
+    if invalid == "substring":
+        report.draft.findings[1].evidence = "24 ms"
+    elif invalid == "source":
+        report.draft.findings[1].evidence_source = "inventory"
+    elif invalid == "stdout":
+        target["stdout"] = "version: 4"
+    elif invalid == "execution":
+        report.execution_id = "other"
+    elif invalid == "task":
+        report.task_id = receipt["task_id"] = 211
+    elif invalid == "unread":
+        evidence = delivery.ReportEvidence(report, delivery.indexed_report_receipt(receipt)[1])
+    elif invalid == "failed":
+        target["exit_code"] = 1
+    outputs, _, reason = await invoke(receipt, evidence=evidence)
+
+    assert not outputs and reason
+    publisher.ainvoke.assert_not_awaited()
+    persist.assert_not_called()
 
 
 @pytest.mark.asyncio

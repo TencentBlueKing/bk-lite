@@ -772,7 +772,7 @@ def test_node_lookups_enforce_team_scope_even_with_instance_grant_and_skip_permi
         "apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped",
         return_value={"result": True, "data": authorized_teams},
     )
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"instance": [{"id": node.id}]})
+    mocker.patch("apps.node_mgmt.services.node.get_node_data_permission", return_value={"instance": [{"id": node.id}]})
     permission = {"username": "alice", "domain": "example.com", "current_team": 1, "include_children": True}
     options = {"organization_ids": [2], "permission_data": permission, "skip_permission": True}
     listed = NodeService.get_node_list(
@@ -962,7 +962,7 @@ def test_build_scoped_permission_rejects_noncanonical_current_team(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _EchoSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 
@@ -992,7 +992,7 @@ def test_build_scoped_permission_rejects_noncanonical_authorized_groups(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 
@@ -1020,7 +1020,7 @@ def test_build_scoped_permission_does_not_enable_children_for_pseudo_true_values
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         get_permission_rules,
     )
 
@@ -1054,7 +1054,7 @@ def test_build_scoped_permission_enables_children_only_for_explicit_values(
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": [1], "instance": []},
     )
 

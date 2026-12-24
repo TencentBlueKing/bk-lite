@@ -27,5 +27,6 @@ def test_hardware_server_ipmi_policy_owns_ipmi_metrics():
     assert payload["plugin"] == "Hardware Server IPMI"
     names = {item["metric_name"] for item in payload["templates"]}
     catalog = {item["name"] for item in metrics["metrics"]}
-    assert names == IPMI_METRIC_NAMES
+    # 功率和电压没有跨机型通用的故障线，只采集不预置模板
+    assert names == IPMI_METRIC_NAMES - {"ipmi_power_watts", "ipmi_voltage_volts"}
     assert names <= catalog

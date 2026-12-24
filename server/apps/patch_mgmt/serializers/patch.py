@@ -285,6 +285,10 @@ class PatchListSerializer(PatchPermissionSerializer):
 
     def _save_detail(self, patch, windows_detail_data, linux_detail_data):
         if patch.os_type == "windows" and windows_detail_data:
+            existing = WindowsPatchDetail.objects.filter(patch=patch).first()
+            new_kb = str(windows_detail_data.get("kb_number") or "").strip().upper()
+            if existing and new_kb and str(existing.kb_number or "").strip().upper() != new_kb:
+                windows_detail_data = {**windows_detail_data, "update_ids": []}
             WindowsPatchDetail.objects.update_or_create(patch=patch, defaults=windows_detail_data)
         if patch.os_type == "linux" and linux_detail_data:
             with transaction.atomic():

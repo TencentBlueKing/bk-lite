@@ -2008,7 +2008,10 @@ def test_shared_artifact_link_uses_token_and_keeps_detail_download_private(mocke
 )
 def test_publish_rechecks_state_after_engine_registration(superuser, mocker, intervening_change, expected_code):
     _enable_notification()
-    workflow = Workflow.objects.create(name="发布期间被更新", team=[7], definition={"tasks": [_notification_task("notify")]}, draft_revision=1)
+    channel = Channel.objects.create(name="发布通知", channel_type=ChannelChoices.EMAIL, config={}, team=[7])
+    task = _notification_task("notify")
+    task["inputParameters"]["channel_id"] = channel.pk
+    workflow = Workflow.objects.create(name="发布期间被更新", team=[7], definition={"tasks": [task]}, draft_revision=1)
     changes = dict(intervening_change)
     if "deleted_by" in changes:
         changes["deleted_at"] = timezone.now()

@@ -359,7 +359,7 @@ class CollectModelService(object):
             if not isinstance(item, dict):
                 continue
             if CollectModelService._safe_int(item.get("id")) == cloud_id:
-                return str(item.get("name") or "").strip()
+                return str(item.get("zone_name") or item.get("name") or "").strip()
         return ""
 
     @classmethod

@@ -227,9 +227,18 @@ def _user_group_rows(user):
         group_rule = rule.group_rule
         rule_ids_by_group.setdefault(group_rule.group_id, {}).setdefault(group_rule.app, []).append(group_rule.id)
 
+    assigned_rule_ids = {
+        rule_id
+        for apps in rule_ids_by_group.values()
+        for ids in apps.values()
+        for rule_id in ids
+    }
     data_rules_by_group = {}
-    for group_rule in GroupDataRule.objects.filter(group_id__in=[group.id for group in groups]).order_by("id"):
-        data_rules_by_group.setdefault(group_rule.group_id, []).append({"id": group_rule.id, "name": group_rule.name, "app": group_rule.app})
+    if assigned_rule_ids:
+        for group_rule in GroupDataRule.objects.filter(id__in=assigned_rule_ids).order_by("id"):
+            data_rules_by_group.setdefault(group_rule.group_id, []).append(
+                {"id": group_rule.id, "name": group_rule.name, "app": group_rule.app}
+            )
 
     rows = []
     for group in groups:

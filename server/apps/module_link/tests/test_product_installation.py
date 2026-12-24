@@ -47,6 +47,10 @@ def _check_installation():
         app = f"apps.{name}"
         assert apps.is_installed(app), app
         assert f"{app}.urls" in routes, app
+    if product == "job_mgmt":
+        from apps.job_mgmt.openapi_api import _node_hits
+
+        assert _node_hits([1], "", "", 20, "") == []
     assert not absent.intersection(sys.modules)
 
 

@@ -1,7 +1,12 @@
+import type { PermissionConfig } from '../types/permission';
+
+export type GrantPermission = 'view' | 'operate';
+
 export interface PickerRow {
   id: string;
   name: string;
   ip?: string | null;
+  permission?: GrantPermission;
 }
 
 export interface GrantFlags {
@@ -28,13 +33,15 @@ export function newSpecificSelection<T extends PickerRow>(row: T): T & GrantFlag
   };
 }
 
-export type GrantPermission = 'view' | 'operate';
-
 export interface ResourceGrant {
   key: string;
   scope: 'all' | 'specific';
   permission: GrantPermission;
   instances: PickerRow[];
+}
+
+export function instancePermission(row: { permission?: GrantPermission }, fallback: GrantPermission): GrantPermission {
+  return row.permission === 'operate' || row.permission === 'view' ? row.permission : fallback;
 }
 
 let grantKey = 0;
@@ -100,12 +107,11 @@ export function grantsFromConfig(config: {
   return grants;
 }
 
-export function configFromGrants<T extends {
-  type?: string;
-  allEnabled?: boolean;
-  allPermissions?: GrantFlags;
-  specificData?: Array<PickerRow & GrantFlags>;
-}>(config: T, grants: ResourceGrant[]): T {
+export function flattenGrants(grants: ResourceGrant[]): {
+  allEnabled: boolean;
+  allPermissions: GrantFlags;
+  specificData: Array<PickerRow & GrantFlags>;
+} {
   let all: GrantPermission | null = null;
   const instances = new Map<string, PickerRow & GrantFlags>();
   grants.forEach((grant) => {
@@ -118,7 +124,7 @@ export function configFromGrants<T extends {
       const previous = instances.get(id);
       const permission = higherGrantPermission(
         previous ? (previous.operate ? 'operate' : 'view') : null,
-        grant.permission,
+        instancePermission(row, grant.permission),
       );
       instances.set(id, {
         id,
@@ -130,8 +136,6 @@ export function configFromGrants<T extends {
     });
   });
   return {
-    ...config,
-    type: config.type || 'specific',
     allEnabled: all !== null,
     allPermissions: {
       view: all !== null,
@@ -141,18 +145,201 @@ export function configFromGrants<T extends {
   };
 }
 
+export function configFromGrants(config: PermissionConfig, grants: ResourceGrant[]): PermissionConfig {
+  return {
+    ...config,
+    type: config.type || 'specific',
+    ...flattenGrants(grants),
+  };
+}
+
+export function replaceAllGrant(permission: GrantPermission): ResourceGrant[] {
+  return [{
+    key: 'all',
+    scope: 'all',
+    permission,
+    instances: [],
+  }];
+}
+
+export function setGrantsPermission(
+  grants: ResourceGrant[],
+  permission: GrantPermission,
+): ResourceGrant[] {
+  return grants.map((grant) => ({
+    ...grant,
+    permission,
+    instances: grant.instances.map((row) => ({ ...row, permission })),
+  }));
+}
+
+export function existingGrantPermission(
+  grants: ResourceGrant[],
+  resourceId: string,
+  excludeKey?: string,
+): GrantPermission | null {
+  const id = String(resourceId);
+  let permission: GrantPermission | null = null;
+  grants.forEach((grant) => {
+    if (excludeKey && grant.key === excludeKey) {
+      return;
+    }
+    if (grant.scope === 'all') {
+      permission = higherGrantPermission(permission, grant.permission);
+      return;
+    }
+    grant.instances.forEach((row) => {
+      if (String(row.id) === id) {
+        permission = higherGrantPermission(permission, instancePermission(row, grant.permission));
+      }
+    });
+  });
+  return permission;
+}
+
+export function grantAddsPermission(grants: ResourceGrant[], incoming: ResourceGrant): boolean {
+  const others = grants.filter((grant) => grant.key !== incoming.key);
+  if (incoming.scope === 'all') {
+    const current = findAllGrant(others);
+    if (!current) {
+      return true;
+    }
+    return current.permission !== 'operate' && incoming.permission === 'operate';
+  }
+  if (incoming.instances.length === 0) {
+    return false;
+  }
+  return incoming.instances.some((row) => {
+    const current = existingGrantPermission(others, String(row.id));
+    const next = instancePermission(row, incoming.permission);
+    return higherGrantPermission(current, next) !== current;
+  });
+}
+
+export function upsertGrant(grants: ResourceGrant[], grant: ResourceGrant): ResourceGrant[] {
+  const exists = grants.some((item) => item.key === grant.key);
+  const next = exists
+    ? grants.map((item) => (item.key === grant.key ? grant : item))
+    : [...grants, grant];
+  return next;
+}
+
+export function findAllGrant(grants: ResourceGrant[]): ResourceGrant | undefined {
+  return grants.find((grant) => grant.scope === 'all');
+}
+
+export function specificGrantCannotLowerAll(
+  grants: ResourceGrant[],
+  incoming: ResourceGrant,
+): boolean {
+  const allGrant = findAllGrant(grants.filter((grant) => grant.key !== incoming.key));
+  if (!allGrant || incoming.scope !== 'specific' || allGrant.permission !== 'operate') {
+    return false;
+  }
+  if (incoming.instances.length === 0) {
+    return incoming.permission === 'view';
+  }
+  return incoming.instances.some((row) => instancePermission(row, incoming.permission) === 'view');
+}
+
+export function specificGrantKeepsHigherPermission(
+  grants: ResourceGrant[],
+  incoming: ResourceGrant,
+): boolean {
+  if (incoming.scope !== 'specific') {
+    return false;
+  }
+  const current = new Map<string, GrantPermission>();
+  grants.filter((grant) => grant.key !== incoming.key && grant.scope === 'specific').forEach((grant) => {
+    grant.instances.forEach((row) => {
+      const id = String(row.id);
+      current.set(id, higherGrantPermission(current.get(id) ?? null, instancePermission(row, grant.permission)) || 'view');
+    });
+  });
+  return incoming.instances.some((row) => {
+    const previous = current.get(String(row.id));
+    const next = instancePermission(row, incoming.permission);
+    return previous === 'operate' && next === 'view';
+  });
+}
+
+export function specificInstancesFromGrants(grants: ResourceGrant[]): PickerRow[] {
+  const merged = new Map<string, PickerRow>();
+  grants.filter((grant) => grant.scope === 'specific').forEach((grant) => {
+    grant.instances.forEach((row) => {
+      const id = String(row.id);
+      const previous = merged.get(id);
+      const permission = higherGrantPermission(
+        previous?.permission ?? null,
+        instancePermission(row, grant.permission),
+      ) || 'view';
+      merged.set(id, {
+        id,
+        name: row.name || previous?.name || id,
+        ip: row.ip ?? previous?.ip,
+        permission,
+      });
+    });
+  });
+  return [...merged.values()];
+}
+
 export function grantSignature(grants: ResourceGrant[]): string {
-  const flat = configFromGrants({
-    type: 'specific',
-    allEnabled: false,
-    allPermissions: { view: false, operate: false },
-    specificData: [],
-  }, grants);
-  const all = flat.allEnabled ? (flat.allPermissions.operate ? 'operate' : 'view') : 'none';
-  const rows = (flat.specificData || [])
-    .map((row) => `${row.id}:${row.operate ? 'operate' : 'view'}`)
-    .sort();
-  return `${all}|${rows.join(',')}`;
+  return grants.map((grant) => {
+    const ids = grant.instances.map((row) => `${row.id}:${instancePermission(row, grant.permission)}`).sort();
+    return `${grant.key}:${grant.scope}:${grant.permission}:${ids.join(',')}`;
+  }).join('|');
+}
+
+type GrantSummaryTranslate = (key: string, fallback?: string, values?: Record<string, string>) => string;
+
+export function formatCollapsedGrantSummary(
+  grants: ResourceGrant[],
+  t: GrantSummaryTranslate,
+): string {
+  if (!grants.length) {
+    return t('system.permission.noGrantConfigured', '暂未配置授权');
+  }
+  const allGrant = findAllGrant(grants);
+  const merged = new Map<string, GrantPermission>();
+  grants.forEach((grant) => {
+    if (grant.scope !== 'specific') {
+      return;
+    }
+    grant.instances.forEach((row) => {
+      const id = String(row.id || '');
+      if (!id) {
+        return;
+      }
+      const next = instancePermission(row, grant.permission);
+      const current = merged.get(id);
+      merged.set(id, current === 'operate' || next === 'operate' ? 'operate' : 'view');
+    });
+  });
+  const operateCount = [...merged.values()].filter((permission) => permission === 'operate').length;
+  const viewCount = merged.size - operateCount;
+  if (allGrant?.permission === 'operate') {
+    return t('system.user.form.ruleRangeAllOperate', '全部可操作');
+  }
+  if (allGrant?.permission === 'view') {
+    if (operateCount > 0) {
+      return t(
+        'system.permission.allViewPlusOperate',
+        '全部仅查看，另有 {count} 个可操作',
+        { count: String(operateCount) },
+      );
+    }
+    return t('system.user.form.ruleRangeAllView', '全部仅查看');
+  }
+  const parts: string[] = [];
+  if (viewCount > 0) {
+    parts.push(t('system.user.form.ruleRangeViewOnly', '{count} 个仅查看', { count: String(viewCount) }));
+  }
+  if (operateCount > 0) {
+    parts.push(t('system.user.form.ruleRangeOperate', '{count} 个可操作', { count: String(operateCount) }));
+  }
+  return parts.join(t('system.permission.grantSummaryJoin', '，'))
+    || t('system.permission.noGrantConfigured', '暂未配置授权');
 }
 
 export function typeGrantSummary(config: {
@@ -182,14 +369,10 @@ export function retargetGrants<T extends { id: string; name: string }>(
 ): T[] {
   return grants.map((grant) => {
     const byId = rows.find((row) => String(row.id) === String(grant.id));
-    if (byId) {
-      return { ...grant, name: byId.name || grant.name };
-    }
-    const byName = rows.find((row) => row.name && (row.name === grant.id || row.name === grant.name));
-    if (!byName) {
+    if (!byId) {
       return grant;
     }
-    return { ...grant, id: byName.id, name: byName.name };
+    return { ...grant, name: byId.name || grant.name };
   });
 }
 
@@ -198,111 +381,127 @@ export function pageSelection<T extends { id: string }>(selectedIds: Iterable<st
   return pageRows.filter((row) => selected.has(String(row.id))).map((row) => row.id);
 }
 
-export const EFFECTIVE_PREVIEW_LIMIT = 1000;
+const ID_LOOKUP_APPS = new Set(['cmdb', 'monitor', 'log', 'job']);
+const ID_LOOKUP_BATCH = 50;
+const ID_LOOKUP_CONCURRENCY = 3;
 
-export interface EffectiveInstance {
-  id: string;
-  name: string;
-  missing: boolean;
-  permission: GrantPermission;
-  sources: string[];
-}
-
-export interface EffectiveGrantMerge {
-  rows: EffectiveInstance[];
-  futurePermission: GrantPermission | null;
-}
-
-export function grantScopeText(grant: ResourceGrant, allLabel: string): string {
-  if (grant.scope === 'all') {
-    return allLabel;
+function rememberPickerRow(rows: Map<string, PickerRow>, row: PickerRow, wanted: Set<string>) {
+  const id = String(row.id);
+  if (wanted.size > 0 && !wanted.has(id)) {
+    return;
   }
-  return grant.instances.map((row) => row.name || row.id).filter(Boolean).join('、');
-}
-
-export function mergeEffectiveGrants(
-  grants: ResourceGrant[],
-  population: PickerRow[],
-  options: { allLabel: string; populationComplete: boolean },
-): EffectiveGrantMerge {
-  const rows = new Map<string, EffectiveInstance & { hits: number }>();
-  const allGrants = grants.filter((grant) => grant.scope === 'all');
-
-  const ensure = (instance: PickerRow, missing: boolean) => {
-    const id = String(instance.id);
-    const current = rows.get(id);
-    if (current) {
-      if (!missing) {
-        current.missing = false;
-      }
-      if (instance.name) {
-        current.name = instance.name;
-      }
-      return current;
-    }
-    const created = {
-      id,
-      name: instance.name || id,
-      missing,
-      permission: 'view' as GrantPermission,
-      sources: [] as string[],
-      hits: 0,
-    };
-    rows.set(id, created);
-    return created;
-  };
-
-  const hit = (row: EffectiveInstance & { hits: number }, grant: ResourceGrant) => {
-    const source = grantScopeText(grant, options.allLabel);
-    if (source && !row.sources.includes(source)) {
-      row.sources.push(source);
-    }
-    row.hits += 1;
-    row.permission = row.hits === 1
-      ? grant.permission
-      : (higherGrantPermission(row.permission, grant.permission) || grant.permission);
-  };
-
-  if (allGrants.length > 0) {
-    population.forEach((instance) => {
-      const row = ensure(instance, false);
-      allGrants.forEach((grant) => hit(row, grant));
-    });
-  }
-
-  grants.filter((grant) => grant.scope === 'specific').forEach((grant) => {
-    grant.instances.forEach((instance) => {
-      const inOrg = population.some((item) => String(item.id) === String(instance.id));
-      const missing = allGrants.length > 0 && options.populationComplete && !inOrg;
-      hit(ensure(instance, missing), grant);
-    });
+  rows.set(id, {
+    id,
+    name: row.name || id,
+    ip: row.ip,
   });
+}
 
-  const populationIds = new Set(population.map((item) => String(item.id)));
-  const visible = (row: EffectiveInstance & { hits: number } | undefined): EffectiveInstance | undefined => {
-    if (!row || row.hits === 0) {
-      return undefined;
+async function lookupResourceIds(
+  getAppData: (args: { params: Record<string, unknown> }) => Promise<{ items?: PickerRow[]; count?: number }>,
+  params: {
+    app: string;
+    module: string;
+    childModule: string;
+    groupId: string;
+    signal?: { cancelled: boolean };
+  },
+  wanted: Set<string>,
+): Promise<Map<string, PickerRow>> {
+  const rows = new Map<string, PickerRow>();
+  const ids = [...wanted];
+  const chunks: string[][] = [];
+  for (let index = 0; index < ids.length; index += ID_LOOKUP_BATCH) {
+    chunks.push(ids.slice(index, index + ID_LOOKUP_BATCH));
+  }
+  let nextChunk = 0;
+  const workers = Array.from({ length: Math.min(ID_LOOKUP_CONCURRENCY, chunks.length) }, async () => {
+    while (nextChunk < chunks.length) {
+      if (params.signal?.cancelled || [...wanted].every((id) => rows.has(id))) {
+        return;
+      }
+      const chunk = chunks[nextChunk];
+      nextChunk += 1;
+      const data = await getAppData({
+        params: {
+          app: params.app,
+          module: params.module,
+          child_module: params.childModule,
+          page: 1,
+          page_size: chunk.length,
+          group_id: params.groupId,
+          ids: chunk.join(','),
+        },
+      });
+      if (!Array.isArray(data?.items)) {
+        throw new Error('resource lookup failed');
+      }
+      data.items.forEach((row) => rememberPickerRow(rows, row, wanted));
     }
-    return {
-      id: row.id,
-      name: row.name,
-      missing: row.missing,
-      permission: row.permission,
-      sources: row.sources,
-    };
-  };
-  const ordered = [
-    ...population.map((item) => visible(rows.get(String(item.id)))).filter((row): row is EffectiveInstance => Boolean(row)),
-    ...[...rows.values()].filter((row) => !populationIds.has(row.id)).map((row) => visible(row)).filter((row): row is EffectiveInstance => Boolean(row)),
-  ];
-  const futurePermission = allGrants.reduce<GrantPermission | null>(
-    (current, grant) => higherGrantPermission(current, grant.permission),
-    null,
-  );
+  });
+  await Promise.all(workers);
+  return rows;
+}
 
+export async function scanResourceRows(
+  getAppData: (args: { params: Record<string, unknown> }) => Promise<{ items?: PickerRow[]; count?: number }>,
+  params: {
+    app: string;
+    module: string;
+    childModule: string;
+    groupId: string;
+    ids?: string[];
+    signal?: { cancelled: boolean };
+  },
+): Promise<Map<string, PickerRow>> {
+  const wanted = new Set((params.ids || []).map((id) => String(id)).filter(Boolean));
+  if (wanted.size > 0 && ID_LOOKUP_APPS.has(params.app)) {
+    return lookupResourceIds(getAppData, params, wanted);
+  }
+  const rows = new Map<string, PickerRow>();
+  let page = 1;
+  let seen = 0;
+  let total = Number.POSITIVE_INFINITY;
+  while (seen < total) {
+    if (params.signal?.cancelled) {
+      break;
+    }
+    const data = await getAppData({
+      params: {
+        app: params.app,
+        module: params.module,
+        child_module: params.childModule,
+        page,
+        page_size: 100,
+        group_id: params.groupId,
+      },
+    });
+    if (!Array.isArray(data?.items)) {
+      throw new Error('resource lookup failed');
+    }
+    const items = data.items;
+    total = Number(data?.count ?? items.length);
+    items.forEach((row) => rememberPickerRow(rows, row, wanted));
+    if (wanted.size > 0 && [...wanted].every((id) => rows.has(id))) {
+      break;
+    }
+    if (items.length === 0) {
+      break;
+    }
+    seen += items.length;
+    page += 1;
+  }
+  return rows;
+}
+
+export function withLiveResource<T extends { name?: string; ip?: string | null }>(row: T, live?: PickerRow): T {
+  if (!live) {
+    return row;
+  }
   return {
-    rows: ordered,
-    futurePermission,
+    ...row,
+    name: live.name || row.name,
+    ip: live.ip ?? row.ip,
   };
 }
 

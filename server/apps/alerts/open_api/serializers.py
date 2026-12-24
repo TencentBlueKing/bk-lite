@@ -2,6 +2,7 @@ from apps.alerts.notification_templates.timefmt import format_template_datetime
 from apps.alerts.open_api.errors import AlertsOpenAPIError
 from apps.alerts.serializers.alert import AlertModelSerializer
 from apps.core.utils.projection import pick_attrs
+from apps.alerts.utils.suppression_windows import serialize_suppression_time
 
 _ALLOWED_ORDERING = {"created_at", "-created_at"}
 
@@ -101,7 +102,7 @@ def serialize_shield(shield) -> dict:
         "name": shield.name,
         "match_type": shield.match_type,
         "match_rules": shield.match_rules or [],
-        "suppression_time": shield.suppression_time or {},
+        "suppression_time": serialize_suppression_time(shield.suppression_time),
         "is_active": shield.is_active,
     }
 

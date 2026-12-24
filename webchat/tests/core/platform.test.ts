@@ -137,6 +137,7 @@ test('maps published platform skill channels and restores last selection', () =>
       skill_id: 20,
       app_name: '配置检查',
       skill_name: 'cfg-skill',
+      guide: '你好\n[查看日志]',
       channel_type: 'platform',
     },
     {
@@ -171,6 +172,7 @@ test('maps published platform skill channels and restores last selection', () =>
     channelId: '2',
     skillId: '20',
     skillName: 'cfg-skill',
+    guide: '你好\n[查看日志]',
     enableConversationHistory: true,
   });
   assert.deepEqual(apps[1], {
@@ -774,4 +776,21 @@ test('history preserves Python keywords and braces in quotes across adjacent eve
     '{"type":"TEXT_MESSAGE_CONTENT","delta":"}\\\"{"}';
   assert.equal(assembleAguiHistoryParts(raw)?.text, 'True {None} \r\n "x"}"{');
   assert.equal(assembleAguiHistoryParts("[{'type':'TEXT_MESSAGE_CONTENT','delta':'x',}]"), null);
+});
+
+test('preserves steering in stored history without including progress in the final answer', () => {
+  const events = [
+    { type: 'RUN_STARTED', rawEvent: { inline_activity: true } },
+    { type: 'TEXT_MESSAGE_CONTENT', delta: 'draft' },
+    { type: 'CUSTOM', name: 'conversation_steer', value: { id: 'a', message: 'only active' } },
+    { type: 'TEXT_MESSAGE_CONTENT', delta: 'final' },
+    { type: 'RUN_FINISHED' },
+  ];
+  const [answer] = mapPlatformMessages([{ conversation_role: 'assistant', content: JSON.stringify(events) }]);
+  assert.equal(answer.content, 'final');
+  assert.deepEqual(answer.metadata?.contentChunks, [
+    { type: 'text', content: 'draft', activity: true },
+    { type: 'steer', id: 'a', content: 'only active' },
+    { type: 'text', content: 'final' },
+  ]);
 });

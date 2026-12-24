@@ -26,8 +26,15 @@ import { channelOptionValue } from '@/app/alarm/utils/channelIdentity';
 import { colorizeFeishuMarkdownPreview, FEISHU_MARKDOWN_PREVIEW_STYLE } from '@/app/alarm/utils/colorizeFeishuMarkdownPreview';
 import { colorizeWecomMarkdownPreview, WECOM_MARKDOWN_PREVIEW_STYLE } from '@/app/alarm/utils/colorizeWecomMarkdownPreview';
 import {
+  contentTabKey,
+  defaultParameterTemplates,
   getNotificationTemplateChannel,
+  INSTANCE_BODY_DEFAULT,
+  isInstanceChannel,
+  isParameterTemplates,
   NOTIFICATION_TEMPLATE_CHANNELS,
+  parameterTemplatesMatchChannel,
+  rebuildParameterTemplates,
 } from '@/app/alarm/utils/notificationTemplateChannels';
 import {
   DEFAULT_ALERT_OPERATION_TEMPLATE_CONTENTS,
@@ -116,11 +123,16 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   const subjectInputRef = useRef<InputRef>(null);
   const subjectCaretRef = useRef<number | null>(null);
   const insertTargetRef = useRef<'subject' | 'body'>('body');
+  const parameterFocusRef = useRef<string | number | null>(null);
   const [channels, setChannels] = useState<Array<{
     id: number;
     name: string;
     channel_type: string;
     team?: Array<number | string>;
+    delivery?: string;
+    parameter_mode?: 'named' | 'ordered';
+    parameter_names?: string[];
+    parameter_count?: number;
   }>>([]);
   const [testOpen, setTestOpen] = useState(false);
   const [testChannelId, setTestChannelId] = useState<string>();
@@ -170,7 +182,7 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
           }));
         }
         setContents(loadedContents);
-        setActiveChannel(loadedContents[0]?.channel_type || 'email');
+        setActiveChannel(contentTabKey(loadedContents[0] || { channel_type: 'email' }));
         setDetailReady(true);
       } catch {
         if (!isCurrent()) return;
@@ -186,24 +198,58 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   }, [templateId, reloadToken]);
 
   const activeContent = useMemo(
-    () => contents.find((item) => item.channel_type === activeChannel) || DEFAULT_CONTENTS[0],
+    () => contents.find((item) => contentTabKey(item) === activeChannel) || DEFAULT_CONTENTS[0],
     [activeChannel, contents],
   );
-  const activeChannelConfig = getNotificationTemplateChannel(activeChannel) || NOTIFICATION_TEMPLATE_CHANNELS[0];
+  const activeInstanceChannel = channels.find((channel) => channel.id === activeContent.channel_id);
+  const activeChannelConfig = activeContent.channel_id
+    ? {
+      key: contentTabKey(activeContent),
+      labelKey: '',
+      editorMode: 'text' as const,
+      previewMode: 'text' as const,
+      hasSubject: activeInstanceChannel?.delivery === 'generic_body',
+    }
+    : (getNotificationTemplateChannel(activeContent.channel_type) || {
+      key: activeContent.channel_type,
+      labelKey: '',
+      editorMode: 'text' as const,
+      previewMode: 'text' as const,
+      hasSubject: false,
+    });
   const isOperationTemplate = templateScope === 'alert_operation';
   const showAlertDetailHint = templateScope !== 'unassigned_summary';
   const visibleVariables = useMemo(
     () => variables.filter((variable) => !variable.scopes || variable.scopes.includes(templateScope)),
     [templateScope, variables],
   );
+  const isParameterPage = Boolean(
+    (activeContent.parameter_templates && 'mode' in activeContent.parameter_templates)
+    || activeInstanceChannel?.delivery === 'template_params'
+    || activeContent.channel_type === 'sms'
+    || activeContent.channel_type === 'voice',
+  );
+  const parameterTemplates = isParameterTemplates(activeContent.parameter_templates)
+    ? activeContent.parameter_templates
+    : (isParameterPage && activeInstanceChannel ? defaultParameterTemplates(activeInstanceChannel) : undefined);
+  const parameterMismatch = Boolean(
+    activeInstanceChannel
+    && parameterTemplates
+    && !parameterTemplatesMatchChannel(parameterTemplates, activeInstanceChannel),
+  );
   const usedVariablePaths = useMemo(() => {
-    const source = `${activeContent.subject_template}\n${activeContent.body_template}`;
+    const parameterSource = parameterTemplates
+      ? (Array.isArray(parameterTemplates.values)
+        ? parameterTemplates.values.join('\n')
+        : Object.values(parameterTemplates.values).join('\n'))
+      : '';
+    const source = `${activeContent.subject_template}\n${activeContent.body_template}\n${parameterSource}`;
     const paths = new Set<string>();
     for (const match of source.matchAll(/\{\{\s*([^{}@]+?)\s*\}\}/g)) {
       paths.add(match[1].trim());
     }
     return paths;
-  }, [activeContent.body_template, activeContent.subject_template]);
+  }, [activeContent.body_template, activeContent.subject_template, parameterTemplates]);
   const operationChannels = useMemo(
     () => channels.filter((channel) => channel.channel_type !== 'im_notification'
       && (!channel.team
@@ -214,7 +260,9 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
     () => channels
       .filter((channel) => isOperationTemplate
         ? channel.id === channelId
-        : contents.some((content) => content.channel_type === channel.channel_type))
+        : contents.some((content) => (
+          content.channel_id ? content.channel_id === channel.id : content.channel_type === channel.channel_type
+        )))
       .map((channel) => ({ label: channel.name, value: channelOptionValue(channel) })),
     [channelId, channels, contents, isOperationTemplate],
   );
@@ -223,14 +271,22 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
       value: channel.key,
       label: t(channel.labelKey),
     }));
+    const instanceOptions = channels.filter(isInstanceChannel).map((channel) => ({
+      value: `channel:${channel.id}`,
+      label: channel.name,
+    }));
     const retained = contents
-      .filter((content) => !selectable.some((option) => option.value === content.channel_type))
+      .filter((content) => !selectable.some((option) => option.value === contentTabKey(content))
+        && !instanceOptions.some((option) => option.value === contentTabKey(content)))
       .map((content) => {
         const channel = getNotificationTemplateChannel(content.channel_type);
-        return { value: content.channel_type, label: channel ? t(channel.labelKey) : content.channel_type };
+        return {
+          value: contentTabKey(content),
+          label: channel ? t(channel.labelKey) : content.channel_type,
+        };
       });
-    return [...selectable, ...retained];
-  }, [contents, t]);
+    return [...selectable, ...instanceOptions, ...retained];
+  }, [channels, contents, t]);
   const testReceiverOptions = useMemo(
     () => userList.map((user) => {
       const displayName = typeof user.display_name === 'string' ? user.display_name : '';
@@ -251,15 +307,17 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
     if (!testOpen || testChannelOptions.length === 0) return;
     setTestChannelId((current) => {
       if (testChannelOptions.some((option) => option.value === current)) return current;
-      const activeChannelKey = channels.find((channel) => channel.channel_type === activeChannel);
+      const activeChannelKey = channels.find((channel) => (
+        activeContent.channel_id ? channel.id === activeContent.channel_id : channel.channel_type === activeContent.channel_type
+      ));
       const activeValue = activeChannelKey ? channelOptionValue(activeChannelKey) : undefined;
       return testChannelOptions.find((option) => option.value === activeValue)?.value
         || testChannelOptions[0].value;
     });
-  }, [activeChannel, channels, testChannelOptions, testOpen]);
+  }, [activeChannel, activeContent.channel_id, activeContent.channel_type, channels, testChannelOptions, testOpen]);
 
   const updateContent = (patch: Partial<NotificationTemplateContent>) => {
-    setContents((current) => current.map((item) => item.channel_type === activeChannel ? { ...item, ...patch } : item));
+    setContents((current) => current.map((item) => contentTabKey(item) === activeChannel ? { ...item, ...patch } : item));
   };
 
   const insertIntoBody = (text: string) => {
@@ -273,6 +331,24 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   };
 
   const insertVariable = (text: string) => {
+    if (isParameterPage && parameterTemplates && parameterFocusRef.current != null) {
+      const key = parameterFocusRef.current;
+      if (parameterTemplates.mode === 'named' && !Array.isArray(parameterTemplates.values) && typeof key === 'string') {
+        updateContent({
+          parameter_templates: {
+            mode: 'named',
+            values: { ...parameterTemplates.values, [key]: `${parameterTemplates.values[key] || ''}${text}` },
+          },
+        });
+        return;
+      }
+      if (parameterTemplates.mode === 'ordered' && Array.isArray(parameterTemplates.values) && typeof key === 'number') {
+        const values = [...parameterTemplates.values];
+        values[key] = `${values[key] || ''}${text}`;
+        updateContent({ parameter_templates: { mode: 'ordered', values } });
+        return;
+      }
+    }
     const input = subjectInputRef.current?.input;
     if (insertTargetRef.current !== 'subject' || !input) {
       insertIntoBody(text);
@@ -315,22 +391,43 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
       messageApi.warning(t('settings.notificationTemplate.selectAtLeastOneChannel'));
       return;
     }
-    setContents((current) => selected.map((channelType) => (
-      current.find((item) => item.channel_type === channelType)
-      || DEFAULT_CONTENTS.find((item) => item.channel_type === channelType)
-      || {
-        channel_type: channelType,
-        subject_template: '',
-        body_template: channelType === 'generic_text' ? '{{ alert.title }}\n{{ alert.content }}' : '',
+    setContents((current) => selected.map((key) => {
+      const existing = current.find((item) => contentTabKey(item) === key);
+      if (existing) return existing;
+      if (key.startsWith('channel:')) {
+        const channel = channels.find((item) => `channel:${item.id}` === key);
+        if (!channel) {
+          return { channel_type: key, subject_template: '', body_template: '' };
+        }
+        if (channel.delivery === 'template_params' || channel.channel_type === 'sms' || channel.channel_type === 'voice') {
+          return {
+            channel_type: channel.channel_type,
+            channel_id: channel.id,
+            subject_template: '',
+            body_template: '',
+            parameter_templates: defaultParameterTemplates(channel),
+          };
+        }
+        return {
+          channel_type: channel.channel_type,
+          channel_id: channel.id,
+          subject_template: '',
+          body_template: INSTANCE_BODY_DEFAULT,
+        };
       }
-    )));
+      return current.find((item) => item.channel_type === key)
+        || DEFAULT_CONTENTS.find((item) => item.channel_type === key)
+        || { channel_type: key, subject_template: '', body_template: '' };
+    }));
     if (!selected.includes(activeChannel)) setActiveChannel(selected[0]);
   };
 
   const updateOperationChannel = (selectedChannelId: number) => {
     const channel = operationChannels.find((item) => item.id === selectedChannelId);
     if (!channel) return;
-    const saved = contents.find((item) => item.channel_type === channel.channel_type);
+    const saved = contents.find((item) => (
+      isInstanceChannel(channel) ? item.channel_id === channel.id : item.channel_type === channel.channel_type
+    ));
     const fallback = DEFAULT_ALERT_OPERATION_TEMPLATE_CONTENTS.find((item) => item.channel_type === channel.channel_type);
     const nextContent = saved
       || (fallback
@@ -342,11 +439,19 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
             channel.channel_type === 'email',
           ),
         }
-        : { channel_type: channel.channel_type, subject_template: '', body_template: '' });
+        : {
+          channel_type: channel.channel_type,
+          channel_id: isInstanceChannel(channel) ? channel.id : null,
+          subject_template: '',
+          body_template: channel.delivery === 'generic_body' ? INSTANCE_BODY_DEFAULT : '',
+          ...(channel.delivery === 'template_params' || channel.channel_type === 'sms' || channel.channel_type === 'voice'
+            ? { parameter_templates: defaultParameterTemplates(channel), body_template: '' }
+            : {}),
+        });
     setChannelId(selectedChannelId);
     setTestChannelId(channelOptionValue(channel));
     setContents([nextContent]);
-    setActiveChannel(channel.channel_type);
+    setActiveChannel(contentTabKey(nextContent));
   };
 
   const refreshPreview = async () => {
@@ -357,9 +462,10 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
       const result = await api.previewNotificationTemplate({
         scope: templateScope,
         ...(isOperationTemplate ? { channel_id: channelId } : {}),
-        channel_type: activeChannel,
+        channel_type: activeContent.channel_type,
         subject_template: activeContent.subject_template,
         body_template: activeContent.body_template,
+        ...(parameterTemplates ? { parameter_templates: parameterTemplates } : {}),
       });
       if (sequence === previewSequence.current) setPreview(result);
     } catch (error: unknown) {
@@ -378,11 +484,22 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
       window.clearTimeout(timer);
       previewSequence.current += 1;
     };
-  }, [activeChannel, activeContent.subject_template, activeContent.body_template, detailReady]);
+  }, [activeChannel, activeContent.subject_template, activeContent.body_template, activeContent.parameter_templates, detailReady]);
 
   const save = async () => {
     if (!detailReady) return;
     const values = await form.validateFields();
+    const mismatched = contents.some((content) => {
+      if (!content.channel_id || !isParameterTemplates(content.parameter_templates)) {
+        return false;
+      }
+      const channel = channels.find((item) => item.id === content.channel_id);
+      return Boolean(channel && !parameterTemplatesMatchChannel(content.parameter_templates, channel));
+    });
+    if (mismatched) {
+      messageApi.error(t('settings.notificationTemplate.parameterMismatch'));
+      return;
+    }
     setSaving(true);
     try {
       const payload: NotificationTemplatePayload = {
@@ -417,11 +534,14 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
     }
   };
 
+  const previewBody = isParameterPage
+    ? JSON.stringify(preview.template_params ?? {}, null, 2)
+    : preview.body;
   const renderedPreview = activeChannelConfig.previewMode === 'html'
-    ? DOMPurify.sanitize(preview.body)
+    ? DOMPurify.sanitize(previewBody)
     : activeChannelConfig.previewMode === 'markdown'
-      ? DOMPurify.sanitize(markdown.render(preview.body))
-      : `<pre>${markdown.utils.escapeHtml(preview.body)}</pre>`;
+      ? DOMPurify.sanitize(markdown.render(previewBody))
+      : `<pre>${markdown.utils.escapeHtml(previewBody)}</pre>`;
   const previewHtml = activeChannel === 'enterprise_wechat_bot'
     ? colorizeWecomMarkdownPreview(renderedPreview)
     : activeChannel === 'feishu_bot'
@@ -435,7 +555,9 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   const previewDocument = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">${previewStyle}</head><body>${previewHtml}</body></html>`;
 
   const openTestModal = async () => {
-    const activeChannelItem = channels.find((channel) => channel.channel_type === activeChannel);
+    const activeChannelItem = channels.find((channel) => (
+      activeContent.channel_id ? channel.id === activeContent.channel_id : channel.channel_type === activeContent.channel_type
+    ));
     const activeChannelKey = activeChannelItem ? channelOptionValue(activeChannelItem) : undefined;
     if (!testChannelOptions.some((option) => option.value === testChannelId)) {
       setTestChannelId(
@@ -463,7 +585,11 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
   const testSend = async () => {
     if (!testChannelId || !testAlertId || testReceivers.length === 0) return;
     const selectedChannel = channels.find((channel) => channelOptionValue(channel) === testChannelId);
-    const selectedContent = contents.find((content) => content.channel_type === selectedChannel?.channel_type);
+    const selectedContent = contents.find((content) => (
+      selectedChannel && isInstanceChannel(selectedChannel)
+        ? content.channel_id === selectedChannel.id
+        : content.channel_type === selectedChannel?.channel_type
+    ));
     if (!selectedChannel || !selectedContent) return;
     setTesting(true);
     try {
@@ -476,6 +602,9 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
         channel_type: selectedChannel.channel_type,
         subject_template: selectedContent.subject_template,
         body_template: selectedContent.body_template,
+        ...(selectedContent.parameter_templates && 'mode' in selectedContent.parameter_templates
+          ? { parameter_templates: selectedContent.parameter_templates }
+          : {}),
       });
       messageApi.success(t('settings.notificationTemplate.testSuccess'));
       setTestOpen(false);
@@ -659,9 +788,10 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
                     mode="multiple"
                     className="w-full"
                     aria-label={t('settings.notificationTemplate.channels')}
-                    value={contents.map((item) => item.channel_type)}
+                    value={contents.map((item) => contentTabKey(item))}
                     options={channelVersionOptions}
                     onChange={updateChannels}
+                    virtual={false}
                   />
                 </Form.Item>
               )}
@@ -681,7 +811,7 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
                 <Typography.Text strong>{t('settings.notificationTemplate.contentEditor')}</Typography.Text>
                 <Space size={4}>
                   <Typography.Text type="secondary">
-                    {t('settings.notificationTemplate.editingVersion')}：{t(activeChannelConfig.labelKey)}
+                    {t('settings.notificationTemplate.editingVersion')}：{activeInstanceChannel?.name || (activeChannelConfig.labelKey ? t(activeChannelConfig.labelKey) : activeContent.channel_type)}
                   </Typography.Text>
                   <Tag>
                     {activeChannelConfig.editorMode === 'html'
@@ -692,19 +822,27 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
                   </Tag>
                 </Space>
               </div>
-              {isOperationTemplate ? <div className="my-3"><Tag>{t(activeChannelConfig.labelKey)}</Tag></div> : (
+              {isOperationTemplate ? (
+                <div className="my-3">
+                  <Tag>{activeInstanceChannel?.name || (activeChannelConfig.labelKey ? t(activeChannelConfig.labelKey) : activeContent.channel_type)}</Tag>
+                </div>
+              ) : (
                 <Tabs
                   activeKey={activeChannel}
                   onChange={setActiveChannel}
                   items={contents.map((content) => {
-                    const channel = getNotificationTemplateChannel(content.channel_type) || NOTIFICATION_TEMPLATE_CHANNELS[0];
-                    return { key: content.channel_type, label: t(channel.labelKey) };
+                    const instance = channels.find((channel) => channel.id === content.channel_id);
+                    const channel = getNotificationTemplateChannel(content.channel_type);
+                    return {
+                      key: contentTabKey(content),
+                      label: instance?.name || (channel ? t(channel.labelKey) : content.channel_type),
+                    };
                   })}
                 />
               )}
               <div className="mb-3 flex flex-wrap items-center gap-2">
                 <Typography.Text type="secondary">{t('settings.notificationTemplate.variables')}：</Typography.Text>
-                <ChannelColorTip channelType={activeChannel} onInsert={insertVariable} />
+                <ChannelColorTip channelType={activeContent.channel_type} onInsert={insertVariable} />
                 {visibleVariables.map((variable) => {
                   const used = usedVariablePaths.has(variable.path);
                   return (
@@ -747,39 +885,107 @@ export default function TemplateEditor({ templateId }: TemplateEditorProps) {
                   />
                 )}
               </div>
-              {activeChannelConfig.hasSubject && (
-                <div className="mb-3">
-                  <Typography.Text>{t('settings.notificationTemplate.subject')}</Typography.Text>
-                  <Input
-                    ref={subjectInputRef}
-                    className="mt-1"
-                    value={activeContent.subject_template}
-                    maxLength={SUBJECT_TEMPLATE_MAX_LENGTH}
-                    onFocus={() => {
-                      insertTargetRef.current = 'subject';
-                    }}
-                    onChange={(event) => updateContent({ subject_template: event.target.value })}
-                  />
+              {isParameterPage ? (
+                <div className="flex flex-col gap-3">
+                  <Typography.Text type="secondary">{t('settings.notificationTemplate.parameterHint')}</Typography.Text>
+                  {parameterMismatch && (
+                    <Alert
+                      type="warning"
+                      showIcon
+                      message={t('settings.notificationTemplate.parameterMismatch')}
+                      action={(
+                        <Button
+                          size="small"
+                          onClick={() => {
+                            if (!activeInstanceChannel || !parameterTemplates) return;
+                            updateContent({
+                              parameter_templates: rebuildParameterTemplates(parameterTemplates, activeInstanceChannel),
+                            });
+                          }}
+                        >
+                          {t('settings.notificationTemplate.regenerateParameters')}
+                        </Button>
+                      )}
+                    />
+                  )}
+                  {parameterTemplates?.mode === 'named' && !Array.isArray(parameterTemplates.values)
+                    ? Object.entries(parameterTemplates.values).map(([name, value]) => (
+                      <div key={name}>
+                        <Typography.Text>{name}</Typography.Text>
+                        <Input
+                          className="mt-1"
+                          aria-label={name}
+                          value={value}
+                          onFocus={() => {
+                            parameterFocusRef.current = name;
+                          }}
+                          onChange={(event) => updateContent({
+                            parameter_templates: {
+                              mode: 'named',
+                              values: { ...parameterTemplates.values, [name]: event.target.value },
+                            },
+                          })}
+                        />
+                      </div>
+                    ))
+                    : (Array.isArray(parameterTemplates?.values) ? parameterTemplates.values : []).map((value, index) => (
+                      <div key={index}>
+                        <Typography.Text>
+                          {t('settings.notificationTemplate.parameterSlot', undefined, { index: index + 1 })}
+                        </Typography.Text>
+                        <Input
+                          className="mt-1"
+                          aria-label={t('settings.notificationTemplate.parameterSlot', undefined, { index: index + 1 })}
+                          value={value}
+                          onFocus={() => {
+                            parameterFocusRef.current = index;
+                          }}
+                          onChange={(event) => {
+                            const values = [...(parameterTemplates?.values as string[] || [])];
+                            values[index] = event.target.value;
+                            updateContent({ parameter_templates: { mode: 'ordered', values } });
+                          }}
+                        />
+                      </div>
+                    ))}
                 </div>
+              ) : (
+                <>
+                  {activeChannelConfig.hasSubject && (
+                    <div className="mb-3">
+                      <Typography.Text>{t('settings.notificationTemplate.subject')}</Typography.Text>
+                      <Input
+                        ref={subjectInputRef}
+                        className="mt-1"
+                        value={activeContent.subject_template}
+                        maxLength={SUBJECT_TEMPLATE_MAX_LENGTH}
+                        onFocus={() => {
+                          insertTargetRef.current = 'subject';
+                        }}
+                        onChange={(event) => updateContent({ subject_template: event.target.value })}
+                      />
+                    </div>
+                  )}
+                  <Typography.Text>{t('settings.notificationTemplate.body')}</Typography.Text>
+                  <AceEditor
+                    onLoad={(editor) => {
+                      bodyEditorRef.current = editor;
+                    }}
+                    className="mt-1 overflow-hidden rounded border border-[var(--color-border-2)]"
+                    mode={activeChannelConfig.editorMode}
+                    theme="github"
+                    width="100%"
+                    height="clamp(360px, calc(100vh - 570px), 640px)"
+                    value={activeContent.body_template}
+                    onFocus={() => {
+                      insertTargetRef.current = 'body';
+                    }}
+                    onChange={(value) => updateContent({ body_template: value })}
+                    wrapEnabled
+                    setOptions={{ showPrintMargin: false, useWorker: false, tabSize: 2 }}
+                  />
+                </>
               )}
-              <Typography.Text>{t('settings.notificationTemplate.body')}</Typography.Text>
-              <AceEditor
-                onLoad={(editor) => {
-                  bodyEditorRef.current = editor;
-                }}
-                className="mt-1 overflow-hidden rounded border border-[var(--color-border-2)]"
-                mode={activeChannelConfig.editorMode}
-                theme="github"
-                width="100%"
-                height="clamp(360px, calc(100vh - 570px), 640px)"
-                value={activeContent.body_template}
-                onFocus={() => {
-                  insertTargetRef.current = 'body';
-                }}
-                onChange={(value) => updateContent({ body_template: value })}
-                wrapEnabled
-                setOptions={{ showPrintMargin: false, useWorker: false, tabSize: 2 }}
-              />
             </Card>
 
             <Card

@@ -72,7 +72,7 @@ import {
 } from '@/app/monitor/hooks/integration/snmpFilterMutex';
 import {
   buildMonitorNodeCacheScope,
-  MONITOR_NODE_PAGE_SIZE
+  fetchAllMonitorNodePages
 } from '@/app/monitor/hooks/integration/fetchMonitorNodePages';
 import { toMonitorNodeOption } from '@/app/monitor/hooks/integration/nodeOptions';
 import BatchEditModal from './batchEditModal';
@@ -1673,14 +1673,23 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const getNodeList = async () => {
     setNodesLoading(true);
     try {
-      const data = await getMonitorNodeList({
-        monitor_plugin_id: Number(pluginId),
-        cloud_region_id: 0,
-        page: 1,
-        page_size: MONITOR_NODE_PAGE_SIZE,
-        is_active: true
-      });
-      const formattedNodes = (data.nodes || []).map((node: any) =>
+      const nodes = await fetchAllMonitorNodePages(
+        async (page, pageSize) => {
+          const data = await getMonitorNodeList({
+            monitor_plugin_id: Number(pluginId),
+            cloud_region_id: 0,
+            page,
+            page_size: pageSize,
+            is_active: true
+          });
+          return {
+            count: data?.count,
+            nodes: data?.nodes || []
+          };
+        },
+        (node: { id?: string | number }) => String(node.id || '')
+      );
+      const formattedNodes = nodes.map((node: any) =>
         toMonitorNodeOption(
           node,
           t('monitor.integrations.hostMonitoringAlreadyConfigured'),

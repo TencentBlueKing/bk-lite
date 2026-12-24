@@ -28,6 +28,7 @@ const {
   appendToolCallArgs,
   appendToolCallChunk,
   mapMessageChunks,
+  splitMessageContent,
   patchToolCall,
   syncSessionChunks,
   upsertTextChunk,
@@ -178,4 +179,18 @@ test('a non-trailing active message retains the compatibility lookup path', () =
 
   assert.equal(next[0].content, 'streaming');
   assert.equal(next[1], trailing);
+});
+
+test('inline notes before consecutive tools never reappear as the final response', () => {
+  const chunks = [
+    { type: 'text', content: 'First' },
+    { type: 'toolCalls', toolCalls: [{ id: 'one' }] },
+    { type: 'text', content: 'Next' },
+    { type: 'toolCalls', toolCalls: [{ id: 'two' }] },
+  ];
+  const split = (content, contentChunks) => splitMessageContent({ content, metadata: { contentChunks } }, true);
+  assert.deepEqual(split('Next', chunks), { timeline: chunks, answerChunks: [] });
+  assert.deepEqual(split('Done', [...chunks, { type: 'text', content: 'Done' }]),
+    { timeline: chunks, answerChunks: ['Done'] });
+  assert.deepEqual(split('Legacy answer', [chunks[1]]).answerChunks, ['Legacy answer']);
 });

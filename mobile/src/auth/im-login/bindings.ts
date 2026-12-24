@@ -2,7 +2,7 @@ import { detectImContainer } from './container';
 import type { PublicLoginBinding } from './types';
 
 const BUILTIN_PROVIDER_KEY = 'bk_lite_builtin';
-const PASSWORD_PROVIDER_KEYS = new Set(['ad']);
+const PASSWORD_PROVIDER_KEYS = new Set(['ad', 'ldap']);
 
 /** OAuth that only works inside the matching IM in-app browser (not system Safari/Chrome). */
 const CONTAINER_BOUND_OAUTH_PROVIDERS = new Set(['wecom']);

@@ -75,7 +75,7 @@ def test_save_to_database_creates_and_updates_builtin_tools():
 def test_sync_sets_system_tags_and_keeps_user_tags():
     cmd = Command()
     SkillTools.objects.create(
-        name="cmdb",
+        name="openapi_http",
         description="old",
         is_build_in=True,
         tags=["other", "search"],
@@ -83,6 +83,8 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
         system_tags=["stale"],
         team=[1],
     )
+    for retired in ("alerts", "log", "cmdb", "job_mgmt", "monitor"):
+        SkillTools.objects.create(name=retired, description="retired", is_build_in=True, team=[1])
     cmd.save_to_database(
         [
             {
@@ -93,10 +95,7 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
                 "params": {},
             }
             for name in (
-                "monitor",
-                "alerts",
-                "log",
-                "cmdb",
+                "openapi_http",
                 "mysql",
                 "oracle",
                 "mssql",
@@ -118,15 +117,11 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
                 "attachment_file",
                 "ops_analysis_dashboard",
                 "mlops",
-                "job_mgmt",
             )
         ]
     )
     expected = {
-        "monitor": ["monitoring_alert", "platform_app"],
-        "alerts": ["monitoring_alert", "platform_app"],
-        "log": ["log", "platform_app"],
-        "cmdb": ["asset", "platform_app"],
+        "openapi_http": ["platform_app"],
         "mysql": ["database"],
         "oracle": ["database"],
         "mssql": ["database"],
@@ -148,25 +143,25 @@ def test_sync_sets_system_tags_and_keeps_user_tags():
         "attachment_file": ["general"],
         "ops_analysis_dashboard": ["general", "platform_app"],
         "mlops": ["platform_app"],
-        "job_mgmt": ["platform_app"],
     }
     for name, system_tags in expected.items():
         assert system_tags_for_tool(name) == system_tags
         obj = SkillTools.objects.get(name=name, is_build_in=True)
         assert obj.system_tags == system_tags
-        if name != "cmdb":
+        if name != "openapi_http":
             assert obj.user_tags == []
-    cmdb = SkillTools.objects.get(name="cmdb", is_build_in=True)
-    assert cmdb.user_tags == ["机房"]
-    assert "other" not in cmdb.user_tags
-    assert "search" not in cmdb.user_tags
+    http_tool = SkillTools.objects.get(name="openapi_http", is_build_in=True)
+    assert http_tool.user_tags == ["机房"]
+    assert "other" not in http_tool.user_tags
+    assert "search" not in http_tool.user_tags
+    assert not SkillTools.objects.filter(name__in=("alerts", "log", "cmdb", "job_mgmt", "monitor"), is_build_in=True).exists()
 
-    cmdb.system_tags = ["stale"]
-    cmdb.save(update_fields=["system_tags"])
-    cmd.save_to_database([{"id": "cmdb", "name": "cmdb", "description": "CMDB", "tools": [], "params": {}}])
-    cmdb.refresh_from_db()
-    assert cmdb.system_tags == ["asset", "platform_app"]
-    assert cmdb.user_tags == ["机房"]
+    http_tool.system_tags = ["stale"]
+    http_tool.save(update_fields=["system_tags"])
+    cmd.save_to_database([{"id": "openapi_http", "name": "openapi_http", "description": "OpenAPI", "tools": [], "params": {}}])
+    http_tool.refresh_from_db()
+    assert http_tool.system_tags == ["platform_app"]
+    assert http_tool.user_tags == ["机房"]
 
 
 def test_fallback_tool_tags_include_platform_app_before_persist():
@@ -175,10 +170,10 @@ def test_fallback_tool_tags_include_platform_app_before_persist():
     assert mlops["tags"] == ["platform_app"]
     assert mlops["user_tags"] == []
 
-    job_mgmt = apply_fallback_tool_tags({"name": "job_mgmt"})
-    assert job_mgmt["system_tags"] == ["platform_app"]
-    assert job_mgmt["tags"] == ["platform_app"]
-    assert job_mgmt["user_tags"] == []
+    openapi_http = apply_fallback_tool_tags({"name": "openapi_http"})
+    assert openapi_http["system_tags"] == ["platform_app"]
+    assert openapi_http["tags"] == ["platform_app"]
+    assert openapi_http["user_tags"] == []
 
 
 def test_sync_removes_retired_kubernetes_data_collection_tool():
