@@ -23,7 +23,12 @@ from apps.module_link.dashboard_intent import user_utterance
 # 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
 from apps.operation_analysis.services.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
 from apps.operation_analysis.services.dashboard_origin import explicit_create as _explicit_create
-from apps.operation_analysis.services.dashboard_origin import origin_decision, specified_origin_matches, utterance_selects_source, utterance_supplies_origin
+from apps.operation_analysis.services.dashboard_origin import (
+    origin_decision,
+    specified_origin_matches,
+    utterance_selects_source,
+    utterance_supplies_origin,
+)
 from apps.operation_analysis.services.dashboard_origin import is_confirm as _is_confirm
 from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
 from apps.operation_analysis.services.dashboard_proposal_service import displayable_query
@@ -398,62 +403,30 @@ def _chosen_reusable(text: str, reusable, state: dict | None = None):
     if selected is not None:
         return selected
     if _USE_EXISTING_RE.search(text):
-        unique = _unique_sources(reusable)
+        unique = _unique_sources(source for _, source in reusable)
         if len(unique) == 1:
             return briefs[0]
         return "several"
     return None
 
 
-def _when_several(text, grouped, sources, state, actor, team_id, secrets):
-    """多条都能表达时先选定或直接配置。对上了但原话没圈中时仍让用户选，不说成没有。"""
+def _multiple_source_decision(text, grouped, sources):
+    """同一查询有多个候选时，只返回原话所选范围；响应和状态由调用方处理。"""
     if not any(len(matches) > 1 for matches in grouped):
-        return None, grouped
+        return None, grouped, []
     decision = origin_decision(text, text, [_origin_brief(source) for source in sources])
     if decision["status"] in {"selected", "single"} and decision.get("selected"):
         selected_id = decision["selected"]["id"]
         narrowed = [[source for source in matches if source.id == selected_id] or matches for matches in grouped]
-        return None, narrowed
-    if decision["status"] == "vague":
-        _clear_stage(state)
-        pool = _unique_sources([(None, source) for matches in grouped for source in matches])
-        return (
-            _emit(
-                state,
-                actor,
-                team_id,
-                action="configure",
-                message="没有指定具体来源。直接配置，不要让用户选数据源。没有保存。",
-                choices=[_choice(source) for source in pool],
-                secrets=secrets,
-            ),
-            grouped,
-        )
-    listed = []
-    seen = set()
+        return None, narrowed, []
     pool = [source for matches in grouped for source in matches]
+    if decision["status"] == "vague":
+        return "configure", grouped, pool
     if decision["status"] == "wait" and decision.get("matches"):
-        matched_ids = {item.get("id") for item in decision.get("matches") or []}
+        matched_ids = {item.get("id") for item in decision["matches"]}
         if matched_ids:
             pool = [source for source in pool if source.id in matched_ids] or pool
-    for source in pool:
-        if source.id in seen:
-            continue
-        seen.add(source.id)
-        listed.append(_choice(source))
-    _clear_stage(state)
-    return (
-        _emit(
-            state,
-            actor,
-            team_id,
-            action="choose",
-            message="有多条数据源都能表达。选定后再配，没有保存。",
-            choices=listed,
-            secrets=secrets,
-        ),
-        grouped,
-    )
+    return "choose", grouped, pool
 
 
 def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=None, edit_state_too_long=False) -> dict:
@@ -513,10 +486,26 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             edit_state_too_long,
         )
 
+    def prompt_sources(action, candidates):
+        _clear_stage(state)
+        return _emit(
+            state,
+            actor,
+            team_id,
+            action=action,
+            message=(
+                "没有指定具体来源。直接配置，不要让用户选数据源。没有保存。"
+                if action == "configure"
+                else "有多条数据源都能表达。选定后再配，没有保存。"
+            ),
+            choices=[_choice(source) for source in _unique_sources(candidates)],
+            secrets=secrets,
+        )
+
     grouped = [_express(source_type, intent, query, sources, namespace) for query in queries]
-    several, grouped = _when_several(text, grouped, sources, state, actor, team_id, secrets)
-    if several is not None:
-        return several
+    action, grouped, candidates = _multiple_source_decision(text, grouped, sources)
+    if action:
+        return prompt_sources(action, candidates)
 
     reusable = []
     pending = []
@@ -527,16 +516,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             pending.append(query)
     picked = _chosen_reusable(text, reusable, state)
     if picked == "several":
-        _clear_stage(state)
-        return _emit(
-            state,
-            actor,
-            team_id,
-            action="choose",
-            message="有多条数据源都能表达。选定后再配，没有保存。",
-            choices=[_choice(source) for source in _unique_sources(reusable)],
-            secrets=secrets,
-        )
+        return prompt_sources("choose", (source for _, source in reusable))
     if isinstance(picked, dict):
         wanted = picked.get("id")
         pairs = [(query, source) for query, source in reusable if source.id == wanted]
@@ -548,7 +528,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             action="reuse",
             message="使用已有数据源，没有新增。",
             widgets=[_reuse_widget(query, source) for query, source in pairs],
-            sources=[_public_source(source) for source in _unique_sources(pairs)],
+            sources=[_public_source(source) for source in _unique_sources(source for _, source in pairs)],
             secrets=secrets,
         )
     force = creating
@@ -568,7 +548,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             team_id,
             action="disclose",
             message=message,
-            choices=[_choice(source) for source in _unique_sources(reusable)],
+            choices=[_choice(source) for source in _unique_sources(source for _, source in reusable)],
             secrets=secrets,
         )
     if force and reusable:
@@ -603,7 +583,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             action="reuse",
             message="使用已有数据源，没有新增。",
             widgets=widgets,
-            sources=[_public_source(source) for source in _unique_sources(reusable)],
+            sources=[_public_source(source) for source in _unique_sources(source for _, source in reusable)],
             secrets=secrets,
         )
 
@@ -2181,15 +2161,15 @@ def _origin_brief(source) -> dict:
     }
 
 
-def _unique_sources(pairs):
+def _unique_sources(sources):
     seen = set()
-    sources = []
-    for _, source in pairs:
+    unique = []
+    for source in sources:
         if source.id in seen:
             continue
         seen.add(source.id)
-        sources.append(source)
-    return sources
+        unique.append(source)
+    return unique
 
 
 def _ordered(missing) -> list[str]:
