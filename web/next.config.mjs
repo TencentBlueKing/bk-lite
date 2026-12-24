@@ -63,9 +63,6 @@ const nextConfig = withBundleAnalyzer({
       },
     ];
   },
-  async rewrites() {
-    return [{ source: '/itsp/:path*', destination: '/itsm/:path*' }];
-  },
   experimental: {
     externalDir: true,
     // 16.0.x 稳定版仅允许 Dev 缓存；ForBuild 需 canary / ≥16.3 才可显式开启

@@ -187,13 +187,12 @@ def test_connection_can_be_enabled_before_ticket_contract_is_available(itsm_api_
 @pytest.mark.django_db
 def test_dns_change_at_actual_connection_is_blocked(itsm_api_client):
     save_tested(itsm_api_client, payload())
-    # 只替换外发连接的 socket，保留 ASGI 事件循环的唤醒通道。
-    with patch("socket.getaddrinfo", return_value=[(2, 1, 6, "", ("93.184.216.34", 443))]), patch("apps.alerts.itsm.transport.socket") as transport:
-        transport.getaddrinfo.return_value = [(2, 1, 6, "", ("169.254.169.254", 443))]
+    with patch("socket.getaddrinfo", side_effect=[[(2, 1, 6, "", ("93.184.216.34", 443))], [(2, 1, 6, "", ("169.254.169.254", 443))]]), patch(
+        "socket.socket"
+    ) as sock:
         result = itsm_api_client.post(BASE + "test_connection/", {}, format="json")
         assert result.status_code == 400
-        transport.getaddrinfo.assert_called_once()
-        transport.socket.assert_not_called()
+        sock.assert_not_called()
 
 
 @pytest.mark.django_db

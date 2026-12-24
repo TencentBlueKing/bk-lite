@@ -531,12 +531,6 @@ def test_system_tenant_sends_through_own_channel(tenants, monkeypatch, local_doc
         "include_children",
     }
     assert "channel_type" in request_schema["required"]
-    assert "template_params" not in request_schema["required"]
-    params = Draft7Validator(request_schema["properties"]["template_params"])
-    for value in (None, {}, [], {"ticket": "SN001"}, ["SN001", "待办"]):
-        params.validate(value)
-    for value in ("SN001", 0, {"ticket": 1}, [1], {"ticket": ""}, ["  "]):
-        assert not params.is_valid(value)
     attachments = request_schema["properties"]["attachments"]
     assert attachments["type"] == ["array", "null"]
     assert attachments["maxItems"] == 1

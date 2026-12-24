@@ -100,14 +100,16 @@ export const findMatchedMenuPath = (
   return bestMatch;
 };
 
-export const isImmersiveDesignerPath = (currentPath: string | null): boolean =>
-  Boolean(currentPath && /^\/itsp\/(?:form|workflow)\/designer\/[^/]+$/.test(normalizeMenuPath(currentPath)));
-
+/**
+ * Determine if second layer menu should be rendered in app/layout
+ * Logic: Render menu if first layer does NOT have hasDetail flag
+ * If hasDetail is true, it means second layer is in detail mode and should not be rendered
+ */
 export const shouldRenderSecondLayerMenu = (
   currentPath: string | null,
   menuItems: MenuItem[]
 ): boolean => {
-  if (!currentPath || isImmersiveDesignerPath(currentPath)) return false;
+  if (!currentPath) return false;
 
   const menuPath = findMatchedMenuPath(menuItems, currentPath);
   
@@ -276,8 +278,7 @@ export const resolveSegmentedSelectedUrl = (
   const exact = items.find((menu) => menu.url === pathname)?.url;
   if (exact) return exact;
 
-  const prefix = items.filter((menu) => menu.url && isMenuPathMatch(menu.url, pathname))
-    .reduce<string | undefined>((best, menu) => !best || menu.url.length > best.length ? menu.url : best, undefined);
+  const prefix = items.find((menu) => menu.url && pathname.startsWith(menu.url))?.url;
   if (prefix) return prefix;
 
   const lastSegment = pathname.split('/').filter(Boolean).pop();

@@ -2,12 +2,10 @@ import os
 from functools import wraps
 from typing import Any, Callable, List, Set, Union
 
-from django.views.generic.base import View
-
 from apps.core.logger import logger
 from apps.core.utils.loader import LanguageLoader
-from apps.core.utils.module_scope import client_id_from_package
 from apps.core.utils.web_utils import WebUtils
+from django.views.generic.base import View
 
 
 def _get_loader(request) -> LanguageLoader:
@@ -101,7 +99,19 @@ class HasPermission(object):
 
     def _get_user_permissions(self, request, app_name: str) -> Set[str]:
         """获取用户在指定app下的权限集合"""
-        app_name = self.app_name or client_id_from_package(app_name)
+        app_name_map = {
+            "system_mgmt": "system-manager",
+            "node_mgmt": "node",
+            "console_mgmt": "ops-console",
+            "alerts": "alarm",
+            "operation_analysis": "ops-analysis",
+            "job_mgmt": "job",
+            "patch_mgmt": "patch",
+        }
+        if not self.app_name:
+            app_name = app_name_map.get(app_name, app_name)
+        else:
+            app_name = self.app_name
 
         user_permissions = getattr(request.user, "permission", set())
 
