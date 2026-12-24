@@ -7,7 +7,7 @@ import {
   getDeletableSubtreeKeys,
   cleanSelectedKeys,
   isNodeDisabled
-} from './role-tree-utils';
+} from '@/app/system-manager/utils/roleTreeUtils';
 import TransferTreePanel from '@/app/system-manager/components/system-manager-transfer-tree-panel';
 
 interface NodeHandlers {

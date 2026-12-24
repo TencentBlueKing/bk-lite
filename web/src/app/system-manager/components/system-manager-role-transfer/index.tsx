@@ -10,10 +10,12 @@ import {
   filterTreeData,
   getSubtreeKeys,
   getAllKeys,
-  filterTreeNode,
-  getSearchExpandedKeys,
   getAllLeafNodes,
   type FlattenedRole
+} from '@/app/system-manager/utils/roleTreeUtils';
+import {
+  filterTreeNode,
+  getSearchExpandedKeys,
 } from './role-tree-utils';
 
 const areKeysEqual = (left: React.Key[], right: React.Key[]) => {

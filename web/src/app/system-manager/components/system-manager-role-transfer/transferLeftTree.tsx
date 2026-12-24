@@ -4,9 +4,9 @@ import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
   isFullySelected,
   processLeftTreeData,
-  isNodeDisabled
-} from './role-tree-utils';
-import { getSelectableLeafKeys } from '@/app/system-manager/utils/roleTreeUtils';
+  isNodeDisabled,
+  getSelectableLeafKeys,
+} from '@/app/system-manager/utils/roleTreeUtils';
 import TransferTreePanel from '@/app/system-manager/components/system-manager-transfer-tree-panel';
 
 const hasKey = (keys: React.Key[], targetKey: React.Key) =>
