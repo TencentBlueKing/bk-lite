@@ -3,7 +3,6 @@ import { createUniqueColorGenerator } from '@/utils/chartStyle';
 import { MetricItem, ListItem, UserProfile } from "@/app/mlops/types";
 import type { Group } from '@/types';
 import { useChartTime } from '@/hooks/useChartTime';
-import dayjs from "dayjs";
 
 export const isStringArray = isJsonArray;
 
@@ -51,37 +50,6 @@ export const calculateMetrics = (data: any[], key = 'value1') => {
     sumValue,
     latestValue,
   };
-};
-
-// 导出文件为csv
-export const exportToCSV = (data: any[], columns: string[]) => {
-  // 1. 生成表头
-  const headers = columns.join(',');
-  // 2. 生成数据行
-  const rows = data.map(row =>
-    columns.map(col => {
-      let value = row[col] || 0;
-      if (col === 'timestamp' && value) {
-        // 支持秒或毫秒时间戳
-        value = dayjs(
-          typeof value === 'number'
-            ? (value.toString().length === 10 ? value * 1000 : value)
-            : value
-        ).format('YYYY-MM-DD HH:mm:ss');
-      }
-      // 处理逗号、引号等特殊字符
-      if (typeof value === 'string' && (value.includes(',') || value.includes('"'))) {
-        return `"${value.replace(/"/g, '""')}"`;
-      }
-      return value ?? '';
-    }).join(',')
-  );
-  // 3. 合并为完整 CSV 字符串
-  const csvContent = [headers, ...rows].join('\n');
-
-  // 4. 创建 Blob 并下载
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  return blob;
 };
 
 export const getName = (targetID: string, data: UserProfile[] | null) => {

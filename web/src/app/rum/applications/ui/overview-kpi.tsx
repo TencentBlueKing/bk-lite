@@ -103,34 +103,3 @@ export function CatalogKpi({
     />
   );
 }
-
-export function SessionKpi({
-  total,
-  errored,
-  medianDuration,
-  onToggleErrors,
-}: {
-  total: number;
-  errored: number;
-  medianDuration: string;
-  onToggleErrors?: () => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <RumMetricGrid
-      cells={[
-        { value: String(total), label: t('rum.sessions.kpi.total', '全部会话') },
-        {
-          value: String(errored),
-          label: t('rum.sessions.kpi.errored', '错误会话'),
-          tone: errored > 0 ? 'danger' : 'success',
-          onClick: onToggleErrors,
-        },
-        {
-          value: medianDuration,
-          label: t('rum.sessions.kpi.medianDuration', '中位时长'),
-        },
-      ]}
-    />
-  );
-}

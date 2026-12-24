@@ -1,14 +1,10 @@
 'use client';
 
-import { CloseOutlined } from '@ant-design/icons';
-import { Button, Tag } from 'antd';
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 
 import type { NodeTarget, TargetListResponse, TargetSource } from '../lib/types';
-import { WorkflowPermission } from './workflow-permission';
 
 const API = '/workflow/api';
 
@@ -85,68 +81,4 @@ export function useResolvedTargets(ids: string[]) {
   );
 
   return { items, records, loading, mergeRecords };
-}
-
-export function JobSelectedTargets({
-  value,
-  knownRecords,
-  readOnly,
-  onChange,
-  onSelectClick,
-  selectLabel,
-  extra,
-}: {
-  value: string[];
-  knownRecords?: Record<string, NodeTarget>;
-  readOnly?: boolean;
-  onChange?: (value: string[]) => void;
-  onSelectClick?: () => void;
-  selectLabel?: string;
-  extra?: ReactNode;
-}) {
-  const { t } = useTranslation();
-  const { items, loading, mergeRecords } = useResolvedTargets(value);
-
-  useEffect(() => {
-    if (!knownRecords) return;
-    mergeRecords(Object.values(knownRecords));
-  }, [knownRecords, mergeRecords]);
-
-  const resolvedItems = value.map((id, index) => items[index] || knownRecords?.[id] || null);
-
-  return <div className="flex flex-col gap-2">
-    {value.length ? <div className="flex flex-wrap gap-2 rounded-md border border-[var(--color-border-1)] bg-[var(--color-fill-1)] px-3 py-2">
-      {value.map((id, index) => {
-        const target = resolvedItems[index];
-        const label = target?.name || fallbackTargetLabel(id, t);
-        const secondary = target?.ip || '';
-        return <Tag
-          key={id}
-          className="m-0 inline-flex max-w-full items-center gap-1 !px-2 !py-1 !text-sm"
-          closable={!readOnly}
-          onClose={(event) => {
-            event.preventDefault();
-            onChange?.(value.filter((item) => item !== id));
-          }}
-          closeIcon={!readOnly ? <CloseOutlined className="text-[10px]" /> : undefined}
-        >
-          <span className="truncate font-medium text-[var(--color-text-1)]" title={secondary ? `${label} (${secondary})` : label}>
-            {label}
-          </span>
-          {secondary ? <span className="truncate font-mono text-[11px] text-[var(--color-text-3)]">{secondary}</span> : null}
-        </Tag>;
-      })}
-      {loading && value.some((id, index) => !resolvedItems[index]) ? <span className="text-xs text-[var(--color-text-3)]">{t('common.loading', '加载中…')}</span> : null}
-    </div> : <div className="rounded-md border border-dashed border-[var(--color-border-2)] px-3 py-2 text-sm text-[var(--color-text-3)]">
-      {t('workflowOrchestration.launch.selectHosts', '请选择目标主机')}
-    </div>}
-    <div className="flex flex-wrap items-center gap-2">
-      {onSelectClick && !readOnly ? <WorkflowPermission operation="Edit">
-        <Button type="default" onClick={onSelectClick}>
-          {selectLabel || t('workflowOrchestration.editor.selectTargets', '选择主机')}
-        </Button>
-      </WorkflowPermission> : null}
-      {extra}
-    </div>
-  </div>;
 }

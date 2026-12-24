@@ -148,37 +148,6 @@ export const buildChartRoleFields = (
   return [];
 };
 
-export const chartRoleValuePaths = (
-  chartType: string,
-): Array<string | string[]> => {
-  const configured = buildChartRoleFields(chartType, (key) => key, true);
-  if (configured.length > 0) {
-    return configured.map((role) => role.name);
-  }
-  if (chartType === 'topN') {
-    return ['topNLabelField', 'topNValueField'];
-  }
-  if (chartType === 'nodeGraph') {
-    return [
-      'nodeGraphSourceField',
-      'nodeGraphTargetField',
-      'nodeGraphValueField',
-      'nodeGraphTargetPortField',
-    ];
-  }
-  if (chartType === 'cardList') {
-    return [
-      ['cardList', 'titleField'],
-      ['cardList', 'descriptionField'],
-      ['cardList', 'badgeField'],
-      ['cardList', 'trailingPrimaryField'],
-      ['cardList', 'trailingSecondaryField'],
-      ['cardList', 'leading', 'field'],
-    ];
-  }
-  return [];
-};
-
 export const ChartRoleFieldsSection: React.FC<ChartRoleFieldsSectionProps> = ({
   t,
   selectedDataSource,
