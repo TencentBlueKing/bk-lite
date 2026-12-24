@@ -854,3 +854,21 @@ def test_monitor_alert_sources_ignore_saved_instance_filters():
         )
         assert resolved["monitor_object_id"] == ["12", "18"]
         assert "instance_ids" not in resolved
+
+
+def test_monitor_metrics_option_source_uses_fixed_compact_param():
+    from apps.operation_analysis.views.datasource_view import _resolve_request_params
+
+    data = json.loads(SEED.read_text(encoding="utf-8"))
+    source = next(item for item in data if item.get("key") == "监控指标列表::monitor/monitor_metrics")
+    compact = next(param for param in source["params"] if param["name"] == "compact")
+    assert compact["filterType"] == "fixed"
+    assert compact["value"] == "true"
+    option_label = next(field for field in source["field_schema"] if field["key"] == "option_label")
+    assert option_label["title"] == "选项名"
+    resolved = _resolve_request_params(
+        SimpleNamespace(rest_api=source["rest_api"], params=source["params"]),
+        {"monitor_obj_id": "12"},
+    )
+    assert resolved["monitor_obj_id"] == "12"
+    assert resolved["compact"] == "true"
