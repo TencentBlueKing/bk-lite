@@ -3,7 +3,6 @@ import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Cookies from 'js-cookie';
 import { Alert, Form, Button, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
-import type { MenuProps } from 'antd';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -111,6 +110,7 @@ import {
 import { getSnmpInterfaceFilterModePatch } from '@/app/monitor/hooks/integration/snmpInterfaceFilterMode';
 import { countAccessAssets } from '@/utils/assetRows';
 import { mergeImportedAssetRows } from './automaticAssetCount';
+import { useCollectionRows } from '@/components/collection-rows/useCollectionRows';
 import {
   applyNodeIdToEmptyRows,
   buildAgentRowsFromNodes,
@@ -311,7 +311,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [pluginMetricNames, setPluginMetricNames] = useState<string[]>([]);
   const policyGroupJoin = Form.useWatch('policy_group_join', form);
   const policyGroupId = Form.useWatch('policy_group_id', form);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [activeTrialRowKey, setActiveTrialRowKey] = useState<string>('');
   const [collectDetectTasks, setCollectDetectTasks] = useState<
     Record<string, CollectDetectState>
@@ -320,8 +319,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     Record<string, ReturnType<typeof setTimeout>>
   >({});
   const activeCollectDetectFingerprintRef = useRef<Record<string, string>>({});
-  const batchEditModalRef = useRef<any>(null);
-  const excelImportModalRef = useRef<any>(null);
 
   const clearCollectDetectState = () => {
     Object.values(collectDetectTimersRef.current).forEach(clearTimeout);
@@ -1199,7 +1196,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     }
     const selectedRows = getRowsForBatchCollectDetect(
       dataSource,
-      selectedRowKeys
+      batch.selectedRowKeys
     );
     const runnableRows = selectedRows.filter((row) => getRowNodeId(row));
     if (!runnableRows.length) {
@@ -1598,6 +1595,26 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     storedScriptForm
   ]);
 
+  const batch = useCollectionRows({
+    rows: dataSource,
+    setRows: setDataSource,
+    rowKey: 'key',
+    initialRow: initTableItems,
+    columns: visibleTableColumns,
+    nodeList,
+    pluginName: pluginDisplayName,
+    groupIds: groupId,
+    extraBatchAction: supportCollectDetect && !isScriptTemplate
+      ? {
+        key: 'batchCollectDetect',
+        label: t('monitor.integrations.collectDetectBatch'),
+        onClick: handleBatchCollectDetect
+      }
+      : undefined,
+    mergeImportedRows: (existing, imported) =>
+      mergeImportedAssetRows(existing, imported, visibleTableColumns, initTableItems)
+  });
+
   const handleAdd = (key: string) => {
     const index = dataSource.findIndex((item) => item.key === key);
     const newData = {
@@ -1621,76 +1638,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     const updatedData = dataSource.filter((item) => item.key !== key);
     setDataSource(updatedData);
     // 同步清理已删除行的选中状态
-    setSelectedRowKeys((prev) => prev.filter((k) => k !== key));
-  };
-
-  const handleBatchDelete = () => {
-    confirm({
-      title: t('common.prompt'),
-      content: t('monitor.integrations.batchDeleteConfirm'),
-      centered: true,
-      onOk() {
-        const updatedData = dataSource.filter(
-          (item) => !selectedRowKeys.includes(item.key as string)
-        );
-        // 如果删除后为空，保留一条空行
-        if (updatedData.length === 0) {
-          const newData = {
-            ...initTableItems,
-            key: uuidv4()
-          };
-          setDataSource([newData]);
-        } else {
-          setDataSource(updatedData);
-        }
-        setSelectedRowKeys([]);
-      }
-    });
-  };
-
-  const handleBatchEdit = () => {
-    batchEditModalRef.current?.showModal({
-      columns: visibleTableColumns,
-      nodeList
-    });
-  };
-
-  const handleBatchEditSuccess = (editedFields: any) => {
-    const updatedData = dataSource.map((item) => {
-      if (selectedRowKeys.includes(item.key as string)) {
-        return {
-          ...item,
-          ...editedFields
-        };
-      }
-      return item;
-    });
-    setDataSource(updatedData);
-  };
-
-  const handleImport = () => {
-    excelImportModalRef.current?.showModal({
-      title: t('monitor.integrations.importData'),
-      columns: visibleTableColumns,
-      nodeList,
-      pluginName: pluginDisplayName
-    });
-  };
-
-  const handleImportSuccess = (importedData: any[]) => {
-    const newRows = importedData.map((row) => ({
-      ...row,
-      key: uuidv4(),
-      group_ids: row.group_ids || groupId
-    }));
-    setDataSource(
-      mergeImportedAssetRows(
-        dataSource,
-        newRows,
-        visibleTableColumns,
-        initTableItems
-      )
-    );
+    batch.setSelectedRowKeys((prev) => prev.filter((k) => k !== key));
   };
 
   const handleAddUnusedAgentNodes = () => {
@@ -1720,43 +1668,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         );
       }
     });
-  };
-
-  const batchMenuItems: MenuProps['items'] = [
-    ...(supportCollectDetect && !isScriptTemplate
-      ? [
-        {
-          key: 'batchCollectDetect',
-          label: t('monitor.integrations.collectDetectBatch')
-        }
-      ]
-      : []),
-    {
-      key: 'batchEdit',
-      label: t('common.batchEdit')
-    },
-    {
-      key: 'batchDelete',
-      label: t('common.batchDelete'),
-      disabled: dataSource.length === 1
-    }
-  ];
-
-  const handleBatchMenuClick: MenuProps['onClick'] = (e) => {
-    if (e.key === 'batchCollectDetect') {
-      handleBatchCollectDetect();
-    } else if (e.key === 'batchEdit') {
-      handleBatchEdit();
-    } else if (e.key === 'batchDelete') {
-      handleBatchDelete();
-    }
-  };
-
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (newSelectedRowKeys: React.Key[]) => {
-      setSelectedRowKeys(newSelectedRowKeys);
-    }
   };
 
   const getNodeList = async () => {
@@ -2328,16 +2239,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           <Button
             icon={<UploadOutlined />}
             type="primary"
-            onClick={handleImport}
+            onClick={batch.openImport}
           >
             {t('common.import')}
           </Button>
           <Dropdown
-            menu={{
-              items: batchMenuItems,
-              onClick: handleBatchMenuClick
-            }}
-            disabled={!selectedRowKeys.length}
+            menu={batch.menu}
+            disabled={!batch.selectedRowKeys.length}
           >
             <Button>
               {t('monitor.integrations.batchOperation')}
@@ -2371,7 +2279,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           columns={columns}
           rowKey="key"
           pagination={false}
-          rowSelection={rowSelection}
+          rowSelection={batch.rowSelection}
         />
       </Form.Item>
       {isScriptTemplate && (
@@ -2578,14 +2486,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           </p>
         )}
       </Modal>
-      <BatchEditModal
-        ref={batchEditModalRef}
-        onSuccess={handleBatchEditSuccess}
-      />
-      <ExcelImportModal
-        ref={excelImportModalRef}
-        onSuccess={handleImportSuccess}
-      />
+      <BatchEditModal {...batch.editModalProps} />
+      <ExcelImportModal {...batch.importModalProps} />
     </Spin>
   );
 };
