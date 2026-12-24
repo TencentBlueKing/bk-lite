@@ -2188,6 +2188,14 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             result = {**result, "instance": self._transport_layout_instance(instance)}
         return WebUtils.response_success(result)
 
+    @action(detail=False, methods=["get"], url_path="rack_placeable_models")
+    @HasPermission("asset_info-Add,asset_info-Edit")
+    def rack_placeable_models(self, request):
+        """机柜可上架模型：同时具备机柜 contains 关联和起始 U、占用 U 字段。"""
+        from apps.cmdb.services.rack_placeable import list_rack_placeable_models
+
+        return WebUtils.response_success({"items": list_rack_placeable_models()})
+
     @action(detail=False, methods=["get"], url_path="rack_room_layout_candidates")
     @HasPermission("asset_info-Add,asset_info-Edit")
     def rack_room_layout_candidates(self, request):
