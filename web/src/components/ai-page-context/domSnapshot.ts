@@ -2,6 +2,19 @@ import { isSecretControl, isSecretFieldLabel, readVisibleFormFacts } from './sec
 
 export const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
 
+export const isHidden = (element: Element | null): boolean => {
+  for (let node: Element | null = element; node; node = node.parentElement) {
+    if (!(node instanceof HTMLElement)) continue;
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return true;
+    const display = node.style.display || (typeof getComputedStyle === 'function' ? getComputedStyle(node).display : '');
+    if (display === 'none') return true;
+  }
+  return false;
+};
+
+export const normalizedPathname = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) =>
+  pathname.endsWith('/') ? pathname : `${pathname}/`;
+
 const ACTION_HEADER = /详情|关闭|Detail|Close|操作|编辑|删除|Edit|Delete/;
 const OVERLAY_BODY_BUDGET = 3500;
 const OVERLAY_SECTION_ID = 'page-overlay';

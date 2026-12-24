@@ -4,7 +4,7 @@ import type {
   PageContextMessage,
   PageContextToolkit,
 } from '@/components/ai-page-context/types';
-import { readTreeLines, treeSection } from '@/components/ai-page-context/domSnapshot';
+import { cleanLabel, readTreeLines, treeSection } from '@/components/ai-page-context/domSnapshot';
 import { fingerprintAlertListRows } from './alertListStamp';
 
 const TITLE_PREFIX = 'monitor-alert:';
@@ -12,7 +12,6 @@ const HOST_TABS = new Set(['activeAlarms', 'historicalAlarms']);
 const COUNT_PLACEHOLDER = /已选\s*\d+\s*项/;
 const EMPTY_HINT = /暂无数据|无数据|No [Dd]ata/;
 
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
 const listRoot = () => document.querySelector<HTMLElement>('[class*="alarmList"]');
 
 const activeHostTab = (): string => {
