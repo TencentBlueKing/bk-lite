@@ -5,33 +5,6 @@ from datetime import datetime, timedelta, timezone
 from apps.rum.services import logsql_stats, session_records
 from apps.rum.services.victoria_client import VictoriaClient, clamp_unit, funnel_reached, parse_event, sparkline_layout
 
-# Align with web/src/app/rum/lib/cwv.ts good / needs-improvement upper bounds.
-_CWV_BOUNDS = {
-    "lcp": (2500.0, 4000.0),
-    "inp": (200.0, 500.0),
-    "cls": (0.1, 0.25),
-}
-
-
-def _cwv_bucket(metric: str, value: float) -> str:
-    bounds = _CWV_BOUNDS.get(metric)
-    if not bounds or value <= 0:
-        return "missing"
-    good, poor = bounds
-    if value <= good:
-        return "good"
-    if value <= poor:
-        return "needsImprove"
-    return "poor"
-
-
-def _ua_is_mobile(ua: str) -> bool:
-    text = ua or ""
-    if "iPad" in text or "Tablet" in text or "PlayBook" in text:
-        return False
-    return bool("Mobile" in text or "Android" in text or "iPhone" in text or "iPod" in text or "Windows Phone" in text)
-
-
 class VictoriaAnalytics:
     """Analytics over VictoriaLogs LogsQL."""
 
