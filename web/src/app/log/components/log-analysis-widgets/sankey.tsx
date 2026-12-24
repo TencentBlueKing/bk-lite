@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { Spin } from 'antd';
 import ReactEcharts from 'echarts-for-react';
-import { formatNumericValue } from '@/app/log/components/log-analysis-widgets/runtime';
+import { formatNumericValue } from '@/app/log/utils/common';
 import ChartSurface from '@/components/chart-surface';
 import { renderEChartsTooltipCard } from '@/components/echarts-tooltip-card';
 import useChartColors from '@/hooks/useChartColors';

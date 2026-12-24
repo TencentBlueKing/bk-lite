@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { ChartDataTransformer } from '@/app/log/components/log-analysis-widgets/runtime';
+import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import ChartSurface from '@/components/chart-surface';
 import useChartColors from '@/hooks/useChartColors';
 

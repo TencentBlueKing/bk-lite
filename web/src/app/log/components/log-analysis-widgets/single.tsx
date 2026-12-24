@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import AutoFitMetricValue from '@/components/auto-fit-metric-value';
 import ChartSurface from '@/components/chart-surface';
-import { formatNumericValue } from '@/app/log/components/log-analysis-widgets/runtime';
+import { formatNumericValue } from '@/app/log/utils/common';
 
 export interface LogAnalysisSingleProps {
   rawData: any;

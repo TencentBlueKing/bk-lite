@@ -1,5 +1,5 @@
 import React from 'react';
-import { ChartDataTransformer } from '@/app/log/components/log-analysis-widgets/runtime';
+import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import TimeSeriesComposedChart, {
   formatCompactAxisValue,
 } from '@/components/time-series-composed-chart';

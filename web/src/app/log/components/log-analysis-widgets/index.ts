@@ -16,10 +16,8 @@ export { default as LogAnalysisSummaryBreakdownPie } from '@/app/log/components/
 export { default as LogAnalysisTable } from '@/app/log/components/log-analysis-widgets/table';
 export { default as LogMessagePreview } from '@/app/log/components/log-message-preview';
 
-export {
-  ChartDataTransformer,
-  formatNumericValue,
-} from '@/app/log/components/log-analysis-widgets/runtime';
+export { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
+export { formatNumericValue } from '@/app/log/utils/common';
 
 export type { LogAnalysisBarLineProps } from '@/app/log/components/log-analysis-widgets/bar-line';
 export type { LogAnalysisHeatmapProps } from '@/app/log/components/log-analysis-widgets/heatmap';
@@ -34,10 +32,9 @@ export type { LogAnalysisSingleProps } from '@/app/log/components/log-analysis-w
 export type { LogAnalysisTableProps } from '@/app/log/components/log-analysis-widgets/table';
 export type {
   ChartDataItem,
-  DashboardBarChartProps,
   LineBarChartData,
   LineChartConfig,
   PieChartData,
   SeriesDataItem,
-  TableDataItem,
-} from '@/app/log/components/log-analysis-widgets/types';
+} from '@/app/log/utils/chartDataTransform';
+export type { DashboardBarChartProps, TableDataItem } from '@/app/log/components/log-analysis-widgets/types';
