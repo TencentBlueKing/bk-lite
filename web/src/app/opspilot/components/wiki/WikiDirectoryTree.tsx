@@ -167,7 +167,6 @@ const WikiDirectoryTree: React.FC<WikiDirectoryTreeProps> = ({
       .sort((left, right) => left.name.localeCompare(right.name, "zh"));
 
     const toTreeNode = (directory: WikiDirectoryNode): TreeDataNode => {
-      const isUnclassified = directory.id === unclassifiedDirectoryId;
       const label = formatWikiDirectoryLabel(t, directory);
       const childDirectories = [...(directory.children || [])].sort(
         compareDirectories,

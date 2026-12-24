@@ -58,13 +58,6 @@ const SCRIPT_TYPE_COLOR: Record<ScriptType, string> = {
   powershell: 'purple',
 };
 
-const SCRIPT_TYPE_OPTIONS: { value: ScriptType; label: string }[] = [
-  { value: 'shell', label: 'Shell' },
-  { value: 'python', label: 'Python' },
-  { value: 'bat', label: 'Bat' },
-  { value: 'powershell', label: 'PowerShell' },
-];
-
 interface EnumOptionsEditorProps {
   value?: string[];
   onChange?: (value: string[]) => void;

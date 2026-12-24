@@ -16,7 +16,7 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { DownOutlined, ExportOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 
 import OperateDrawer from '@/components/operate-drawer';
 import CustomTable from '@/components/custom-table';
@@ -45,11 +45,6 @@ import {
   getComplianceObjectBorderColor,
   getComplianceResultPresentation,
 } from './presentation';
-import {
-  buildBaselineComplianceWorkbook,
-  downloadBaselineComplianceWorkbook,
-  sanitizeExportFilename,
-} from './export';
 import styles from './index.module.scss';
 
 interface BaselineSummary {
@@ -117,7 +112,6 @@ export default function BaselineComplianceDetail({
   const [detailsData, setDetailsData] = useState<BaselineComplianceDetailsResponse | null>(null);
   const [objectsLoading, setObjectsLoading] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [assessing, setAssessing] = useState(false);
   const [objectSearch, setObjectSearch] = useState('');
   const [detailSearch, setDetailSearch] = useState('');
@@ -428,37 +422,6 @@ export default function BaselineComplianceDetail({
   const detailRowKey = (row: ComplianceDetailRow) => perspective === 'host'
     ? String((row as BaselineComplianceHostDetail).requirement_id)
     : String((row as BaselineCompliancePatchDetail).target_id);
-  const selectedDetailRows = detailRows.filter((row) => selectedDetailKeys.includes(detailRowKey(row)));
-
-  const exportSelectedDetails = async () => {
-    if (!selectedDetailRows.length || !baseline) return;
-    setExporting(true);
-    try {
-      const workbook = buildBaselineComplianceWorkbook({
-        perspective,
-        rows: selectedDetailRows,
-        translate: t,
-        formatTime: convertToLocalizedTime,
-      });
-      const selectedObjectName = perspective === 'host'
-        ? selectedHost?.name
-        : selectedPatch?.identifier;
-      const timestamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
-      const filename = sanitizeExportFilename([
-        t('patchManager.baseline.complianceDetail.title'),
-        baseline.name,
-        selectedObjectName,
-        t('patchManager.risk.selected'),
-        timestamp,
-      ].filter(Boolean).join('-'));
-      await downloadBaselineComplianceWorkbook(workbook, `${filename}.xlsx`);
-      message.success(t('patchManager.risk.exportSelectedSucceeded'));
-    } catch {
-      message.error(t('common.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
 
   return (
     <OperateDrawer
