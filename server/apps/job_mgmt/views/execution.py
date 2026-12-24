@@ -32,7 +32,7 @@ from apps.job_mgmt.services.execution_stream_service import (
     snapshot_sse_from_results,
     stream_execution_events,
 )
-from apps.job_mgmt.services.instance_permission import filter_manual_execution_results, job_instance_allowed
+from apps.job_mgmt.services.instance_permission import denied_manual_target_ids, filter_manual_execution_results, job_instance_allowed
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.team_authz import normalize_authorized_team_ids
 from apps.job_mgmt.views.instance_access import authorize_job_instance
@@ -166,7 +166,6 @@ class JobExecutionViewSet(AuthViewSet):
         target_ids = [item.get("target_id") for item in target_list or [] if isinstance(item, dict) and item.get("target_id")]
         targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
         visible_targets = []
-        denied_ids = []
         for item in target_list or []:
             target_id = item.get("target_id") if isinstance(item, dict) else None
             target = targets.get(target_id)
@@ -174,9 +173,7 @@ class JobExecutionViewSet(AuthViewSet):
                 continue
             if job_instance_allowed(user, current_team, "target", target, operate=False, include_children=include_children):
                 visible_targets.append(item)
-            else:
-                denied_ids.append(target.id)
-        return visible_targets, denied_ids
+        return visible_targets, denied_manual_target_ids(user, current_team, target_list, include_children=include_children)
 
     def _visible_manual_targets(self, request, target_list):
         visible_targets, _denied_ids = self._manual_target_access(request, target_list)

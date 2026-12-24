@@ -30,8 +30,10 @@ from apps.job_mgmt.services.execution_cancellation_service import (
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
 from apps.job_mgmt.services.instance_permission import (
     actor_instance_allowed,
+    denied_manual_target_ids,
     filter_actor_queryset,
     filter_manual_execution_results,
+    is_automation_team_scoped_actor,
     job_instance_allowed,
     load_actor_user,
 )
@@ -1211,12 +1213,16 @@ def _automation_permission_actor(actor, team_id):
 
 
 def _automation_user_denied(actor):
+    if is_automation_team_scoped_actor(actor):
+        return None
     if load_actor_user(actor) is None:
         return {"result": False, "message": "无权访问当前组织的作业资源"}
     return None
 
 
 def _filter_automation_queryset(queryset, actor, permission_key, team_ids):
+    if is_automation_team_scoped_actor(actor):
+        return queryset
     if load_actor_user(actor) is None:
         return queryset.none()
     visible = queryset.none()
@@ -1227,7 +1233,7 @@ def _filter_automation_queryset(queryset, actor, permission_key, team_ids):
 
 
 def _automation_manual_targets_allowed(actor, team_ids, target_source, target_list, *, operate):
-    if target_source != "manual":
+    if target_source != "manual" or is_automation_team_scoped_actor(actor):
         return True
     target_ids = [item.get("target_id") for item in target_list or [] if isinstance(item, dict) and item.get("target_id")]
     for target in Target.objects.filter(id__in=target_ids):
@@ -1339,14 +1345,17 @@ def execute_automation_template_local(data: dict, actor_context: dict):
         return {"result": False, "message": target_scope_error}
 
     template_id = script_id or playbook_id
-    permission_user = load_actor_user(actor)
-    if permission_user is None:
-        return {"result": False, "message": "无权访问当前组织的作业资源"}
-    permission_scope = {
-        "permission_user": permission_user,
-        "permission_team": next(iter(requested_team_ids)),
-        "include_children": False,
-    }
+    if is_automation_team_scoped_actor(actor):
+        permission_scope = {}
+    else:
+        permission_user = load_actor_user(actor)
+        if permission_user is None:
+            return {"result": False, "message": "无权访问当前组织的作业资源"}
+        permission_scope = {
+            "permission_user": permission_user,
+            "permission_team": next(iter(requested_team_ids)),
+            "include_children": False,
+        }
     if not _automation_manual_targets_allowed(actor, requested_team_ids, target_source, target_list, operate=True):
         return {"result": False, "message": "无权在目标组织执行作业"}
     try:
@@ -1554,6 +1563,8 @@ def get_automation_execution_detail_local(data: dict, actor_context: dict):
     if execution is None:
         return {"result": False, "message": job_message(None, "error.task_not_found_or_denied", "Task not found or access denied")}
     payload = _build_job_detail_payload(execution, include_sensitive=True)
+    if is_automation_team_scoped_actor(actor):
+        return {"result": True, "data": payload}
     user = load_actor_user(actor)
     team_id = next(iter(actor["authorized_team_ids"]), None)
     if execution.script_id and not job_instance_allowed(user, team_id, "script", execution.script, operate=False):
@@ -1567,9 +1578,10 @@ def get_automation_execution_detail_local(data: dict, actor_context: dict):
             if target is not None and job_instance_allowed(user, team_id, "target", target, operate=False):
                 visible_targets.append(item)
         payload["target_list"] = visible_targets
-        visible_id_set = {item.get("target_id") for item in visible_targets if isinstance(item, dict) and item.get("target_id")}
-        denied_ids = [target_id for target_id in targets if target_id not in visible_id_set]
-        payload["execution_results"] = filter_manual_execution_results(payload.get("execution_results"), denied_ids)
+        payload["execution_results"] = filter_manual_execution_results(
+            payload.get("execution_results"),
+            denied_manual_target_ids(user, team_id, execution.target_list),
+        )
     return {"result": True, "data": payload}
 
 
@@ -1586,9 +1598,12 @@ def cancel_automation_execution_local(data: dict, actor_context: dict):
     if denied is not None:
         return denied
     execution = _team_owned_queryset(JobExecution, actor["authorized_team_ids"]).filter(id=task_id).first()
-    if execution is None or not any(
-        actor_instance_allowed(_automation_permission_actor(actor, team_id), "job_execution", execution, operate=True)
-        for team_id in actor["authorized_team_ids"]
+    if execution is None or (
+        not is_automation_team_scoped_actor(actor)
+        and not any(
+            actor_instance_allowed(_automation_permission_actor(actor, team_id), "job_execution", execution, operate=True)
+            for team_id in actor["authorized_team_ids"]
+        )
     ):
         return {"result": False, "message": job_message(None, "error.task_not_found_or_denied", "Task not found or access denied")}
     try:

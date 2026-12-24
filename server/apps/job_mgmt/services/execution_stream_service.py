@@ -30,7 +30,7 @@ def parse_target_key(subject: str, execution_id) -> str:
     """从主题 `job.stream.{id}.{target_key}` 中提取 target_key。"""
     prefix = f"job.stream.{execution_id}."
     if subject.startswith(prefix):
-        return subject[len(prefix):]
+        return subject[len(prefix) :]
     return ""
 
 
@@ -67,13 +67,9 @@ async def snapshot_sse_from_results(results):
     for r in results:
         target_key = r.get("target_key", "")
         if r.get("stdout"):
-            yield format_sse_event(
-                {"target_key": target_key, "stream": "stdout", "line": r.get("stdout", ""), "type": "history"}
-            )
+            yield format_sse_event({"target_key": target_key, "stream": "stdout", "line": r.get("stdout", ""), "type": "history"})
         if r.get("stderr"):
-            yield format_sse_event(
-                {"target_key": target_key, "stream": "stderr", "line": r.get("stderr", ""), "type": "history"}
-            )
+            yield format_sse_event({"target_key": target_key, "stream": "stderr", "line": r.get("stderr", ""), "type": "history"})
     yield "data: [DONE]\n\n"
 
 
@@ -89,15 +85,23 @@ async def _default_message_source(execution_id):  # pragma: no cover
 
 
 async def stream_execution_events(execution_id, target_keys, message_source=None):
-    """SSE 主生成器：回放历史 + 实时 tail，所有目标 done（或源耗尽/出错）即收尾。"""
+    """SSE 主生成器：只转发可见目标事件，全部可见目标 done（或源耗尽/出错）即收尾。"""
+    allowed = {str(key) for key in target_keys}
     aggregator = ExecutionStreamAggregator(target_keys)
-    if message_source is None:
-        message_source = _default_message_source(execution_id)
     logger.info("[stream] 开始流式输出: execution_id=%s targets=%s", execution_id, list(target_keys))
     count = 0
     completed = False
+    if aggregator.is_complete():
+        logger.info("[stream] 结束流式输出: execution_id=%s 转发事件数=%s 全部目标完成=%s", execution_id, count, True)
+        yield "data: [DONE]\n\n"
+        return
+    if message_source is None:
+        message_source = _default_message_source(execution_id)
     try:
         async for payload in message_source:
+            target_key = str(payload.get("target_key") or "")
+            if target_key not in allowed:
+                continue
             count += 1
             yield aggregator.process(payload)
             if aggregator.is_complete():
@@ -106,7 +110,5 @@ async def stream_execution_events(execution_id, target_keys, message_source=None
     except Exception as e:  # 源异常不应让连接 500，转一条 error 事件后正常收尾
         logger.warning(f"[stream_execution_events] 数据源异常 execution_id={execution_id}: {e}")
         yield format_sse_event({"type": "error", "message": str(e)})
-    logger.info(
-        "[stream] 结束流式输出: execution_id=%s 转发事件数=%s 全部目标完成=%s", execution_id, count, completed
-    )
+    logger.info("[stream] 结束流式输出: execution_id=%s 转发事件数=%s 全部目标完成=%s", execution_id, count, completed)
     yield "data: [DONE]\n\n"
