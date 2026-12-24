@@ -30,7 +30,6 @@ class BaseDangerousItemViewSet(AuthViewSet):
     """
 
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
 
     # 由子类提供
     create_serializer_class = None

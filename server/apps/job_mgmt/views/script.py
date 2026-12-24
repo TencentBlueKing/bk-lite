@@ -45,7 +45,7 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
     filterset_class = ScriptFilter
     search_fields = ["name", "description"]
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "script"
 
     batch_delete_serializer_class = ScriptBatchDeleteSerializer
     batch_delete_log_label = "脚本"
@@ -157,6 +157,9 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
     def update(self, request, *args, **kwargs):
         partial = kwargs.pop("partial", False)
         instance = self.get_object()
+        access_error = self._validate_update_access(request, instance, request.data)
+        if access_error is not None:
+            return access_error
         serializer = self.get_serializer(instance, data=request.data, partial=partial)
         serializer.is_valid(raise_exception=True)
         data = serializer.validated_data
@@ -348,24 +351,9 @@ class ScriptViewSet(OrganizationBatchMixin, AuthViewSet):
 
 def authorize_job_template(view, request, *, view_only):
     """与详情/更新相同的组织边界。实例规则不能越过当前团队。"""
-    from django.core.exceptions import PermissionDenied
+    from apps.job_mgmt.views.instance_access import authorize_job_instance
 
-    from apps.core.utils.viewset_utils import team_access_denied_message
-
-    user = getattr(request, "user", None)
-    instance = view.get_object()
-    if getattr(user, "is_superuser", False):
-        return instance, None
-    current_team = view._parse_current_team_cookie(request)
-    user_group_ids = {group["id"] for group in getattr(user, "group_list", [])}
-    if current_team not in user_group_ids:
-        raise PermissionDenied(team_access_denied_message(request, getattr(view, "loader", None)))
-    include_children = request.COOKIES.get("include_children", "0") == "1"
-    if not view.get_has_permission(user, instance, current_team, is_check=view_only, include_children=include_children):
-        message_key = "error.no_permission_view" if view_only else "error.no_permission_update"
-        message = view.loader.get(message_key) if getattr(view, "loader", None) else "permission denied"
-        return None, view.value_error(message)
-    return instance, None
+    return authorize_job_instance(view, request, view_only=view_only)
 
 
 def _revision_page(request):
