@@ -52,8 +52,8 @@ export type { CollectProtocolBarProps, FlowViewSwitchProps } from './flow-view-s
 export { DashboardInstanceCard } from './dashboard-instance-card';
 export type { DashboardInstanceCardProps, DashboardInstanceCardStyles } from './dashboard-instance-card';
 
-export { DashboardPanel } from './dashboard-panel';
-export type { DashboardPanelProps, DashboardPanelStyles } from './dashboard-panel';
+export { DashboardPanel } from '@/app/monitor/components/monitor-dashboard-widgets/dashboard-panel';
+export type { DashboardPanelProps, DashboardPanelStyles } from '@/app/monitor/components/monitor-dashboard-widgets/dashboard-panel';
 
 export { DetailPanel } from './detail-panel';
 export type { DetailPanelProps, DetailPanelStyles } from './detail-panel';

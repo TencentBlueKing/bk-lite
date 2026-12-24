@@ -11,12 +11,12 @@ import {
   ReferenceLine
 } from 'recharts';
 import ChartSeriesTooltip from '@/components/chart-series-tooltip';
-import EventBar from './eventBar';
+import EventBar from '../charts/eventBar';
+import { useChartTime } from '@/hooks/useChartTime';
+import { calculateMetrics } from '@/app/monitor/utils/chartMetrics';
 import {
   generateUniqueRandomColor,
-  useMonitorChartTimeFormatter,
   isStringArray,
-  calculateMetrics,
   getEnumValue,
   type ChartData,
   type ListItem,
@@ -102,7 +102,7 @@ const LineChart: React.FC<LineChartProps> = memo(
     xAxisDomain,
   }) => {
     const { t } = useTranslation();
-    const { formatTime } = useMonitorChartTimeFormatter();
+    const { formatTime } = useChartTime('seconds');
     const { convertToLocalizedTime } = useLocalizedTime();
     const levelList = useMonitorLevelOptions();
     const resolveUnitLabelSafe = useCallback(

@@ -1,8 +1,8 @@
 'use client';
-import React, { useState, useEffect, useCallback, memo, useMemo } from 'react';
+import React, { useState, useEffect, memo } from 'react';
 import { Tooltip as Tip } from 'antd';
-import { useFormatTime } from '@/app/monitor/utils/common';
-import { TableDataItem } from '@/app/monitor/types';
+import { useChartTime } from '@/hooks/useChartTime';
+import type { TableDataItem } from '@/app/monitor/types';
 import { LEVEL_MAP } from '@/app/monitor/constants';
 import { isNumber } from 'lodash';
 
@@ -12,108 +12,42 @@ interface EventBarProps {
   maxTime: number;
 }
 
+const timeToSecond = (time: string) => Math.floor(new Date(time).getTime() / 1000);
+
+const compareEvents = (left: TableDataItem, right: TableDataItem) => {
+  if (left.value > right.value) return 1;
+  if (left.value < right.value) return -1;
+  return timeToSecond(left.created_at) > timeToSecond(right.created_at) ? 1 : -1;
+};
+
 const EventBar: React.FC<EventBarProps> = memo(
   ({ eventData, minTime, maxTime }) => {
-    const { formatTime } = useFormatTime();
+    const { formatTime } = useChartTime('seconds');
     const [boxItems, setBoxItems] = useState<TableDataItem[]>([]);
-
-    const timeRange = useMemo(
-      () => ({
-        isSinglePoint: maxTime === minTime,
-        intervals:
-          maxTime === minTime ? 120 : Math.ceil((maxTime - minTime) / 60),
-      }),
-      [maxTime, minTime]
-    );
-
-    const displayConfig = useMemo(
-      () => ({
-        lengths:
-          timeRange.intervals >= 120 ? 24 : Math.ceil(timeRange.intervals / 5),
-        step: Math.ceil(
-          eventData.length /
-            (timeRange.intervals >= 120
-              ? 24
-              : Math.ceil(timeRange.intervals / 5))
-        ),
-      }),
-      [timeRange.intervals, eventData.length]
-    );
-
-    const timeToSecond = useCallback((time: string) => {
-      return Math.floor(new Date(time).getTime() / 1000);
-    }, []);
-
-    const cutArray = useCallback(
-      (array: TableDataItem[], subLength: number) => {
-        let index = 0;
-        const newArr = [];
-        while (index < array.length) {
-          newArr.push(array.slice(index, (index += subLength)));
-        }
-        return newArr;
-      },
-      []
-    );
-
-    const handleCutArray = useCallback(
-      (array: TableDataItem[]) => {
-        if (!array) return [];
-        const test = array.map((item) => {
-          return item
-            .sort((prev: TableDataItem, next: TableDataItem) => {
-              let flag = null;
-              if (prev.value > next.value) {
-                flag = 1;
-              } else if (prev.value < next.value) {
-                flag = -1;
-              } else {
-                flag =
-                  timeToSecond(prev.created_at) > timeToSecond(next.created_at)
-                    ? 1
-                    : -1;
-              }
-              return flag;
-            })
-            .pop();
-        });
-        return test;
-      },
-      [timeToSecond]
-    );
-
-    const processEventData = useCallback(() => {
-      if (!eventData.length) {
-        setBoxItems([]);
-        return;
-      }
-
-      const time_intervals: TableDataItem[] = timeRange.isSinglePoint
-        ? eventData
-        : eventData.filter((item: any) => {
-          const times = timeToSecond(item.created_at);
-          return times >= minTime && times <= maxTime;
-        });
-
-      setBoxItems(
-        handleCutArray(cutArray(time_intervals.reverse(), displayConfig.step))
-      );
-    }, [
-      eventData,
-      minTime,
-      maxTime,
-      timeRange.isSinglePoint,
-      timeToSecond,
-      handleCutArray,
-      cutArray,
-      displayConfig.step,
-    ]);
+    const singlePoint = maxTime === minTime;
+    const minutes = singlePoint ? 120 : Math.ceil((maxTime - minTime) / 60);
+    const slots = Math.min(24, Math.ceil(minutes / 5));
+    const step = Math.ceil(eventData.length / slots);
 
     useEffect(() => {
-      if (eventData.length > 0) {
-        processEventData();
+      if (!eventData.length) return;
+
+      const visible = singlePoint
+        ? eventData
+        : eventData.filter((item) => {
+          const time = timeToSecond(item.created_at);
+          return time >= minTime && time <= maxTime;
+        });
+
+      // 先按完整序列计算分段宽度，再从末尾分段，每段取数值最大、时间最新的事件。
+      visible.reverse();
+      const groups: TableDataItem[] = [];
+      for (let i = 0; i < visible.length; i += step) {
+        const group = visible.slice(i, i + step).sort(compareEvents);
+        groups.push(group[group.length - 1]);
       }
-    }, [eventData, minTime, maxTime, processEventData]);
+      setBoxItems(groups);
+    }, [eventData, minTime, maxTime, singlePoint, step]);
 
     if (!eventData?.length || !boxItems?.length) {
       return null;

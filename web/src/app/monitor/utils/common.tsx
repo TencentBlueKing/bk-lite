@@ -146,33 +146,7 @@ export const filterNodesWithAllParents = (
 
 export const useFormatTime = () => useChartTime('seconds');
 
-// 柱形图或者折线图单条线时，获取其最大值、最小值、平均值和最新值
-export const calculateMetrics = (
-  data: Record<string, number | null | undefined>[],
-  key = 'value1'
-) => {
-  if (!data || data.length === 0) return {};
-  const values = data
-    .map((item) => item[key])
-    .filter(
-      (val): val is number =>
-        typeof val === 'number' && !isNaN(val) && val !== null
-    );
-  if (values.length === 0) return {};
-
-  const maxValue = Math.max(...values);
-  const minValue = Math.min(...values);
-  const sumValue = values.reduce((sum, value) => sum + value, 0);
-  const avgValue = sumValue / values.length;
-  const latestValue = values[values.length - 1];
-  return {
-    maxValue,
-    minValue,
-    avgValue,
-    sumValue,
-    latestValue
-  };
-};
+export { calculateMetrics } from './chartMetrics';
 
 // 树形组件根据 id 查 label（监控对象 name）。
 // TreeSelector 的 onNodeSelect 会 String(key)，而建树时常用数字 id 作 key，
