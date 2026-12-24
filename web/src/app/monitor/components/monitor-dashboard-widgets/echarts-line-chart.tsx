@@ -1,5 +1,6 @@
 'use client';
 
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { useMemo, useCallback, useRef } from 'react';
 import dayjs, { type Dayjs } from 'dayjs';
 import type { ChartData, MetricItem, MetricUnit } from '@/app/monitor/components/monitor-dashboard-widgets/types';
@@ -40,18 +41,6 @@ const DEFAULT_COLORS = [
   '#FF9845',
   '#1E9493',
 ];
-
-const getChartAreaKeys = (arr: ChartData[]): string[] => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys).sort();
-};
 
 const formatAxisNumber = (value: number) => {
   if (!Number.isFinite(value)) return '';
@@ -97,7 +86,7 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
 }) => {
   const dragStartRef = useRef<number | null>(null);
 
-  const areaKeys = useMemo(() => getChartAreaKeys(data), [data]);
+  const areaKeys = useMemo(() => getChartAreaKeys(data).sort(), [data]);
   const gapIntervals = useMemo(() => normalizeGapIntervals(data[0]?.gapIntervals || []), [data]);
 
   const details = useMemo(() => {

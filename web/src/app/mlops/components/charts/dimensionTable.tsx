@@ -1,3 +1,4 @@
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { useEffect, useState } from 'react';
 import chartStyle from './index.module.scss';
 import CustomTable from '@/components/custom-table';
@@ -10,18 +11,6 @@ interface DimensionFilterProps {
   colors: string[];
   details: any;
 }
-
-const getChartAreaKeys = (arr: any[]) => {
-  const keys = new Set();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
 
 const DimensionFilter: React.FC<DimensionFilterProps> = ({
   data,

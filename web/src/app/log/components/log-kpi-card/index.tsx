@@ -1,4 +1,5 @@
-import { trimTrailingZeros } from '@/app/log/utils/chartNumber';
+import { limitSparklinePoints } from '@/utils/chartSeries';
+import { formatKpiValue } from '@/app/log/utils/chartNumber';
 import React, { useMemo, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import AutoFitMetricValue from '@/components/auto-fit-metric-value';
@@ -8,63 +9,7 @@ import useChartColors, {
 } from '@/hooks/useChartColors';
 import { useTranslation } from '@/utils/i18n';
 
-const formatRawKpiValue = (value: number): string => {
-  if (Number.isInteger(value)) return String(value);
-  return trimTrailingZeros(value.toFixed(1));
-};
-
-const formatCompactKpiValue = (value: number, unit: 'k' | 'M'): string => {
-  const absValue = Math.abs(value);
-  const scaledValue = unit === 'M' ? value / 1_000_000 : value / 1_000;
-  const scaledIntegerDigits = Math.trunc(Math.abs(scaledValue)).toString()
-    .length;
-  const decimals = scaledIntegerDigits >= 5 ? 0 : 1;
-
-  if (absValue % (unit === 'M' ? 1_000_000 : 1_000) === 0) {
-    return `${scaledValue.toFixed(0)}${unit}`;
-  }
-
-  return `${trimTrailingZeros(scaledValue.toFixed(decimals))}${unit}`;
-};
-
-export const formatKpiValue = (value: number): string => {
-  if (!isFinite(value)) return '--';
-  const absValue = Math.abs(value);
-  const integerDigitCount = Math.trunc(absValue).toString().length;
-
-  if (absValue < 1_000 || integerDigitCount <= 5) {
-    return formatRawKpiValue(value);
-  }
-  if (absValue >= 1_000_000) {
-    return formatCompactKpiValue(value, 'M');
-  }
-  if (absValue >= 1_000) {
-    return formatCompactKpiValue(value, 'k');
-  }
-  return formatRawKpiValue(value);
-};
-
-const MAX_SPARKLINE_POINTS = 24;
-
-export const limitSparklinePoints = (
-  values: number[],
-  maxPoints = MAX_SPARKLINE_POINTS
-) => {
-  if (values.length <= maxPoints) return values;
-  if (maxPoints <= 2) return [values[0], values[values.length - 1]];
-
-  const lastIndex = values.length - 1;
-  const middleCount = maxPoints - 2;
-  const step = lastIndex / (middleCount + 1);
-  const sampled = [values[0]];
-
-  for (let i = 1; i <= middleCount; i += 1) {
-    sampled.push(values[Math.round(step * i)]);
-  }
-
-  sampled.push(values[lastIndex]);
-  return sampled;
-};
+export { formatKpiValue, limitSparklinePoints };
 
 const getBaseFontSizeByWidth = (width: number) => {
   const safeWidth = Math.max(width, 120);
