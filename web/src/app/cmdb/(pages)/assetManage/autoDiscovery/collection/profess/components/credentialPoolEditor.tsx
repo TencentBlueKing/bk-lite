@@ -32,7 +32,7 @@ import {
   RightOutlined,
 } from '@ant-design/icons';
 
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import {
   MAX_CREDENTIAL_POOL_SIZE,
   PASSWORD_PLACEHOLDER,

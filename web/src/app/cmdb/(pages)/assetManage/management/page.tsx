@@ -44,7 +44,7 @@ import {
   verticalListSortingStrategy,
   arrayMove,
 } from '@dnd-kit/sortable';
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import assetManageStyle from './index.module.scss';
 import ModelIcon from '@/app/cmdb/components/model-icon';
 import GroupModal from './list/groupModal';

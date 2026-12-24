@@ -11,7 +11,7 @@ import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from 
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import OperateModal from '@/components/operate-modal';
 import GroupTreeSelector from '@/components/group-tree-select';
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import type { FormInstance } from 'antd';
 import {
   PlusOutlined,

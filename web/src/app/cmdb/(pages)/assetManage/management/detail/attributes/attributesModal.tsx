@@ -24,7 +24,7 @@ import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from 
 import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { enumFields, useOptionRows } from '../../optionRows';
 import OperateModal from '@/components/operate-modal';
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import type { FormInstance } from 'antd';
 import {
   PlusOutlined,
