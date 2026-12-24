@@ -352,7 +352,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   ...otherProps
 }) => {
   const { t } = useTranslation();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const prevAbortControllerRef = useRef<AbortController | null>(null);
   const globalTimeRangeRef = useRef(globalTimeRange);
@@ -409,20 +408,15 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!otherConfig.frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!otherConfig.frequence) return;
+    const timer = setInterval(() => {
       // Re-derive fresh time range for relative time selections (e.g. "last 15 min")
       if (getLatestTimeRange) {
         globalTimeRangeRef.current = getLatestTimeRange();
       }
       fetchData(true);
     }, otherConfig.frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     otherConfig.frequence,
     config,
@@ -452,11 +446,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     refreshKey,
     isLoading
   ]);
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
 
   /**
    * 根据当前时间范围计算上一个周期的时间范围

@@ -93,7 +93,6 @@ const ViewList: React.FC<ViewListProps> = ({
   const { getEnumValueUnit } = useUnitTransform();
   const viewRef = useRef<ModalRef>(null);
   const instanceRef = useRef<ModalRef>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const listInFlightRef = useRef(false);
   const requestIdRef = useRef<number>(0);
@@ -592,19 +591,14 @@ const ViewList: React.FC<ViewListProps> = ({
   }, [pagination.current, pagination.pageSize]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (shouldSkipPeriodicRefresh(listInFlightRef.current)) {
         return;
       }
       getAssetInsts(objectId, 'timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -807,11 +801,6 @@ const ViewList: React.FC<ViewListProps> = ({
         setTableLoading(false);
       }
     }
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const handleTableChange = (

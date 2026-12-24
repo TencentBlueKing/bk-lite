@@ -190,7 +190,6 @@ const Asset = () => {
   });
   const authList = useRef(commonContext?.authOrganizations || []);
   const organizationList: Organization[] = authList.current;
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const configRef = useRef<ModalRef>(null);
   const assetAbortControllerRef = useRef<AbortController | null>(null);
   const assetRequestIdRef = useRef<number>(0);
@@ -916,17 +915,12 @@ const Asset = () => {
   }, [objectId, needsAssetIpFilter, objects, getInstanceQueryParams]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getObjects('timer');
       getAssetInsts(objectId, 'timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -942,11 +936,6 @@ const Asset = () => {
   const onRefresh = () => {
     getObjects();
     getAssetInsts(objectId);
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {

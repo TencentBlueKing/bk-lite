@@ -80,7 +80,6 @@ const Asset = () => {
   const commonContext = useCommon();
   const organizationList: Organization[] =
     commonContext?.authOrganizations || [];
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const configRef = useRef<ModalRef>(null);
   const k8sConfigRef = useRef<ModalRef>(null);
   const instanceRef = useRef<ModalRef>(null);
@@ -370,16 +369,11 @@ const Asset = () => {
   }, []);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getAssetInsts('timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     pagination.current,
@@ -529,11 +523,6 @@ const Asset = () => {
         });
       }
     });
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {
