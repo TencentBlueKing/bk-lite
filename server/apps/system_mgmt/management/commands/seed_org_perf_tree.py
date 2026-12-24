@@ -364,8 +364,12 @@ class Command(BaseCommand):
         from apps.node_mgmt.models.sidecar import Node, NodeOrganization
 
         region, _ = CloudRegion.objects.get_or_create(
-            name=CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME,
-            defaults={"introduction": CloudRegionConstants.DEFAULT_CLOUD_REGION_INTRODUCTION},
+            id=CloudRegionConstants.DEFAULT_CLOUD_REGION_ID,
+            defaults={
+                "name": CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME,
+                "zone_name": CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME,
+                "introduction": CloudRegionConstants.DEFAULT_CLOUD_REGION_INTRODUCTION,
+            },
         )
         nodes = []
         links = []

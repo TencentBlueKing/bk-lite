@@ -1,8 +1,8 @@
 from rest_framework import serializers
 
+from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.constants.database import CloudRegionConstants
 from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService
-from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
 from apps.node_mgmt.utils.proxy_address import normalize_proxy_address
 
 
@@ -15,6 +15,7 @@ def _validate_proxy_address(value, *, allow_blank=False):
 
 class CloudRegionServiceSerializer(serializers.ModelSerializer):
     """云区域服务序列化器"""
+
     deployment_status = serializers.SerializerMethodField()
     health_status = serializers.SerializerMethodField()
 
@@ -49,8 +50,7 @@ class CloudRegionServiceSerializer(serializers.ModelSerializer):
         # 如果服务未部署，且不属于默认云区域，则将状态设置为 'not_deployed'
         if (
             instance.deployed_status == CloudRegionServiceConstants.NOT_DEPLOYED_STATUS
-            and instance.cloud_region.id
-            != CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
+            and instance.cloud_region.id != CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
         ):
             data["status"] = CloudRegionServiceConstants.NOT_DEPLOYED
 
@@ -58,29 +58,42 @@ class CloudRegionServiceSerializer(serializers.ModelSerializer):
 
 
 class CloudRegionSerializer(serializers.ModelSerializer):
-    services = CloudRegionServiceSerializer(source='cloudregionservice_set', many=True, read_only=True)
+    services = CloudRegionServiceSerializer(source="cloudregionservice_set", many=True, read_only=True)
     is_default = serializers.SerializerMethodField()
     deployment_state = serializers.SerializerMethodField()
     health_state = serializers.SerializerMethodField()
-    
+
     class Meta:
         model = CloudRegion
         fields = [
-            'id',
-            'name',
-            'introduction',
-            'proxy_address',
-            'pending_proxy_address',
-            'pending_proxy_address_created_at',
-            'is_default',
-            'deployment_state',
-            'health_state',
-            'services',
+            "id",
+            "name",
+            "zone_name",
+            "introduction",
+            "proxy_address",
+            "pending_proxy_address",
+            "pending_proxy_address_created_at",
+            "is_default",
+            "deployment_state",
+            "health_state",
+            "services",
         ]
         read_only_fields = [
+            "zone_name",
             "pending_proxy_address",
             "pending_proxy_address_created_at",
         ]
+
+    def validate_name(self, value):
+        name = str(value or "").strip()
+        if not name:
+            raise serializers.ValidationError("云区域名称不能为空")
+        queryset = CloudRegion.objects.filter(zone_name=name)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError("云区域名称与已有运行身份冲突")
+        return name
 
     def validate_proxy_address(self, value):
         return _validate_proxy_address(value, allow_blank=True)
@@ -93,14 +106,10 @@ class CloudRegionSerializer(serializers.ModelSerializer):
             return "system_managed"
 
         services_by_name = {
-            service.name: service
-            for service in instance.cloudregionservice_set.all()
-            if service.name in CloudRegionServiceConstants.SERVICES
+            service.name: service for service in instance.cloudregionservice_set.all() if service.name in CloudRegionServiceConstants.SERVICES
         }
         deployed_count = sum(
-            services_by_name.get(service_name) is not None
-            and services_by_name[service_name].deployed_status
-            == CloudRegionServiceConstants.DEPLOYED
+            services_by_name.get(service_name) is not None and services_by_name[service_name].deployed_status == CloudRegionServiceConstants.DEPLOYED
             for service_name in CloudRegionServiceConstants.SERVICES
         )
         if deployed_count == 0:
@@ -111,21 +120,14 @@ class CloudRegionSerializer(serializers.ModelSerializer):
 
     def get_health_state(self, instance):
         services_by_name = {
-            service.name: service
-            for service in instance.cloudregionservice_set.all()
-            if service.name in CloudRegionServiceConstants.SERVICES
+            service.name: service for service in instance.cloudregionservice_set.all() if service.name in CloudRegionServiceConstants.SERVICES
         }
-        if not any(
-            service.deployed_status == CloudRegionServiceConstants.DEPLOYED
-            for service in services_by_name.values()
-        ):
+        if not any(service.deployed_status == CloudRegionServiceConstants.DEPLOYED for service in services_by_name.values()):
             return "unknown"
         if all(
             services_by_name.get(service_name) is not None
-            and services_by_name[service_name].deployed_status
-            == CloudRegionServiceConstants.DEPLOYED
-            and services_by_name[service_name].status
-            == CloudRegionServiceConstants.NORMAL
+            and services_by_name[service_name].deployed_status == CloudRegionServiceConstants.DEPLOYED
+            and services_by_name[service_name].status == CloudRegionServiceConstants.NORMAL
             for service_name in CloudRegionServiceConstants.SERVICES
         ):
             return "normal"
@@ -135,7 +137,18 @@ class CloudRegionSerializer(serializers.ModelSerializer):
 class CloudRegionUpdateSerializer(serializers.ModelSerializer):
     class Meta:
         model = CloudRegion
-        fields = ['name', 'introduction', 'proxy_address']
+        fields = ["name", "introduction", "proxy_address"]
+
+    def validate_name(self, value):
+        name = str(value or "").strip()
+        if not name:
+            raise serializers.ValidationError("云区域名称不能为空")
+        queryset = CloudRegion.objects.filter(zone_name=name)
+        if self.instance is not None:
+            queryset = queryset.exclude(pk=self.instance.pk)
+        if queryset.exists():
+            raise serializers.ValidationError("云区域名称与已有运行身份冲突")
+        return name
 
     def validate_proxy_address(self, value):
         return _validate_proxy_address(value, allow_blank=True)

@@ -887,7 +887,7 @@ def cloudregion_tls_env_by_node_id(node_id):
 def cloud_region_list():
     """获取云区域列表"""
     objs = CloudRegion.objects.all()
-    return [{"id": obj.id, "name": obj.name} for obj in objs]
+    return [{"id": obj.id, "name": obj.name, "zone_name": obj.routing_name} for obj in objs]
 
 
 @nats_client.register

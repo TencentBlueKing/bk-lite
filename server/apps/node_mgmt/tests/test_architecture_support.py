@@ -4793,6 +4793,7 @@ def test_cloud_region_env_batch_loader_uses_one_query_for_cache_misses():
         [
             CloudRegion(
                 name=f"region-env-batch-{index}",
+                zone_name=f"region-env-batch-{index}",
                 introduction="test",
                 created_by="tester",
                 updated_by="tester",
@@ -6502,15 +6503,9 @@ _REBIND_FAILED_TEMPLATE = (
     "node_cpu_architecture=%s parent_collector_cpu_architecture=%s "
     "failed_stage=rebind_default_parent error_type=missing_target_collector"
 )
-_REBOUND_TEMPLATE = (
-    "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s"
-)
-_REBOUND_SUMMARY_TEMPLATE = (
-    "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s"
-)
-_REPAIR_FINISHED_TEMPLATE = (
-    "event=repair_node_architecture_bindings_finished rebound_count=%s failed_count=%s mismatch_count=%s"
-)
+_REBOUND_TEMPLATE = "event=default_parent_rebound node_id=%s config_id=%s collector_name=%s previous_collector_id=%s collector_id=%s"
+_REBOUND_SUMMARY_TEMPLATE = "event=default_parent_configs_rebound node_id=%s cpu_architecture=%s rebound_count=%s failed_count=%s"
+_REPAIR_FINISHED_TEMPLATE = "event=repair_node_architecture_bindings_finished rebound_count=%s failed_count=%s mismatch_count=%s"
 _REPAIR_ROLLED_BACK_TEMPLATE = "event=repair_node_architecture_bindings_rolled_back node_count=%s config_count=%s"
 
 
@@ -6611,8 +6606,7 @@ def test_rebind_missing_target_collector_logs_warning_and_unbinds_parent(monkeyp
         level=logging.INFO,
         args=(node.id, NodeConstants.ARM64_ARCH, 0, 1),
         message=(
-            "event=default_parent_configs_rebound node_id=node-rebind-missing-arch-log "
-            "cpu_architecture=arm64 rebound_count=0 failed_count=1"
+            "event=default_parent_configs_rebound node_id=node-rebind-missing-arch-log " "cpu_architecture=arm64 rebound_count=0 failed_count=1"
         ),
         forbidden=_SECRET_SENTINEL,
     )
@@ -6711,10 +6705,7 @@ def test_rebind_success_logs_debug_item_and_info_summary(caplog):
         template=_REBOUND_SUMMARY_TEMPLATE,
         level=logging.INFO,
         args=(node.id, NodeConstants.ARM64_ARCH, 1, 0),
-        message=(
-            "event=default_parent_configs_rebound node_id=node-rebind-success-log "
-            "cpu_architecture=arm64 rebound_count=1 failed_count=0"
-        ),
+        message=("event=default_parent_configs_rebound node_id=node-rebind-success-log " "cpu_architecture=arm64 rebound_count=1 failed_count=0"),
         forbidden=_SECRET_SENTINEL,
     )
 
