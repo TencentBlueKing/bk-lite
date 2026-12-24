@@ -23,7 +23,7 @@ const Namespace: React.FC = () => {
   const { refreshNamespaces } = useOpsAnalysis();
   const { listProps, reload, confirmDelete: handleDelete } = useSettingsList<NamespaceItem>({
     list: getNamespaceList,
-    listError: '获取命名空间列表失败:',
+    resource: 'namespace',
     searchField: 'name',
     remove: deleteNamespace,
     afterDelete: refreshNamespaces,

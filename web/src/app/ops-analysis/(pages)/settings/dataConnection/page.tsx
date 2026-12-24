@@ -26,7 +26,7 @@ const DataConnectionPage: React.FC = () => {
   } = useDataConnectionApi();
   const { listProps, reload, setRows, confirmDelete } = useSettingsList<DataConnectionItem>({
     list: getDataConnectionList,
-    listError: '获取连接库列表失败:',
+    resource: 'dataConnection',
     searchField: 'search',
     remove: deleteDataConnection,
     deleteError: 'dataConnection.operationFailed',

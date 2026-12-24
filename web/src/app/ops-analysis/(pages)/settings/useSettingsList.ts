@@ -14,7 +14,7 @@ interface ListQuery {
 
 interface ListOptions<Row> {
   list: (params: ListQuery) => Promise<{ items: Row[]; count: number }>;
-  listError: string;
+  resource: 'namespace' | 'dataConnection' | 'dataSource';
   searchField: 'name' | 'search';
   sourceType?: string;
   remove: (id: number) => Promise<unknown>;
@@ -23,7 +23,7 @@ interface ListOptions<Row> {
 }
 
 export function useSettingsList<Row extends { id: number }>({
-  list, listError, searchField, sourceType, remove, afterDelete, deleteError,
+  list, resource, searchField, sourceType, remove, afterDelete, deleteError,
 }: ListOptions<Row>) {
   const { t } = useTranslation();
   // 仅提交搜索时更新关键字，翻页、切换类型和刷新都保留未提交的输入。
@@ -45,8 +45,8 @@ export function useSettingsList<Row extends { id: number }>({
         setRows(items);
         setPagination({ current: page, pageSize: size, total: count || 0 });
       }
-    } catch (error) {
-      console.error(listError, error);
+    } catch {
+      console.error('Settings list request failed: %s', resource);
       setRows([]);
     } finally {
       setLoading(false);

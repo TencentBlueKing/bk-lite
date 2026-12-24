@@ -51,7 +51,7 @@ const Datasource: React.FC = () => {
   const [sourceTypeFilter, setSourceTypeFilter] = useState(ALL_SOURCE_TYPES);
   const { listProps, reload, filterByType, confirmDelete: handleDelete } = useSettingsList<DatasourceItem>({
     list: getDataSourceList,
-    listError: '获取数据源列表失败:',
+    resource: 'dataSource',
     searchField: 'search',
     remove: deleteDataSource,
     sourceType: sourceTypeFilter,
