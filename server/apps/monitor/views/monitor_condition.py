@@ -4,7 +4,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope, scope_permission_queryset, validate_assignable_organizations
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, permission_for_listed_instance, permission_with_team_operation
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.database import DatabaseConstants
@@ -19,10 +19,10 @@ from config.drf.pagination import CustomPageNumberPagination
 
 
 def _operate_only_permission(permission):
+    filtered = permission_with_team_operation(permission, "Operate")
     return {
-        **permission,
-        "team": permission.get("team", []),
-        "instance": [item for item in permission.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])],
+        **filtered,
+        "instance": [item for item in filtered.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])],
     }
 
 
@@ -93,12 +93,19 @@ class MonitorConditionViewSet(viewsets.ModelViewSet):
         results = serializer.data
 
         inst_permission_map = {i["id"]: i["permission"] for i in permission.get("instance", [])}
+        org_map = {}
+        for condition_id, organization in MonitorConditionOrganization.objects.filter(
+            monitor_condition_id__in=[item["id"] for item in results]
+        ).values_list("monitor_condition_id", "organization"):
+            org_map.setdefault(condition_id, []).append(organization)
 
         for instance_info in results:
-            if instance_info["id"] in inst_permission_map:
-                instance_info["permission"] = inst_permission_map[instance_info["id"]]
-            else:
-                instance_info["permission"] = PermissionConstants.DEFAULT_PERMISSION
+            instance_info["permission"] = permission_for_listed_instance(
+                permission,
+                instance_info["id"],
+                org_map.get(instance_info["id"], []),
+                inst_permission_map,
+            )
 
         return WebUtils.response_success(dict(count=queryset.count(), items=results))
 

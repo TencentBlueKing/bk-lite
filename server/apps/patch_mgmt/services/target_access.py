@@ -24,6 +24,7 @@ from apps.patch_mgmt.utils.i18n import patch_message
 @dataclass(frozen=True)
 class _TargetRules:
     team_ids: tuple[int, ...]
+    operable_team_ids: tuple[int, ...]
     visible_instance_ids: tuple[int, ...]
     operable_instance_ids: tuple[int, ...]
 
@@ -62,7 +63,7 @@ class TargetAccessScope:
 
     def _load_rules(self) -> _TargetRules:
         if getattr(self.user, "is_superuser", False):
-            return _TargetRules((), (), ())
+            return _TargetRules((), (), (), ())
         try:
             payload = viewset_utils.get_permission_rules(
                 self.user,
@@ -75,7 +76,10 @@ class TargetAccessScope:
             logger.exception("获取补丁目标数据权限失败")
             payload = {}
 
-        team_ids = tuple(int(value) for value in (payload.get("team", []) or []) if str(value).isdigit())
+        from apps.core.utils.permission_utils import grant_team_ids
+
+        team_ids = tuple(grant_team_ids(payload.get("team", []) or [], "View"))
+        operable_team_ids = tuple(grant_team_ids(payload.get("team", []) or [], "Operate"))
         visible: set[int] = set()
         operable: set[int] = set()
         for item in payload.get("instance", []) or []:
@@ -88,7 +92,7 @@ class TargetAccessScope:
                 visible.add(instance_id)
             if "Operate" in permissions:
                 operable.add(instance_id)
-        return _TargetRules(team_ids, tuple(visible), tuple(operable))
+        return _TargetRules(team_ids, operable_team_ids, tuple(visible), tuple(operable))
 
     def queryset(self, operation: str = "View") -> QuerySet:
         queryset = PatchTarget.objects.all()
@@ -97,7 +101,8 @@ class TargetAccessScope:
         if getattr(self.user, "is_superuser", False):
             return queryset
         instance_ids = self._rules.operable_instance_ids if operation == "Operate" else self._rules.visible_instance_ids
-        team_query = build_json_membership_query(queryset, "team", self._rules.team_ids)
+        team_ids = self._rules.operable_team_ids if operation == "Operate" else self._rules.team_ids
+        team_query = build_json_membership_query(queryset, "team", team_ids)
         return queryset.filter(team_query | Q(pk__in=instance_ids))
 
     def filter(self, queryset: QuerySet, operation: str = "View") -> QuerySet:

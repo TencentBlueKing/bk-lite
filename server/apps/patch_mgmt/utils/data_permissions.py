@@ -40,8 +40,10 @@ def require_authorized_ids(
             for item in rules.get("instance", [])
             if operation in (item.get("permission") or [])
         ]
+        from apps.core.utils.permission_utils import grant_team_ids
+
         team_query = build_json_membership_query(
-            queryset, view.ORGANIZATION_FIELD, rules.get("team", [])
+            queryset, view.ORGANIZATION_FIELD, grant_team_ids(rules.get("team", []), operation)
         )
         authorized_queryset = scoped_queryset.filter(
             team_query | Q(pk__in=instance_ids)

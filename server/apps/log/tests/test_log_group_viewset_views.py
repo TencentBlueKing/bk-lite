@@ -59,7 +59,7 @@ def test_list_attaches_explicit_instance_permission(api_client, authenticated_us
     assert response.status_code == status.HTTP_200_OK
     data = response.json()["data"]
     item = next(i for i in data if i["id"] == "g-1")
-    assert item["permission"] == ["View"]
+    assert item["permission"] == ["View", "Operate"]
 
 
 @pytest.mark.django_db
@@ -291,7 +291,7 @@ def test_update_denied_when_instance_lacks_operate(api_client, authenticated_use
     LogGroupOrganization.objects.create(log_group_id="u-2", organization=1)
     _mock_permission(
         mocker,
-        teams=[1],
+        teams=[],
         instance_permissions=[{"id": "u-2", "permission": ["View"]}],
     )
 
@@ -304,6 +304,27 @@ def test_update_denied_when_instance_lacks_operate(api_client, authenticated_use
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert LogGroup.objects.get(id="u-2").name == "组"
+
+
+@pytest.mark.django_db
+def test_update_allows_named_view_when_team_grant_is_operable(api_client, authenticated_user, mocker):
+    LogGroup.objects.create(id="u-3", name="组", rule={})
+    LogGroupOrganization.objects.create(log_group_id="u-3", organization=1)
+    _mock_permission(
+        mocker,
+        teams=[1],
+        instance_permissions=[{"id": "u-3", "permission": ["View"]}],
+    )
+
+    api_client.cookies["current_team"] = "1"
+    response = api_client.put(
+        "/api/v1/log/log_group/u-3/",
+        data={"name": "并集可改", "rule": {}, "organizations": [1]},
+        format="json",
+    )
+
+    assert response.status_code == status.HTTP_200_OK
+    assert LogGroup.objects.get(id="u-3").name == "并集可改"
 
 
 @pytest.mark.django_db
@@ -327,7 +348,7 @@ def test_destroy_denied_when_instance_lacks_operate(api_client, authenticated_us
     LogGroupOrganization.objects.create(log_group_id="d-2", organization=1)
     _mock_permission(
         mocker,
-        teams=[1],
+        teams=[],
         instance_permissions=[{"id": "d-2", "permission": ["View"]}],
     )
 

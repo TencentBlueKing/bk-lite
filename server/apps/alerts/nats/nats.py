@@ -28,7 +28,7 @@ from apps.alerts.notification_templates.timefmt import DEFAULT_DISPLAY_TIMEZONE,
 from apps.alerts.utils.permission_scope import apply_operator_scope, apply_team_scope_with_group_ids
 from apps.core.logger import alert_logger as logger
 from apps.core.utils.internal_event_auth import TRUSTED_INTERNAL_EVENT_CALLERS, legacy_internal_event_auth_allowed, verify_internal_event
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.time_util import parse_rfc3339_range_utc, parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
 from apps.core.utils.viewset_utils import GenericViewSetFun
@@ -153,17 +153,10 @@ def _get_authorized_alert_queryset(user_info: dict):
         user_info.get("include_children", False),
     )
     instance_ids = [item["id"] for item in permission_data.get("instance", []) if isinstance(item, dict) and item.get("id") is not None]
-    permission_team_ids = permission_data.get("team", [])
+    normalized_permission_team_ids = grant_team_ids(permission_data.get("team", []), "View")
 
-    if not instance_ids and not permission_team_ids:
+    if not instance_ids and not normalized_permission_team_ids:
         return Alert.objects.none(), None
-
-    normalized_permission_team_ids = []
-    for team_id in permission_team_ids:
-        try:
-            normalized_permission_team_ids.append(int(team_id))
-        except (TypeError, ValueError):
-            logger.warning("Invalid alert permission team id: %s", team_id)
 
     authorized_queryset = apply_team_scope_with_group_ids(Alert.objects.all(), normalized_permission_team_ids)
     if instance_ids:
@@ -1644,17 +1637,10 @@ def _llm_authorized_alert_queryset(user_info: dict):
     if not isinstance(permission_data, dict):
         permission_data = {}
     instance_ids = [item["id"] for item in permission_data.get("instance", []) if isinstance(item, dict) and item.get("id") is not None]
-    permission_team_ids = permission_data.get("team", [])
+    normalized_permission_team_ids = grant_team_ids(permission_data.get("team", []), "View")
 
-    if not instance_ids and not permission_team_ids:
+    if not instance_ids and not normalized_permission_team_ids:
         return _union_assigned_alerts(Alert.objects.none(), user_info), None
-
-    normalized_permission_team_ids = []
-    for team_id in permission_team_ids:
-        try:
-            normalized_permission_team_ids.append(int(team_id))
-        except (TypeError, ValueError):
-            logger.warning("Invalid alert permission team id: %s", team_id)
 
     authorized_queryset = apply_team_scope_with_group_ids(Alert.objects.all(), normalized_permission_team_ids)
     if instance_ids:

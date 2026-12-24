@@ -54,7 +54,9 @@ def _visible_executions(queryset, actor):
     rules = get_permission_rules(user, team, "job_mgmt", "job")
     if not isinstance(rules, dict):
         return scoped.none()
-    if team in normalize_user_group_ids(rules.get("team")):
+    from apps.core.utils.permission_utils import grant_team_ids
+
+    if team in grant_team_ids(rules.get("team"), "View"):
         return scoped
     return scoped.filter(pk__in=get_instance_permission_map(rules))
 

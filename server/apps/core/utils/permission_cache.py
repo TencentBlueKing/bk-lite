@@ -189,7 +189,7 @@ def _get_cache_key(
     if permission_version is None:
         permission_version = get_user_permission_version(username, domain)
     user_prefix = _get_user_perm_prefix(username, domain)
-    dimensions = [permission_version, current_team, app_name, permission_key, include_children]
+    dimensions = [permission_version, current_team, app_name, permission_key, include_children, "grant-team-v2"]
     # 默认范围沿用历史键，避免滚动发布时让全部既有权限缓存同时冷启动。
     if query_scope != "app":
         dimensions.append(query_scope)

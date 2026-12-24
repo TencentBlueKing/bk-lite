@@ -52,7 +52,9 @@ class OrganizationBatchMixin(BatchDeleteMixin):
         scope = {current_team}
         if include_children:
             scope.update(self.extract_child_group_ids(getattr(request.user, "group_tree", []), current_team))
-        granted_teams = normalize_team(team_grants) & scope
+        from apps.core.utils.permission_utils import grant_team_ids
+
+        granted_teams = set(grant_team_ids(team_grants, "Operate")) & scope
         resource_scope = scope if allow_descendants else {current_team}
         if allow_descendants and current_team in granted_teams:
             granted_teams = scope

@@ -139,6 +139,15 @@ class TestGetHasPermissionExtra:
             result = vs.get_has_permission(user, qs, current_team=1, is_list=True)
         assert result is False
 
+    def test_view_only_team_grant_allows_check_and_denies_write(self):
+        vs = _vs()
+        user = _user(group_list=[1])
+        instance = SimpleNamespace(id=10, team=[1])
+        rules = {"team": [{"id": 1, "permission": ["View"]}], "instance": []}
+        with patch("apps.core.utils.viewset_utils.get_permission_rules", return_value=rules):
+            assert vs.get_has_permission(user, instance, current_team=1, is_check=True) is True
+            assert vs.get_has_permission(user, instance, current_team=1) is False
+
 
 # ============================================================================
 # _normalize_org_values —— 剩余 QueryDict / 非数字字符串分支

@@ -122,9 +122,11 @@ class InstanceConfigService:
                 include_children=actor_context.get("include_children", False),
             )
             if require_operate:
+                from apps.core.utils.permission_utils import permission_with_team_operation
+
+                permission = permission_with_team_operation(permission, "Operate")
                 permission = {
                     **permission,
-                    "team": permission.get("team", []),
                     "instance": [
                         item for item in permission.get("instance", []) if isinstance(item, dict) and "Operate" in item.get("permission", [])
                     ],

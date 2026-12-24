@@ -1,7 +1,10 @@
+from apps.core.utils.permission_utils import grant_team_ids
+
+
 def check_permission(monitor_object_id, instance_id, teams, permissions, cur_team):
 
     # 超管，校验实例是否处于当前组
-    admin_cur_team = permissions.get("all", {}).get("team")
+    admin_cur_team = grant_team_ids((permissions.get("all") or {}).get("team") or [])
     if admin_cur_team:
         if teams & set(admin_cur_team):
             return True
@@ -19,7 +22,7 @@ def check_permission(monitor_object_id, instance_id, teams, permissions, cur_tea
             return False
 
     inst_permission = {i["id"] for i in permission.get("instance", [])}
-    team_permission = {i["id"] for i in permission.get("team", [])}
+    team_permission = set(grant_team_ids(permission.get("team", [])))
 
     # 存在实例权限，但是都为空时，代表此对象当前组没有任何此类对象的实例权限
     if not inst_permission and not team_permission:

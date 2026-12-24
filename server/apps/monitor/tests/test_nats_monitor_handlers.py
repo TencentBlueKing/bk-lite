@@ -341,13 +341,14 @@ class TestMonitorObjectInstancesHandler:
 
     def test_returns_authorized_instances(self, mocker):
         obj = MonitorObject.objects.create(name="NMIObj2", level="base")
-        MonitorInstance.objects.create(
+        instance = MonitorInstance.objects.create(
             id="('h1',)",
             name="h1",
             monitor_object=obj,
             is_active=True,
             is_deleted=False,
         )
+        MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=1)
         mocker.patch(
             "apps.monitor.nats.monitor.get_permission_rules",
             return_value={"team": [1], "instance": [{"id": "('h1',)", "permission": ["View"]}]},
@@ -363,7 +364,7 @@ class TestMonitorObjectInstancesHandler:
         )
         assert out["result"] is True
         assert out["data"][0]["id"] == "('h1',)"
-        assert out["data"][0]["permission"] == ["View"]
+        assert out["data"][0]["permission"] == ["View", "Operate"]
         assert out["data"][0]["ip"] is None
         assert out["data"][0]["instance_id"] == "h1"
         assert "cmdb_id" not in out["data"][0]
