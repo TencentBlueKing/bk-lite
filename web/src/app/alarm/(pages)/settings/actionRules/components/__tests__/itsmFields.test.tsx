@@ -121,4 +121,96 @@ it('默认映射保留同名字段，不重复映射告警内容', () => {
     { name: 'ticket__title', from: 'field', value: 'title' },
     { name: 'reporter', from: 'field', value: 'content' },
   ]);
+  expect(defaultBindings(SCHEMA, []).some((item) => ['level_name', 'first_event_time', 'closed_at', 'push_source_ids'].includes(String(item.value)))).toBe(false);
+});
+
+const MAP_SCHEMA = [
+  ...SCHEMA,
+  { key: 'started', name: '开始时间', type: 'input', required: false, options: [] },
+  { key: 'ended', name: '结束时间', type: 'input', required: false, options: [] },
+  { key: 'sources', name: '附加信息', type: 'textarea', required: false, options: [] },
+];
+
+async function openAlertField(rowKey: string) {
+  const row = await screen.findByTestId(`itsm-row-${rowKey}`);
+  if (!within(row).queryByRole('combobox', { name: 'itsm.fieldPath' })) {
+    fireEvent.mouseDown(within(row).getByRole('combobox', { name: 'itsm.columnSource' }));
+    fireEvent.click((await screen.findAllByText('itsm.alertField')).at(-1)!);
+  }
+  fireEvent.mouseDown(within(row).getByRole('combobox', { name: 'itsm.fieldPath' }));
+  return row;
+}
+
+async function searchAlertField(rowKey: string, field: string) {
+  const row = await openAlertField(rowKey);
+  fireEvent.change(within(row).getByRole('combobox', { name: 'itsm.fieldPath' }), { target: { value: field } });
+  return (await screen.findAllByText(`itsm.alertFields.${field}`)).at(-1)!;
+}
+
+it('转工单下拉能看到新增字段，也能看到原告警级别、内容和集成源', async () => {
+  get.mockImplementation((url: string) => Promise.resolve(url.includes('/services/') ? [SERVICE] : MAP_SCHEMA));
+  render(<Form initialValues={{ connection: 'dev', workflow_key: SERVICE.value, form_bindings: [{ name: 'ticket__title', from: 'field', value: 'title' }] }}>
+    <ItsmFields connections={[{ value: 'dev', label: '开发环境' }]} />
+  </Form>);
+  for (const key of ['level_name', 'first_event_time', 'closed_at', 'push_source_ids', 'level', 'content', 'source_names']) {
+    expect(await searchAlertField('ticket__title', key)).toBeTruthy();
+  }
+});
+
+it('选择新增字段后保存的映射值是对应告警字段名', async () => {
+  get.mockImplementation((url: string) => Promise.resolve(url.includes('/services/') ? [SERVICE] : MAP_SCHEMA));
+  const submit = vi.fn();
+  render(<Form initialValues={{ connection: 'dev', workflow_key: SERVICE.value, form_bindings: [{ name: 'ticket__title', from: 'field', value: 'title' }] }} onFinish={submit}>
+    <ItsmFields connections={[{ value: 'dev', label: '开发环境' }]} />
+    <Button htmlType="submit">保存</Button>
+  </Form>);
+  const picks: Array<[string, string]> = [
+    ['reporter', 'level_name'],
+    ['started', 'first_event_time'],
+    ['ended', 'closed_at'],
+    ['sources', 'push_source_ids'],
+  ];
+  for (const [rowKey, field] of picks) {
+    fireEvent.click(await searchAlertField(rowKey, field));
+  }
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(submit.mock.calls[0][0].form_bindings).toEqual(expect.arrayContaining([
+    { name: 'ticket__title', from: 'field', value: 'title' },
+    { name: 'reporter', from: 'field', value: 'level_name' },
+    { name: 'started', from: 'field', value: 'first_event_time' },
+    { name: 'ended', from: 'field', value: 'closed_at' },
+    { name: 'sources', from: 'field', value: 'push_source_ids' },
+  ]));
+});
+
+it('编辑已有规则时不会自动追加新字段映射', async () => {
+  get.mockImplementation((url: string) => Promise.resolve(url.includes('/services/') ? [SERVICE] : MAP_SCHEMA));
+  const bindings = [
+    { name: 'ticket__title', from: 'field', value: 'title' },
+    { name: 'urgency', from: 'const', value: 'p1' },
+  ];
+  const submit = vi.fn();
+  render(<Form initialValues={{ connection: 'dev', workflow_key: SERVICE.value, form_bindings: bindings }} onFinish={submit}>
+    <ItsmFields connections={[{ value: 'dev', label: '开发环境' }]} />
+    <Button htmlType="submit">保存</Button>
+  </Form>);
+  await screen.findByTestId('itsm-row-urgency');
+  fireEvent.click(screen.getByRole('button', { name: /保\s*存/ }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(submit.mock.calls[0][0].form_bindings).toEqual(bindings);
+});
+
+it('按字段名搜索能筛到告警等级和监控源', async () => {
+  get.mockImplementation((url: string) => Promise.resolve(url.includes('/services/') ? [SERVICE] : MAP_SCHEMA));
+  render(<Form initialValues={{ connection: 'dev', workflow_key: SERVICE.value, form_bindings: [{ name: 'ticket__title', from: 'field', value: 'title' }] }}>
+    <ItsmFields connections={[{ value: 'dev', label: '开发环境' }]} />
+  </Form>);
+  const row = await openAlertField('ticket__title');
+  const input = within(row).getByRole('combobox', { name: 'itsm.fieldPath' });
+  fireEvent.change(input, { target: { value: 'level_name' } });
+  expect((await screen.findAllByText('itsm.alertFields.level_name')).length).toBeGreaterThan(0);
+  expect(screen.queryByText('itsm.alertFields.push_source_ids')).toBeNull();
+  fireEvent.change(input, { target: { value: 'push_source_ids' } });
+  expect((await screen.findAllByText('itsm.alertFields.push_source_ids')).length).toBeGreaterThan(0);
 });

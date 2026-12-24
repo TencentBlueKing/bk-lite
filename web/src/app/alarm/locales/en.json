@@ -1267,13 +1267,17 @@
       "title": "Alert title",
       "content": "Alert content",
       "level": "Alert level",
+      "level_name": "Alert severity",
       "status": "Alert status",
       "alert_id": "Alert ID",
       "resource_name": "Resource name",
       "resource_id": "Resource ID",
       "resource_type": "Resource type",
       "item": "Metric",
-      "source_names": "Integration source"
+      "source_names": "Integration source",
+      "push_source_ids": "Monitoring source",
+      "first_event_time": "Alert start time",
+      "closed_at": "Alert end time"
     },
     "submitFailed": "Operation incomplete. Retry or refresh to check the result.",
     "retryClose": "Resume alert closing",
