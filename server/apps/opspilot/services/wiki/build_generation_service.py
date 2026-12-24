@@ -555,7 +555,6 @@ def finalize_build_generation(
     build_record,
     page_actions,
     directory_trace,
-    pending_material_ids_by_page=None,
     replace_material_ids_for_pages=None,
     evidence_records=None,
     pre_activation_hook=None,
@@ -563,6 +562,12 @@ def finalize_build_generation(
     run_embedding_index=True,
 ):
     """Materialize derived relations, validate, and atomically activate."""
+
+    # 关系图须在发布前生成，此时本次证据尚未落库。
+    evidence_records = evidence_records or []
+    pending_material_ids_by_page = {}
+    for record in evidence_records:
+        pending_material_ids_by_page.setdefault(record["page_id"], set()).add(record["material"].pk)
 
     relation_result = rebuild_generation_relations(
         context.candidate_generation_id,
@@ -584,7 +589,7 @@ def finalize_build_generation(
     def combined_activation_hook(candidate, knowledge_base):
         if activation_hook is not None:
             activation_hook(candidate, knowledge_base, relation_result)
-        _write_evidence(evidence_records or [])
+        _write_evidence(evidence_records)
 
     result = activate_generation(
         context.candidate_generation_id,

@@ -170,7 +170,6 @@ def build_material_with_generation(
         page_actions = []
         directory_trace = []
         evidence_records = []
-        pending_material_ids_by_page = {}
         enrichment_page_ids = set()
         affected = []
         counts = {
@@ -300,7 +299,6 @@ def build_material_with_generation(
             trace_item = _page_action_trace(saved_page, staged.action, locator)
             trace_item.update(action_item)
             source_trace["page_actions"].append(trace_item)
-            pending_material_ids_by_page.setdefault(staged.page_id, set()).add(material.pk)
             enrichment_page_ids.add(staged.page_id)
             evidence_records.append(
                 {
@@ -390,7 +388,6 @@ def build_material_with_generation(
             build_record=build,
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
             pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,

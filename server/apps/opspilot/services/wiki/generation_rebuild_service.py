@@ -37,7 +37,6 @@ from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 class StagedRebuild:
     page_actions: list
     directory_trace: list
-    pending_material_ids_by_page: dict
     authoritative_ai_source_ids: set
     evidence_records: list
     enrichment_page_ids: set
@@ -260,7 +259,6 @@ def _stage_rebuild_candidate(
     pages_by_id = {page.pk: page for page in existing.values()}
     generated_ai = set()
     authoritative_ai_sources = set()
-    pending_material_ids = {}
     evidence_records = []
     page_actions = []
     directory_trace = []
@@ -393,7 +391,6 @@ def _stage_rebuild_candidate(
                     action = "update" if directory_changed else "unchanged"
                     counts["updated" if directory_changed else "unchanged"] += 1
                     if member is not None:
-                        pending_material_ids.setdefault(page.pk, set()).add(material.pk)
                         evidence_records.append(
                             {
                                 "page_id": page.pk,
@@ -486,7 +483,6 @@ def _stage_rebuild_candidate(
             directory_item = assignment.as_build_trace()
             directory_item.update({"page_id": staged.page_id, "title": staged.title, "material_id": material.pk})
             directory_trace.append(directory_item)
-            pending_material_ids.setdefault(staged.page_id, set()).add(material.pk)
             evidence_records.append(
                 {
                     "page_id": staged.page_id,
@@ -526,7 +522,6 @@ def _stage_rebuild_candidate(
         StagedRebuild(
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids,
             authoritative_ai_source_ids=authoritative_ai_sources,
             evidence_records=evidence_records,
             enrichment_page_ids=generated_ai,
@@ -611,7 +606,6 @@ def _finalize_staged_rebuild(
         build_record=build,
         page_actions=staged.page_actions,
         directory_trace=staged.directory_trace,
-        pending_material_ids_by_page=staged.pending_material_ids_by_page,
         replace_material_ids_for_pages=staged.authoritative_ai_source_ids,
         evidence_records=evidence_records,
         activation_hook=activation_hook,

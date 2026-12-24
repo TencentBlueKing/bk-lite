@@ -66,3 +66,64 @@ def test_material_update_keeps_progress_checkpoint_and_records_committed_action(
     assert action["page_id"] == page_id
     assert action["material_id"] == material.pk
     assert "locator" not in action
+
+
+@pytest.mark.django_db
+def test_material_update_routes_ai_unchanged_and_human_conflict(wiki_factory):
+    from apps.opspilot.models import CheckItem, MaterialVersion, PageEvidence
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.update_service import propose_update
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    old_material_version = MaterialVersion.objects.create(material=material, content_hash="b" * 64)
+    ai_page = create_manual_page(kb, "concept", "AI page", body="AI old", contribution="ai")
+    unchanged_page = create_manual_page(kb, "concept", "Human same", body="Keep", contribution="human")
+    conflict_page = create_manual_page(kb, "concept", "Human conflict", body="Original", contribution="human")
+    for page in (ai_page, unchanged_page, conflict_page):
+        PageEvidence.objects.create(page=page, material=material, material_version=old_material_version)
+
+    bodies = {ai_page.pk: "AI new", unchanged_page.pk: "Keep", conflict_page.pk: "Proposed"}
+    record = propose_update(material, generator=lambda page, _material: bodies[page.pk])
+
+    assert record.status == "success"
+    assert record.counts == {"new": 0, "updated": 1, "unchanged": 1, "pending_review": 1}
+    assert record.affected_pages == [ai_page.pk, unchanged_page.pk, conflict_page.pk]
+    ai_page.refresh_from_db()
+    unchanged_page.refresh_from_db()
+    conflict_page.refresh_from_db()
+    assert ai_page.current_version.body == "AI new"
+    assert unchanged_page.current_version.body == "Keep"
+    assert conflict_page.current_version.body == "Original"
+    for page in (ai_page, unchanged_page):
+        assert PageEvidence.objects.filter(page=page, material=material, material_version=material.current_version).count() == 1
+    assert PageEvidence.objects.filter(page=conflict_page, material=material, material_version=material.current_version).count() == 0
+    assert PageEvidence.objects.filter(page=conflict_page, material=material, material_version=old_material_version).count() == 1
+    check = CheckItem.objects.get(pk=record.inputs["source_trace"]["page_actions"][2]["check_id"])
+    assert check.check_type == "cannot_merge"
+    assert check.status == "open"
+    assert check.candidate_version.body == "Proposed"
+    assert [item["action"] for item in record.inputs["source_trace"]["page_actions"]] == ["update", "unchanged", "candidate"]
+
+
+@pytest.mark.django_db
+def test_rebuild_links_new_pages_sharing_evidence_before_activation(wiki_factory):
+    from apps.opspilot.models import PageEvidence
+    from apps.opspilot.services.wiki.rebuild_service import rebuild_knowledge_base
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    pages = [
+        {"title": "告警规则", "body": "检测阈值", "page_type": "concept"},
+        {"title": "告警通知", "body": "通知方式", "page_type": "concept"},
+    ]
+    result = rebuild_knowledge_base(kb, generator=lambda _material: pages)
+
+    kb.refresh_from_db()
+    assert result.status == "success"
+    assert len(result.affected_pages) == 2
+    link = kb.active_generation.relations.get(relation_type="shared_source")
+    assert {link.from_page_id, link.to_page_id} == set(result.affected_pages)
+    assert (link.via_material_id, link.weight) == (material.pk, 1.0)
+    evidence = PageEvidence.objects.filter(material=material, material_version=material.current_version)
+    assert set(evidence.values_list("page_id", flat=True)) == set(result.affected_pages)

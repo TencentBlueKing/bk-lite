@@ -304,7 +304,6 @@ def _propose_update_generation(
         page_actions = []
         directory_trace = []
         evidence_records = []
-        pending_material_ids_by_page = {}
         enrichment_page_ids = set()
         source_trace = {"page_actions": []}
         for member in _base_generation_members_for_material(context, material):
@@ -359,7 +358,7 @@ def _propose_update_generation(
                 )
                 enrichment_page_ids.add(staged.page_id)
                 action = "updated" if staged.action == "update" else "unchanged"
-                counts[action] += 1
+                evidence_page_id = staged.page_id
                 action_item = staged.as_material_action(material.pk)
                 directory_item = assignment.as_build_trace()
                 directory_item.update(
@@ -370,18 +369,9 @@ def _propose_update_generation(
                     }
                 )
                 directory_trace.append(directory_item)
-                pending_material_ids_by_page.setdefault(staged.page_id, set()).add(material.pk)
-                evidence_records.append(
-                    {
-                        "page_id": staged.page_id,
-                        "material": material,
-                        "material_version": material.current_version,
-                        "locator": "",
-                    }
-                )
             elif new_body == current_body.strip():
                 action = "unchanged"
-                counts[action] += 1
+                evidence_page_id = page.pk
                 action_item = {
                     "page_id": page.pk,
                     "page_version_id": member.page_version_id,
@@ -390,15 +380,6 @@ def _propose_update_generation(
                     "material_id": material.pk,
                     "contribution": contribution,
                 }
-                pending_material_ids_by_page.setdefault(page.pk, set()).add(material.pk)
-                evidence_records.append(
-                    {
-                        "page_id": page.pk,
-                        "material": material,
-                        "material_version": material.current_version,
-                        "locator": "",
-                    }
-                )
             else:
                 handle = stage_body_candidate(
                     page,
@@ -411,7 +392,7 @@ def _propose_update_generation(
                     full_rebuild=False,
                 )
                 action = "pending_review"
-                counts[action] += 1
+                evidence_page_id = None
                 action_item = {
                     "page_id": page.pk,
                     "page_version_id": member.page_version_id,
@@ -425,6 +406,16 @@ def _propose_update_generation(
                     "blocks_generation_activation": handle.blocks_generation_activation,
                 }
 
+            counts[action] += 1
+            if evidence_page_id is not None:
+                evidence_records.append(
+                    {
+                        "page_id": evidence_page_id,
+                        "material": material,
+                        "material_version": material.current_version,
+                        "locator": "",
+                    }
+                )
             affected.append(page.pk)
             page_actions.append(action_item)
             source_trace["page_actions"].append(action_item)
@@ -477,7 +468,6 @@ def _propose_update_generation(
             build_record=build,
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
             pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
