@@ -125,7 +125,7 @@ DEFAULT_SOURCE_CONFIG = {
         "end_time": "事件结束时间 | 类型: string(时间戳) | 必填: 否 | 格式: 秒级(10位)或毫秒级(13位)",
         "action": "事件动作 | 类型: string | 必填: 否(默认created) | 可选值: created-创建, closed-关闭, recovery-恢复；recovered 作为 recovery 的接入别名",
         "external_id": "外部事件ID(指纹) | 类型: string | 必填: 否(不传则自动生成) | 说明: 用于事件恢复关联",
-        "push_source_id": "事件来源 | 类型: string | 必填: 否(默认default) | 说明: 标记事件由哪个上游系统或模块推送, 例如zabbix, prometheus等",
+        "push_source_id": "监控源 | 类型: string | 必填: 否(默认default) | 说明: 写入事件的监控源。同一套上游系统使用同一个值，例如 zabbix-prod。不传则记为 default",
         "service": "所属服务 | 类型: string | 必填: 否",
         "location": "事件发生位置 | 类型: string | 必填: 否",
         "tags": "事件标签 | 类型: object | 必填: 否",
@@ -167,6 +167,7 @@ def build_prometheus_source_config(source_id):
             "headers": {"SECRET": "your_source_secret"},
             "params": {
                 "receiver": "bk-lite-prometheus",
+                "push_source_id": "prometheus",
                 "status": "firing",
                 "commonLabels": {"alertname": "HighCPUUsage", "severity": "critical"},
                 "commonAnnotations": {"summary": "CPU too high"},
@@ -179,6 +180,7 @@ def build_prometheus_source_config(source_id):
         --header 'Content-Type: application/json' \n
         --data-raw '{{
           "receiver": "bk-lite-prometheus",
+          "push_source_id": "prometheus",
           "status": "firing",
           "commonLabels": {{
             "alertname": "HighCPUUsage",
@@ -210,6 +212,7 @@ def build_prometheus_source_config(source_id):
         url = "{{url}}/api/v1/alerts/api/source/{source_id}/webhook/"
         payload = {{
             "receiver": "bk-lite-prometheus",
+            "push_source_id": "prometheus",
             "status": "firing",
             "commonLabels": {{"alertname": "HighCPUUsage", "severity": "critical"}},
             "commonAnnotations": {{"summary": "CPU too high"}},
@@ -233,6 +236,9 @@ def build_prometheus_source_config(source_id):
             "send_resolved_required": True,
         }
     )
+    config["event_fields_desc_mapping"]["push_source_id"] = (
+        "监控源 | 类型: string | 必填: 否 | 说明: 优先使用报文中的 push_source_id；不传则使用 Alertmanager 的 receiver"
+    )
     return config
 
 
@@ -253,6 +259,7 @@ def build_zabbix_source_config(source_id):
                 "HostId": "40002",
                 "HostName": "host-2",
                 "EventValue": "1",
+                "push_source_id": "zabbix",
             },
             "examples": {
                 "CURL": f"""
@@ -269,7 +276,8 @@ def build_zabbix_source_config(source_id):
           "TriggerId": "30002",
           "HostId": "40002",
           "HostName": "host-2",
-          "EventValue": "1"
+          "EventValue": "1",
+          "push_source_id": "zabbix"
         }}'
         """,
                 "Python": f"""
@@ -287,7 +295,8 @@ def build_zabbix_source_config(source_id):
             "TriggerId": "30002",
             "HostId": "40002",
             "HostName": "host-2",
-            "EventValue": "1"
+            "EventValue": "1",
+            "push_source_id": "zabbix"
         }}
         headers = {{"SECRET": "{{SECRET}}", "Content-Type": "application/json"}}
         response = requests.post(url, headers=headers, data=json.dumps(payload))
@@ -300,6 +309,9 @@ def build_zabbix_source_config(source_id):
             "external_id_mode": "problem_id",
             "recovery_policy": "problem_id_match",
         }
+    )
+    config["event_fields_desc_mapping"]["push_source_id"] = (
+        "监控源 | 类型: string | 必填: 否(默认default) | 说明: 在 Webhook 参数 PUSH_SOURCE_ID 中填写，脚本写入 event.push_source_id。同一套 Zabbix 使用同一个值，例如 zabbix-prod"
     )
     return config
 
@@ -323,6 +335,7 @@ def build_cloud_source_config(source_id, report_catalog, query_secret=False):
     config["event_fields_mapping"] = mapping
     desc = dict(config["event_fields_desc_mapping"])
     desc["action"] = "事件动作 | created-发生, recovery-恢复, record-记录。record 是无状态，不建告警"
+    desc["push_source_id"] = "监控源 | 类型: string | 说明: 云厂商报文不传这个字段，平台记为 default"
     desc["cmdb_id"] = "CMDB 实例 UUID | 组织内 resource_id 恰好一台时写入，否则留空"
     desc["report_catalog"] = report_catalog
     config["event_fields_desc_mapping"] = desc

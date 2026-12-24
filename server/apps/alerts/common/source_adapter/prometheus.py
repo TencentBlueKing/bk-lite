@@ -34,7 +34,15 @@ class PrometheusAdapter(AlertSourceAdapter):
     def normalize_payload(self, payload: Dict[str, Any]) -> List[Dict[str, Any]]:
         events = payload.get("events", [])
         if isinstance(events, list) and events:
-            return events
+            push_source_id = payload.get("push_source_id")
+            if not push_source_id:
+                return events
+            filled = []
+            for event in events:
+                item = dict(event)
+                item.setdefault("push_source_id", push_source_id)
+                filled.append(item)
+            return filled
 
         alerts = payload.get("alerts", [])
         if not isinstance(alerts, list) or not alerts:
@@ -42,7 +50,7 @@ class PrometheusAdapter(AlertSourceAdapter):
 
         common_labels = payload.get("commonLabels", {}) or {}
         common_annotations = payload.get("commonAnnotations", {}) or {}
-        receiver = payload.get("receiver")
+        receiver = payload.get("push_source_id") or payload.get("receiver")
         normalized_events = []
 
         for alert in alerts:
@@ -99,6 +107,7 @@ receivers:
               values: [\"{credential}\"]
         payload:
           source_id: \"{self.alert_source.source_id}\"
+          push_source_id: \"prometheus\"
           events: '{{{{ .Alerts | toJson }}}}'
 """.strip()
         return {

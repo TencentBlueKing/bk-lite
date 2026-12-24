@@ -2438,6 +2438,8 @@ class RecoveryFallbackTestCase(TestCase):
         self.assertIn("key_reminders", payload)
         self.assertGreaterEqual(len(payload["key_reminders"]), 3)
         self.assertIn("script_template", payload)
+        self.assertIn("push_source_id", payload["script_template"])
+        self.assertTrue(any(item["name"] == "PUSH_SOURCE_ID" for item in payload["parameter_guidance"]))
 
     def test_integration_guide_returns_zabbix_template_in_english(self):
         source = AlertSource.objects.create(

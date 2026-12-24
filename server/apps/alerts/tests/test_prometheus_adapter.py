@@ -5,6 +5,7 @@
 
 import pytest
 
+from apps.alerts.common.source_adapter.constants import build_prometheus_source_config
 from apps.alerts.common.source_adapter.prometheus import PrometheusAdapter
 from apps.alerts.models.alert_source import AlertSource
 from apps.alerts.models.models import Level
@@ -74,6 +75,13 @@ def test_validate_config():
     assert PrometheusAdapter.validate_config({}) is False
 
 
+def test_prometheus_examples_include_push_source_id():
+    config = build_prometheus_source_config("prometheus")
+    assert '"push_source_id": "prometheus"' in config["examples"]["CURL"]
+    assert '"push_source_id": "prometheus"' in config["examples"]["Python"]
+    assert "监控源" in config["event_fields_desc_mapping"]["push_source_id"]
+
+
 @pytest.mark.django_db
 def test_normalize_payload_from_alerts(event_levels, prom_source):
     a = _adapter(prom_source)
@@ -96,6 +104,31 @@ def test_normalize_payload_from_alerts(event_levels, prom_source):
     assert ev["level"] == "0"
     assert ev["action"] == "created"
     assert ev["resource_name"] == "host1"
+    assert ev["push_source_id"] == "bk-lite"
+
+
+@pytest.mark.django_db
+def test_normalize_payload_prefers_explicit_push_source_id(event_levels, prom_source):
+    a = _adapter(prom_source)
+    events = a.normalize_payload(
+        {
+            "receiver": "bk-lite",
+            "push_source_id": "prometheus-prod",
+            "alerts": [
+                {
+                    "status": "firing",
+                    "labels": {"alertname": "HighCPU", "instance": "host1"},
+                    "startsAt": "2026-01-01T00:00:00Z",
+                }
+            ],
+        }
+    )
+    assert events[0]["push_source_id"] == "prometheus-prod"
+
+    filled = a.normalize_payload(
+        {"push_source_id": "prometheus-custom", "events": [{"title": "direct"}]}
+    )
+    assert filled == [{"title": "direct", "push_source_id": "prometheus-custom"}]
 
 
 @pytest.mark.django_db
@@ -117,3 +150,4 @@ def test_get_integration_guide(event_levels, prom_source):
     a = _adapter(prom_source)
     guide = a.get_integration_guide("http://host")
     assert guide["source_type"] == "prometheus"
+    assert 'push_source_id: "prometheus"' in guide["custom_payload_template"]

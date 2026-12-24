@@ -43,6 +43,10 @@ class ZabbixAdapter(AlertSourceAdapter, ABC):
                         event_value = text
                         break
                 normalized_event["action"] = "recovery" if event_value == "0" else "created"
+            if not normalized_event.get("push_source_id"):
+                push_source_id = payload.get("push_source_id") or payload.get("PUSH_SOURCE_ID")
+                if push_source_id:
+                    normalized_event["push_source_id"] = str(push_source_id)
             return [normalized_event]
 
         problem_id = payload.get("ProblemId") or payload.get("problem_id")
@@ -73,6 +77,7 @@ class ZabbixAdapter(AlertSourceAdapter, ABC):
                 "service": payload.get("service"),
                 "location": payload.get("location"),
                 "tags": payload.get("Tags", {}),
+                "push_source_id": payload.get("push_source_id") or payload.get("PUSH_SOURCE_ID"),
             }
         ]
 
@@ -98,6 +103,7 @@ var payload = {{
     title: params.Subject,
     description: params.Message,
     level: String(params.Severity || \"3\"),
+    push_source_id: String(params.PUSH_SOURCE_ID || \"zabbix\"),
     item: params.TriggerName,
     rule_id: params.TriggerId,
     resource_id: params.HostId,
@@ -164,15 +170,17 @@ return \"OK\";
             {
                 "title": "3. Configure webhook parameters and script" if is_english else "3. 配置 Webhook 参数与脚本",
                 "items": [
-                    "In Parameters, configure URL, SECRET, SOURCE_ID, Subject, Message, Severity, TriggerName, "
+                    "In Parameters, configure URL, SECRET, SOURCE_ID, PUSH_SOURCE_ID, Subject, Message, Severity, TriggerName, "
                     "ProblemId, EventId, RecoveryEventId, TriggerId, HostId, HostName, EventValue, and ResourceType."
                     if is_english
-                    else "建议在 Parameters 中配置 URL、SECRET、SOURCE_ID、Subject、Message、Severity、"
+                    else "建议在 Parameters 中配置 URL、SECRET、SOURCE_ID、PUSH_SOURCE_ID、Subject、Message、Severity、"
                     "TriggerName、ProblemId、EventId、RecoveryEventId、TriggerId、HostId、HostName、EventValue、"
                     "ResourceType。",
-                    "Use webhook_url for URL, the selected organization secret for SECRET, and the BK-Lite source_id for SOURCE_ID."
+                    "Use webhook_url for URL, the selected organization secret for SECRET, and the BK-Lite source_id for SOURCE_ID. "
+                    "Set PUSH_SOURCE_ID to the monitoring source name written on each event, for example zabbix-prod."
                     if is_english
-                    else "其中 URL 填 webhook_url，SECRET 填所选组织的密钥，SOURCE_ID 填 BK-Lite 的 source_id。",
+                    else "其中 URL 填 webhook_url，SECRET 填所选组织的密钥，SOURCE_ID 填 BK-Lite 的 source_id。"
+                    "PUSH_SOURCE_ID 填这套 Zabbix 的监控源名称，例如 zabbix-prod；同一套 Zabbix 的 Problem 和 Recovery 必须相同。",
                     "ProblemId should use {EVENT.ID}; recovery must continue to point to the original ProblemId. EventValue should use {EVENT.VALUE}."
                     if is_english
                     else "ProblemId 建议使用 {EVENT.ID}，Recovery 时也要继续指向原 ProblemId；EventValue 使用 {EVENT.VALUE}。",
@@ -263,6 +271,13 @@ return \"OK\";
                 "description": "Pass it explicitly as a script parameter and keep it consistent with the source_id in the URL."
                 if is_english
                 else "建议作为脚本参数显式传入，并与 URL 中的 source_id 保持一致。",
+            },
+            {
+                "name": "PUSH_SOURCE_ID",
+                "required": False,
+                "description": "Monitoring source written to event.push_source_id. Use one stable value per Zabbix instance, for example zabbix-prod. Defaults to zabbix."
+                if is_english
+                else "写入事件的监控源。同一套 Zabbix 使用同一个稳定值，例如 zabbix-prod。不填则脚本默认 zabbix。",
             },
             {
                 "name": "ProblemId",
@@ -371,6 +386,10 @@ return \"OK\";
             {"bk_lite_field": "title", "zabbix_field": "Subject or event.title" if is_english else "Subject 或 event.title"},
             {"bk_lite_field": "description", "zabbix_field": "Message or event.description" if is_english else "Message 或 event.description"},
             {"bk_lite_field": "level", "zabbix_field": "Severity or event.level" if is_english else "Severity 或 event.level"},
+            {
+                "bk_lite_field": "push_source_id",
+                "zabbix_field": "PUSH_SOURCE_ID or event.push_source_id" if is_english else "PUSH_SOURCE_ID 或 event.push_source_id",
+            },
             {"bk_lite_field": "item", "zabbix_field": "TriggerName or event.item" if is_english else "TriggerName 或 event.item"},
             {"bk_lite_field": "rule_id", "zabbix_field": "TriggerId or event.rule_id" if is_english else "TriggerId 或 event.rule_id"},
             {"bk_lite_field": "external_id", "zabbix_field": "ProblemId or event.external_id" if is_english else "ProblemId 或 event.external_id"},
@@ -422,6 +441,7 @@ return \"OK\";
                 "URL",
                 "SECRET",
                 "SOURCE_ID",
+                "PUSH_SOURCE_ID",
                 "Subject",
                 "Message",
                 "Severity",

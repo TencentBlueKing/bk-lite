@@ -498,6 +498,7 @@ def test_integration_guide_lists_webhook_and_catalog(levels, aliyun_source, tenc
     firing = next(item for item in guide["example_items"] if item["title"].startswith("发生"))
     assert "title = 因系统错误实例重启" in "\n".join(firing["lands"])
     assert "action = created" in firing["lands"]
+    assert "push_source_id = default" in firing["lands"]
     assert "resource_name = web-a" in firing["lands"]
     disk = next(item for item in guide["example_items"] if "磁盘" in item["title"])
     assert "resource_id = d-bp15esw9c01fh0001" in disk["lands"]
