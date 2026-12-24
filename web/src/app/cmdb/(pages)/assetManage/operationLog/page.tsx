@@ -1,13 +1,13 @@
 'use client';
 
-import { createPagination } from '@/utils/pagination';
+import { useOperationLogTable, type OperationLogFilters } from '@/hooks/useOperationLogTable';
 import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect } from 'react';
 import styles from './index.module.scss';
-import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
+import type { Pagination } from '@/types';
 import CustomTable from '@/components/custom-table';
 import TopSection from '@/components/top-section';
 import SearchActionBar from '@/components/search-action-bar';
@@ -29,12 +29,8 @@ interface ListItem {
   built_in: boolean;
 }
 
-interface Filters {
-  operator: undefined | string;
-  type: undefined | string;
+interface Filters extends OperationLogFilters {
   scenarios: string[];
-  message: string;
-  dateRange: [Dayjs | null, Dayjs | null] | null;
 }
 
 // 操作日志默认筛除模型管理变更，保持实例主线视图
@@ -46,25 +42,36 @@ const DEFAULT_SCENARIOS = [
   'owner_handover',
 ];
 
+const buildQueryParams = (allParams: Filters & Pagination) => ({
+  page: allParams.current,
+  page_size: allParams.pageSize,
+  operator: allParams.operator,
+  type: allParams.type,
+  scenarios: allParams.scenarios?.length ? allParams.scenarios.join(',') : undefined,
+  message: allParams.message,
+  created_at_after: allParams.dateRange?.[0]?.format('YYYY-MM-DD HH:mm:ss'),
+  created_at_before: allParams.dateRange?.[1]?.format('YYYY-MM-DD HH:mm:ss'),
+});
+
 const OperationLog: React.FC = () => {
   const { t } = useTranslation();
   const userList = useCmdbUserList();
   const { getChangeRecords, getChangeRecordScenarioEnum, exportChangeRecords } =
     useChangeRecordApi();
-  const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [exporting, setExporting] = useState<boolean>(false);
-  const [dataList, setDataList] = useState<ListItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
-  const [inputValue, setInputValue] = useState('');
   const [scenarioEnum, setScenarioEnum] = useState<Record<string, string>>({});
-  const [pagination, setPagination] = useState(createPagination(20));
-  const [filters, setFilters] = useState<Filters>({
-    operator: undefined,
-    type: undefined,
-    scenarios: DEFAULT_SCENARIOS,
-    message: '',
-    dateRange: null,
-  });
+  const { filters, handleFilterChange, load, tableProps, searchProps } =
+    useOperationLogTable<ListItem, Filters>(
+      {
+        operator: undefined,
+        type: undefined,
+        scenarios: DEFAULT_SCENARIOS,
+        message: '',
+        dateRange: null,
+      },
+      params => getChangeRecords(buildQueryParams(params))
+    );
 
   const operationTypes = [
     {
@@ -111,13 +118,11 @@ const OperationLog: React.FC = () => {
   useEffect(() => {
     setColumns(buildColumns());
     initScenarioEnum();
-    getTableList();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    void load();
   }, []);
 
   useEffect(() => {
     setColumns(buildColumns());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scenarioEnum]);
 
   const initScenarioEnum = async () => {
@@ -129,74 +134,10 @@ const OperationLog: React.FC = () => {
     }
   };
 
-  const buildQueryParams = (allParams: any) => ({
-    page: allParams.current,
-    page_size: allParams.pageSize,
-    operator: allParams.operator,
-    type: allParams.type,
-    scenarios: allParams.scenarios?.length ? allParams.scenarios.join(',') : undefined,
-    message: allParams.message,
-    created_at_after: allParams.dateRange?.[0]?.format('YYYY-MM-DD HH:mm:ss'),
-    created_at_before: allParams.dateRange?.[1]?.format('YYYY-MM-DD HH:mm:ss'),
-  });
-
-  const getTableList = async (params: any = {}) => {
-    try {
-      setTableLoading(true);
-      const allParams = {
-        ...pagination,
-        ...filters,
-        ...params,
-      };
-      const data = await getChangeRecords(buildQueryParams(allParams));
-      setDataList(data.items || []);
-      setPagination((prev) => ({
-        ...prev,
-        total: data.count || 0,
-      }));
-    } catch {
-      message.error(t('common.loadListFailed'));
-      return { data: [], total: 0, success: false };
-    } finally {
-      setTableLoading(false);
-    }
-  };
-
-  const handleFilterChange = (key: string, value: any) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({
-      ...filters,
-      ...pagination,
-      [key]: value,
-      current: 1,
-    });
-  };
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setInputValue(e.target.value);
-  };
-
-  const handleInputSearch = () => {
-    handleFilterChange('message', inputValue);
-  };
-
-  const handleInputClear = () => {
-    setInputValue('');
-    handleFilterChange('message', '');
-  };
-
-  const handleTableChange = (newPagination: any) => {
-    setPagination(newPagination);
-    getTableList({
-      ...newPagination,
-    });
-  };
-
   const handleExport = async () => {
     try {
       setExporting(true);
-      const params = buildQueryParams({ ...pagination, ...filters });
+      const params = buildQueryParams({ ...tableProps.pagination, ...filters });
       // 导出不分页
       delete (params as any).page;
       delete (params as any).page_size;
@@ -298,10 +239,7 @@ const OperationLog: React.FC = () => {
           searchProps={{
             allowClear: true,
             placeholder: t('OperationLog.summary'),
-            value: inputValue,
-            onChange: handleInputChange,
-            onSearch: handleInputSearch,
-            onClear: handleInputClear,
+            ...searchProps,
           }}
           actions={(
             <Button
@@ -316,11 +254,8 @@ const OperationLog: React.FC = () => {
         <CustomTable
           size="middle"
           rowKey="id"
-          loading={tableLoading}
           columns={columns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={handleTableChange}
+          {...tableProps}
           scroll={{ y: 'calc(100vh - 471px)' }}
         />
       </div>
