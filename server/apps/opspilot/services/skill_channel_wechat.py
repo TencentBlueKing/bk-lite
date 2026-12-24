@@ -11,6 +11,7 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
+from apps.opspilot.services.skill_channel_config_aliases import fill_channel_config_aliases
 from apps.opspilot.utils.wechat_chat_flow_utils import WechatChatFlowUtils
 
 REQUIRED_WECHAT_CONFIG_KEYS = ("token", "aes_key", "corp_id", "agent_id", "secret")
@@ -18,11 +19,7 @@ REQUIRED_WECHAT_CONFIG_KEYS = ("token", "aes_key", "corp_id", "agent_id", "secre
 
 def normalize_wechat_channel_config(config: dict[str, Any] | None) -> dict[str, Any]:
     """将 SkillChannel.channel_config 规范为 Bot 企微应用节点字段。"""
-    config = dict(config or {})
-    out = dict(config)
-    if not out.get("aes_key") and (config.get("encodingAESKey") or config.get("aesKey")):
-        out["aes_key"] = config.get("encodingAESKey") or config.get("aesKey")
-    return out
+    return fill_channel_config_aliases(config, {"aes_key": ("encodingAESKey", "aesKey")})
 
 
 def validate_wechat_channel_config(config: dict[str, Any]) -> list[str]:

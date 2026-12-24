@@ -11,19 +11,14 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
+from apps.opspilot.services.skill_channel_config_aliases import fill_channel_config_aliases
 from apps.opspilot.services.dingtalk_chat_flow_utils import DingTalkChatFlowUtils
 
 REQUIRED_DINGTALK_CONFIG_KEYS = ("client_id", "client_secret")
 
 
 def normalize_dingtalk_channel_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    config = dict(config or {})
-    out = dict(config)
-    if not out.get("client_id") and config.get("appKey"):
-        out["client_id"] = config["appKey"]
-    if not out.get("client_secret") and config.get("appSecret"):
-        out["client_secret"] = config["appSecret"]
-    return out
+    return fill_channel_config_aliases(config, {"client_id": ("appKey",), "client_secret": ("appSecret",)})
 
 
 def validate_dingtalk_channel_config(config: dict[str, Any]) -> list[str]:

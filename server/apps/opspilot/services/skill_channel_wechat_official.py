@@ -13,17 +13,14 @@ from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
+from apps.opspilot.services.skill_channel_config_aliases import fill_channel_config_aliases
 from apps.opspilot.services.wechat_official_chat_flow_utils import WechatOfficialChatFlowUtils
 
 REQUIRED_OFFICIAL_CONFIG_KEYS = ("token", "appid", "secret", "aes_key")
 
 
 def normalize_wechat_official_channel_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    config = dict(config or {})
-    out = dict(config)
-    if not out.get("aes_key") and (config.get("encodingAESKey") or config.get("aesKey")):
-        out["aes_key"] = config.get("encodingAESKey") or config.get("aesKey")
-    return out
+    return fill_channel_config_aliases(config, {"aes_key": ("encodingAESKey", "aesKey")})
 
 
 def validate_wechat_official_channel_config(config: dict[str, Any]) -> list[str]:
