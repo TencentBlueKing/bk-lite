@@ -2140,51 +2140,29 @@ class InstanceManage(object):
 
         src_uuid, dst_uuid = InstanceManage._resolve_association_endpoint_uuids(data)
 
-        # 1:n关联校验
-        if asso_info["mapping"] == "1:n":
-            with GraphClient() as ag:
-                dst_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "dst_inst_uuid", "type": "str=", "value": dst_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if dst_edge:
-                    raise BaseAppException("destination instance already exists association!")
-        elif asso_info["mapping"] == "n:1":
-            with GraphClient() as ag:
-                src_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "src_inst_uuid", "type": "str=", "value": src_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if src_edge:
-                    raise BaseAppException("source instance already exists association!")
-        elif asso_info["mapping"] == "1:1":
-            with GraphClient() as ag:
-                src_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "src_inst_uuid", "type": "str=", "value": src_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if src_edge:
-                    raise BaseAppException("source instance already exists association!")
-                dst_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "dst_inst_uuid", "type": "str=", "value": dst_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if dst_edge:
-                    raise BaseAppException("destination instance already exists association!")
+        source = ("src_inst_uuid", src_uuid, "source instance already exists association!")
+        destination = ("dst_inst_uuid", dst_uuid, "destination instance already exists association!")
+        mapping = asso_info["mapping"]
+        if mapping == "1:n":
+            endpoint_checks = (destination,)
+        elif mapping == "n:1":
+            endpoint_checks = (source,)
+        elif mapping == "1:1":
+            endpoint_checks = (source, destination)
         else:
             raise BaseAppException("association mapping error! mapping={}".format(asso_info["mapping"]))
+
+        with GraphClient() as ag:
+            for field, value, conflict_message in endpoint_checks:
+                edge = ag.query_edge(
+                    INSTANCE_ASSOCIATION,
+                    [
+                        {"field": field, "type": "str=", "value": value},
+                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
+                    ],
+                )
+                if edge:
+                    raise BaseAppException(conflict_message)
 
     @staticmethod
     def instance_association_create(data: dict, operator: str, scenario: str = RELATION_CHANGE):
