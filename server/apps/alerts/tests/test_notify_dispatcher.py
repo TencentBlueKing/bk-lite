@@ -16,7 +16,7 @@ from apps.alerts.tasks.tasks import sync_notify
 def test_build_channel_params_one_per_channel(_mt, _mc):
     channels = [
         {"id": 7, "channel_type": "wechat", "name": "企微"},
-        {"id": 9, "channel_type": "sms", "name": "短信"},
+        {"id": 9, "channel_type": "email", "name": "邮件"},
     ]
     params = build_channel_params(["u1", "u2"], channels, alerts=[], object_id="ALERT-1")
     assert isinstance(params, list) and len(params) == 2
@@ -29,7 +29,7 @@ def test_build_channel_params_one_per_channel(_mt, _mc):
         "object_id": "ALERT-1",
         "notify_action_object": "alert",
     }
-    assert params[1]["channel_type"] == "sms" and params[1]["channel_id"] == 9
+    assert params[1]["channel_type"] == "email" and params[1]["channel_id"] == 9
 
 
 def test_build_channel_params_empty_when_no_recipients_or_channels():
@@ -172,6 +172,7 @@ def test_template_params_are_sent_and_mismatch_skips_channel():
     NotificationTemplateContent.objects.create(
         template=template,
         channel_type="sms",
+        channel_id=channel.id,
         subject_template="",
         body_template="",
         parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
@@ -188,3 +189,41 @@ def test_template_params_are_sent_and_mismatch_skips_channel():
     channel.save(update_fields=["config"])
     skipped = build_channel_params(["u1"], channels, [alert], "ALERT-SMS")
     assert skipped == []
+
+    unbound = build_channel_params(
+        ["u1"],
+        [{"id": channel.id, "channel_type": "sms"}],
+        [alert],
+        "ALERT-SMS",
+    )
+    assert unbound == []
+    reasons = list(NotifyResult.objects.filter(notify_object="ALERT-SMS", notify_channel="sms").values_list("failure_reason", flat=True))
+    assert any("变量" in (reason or "") or "不一致" in (reason or "") for reason in reasons)
+    assert any("绑定" in (reason or "") for reason in reasons)
+
+
+@pytest.mark.django_db
+def test_unbound_sms_skip_logs_stable_template_and_keeps_send_params_empty(caplog):
+    from apps.alerts.models.models import Alert
+    from apps.system_mgmt.models.channel import Channel
+
+    channel = Channel.objects.create(
+        name="短信",
+        channel_type="sms",
+        config={"provider": "aliyun", "parameters": [{"name": "title"}]},
+        description="test",
+        team=[1],
+    )
+    alert = Alert(alert_id="ALERT-SMS-LOG", level="1", title="CPU 高", content="95%", fingerprint="sms-log", team=[1])
+    with caplog.at_level("WARNING", logger="alert"):
+        params = build_channel_params(["u1"], [{"id": channel.id, "name": "短信", "channel_type": "sms"}], [alert], "ALERT-SMS-LOG")
+    assert params == []
+    records = [record for record in caplog.records if record.msg == "[AlertNotify] 模板类渠道未投递: object_id=%s channel_id=%s template_id=%s failed_stage=%s error_type=%s"]
+    assert len(records) == 1
+    assert records[0].args == ("ALERT-SMS-LOG", channel.id, None, "render_template", "TemplateUnbound")
+    rendered = records[0].getMessage()
+    assert "ALERT-SMS-LOG" in rendered
+    assert "secret" not in rendered
+    result = NotifyResult.objects.get(notify_object="ALERT-SMS-LOG")
+    assert result.notify_result == NotifyResultStatus.FAILED
+    assert "绑定" in result.failure_reason
