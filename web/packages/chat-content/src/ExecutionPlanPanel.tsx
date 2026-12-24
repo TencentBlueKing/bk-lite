@@ -7,6 +7,7 @@ import { JobExecutionDetailsContent } from './JobExecutionDetails';
 import type { ChatContentState } from './events';
 import { useTranslation } from './host';
 import ActivityRow, { type ActivityTool } from './ActivityRow';
+import { catalogSummaries, openApiOuterLabel } from './openApiCallLabel';
 import { foldPptSkillToolCalls, type PptSkillToolCall } from './pptSkillToolFold';
 import { ChatMarkdown } from './Markdown';
 import { activitySegments, type TimelineChunk } from './timeline';
@@ -63,11 +64,28 @@ function ActivitySection({ inline, live, openByPhase, revealRequest, heading, ch
   );
 }
 
-function adjacentCalls(tools: ActivityTool[]) {
+function openApiCallLabel(tool: ActivityTool, summaries: Map<string, string>) {
+  return openApiOuterLabel(tool, summaries) ?? (tool.name === 'openapi_http' ? 'openapi_http' : undefined);
+}
+
+function openApiToolsLabel(tools: ActivityTool[], summaries: Map<string, string>) {
+  if (!tools.length || tools.some(tool => tool.name !== 'openapi_http')) return undefined;
+  const labels: string[] = [];
+  for (const tool of tools) {
+    const label = openApiCallLabel(tool, summaries);
+    if (label && !labels.includes(label)) labels.push(label);
+  }
+  return labels.join('、') || undefined;
+}
+
+function adjacentCalls(tools: ActivityTool[], summaries: Map<string, string>) {
   const groups: ActivityTool[][] = [];
   for (const tool of tools) {
     const previous = groups[groups.length - 1];
-    if (previous && tool.name && previous[0].name === tool.name && tool.status !== 'error' && previous[0].status !== 'error') {
+    const sameOpenApi = tool.name !== 'openapi_http' || !previous
+      || openApiCallLabel(tool, summaries) === openApiCallLabel(previous[0], summaries);
+    if (previous && tool.name && previous[0].name === tool.name && sameOpenApi
+      && tool.status !== 'error' && previous[0].status !== 'error') {
       previous.push(tool);
     } else {
       groups.push([tool]);
@@ -179,6 +197,7 @@ export default function ExecutionPlanPanel<T extends ActivityTool>({
     return <div data-chat-execution-plan className="my-1.5 py-1 text-xs text-[var(--color-text-2)]">{title} · {summary}</div>;
   }
 
+  const summaries = catalogSummaries(tools);
   const toolById = new Map(tools.map(tool => [tool.id, tool]));
   const stepByToolId = new Map<string, number>();
   for (const step of steps) {
@@ -240,10 +259,11 @@ export default function ExecutionPlanPanel<T extends ActivityTool>({
       return <div key={`note-${position}`} className="bk-activity-note"><ChatMarkdown content={item.content} /></div>;
     }
     if (item.type === 'tools') {
-      if (inline) return adjacentCalls(inlineTools(item.tools)).map(calls => {
+      if (inline) return adjacentCalls(inlineTools(item.tools), summaries).map(calls => {
         const status = calls[0].status === 'error' ? 'failed' : calls.every(tool => tool.status === 'completed')
           ? 'done' : isStreaming ? 'running' : 'unconfirmed';
-        return <ActivityRow key={calls[0].id} tools={calls} status={status} statusLabel={stepStatusLabel(status)} />;
+        return <ActivityRow key={calls[0].id} tools={calls} outerLabel={openApiToolsLabel(calls, summaries)}
+          status={status} statusLabel={stepStatusLabel(status)} />;
       });
       return <React.Fragment key={`tool-${item.tools[0].id}`}>{renderTools(item.tools, isStreaming)}</React.Fragment>;
     }
@@ -257,6 +277,9 @@ export default function ExecutionPlanPanel<T extends ActivityTool>({
     const stepActivity = active && activity?.stepIndex === index ? activity : undefined;
     const status = stepStatusLabel(step.status);
     const hasStepDetails = Boolean(stepActivity || step.error || step.reusedPriorResult || stepTools.length || stepReceipts?.length || stepFailures?.length);
+    const openApiLabel = (!step.objective || step.objective === 'openapi_http')
+      ? openApiToolsLabel(stepTools, summaries) : undefined;
+    const objective = openApiLabel || step.objective;
     const details = (
       <>
         {stepActivity && <JobFollowupProgress progress={stepActivity} />}
@@ -266,7 +289,7 @@ export default function ExecutionPlanPanel<T extends ActivityTool>({
       </>
     );
     if (inline) return (
-      <ActivityRow key={index} objective={step.objective} tools={inlineTools(stepTools)}
+      <ActivityRow key={index} objective={step.objective} outerLabel={openApiLabel} tools={inlineTools(stepTools)}
         status={active && waitingForConfirmation ? 'waiting' : step.status} statusLabel={status}
         hasDetails={hasStepDetails} reveal={Boolean(stepActivity || step.error)}>
         {details}
@@ -278,14 +301,14 @@ export default function ExecutionPlanPanel<T extends ActivityTool>({
           type="button"
           aria-controls={`${panelId}-${index}`}
           aria-expanded={open}
-          aria-label={t('chat.plannedStep.stepAria', '步骤 {index} {objective}', { index, objective: step.objective })}
+          aria-label={t('chat.plannedStep.stepAria', '步骤 {index} {objective}', { index, objective })}
           onClick={() => setStepToggles(toggles => ({ ...toggles, [index]: !open }))}
           className="flex w-full cursor-pointer items-start gap-1.5 rounded border-0 bg-transparent py-0.5 text-left text-xs leading-5 hover:bg-[var(--color-fill-1)]"
         >
           <RightOutlined aria-hidden="true" className={`mt-1.5 shrink-0 text-[9px] transition-transform motion-reduce:transition-none ${open ? 'rotate-90' : ''}`} />
           <span className={`min-w-0 flex-1 ${step.status === 'done' && !open ? 'truncate' : 'break-words'}`}>
             {step.total_steps > 1 && `${t('chat.plannedStep.stepTitle', '步骤 {index}/{total}', { index, total: step.total_steps })} · `}
-            {step.objective}
+            {objective}
           </span>
           <span className={step.status === 'failed' ? 'shrink-0 text-[var(--color-error)]' : 'shrink-0 text-[var(--color-text-2)]'}>{status}</span>
         </button>
