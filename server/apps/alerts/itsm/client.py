@@ -3,7 +3,7 @@ import os
 import tempfile
 import time
 from contextlib import ExitStack
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import requests
 
@@ -83,6 +83,16 @@ def _layout_fields(layout):
     ]
 
 
+def _https_adapter(deadline, *, loopback, url, guard_target, configured_url):
+    adapter = deadline_adapter(deadline, guard_url=None if loopback else (url if guard_target else None))
+    if loopback:
+        # 回环后实际连的是内部网关主机名；证书 SAN 仍按用户填写的公开地址校验。
+        hostname = urlsplit(configured_url).hostname
+        if hostname:
+            adapter.poolmanager.connection_pool_kw["assert_hostname"] = hostname
+    return adapter
+
+
 def _apply_selected_options(layout, fields):
     """ITSM 按调用方提交的 options 校验选项值；常量允许填选项名，这里统一换成选项 key。"""
     options = {}
@@ -149,7 +159,14 @@ class ItsmClient:
                 elif loopback:
                     verify = callback_tls_verify(url)
                 session.trust_env = False
-                session.mount("https://", deadline_adapter(started + 30, guard_url=None if loopback else (url if guard_target else None)))
+                adapter = _https_adapter(
+                    started + 30,
+                    loopback=loopback,
+                    url=url,
+                    guard_target=guard_target,
+                    configured_url=self.connection["url"],
+                )
+                session.mount("https://", adapter)
                 response = session.request(
                     method,
                     url,
