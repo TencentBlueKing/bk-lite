@@ -138,7 +138,8 @@ def test_create_hook_skips_quietly_when_monitor_not_found(mocker):
 
 
 @pytest.mark.django_db
-def test_explicit_push_with_node_id_merges_on_monitor(mocker, host_object, host_plugin):
+@pytest.mark.parametrize("bound_cmdb_id", [None, "2ec535e2-88ae-4940-9ca7-12c88b07bf7c"], ids=["unbound", "other-ci"])
+def test_explicit_push_with_node_id_merges_on_monitor(mocker, host_object, host_plugin, bound_cmdb_id):
     mocker.patch(
         "apps.cmdb.services.module_push.InstanceManage.query_entity_by_uuid",
         return_value=_cmdb_instance(node_id="n-shared"),
@@ -151,7 +152,16 @@ def test_explicit_push_with_node_id_merges_on_monitor(mocker, host_object, host_
         return_value=None,
     )
 
-    # 先有同 node_id 的监控实例
+    # 监控创建时会反向通知 CMDB。显式推送前是否已绑定，不能取决于外部图库的状态。
+    mocker.patch(
+        "apps.cmdb.services.module_ingest.CmdbModuleIngestService.ingest",
+        return_value={"id": bound_cmdb_id, "ignored": bound_cmdb_id is None},
+    )
+    backfill = mocker.patch.object(
+        CmdbToMonitorPushService,
+        "_backfill_monitor_id",
+        side_effect=lambda instance, monitor_id, **kwargs: {**instance, "monitor_id": monitor_id},
+    )
     first = MonitorModuleIngestService.ingest(
         {
             "source_module": "node_mgmt",
@@ -170,15 +180,27 @@ def test_explicit_push_with_node_id_merges_on_monitor(mocker, host_object, host_
         }
     )
 
+    assert first["created"] is True
+    inst = MonitorInstance.objects.get(id=first["id"])
+    assert inst.cmdb_id == bound_cmdb_id
+
     push = CmdbToMonitorPushService.push_instance(INST_UUID, actor_scope={"allowed_org_ids": [1], "operator": "alice"})
     monitor_result = push["monitor_result"]
-    assert monitor_result.get("claimed") is True
     assert monitor_result["id"] == first["id"]
     assert MonitorInstance.objects.filter(is_deleted=False).count() == 1
-    inst = MonitorInstance.objects.get(id=first["id"])
+    inst.refresh_from_db()
     assert inst.node_id == "n-shared"
-    assert inst.cmdb_id == INST_UUID
     assert inst.name == "from-node"
+    if bound_cmdb_id is not None:
+        assert monitor_result["conflict"] == "link_conflict"
+        assert monitor_result["claimed"] is False
+        assert inst.cmdb_id == bound_cmdb_id
+        backfill.assert_not_called()
+        return
+    assert monitor_result["claimed"] is True
+    assert inst.cmdb_id == INST_UUID
+    backfill.assert_called_once()
+    assert backfill.call_args.args[1] == first["id"]
 
 
 @pytest.mark.django_db

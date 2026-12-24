@@ -8,6 +8,8 @@ _WORKBENCH_APP_NAMES = ("ops-console",)
 
 @nats_client.register
 def get_user_menus(client_id, roles, username, is_superuser, is_auditor=False):
+    if not App.builtin_enabled(client_id) and not App.available().filter(name=client_id).exists():
+        return {"result": True, "data": []}
     client = RoleManage()
     menus = []
     is_auditor = bool(is_auditor) and not bool(is_superuser)
@@ -33,7 +35,7 @@ def get_user_menus(client_id, roles, username, is_superuser, is_auditor=False):
 
 @nats_client.register
 def get_client(client_id="", username="", domain="domain.com"):
-    app_list = App.objects.all()
+    app_list = App.available()
 
     if client_id:
         app_list = app_list.filter(name__in=client_id.split(";"))
@@ -59,7 +61,7 @@ def get_client(client_id="", username="", domain="domain.com"):
 
 @nats_client.register
 def get_client_detail(client_id):
-    app_obj = App.objects.filter(name=client_id).first()
+    app_obj = App.available().filter(name=client_id).first()
     if not app_obj:
         return {"result": False, "message": "Client not found"}
     return {

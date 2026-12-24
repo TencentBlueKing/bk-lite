@@ -9,6 +9,8 @@
 team_free 端点登记其「响应不含组织字段」断言测试。
 """
 
+from django.apps import apps
+
 TENANT_ISOLATION_COVERAGE = {
     "workflow/trigger": [
         "apps.workflow.tests.test_trigger_entrypoints::test_openapi_trigger_uses_trusted_team_and_rejects_other_tenant",
@@ -573,3 +575,16 @@ TENANT_ISOLATION_COVERAGE = {
         "apps.core.openapi.tests.test_opspilot_builtin_queries::test_builtin_cmdb_queries_keep_each_tenant_org",
     ],
 }
+
+if apps.is_installed("apps.itsm"):
+    TENANT_ISOLATION_COVERAGE.update(
+        {
+            "itsp/tickets": [
+                "apps.itsm.tests.test_openapi_views::test_ticket_list_requires_org_and_personal_visibility",
+                "apps.itsm.tests.test_openapi_views::test_create_uses_trusted_actor_and_preset_service",
+            ],
+            "itsp/tickets/operate": ["apps.itsm.tests.test_openapi_views::test_operate_rejects_cross_ticket_tasks_and_wrong_actor"],
+            "itsp/workflows": ["apps.itsm.tests.test_openapi_views::test_catalog_is_scoped_to_domain_and_team"],
+            "itsp/forms": ["apps.itsm.tests.test_openapi_views::test_catalog_is_scoped_to_domain_and_team"],
+        }
+    )

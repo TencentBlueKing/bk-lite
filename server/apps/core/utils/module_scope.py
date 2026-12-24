@@ -17,6 +17,7 @@ _PACKAGE_TO_CLIENT = {
     "job_mgmt": "job",
     "patch_mgmt": "patch",
     "alerts": "alarm",
+    "itsm": "itsp",
 }
 
 
@@ -43,6 +44,10 @@ def role_list_sort_key(name: str, role_id: int):
     return (rank, role_id)
 
 
+def client_id_from_package(package: str) -> str:
+    return _PACKAGE_TO_CLIENT.get(package, package)
+
+
 def client_id_from_module(module_path: str) -> str:
     parts = (module_path or "").split(".")
     try:
@@ -51,8 +56,7 @@ def client_id_from_module(module_path: str) -> str:
         return ""
     if index + 1 >= len(parts):
         return ""
-    package = parts[index + 1]
-    return _PACKAGE_TO_CLIENT.get(package, package)
+    return client_id_from_package(parts[index + 1])
 
 
 def client_id_from_request(request) -> str:
@@ -67,8 +71,7 @@ def client_id_from_request(request) -> str:
 
     if not isinstance(getattr(request, "path", None), str):
         return ""
-    package = AuthBackend._extract_app_name_from_request(request)
-    return _PACKAGE_TO_CLIENT.get(package, package)
+    return client_id_from_package(AuthBackend._extract_app_name_from_request(request))
 
 
 def can_assign_module_roles(user) -> bool:

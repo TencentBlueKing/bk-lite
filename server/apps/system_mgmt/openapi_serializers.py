@@ -60,6 +60,15 @@ class _PublishedJSONField(serializers.JSONField):
         super().__init__(*args, **kwargs)
 
 
+_TEMPLATE_VALUE = {"type": "string", "minLength": 1, "pattern": r"\S"}
+_TEMPLATE_PARAMS_PUBLISHED_SCHEMA = {
+    "type": ["object", "array", "null"],
+    "properties": {},
+    "additionalProperties": _TEMPLATE_VALUE,
+    "items": _TEMPLATE_VALUE,
+}
+
+
 _EMAIL_ATTACHMENT_PUBLISHED_SCHEMA = {
     "type": "array",
     "maxItems": 1,
@@ -87,7 +96,12 @@ class SystemMgmtNotificationSendSerializer(OpenAPIRequestSerializer):
         min_length=1,
         max_length=100,
     )
-    template_params = serializers.JSONField(required=False, allow_null=True)
+    template_params = _PublishedJSONField(
+        required=False,
+        allow_null=True,
+        published_schema=_TEMPLATE_PARAMS_PUBLISHED_SCHEMA,
+        help_text="阿里云按登记的变量名传对象，腾讯云按登记顺序传数组。值须为非空字符串，无变量时省略或传空。",
+    )
     attachments = _PublishedJSONField(
         required=False,
         allow_null=True,
