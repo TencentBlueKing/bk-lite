@@ -26,7 +26,7 @@ from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_service import ExecutionAlreadySubmitted, ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
-from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, load_actor_user
+from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, filter_manual_execution_results, load_actor_user
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_vault import credential_actor
@@ -1150,8 +1150,16 @@ def query_execution(actor, body):
         return {"result": False, "message": "作业不存在或不属于当前组织"}
     if not actor_instance_allowed(actor, "job_execution", execution, operate=False):
         return {"result": False, "message": "作业不存在或不属于当前组织"}
+    raw_results = execution.execution_results or []
+    if execution.target_source == "manual":
+        denied_ids = []
+        target_ids = [item.get("target_id") for item in execution.target_list or [] if isinstance(item, dict) and item.get("target_id")]
+        for target in Target.objects.filter(id__in=target_ids):
+            if not actor_instance_allowed(actor, "target", target, operate=False):
+                denied_ids.append(target.id)
+        raw_results = filter_manual_execution_results(raw_results, denied_ids)
     results = []
-    for item in execution.execution_results or []:
+    for item in raw_results:
         if not isinstance(item, dict):
             continue
         results.append(

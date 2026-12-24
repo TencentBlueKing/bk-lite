@@ -59,3 +59,20 @@ def filter_actor_queryset(queryset, actor, permission_key):
     if team in grant_team_ids(rules.get("team"), "View"):
         return queryset
     return queryset.filter(pk__in=get_instance_permission_map(rules))
+
+
+def filter_manual_execution_results(results, denied_target_ids):
+    """手工目标执行结果去掉当前用户无权查看的目标；目标已删除时保留历史结果。"""
+    denied = {str(target_id) for target_id in denied_target_ids}
+    filtered = []
+    for item in results or []:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("target_key") or item.get("target_id") or "")
+        if key:
+            if key not in denied:
+                filtered.append(item)
+            continue
+        if not denied:
+            filtered.append(item)
+    return filtered

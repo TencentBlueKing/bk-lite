@@ -28,7 +28,13 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     request_execution_cancel,
 )
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
-from apps.job_mgmt.services.instance_permission import actor_instance_allowed, filter_actor_queryset, job_instance_allowed, load_actor_user
+from apps.job_mgmt.services.instance_permission import (
+    actor_instance_allowed,
+    filter_actor_queryset,
+    filter_manual_execution_results,
+    job_instance_allowed,
+    load_actor_user,
+)
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -1548,6 +1554,9 @@ def get_automation_execution_detail_local(data: dict, actor_context: dict):
             if target is not None and job_instance_allowed(user, team_id, "target", target, operate=False):
                 visible_targets.append(item)
         payload["target_list"] = visible_targets
+        visible_id_set = {item.get("target_id") for item in visible_targets if isinstance(item, dict) and item.get("target_id")}
+        denied_ids = [target_id for target_id in targets if target_id not in visible_id_set]
+        payload["execution_results"] = filter_manual_execution_results(payload.get("execution_results"), denied_ids)
     return {"result": True, "data": payload}
 
 

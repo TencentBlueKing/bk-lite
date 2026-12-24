@@ -32,7 +32,7 @@ from apps.job_mgmt.services.execution_stream_service import (
     snapshot_sse_from_results,
     stream_execution_events,
 )
-from apps.job_mgmt.services.instance_permission import job_instance_allowed
+from apps.job_mgmt.services.instance_permission import filter_manual_execution_results, job_instance_allowed
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.team_authz import normalize_authorized_team_ids
 from apps.job_mgmt.views.instance_access import authorize_job_instance
@@ -151,18 +151,46 @@ class JobExecutionViewSet(AuthViewSet):
         ):
             data["playbook"] = None
         if instance.target_source == "manual":
-            target_ids = [item.get("target_id") for item in data.get("target_list") or [] if isinstance(item, dict) and item.get("target_id")]
-            targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
-            visible_targets = []
-            for item in data.get("target_list") or []:
-                target_id = item.get("target_id") if isinstance(item, dict) else None
-                target = targets.get(target_id)
-                if target is not None and job_instance_allowed(
-                    user, current_team, "target", target, operate=False, include_children=include_children
-                ):
-                    visible_targets.append(item)
+            visible_targets = self._visible_manual_targets(request, data.get("target_list") or instance.target_list)
             data["target_list"] = visible_targets
+            data["execution_results"] = filter_manual_execution_results(
+                data.get("execution_results"),
+                self._denied_manual_target_ids(request, data.get("target_list") or instance.target_list),
+            )
         return data
+
+    def _manual_target_access(self, request, target_list):
+        user = getattr(request, "user", None)
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        target_ids = [item.get("target_id") for item in target_list or [] if isinstance(item, dict) and item.get("target_id")]
+        targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
+        visible_targets = []
+        denied_ids = []
+        for item in target_list or []:
+            target_id = item.get("target_id") if isinstance(item, dict) else None
+            target = targets.get(target_id)
+            if target is None:
+                continue
+            if job_instance_allowed(user, current_team, "target", target, operate=False, include_children=include_children):
+                visible_targets.append(item)
+            else:
+                denied_ids.append(target.id)
+        return visible_targets, denied_ids
+
+    def _visible_manual_targets(self, request, target_list):
+        visible_targets, _denied_ids = self._manual_target_access(request, target_list)
+        return visible_targets
+
+    def _denied_manual_target_ids(self, request, target_list):
+        _visible_targets, denied_ids = self._manual_target_access(request, target_list)
+        return denied_ids
+
+    def _visible_execution_results(self, request, execution):
+        results = execution.execution_results or []
+        if execution.target_source != "manual":
+            return results
+        return filter_manual_execution_results(results, self._denied_manual_target_ids(request, execution.target_list))
 
     @HasPermission("job_record-View")
     def retrieve(self, request, *args, **kwargs):
@@ -277,7 +305,7 @@ class JobExecutionViewSet(AuthViewSet):
         execution, denied = authorize_job_instance(self, request, view_only=True)
         if denied is not None:
             return denied
-        return Response(execution.execution_results or [])
+        return Response(self._visible_execution_results(request, execution))
 
     @action(
         detail=True,
@@ -290,7 +318,11 @@ class JobExecutionViewSet(AuthViewSet):
         execution, denied = authorize_job_instance(self, request, view_only=True)
         if denied is not None:
             return denied
-        target_keys = [(t.get("node_id") or str(t.get("target_id", ""))) for t in (execution.target_list or [])]
+        visible_targets = execution.target_list or []
+        if execution.target_source == "manual":
+            visible_targets = self._visible_manual_targets(request, visible_targets)
+        target_keys = [(t.get("node_id") or str(t.get("target_id", ""))) for t in visible_targets]
+        visible_results = self._visible_execution_results(request, execution)
 
         if execution.status in ExecutionStatus.TERMINAL_STATES:
             logger.info(
@@ -299,7 +331,7 @@ class JobExecutionViewSet(AuthViewSet):
                 execution.status,
                 target_keys,
             )
-            generator = snapshot_sse_from_results(execution.execution_results or [])
+            generator = snapshot_sse_from_results(visible_results)
         else:
             logger.info(
                 "[stream] SSE 连接(实时): execution_id=%s status=%s targets=%s",
