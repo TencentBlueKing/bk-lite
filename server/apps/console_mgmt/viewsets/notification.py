@@ -29,7 +29,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
         audience_query = Q(recipient_usernames=[])
         if username:
             audience_query |= build_json_membership_query(queryset, "recipient_usernames", [username])
-        return queryset.filter(audience_query, recipient_domain__in=["", getattr(self.request.user, "domain", "")])
+        return queryset.filter(audience_query)
 
     def _annotate_user_read(self, queryset):
         """为 queryset 标注当前用户的已读状态"""
@@ -169,10 +169,10 @@ class NotificationViewSet(viewsets.ModelViewSet):
         if not serializer.is_valid():
             return JsonResponse(
                 {
-                    "result": False,
-                    "message": console_message(request, "error.notification_id_list_invalid", "通知ID列表格式不正确"),
-                    "errors": serializer.errors,
-                },
+                "result": False,
+                "message": console_message(request, "error.notification_id_list_invalid", "通知ID列表格式不正确"),
+                "errors": serializer.errors,
+            },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -183,12 +183,12 @@ class NotificationViewSet(viewsets.ModelViewSet):
         skipped_ids = [nid for nid in ids if nid not in valid_ids]
         if not valid_ids:
             return JsonResponse(
-                {
-                    "result": True,
-                    "message": console_message(request, "error.notification_marked_count", "已标记 {count} 条通知为已读", count=0),
-                    "data": {"skipped_ids": skipped_ids},
-                }
-            )
+            {
+                "result": True,
+                "message": console_message(request, "error.notification_marked_count", "已标记 {count} 条通知为已读", count=0),
+                "data": {"skipped_ids": skipped_ids},
+            }
+        )
 
         existing = set(NotificationRead.objects.filter(user=user, notification_id__in=valid_ids).values_list("notification_id", flat=True))
         if existing:

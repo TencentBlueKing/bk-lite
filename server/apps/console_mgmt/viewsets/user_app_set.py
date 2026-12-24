@@ -2,11 +2,11 @@ from django.http import JsonResponse
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 
-from apps.console_mgmt.i18n import console_message
 from apps.console_mgmt.models import UserAppSet
 from apps.console_mgmt.serializers import UserAppSetSerializer
 from apps.console_mgmt.serializers.user_app_set import AppConfigItemSerializer
 from apps.core.utils.builtin_app_i18n import translate_builtin_app_display_name
+from apps.console_mgmt.i18n import console_message
 from apps.core.utils.loader import LanguageLoader
 from apps.system_mgmt.models import App
 
@@ -95,7 +95,6 @@ class UserAppSetViewSet(viewsets.ModelViewSet):
             app_config_list = user_app_set.app_config_list
             # 对内置应用的 description 和 tags 进行翻译
             if app_config_list:
-                app_config_list = [item for item in app_config_list if not item.get("is_build_in") or App.builtin_enabled(item.get("name"))]
                 locale = getattr(request.user, "locale", "en")
                 loader = LanguageLoader(app="core", default_lang=locale)
                 # 预先加载内置应用的最新入口与 tags（用户快照可能仍是旧 url）

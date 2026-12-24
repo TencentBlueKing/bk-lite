@@ -2,7 +2,7 @@ import json
 import os
 from copy import deepcopy
 
-from django.core.management import BaseCommand, CommandError
+from django.core.management import BaseCommand
 from django.db import transaction
 
 from apps.core.logger import system_mgmt_logger as logger
@@ -41,10 +41,6 @@ class Command(BaseCommand):
         with transaction.atomic():
             permission_signature_before = _permission_signature()
             for app_obj in MENUS:
-                if not App.builtin_enabled(app_obj["client_id"]):
-                    continue
-                if app_obj["client_id"] == "itsp" and App.objects.filter(name="itsp", is_build_in=False).exists():
-                    raise CommandError("外部应用已占用 itsp 标识，请核对后再启用内置服务台")
                 app_inst, _ = App.objects.update_or_create(
                     name=app_obj["client_id"],
                     defaults={

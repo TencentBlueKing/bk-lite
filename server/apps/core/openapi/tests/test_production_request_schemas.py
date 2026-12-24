@@ -1,7 +1,8 @@
 """现有各模块请求 Serializer 必须能发布成 ITSM 可加载的对象 Schema。
 
-对象必须声明 properties，数组必须声明 items，不使用 not / 组合关键字。
-除单一 type 外，内置服务台集成节点用 JSON 编辑具名或按顺序排列的字符串参数。
+规则与 ITSM 网关动作的输入渲染子集一致：单一 type，对象必须声明 properties，
+数组必须声明 items，不使用 not / 组合关键字。真正多态、无法收成单一 type 的字段
+才允许留在豁免名单里。
 """
 
 import importlib
@@ -65,17 +66,6 @@ def _input_schema_error(node, path):
         if keyword in node:
             return f"{path} uses {keyword}"
     node_type = node.get("type")
-    if isinstance(node_type, list) and sorted(node_type) == ["array", "null", "object"]:
-        if node.get("properties") != {}:
-            return f"{path} named parameters must declare empty properties"
-        for key in ("additionalProperties", "items"):
-            child = node.get(key)
-            if not isinstance(child, dict) or child.get("type") != "string":
-                return f"{path}.{key} must describe string values"
-            error = _input_schema_error(child, f"{path}.{key}")
-            if error:
-                return error
-        return None
     if not isinstance(node_type, str) or node_type not in _SUPPORTED_TYPES:
         return f"{path} type {node_type!r} is not a single supported type"
     if node_type == "object":
@@ -91,22 +81,6 @@ def _input_schema_error(node, path):
             return f"{path} array is missing items"
         return _input_schema_error(node["items"], f"{path}[]")
     return None
-
-
-@pytest.mark.parametrize(
-    "invalid",
-    [
-        {"type": ["object", "string", "null"]},
-        {"properties": {"fixed": {"type": "string"}}},
-        {"additionalProperties": True},
-        {"items": {}},
-        {"items": {"type": "integer"}},
-        {"additionalProperties": {"type": "string", "oneOf": []}},
-    ],
-)
-def test_itsm_parameter_alternatives_require_string_maps_and_string_lists(invalid):
-    node = {"type": ["object", "array", "null"], "properties": {}, "items": {"type": "string"}, "additionalProperties": {"type": "string"}}
-    assert _input_schema_error({**node, **invalid}, "$.params")
 
 
 def test_production_request_serializers_publish_itsm_loadable_schemas():

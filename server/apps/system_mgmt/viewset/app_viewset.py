@@ -12,7 +12,7 @@ from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 
 class AppViewSet(LanguageViewSet):
-    queryset = App.available().order_by("name")
+    queryset = App.objects.all().order_by("name")
     serializer_class = AppSerializer
 
     @staticmethod
