@@ -249,6 +249,9 @@ def prepare_child_content_for_write(config_obj, content, env_config):
     from apps.monitor.utils.disk_fstype_filters import sync_disk_fstype_filters_on_writeback
 
     content = sync_disk_fstype_filters_on_writeback(content)
+    from apps.monitor.utils.postgres_collection_switches import sync_postgres_collection_switches_on_writeback
+
+    content = sync_postgres_collection_switches_on_writeback(content)
     if str(config_obj.collect_type or "").casefold() == "script":
         from apps.monitor.services.custom_script_plugin import prepare_script_child_content_for_save
 
@@ -623,6 +626,8 @@ def _write_unified_edit(locked, child_info, base_info, credential, actor_context
     write_config_group(list(by_id.values()), {"rendered": rendered, "env": final_env}, local_node_mgmt(), replace_env=True)
     for config_id, text in rendered.items():
         CollectConfigUpdateService.mark_hand_edited(by_id[config_id], text)
+        if by_id[config_id].is_child:
+            CollectConfigUpdateService.restart_failed_postgres_telegraf(config_obj=by_id[config_id])
     if source == "inline" or clear_only:
         clear_vault_binding(locked)
         return
@@ -862,6 +867,10 @@ def _apply_resolved_values(rows, binding, variant, resolved):
             if not was_hand_edited:
                 row.applied_rendered_sha256 = sha256_text(rendered)
                 row.save(update_fields=["applied_rendered_sha256", "updated_at"])
+            if row.is_child:
+                from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+
+                CollectConfigUpdateService.restart_failed_postgres_telegraf(config_obj=row)
             continue
         if row.is_child:
             node_mgmt.update_child_config_content(row.id, original, env_config, replace_env=True)
@@ -934,6 +943,9 @@ def _project_content(row, raw):
         from apps.monitor.utils.snmp_ifmib_capability import is_interface_filter_capable_plugin
 
         content = expose_disk_fstype_filters_for_edit(content)
+        from apps.monitor.utils.postgres_collection_switches import expose_postgres_collection_switches_for_edit
+
+        content = expose_postgres_collection_switches_for_edit(content)
         if (row.collect_type or "").startswith("snmp") and is_interface_filter_capable_plugin(getattr(row, "monitor_plugin", None)):
             from apps.monitor.utils.snmp_interface_filters import expose_snmp_interface_filters_for_edit
             from apps.monitor.utils.snmp_interface_template import mark_closed_ifmib_edit_state
