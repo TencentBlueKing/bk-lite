@@ -5,13 +5,10 @@ import { fileURLToPath } from 'node:url';
 const SOURCE_EXTENSIONS = new Set(['.js', '.jsx', '.mjs', '.ts', '.tsx']);
 const INVALID_CLASSIFICATIONS = new Set([
   'app-local',
-  'story-only-review',
   'unused',
   'invalid-reverse-dependency',
   'shared-primitive-ghost',
 ]);
-
-const normalize = (value) => value.split(path.sep).join('/');
 
 const walkSourceFiles = async (directory) => {
   const files = [];
@@ -79,7 +76,7 @@ const validateAllowlist = (allowlist) => {
   for (const [category, entries] of Object.entries(allowlist || {})) {
     if (!Array.isArray(entries)) throw new Error(`allowlist category ${category} must be an array`);
     for (const entry of entries) {
-      for (const field of ['component', 'reason', 'contractStory']) {
+      for (const field of ['component', 'reason']) {
         if (!entry?.[field]) throw new Error(`allowlist ${category} entry is missing ${field}`);
       }
     }
@@ -91,7 +88,6 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
   const sourceRoot = path.join(rootDir, 'src');
   const componentsRoot = path.join(sourceRoot, 'components');
   const appRoot = path.join(sourceRoot, 'app');
-  const storiesRoot = path.join(sourceRoot, 'stories');
   const componentEntries = await fs.readdir(componentsRoot, { withFileTypes: true });
   // A component is either a directory with index.tsx, or a single .tsx file at the top level.
   const components = componentEntries
@@ -105,13 +101,8 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
   const knownComponents = new Set(components);
   const allowlist = flattenAllowlist(primitiveAllowlist);
   const directApps = new Map(components.map((name) => [name, new Set()]));
-  const stories = new Map(components.map((name) => [name, new Set()]));
-  const activeStories = new Map(components.map((name) => [name, new Set()]));
   const reverseApps = new Map(components.map((name) => [name, new Set()]));
   const componentEdges = new Map(components.map((name) => [name, new Set()]));
-
-  // Convert kebab-case to PascalCase for JSX tag matching (e.g. page-status -> PageStatus).
-  const toPascalCase = (s) => s.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join('');
 
   const files = await walkSourceFiles(sourceRoot);
   for (const file of files) {
@@ -119,40 +110,21 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
     const imports = extractImports(source);
     const ownerComponent = componentFromFile(file, componentsRoot);
     const ownerApp = appFromFile(file, appRoot);
-    const isStory = !path.relative(storiesRoot, file).startsWith('..');
 
     for (const specifier of imports) {
       const targetComponent = componentFromImport(specifier, file, componentsRoot, knownComponents);
       if (targetComponent) {
         if (ownerComponent && ownerComponent !== targetComponent) componentEdges.get(ownerComponent).add(targetComponent);
         if (ownerApp) directApps.get(targetComponent).add(ownerApp);
-        if (isStory) stories.get(targetComponent).add(normalize(path.relative(storiesRoot, file)));
       }
       if (ownerComponent && specifier.startsWith('@/app/')) {
         const targetApp = specifier.slice('@/app/'.length).split('/')[0];
         if (targetApp) reverseApps.get(ownerComponent).add(targetApp);
       }
     }
-
-    // Detect active JSX renders in story files (vs phantom imports).
-    if (isStory && ownerComponent === null) {
-      // The file is a story file; check which components it actually renders.
-      for (const comp of components) {
-        const pascal = toPascalCase(comp);
-        // Match <ComponentName, <ComponentName., </ComponentName (JSX usage).
-        // Also match any symbol that starts with the component's PascalCase
-        // prefix to catch nested exports (e.g. AppViewFullscreenExit for app-view-fullscreen).
-        const jsxRegex = new RegExp(`<\\s*${pascal}[\\s/>.]|\\b${pascal}[A-Z]\\w*\\b`);
-        if (jsxRegex.test(source)) {
-          activeStories.get(comp).add(normalize(path.relative(storiesRoot, file)));
-        }
-      }
-    }
   }
 
   const transitiveApps = new Map([...directApps].map(([name, apps]) => [name, new Set(apps)]));
-  const transitiveStories = new Map([...stories].map(([name, files]) => [name, new Set(files)]));
-  const transitiveActiveStories = new Map([...activeStories].map(([name, files]) => [name, new Set(files)]));
   let changed = true;
   while (changed) {
     changed = false;
@@ -164,18 +136,6 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
             changed = true;
           }
         }
-        for (const story of transitiveStories.get(consumer)) {
-          if (!transitiveStories.get(dependency).has(story)) {
-            transitiveStories.get(dependency).add(story);
-            changed = true;
-          }
-        }
-        for (const story of transitiveActiveStories.get(consumer)) {
-          if (!transitiveActiveStories.get(dependency).has(story)) {
-            transitiveActiveStories.get(dependency).add(story);
-            changed = true;
-          }
-        }
       }
     }
   }
@@ -183,8 +143,6 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
   return components.map((component) => {
     const direct = [...directApps.get(component)].sort();
     const transitive = [...transitiveApps.get(component)].sort();
-    const storyFiles = [...transitiveStories.get(component)].sort();
-    const activeStoryFiles = [...transitiveActiveStories.get(component)].sort();
     const reverse = [...reverseApps.get(component)].sort();
     let classification;
     let reason;
@@ -194,42 +152,27 @@ export const auditComponentOwnership = async ({ rootDir, primitiveAllowlist = {}
     } else if (transitive.length >= 2) {
       classification = 'shared-cross-app';
       reason = `consumed transitively by ${transitive.length} apps`;
-    } else if (allowlist.has(component) && (activeStoryFiles.length > 0 || transitive.length > 0)) {
-      // Allowlisted primitives may have 0 or 1 real app consumers ("不足两个").
-      // Evidence is either an active Storybook JSX contract or at least one app consumer.
-      // App count alone must not demote a documented primitive into app-local.
+    } else if (allowlist.has(component) && transitive.length > 0) {
       classification = 'shared-primitive';
       reason = `primitive allowlist: ${allowlist.get(component).reason}`;
     } else if (allowlist.has(component)) {
-      // Allowlisted but neither app consumers nor active story render — ghost contract.
       classification = 'shared-primitive-ghost';
-      reason = `allowlisted primitive with no active story render or app consumers: ${allowlist.get(component).reason}`;
+      reason = `allowlisted primitive with no app consumers: ${allowlist.get(component).reason}`;
     } else if (transitive.length === 1) {
       classification = 'app-local';
       reason = `consumed by only ${transitive[0]}`;
-    } else if (storyFiles.length) {
-      classification = 'story-only-review';
-      reason = 'consumed only by Storybook stories (not in allowlist)';
     } else {
       classification = 'unused';
-      reason = 'no app or Storybook consumers';
+      reason = 'no app consumers';
     }
-    const record = {
+    return {
       component,
       directApps: direct,
       transitiveApps: transitive,
-      stories: storyFiles,
       reverseAppImports: reverse,
       classification,
       reason,
     };
-    // Only expose activeStories for primitives — it's the signal that distinguishes
-    // a real contract from a ghost. Omitting it elsewhere keeps the public record
-    // shape stable for downstream consumers.
-    if (activeStoryFiles.length > 0) {
-      record.activeStories = activeStoryFiles;
-    }
-    return record;
   });
 };
 

@@ -10,7 +10,6 @@
     "src/app/workflow/**/*.tsx",
     "src/components/dual-selector/**/*.tsx",
     "src/app/patch-manager/(pages)/baseline/page.tsx",
-    "src/app/patch-manager/(pages)/target/page.tsx",
-    "src/stories/dual-selector.stories.tsx"
+    "src/app/patch-manager/(pages)/target/page.tsx"
   ]
 }

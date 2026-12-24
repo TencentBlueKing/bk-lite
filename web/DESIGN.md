@@ -4,7 +4,7 @@ description: AI First lightweight O&M product UI for daily operations work.
 scope: web
 runtimeTokenSource: src/styles/globals.css
 componentOwnershipSource: COMPONENT_GOVERNANCE.md
-componentContractSource: src/stories
+componentContractSource: src/components
 themes:
   - light
   - dark
@@ -23,9 +23,9 @@ themes:
 | 设计语义 | `web/DESIGN.md` | 视觉原则、组件选择、主题语义、布局/样式写法（Tailwind vs 行内）和使用边界 |
 | 运行时 Token | `web/src/styles/globals.css` | `:root` 亮色值和 `.dark` 暗色值；代码中的最终颜色真相 |
 | 组件所有权 | `web/COMPONENT_GOVERNANCE.md` | shared、primitive、app-local 的目录边界；治理时如何执行样式约束 |
-| 组件契约 | Storybook `web/src/stories` | 组件 API、状态、变体和使用示例 |
+| 组件契约 | 组件源码、真实页面与回归测试 | 组件 API、状态、变体和使用示例 |
 
-Markdown 不复制维护运行时颜色值。修改品牌色或主题值时先改 `globals.css` 的同名语义变量，再用 Storybook 验证；本文只说明应该选择哪个变量以及它表达什么。
+Markdown 不复制维护运行时颜色值。修改品牌色或主题值时先改 `globals.css` 的同名语义变量，再在真实页面验证；本文只说明应该选择哪个变量以及它表达什么。
 
 ### Code Agent：短规则常驻，长文按需
 
@@ -37,11 +37,11 @@ Markdown 不复制维护运行时颜色值。修改品牌色或主题值时先�
 
 1. 先跟短规则（上节）；需要时再读本文相关章节与 `COMPONENT_GOVERNANCE.md`。
 2. 按“Ant Design → `src/components` → 当前 app 组件”的顺序检索，不凭记忆创建新组件。
-3. 在 Storybook 查找相同交互或视觉契约，确认已有组件的 props 和状态。
+3. 在已有组件和页面中查找相同交互或视觉契约，确认已有组件的 props 和状态。
 4. 有合适组件时直接复用，不复制源码、不创建平行实现。
 5. 布局与间距用 Tailwind `className`；颜色用语义 token；不要新增大段行内布局（见 Layout & Styling）。
 6. 确实没有且当前只有一个 app 使用时，在 `src/app/<app>/components` 创建 app-local 组件。
-7. 只有两个及以上真实 app 已经接入同一抽象时，才提升到 `src/components`；shared 组件必须同步 Storybook。
+7. 只有两个及以上真实 app 已经接入同一抽象时，才提升到 `src/components`；shared 组件必须同步回归测试。
 8. 完成后检查亮色、暗色、loading、empty、error、disabled 和长文本状态。
 
 如果为了满足单一页面而修改 shared 组件，优先增加清晰、可复用的 variant；不能把业务字段、API 请求或 app 类型塞进 shared 组件。
@@ -217,7 +217,7 @@ BK-Lite Web 已启用 Tailwind。**布局、间距、对齐的默认且优先表
 
 ## 6. Components
 
-组件以 Ant Design 为基础，业务组件只做组合和约束，不重新发明控件。新模块优先复用 `web/src/components` 下的通用组件，例如 `CustomTable`、`sub-layout`、`operate-modal`、`ellipsis-with-tooltip`、`content-drawer`、`time-selector` 和 `permission`。机器可读的 shared 清单以 `component-ownership.manifest.json` 为准，不以组件名称或 Storybook 是否引用来猜测归属。
+组件以 Ant Design 为基础，业务组件只做组合和约束，不重新发明控件。新模块优先复用 `web/src/components` 下的通用组件，例如 `CustomTable`、`sub-layout`、`operate-modal`、`ellipsis-with-tooltip`、`content-drawer`、`time-selector` 和 `permission`。机器可读的 shared 清单以 `component-ownership.manifest.json` 为准，不以组件名称来猜测归属。
 
 **The Framework First Rule.** 写任何新界面前，先按顺序查找：1) Ant Design 是否已有对应组件；2) `web/src/components` 是否已有项目封装；3) 当前业务模块是否已有同类组件或样式；4) 只有前三者无法覆盖交互、权限、状态或领域语义时，才新增组件。新增组件必须沿用现有 token、AntD 交互语义和模块目录风格。
 
@@ -228,8 +228,8 @@ BK-Lite Web 已启用 Tailwind。**布局、间距、对齐的默认且优先表
 | Ant Design 已覆盖 | 直接使用 Ant Design，并通过 token 做轻量约束 |
 | 项目 shared 已覆盖 | 直接复用 `src/components` 的公开入口，不从内部子路径导入 |
 | 当前 app 已有同类实现 | 复用或扩展该 app 的唯一实现 |
-| 只有当前 app 需要的新业务组件 | 创建到 `src/app/<app>/components`，允许进入 Storybook，但不因此变成 shared |
-| 两个以上 app 已出现同一稳定模式 | 先明确差异维度和 props，再迁移为 shared 并补 Storybook 契约 |
+| 只有当前 app 需要的新业务组件 | 创建到 `src/app/<app>/components` |
+| 两个以上 app 已出现同一稳定模式 | 先明确差异维度和 props，再迁移为 shared 并补组件回归测试 |
 
 禁止“先放 `src/components`，以后再看是否复用”。组件默认是 app-local，跨 app 复用由真实消费者证明。
 
@@ -411,7 +411,7 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 | 同构骨架 | `web/src/app/rum/components/rum-skeleton.tsx`（`RumSessionDetailSkeleton` / `RumErrorDetailSkeleton` / `RumOverviewSkeleton`） |
 | 图标小动作 | `web/src/app/rum/components/rum-icon-action.tsx` |
 
-第二个真实 app 接入后再按 `COMPONENT_GOVERNANCE.md` 升 shared 并补 Storybook；升 shared 前禁止在别的 app 复制平行实现。
+第二个真实 app 接入后再按 `COMPONENT_GOVERNANCE.md` 升 shared 并补回归测试；升 shared 前禁止在别的 app 复制平行实现。
 
 #### 页面骨架
 
@@ -567,13 +567,13 @@ OpsPilot 与系统管理已接入上述抽象。域内差异（置顶、厂商�
 - **Choices:** 用户选择必须使用真实 `button` / 表单控件，支持键盘、disabled、loading、已选择态。
 - **Streaming:** 流式内容默认可见，不依赖动画 class 才显示。
 
-## 7. Storybook 与完成标准
+## 7. 组件验收
 
-- shared component 的新增、API 变化、视觉变化必须同步 Storybook；Storybook 是组件契约中心，不是 shared 所有权证据。
-- app-local 组件在交互复杂、状态较多或需要横向对比时也应进入对应 family story，但仍保留 app-local 所有权。
+- shared component 的新增、API 变化、视觉变化必须同步组件测试并核查所有调用方。
+- app-local 组件在交互复杂、状态较多或需要横向对比时在所属模块补充回归用例，但仍保留 app-local 所有权。
 - 每个标准组件至少验证默认、loading、empty/error（适用时）、disabled/readonly（适用时）、长文本和窄容器。
-- 所有视觉组件必须在 Storybook 或真实页面中分别检查亮色与暗色；不能只看默认主题截图。
-- UI 改造交付时必须说明：复用了哪个组件、为何没有新建 shared；若新增 app-local，说明所属 app；若修改 shared，列出受影响 app 和 Storybook 更新。
+- 所有视觉组件必须在真实页面中分别检查亮色与暗色；不能只看默认主题截图。
+- UI 改造交付时必须说明：复用了哪个组件、为何没有新建 shared；若新增 app-local，说明所属 app；若修改 shared，列出受影响 app 和回归结果。
 
 ## 8. Do's and Don'ts
 

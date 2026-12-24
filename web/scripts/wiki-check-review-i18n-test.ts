@@ -8,12 +8,9 @@ const root = process.cwd();
 const checkTab = fs.readFileSync(path.join(root, 'src/app/opspilot/components/wiki/CheckTab.tsx'), 'utf8');
 const decisionCenterPath = path.join(root, 'src/app/opspilot/components/wiki/WikiDecisionCenter.tsx');
 const decisionModelPath = path.join(root, 'src/app/opspilot/components/wiki/wikiDecisionModel.ts');
-const decisionStoryPath = path.join(root, 'src/stories/wiki-decision-center.stories.tsx');
 assert.ok(fs.existsSync(decisionCenterPath), 'production WikiDecisionCenter should exist');
 assert.ok(fs.existsSync(decisionModelPath), 'decision view model should exist');
-assert.ok(fs.existsSync(decisionStoryPath), 'WikiDecisionCenter Storybook story should exist');
 const decisionCenter = fs.readFileSync(decisionCenterPath, 'utf8');
-const decisionStory = fs.readFileSync(decisionStoryPath, 'utf8');
 const wikiApi = fs.readFileSync(path.join(root, 'src/app/opspilot/api/wiki.ts'), 'utf8');
 const wikiTypes = fs.readFileSync(path.join(root, 'src/app/opspilot/types/wiki.ts'), 'utf8');
 const zh = JSON.parse(fs.readFileSync(path.join(root, 'src/app/opspilot/locales/zh.json'), 'utf8'));
@@ -126,15 +123,5 @@ assert.match(
   /<aside className="[^"]*bg-\[var\(--color-bg\)\]/,
   'decision list should use the shared page background instead of a tinted panel background'
 );
-
-assert.match(decisionStory, /import WikiDecisionCenter from '@\/app\/opspilot\/components\/wiki\/WikiDecisionCenter'/);
-assert.doesNotMatch(decisionStory, /#[\da-fA-F]{3,8}/, 'decision center story should use the shared web theme tokens');
-assert.match(decisionStory, /current_knowledge:/);
-assert.match(decisionStory, /new_knowledge:/);
-assert.match(decisionStory, /target_identity:/);
-assert.match(decisionStory, /revoked_reason: 'page_identity_changed'/);
-for (const story of ['KnowledgeConflict', 'PageIdentityMerge', 'AutomaticReplay', 'RevokedRule']) {
-  assert.match(decisionStory, new RegExp(`export const ${story}`));
-}
 
 console.log('wiki decision center contract and i18n validation passed');

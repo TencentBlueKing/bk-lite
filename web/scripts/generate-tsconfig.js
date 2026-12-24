@@ -26,7 +26,6 @@ const commonDirs = [
   'src/constants/**/*',
   'src/context/**/*',
   'src/hooks/**/*',
-  'src/stories/**/*',
   'src/utils/**/*',
   // Other common directories...
 ].filter(Boolean);

@@ -29,7 +29,7 @@ vi.mock('@/hooks/useLocalizedTime', () => ({
   useLocalizedTime: () => ({ convertToLocalizedTime: (value: string) => value })
 }));
 
-vi.mock('@/components/heat-map', () => ({
+vi.mock('@/app/log/components/heat-map', () => ({
   default: ({ data }: { data: Array<{ id?: string }> }) => (
     <div data-testid="event-heat-map">{data.map((item) => item.id).join(',')}</div>
   ),

@@ -1,12 +1,10 @@
 import { defineConfig, globalIgnores } from 'eslint/config';
 import nextConfig from 'eslint-config-next';
 import nextTs from 'eslint-config-next/typescript';
-import storybook from 'eslint-plugin-storybook';
 
 export default defineConfig([
   ...nextConfig,
   ...nextTs,
-  ...storybook.configs['flat/recommended'],
   {
     rules: {
       '@typescript-eslint/consistent-type-definitions': ['error', 'interface'],
@@ -74,7 +72,6 @@ export default defineConfig([
     'out/**',
     'build/**',
     'dist/**',
-    'storybook-static/**',
     'public/iconfont.js',
     'public/webchat/**',
     'public/rum/**',

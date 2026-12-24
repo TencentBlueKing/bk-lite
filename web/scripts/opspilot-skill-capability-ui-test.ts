@@ -15,7 +15,6 @@ const skillSettingsSource = readWeb('src/app/opspilot/(pages)/skill/detail/setti
 const customChatSseSource = readWeb('src/app/opspilot/components/custom-chat-sse/index.tsx');
 const skillViewSource = readWeb('src/app/opspilot/components/custom-chat-sse/SkillView.tsx');
 const aguiHandlerSource = readWeb('src/app/opspilot/components/custom-chat-sse/aguiMessageHandler.ts');
-const skillViewStorySource = readWeb('src/stories/skill-view.stories.tsx');
 const entityListSource = readWeb('src/components/entity-list/index.tsx');
 const entityTypesSource = readWeb('src/types/index.ts');
 const importerSource = readRepo('server/apps/opspilot/services/skill_package/importer.py');
@@ -116,7 +115,5 @@ assert.match(aguiChatSource, /skill_view/, 'AGUI stream should emit matched skil
 assert.match(aguiHandlerSource, /skill_view/, 'AGUI handler should consume visible skill view events');
 assert.match(customChatSseSource, /<SkillView/, 'chat UI should render matched skill packages');
 assert.match(skillViewSource, /技能包命中/, 'skill view component should expose the matched package summary');
-assert.match(skillViewStorySource, /OpsPilot\/SkillView/, 'skill view should have a browser-verifiable Storybook story');
-assert.match(skillViewStorySource, /MissingTools/, 'skill view story should cover tool binding prompts');
 
 console.log('opspilot skill package capability validation passed');

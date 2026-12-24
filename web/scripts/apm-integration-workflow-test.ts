@@ -12,7 +12,6 @@ const apmApi = read('src/app/apm/api/index.ts');
 const request = read('src/utils/request.ts');
 const applications = read('src/app/apm/integration/applications/page.tsx');
 const instances = read('src/app/apm/integration/instances/page.tsx');
-const integrationStories = read('src/stories/apm-integration-pages.components.tsx');
 
 for (const method of ['Node.js', 'Java', 'Python', '.NET', 'Go', 'OTel Collector', 'eBPF']) {
   assert.ok(catalog.includes(method), `接入目录应包含 ${method}`);
@@ -78,7 +77,6 @@ assert.doesNotMatch(applications, /未归类应用|系统维护/, '应用管理�
 assert.doesNotMatch(applications, /允许发现新服务|name="is_enabled"|<Switch/, '应用管理不应暴露多余的启用开关');
 assert.match(applications, /添加接入/, '添加接入操作必须收口到应用管理');
 assert.doesNotMatch(catalog, /item\.is_enabled|创建并启用/, '接入页不应依赖已移除的应用启用状态');
-assert.doesNotMatch(integrationStories, /OTEL_SERVICE_NAMESPACE=default/, 'eBPF 示例不应伪造默认 namespace');
 
 for (const source of [catalog, applications, instances]) {
   assert.doesNotMatch(source, /(?:stories|fixtures?)\//i, '接入生产页面不得导入 Story/fixture');

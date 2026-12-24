@@ -53,8 +53,6 @@ yarn.lock
 .history
 
 .idea/
-*storybook.log
-storybook-static/*
 
 # public locales and menus
 /public/locales/*

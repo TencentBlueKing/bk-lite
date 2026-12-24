@@ -51,12 +51,11 @@ const keptCopy = new Map<string, string>([
   ['监控活跃告警::monitor/query_latest_active_alerts', '已落库的内置数据源 build_in_key，只用来识别种子项，不直接渲染'],
 ]);
 
-/** 整文件跳过：Storybook / pilot / 测试夹具。 */
+/** 整文件跳过：pilot / 测试夹具。 */
 const skipPath = (relativePath: string) => {
   if (relativePath.includes(`${path.sep}__tests__${path.sep}`)) return true;
   if (relativePath.includes(`${path.sep}locales${path.sep}`)) return true;
   if (/\.test\.(ts|tsx)$/.test(relativePath)) return true;
-  if (/\.stories\.(ts|tsx)$/.test(relativePath)) return true;
   if (/\.pilot\.ts$/.test(relativePath)) return true;
   return false;
 };

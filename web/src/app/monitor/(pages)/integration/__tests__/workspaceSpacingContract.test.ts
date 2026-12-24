@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const webSrc = resolve(root, '../../../..');
 
 const read = (...segments: string[]) =>
   readFileSync(resolve(...segments), 'utf8');
@@ -53,18 +52,5 @@ describe('monitor integration workspace spacing contract', () => {
     expect(read(root, 'asset/page.tsx')).toMatch(
       /<>\s*\{modalContextHolder\}\s*<div className=\{assetStyle\.asset\}>/,
     );
-  });
-
-  it('keeps TreeWorkspaceShell defaults aligned with the four pages', () => {
-    const source = read(
-      webSrc,
-      'components/tree-workspace-shell/index.tsx',
-    );
-    expect(source).toMatch(
-      /containerClassName = 'flex h-full min-h-0 w-full min-w-0 gap-2\.5 overflow-hidden'/,
-    );
-    expect(source).toMatch(/px-2\.5 py-5/);
-    expect(source).toMatch(/p-5/);
-    expect(source).not.toMatch(/calc\(100vh/);
   });
 });
