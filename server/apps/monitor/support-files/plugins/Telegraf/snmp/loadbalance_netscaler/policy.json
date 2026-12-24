@@ -147,6 +147,44 @@
         }
       ],
       "group_algorithm": "avg"
+    },
+    {
+      "name": "NetScaler虚拟服务不可用",
+      "alert_name": "负载均衡${resource_name} 虚拟服务 ${metric_vserver} 不可用，当前 ${value}",
+      "description": "监控 Citrix NetScaler 上每个虚拟服务的运行状态。虚拟服务不可用时告警，便于发现单个虚拟服务中断。",
+      "metric_name": "lb_vserver_state",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 1,
+          "method": "="
+        }
+      ],
+      "group_algorithm": "avg",
+      "group_by": [
+        "instance_id",
+        "vserver"
+      ]
+    },
+    {
+      "name": "NetScaler虚拟服务停止过程中不可用",
+      "alert_name": "负载均衡${resource_name} 虚拟服务 ${metric_vserver} 在停止服务过程中不可用，当前 ${value}",
+      "description": "监控 Citrix NetScaler 上每个虚拟服务的运行状态。虚拟服务在停止服务过程中变为不可用时告警。",
+      "metric_name": "lb_vserver_state",
+      "algorithm": "last_over_time",
+      "threshold": [
+        {
+          "level": "critical",
+          "value": 8,
+          "method": "="
+        }
+      ],
+      "group_algorithm": "avg",
+      "group_by": [
+        "instance_id",
+        "vserver"
+      ]
     }
   ]
 }
