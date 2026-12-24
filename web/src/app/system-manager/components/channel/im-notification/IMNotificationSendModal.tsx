@@ -60,6 +60,16 @@ const IMNotificationSendModal: React.FC<IMNotificationSendModalProps> = ({
           mode="multiple"
           placeholder={t('system.channel.imNotificationPage.sendReceiversPlaceholder')}
           options={receiverOptions}
+          optionFilterProp="label"
+          filterOption={(input, option) => {
+            const query = input.trim().toLowerCase();
+            if (!query) {
+              return true;
+            }
+            const label = String(option?.label ?? '').toLowerCase();
+            const value = String(option?.value ?? '').toLowerCase();
+            return label.includes(query) || value.includes(query);
+          }}
           loading={receiversLoading}
           disabled={!selectedChannelId}
         />
