@@ -1,7 +1,8 @@
 "use client";
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Input, message, Button, Popconfirm, Tag, Tooltip } from "antd";
+import { message, Button, Popconfirm, Tag, Tooltip } from "antd";
+import KeywordSearch from "@/components/keyword-search";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { ColumnsType } from "antd/es/table";
 import { useTranslation } from "@/utils/i18n";
@@ -20,8 +21,6 @@ const SUB_TYPE_LABEL_KEYS: Record<string, string> = {
   teams_bot: 'system.channel.settings.subTypeTeams',
   custom_webhook: 'system.channel.settings.subTypeCustom',
 };
-
-const { Search } = Input;
 
 interface ChannelRow {
   key: string;
@@ -237,9 +236,8 @@ const ChannelSettingsPage: React.FC = () => {
           </Button>
         </div>
         <div className="flex">
-          <Search
+          <KeywordSearch
             allowClear
-            enterButton
             className="w-60 mr-2"
             placeholder={`${t("common.search")}...`}
             onSearch={handleSearchChange}

@@ -1,20 +1,24 @@
 .sidebarInner {
   width: 100%;
-  height: calc(100vh - 90px);
-  padding: 20px 10px 10px 10px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 16px 0 12px 12px;
   background: var(--color-bg-1);
-  overflow-y: auto;
+  border-radius: 8px;
+  overflow: hidden;
 }
 
 .layout {
   display: flex;
   // 绑定到视口可用高度,使 sidebar 与 content 各自独立滚动、整页 body 不滚动。
-  // 88px = 顶部 sticky 导航(~56px)+ 全局 <main> 的 p-4 上下内边距(32px)。
-  // 父级链(layout.tsx 是 min-h-screen + flex-1,非固定高)不提供有界高度,故这里显式绑定;
-  // 原先是 .page 用 calc(100vh-88px) 兜底,但那会与 .content 形成双层滚动 + 底部留白。
-  height: calc(100vh - 88px);
+  // 82px = 顶部导航 + 全局 <main> 的 12px 上下内边距。
+  // 父级链不提供有界高度,故这里显式绑定。
+  height: calc(100vh - 82px);
   width: 100%;
   overflow: hidden;
+  gap: 12px;
   container-type: inline-size;
   container-name: monitor-pro-dash;
   // 主区保底宽：实例名 + 选择器 + 时间条仍可横排阅读，避免 AI dock 让位后被压到一字宽。

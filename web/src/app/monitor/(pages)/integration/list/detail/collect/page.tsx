@@ -5,7 +5,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, Modal, Spin, message } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import CodeEditor from '@/components/code-editor';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import PermissionWrapper from '@/components/permission';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useTranslation } from '@/utils/i18n';
@@ -86,7 +86,7 @@ const CollectPage = () => {
 
   if (templateType !== 'snmp') {
     return (
-      <CompactEmptyState description={t('monitor.integrations.collectNotSupported')} />
+      <StandardEmptyState fill description={t('monitor.integrations.collectNotSupported')} />
     );
   }
 

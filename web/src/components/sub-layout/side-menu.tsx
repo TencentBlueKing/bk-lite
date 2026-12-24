@@ -7,6 +7,7 @@ import sideMenuStyle from './index.module.scss';
 import { ArrowLeftOutlined } from '@ant-design/icons';
 import Icon from '@/components/icon';
 import { MenuItem } from '@/types/index';
+import { useTranslation } from '@/utils/i18n';
 
 export type SideMenuIntroLayout = 'separate' | 'unified';
 
@@ -24,6 +25,7 @@ interface SideMenuProps {
    * unified: 合成左侧一块，intro 与菜单用分割线隔开（智能体详情）
    */
   introLayout?: SideMenuIntroLayout;
+  menuItemTextClassName?: string;
 }
 
 const SideMenu: React.FC<SideMenuProps> = ({
@@ -36,9 +38,11 @@ const SideMenu: React.FC<SideMenuProps> = ({
   taskProgressComponent,
   onBackButtonClick,
   introLayout = 'separate',
+  menuItemTextClassName = 'text-sm leading-5',
 }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { t } = useTranslation();
   const isUnified = introLayout === 'unified';
 
   const buildUrlWithParams = (path: string) => {
@@ -80,7 +84,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
           <li key={item.url} className={`rounded-md ${active ? sideMenuStyle.active : ''}`}>
             <Link
               href={buildUrlWithParams(item.url)}
-              className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-sm leading-5 transition-colors ${
+              className={`group flex h-8 items-center rounded-md px-3 py-1.5 transition-colors ${menuItemTextClassName} ${
                 active ? 'font-medium' : 'font-normal'
               }`}
             >
@@ -95,8 +99,10 @@ const SideMenu: React.FC<SideMenuProps> = ({
 
   const backButton = showBackButton ? (
     <button
+      type="button"
       className="absolute bottom-4 left-4 flex items-center py-2 rounded-md text-sm"
       onClick={onBackButtonClick}
+      aria-label={t('common.back')}
     >
       <ArrowLeftOutlined className="mr-2" />
     </button>
@@ -104,8 +110,8 @@ const SideMenu: React.FC<SideMenuProps> = ({
 
   if (isUnified) {
     return (
-      <aside className={`flex h-full w-[216px] flex-shrink-0 flex-col pr-4 ${sideMenuStyle.sideMenu}`}>
-        <div className={`relative flex flex-1 flex-col overflow-hidden rounded-md ${sideMenuStyle.nav}`}>
+      <aside className={`flex h-full w-[216px] flex-shrink-0 flex-col pr-3 ${sideMenuStyle.sideMenu}`}>
+        <div className={`relative flex flex-1 flex-col overflow-hidden rounded-lg ${sideMenuStyle.nav}`}>
           {children ? (
             <>
               <div className="px-4 pb-2 pt-4">{children}</div>
@@ -126,13 +132,13 @@ const SideMenu: React.FC<SideMenuProps> = ({
   }
 
   return (
-    <aside className={`flex h-full min-h-0 w-[216px] flex-shrink-0 flex-col self-stretch pr-4 ${sideMenuStyle.sideMenu}`}>
+    <aside className={`flex h-full min-h-0 w-[216px] flex-shrink-0 flex-col self-stretch pr-3 ${sideMenuStyle.sideMenu}`}>
       {children && (
-        <div className={`mb-3 min-h-[80px] shrink-0 rounded-md p-4 ${sideMenuStyle.introduction}`}>
+        <div className={`mb-3 min-h-[80px] shrink-0 rounded-lg p-4 ${sideMenuStyle.introduction}`}>
           {children}
         </div>
       )}
-      <nav className={`relative min-h-0 flex-1 rounded-md ${sideMenuStyle.nav}`}>
+      <nav className={`relative min-h-0 flex-1 rounded-lg ${sideMenuStyle.nav}`}>
         {renderMenuList('p-3')}
         {showProgress ? taskProgressComponent : null}
         {backButton}

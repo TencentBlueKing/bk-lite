@@ -14,14 +14,12 @@ import {
   SaveOutlined,
   FolderOpenOutlined,
   ClearOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
+  DoubleLeftOutlined,
   CaretDownFilled,
   CaretRightFilled,
-  DoubleLeftOutlined,
-  MinusCircleOutlined,
-  RightOutlined
+  MinusCircleOutlined
 } from '@ant-design/icons';
+import { SidebarToolbar } from '@/components/resizable-sidebar';
 import { useTranslation } from '@/utils/i18n';
 import { useConditionList } from '@/app/monitor/hooks';
 import useMonitorApi from '@/app/monitor/api';
@@ -104,7 +102,6 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
     } = useMonitorApi();
     const { getMetricsInstanceQuery } = useViewApi();
     const CONDITION_LIST = useConditionList();
-    const [panelCollapsed, setPanelCollapsed] = useState(false);
     const initialObjectId = searchParams.get('monitor_object');
     const initialPluginId = searchParams.get('plugin_id');
     const initialInstanceId = searchParams.get('instance_id');
@@ -1375,122 +1372,89 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
       : '';
 
     return (
-      <div className="relative h-full">
-        {/* 左侧面板 */}
-        <div
-          className={`flex flex-col border-r transition-all duration-300 h-full ${
-            panelCollapsed ? 'w-0 overflow-hidden' : 'w-[400px]'
-          }`}
-          style={{
-            backgroundColor: 'var(--color-bg-1)',
-            borderColor: 'var(--color-border-2)'
-          }}
-        >
-          {/* 面板头部 */}
-          <div
-            className="flex items-center justify-between px-4 py-3"
-            style={{ borderBottom: '1px solid var(--color-border-2)' }}
-          >
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)]">
+        <SidebarToolbar className="shrink-0 border-b border-solid border-[var(--color-border-2)] py-3 pl-4">
+          <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="font-medium text-[var(--color-text-1)]">
               {t('monitor.search.dataQuery')}
             </span>
-            <div className="flex items-center gap-0.5">
-              <Tooltip
-                title={
+            <Tooltip
+              title={
+                queryGroups.every((g) => g.collapsed)
+                  ? t('common.expandAll')
+                  : t('common.collapseAll')
+              }
+            >
+              <Button
+                type="text"
+                size="small"
+                className="text-[var(--color-text-3)] hover:text-[var(--color-text-2)] hover:bg-[var(--color-bg-hover)]"
+                aria-label={
                   queryGroups.every((g) => g.collapsed)
                     ? t('common.expandAll')
                     : t('common.collapseAll')
                 }
-              >
-                <Button
-                  type="text"
-                  size="small"
-                  className="text-[var(--color-text-3)] hover:text-[var(--color-text-2)] hover:bg-[var(--color-bg-hover)]"
-                  icon={
-                    queryGroups.every((g) => g.collapsed) ? (
-                      <MenuUnfoldOutlined />
-                    ) : (
-                      <MenuFoldOutlined />
-                    )
-                  }
-                  onClick={toggleAllGroups}
-                />
-              </Tooltip>
-              <Tooltip title={t('common.collapse')}>
-                <Button
-                  type="text"
-                  size="small"
-                  className="text-[var(--color-text-3)] hover:text-[var(--color-text-2)] hover:bg-[var(--color-bg-hover)]"
-                  icon={<DoubleLeftOutlined />}
-                  onClick={() => setPanelCollapsed(true)}
-                />
-              </Tooltip>
-            </div>
+                icon={
+                  queryGroups.every((g) => g.collapsed) ? (
+                    <DoubleLeftOutlined className="rotate-90 text-[14px]" />
+                  ) : (
+                    <DoubleLeftOutlined className="-rotate-90 text-[14px]" />
+                  )
+                }
+                onClick={toggleAllGroups}
+              />
+            </Tooltip>
           </div>
-          {/* 查询组列表 */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {queryGroups.map(renderQueryGroup)}
-            {/* 添加查询按钮 */}
-            <Button
-              type="dashed"
-              icon={<PlusOutlined />}
-              className="w-full"
-              onClick={addQueryGroup}
-            >
-              {t('monitor.search.addQuery')}
-            </Button>
-          </div>
-          {/* 面板底部 */}
-          <div
-            className="flex items-center gap-3 px-4 py-3"
-            style={{ borderTop: '1px solid var(--color-border-2)' }}
+        </SidebarToolbar>
+        <div className="flex-1 overflow-y-auto p-4 space-y-3">
+          {queryGroups.map(renderQueryGroup)}
+          <Button
+            type="dashed"
+            icon={<PlusOutlined />}
+            className="w-full"
+            onClick={addQueryGroup}
           >
-            <Button
-              type="primary"
-              disabled={!canSearch()}
-              onClick={handleSearch}
-              className="flex-1"
-            >
-              {t('common.search')}
-            </Button>
-            <span className="w-px h-5 bg-[var(--color-border-3)]" />
-            <div className="flex items-center">
-              <Tooltip title={t('monitor.search.saveQuery')}>
-                <Button
-                  type="text"
-                  icon={<SaveOutlined />}
-                  disabled={!canSearch()}
-                  onClick={handleSaveQuery}
-                />
-              </Tooltip>
-              <Tooltip title={t('monitor.search.loadSavedQuery')}>
-                <Button
-                  type="text"
-                  icon={<FolderOpenOutlined />}
-                  onClick={handleOpenLoadDrawer}
-                />
-              </Tooltip>
-              <Tooltip title={t('monitor.search.clearQuery')}>
-                <Button
-                  type="text"
-                  icon={<ClearOutlined />}
-                  onClick={clearAll}
-                />
-              </Tooltip>
-            </div>
+            {t('monitor.search.addQuery')}
+          </Button>
+        </div>
+        <div
+          className="flex items-center gap-3 px-4 py-3"
+          style={{ borderTop: '1px solid var(--color-border-2)' }}
+        >
+          <Button
+            type="primary"
+            disabled={!canSearch()}
+            onClick={handleSearch}
+            className="flex-1"
+          >
+            {t('common.search')}
+          </Button>
+          <span className="w-px h-5 bg-[var(--color-border-3)]" />
+          <div className="flex items-center">
+            <Tooltip title={t('monitor.search.saveQuery')}>
+              <Button
+                type="text"
+                icon={<SaveOutlined />}
+                disabled={!canSearch()}
+                onClick={handleSaveQuery}
+              />
+            </Tooltip>
+            <Tooltip title={t('monitor.search.loadSavedQuery')}>
+              <Button
+                type="text"
+                icon={<FolderOpenOutlined />}
+                onClick={handleOpenLoadDrawer}
+              />
+            </Tooltip>
+            <Tooltip title={t('monitor.search.clearQuery')}>
+              <Button
+                type="text"
+                icon={<ClearOutlined />}
+                onClick={clearAll}
+              />
+            </Tooltip>
           </div>
         </div>
-
-        {/* 展开按钮 */}
-        {panelCollapsed && (
-          <Button
-            type="text"
-            icon={<RightOutlined />}
-            className="absolute left-0 top-1/2 -translate-y-1/2 z-10 h-12 bg-[var(--color-bg-1)] shadow-md rounded-r-md border border-l-0 border-[var(--color-border-2)]"
-            onClick={() => setPanelCollapsed(false)}
-          />
-        )}
-        {/* 保存/加载查询组件 */}
         <SavedQueryDrawer
           ref={savedQueryDrawerRef}
           onLoad={handleLoadSavedQuery}

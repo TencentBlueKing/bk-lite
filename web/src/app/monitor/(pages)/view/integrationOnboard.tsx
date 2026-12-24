@@ -49,18 +49,35 @@ export function GoToIntegrationButton({
   variant = 'default',
 }: {
   objectId?: React.Key | null;
-  variant?: 'default' | 'primary';
+  variant?: 'default' | 'primary' | 'link';
 }) {
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const canAccess = useCanAccessIntegration();
   if (!canAccess) return null;
+  const href = buildIntegrationListHref(objectId);
+  const label = t('monitor.views.goToIntegration');
+  if (variant === 'link') {
+    return (
+      <a
+        href={href}
+        className="inline-flex shrink-0 items-center gap-1 text-sm text-[var(--color-link)] hover:text-[var(--color-primary)]"
+        onClick={(event) => {
+          event.preventDefault();
+          router.push(href);
+        }}
+      >
+        {label}
+        <span aria-hidden="true">↗</span>
+      </a>
+    );
+  }
   return (
     <Button
       type={variant === 'primary' ? 'primary' : 'default'}
-      onClick={() => router.push(buildIntegrationListHref(objectId))}
+      onClick={() => router.push(href)}
     >
-      {t('monitor.views.goToIntegration')}
+      {label}
     </Button>
   );
 }

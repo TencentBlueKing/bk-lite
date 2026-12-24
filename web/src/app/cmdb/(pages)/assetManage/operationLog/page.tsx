@@ -6,9 +6,10 @@ import type { Dayjs } from 'dayjs';
 import dayjs from 'dayjs';
 import CustomTable from '@/components/custom-table';
 import TopSection from '@/components/top-section';
-import SearchActionBar from '@/components/search-action-bar';
+import KeywordSearch from '@/components/keyword-search';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import { Select, DatePicker, message, Button } from 'antd';
+import { Select, DatePicker, message, Button, Alert } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useCmdbUserList } from '@/app/cmdb/context/common';
@@ -48,6 +49,7 @@ const OperationLog: React.FC = () => {
   const { getChangeRecords, getChangeRecordScenarioEnum, exportChangeRecords } =
     useChangeRecordApi();
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [exporting, setExporting] = useState<boolean>(false);
   const [dataList, setDataList] = useState<ListItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
@@ -150,12 +152,13 @@ const OperationLog: React.FC = () => {
       };
       const data = await getChangeRecords(buildQueryParams(allParams));
       setDataList(data.items || []);
+      setLoadError(false);
       setPagination((prev) => ({
         ...prev,
         total: data.count || 0,
       }));
     } catch {
-      message.error(t('common.loadListFailed'));
+      setLoadError(true);
       return { data: [], total: 0, success: false };
     } finally {
       setTableLoading(false);
@@ -177,13 +180,12 @@ const OperationLog: React.FC = () => {
     setInputValue(e.target.value);
   };
 
-  const handleInputSearch = () => {
-    handleFilterChange('message', inputValue);
+  const handleInputSearch = (value = inputValue) => {
+    handleFilterChange('message', value);
   };
 
   const handleInputClear = () => {
     setInputValue('');
-    handleFilterChange('message', '');
   };
 
   const handleTableChange = (newPagination: any) => {
@@ -268,12 +270,14 @@ const OperationLog: React.FC = () => {
   return (
     <div className={styles.container}>
       <TopSection
+        className="mb-3"
         title={t('OperationLog.title')}
         content={t('OperationLog.description')}
       />
       <div className={styles.content}>
-        <SearchActionBar
-          filters={(
+        <ToolbarSplitShell
+          leadingClassName="gap-2"
+          leading={(
             <>
               <Select
                 allowClear
@@ -313,22 +317,24 @@ const OperationLog: React.FC = () => {
                 maxTagCount="responsive"
               />
               <DatePicker.RangePicker
-                style={{ width: 380 }}
+                style={{ width: 280 }}
                 showTime
                 value={filters.dateRange}
                 onChange={(dates) => handleFilterChange('dateRange', dates)}
               />
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('OperationLog.summary')}
+                aria-label={t('OperationLog.summary')}
+                value={inputValue}
+                onChange={handleInputChange}
+                onSearch={handleInputSearch}
+                onClear={handleInputClear}
+              />
             </>
           )}
-          searchProps={{
-            allowClear: true,
-            placeholder: t('OperationLog.summary'),
-            value: inputValue,
-            onChange: handleInputChange,
-            onSearch: handleInputSearch,
-            onClear: handleInputClear,
-          }}
-          actions={(
+          trailing={(
             <Button
               icon={<DownloadOutlined />}
               loading={exporting}
@@ -338,16 +344,31 @@ const OperationLog: React.FC = () => {
             </Button>
           )}
         />
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          loading={tableLoading}
-          columns={columns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={handleTableChange}
-          scroll={{ y: 'calc(100vh - 471px)' }}
-        />
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => void getTableList()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && dataList.length === 0 ? null : (
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            loading={tableLoading}
+            columns={columns}
+            dataSource={dataList}
+            pagination={pagination}
+            onChange={handleTableChange}
+            scroll={{ y: 'calc(100vh - 471px)' }}
+          />
+        )}
       </div>
     </div>
   );

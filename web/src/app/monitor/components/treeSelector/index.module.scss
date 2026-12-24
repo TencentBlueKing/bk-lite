@@ -42,6 +42,22 @@
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+}
+
+.treeWrap :global(.ant-tree-node-selected) .label {
+  font-weight: 500;
+}
+
+.treeWrap :global(.ant-tree-title) {
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.treeWrap :global(.ant-tree-node-selected .ant-tree-title) {
+  font-weight: 500;
 }
 
 // EllipsisWithTooltip 的内层 div 自身需要截断样式,否则它测不出溢出(tooltip 不触发)、
@@ -56,6 +72,7 @@
   flex-shrink: 0;
   margin-left: 8px;
   font-size: 12px;
+  font-weight: 400;
   font-variant-numeric: tabular-nums;
   color: var(--color-text-3, #86909c);
 }

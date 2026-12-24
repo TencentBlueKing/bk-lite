@@ -1,14 +1,16 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Spin, Tree } from 'antd';
+import { Spin, Tree } from 'antd';
+import { CaretDownFilled } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import type { CSSProperties, Key, ReactNode } from 'react';
 import type { TreeDataNode, TreeProps } from 'antd';
 import { cloneDeep } from 'lodash';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
+import { SidebarToolbar } from '@/components/resizable-sidebar';
 import styles from './index.module.scss';
 
-const { Search } = Input;
 
 export interface TreeSelectorPanelItem {
   title: ReactNode;
@@ -312,23 +314,30 @@ function TreeSelectorPanel<TSortData = unknown>({
 
   return (
     <div
-      className={surface === 'panel' ? styles.panel : 'h-full'}
+      className={surface === 'panel' ? styles.panel : 'flex h-full min-h-0 flex-col'}
       style={resolvedStyle}
     >
-      <Spin spinning={loading}>
-        <Search
-          className="mb-[10px]"
-          style={inputStyle}
-          placeholder={t('common.searchPlaceHolder')}
-          value={treeSearchValue}
-          enterButton
-          onChange={(event) => setTreeSearchValue(event.target.value)}
-          onSearch={handleSearchTree}
-        />
+      <Spin
+        spinning={loading}
+        wrapperClassName="flex h-full min-h-0 flex-1 flex-col [&_.ant-spin-container]:flex [&_.ant-spin-container]:h-full [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col"
+      >
+        <SidebarToolbar className="mb-3 shrink-0">
+          <KeywordSearch
+            size="small"
+            className="w-full"
+            style={inputStyle}
+            placeholder={t('common.searchPlaceHolder')}
+            value={treeSearchValue}
+            allowClear
+            onChange={(event) => setTreeSearchValue(event.target.value)}
+            onSearch={handleSearchTree}
+          />
+        </SidebarToolbar>
         {treeData.length ? (
-          <div className={styles.treeWrap}>
+          <div className={`${styles.treeWrap} min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-2`}>
             <Tree
-              showLine
+              showLine={{ showLeafIcon: false }}
+              switcherIcon={<CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" />}
               draggable={draggable}
               selectedKeys={selectedKeys}
               expandedKeys={expandedKeys}
@@ -342,7 +351,9 @@ function TreeSelectorPanel<TSortData = unknown>({
             />
           </div>
         ) : (
-          <CompactEmptyState description={t('common.noData')} className="py-6" />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <CompactEmptyState description={t('common.noData')} className="py-6" />
+          </div>
         )}
       </Spin>
     </div>

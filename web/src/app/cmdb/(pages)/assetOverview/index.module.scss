@@ -3,7 +3,7 @@
   width: 100%;
   height: 100%;
   color: var(--color-text-2);
-  padding: 12px;
+  padding: 0;
 
   .searchInput {
     width: 320px;
@@ -37,9 +37,9 @@
 
   .my-masonry-grid {
     margin-top: 0;
-    margin-left: -16px;
+    margin-left: -12px;
     display: flex;
-    width: calc(100% + 16px);
+    width: calc(100% + 12px);
     flex: 1 1 auto;
     min-height: 0;
     align-items: flex-start;
@@ -51,7 +51,7 @@
   .skeletonGrid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 16px;
+    gap: 12px;
     min-height: 0;
     overflow: auto;
   }
@@ -124,7 +124,7 @@
         flex: 1;
         display: flex;
         align-items: center;
-        gap: 10px;
+        gap: 8px;
 
         .modelIcon {
           width: 24px;
@@ -188,10 +188,10 @@
 }
 
 .assetsOverview :global(.my-masonry-grid_column) {
-  padding-left: 16px;
+  padding-left: 12px;
   background-clip: padding-box;
 }
 
 .assetsOverview :global(.my-masonry-grid_column > *) {
-  margin-bottom: 16px;
+  margin-bottom: 12px;
 }

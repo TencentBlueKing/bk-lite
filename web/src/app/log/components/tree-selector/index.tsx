@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Tree, Spin, Input, Empty } from 'antd';
+import { Tree, Spin, Empty } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { TreeItem, TableDataItem } from '@/app/log/types';
 import { useTranslation } from '@/utils/i18n';
 import type { TreeProps, TreeDataNode } from 'antd';
@@ -13,7 +14,6 @@ import {
 } from './treeSearch';
 import treeStyle from './index.module.scss';
 
-const { Search } = Input;
 
 interface TreeComponentProps {
   data: TreeItem[];
@@ -195,12 +195,12 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
       }}
     >
       <Spin spinning={loading}>
-        <Search
-          className="mb-[10px]"
+        <KeywordSearch
+          className="mb-[10px] w-full"
           style={inputStyle}
           placeholder={searchPlaceholder || t('common.searchPlaceHolder')}
           value={treeSearchValue}
-          enterButton
+          allowClear
           onChange={(e) => setTreeSearchValue(e.target.value)}
           onSearch={handleSearchTree}
         />

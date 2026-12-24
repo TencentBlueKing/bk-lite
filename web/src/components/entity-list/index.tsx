@@ -1,12 +1,12 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { Input, Spin, Dropdown, Tag, Button, Empty, Select, Space, Tooltip } from 'antd';
+import { Spin, Dropdown, Tag, Button, Empty, Select, Space, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import styles from './index.module.scss';
 import { EntityListProps } from '@/types';
 import PermissionWrapper from '@/components/permission';
 
-const { Search } = Input;
 const TAG_COLOR_MAP: Record<string, string> = {
   search: 'blue',
   搜索: 'blue',
@@ -216,10 +216,9 @@ const EntityList = <T,>({
                 loading={filterLoading}
                 onChange={handleFilter}
               />)}
-              {search && (<Search
+              {search && (<KeywordSearch
                 size={searchSize}
                 allowClear
-                enterButton
                 placeholder={`${t('common.search')}...`}
                 className="w-60"
                 onSearch={handleSearch}

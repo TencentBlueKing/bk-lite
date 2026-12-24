@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Alert, Button, Input } from 'antd';
+import { Alert, Button } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-modal';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -39,12 +40,13 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
 }) => {
   const { t } = useTranslation();
   const [keyword, setKeyword] = useState('');
+  const [appliedKeyword, setAppliedKeyword] = useState('');
   const [draftIds, setDraftIds] = useState<string[]>(() => [...selectedIds]);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
   const filtered = useMemo(
-    () => instances.filter((item) => matchInstanceBatchFilter(keyword, item)),
-    [instances, keyword]
+    () => instances.filter((item) => matchInstanceBatchFilter(appliedKeyword, item)),
+    [instances, appliedKeyword]
   );
   const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
   const currentPage = Math.min(page, pageCount);
@@ -58,7 +60,7 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
   const pageFullySelected =
     pageIds.length > 0 && pageIds.every((id) => draftIdSet.has(id));
   const showSelectionHint =
-    keyword.trim().length > 0 &&
+    appliedKeyword.trim().length > 0 &&
     hitIds.length > pageIds.length &&
     pageFullySelected;
   const mergedSelectionCount = mergeInstanceSelection(draftIds, hitIds).length;
@@ -79,14 +81,16 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
       onCancel={onCancel}
     >
       <div className="mb-3">
-        <Input
+        <KeywordSearch
           allowClear
           value={keyword}
           className="w-full"
           placeholder={t('monitor.search.batchSelectKeyword')}
           aria-label={t('monitor.search.batchSelectKeyword')}
-          onChange={(event) => {
-            setKeyword(event.target.value);
+          onChange={(event) => setKeyword(event.target.value)}
+          onSearch={(value) => {
+            setKeyword(value);
+            setAppliedKeyword(value);
             setPage(1);
           }}
         />

@@ -1,6 +1,7 @@
 import React from 'react';
 import { Checkbox, Space, Spin } from 'antd';
 import Collapse from '@/components/collapse';
+import { SidebarToolbar } from '@/components/resizable-sidebar';
 import { useTranslation } from '@/utils/i18n';
 import styles from './index.module.scss';
 
@@ -78,10 +79,12 @@ const AlarmFilters: React.FC<AlarmFiltersProps> = ({
 
   return (
     <div className={`${styles.filters} ${fill ? styles.fill : ''}`}>
-      <h3 className="mb-3 text-[15px] font-semibold text-[var(--color-text-1)]">
-        {t('alarms.filterItems')}
-      </h3>
-      <div>
+      <SidebarToolbar className="mb-3 min-h-8 shrink-0">
+        <h3 className="text-[15px] font-semibold text-[var(--color-text-1)]">
+          {t('alarms.filterItems')}
+        </h3>
+      </SidebarToolbar>
+      <div className={styles.filterBody}>
         {filterConfigs.map(({ field, title, options }) => (
           <div key={field}>
             <Collapse

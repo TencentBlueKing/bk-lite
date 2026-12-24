@@ -1,6 +1,7 @@
-import React from 'react';
-import { Tree, Input, Tag, Tooltip } from 'antd';
-import { DeleteOutlined, SettingOutlined, SearchOutlined } from '@ant-design/icons';
+import React, { useEffect, useState } from 'react';
+import { Tree, Tag, Tooltip } from 'antd';
+import { DeleteOutlined, SettingOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
   getSubtreeKeys,
@@ -237,6 +238,12 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
   onChange,
   onPermissionSetting
 }) => {
+  const [searchDraft, setSearchDraft] = useState(rightSearchValue);
+
+  useEffect(() => {
+    setSearchDraft(rightSearchValue);
+  }, [rightSearchValue]);
+
   const transformedData = React.useMemo(() => {
     if (mode === 'group') {
       return transformRightTreeGroup(treeData, treeData, selectedKeys, {
@@ -263,11 +270,15 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
   return (
     <div className="flex flex-col w-full">
       <div className="p-2">
-        <Input
-          prefix={<SearchOutlined />}
+        <KeywordSearch
           placeholder={t('common.search')}
-          value={rightSearchValue}
-          onChange={(e) => onSearchChange(e.target.value)}
+          aria-label={t('common.search')}
+          value={searchDraft}
+          onChange={(event) => setSearchDraft(event.target.value)}
+          onSearch={(value) => {
+            setSearchDraft(value);
+            onSearchChange(value);
+          }}
           allowClear
         />
       </div>

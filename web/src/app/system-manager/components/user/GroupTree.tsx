@@ -1,5 +1,6 @@
-import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Input, Button, Tree, Skeleton, Dropdown } from 'antd';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Button, Tree, Skeleton, Dropdown } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { MenuProps } from 'antd';
 import { CaretDownFilled, PlusOutlined } from '@ant-design/icons';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
@@ -46,6 +47,11 @@ const GroupTree: React.FC<GroupTreeProps> = ({
 }) => {
   const { hasPermission } = usePermissions();
   const canAddGroup = hasPermission(['Add Group']);
+  const [searchDraft, setSearchDraft] = useState(searchValue);
+
+  useEffect(() => {
+    setSearchDraft(searchValue);
+  }, [searchValue]);
   const canDeleteGroup = hasPermission(['Delete Group']);
   const showRootActions = canAddGroup || canDeleteGroup;
 
@@ -214,12 +220,18 @@ const GroupTree: React.FC<GroupTreeProps> = ({
   return (
     <div className="w-full h-full min-h-0 flex flex-col">
       <div className="flex items-center mb-4">
-        <Input
+        <KeywordSearch
           size="small"
-          className="flex-1"
+          className="min-w-0 flex-1"
           placeholder={`${t('common.search')}...`}
-          onChange={(e) => onSearchChange(e.target.value)}
-          value={searchValue}
+          aria-label={`${t('common.search')}...`}
+          value={searchDraft}
+          allowClear
+          onChange={(event) => setSearchDraft(event.target.value)}
+          onSearch={(value) => {
+            setSearchDraft(value);
+            onSearchChange(value);
+          }}
         />
         {showRootActions && (
           <Dropdown menu={{ items: rootMenuItems }} trigger={['click']}>

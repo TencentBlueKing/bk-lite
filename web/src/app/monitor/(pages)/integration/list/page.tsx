@@ -10,7 +10,7 @@ import {
   Modal,
   Pagination as AntPagination
 } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import SearchActionBar from '@/components/search-action-bar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import SourceOriginBadge from '@/components/source-origin-badge';
@@ -52,7 +52,7 @@ import {
 import { sameMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
 import { cloneDeep } from 'lodash';
 import CreateTemplateModal from './createTemplateModal';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import {
   invalidateMonitorObjectsCache,
   loadMonitorObjectsCached
@@ -158,7 +158,9 @@ const Integration = () => {
   const { syncObjectId } = useMonitorObjectQuery();
   const initialSelection = resolveInitialObjectSelection(searchParams);
   const [pageLoading, setPageLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [exportDisabled, setExportDisabled] = useState<boolean>(true);
   const [exportLoading, setExportLoading] = useState<boolean>(false);
   const [selectedApp, setSelectedApp] = useState<ObjectItem | null>(null);
@@ -166,6 +168,7 @@ const Integration = () => {
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [pluginList, setPluginList] = useState<ObjectItem[]>([]);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [objectId, setObjectId] = useState<React.Key>(initialSelection.objectId);
   const [objectType, setObjectType] = useState<string>(
     initialSelection.objectType
@@ -229,6 +232,7 @@ const Integration = () => {
     }
     cancelAllRequests();
     setPluginList([]);
+    setListLoadError(false);
     setPageLoading(true);
     setPagination((prev) => ({ ...prev, current: 1 }));
     syncObjectId(id || 'all');
@@ -270,7 +274,7 @@ const Integration = () => {
           ...(monitorObjectType
             ? { monitor_object_type: monitorObjectType }
             : {}),
-          keyword: params.keyword !== undefined ? params.keyword : searchText,
+          keyword: params.keyword !== undefined ? params.keyword : appliedSearch,
           page,
           page_size: pagination.pageSize
         },
@@ -286,14 +290,22 @@ const Integration = () => {
           ? data.count
           : 0;
       setPluginList(items);
+      setListLoadError(false);
       setPagination((prev) => ({
         ...prev,
         current: page,
         total: count
       }));
     } catch (error: any) {
-      if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
         return;
+      }
+      if (currentRequestId === pluginRequestIdRef.current) {
+        setListLoadError(true);
       }
     } finally {
       if (currentRequestId === pluginRequestIdRef.current) {
@@ -305,6 +317,7 @@ const Integration = () => {
   const getObjects = async (options: { force?: boolean } = {}) => {
     try {
       setTreeLoading(true);
+      setTreeLoadError(false);
       if (options.force) {
         invalidateMonitorObjectsCache();
       }
@@ -312,6 +325,10 @@ const Integration = () => {
       const _treeData = getTreeData(cloneDeep(data));
       setTreeData(_treeData);
       setObjects(data);
+    } catch {
+      setTreeLoadError(true);
+      setObjects([]);
+      setTreeData([]);
     } finally {
       setTreeLoading(false);
     }
@@ -369,7 +386,9 @@ const Integration = () => {
     setSearchText(e.target.value);
   };
 
-  const onTxtPressEnter = () => {
+  const onTxtPressEnter = (value = searchText) => {
+    setSearchText(value);
+    setAppliedSearch(value);
     if (pagination.current !== 1) {
       setPagination((prev) => ({ ...prev, current: 1 }));
       return;
@@ -377,21 +396,7 @@ const Integration = () => {
     getPluginList({
       monitor_object_id: objectId,
       monitor_object_type: objectType,
-      keyword: searchText,
-      page: 1
-    });
-  };
-
-  const onTxtClear = () => {
-    setSearchText('');
-    if (pagination.current !== 1) {
-      setPagination((prev) => ({ ...prev, current: 1 }));
-      return;
-    }
-    getPluginList({
-      monitor_object_id: objectId,
-      monitor_object_type: objectType,
-      keyword: '',
+      keyword: value,
       page: 1
     });
   };
@@ -439,14 +444,14 @@ const Integration = () => {
       message.success(t('common.addSuccess'));
     }
     invalidateMonitorPluginCache(objectId);
-    onTxtClear();
+    getPluginList();
   };
 
   const handleDeleteTemplate = async (id: number) => {
     await deleteCustomTemplate(id);
     message.success(t('common.deleteSuccess'));
     invalidateMonitorPluginCache(objectId);
-    onTxtClear();
+    getPluginList();
   };
 
   const handleDeleteTemplateConfirm = (id: number) => {
@@ -498,7 +503,7 @@ const Integration = () => {
           getPluginList({
             monitor_object_id: objectId,
             monitor_object_type: objectType,
-            keyword: searchText,
+            keyword: appliedSearch,
             page: pagination.current
           });
           if (staleCount > 0) {
@@ -543,9 +548,21 @@ const Integration = () => {
   ];
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden">
       <ResizableSidebar collapseStorageKey="monitor.integration.list.sidebarCollapsed">
-        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden bg-[var(--color-bg-1)] px-2.5 py-5">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] pt-4 pb-3 pl-3">
+          {treeLoadError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => void getObjects()}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : (
           <TreeSelector
             showAllMenu
             allowParentSelect
@@ -562,9 +579,10 @@ const Integration = () => {
             onNodeSelect={handleObjectChange}
             onNodeDrag={handleNodeDrag}
           />
+          )}
         </div>
       </ResizableSidebar>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] p-4">
         {searchParams.get('cmdb_draft') ? (
           <Alert
             className="mb-3"
@@ -574,28 +592,35 @@ const Integration = () => {
           />
         ) : null}
         <SearchActionBar
+          layout="split"
           searchProps={{
-            placeholder: t('common.searchPlaceHolder'),
+            placeholder: t('monitor.integrations.searchPlaceholder'),
             value: searchText,
             allowClear: true,
             onChange: onSearchTxtChange,
             onSearch: onTxtPressEnter,
-            onClear: onTxtClear,
           }}
           searchClassName="w-80"
           actions={(
-            <>
+            <div className="flex flex-wrap items-center gap-4">
               <IntegrationDependencyHelp />
-              <Permission requiredPermissions={['Setting']}>
-                <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreateTemplateModal()}>
-                  {t('common.new')}
-                </Button>
-              </Permission>
-            </>
+              <div className="flex items-center gap-2">
+                <Permission requiredPermissions={['Setting']}>
+                  <Button onClick={openImportModal}>
+                    {t('common.import')}
+                  </Button>
+                </Permission>
+                <Permission requiredPermissions={['Setting']}>
+                  <Button type="primary" icon={<PlusOutlined />} onClick={() => openCreateTemplateModal()}>
+                    {t('common.new')}
+                  </Button>
+                </Permission>
+              </div>
+            </div>
           )}
         />
         <div className="hidden">
-          <Button className="mx-[8px]" type="primary" onClick={openImportModal}>
+          <Button className="mx-[8px]" onClick={openImportModal}>
             {t('common.import')}
           </Button>
           <Button disabled={exportDisabled} loading={exportLoading} onClick={exportMetric}>
@@ -609,12 +634,36 @@ const Integration = () => {
           >
           {pageLoading && !pluginList.length ? (
             <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" />
+          ) : listLoadError && !pluginList.length ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('common.loadListFailed')}
+              action={(
+                <Button size="small" onClick={() => getPluginList()}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
           ) : !pluginList.length ? (
-            <CompactEmptyState description={t('common.noData')} />
+            <StandardEmptyState fill description={appliedSearch ? t('common.noResult') : t('common.noData')} />
           ) : (
             <div className="flex min-h-0 flex-1 flex-col">
+              {listLoadError ? (
+                <Alert
+                  className="mb-3"
+                  type="error"
+                  showIcon
+                  message={t('common.loadListFailed')}
+                  action={(
+                    <Button size="small" onClick={() => getPluginList()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                />
+              ) : null}
               <div
-                className="grid min-h-0 w-full flex-1 gap-4 overflow-y-auto"
+                className="-m-2 grid min-h-0 w-[calc(100%+16px)] flex-1 gap-3 overflow-y-auto p-2"
                 style={{
                   gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))',
                   alignContent: 'start'
@@ -636,7 +685,6 @@ const Integration = () => {
                   return (
                     <div
                       key={app.id}
-                      className="p-2"
                       onClick={() => onAppClick(app)}
                     >
                       <div className="relative cursor-pointer rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4 shadow-[0_1px_3px_rgba(0,0,0,0.03)] transition-shadow duration-300 ease-in-out hover:shadow-md group">
@@ -655,7 +703,7 @@ const Integration = () => {
                           <div className="min-w-0 flex-1">
                             <h2
                               title={app.display_name}
-                              className="m-0 truncate text-base font-semibold text-[var(--color-text-1)]"
+                              className="m-0 truncate text-[15px] font-semibold text-[var(--color-text-1)]"
                             >
                               {app.display_name || '--'}
                             </h2>
@@ -805,8 +853,7 @@ const Integration = () => {
                           >
                             <Button
                               icon={<PlusOutlined />}
-                              type="primary"
-                              className="w-full rounded-md transition-opacity duration-300"
+                              className="w-full rounded-md hover:!border-[var(--color-primary)] hover:!text-[var(--color-primary)]"
                               onClick={(e) => {
                                 e.stopPropagation();
                                 linkToDetial(app);
@@ -838,7 +885,7 @@ const Integration = () => {
           </Spin>
         </div>
       </div>
-      <ImportModal ref={importRef} onSuccess={onTxtClear} />
+      <ImportModal ref={importRef} onSuccess={() => getPluginList()} />
       <CreateTemplateModal
         ref={createTemplateRef}
         objects={objects}

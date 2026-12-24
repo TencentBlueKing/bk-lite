@@ -139,9 +139,10 @@
 
     .filterRow {
         display: flex;
-        gap: 8px;
+        gap: 16px;
         margin-bottom: 12px;
         align-items: center;
+        justify-content: space-between;
         flex-wrap: wrap;
     }
 
@@ -198,7 +199,9 @@
     }
 
     .timelineList {
+        display: flex;
         flex: 1;
+        flex-direction: column;
         overflow-y: auto;
         padding-right: 4px;
     }

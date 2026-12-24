@@ -2,15 +2,15 @@
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
+  Alert,
   Button,
-  Input,
   message,
   Dropdown,
   Space,
   Tooltip,
   Modal,
   Pagination as AntdPagination,
-  Switch
+  Checkbox
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import { StatusToneBadge } from '@/app/monitor/utils/statusTone';
@@ -61,7 +61,7 @@ import EditInstance from './editInstance';
 import TemplateConfigDrawer from './templateConfigDrawer';
 import { canUnbindCollectTemplate } from './templateConfigDrawerLogic';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import Permission from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
@@ -69,7 +69,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { TableProps, MenuProps } from 'antd';
 import type { FilterValue } from 'antd/es/table/interface';
 import { cloneDeep } from 'lodash';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
 import { buildAssetViewUrl } from './viewRoute';
 import {
@@ -81,6 +81,7 @@ import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
 import { CollectorNodeColumn } from './collectorNodes';
 import ReassignCollectorModal from './reassignCollectorModal';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
+import KeywordSearch from '@/components/keyword-search';
 
 type TableRowSelection<T extends object = object> =
   TableProps<T>['rowSelection'];
@@ -206,11 +207,17 @@ const Asset = () => {
   const { clientData, loading: clientLoading } = useClientData();
   const { createMonitorCmdbTask } = useModuleLinkApi();
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>(() => (
     deepInstanceId ? instanceConfigSearchKeyword(deepInstanceId, deepInstanceName) : ''
   ));
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => (
+    deepInstanceId ? instanceConfigSearchKeyword(deepInstanceId, deepInstanceName) : ''
+  ));
+  const appliedSearchRef = useRef(appliedSearch);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [unassignedCount, setUnassignedCount] = useState<number | undefined>(undefined);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
@@ -947,7 +954,7 @@ const Asset = () => {
     objectId,
     pagination.current,
     pagination.pageSize,
-    searchText,
+    appliedSearch,
     unassignedOnly,
     needUpdateOnly,
     stalePluginId,
@@ -1053,11 +1060,12 @@ const Asset = () => {
     const currentRequestId = ++assetRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      if (type !== 'timer') setListLoadError(false);
       const selectedIps = selectedAssetIpsRef.current;
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
-        name: type === 'clear' ? '' : searchText,
+        name: type === 'clear' ? '' : appliedSearchRef.current,
         id: String(objectId),
         ...(unassignedOnly ? { unassigned: true } : {}),
         ...(selectedIps.length
@@ -1078,6 +1086,7 @@ const Asset = () => {
       });
       if (currentRequestId !== assetRequestIdRef.current) return;
       const results: TableDataItem[] = data?.results || [];
+      setListLoadError(false);
       setTableData(results);
       const totalCount = data?.count || 0;
       setPagination((prev: Pagination) => ({
@@ -1123,6 +1132,16 @@ const Asset = () => {
           );
         })
         .catch(() => undefined);
+    } catch (error: any) {
+      if (currentRequestId !== assetRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === assetRequestIdRef.current) {
         setTableLoading(false);
@@ -1138,6 +1157,7 @@ const Asset = () => {
   const getObjects = async (type?: string) => {
     try {
       setTreeLoading(type !== 'timer');
+      if (type !== 'timer') setTreeLoadError(false);
       const params = {
         name: '',
         add_instance_count: true
@@ -1146,6 +1166,7 @@ const Asset = () => {
       setObjects(data);
       const _treeData = getTreeData(cloneDeep(data));
       setTreeData(_treeData);
+      setTreeLoadError(false);
       const defaultKey = resolveMonitorObjectQueryId({
         searchParams: searchparams,
         objects: data,
@@ -1153,6 +1174,12 @@ const Asset = () => {
       });
       if (defaultKey) {
         setDefaultSelectObj(toMonitorIdString(defaultKey));
+      }
+    } catch {
+      if (type !== 'timer') {
+        setTreeLoadError(true);
+        setObjects([]);
+        setTreeData([]);
       }
     } finally {
       setTreeLoading(false);
@@ -1303,9 +1330,11 @@ const Asset = () => {
     getAssetInsts(objectId, type);
   };
 
-  const clearText = () => {
-    setSearchText('');
-    reloadFromFirstPage('clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    reloadFromFirstPage(value ? undefined : 'clear');
   };
 
   const openHandEditedConfig = (record: any) => {
@@ -1713,41 +1742,54 @@ const Asset = () => {
       <div className={assetStyle.asset}>
         <ResizableSidebar collapseStorageKey="monitor.integration.asset.sidebarCollapsed">
           <div className={assetStyle.tree}>
+            {treeLoadError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
             <TreeSelector
               data={treeData}
               defaultSelectedKey={defaultSelectObj as string}
               onNodeSelect={handleObjectChange}
               loading={treeLoading}
             />
+            )}
           </div>
         </ResizableSidebar>
         <div className={assetStyle.table}>
           <div className={assetStyle.search}>
-            <Input
-              allowClear
-              placeholder={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
-              className="w-full max-w-[420px] min-w-0"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              onPressEnter={() => reloadFromFirstPage()}
-              onClear={clearText}
-            />
-            <div className="flex shrink-0 items-center gap-3">
-              <label className="inline-flex h-8 items-center gap-1.5 text-[var(--color-text-2)]">
-                <Switch
-                  size="small"
-                  checked={needUpdateOnly}
-                  onChange={setNeedUpdateFilter}
-                />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <KeywordSearch
+                allowClear
+                placeholder={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
+                aria-label={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
+                className="w-80 max-w-full min-w-0"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                onSearch={submitSearch}
+              />
+              <Checkbox
+                checked={needUpdateOnly}
+                onChange={(event) => setNeedUpdateFilter(event.target.checked)}
+              >
                 {t('monitor.integrations.needUpdateFilter')}
-              </label>
+              </Checkbox>
+              <CatalogScopeSegmented
+                unassignedOnly={unassignedOnly}
+                onChange={handleCatalogScopeChange}
+                count={unassignedCount}
+                resourceName={t('monitor.integrations.monitorInstance', '监控实例')}
+              />
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-4">
               <div className="flex items-center gap-2">
-                <CatalogScopeSegmented
-                  unassignedOnly={unassignedOnly}
-                  onChange={handleCatalogScopeChange}
-                  count={unassignedCount}
-                  resourceName={t('monitor.integrations.monitorInstance', '监控实例')}
-                />
                 <Button
                   type="primary"
                   icon={<PlusOutlined />}
@@ -1767,16 +1809,30 @@ const Asset = () => {
                     </Space>
                   </Button>
                 </Dropdown>
-                <TimeSelector
-                  onlyRefresh
-                  className="[&>div]:!ml-0"
-                  onFrequenceChange={onFrequenceChange}
-                  onRefresh={onRefresh}
-                />
               </div>
+              <TimeSelector
+                onlyRefresh
+                className="[&>div]:!ml-0"
+                onFrequenceChange={onFrequenceChange}
+                onRefresh={onRefresh}
+              />
             </div>
           </div>
           <div className="min-h-0 min-w-0 flex-1">
+            {listLoadError ? (
+              <Alert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts(objectId)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               key={String(objectId || 'asset-table')}
               scroll={{ x: 'max-content' }}
@@ -1789,7 +1845,7 @@ const Asset = () => {
               rowSelection={rowSelection}
               locale={{
                 emptyText: needUpdateOnly ? (
-                  <CompactEmptyState
+                  <StandardEmptyState
                     description={t('monitor.integrations.needUpdateEmpty')}
                   >
                     <Button
@@ -1798,10 +1854,11 @@ const Asset = () => {
                     >
                       {t('monitor.integrations.needUpdateEmptyAction')}
                     </Button>
-                  </CompactEmptyState>
+                  </StandardEmptyState>
                 ) : undefined
               }}
             />
+            )}
           </div>
         </div>
       </div>

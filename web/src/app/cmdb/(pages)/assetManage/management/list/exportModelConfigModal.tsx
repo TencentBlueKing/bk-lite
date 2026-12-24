@@ -8,7 +8,8 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
-import { Button, Input, Tree, message } from 'antd';
+import { Button, Tree, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode } from 'antd/es/tree';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
@@ -129,12 +130,13 @@ const ExportModelConfigModal = forwardRef<
     >
       <div>
         <div className="flex items-center mb-[10px]">
-          <Input.Search
+          <KeywordSearch
             allowClear
-            className="flex-1 mr-[8px]"
+            className="mr-2 min-w-0 flex-1"
             placeholder={t('Model.searchModelPlaceholder')}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
+            onSearch={setSearchValue}
           />
           <Button size="small" type="link" onClick={selectAll}>
             {t('selectAll')}

@@ -1,8 +1,8 @@
 'use client';
 import './register-view-pilot';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Segmented } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import { Alert, Button, Segmented } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -14,7 +14,7 @@ import TreeSelector from '@/app/monitor/components/treeSelector';
 import ViewList from './viewList';
 import ViewHive from './viewHive';
 import { GoToIntegrationButton } from './integrationOnboard';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { cloneDeep } from 'lodash';
 import { getProfessionalObjectDisplayName } from '@/app/monitor/dashboards/registry';
 import { findByMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
@@ -34,6 +34,7 @@ const Integration = () => {
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [displayType, setDisplayType] = useState<string>('list');
@@ -66,7 +67,10 @@ const Integration = () => {
 
   const getObjects = async (type?: string) => {
     try {
-      setTreeLoading(true);
+      if (type !== 'update') {
+        setTreeLoading(true);
+        setTreeLoadError(false);
+      }
       const data: ObjectItem[] = await getMonitorObject({
         add_instance_count: true,
       });
@@ -74,8 +78,16 @@ const Integration = () => {
       setTreeData(_treeData);
       if (type === 'update') return;
       setObjects(data);
+    } catch {
+      if (type !== 'update') {
+        setTreeLoadError(true);
+        setObjects([]);
+        setTreeData([]);
+      }
     } finally {
-      setTreeLoading(false);
+      if (type !== 'update') {
+        setTreeLoading(false);
+      }
     }
   };
 
@@ -153,10 +165,21 @@ const Integration = () => {
               <div key={index} className="h-8 animate-neutral-pulse rounded-md bg-[var(--color-fill-1)]" />
             ))}
           </div>
+        ) : treeLoadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => void getObjects()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
         ) : !objects.length ? (
-          <CompactEmptyState
+          <StandardEmptyState
+            fill
             description={t('monitor.views.noMonitorObject')}
-            className="mt-[80px]"
           >
             <div className="mt-2 flex flex-col items-center gap-2">
               <span className="text-xs leading-4 text-[var(--color-text-3)]">
@@ -164,9 +187,9 @@ const Integration = () => {
               </span>
               <GoToIntegrationButton variant="primary" />
             </div>
-          </CompactEmptyState>
+          </StandardEmptyState>
         ) : !activeObject ? (
-          <CompactEmptyState description="请选择左侧监控对象" className="mt-[80px]" />
+          <StandardEmptyState fill description="请选择左侧监控对象" />
         ) : displayType === 'list' ? (
           <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ViewList

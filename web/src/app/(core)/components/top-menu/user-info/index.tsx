@@ -1,6 +1,7 @@
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { Dropdown, Avatar, MenuProps, message, Checkbox, Tree, Input } from 'antd';
+import { Dropdown, Avatar, MenuProps, message, Checkbox, Tree } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode } from 'antd/lib/tree';
 import { usePathname, useRouter } from 'next/navigation';
 import { useSession, signOut } from 'next-auth/react';
@@ -87,6 +88,7 @@ const UserInfo: React.FC = () => {
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [consoleVersion, setConsoleVersion] = useState<string>('--');
   const [searchValue, setSearchValue] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [userExpandedKeys, setUserExpandedKeys] = useState<string[]>([]);
 
   const username = displayName || (session?.user as any)?.username || 'Test';
@@ -136,7 +138,7 @@ const UserInfo: React.FC = () => {
   const prevSearchValueRef = useRef<string>('');
   useEffect(() => {
     // 只在从无搜索变为有搜索时展开
-    if (searchValue && !prevSearchValueRef.current && orgPickerTree.length > 0) {
+    if (appliedSearch && !prevSearchValueRef.current && orgPickerTree.length > 0) {
       const collectAllKeys = (groups: Group[]): string[] => {
         const keys: string[] = [];
         const collect = (grps: Group[]) => {
@@ -150,8 +152,8 @@ const UserInfo: React.FC = () => {
       };
       setUserExpandedKeys(collectAllKeys(orgPickerTree));
     }
-    prevSearchValueRef.current = searchValue;
-  }, [searchValue, orgPickerTree]);
+    prevSearchValueRef.current = appliedSearch;
+  }, [appliedSearch, orgPickerTree]);
 
   const applyOrgScope = useCallback((nextScopeKey: string) => {
     const root = moduleRootPath(pathname || '');
@@ -321,7 +323,7 @@ const UserInfo: React.FC = () => {
       return result;
     };
 
-    const searchFiltered = searchFilterGroups(filteredGroupTree, searchValue);
+    const searchFiltered = searchFilterGroups(filteredGroupTree, appliedSearch);
     const treeData = convertGroupsToTreeData(searchFiltered, selectedGroup?.id);
 
     return (
@@ -335,10 +337,15 @@ const UserInfo: React.FC = () => {
           </Checkbox>
         </div>
         <div className="px-3 pt-2 pb-3 border-b border-[var(--color-border-2)]">
-          <Input
+          <KeywordSearch
             placeholder={t('common.search')}
+            aria-label={t('common.search')}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
+            onSearch={(value) => {
+              setSearchValue(value);
+              setAppliedSearch(value);
+            }}
             allowClear
             size="small"
           />
@@ -357,7 +364,7 @@ const UserInfo: React.FC = () => {
         </div>
       </>
     );
-  }, [selectedGroup, orgPickerTree, includeChildren, unrestrictedOrgPicker, session, searchValue, userExpandedKeys, handleChangeGroup, handleIncludeChildrenChange, t]);
+  }, [selectedGroup, orgPickerTree, includeChildren, unrestrictedOrgPicker, session, searchValue, appliedSearch, userExpandedKeys, handleChangeGroup, handleIncludeChildrenChange, t]);
 
   const dropdownItems: MenuProps['items'] = useMemo(() => {
     const items: MenuProps['items'] = [

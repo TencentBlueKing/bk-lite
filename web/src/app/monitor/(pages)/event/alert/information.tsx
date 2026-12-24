@@ -120,10 +120,12 @@ const Information: React.FC<InformationProps> = ({
         <Descriptions.Item label={t('monitor.events.level')}>
           <div
             className={informationStyle.level}
-            style={{
-              borderLeft: `4px solid ${LEVEL_MAP[formData.level]}`
-            }}
           >
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 shrink-0 rounded-full"
+              style={{ background: LEVEL_MAP[formData.level] as string }}
+            />
             <span
               style={{
                 color: LEVEL_MAP[formData.level] as string
@@ -177,7 +179,7 @@ const Information: React.FC<InformationProps> = ({
             </span>
             <a
               href="#"
-              className="text-blue-500 ml-2"
+              className="ml-2 text-[var(--color-link)]"
               onClick={() => checkDetail(formData)}
             >
               {t('common.more')}

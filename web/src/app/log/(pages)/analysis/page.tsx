@@ -8,17 +8,17 @@ import React, {
   useCallback
 } from 'react';
 import Dashboard, { DashboardRef } from './dashBoard';
-import { Input, Spin } from 'antd';
+import { Alert, Button, Spin } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useBuildInDashBoards } from '../../hooks/analysis';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
 import { useCollectTypeInfo } from '@/app/log/hooks/integration/common/getCollectTypeConfig';
-import ResizableSidebar from '@/components/resizable-sidebar';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 import { TreeItem } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
 import { useTranslation } from '@/utils/i18n';
 
-const { Search } = Input;
 
 /** 扁平列表项 */
 interface FlatItem {
@@ -57,7 +57,10 @@ const Analysis: React.FC = () => {
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [flatList, setFlatList] = useState<FlatItem[]>([]);
   const [searchValue, setSearchValue] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [treeLoading, setTreeLoading] = useState<boolean>(true);
+  const [treeLoadError, setTreeLoadError] = useState(false);
+  const [treeReloadKey, setTreeReloadKey] = useState(0);
 
   const selectedDashboard = useMemo(() => {
     return menuItems.find((item) => item.id === dashboardId) || null;
@@ -155,17 +158,22 @@ const Analysis: React.FC = () => {
     const fetchTreeData = async () => {
       try {
         setTreeLoading(true);
+        setTreeLoadError(false);
         const [collectTypes, categoryEnum] = await Promise.all([
           getCollectTypes(),
           getDisplayCategoryEnum()
         ]);
         setTreeData(buildTreeData(collectTypes || [], categoryEnum || []));
+      } catch {
+        setTreeLoadError(true);
+        setTreeData([]);
+        setFlatList([]);
       } finally {
         setTreeLoading(false);
       }
     };
     fetchTreeData();
-  }, [isLoading]);
+  }, [isLoading, treeReloadKey]);
 
   useEffect(() => {
     setSelectedCollectTypeId(dashboardCollectTypeIdMap[dashboardId] || null);
@@ -195,7 +203,7 @@ const Analysis: React.FC = () => {
   };
 
   return (
-    <div className="flex w-full h-[calc(100vh-90px)] relative rounded-lg">
+    <div className="flex w-full h-[calc(100vh-82px)] relative rounded-lg">
       <ResizableSidebar
         storageKey="log.analysis.sidebar.width"
         collapseStorageKey="log.analysis.sidebarCollapsed"
@@ -204,22 +212,39 @@ const Analysis: React.FC = () => {
         maxWidth={320}
       >
         <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)]">
-          <div className="flex-shrink-0 px-2 pb-2 pt-4">
-            <Search
+          <SidebarToolbar className="shrink-0 px-3 pb-2 pt-3">
+            <KeywordSearch
               placeholder={t('common.searchPlaceHolder', '搜索...')}
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
+              onSearch={(value) => {
+                setSearchValue(value);
+                setAppliedSearch(value);
+              }}
               allowClear
             />
-          </div>
+          </SidebarToolbar>
           <div className="flex-1 overflow-x-hidden overflow-y-auto px-1 pb-2">
+            {treeLoadError ? (
+              <Alert
+                className="mx-2"
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => setTreeReloadKey((value) => value + 1)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
             <Spin spinning={treeLoading}>
               {flatList
                 .filter((item) =>
-                  searchValue
+                  appliedSearch
                     ? item.title
                       .toLowerCase()
-                      .includes(searchValue.toLowerCase())
+                      .includes(appliedSearch.toLowerCase())
                     : true
                 )
                 .map((item) => {
@@ -263,6 +288,7 @@ const Analysis: React.FC = () => {
                   );
                 })}
             </Spin>
+            )}
           </div>
         </div>
       </ResizableSidebar>

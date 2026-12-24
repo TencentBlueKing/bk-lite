@@ -1,6 +1,6 @@
 import React, { useState, useMemo, useCallback, useEffect, useRef } from 'react';
-import { Input, Transfer, Spin } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Transfer, Spin } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import PermissionModal from './permissionModal';
@@ -205,22 +205,19 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
           dataSource={transferDataSource}
           targetKeys={selectedKeys.map((key) => String(key))}
           titles={searchInHeader ? [
-            <Input
+            <KeywordSearch
               key="header-search"
-              prefix={<SearchOutlined />}
               placeholder={t('common.search')}
+              aria-label={t('common.search')}
               value={leftSearchDraft}
               allowClear
               className="w-full"
               onMouseDown={(event) => event.stopPropagation()}
-              onChange={(event) => {
-                const next = event.target.value;
-                setLeftSearchDraft(next);
-                if (!next) {
-                  setLeftSearchValue('');
-                }
+              onChange={(event) => setLeftSearchDraft(event.target.value)}
+              onSearch={(value) => {
+                setLeftSearchDraft(value);
+                setLeftSearchValue(value.trim());
               }}
-              onPressEnter={() => setLeftSearchValue(leftSearchDraft.trim())}
             />,
             titles?.[1],
           ] : titles}

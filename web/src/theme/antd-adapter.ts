@@ -10,17 +10,34 @@ export const createAntdTheme = (
   algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
   token: {
     colorPrimary: tokens.interactionPrimary,
+    colorLink: tokens.textLink,
+    colorLinkHover: tokens.textLink,
     colorBgLayout: tokens.surfacePage,
     colorBgContainer: tokens.surfaceContainer,
     colorText: tokens.textPrimary,
     colorTextSecondary: tokens.textSecondary,
+    colorTextTertiary: tokens.textTertiary,
+    colorTextQuaternary: tokens.textDisabled,
     colorBorder: tokens.borderDefault,
+    colorBorderSecondary: tokens.borderSubtle,
+    colorFillAlter: tokens.fillSubtle,
     colorSuccess: tokens.statusSuccess,
     colorWarning: tokens.statusWarning,
     colorInfo: tokens.statusInfo,
     colorError: tokens.statusError,
   },
   components: {
+    Input: {
+      colorBorder: tokens.borderStrong,
+      hoverBorderColor: tokens.interactionPrimary,
+      activeBorderColor: tokens.interactionPrimary,
+    },
+    Select: {
+      colorBorder: tokens.borderStrong,
+    },
+    DatePicker: {
+      colorBorder: tokens.borderStrong,
+    },
     Menu: {
       itemBg: tokens.sideNavigationBackground,
       itemColor: tokens.sideNavigationText,

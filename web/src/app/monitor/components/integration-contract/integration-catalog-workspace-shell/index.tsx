@@ -52,7 +52,7 @@ function IntegrationCatalogWorkspaceShell<T>({
   treeContainerClassName = '',
   contentClassName,
   toolbarClassName = 'mb-4',
-  gridClassName = 'grid min-h-0 w-full flex-1 gap-4 overflow-y-auto',
+  gridClassName = 'grid min-h-0 w-full flex-1 gap-3 overflow-y-auto',
   gridStyle = defaultGridStyle,
 }: IntegrationCatalogWorkspaceShellProps<T>) {
   return (

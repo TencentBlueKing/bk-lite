@@ -3,6 +3,7 @@
 import React, { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
+import { LeftOutlined, RightOutlined } from '@ant-design/icons';
 import {
   getAppStripOverflow,
   isScreenModeEnabled,
@@ -118,7 +119,7 @@ const AppTopNav = ({ apps, pathname, menus = [] }: AppTopNavProps) => {
         ref={containerRef}
         data-app-strip
         onWheel={handleWheel}
-        className={`flex min-w-0 flex-1 items-center justify-start gap-4 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${maskClass}`}
+        className={`flex min-w-0 flex-1 items-center justify-start gap-2.5 overflow-x-auto overflow-y-hidden [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden ${maskClass}`}
       >
         {apps.map((app) => (
           <AppTopNavItem
@@ -150,33 +151,19 @@ const StripArrow = ({
   direction: 'left' | 'right';
   label: string;
   onClick: () => void;
-}) => (
-  <button
-    type="button"
-    aria-label={label}
-    onClick={onClick}
-    className="flex h-6 w-6 shrink-0 appearance-none items-center justify-center rounded-full border-0 bg-[color-mix(in_srgb,var(--color-bg-1)_28%,transparent)] p-0 text-[var(--color-text-3)] shadow-none backdrop-blur-[2px] transition-colors hover:bg-[color-mix(in_srgb,var(--color-fill-2)_45%,transparent)] hover:text-[var(--color-text-1)]"
-  >
-    <StripChevron direction={direction} />
-  </button>
-);
-
-const StripChevron = ({ direction }: { direction: 'left' | 'right' }) => (
-  <svg
-    viewBox="0 0 12 12"
-    aria-hidden
-    className={`h-2.5 w-2.5 ${direction === 'left' ? '-scale-x-100' : ''}`}
-  >
-    <path
-      d="M4.2 2.35 8.15 6 4.2 9.65"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.35"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-  </svg>
-);
+}) => {
+  const Icon = direction === 'left' ? LeftOutlined : RightOutlined;
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      onClick={onClick}
+      className="flex h-7 w-7 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border-0 bg-[var(--color-fill-2)] p-0 text-[14px] leading-none text-[var(--color-components-nav-button-text)] shadow-none transition-colors hover:bg-[var(--color-fill-3)] hover:text-[var(--color-text-1)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-primary)]"
+    >
+      <Icon aria-hidden />
+    </button>
+  );
+};
 
 const AppTopNavItem = ({
   app,
@@ -197,9 +184,14 @@ const AppTopNavItem = ({
     [app, origin, menus],
   );
   const href = withScreenQuery(target.href, screenMode, origin);
-  const className = `flex shrink-0 items-center rounded-[10px] px-3 py-2 ${styles.menuCol} ${active ? styles.active : ''}`;
+  const className = `flex h-9 shrink-0 items-center rounded-md px-3 text-[14.5px] leading-[22px] ${active ? 'font-medium' : 'font-normal'} ${styles.menuCol} ${active ? styles.active : ''}`;
   const label = resolveAppDisplayName(app, t);
-  const icon = <Icon type={app.icon || app.name} className="mr-1.5 h-4 w-4 shrink-0" />;
+  const icon = (
+    <Icon
+      type={app.icon || app.name}
+      className={`mr-1.5 h-4 w-4 shrink-0 ${active ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-3)]'}`}
+    />
+  );
   const stayOnCurrent = shouldStayOnAppTopNavClick(active, target);
   const handleClick = (event: React.MouseEvent<HTMLAnchorElement>) => {
     if (

@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { ArrowLeftOutlined } from '@ant-design/icons';
+import { useTranslation } from '@/utils/i18n';
 
 interface SideMenuShellProps {
   children: React.ReactNode;
@@ -26,20 +27,23 @@ const SideMenuShell: React.FC<SideMenuShellProps> = ({
   introClassName = '',
   navClassName = '',
 }) => {
+  const { t } = useTranslation();
   return (
-    <aside className={`w-[216px] pr-4 flex flex-shrink-0 flex-col h-full ${className}`.trim()}>
+    <aside className={`w-[216px] pr-3 flex flex-shrink-0 flex-col h-full ${className}`.trim()}>
       {intro && (
-        <div className={`mb-3 min-h-[80px] rounded-md p-4 ${introClassName}`.trim()}>
+        <div className={`mb-3 min-h-[80px] rounded-lg p-4 ${introClassName}`.trim()}>
           {intro}
         </div>
       )}
-      <nav className={`flex-1 relative rounded-md ${navClassName}`.trim()}>
+      <nav className={`flex-1 relative rounded-lg ${navClassName}`.trim()}>
         {children}
         {showProgress && taskProgressComponent}
         {showBackButton && (
           <button
+            type="button"
             className="absolute bottom-4 left-4 flex items-center py-2 rounded-md text-sm"
             onClick={onBackButtonClick}
+            aria-label={t('common.back')}
           >
             <ArrowLeftOutlined className="mr-2" />
           </button>

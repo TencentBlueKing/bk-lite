@@ -9,7 +9,7 @@
   }
 }
 .nav {
-  background-color: var(--color-text-hover);
+  background-color: color-mix(in srgb, var(--color-fill-1) 50%, var(--color-fill-2));
   margin-left: 16px !important;
   .icons {
     color: var(--color-text-4);

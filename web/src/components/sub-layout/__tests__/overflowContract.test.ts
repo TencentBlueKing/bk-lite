@@ -17,7 +17,7 @@ describe('WithSideMenuLayout overflow contract', () => {
   ])('%s keeps main pane shrinkable so wide tables can scroll', (_label, source) => {
     expect(source).toMatch(/min-h-0 min-w-0 flex-1 flex-col overflow-hidden/);
     expect(source).toMatch(
-      /flex-1 min-h-0 min-w-0 overflow-auto rounded-md p-4/,
+      /flex-1 min-h-0 min-w-0 overflow-auto rounded-lg p-4/,
     );
     expect(source).toMatch(
       /flex h-full min-h-0 min-w-0 w-full grow flex-1 overflow-hidden/,

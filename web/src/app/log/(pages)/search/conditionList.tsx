@@ -6,7 +6,8 @@ import React, {
   useImperativeHandle,
   useEffect,
 } from 'react';
-import { Button, Popconfirm, message, Input } from 'antd';
+import { Button, Popconfirm, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -22,7 +23,6 @@ import useLogApi from '@/app/log/api/search';
 import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 
-const { Search } = Input;
 
 const ConditionList = forwardRef<ModalRef, ModalConfig>(
   ({ onSuccess }, ref) => {
@@ -40,6 +40,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const [tableData, setTableData] = useState<TimeLineItem[]>([]);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [searchText, setSearchText] = useState<string>('');
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
 
     const columns: ColumnItem[] = [
       {
@@ -86,7 +87,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
       showModal: ({ title }) => {
         setVisible(true);
         setTitle(title);
-        getTableData();
+        setSearchText('');
+        setAppliedSearch('');
+        setPagination((prev) => ({ ...prev, current: 1 }));
+        getTableData({
+          name: '',
+          page: 1,
+          page_size: pagination.pageSize,
+        });
       },
     }));
 
@@ -98,7 +106,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
 
     const getParams = () => {
       return {
-        name: searchText,
+        name: appliedSearch,
         page: pagination.current,
         page_size: pagination.pageSize,
       };
@@ -111,6 +119,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
 
     const handleSearch = (val: string) => {
       setSearchText(val);
+      setAppliedSearch(val);
+      if (pagination.current !== 1) {
+        setPagination((prev) => ({
+          ...prev,
+          current: 1,
+        }));
+        return;
+      }
       getTableData({
         ...getParams(),
         name: val,
@@ -152,6 +168,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const handleCancel = () => {
       setVisible(false);
       setSearchText('');
+      setAppliedSearch('');
       setTableData([]);
     };
 
@@ -173,15 +190,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
             </div>
           }
         >
-          <Search
-            className="mb-[20px] w-[300px]"
+          <KeywordSearch
+            className="mb-5 w-80"
             allowClear
-            enterButton
             placeholder={t('common.searchPlaceHolder')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             onSearch={handleSearch}
-          ></Search>
+          />
           <CustomTable
             scroll={{ y: 'calc(100vh - 297px)' }}
             columns={columns}

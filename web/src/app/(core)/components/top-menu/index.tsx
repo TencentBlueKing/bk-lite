@@ -17,10 +17,43 @@ import UserInfo from './user-info';
 import Notifications from '@/components/notifications';
 import Icon from '@/components/icon';
 import AppTopNav from './appTopNav';
+import { findAppTopNavActiveApp } from './appTopNavHomepage';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
 import HomepageBrandLink from '@/app/ops-analysis/components/homepageBrandLink';
+import BrandLogo from './brandLogo';
 
 const TOUR_VIEWED_KEY_PREFIX = 'tour_viewed';
+const APP_LIST_POPOVER_INSET = 12;
+
+const insetAppListPopover = (className: string) => {
+  const apply = () => {
+    const pop = document.querySelector<HTMLElement>(`.${className}`);
+    const trigger = document.querySelector<HTMLElement>('[data-testid="classic-app-switcher"]');
+    if (!pop || !trigger || pop.classList.contains('ant-popover-hidden')) {
+      return;
+    }
+    const rect = pop.getBoundingClientRect();
+    // Ant Design 定位前会把弹层放到 -1000vw，这一帧不能拿来累加位移。
+    if (rect.width === 0 || rect.left < 0) {
+      return;
+    }
+    if (rect.left < APP_LIST_POPOVER_INSET) {
+      const delta = APP_LIST_POPOVER_INSET - rect.left;
+      pop.style.left = `${(Number.parseFloat(pop.style.left) || 0) + delta}px`;
+    }
+    const arrow = pop.querySelector<HTMLElement>('.ant-popover-arrow');
+    if (!arrow) {
+      return;
+    }
+    const placedLeft = pop.getBoundingClientRect().left;
+    const triggerRect = trigger.getBoundingClientRect();
+    arrow.style.left = `${triggerRect.left + triggerRect.width / 2 - placedLeft}px`;
+  };
+  requestAnimationFrame(() => {
+    apply();
+    requestAnimationFrame(apply);
+  });
+};
 
 const EmptyLicenseReminder = () => null;
 
@@ -161,17 +194,29 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
   const showAppSwitcher = chromeLayout === 'classic';
   const showAppTopNav = chromeLayout === 'app-top';
   const appTopBrandGrid = showAppTopNav && showBrand;
+  const origin = typeof window === 'undefined' ? '' : window.location.origin;
+  const currentApp = showAppSwitcher
+    ? findAppTopNavActiveApp(apps, pathname, origin, searchParams)
+    : undefined;
+  const currentAppName = currentApp ? resolveAppDisplayName(currentApp, t) : '';
+
+  useEffect(() => {
+    if (!showAppSwitcher) {
+      return;
+    }
+    insetAppListPopover('app-list-popover');
+  }, [showAppSwitcher, loading, appConfigLoading, apps.length]);
 
   const renderContent = (loading || appConfigLoading) ? (
     <div className="flex justify-center items-center h-32">
       <Spin />
     </div>
   ) : (
-    <div className="grid grid-cols-4 gap-4 max-h-[420px] overflow-auto">
+    <div className="grid grid-cols-4 gap-3.5 max-h-[420px] overflow-auto">
       {(apps).map((app: ClientData) => (
         <div
           key={app.name}
-          className={`group flex flex-col items-center p-4 rounded-sm cursor-pointer ${styles.navApp}`}
+          className={`group flex flex-col items-center p-3.5 rounded-sm cursor-pointer ${styles.navApp}`}
           onClick={() => {
             const target = resolveAppLandingHref(app, window.location.origin, menuItems);
             window.open(target.href, '_blank');
@@ -195,7 +240,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
             ? ''
             : showAppTopNav
               ? 'grid-cols-[minmax(0,1fr)_auto] px-4'
-              : 'grid-cols-[1fr_auto_1fr] px-4'
+              : 'grid-cols-[auto_minmax(0,1fr)_auto] px-4'
         }`}
         style={
           appTopBrandGrid
@@ -209,25 +254,58 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
           className={
             showAppTopNav
               ? 'z-10 flex h-full items-center space-x-2 px-4'
-              : 'z-10 flex items-center justify-self-start space-x-2'
+              : 'z-10 flex min-w-0 items-center justify-self-start space-x-2'
           }
           style={showAppTopNav ? { width: APP_TOP_SIDE_RAIL_WIDTH_PX } : undefined}
         >
           <HomepageBrandLink>
-            <img src={logoUrl} className="block h-10 w-auto object-contain" alt="logo" />
-            <div className="truncate font-medium">{portalName}</div>
+            <BrandLogo src={logoUrl} />
+            <div
+              className="min-w-0 truncate text-base font-semibold leading-6 text-[var(--color-text-1)]"
+              title={portalName}
+            >
+              {portalName}
+            </div>
           </HomepageBrandLink>
           {showAppSwitcher && (
-            <Popover content={renderContent} title={t('common.appList')} trigger="hover">
-              <div className={`flex cursor-pointer items-center justify-center rounded-[10px] px-3 py-2 ${styles.nav}`}>
-                <Icon type="caidandaohang" className="mr-1" />
-                <CaretDownFilled className={`text-sm ${styles.icons}`} />
+            <Popover
+              content={renderContent}
+              title={t('common.appList')}
+              trigger="hover"
+              rootClassName="app-list-popover"
+              onOpenChange={(open) => {
+                if (open) {
+                  insetAppListPopover('app-list-popover');
+                }
+              }}
+              afterOpenChange={(open) => {
+                if (open) {
+                  insetAppListPopover('app-list-popover');
+                }
+              }}
+            >
+              <div
+                className={`flex max-w-[220px] shrink-0 cursor-pointer items-center gap-1.5 rounded-[10px] px-2 py-1 ${styles.nav}`}
+                data-testid="classic-app-switcher"
+                title={currentAppName || t('common.appList')}
+              >
+                {currentApp ? (
+                  <>
+                    <Icon type={currentApp.icon || currentApp.name} className="h-4 w-4 shrink-0" />
+                    <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
+                      {currentAppName}
+                    </span>
+                  </>
+                ) : (
+                  <Icon type="caidandaohang" className="h-4 w-4 shrink-0" />
+                )}
+                <CaretDownFilled className={`shrink-0 text-sm ${styles.icons}`} />
               </div>
             </Popover>
           )}
         </div>
         )}
-        <div className={showAppTopNav ? `z-10 min-w-0 w-full ${appTopBrandGrid ? 'pl-4' : ''}` : 'z-10'}>
+        <div className={showAppTopNav ? `z-10 min-w-0 w-full ${appTopBrandGrid ? 'pl-4' : ''}` : 'z-10 min-w-0'}>
           {showAppTopNav ? (
             <AppTopNav apps={apps} pathname={pathname} menus={menuItems} />
           ) : !hideMainMenu ? (

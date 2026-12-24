@@ -40,7 +40,7 @@ export default function FeatureLibraryLayout({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="shrink-0 px-4">
+      <div className="shrink-0">
         <Tabs
           activeKey={activeKey}
           onChange={handleTabChange}

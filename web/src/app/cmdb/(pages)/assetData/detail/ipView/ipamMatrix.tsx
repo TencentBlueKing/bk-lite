@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Spin, Tooltip, Button, message } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useInstanceApi } from '@/app/cmdb/api/instance';
 import usePermissions from '@/hooks/usePermissions';
@@ -473,7 +473,7 @@ const IpamMatrix: React.FC<IpamMatrixProps> = ({ instUuid }) => {
   if (!data || !data.subnet_address || !data.subnet_mask) {
     return (
       <div className="p-10 text-center">
-        <CompactEmptyState description={t('Model.ipViewEmptyHint')} />
+        <StandardEmptyState fill description={t('Model.ipViewEmptyHint')} />
       </div>
     );
   }

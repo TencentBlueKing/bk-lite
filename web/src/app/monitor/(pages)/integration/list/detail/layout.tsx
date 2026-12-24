@@ -130,6 +130,7 @@ const IntegrationDetailLayout = ({
       onBackButtonClick={handleBackButtonClick}
       layoutType="sideMenu"
       customMenuItems={detailMenuItems}
+      menuItemTextClassName="text-[14.5px] leading-[22px]"
     >
       <ExporterPackWarning pluginId={pluginId} />
       {children}

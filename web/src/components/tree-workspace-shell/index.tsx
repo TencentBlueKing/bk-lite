@@ -24,10 +24,10 @@ function TreeWorkspaceShell<TSortData = unknown>({
   sidebarMode = 'fixed',
   collapseStorageKey,
   sidebarClassName = '',
-  sidebarContentClassName = 'flex h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden bg-[var(--color-bg-1)] px-2.5 py-5',
-  treeContainerClassName = '',
-  contentClassName = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5',
-  containerClassName = 'flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden',
+  sidebarContentClassName = 'flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] pt-4 pb-3 pl-3',
+  treeContainerClassName = 'min-h-0 flex-1',
+  contentClassName = 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] p-4',
+  containerClassName = 'flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden',
 }: TreeWorkspaceShellProps<TSortData>) {
   const sidebarContent = (
     <div className={sidebarContentClassName}>

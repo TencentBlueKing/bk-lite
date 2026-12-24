@@ -93,6 +93,7 @@ describe('AppTopNav overflow arrows', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'common.scrollAppsRight' })).toBeTruthy();
     });
+    expect(screen.getByRole('button', { name: 'common.scrollAppsRight' }).className).toContain('cursor-pointer');
     expect(screen.queryByRole('button', { name: 'common.scrollAppsLeft' })).toBeNull();
     expect(screen.getByText('告警中心')).toBeTruthy();
   });

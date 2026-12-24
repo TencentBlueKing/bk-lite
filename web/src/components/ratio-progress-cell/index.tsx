@@ -12,7 +12,7 @@ const parsePercent = (value: unknown) => {
 
 const RatioProgressCell = ({
   value,
-  strokeColor = '#1677ff',
+  strokeColor = 'var(--color-primary)',
 }: RatioProgressCellProps) => {
   const percent = parsePercent(value);
 

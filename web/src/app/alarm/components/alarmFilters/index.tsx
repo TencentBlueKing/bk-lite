@@ -3,6 +3,7 @@ import Collapse from '@/components/collapse';
 import alertStyle from './index.module.scss';
 import { Checkbox, Select, Space, Spin, Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import { SidebarToolbar } from '@/components/resizable-sidebar';
 import { FiltersConfig } from '@/app/alarm/types/alarms';
 import { useSourceApi } from '@/app/alarm/api/integration';
 import { AlertSourceOption } from '@/app/alarm/types/integration';
@@ -102,10 +103,12 @@ const AlarmFilters: React.FC<Props> = ({
 
   return (
     <div className={alertStyle.filters}>
-      <h3 className="mb-1 flex min-h-8 items-center text-[15px] font-semibold leading-none text-[var(--color-text-1)]">
-        {t('alarms.filterItems')}
-      </h3>
-      <div className={alertStyle.container}>
+      <SidebarToolbar className="mb-1 min-h-8 shrink-0">
+        <h3 className="flex min-h-8 items-center text-[15px] font-semibold leading-none text-[var(--color-text-1)]">
+          {t('alarms.filterItems')}
+        </h3>
+      </SidebarToolbar>
+      <div className={`${alertStyle.container} ${alertStyle.filterBody}`}>
         {filterConfigs.map(({ field, title, options }) => (
           <div key={field} className={alertStyle.item}>
             <Collapse

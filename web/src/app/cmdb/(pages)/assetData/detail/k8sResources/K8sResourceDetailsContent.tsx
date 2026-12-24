@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Input, Select, Space, Spin, Tooltip } from 'antd';
+import { Alert, Button, Select, Space, Spin, Tooltip } from 'antd';
 import {
   AppstoreOutlined, ClusterOutlined, CodeSandboxOutlined, HddOutlined,
-  MenuFoldOutlined, MenuUnfoldOutlined, NodeIndexOutlined, ReloadOutlined, SearchOutlined,
+  MenuFoldOutlined, MenuUnfoldOutlined, NodeIndexOutlined, ReloadOutlined,
 } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useK8sResourceApi } from './api';
 import {
@@ -19,6 +20,7 @@ import { useTranslation } from '@/utils/i18n';
 import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
 import { message } from 'antd';
 import { K8sResourceTable } from './resourceTable';
+import ResizableSidebar from '@/components/resizable-sidebar';
 
 const branchQueue = new PodBranchQueue(4);
 const branchCache = new Map<string, K8sBranchData>();
@@ -289,8 +291,11 @@ export const K8sResourceDetailsContent: React.FC<K8sResourceDetailsContentProps>
     setManualCollapsed((value) => { sessionStorage.setItem('cmdb-k8s-nav-collapsed', value ? '0' : '1'); return !value; });
   };
 
-  return <div ref={rootRef} className={styles.page}>
-    <aside className={`${styles.secondaryNav} ${collapsed ? styles.collapsed : ''} ${narrow && overlayOpen ? styles.overlay : ''}`}>
+  const nav = (
+    <aside
+      className={`${styles.secondaryNav} ${collapsed ? styles.collapsed : ''} ${narrow && overlayOpen ? styles.overlay : ''}`}
+      style={!collapsed && !narrow ? { width: '100%', flex: 'none' } : undefined}
+    >
       <div className={styles.navHeader}>
         {!collapsed && <span>{t('K8sResourceOverview.title')}</span>}
         <Tooltip title={t(collapsed ? 'K8sResourceOverview.actions.expandNav' : 'K8sResourceOverview.actions.collapseNav')}><Button type="text" icon={collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />} onClick={setCollapsed} /></Tooltip>
@@ -306,6 +311,20 @@ export const K8sResourceDetailsContent: React.FC<K8sResourceDetailsContentProps>
         </Tooltip>
       </React.Fragment>)}
     </aside>
+  );
+
+  return <div ref={rootRef} className={styles.page}>
+    {!collapsed && !narrow ? (
+      <ResizableSidebar
+        storageKey="cmdb.k8sResources.nav.width"
+        collapsible={false}
+        defaultWidth={220}
+        minWidth={180}
+        maxWidth={360}
+      >
+        {nav}
+      </ResizableSidebar>
+    ) : nav}
     <main className={`${styles.content} ${sub !== 'overview' ? styles.listContent : styles.overviewContent}`}>
       {sub === 'overview' && (
         <div className={styles.toolbar}>
@@ -335,6 +354,7 @@ const K8sResourceList: React.FC<{ clusterId: string; kind: K8sResourceKind; api:
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [order, setOrder] = useState('name');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -346,7 +366,7 @@ const K8sResourceList: React.FC<{ clusterId: string; kind: K8sResourceKind; api:
     setLoading(true); setError('');
     try {
       const result = unwrap<{ items: Record<string, unknown>[]; count: number }>(await api.getResources(clusterId, kind, {
-        page, pageSize, search, order,
+        page, pageSize, search: appliedSearch, order,
         namespaceId: namespaceFilter,
         workloadId: workloadFilter,
         nodeId: nodeFilter,
@@ -354,8 +374,8 @@ const K8sResourceList: React.FC<{ clusterId: string; kind: K8sResourceKind; api:
       setItems(result.items); setCount(result.count);
     } catch (reason) { setError(reason instanceof Error ? reason.message : t('K8sResourceOverview.states.listError')); }
     finally { setLoading(false); }
-  }, [api, clusterId, kind, page, pageSize, search, order, namespaceFilter, workloadFilter, nodeFilter]);
-  useEffect(() => { load(); }, [clusterId, kind, page, pageSize, order, namespaceFilter, workloadFilter, nodeFilter]);
+  }, [api, clusterId, kind, page, pageSize, appliedSearch, order, namespaceFilter, workloadFilter, nodeFilter]);
+  useEffect(() => { load(); }, [clusterId, kind, page, pageSize, appliedSearch, order, namespaceFilter, workloadFilter, nodeFilter]);
   useEffect(() => {
     if (!['deployment', 'statefulset', 'daemonset', 'job', 'cronjob', 'other_workload', 'pod'].includes(kind)) return;
     const toOptions = (result: unknown) => unwrap<{ items: Array<{ id: string; name: string }> }>(result).items.map((item) => ({ label: item.name, value: item.id }));
@@ -413,16 +433,16 @@ const K8sResourceList: React.FC<{ clusterId: string; kind: K8sResourceKind; api:
   };
   return <div className={styles.resourceList}>
     <div className={styles.toolbar}>
-      <div className={styles.toolbarLeading}>
-        <h1 className={styles.pageTitle}>{t(`K8sResourceOverview.nav.${kind}`)}</h1>
-        <Space wrap>
-          <Input.Search allowClear value={search} onChange={(e) => setSearch(e.target.value)} onSearch={() => { if (page === 1) load(); else setPage(1); }} prefix={<SearchOutlined />} placeholder={t('K8sResourceOverview.list.search')} style={{ width: 260 }} />
+      <h1 className={styles.pageTitle}>{t(`K8sResourceOverview.nav.${kind}`)}</h1>
+      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch allowClear className="w-60" value={search} onChange={(e) => setSearch(e.target.value)} onSearch={(value) => { setSearch(value); setAppliedSearch(value); if (page !== 1) setPage(1); }} placeholder={t('K8sResourceOverview.list.search')} />
           {filterOptions.namespace && <Select allowClear showSearch optionFilterProp="label" placeholder={t('K8sResourceOverview.list.namespaceFilter')} value={namespaceFilter} options={filterOptions.namespace} style={{ width: 180 }} onChange={(value) => setFilter('namespace_id', value)} />}
           {kind === 'pod' && <Select allowClear showSearch optionFilterProp="label" placeholder={t('K8sResourceOverview.list.workloadFilter')} value={workloadFilter} options={filterOptions.workload} style={{ width: 200 }} onChange={(value) => setFilter('workload_id', value)} />}
           {kind === 'pod' && <Select allowClear showSearch optionFilterProp="label" placeholder={t('K8sResourceOverview.list.nodeFilter')} value={nodeFilter} options={filterOptions.node} style={{ width: 180 }} onChange={(value) => setFilter('node_id', value)} />}
-        </Space>
+        </div>
+        <Button icon={<ReloadOutlined />} onClick={load}>{t('K8sResourceOverview.actions.refresh')}</Button>
       </div>
-      <Button icon={<ReloadOutlined />} onClick={load}>{t('K8sResourceOverview.actions.refresh')}</Button>
     </div>
     {error && <Alert type="error" showIcon message={error} action={<Button size="small" onClick={load}>{t('K8sResourceOverview.actions.retry')}</Button>} className="mb-3" />}
     <div className={styles.tableShell}>

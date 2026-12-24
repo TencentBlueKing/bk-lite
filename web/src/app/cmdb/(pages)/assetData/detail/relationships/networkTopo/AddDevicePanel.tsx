@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState } from 'react';
-import { Drawer, Select, Input, Table, Button, message } from 'antd';
+import { Drawer, Select, Table, Button, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
 import { filterNetworkDeviceModels, INTERFACE_MODEL } from './topoEditingUtils';
@@ -33,6 +34,7 @@ const AddDevicePanel: React.FC<AddDevicePanelProps> = ({
   const [networkModels, setNetworkModels] = useState<string[]>([]);
   const [modelId, setModelId] = useState<string>();
   const [keyword, setKeyword] = useState('');
+  const [appliedKeyword, setAppliedKeyword] = useState('');
   const [rows, setRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
@@ -47,13 +49,13 @@ const AddDevicePanel: React.FC<AddDevicePanelProps> = ({
      
   }, [open]);
 
-  const search = async (mid: string) => {
+  const search = async (mid: string, nextKeyword = appliedKeyword) => {
     setLoading(true);
     try {
       const params = {
         model_id: mid,
-        query_list: keyword
-          ? [{ field: 'inst_name', type: 'str*', value: keyword }]
+        query_list: nextKeyword
+          ? [{ field: 'inst_name', type: 'str*', value: nextKeyword }]
           : [],
         page: 1,
         page_size: 50,
@@ -106,11 +108,16 @@ const AddDevicePanel: React.FC<AddDevicePanelProps> = ({
             value: m,
           }))}
         />
-        <Input.Search
-          placeholder={t('common.search')}
+        <KeywordSearch
+          className="w-full"
+          placeholder={t('Model.resourceSearchPlaceholder')}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
-          onSearch={() => modelId && search(modelId)}
+          onSearch={(value) => {
+            setKeyword(value);
+            setAppliedKeyword(value);
+            if (modelId) void search(modelId, value);
+          }}
           allowClear
         />
       </div>

@@ -1,12 +1,7 @@
-# Web 前端 UI 设计规范
+# Web 前端 UI 设计规范（历史记录）
 
-> Migrated from `spec/design_ui.md` as legacy capability evidence.
-
----
-applyTo: 'web/src/**/*.{tsx,jsx}'
----
-
-本文档定义 BK-Lite Web 前端的 UI 设计约束，确保各模块视觉风格统一。后续新增或修改页面组件时，请遵循以下准则。
+> 本文保留旧版 `spec/design_ui.md` 的实现背景。以下示例中的卡片、阴影、组件选型等约定已退出执行范围。
+> 开发与验收请查 [Web 设计规范](../../web/DESIGN.md) 和 [任务路由](../../web/DESIGN.md#任务路由)。
 
 ## 1. 卡片（Card）
 

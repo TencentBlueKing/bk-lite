@@ -109,7 +109,7 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 gap-4">
+    <div className="flex h-full min-h-0 gap-3">
       {/* Left: Form，内容溢出时表单区滚动，按钮固定底部 */}
       <div className="flex h-full min-h-0 w-100 shrink-0 flex-col">
         <div className="flex-1 overflow-y-auto min-h-0 pr-2">

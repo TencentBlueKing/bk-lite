@@ -7,7 +7,8 @@
     max-width: 100%;
     flex: 1 1 0%;
     overflow: hidden;
-    background: var(--color-fill-1);
+    background: transparent;
+    gap: 12px;
 
     .containerTree {
         display: flex;
@@ -15,10 +16,10 @@
         height: 100%;
         min-height: 0;
         width: 100%;
-        padding: 16px 10px;
-        background-color: var(--color-fill-1);
-        overflow-y: auto;
-        overflow-x: hidden;
+        padding: 16px 0 12px 12px;
+        background-color: var(--color-bg-1);
+        border-radius: 8px;
+        overflow: hidden;
 
         .tree {
             height: 100%;
@@ -31,8 +32,8 @@
         flex: 1 1 0%;
         flex-direction: column;
         background: var(--color-bg-1);
-        padding: 20px 28px 120px;
-        margin-left: 10px;
+        border-radius: 8px;
+        padding: 16px 16px 120px;
         min-width: 0;
         max-width: 100%;
         height: 100%;
@@ -53,19 +54,19 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
 
     :global(.ant-input-affix-wrapper) {
         width: 260px;
         height: 34px;
-        border-radius: 3px;
+        border-radius: 8px;
     }
 }
 
 .groupList {
     display: flex;
     flex-direction: column;
-    gap: 24px;
+    gap: 12px;
 }
 
 .templateGroup {
@@ -177,7 +178,7 @@
 .cardGrid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-    gap: 20px 24px;
+    gap: 12px;
 }
 
 .templateCard {
@@ -667,7 +668,7 @@
 .configStep {
     display: grid;
     grid-template-columns: minmax(420px, 520px) minmax(0, 1fr);
-    gap: 20px;
+    gap: 12px;
     align-items: stretch;
     flex: 1;
     min-height: 0;

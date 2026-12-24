@@ -1,5 +1,6 @@
 import React, { useMemo, useState, forwardRef, useImperativeHandle } from 'react';
-import { Checkbox, Button, Input, Tooltip } from 'antd';
+import { Checkbox, Button, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import {
   DndContext,
   DragOverlay,
@@ -379,12 +380,14 @@ const FieldSettingModal = forwardRef<FieldModalRef, FieldModalProps>(
         <div className={`${fieldSettingModalStyle.settingFields} flex`}>
           <div className={`${fieldSettingModalStyle.leftSide} w-2/3 p-4`}>
             {searchable && (
-              <Input
+              <KeywordSearch
                 allowClear
                 className="mb-[12px]"
                 value={searchText}
                 placeholder={t('common.searchPlaceHolder')}
+                aria-label={t('common.searchPlaceHolder')}
                 onChange={(event) => setSearchText(event.target.value)}
+                onSearch={setSearchText}
               />
             )}
             <div>

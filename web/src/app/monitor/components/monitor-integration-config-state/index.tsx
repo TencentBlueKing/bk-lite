@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { ToolOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 
 export interface MonitorIntegrationConfigStateProps {
   description: string;
@@ -29,7 +29,7 @@ const MonitorIntegrationConfigState: React.FC<MonitorIntegrationConfigStateProps
   }
 
   return (
-    <CompactEmptyState
+    <StandardEmptyState
       description={description}
       className={className || 'py-8'}
     />

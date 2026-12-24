@@ -7,7 +7,8 @@ import React, {
   useEffect,
   useMemo,
 } from 'react';
-import { Button, Input } from 'antd';
+import { Button } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
@@ -43,6 +44,7 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
     const [selectedRowKeys, setSelectedRowKeys] = useState<Array<any>>([]);
     const [tableData, setTableData] = useState<TableDataItem[]>([]);
     const [searchText, setSearchText] = useState<string>('');
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
 
     const columns = useMemo(() => {
       const columnItems: ColumnItem[] = [
@@ -86,7 +88,9 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
         setGroupVisible(true);
         setTitle(title);
         setSelectedRowKeys((list as React.Key[]) || []);
-        fetchData();
+        setSearchText('');
+        setAppliedSearch('');
+        fetchData('clear');
       },
     }));
 
@@ -104,13 +108,13 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
       onSuccess?.(selectedRowKeys);
     };
 
-    const fetchData = async (type?: string) => {
+    const fetchData = async (type?: string, keyword = appliedSearch) => {
       try {
         setTableLoading(true);
         const params = {
           page: pagination.current,
           page_size: pagination.pageSize,
-          name: type === 'clear' ? '' : searchText,
+          name: type === 'clear' ? '' : keyword,
         };
         const data = await getInstanceList(monitorObject as React.Key, params);
         setTableData(data?.results || []);
@@ -141,11 +145,6 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
       setSelectedRowKeys(newSelectedRowKeys);
     };
 
-    const clearText = () => {
-      setSearchText('');
-      fetchData('clear');
-    };
-
     return (
       <div>
         <OperateModal
@@ -170,9 +169,9 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
           <div className={selectInstanceStyle.selectInstance}>
             <div className={selectInstanceStyle.instanceList}>
               <div className="flex items-center justify-between mb-[10px]">
-                <Input
+                <KeywordSearch
                   allowClear
-                  className="w-[400px]"
+                  className="w-80"
                   placeholder={t(
                     getAssetSearchPlaceholderKey(
                       findByMonitorId(objects as ObjectItem[], monitorObject)
@@ -180,9 +179,19 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
                   )}
                   value={searchText}
                   onChange={(e) => setSearchText(e.target.value)}
-                  onPressEnter={() => fetchData()}
-                  onClear={clearText}
-                ></Input>
+                  onSearch={(value) => {
+                    setSearchText(value);
+                    setAppliedSearch(value);
+                    if (pagination.current !== 1) {
+                      setPagination((prev) => ({
+                        ...prev,
+                        current: 1,
+                      }));
+                      return;
+                    }
+                    fetchData(value ? undefined : 'clear', value);
+                  }}
+                />
               </div>
               <CustomTable
                 rowSelection={rowSelection}

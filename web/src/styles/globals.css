@@ -64,18 +64,20 @@
 
 /* 表格专用配色，避免改变菜单、弹窗等组件的交互状态。 */
 :root {
-  --table-header-bg: #F7F8F9;
+  --table-header-bg: #F8FAFC;
   --table-header-text: #64748B;
-  --table-sort-icon: #C4C7CC;
-  --table-header-split: #E8ECF1;
-  --table-row-border: #EFF2F6;
-  --table-row-hover: #F8FAFD;
+  --table-header-hint: #C5CDD8;
+  --table-header-hint-hover: #94A3B8;
+  --table-sort-icon: #98A2B3;
+  --table-header-split: #E4E7EC;
+  --table-row-border: #F2F4F7;
+  --table-row-hover: #F2F4F7;
   --table-row-selected: #EDF4FF;
-  --table-row-selected-hover: #E5EFFF;
-  --table-row-selected-border: #D3E4F8;
-  --table-text: #344054;
-  --table-text-secondary: #667085;
-  --table-text-placeholder: #98a2b3;
+  --table-row-selected-hover: #E0ECFF;
+  --table-row-selected-border: #A8C4F8;
+  --table-text: #1D2939;
+  --table-text-secondary: #536174;
+  --table-text-placeholder: #667085;
   --table-action-bar-border: #DDE2E9;
   /* 批量条用实色炭黑，避免中灰叠在白表格上发灰发白。阴影只托住底边。 */
   --table-selection-bg: #2C3340;
@@ -89,20 +91,22 @@
 }
 
 html.dark {
-  --table-header-bg: var(--color-fill-1);
-  --table-header-text: rgba(255, 255, 255, 0.5);
-  --table-header-split: var(--color-border);
-  --table-sort-icon: var(--color-text-3);
-  --table-row-border: var(--color-border-1);
-  --table-row-hover: var(--color-modal-header-color);
-  --table-row-selected: var(--color-primary-bg-active);
-  --table-row-selected-hover: color-mix(in srgb, var(--color-primary-bg-active) 90%, var(--color-primary));
+  --table-header-bg: #1C232D;
+  --table-header-text: #98A2B3;
+  --table-header-hint: #667085;
+  --table-header-hint-hover: #98A2B3;
+  --table-header-split: #2A3441;
+  --table-sort-icon: #98A2B3;
+  --table-row-border: #1C232D;
+  --table-row-hover: #1C232D;
+  --table-row-selected: #1A2C4A;
+  --table-row-selected-hover: #213656;
   --table-row-selected-border: color-mix(in srgb, var(--color-primary) 18%, var(--table-row-selected));
-  --table-text: rgba(255, 255, 255, 0.88);
-  --table-text-secondary: rgba(255, 255, 255, 0.55);
-  --table-text-placeholder: rgba(255, 255, 255, 0.38);
-  --table-action-bar-border: var(--color-border);
-  --table-selection-bg: #3A4250;
+  --table-text: #F2F4F7;
+  --table-text-secondary: #98A2B3;
+  --table-text-placeholder: #667085;
+  --table-action-bar-border: #2A3441;
+  --table-selection-bg: #2A3441;
   --table-selection-shadow: 0 2px 6px rgba(0, 0, 0, 0.5);
 }
 
@@ -114,6 +118,11 @@ html.dark {
 .ant-table-wrapper .ant-table-tbody > tr > td {
   color: var(--table-text);
   font-weight: 400;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td a:not([disabled]):not([aria-disabled='true']),
+.ant-table-wrapper .ant-btn-link:not(.ant-btn-dangerous):not(:disabled):not(.ant-btn-disabled) {
+  color: var(--color-link);
 }
 
 .ant-table-wrapper .ant-table-tbody > tr.ant-table-row-selected > td {
@@ -315,10 +324,7 @@ body {
 html:not(.dark) body {
   color: var(--color-components-nav-button-text);
   background: var(--color-background-body);
-  background-image: url('/system-bg.jpg');
-  background-size: cover;
-  background-repeat: no-repeat;
-  background-attachment: fixed;
+  background-image: none;
 }
 
 @layer utilities {
@@ -359,10 +365,7 @@ html:not(.dark) body {
 }
 
 html:not(.dark) .header-bg-scrolled {
-  background-image: url('/system-bg.jpg');
-  background-position: left top;
-  background-size: cover;
-  background-attachment: fixed;
+  background-image: none;
 }
 
 .main-content {

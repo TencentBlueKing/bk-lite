@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { mergeChartSeries } from '../../../shared/utils/chart-data';
 import type { EntityTableRow } from '../../host/entity-series';
 import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entity-table';
@@ -121,7 +121,6 @@ function Trend({
   );
 }
 
-const { Search } = Input;
 
 const statementValue = (row: PostgresStatementRow, key: string) => {
   if (key === 'sql') return row.sql;
@@ -298,10 +297,10 @@ export function StatementPane({
           emptyText="无匹配项"
           toolbar={(
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-              <Search
+              <KeywordSearch
+                live
                 allowClear
                 size="small"
-                enterButton
                 value={queryText}
                 placeholder="搜索语句"
                 aria-label="搜索语句"
@@ -426,10 +425,10 @@ export function WaitPane({
           emptyText="无匹配项"
           toolbar={(
             <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-              <Search
+              <KeywordSearch
+                live
                 allowClear
                 size="small"
-                enterButton
                 value={queryText}
                 placeholder="搜索等待事件"
                 aria-label="搜索等待事件"

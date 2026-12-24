@@ -1,8 +1,9 @@
 'use client';
 
 import React from 'react';
-import { Button, Input, Select } from 'antd';
-import { DownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Select } from 'antd';
+import { DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import FilterToolbar from '@/components/filter-toolbar';
 import { useTranslation } from '@/utils/i18n';
 
@@ -14,6 +15,7 @@ interface SelectOption {
 interface OpenApiDocsToolbarProps {
   query: string;
   onQueryChange: (value: string) => void;
+  onSearch: (value: string) => void;
   serviceFilter: string;
   onServiceFilterChange: (value: string) => void;
   methodFilter: string;
@@ -35,6 +37,7 @@ interface OpenApiDocsToolbarProps {
 const OpenApiDocsToolbar: React.FC<OpenApiDocsToolbarProps> = ({
   query,
   onQueryChange,
+  onSearch,
   serviceFilter,
   onServiceFilterChange,
   methodFilter,
@@ -60,13 +63,14 @@ const OpenApiDocsToolbar: React.FC<OpenApiDocsToolbarProps> = ({
       className="border-b border-[var(--color-border-1)] pb-3"
     >
       <div className="flex flex-wrap items-center gap-2.5">
-        <Input
+        <KeywordSearch
           allowClear
-          prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
           className="w-72"
           placeholder={t('system.settings.openapiDocs.searchPlaceholder')}
+          aria-label={t('system.settings.openapiDocs.searchPlaceholder')}
           value={query}
           onChange={(e) => onQueryChange(e.target.value)}
+          onSearch={onSearch}
         />
         <Select
           className="w-40"

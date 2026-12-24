@@ -6,10 +6,10 @@
 
 | 你要找的 | 去这里 |
 |----------|--------|
-| 颜色 / 圆角 / 间距 / 排版 / 基础组件 token / 布局样式写法 | [web/DESIGN.md](web/DESIGN.md)（唯一真相源）。气质：**浅色、克制的企业控制台**，见该文 Overview |
+| 颜色 / 圆角 / 间距 / 排版 / 基础组件 token / 布局样式写法 | [web/DESIGN.md](web/DESIGN.md)（唯一真相源）。气质：克制的企业控制台，见该文 Overview。控制台画布为纯色，不铺全局装饰底图；业务插图、空态图形和品牌图形按该文「背景、插图与页面类型」判断。暗色按该文「暗色主题」独立适配。页面外间距、滚动验收、搜索占位词、搜索触发时机、微交互，以及加载、空态、异常、权限、反馈和状态保留，也以该文任务路由为准。新页面先按该文判断核心任务和适用场景，再套默认规则 |
 | Web 组件所有权与治理执行 | [web/COMPONENT_GOVERNANCE.md](web/COMPONENT_GOVERNANCE.md) |
 | 前端工程约定(栈/包管理/i18n/门禁) | [前端工程规则](specs/capabilities/frontend-engineering.md) |
-| 产品侧 UI / 交互规范 | [specs/capabilities/legacy-design-ui.md](specs/capabilities/legacy-design-ui.md) |
+| Web 任务路由、组件选择、交互决策 | [Web 设计规范 §0](web/DESIGN.md#任务路由) |
 | 算法服务设计原则 | [algorithms/DESIGN_GUIDE.md](algorithms/DESIGN_GUIDE.md) |
 | 产品与工程原则 | [PRODUCT.md](PRODUCT.md) · [能力规格](specs/capabilities/) |
 | 设计决策 / ADR 归档 | [docs/adr/](docs/adr/) |
@@ -26,6 +26,6 @@
 
 ## 改设计前的三条规矩
 
-1. **token 不硬编码**:前端任何颜色取自语义 token（`globals.css` / `web/DESIGN.md`）；布局与间距优先 Tailwind `className`，不以大段行内 `style` 表达。
+1. **token 不硬编码**:前端任何颜色取自语义 token（来源见 `web/DESIGN.md` §0）；布局与间距优先 Tailwind `className`，不以大段行内 `style` 表达。
 2. **决策要留痕**:跨会话设计写入 `specs/changes/<feature>/spec.md`；长期且难回滚的决定才写 ADR。
 3. **一致性优先**:复用既有组件与规范，新范式需符合 [产品原则](PRODUCT.md)；Web 组件放置与治理见 [COMPONENT_GOVERNANCE.md](web/COMPONENT_GOVERNANCE.md)。

@@ -18,12 +18,13 @@ import {
   Tooltip
 } from 'antd';
 import useApiClient, { HandledRequestError } from '@/utils/request';
+import KeywordSearch from '@/components/keyword-search';
 import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
 import metricStyle from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import CustomTable from '@/components/custom-table';
 import {
   ColumnItem,
@@ -187,6 +188,7 @@ const Configure = () => {
   const metricRef = useRef<ModalRef>(null);
   const importRef = useRef<ModalRef>(null);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [nameInFilter, setNameInFilter] = useState<string>('');
   const [metricData, setMetricData] = useState<MetricListItem[]>([]);
   const [filteredMetricData, setFilteredMetricData] = useState<
@@ -208,6 +210,7 @@ const Configure = () => {
   const metricCatalogAbortRef = useRef<AbortController | null>(null);
   const scriptMetricDraftConsumedRef = useRef(false);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogLoadError, setCatalogLoadError] = useState(false);
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<
@@ -225,7 +228,7 @@ const Configure = () => {
   const batchEditingRef = useRef(false);
   const canReorderCatalog =
     metricCount <= 100 &&
-    !searchText.trim() &&
+    !appliedSearch.trim() &&
     !nameInFilter &&
     !batchEditing;
 
@@ -325,10 +328,12 @@ const Configure = () => {
         _objId = groupId || '';
       }
       setActiveTab(_objId);
+      setCatalogLoadError(false);
       getInitData(_objId);
     } catch {
       setLoading(false);
       setCatalogReady(true);
+      setCatalogLoadError(true);
     }
   };
 
@@ -358,7 +363,7 @@ const Configure = () => {
     objId = activeTab,
     preserveState = false,
     page = metricPage,
-    keyword = searchText.trim(),
+    keyword = appliedSearch.trim(),
     expandMetricNames: string[] = [],
     expandGroupIds: string[] = [],
     nameIn = nameInFilter
@@ -383,12 +388,14 @@ const Configure = () => {
     metricCatalogAbortRef.current = abortController;
     const config = { signal: abortController.signal };
     setLoading(true);
+    setCatalogLoadError(false);
     const currentOpenState = preserveState
       ? new Map(filteredMetricData.map((g) => [g.id, g.isOpen]))
       : null;
 
     if (!preserveState) {
       setSearchText('');
+      setAppliedSearch('');
       setNameInFilter('');
     }
     try {
@@ -503,6 +510,7 @@ const Configure = () => {
       if (!abortController.signal.aborted) {
         setMetricData([]);
         setFilteredMetricData([]);
+        setCatalogLoadError(true);
       }
       return { count: 0 };
     } finally {
@@ -549,19 +557,17 @@ const Configure = () => {
     });
   };
 
-  const onTxtPressEnter = () => {
+  const onTxtPressEnter = (value = searchText) => {
     confirmIfDirtyThen(() => {
+      setSearchText(value);
+      setAppliedSearch(value);
       setMetricPage(1);
-      getInitData(activeTab, true, 1, searchText.trim());
+      getInitData(activeTab, true, 1, value.trim());
     });
   };
 
   const onTxtClear = () => {
-    confirmIfDirtyThen(() => {
-      setSearchText('');
-      setMetricPage(1);
-      getInitData(activeTab, true, 1, '');
-    });
+    onTxtPressEnter('');
   };
 
   const openGroupModal = (type: string, row = {}) => {
@@ -653,6 +659,7 @@ const Configure = () => {
     }
     const nameIn = names.join(',');
     setSearchText('');
+    setAppliedSearch('');
     setNameInFilter(nameIn);
     setMetricPage(1);
     await getInitData(
@@ -717,7 +724,7 @@ const Configure = () => {
   const onMetricPageChange = (page: number) => {
     confirmIfDirtyThen(() => {
       setMetricPage(page);
-      getInitData(activeTab, true, page, searchText.trim());
+      getInitData(activeTab, true, page, appliedSearch.trim());
     });
   };
 
@@ -889,7 +896,7 @@ const Configure = () => {
     confirmIfDirtyThen(() => {
       setNameInFilter('');
       setMetricPage(1);
-      getInitData(activeTab, true, 1, searchText.trim(), [], [], '');
+      getInitData(activeTab, true, 1, appliedSearch.trim(), [], [], '');
     });
   };
 
@@ -1498,7 +1505,7 @@ const Configure = () => {
                 okButtonProps={{ loading: confirmLoading }}
                 onConfirm={() => handleDeleteConfirm(record as MetricItem)}
               >
-                <Button type="link">{t('common.delete')}</Button>
+                <Button type="link" danger>{t('common.delete')}</Button>
               </Popconfirm>
             </Permission>
           </>
@@ -1537,7 +1544,7 @@ const Configure = () => {
         {t('monitor.integrations.metricTitle')}
       </p>
       <div
-        className={`flex items-center justify-between mb-[15px] ${
+        className={`mb-4 flex items-center justify-between gap-x-4 gap-y-3 ${
           batchEditing
             ? 'sticky top-0 z-20 bg-[var(--color-bg)] py-2 shadow-[0_1px_0_0_var(--color-border)]'
             : ''
@@ -1560,20 +1567,19 @@ const Configure = () => {
               )}
             </Tag>
           ) : null}
-          <Input
-            className="w-[400px]"
+          <KeywordSearch
+            className="w-80"
             placeholder={t('monitor.integrations.searchMetricPlaceholder')}
+            aria-label={t('monitor.integrations.searchMetricPlaceholder')}
             value={searchText}
             allowClear
             disabled={batchSaving}
             onChange={onSearchTxtChange}
-            onPressEnter={onTxtPressEnter}
-            onClear={onTxtClear}
+            onSearch={onTxtPressEnter}
           />
         </div>
-        <div>
+        <div className="flex flex-wrap items-center gap-4">
           <Button
-            className="mr-[8px]"
             disabled={batchEditing || !filteredMetricData.length}
             onClick={() => setAllGroupsOpen(!allGroupsExpanded)}
           >
@@ -1581,7 +1587,8 @@ const Configure = () => {
               ? t('common.collapseAll')
               : t('common.expandAll')}
           </Button>
-          <Permission requiredPermissions={['Add Metric']} className="mr-[8px]">
+          <div className="flex flex-wrap items-center gap-2">
+          <Permission requiredPermissions={['Add Metric']}>
             <Button
               disabled={batchEditing || !pluginID || !activeTab}
               onClick={openImportModal}
@@ -1590,13 +1597,12 @@ const Configure = () => {
             </Button>
           </Permission>
           <Button
-            className="mr-[8px]"
             disabled={batchEditing || !pluginID || !activeTab}
             onClick={() => void handleExportMetrics()}
           >
             {t('monitor.integrations.exportMetrics')}
           </Button>
-          <Permission requiredPermissions={['Add Group']} className="mr-[8px]">
+          <Permission requiredPermissions={['Add Group']}>
             <Button
               type={batchEditing ? 'default' : 'primary'}
               disabled={batchEditing}
@@ -1607,14 +1613,13 @@ const Configure = () => {
           </Permission>
           {batchEditing ? (
             <>
-              <Permission requiredPermissions={['Add Metric']} className="mr-[8px]">
+              <Permission requiredPermissions={['Add Metric']}>
                 <Button disabled onClick={() => openMetricModal('add')}>
                   {t('monitor.integrations.addMetric')}
                 </Button>
               </Permission>
               <Button
                 type="primary"
-                className="mr-[8px]"
                 loading={batchSaving}
                 disabled={dirtyFieldCount <= 0}
                 onClick={() => void handleBatchEditSave()}
@@ -1631,7 +1636,7 @@ const Configure = () => {
             </>
           ) : (
             <>
-              <Permission requiredPermissions={['Edit Metric']} className="mr-[8px]">
+              <Permission requiredPermissions={['Edit Metric']}>
                 <Button onClick={enterBatchEditing}>
                   {t('common.batchEdit')}
                 </Button>
@@ -1643,11 +1648,12 @@ const Configure = () => {
               </Permission>
             </>
           )}
+          </div>
         </div>
       </div>
       <Spin spinning={loading}>
         <div
-          className={metricStyle.metricTable}
+          className={`${metricStyle.metricTable} flex flex-col`}
           style={{
             height: showTabs ? 'calc(100vh - 396px)' : 'calc(100vh - 346px)'
           }}
@@ -1680,7 +1686,20 @@ const Configure = () => {
               }
             />
           ) : null}
-          {!!filteredMetricData.length ? (
+          {catalogLoadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => (activeTab ? getInitData(activeTab, true) : getObjects())}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {catalogLoadError && !filteredMetricData.length ? null : !!filteredMetricData.length ? (
             filteredMetricData.map((metricItem) => (
               <div key={metricItem.id} data-metric-group-id={metricItem.id}>
                 <Collapse
@@ -1731,6 +1750,7 @@ const Configure = () => {
                         <Button
                           type="link"
                           size="small"
+                          danger
                           disabled={
                             batchEditing ||
                             !!metricItem.child?.length ||
@@ -1770,14 +1790,15 @@ const Configure = () => {
               </div>
             ))
           ) : (
-            <CompactEmptyState
+            <StandardEmptyState
+              fill
               description={
-                searchText.trim() || nameInFilter
+                appliedSearch.trim() || nameInFilter
                   ? t('common.noData')
                   : t('monitor.integrations.emptyMetricCatalog')
               }
             >
-              {!(searchText.trim() || nameInFilter) ? (
+              {!(appliedSearch.trim() || nameInFilter) ? (
                 <div className="mt-2 flex flex-wrap justify-center gap-2">
                   <Button onClick={downloadSampleMetricCatalog}>
                     {t('monitor.integrations.downloadSampleMetrics')}
@@ -1797,7 +1818,7 @@ const Configure = () => {
                   </Permission>
                 </div>
               ) : null}
-            </CompactEmptyState>
+            </StandardEmptyState>
           )}
         </div>
       </Spin>
@@ -1831,7 +1852,7 @@ const Configure = () => {
             activeTab,
             true,
             metricPage,
-            searchText.trim(),
+            appliedSearch.trim(),
             [],
             groupId ? [groupId] : []
           );

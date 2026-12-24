@@ -1,5 +1,6 @@
 import React from 'react';
 import { cleanup, render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import GroupTree from '@/app/system-manager/components/user/GroupTree';
@@ -68,15 +69,17 @@ afterEach(() => {
 describe('GroupTree default expansion', () => {
   it('expands every folder so the full tree is visible', () => {
     render(
-      <GroupTree
-        treeData={treeData}
-        searchValue=""
-        onSearchChange={() => undefined}
-        onAddRootGroup={() => undefined}
-        onTreeSelect={() => undefined}
-        onGroupAction={() => undefined}
-        t={(key) => key}
-      />,
+      <IntlProvider locale="zh-CN" messages={{ 'common.search': '搜索' }}>
+        <GroupTree
+          treeData={treeData}
+          searchValue=""
+          onSearchChange={() => undefined}
+          onAddRootGroup={() => undefined}
+          onTreeSelect={() => undefined}
+          onGroupAction={() => undefined}
+          t={(key) => key}
+        />
+      </IntlProvider>,
     );
 
     expect(screen.getByText('Default').closest('[role="treeitem"]')?.getAttribute('aria-expanded')).toBe('true');
@@ -94,21 +97,23 @@ describe('GroupTree default expansion', () => {
   it('keeps the more-actions button when a node title is very long', () => {
     const longTitle = 'weops产品weops产品weops产品weops产品weops产品weops产品';
     render(
-      <GroupTree
-        treeData={[
-          {
-            key: 1,
-            title: longTitle,
-            children: [{ key: 11, title: 'Child' }],
-          },
-        ]}
-        searchValue=""
-        onSearchChange={() => undefined}
-        onAddRootGroup={() => undefined}
-        onTreeSelect={() => undefined}
-        onGroupAction={() => undefined}
-        t={(key) => key}
-      />,
+      <IntlProvider locale="zh-CN" messages={{ 'common.search': '搜索' }}>
+        <GroupTree
+          treeData={[
+            {
+              key: 1,
+              title: longTitle,
+              children: [{ key: 11, title: 'Child' }],
+            },
+          ]}
+          searchValue=""
+          onSearchChange={() => undefined}
+          onAddRootGroup={() => undefined}
+          onTreeSelect={() => undefined}
+          onGroupAction={() => undefined}
+          t={(key) => key}
+        />
+      </IntlProvider>,
     );
 
     const row = screen.getByText(longTitle).closest('[role="treeitem"]');

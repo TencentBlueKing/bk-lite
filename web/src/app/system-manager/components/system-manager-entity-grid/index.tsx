@@ -1,12 +1,11 @@
 'use client';
 
 import React, { useMemo, useState, type ReactNode } from 'react';
-import { Empty, Input } from 'antd';
+import { Empty } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
+import KeywordSearch from '@/components/keyword-search';
 import ListPageHeader from '@/components/list-page-header';
-
-const { Search } = Input;
 
 function defaultSearchText<T>(item: T): string {
   const name = (item as { name?: unknown }).name;
@@ -67,9 +66,8 @@ export default function SystemManagerEntityGrid<T>({
   const toolbar = (search || actions) ? (
     <>
       {search ? (
-        <Search
+        <KeywordSearch
           allowClear
-          enterButton
           className="w-60"
           placeholder={searchPlaceholder || `${t('common.search')}...`}
           onSearch={handleSearch}

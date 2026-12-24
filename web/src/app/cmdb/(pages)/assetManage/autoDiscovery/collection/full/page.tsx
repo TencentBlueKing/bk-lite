@@ -1,8 +1,8 @@
 'use client';
 
 import React from 'react';
-import { Input, Button, Table, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Table, Tag } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 const fullData = [
@@ -69,13 +69,14 @@ const FullCollection: React.FC = () => {
     },
   ];
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="mb-4 flex justify-between items-center flex-shrink-0">
-          <Input
+          <KeywordSearch
             placeholder={t('Collection.inputTaskPlaceholder')}
-            prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
+            aria-label={t('Collection.inputTaskPlaceholder')}
             className="max-w-md"
+            allowClear
           />
           <Button type="primary" className="!rounded-button whitespace-nowrap">
             {t('Collection.addTaskTitle')}

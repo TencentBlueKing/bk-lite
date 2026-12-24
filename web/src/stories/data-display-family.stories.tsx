@@ -30,7 +30,7 @@ import SecretValueDisplay from '@/components/secret-value-display';
 import SemanticBadge from '@/components/semantic-badge';
 import SourceOriginBadge from '@/components/source-origin-badge';
 import SortableItem from '@/components/sortable-item';
-import StatusBadgeShell from '@/components/status-badge-shell';
+import StatusBadgeShell, { STATUS_BADGE_NEUTRAL_BACKGROUND } from '@/components/status-badge-shell';
 import StructuredDataPreview from '@/components/structured-data-preview';
 import SummaryMetricCard from '@/components/summary-metric-card';
 import TagCapsuleGroup from '@/components/tag-capsule-group';
@@ -1055,7 +1055,7 @@ const FamilyOverview = () => {
               <SemanticBadge
                 label="Total: 24"
                 textColor="var(--color-text-2)"
-                backgroundColor="color-mix(in srgb, var(--color-fill-5) 32%, transparent)"
+                backgroundColor={STATUS_BADGE_NEUTRAL_BACKGROUND}
               />
               <SemanticBadge
                 label="NO"

@@ -9,7 +9,7 @@
     display: flex;
     flex-direction: column;
     .modelGroup + .modelGroup {
-      margin-top: 20px;
+      margin-top: 12px;
     }
 
     .groupTitle {
@@ -152,7 +152,7 @@
           flex: 1;
           display: flex;
           align-items: center;
-          gap: 10px;
+          gap: 8px;
           padding: 0;
           border: 0;
           background: transparent;
@@ -273,16 +273,18 @@
     .managementLayout {
       display: flex;
       align-items: stretch;
-      gap: 16px;
+      gap: 12px;
     }
 
     .managementSidebar {
-      width: 240px;
+      width: 100%;
+      height: 100%;
       flex-shrink: 0;
       min-height: 0;
-      padding: 8px;
-      overflow-x: hidden;
-      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 0 12px 12px;
+      overflow: hidden;
       border: 1px solid var(--color-border-1);
       border-radius: 8px;
       background: var(--color-bg);
@@ -309,7 +311,7 @@
       border-radius: 6px;
       background: transparent;
       color: var(--color-text-2);
-      font-size: 13px;
+      font-size: 14px;
       font-weight: 400;
       line-height: 20px;
       cursor: pointer;

@@ -53,7 +53,7 @@ const AppManageLayout = ({ children }: { children: React.ReactNode }) => {
   };
 
   return (
-    <div className="flex h-[var(--custom-height,calc(100vh-90px))] min-h-0 w-full flex-col overflow-hidden">
+    <div className="flex h-[var(--custom-height,calc(100vh-82px))] min-h-0 w-full flex-col overflow-hidden">
       <div className="mb-4 flex shrink-0 items-center gap-3 rounded-md bg-[var(--color-bg)] px-4 py-3">
         <label htmlFor={APP_SELECT_ID} className="shrink-0 text-sm text-[var(--color-text-1)]">
           {t('system.application.title')}

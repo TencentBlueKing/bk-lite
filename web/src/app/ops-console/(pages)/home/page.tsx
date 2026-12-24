@@ -7,7 +7,6 @@ import Icon from '@/components/icon';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
-import { useThemeMode } from '@/theme';
 import { useLocale } from '@/context/locale';
 import { ClientData, AppConfigItem } from '@/types/index';
 import OperateModal from '@/components/operate-modal'
@@ -28,11 +27,8 @@ const ControlPage = () => {
   const [isPopoverVisible, setIsPopoverVisible] = useState<boolean>(false);
   const [confirmLoading, setConfirmLoading] = useState<boolean>(false);
   const [form] = Form.useForm();
-  const { mode } = useThemeMode();
   const { locale } = useLocale();
   const { portalName } = usePortalBranding();
-  const [overlayBgClass, setOverlayBgClass] = useState<string>('bg-[url(/app/console_bg.jpg)]');
-  const colorOptions = ['blue', 'geekblue', 'purple'];
 
   // 自定义设置相关状态
   const [customSettingsVisible, setCustomSettingsVisible] = useState<boolean>(false);
@@ -83,14 +79,6 @@ const ControlPage = () => {
       };
     }
   }, []);
-
-  useEffect(() => {
-    setOverlayBgClass(mode === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]');
-  }, [mode]);
-
-  const getRandomColor = () => {
-    return colorOptions[Math.floor(Math.random() * colorOptions.length)];
-  }
 
   const handleApplyDemoClick = () => {
     window.open('https://www.canway.net/apply.html', '_blank');
@@ -249,18 +237,13 @@ const ControlPage = () => {
   return (
     <>
       <div
-        className={`relative w-full h-full flex flex-col p-12 console-container ${overlayBgClass}`}
-        style={{
-          backgroundSize: "cover",
-          backgroundPosition: "top",
-          minHeight: "calc(100vh - 58px)",
-        }}
+        className="relative w-full min-h-full flex flex-col px-12 pt-10 pb-12 console-container bg-[var(--color-background-body)]"
       >
-        <div className="mt-6 mb-10">
+        <div className="mb-7">
           <div className="w-full flex justify-between items-center">
             <div className="w-full">
-              <h1 className="text-3xl font-bold mb-4">{consoleTitle}</h1>
-              <p className="text-[var(--color-text-2)] mb-4 w-1/2 break-words">
+              <h1 className="text-3xl font-bold mb-2">{consoleTitle}</h1>
+              <p className="text-[var(--color-text-2)] mb-2 w-1/2 break-words">
                 {consoleDescription}
               </p>
             </div>
@@ -298,7 +281,7 @@ const ControlPage = () => {
               </div>
             )}
           </div>
-          <div className="flex items-center mb-6 gap-6">
+          <div className="flex items-center mb-3 gap-4">
             <div className="flex items-center border border-[var(--color-border-1)] rounded-3xl w-[180px] text-sm">
               <span className="bg-[var(--color-text-2)] text-white px-4 py-1 rounded-2xl mr-2">{t('opsConsole.date')}</span>
               <span className="text-[var(--color-text-3)]">{dayjs().format("YYYY/MM/DD")}</span>
@@ -313,10 +296,10 @@ const ControlPage = () => {
             )}
           </div>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-6">
+        <div className="grid grid-cols-1 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4 gap-4">
           {(loading || userLoading || isFirstLogin || appConfigLoading) ? (
             Array.from({ length: 10 }).map((_, index) => (
-              <div key={index} className="bg-[var(--color-bg)] p-4 rounded shadow-md flex flex-col justify-between relative h-[230px]">
+              <div key={index} className="bg-[var(--color-bg)] p-4 rounded-lg shadow-sm flex flex-col justify-between relative h-[230px]">
                 <Skeleton active paragraph={{ rows: 4 }} />
               </div>
             ))
@@ -324,7 +307,7 @@ const ControlPage = () => {
             displayApps.map((cardData: ClientData, index: number) => (
               <div
                 key={index}
-                className="bg-[var(--color-bg)] p-4 rounded shadow-md flex flex-col justify-between relative"
+                className="bg-[var(--color-bg)] p-4 rounded-lg shadow-sm flex flex-col justify-between relative"
                 onClick={() => handleCardClick(cardData.url)}
               >
                 <div className="absolute top-6 right-4">
@@ -342,13 +325,13 @@ const ControlPage = () => {
                 </div>
                 <div className="flex flex-col items-start mb-2">
                   <div className="flex items-center mb-2">
-                    <Icon type={cardData.icon || cardData.name} className="text-6xl mb-2 mr-2" />
-                    <h2 className="text-xl font-bold mb-2">{resolveAppDisplayName(cardData, t)}</h2>
+                    <Icon type={cardData.icon || cardData.name} className="text-5xl mb-2 mr-2" />
+                    <h2 className="text-lg font-bold mb-2">{resolveAppDisplayName(cardData, t)}</h2>
                   </div>
                   <div className="flex items-center flex-wrap">
                     {
                       cardData.tags?.map((tag: string) => (
-                        <Tag key={tag} color={getRandomColor()} className="mb-1 mr-1 font-mini">
+                        <Tag key={tag} color="blue" className="mb-1 mr-1 font-mini">
                           {resolveAppTag(tag, t)}
                         </Tag>
                       ))

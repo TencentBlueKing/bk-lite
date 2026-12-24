@@ -49,7 +49,8 @@ import type { ColumnItem } from '@/app/cmdb/types/assetManage';
 import type { ColumnType } from 'antd/es/table';
 import type { FilterValue } from 'antd/es/table/interface';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import { Alert, Button, Drawer, Input, Modal, Segmented, Spin, Switch, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Drawer, Modal, Segmented, Spin, Switch, Tag, Tooltip, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import { useLocale } from '@/context/locale';
 import {
@@ -157,7 +158,9 @@ const ProfessionalCollection: React.FC = () => {
     []
   );
   const [categoryLoading, setCategoryLoading] = useState(false);
+  const [categoryLoadError, setCategoryLoadError] = useState(false);
   const [tableLoading, setTableLoading] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [executingTaskIds, setExecutingTaskIds] = useState<number[]>([]);
   const [detailSyncingTaskId, setDetailSyncingTaskId] = useState<number | null>(null);
   const [detailReloadToken, setDetailReloadToken] = useState(0);
@@ -346,6 +349,7 @@ const ProfessionalCollection: React.FC = () => {
       if (!selectedCategoryRef.current.categoryId) return;
       if (showLoading) {
         setTableLoading(true);
+        setListLoadError(false);
       }
       const params = getParams(pluginId);
       const data = (await collectApi.getCollectList(params)) as {
@@ -355,6 +359,7 @@ const ProfessionalCollection: React.FC = () => {
       // console.log('test2.4:getCollectList', data);
       listRequest.commitSuccess(requestId, data, (view) => {
         setTableData(view.items);
+        setListLoadError(false);
         tableCountRef.current = view.listCount;
         setPaginationUI((prev) => ({
           ...prev,
@@ -363,6 +368,9 @@ const ProfessionalCollection: React.FC = () => {
       });
     } catch (error) {
       console.error('Failed to fetch table data:', error);
+      listRequest.commitSettled(requestId, () => {
+        setListLoadError(true);
+      });
     } finally {
       listRequest.commitSettled(requestId, () => {
         if (showLoading) {
@@ -394,6 +402,7 @@ const ProfessionalCollection: React.FC = () => {
   const fetchCategoryData = async () => {
     try {
       setCategoryLoading(true);
+      setCategoryLoadError(false);
       const data = await collectApi.getCollectModelTree();
       const categories = data.map((node: TreeNode) => {
         getItems(node);
@@ -452,6 +461,9 @@ const ProfessionalCollection: React.FC = () => {
       fetchTaskStatus();
     } catch (error) {
       console.error('Failed to fetch tree data:', error);
+      setCategoryLoadError(true);
+      setCategoryList([]);
+      categoryListRef.current = [];
     } finally {
       setCategoryLoading(false);
     }
@@ -1591,9 +1603,11 @@ const ProfessionalCollection: React.FC = () => {
         activeKey={activeStatKey}
         onSelectStat={handleStatCardClick}
       />
-      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pt-2">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <ToolbarSplitShell
           className="!mb-3 shrink-0"
+          leadingClassName="gap-2"
+          trailingClassName="gap-4"
           leading={(
             <div
               onClick={(event) => {
@@ -1622,9 +1636,8 @@ const ProfessionalCollection: React.FC = () => {
           )}
           trailing={(
             <>
-              <Input.Search
+              <KeywordSearch
                 allowClear
-                enterButton
                 className="!w-80"
                 placeholder={
                   taskScope === 'catalog'
@@ -1639,9 +1652,6 @@ const ProfessionalCollection: React.FC = () => {
                     return;
                   }
                   setSearchTextUI(value);
-                  if (!value) {
-                    handleSearch('');
-                  }
                 }}
                 onSearch={(value) => {
                   if (taskScope === 'catalog') {
@@ -1655,16 +1665,16 @@ const ProfessionalCollection: React.FC = () => {
                 {t('Collection.nodeMgmtSync.entry')}
               </Button>
               {taskScope === 'plugin' ? (
-                <Button onClick={() => setReconcileVisible(true)}>
-                  {t('Collection.reconcileOpen')}
-                </Button>
-              ) : null}
-              {taskScope === 'plugin' ? (
-                <PermissionWrapper requiredPermissions={['Add']}>
-                  <Button type="primary" onClick={handleCreate}>
-                    {t('Collection.addTaskTitle')}
+                <div className="flex items-center gap-2">
+                  <Button onClick={() => setReconcileVisible(true)}>
+                    {t('Collection.reconcileOpen')}
                   </Button>
-                </PermissionWrapper>
+                  <PermissionWrapper requiredPermissions={['Add']}>
+                    <Button type="primary" onClick={handleCreate}>
+                      {t('Collection.addTaskTitle')}
+                    </Button>
+                  </PermissionWrapper>
+                </div>
               ) : null}
             </>
           )}
@@ -1675,7 +1685,18 @@ const ProfessionalCollection: React.FC = () => {
             {categoryLoading && categoryList.length === 0 ? (
               <CardGridSkeleton
                 count={6}
-                className="grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
+                className="grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3"
+              />
+            ) : categoryLoadError && categoryList.length === 0 ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void fetchCategoryData()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
               />
             ) : (
               <PluginCatalogView
@@ -1730,6 +1751,20 @@ const ProfessionalCollection: React.FC = () => {
             ) : null}
 
             <div className="min-h-0 flex-1 overflow-hidden">
+              {listLoadError ? (
+                <Alert
+                  className="mb-3"
+                  type="error"
+                  showIcon
+                  message={t('common.loadListFailed')}
+                  action={(
+                    <Button size="small" onClick={() => void fetchData(true)}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                />
+              ) : null}
+              {listLoadError && !tableData.length ? null : (
               <div className={styles.collectionTaskTable}>
                 <CustomTable
                   loading={tableLoading}
@@ -1758,6 +1793,7 @@ const ProfessionalCollection: React.FC = () => {
                   }}
                 />
               </div>
+              )}
             </div>
           </div>
         )}

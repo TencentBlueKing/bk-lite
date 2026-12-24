@@ -2,7 +2,7 @@ import React from 'react';
 import { Form, Button, Spin, Dropdown } from 'antd';
 import type { FormInstance, FormItemProps, MenuProps } from 'antd';
 import { DownOutlined, UploadOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import Permission from '@/components/permission';
 import SectionHeader from '@/components/section-header';
 import CustomTable from '@/components/custom-table';
@@ -136,7 +136,7 @@ const IntegrationAutomaticConfigurationShell: React.FC<
             className="flex items-center justify-center"
             style={{ minHeight: emptyState.minHeight || '400px' }}
           >
-            <CompactEmptyState description={emptyState.description} className="py-8" />
+            <StandardEmptyState fill description={emptyState.description} />
           </div>
         ) : (
           <Form form={form} name="basic" layout="vertical">
@@ -162,7 +162,7 @@ const IntegrationAutomaticConfigurationShell: React.FC<
                   <>
                     {monitoredObjectTitle}
                     <span
-                      className="ml-[4px] align-middle text-[14px] text-[#ff4d4f]"
+                      className="ml-[4px] align-middle text-[14px] text-[var(--color-fail)]"
                       style={{ fontFamily: 'SimSun, sans-serif' }}
                     >
                       *

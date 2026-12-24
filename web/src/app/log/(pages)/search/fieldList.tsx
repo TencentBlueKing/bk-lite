@@ -8,7 +8,8 @@ import {
   CaretRightFilled,
   CaretDownFilled
 } from '@ant-design/icons';
-import { Input, Button, Spin, Progress } from 'antd';
+import { Button, Spin, Progress } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import CompactEmptyState from '@/components/compact-empty-state';
 import VirtualList from 'rc-virtual-list';
 import CustomPopover from './customPopover';
@@ -386,11 +387,12 @@ const FieldList: React.FC<FieldListProps> = ({
 
   return (
     <div className={`${searchStyle.fieldTree} ${className}`}>
-      <Input
+      <KeywordSearch
         allowClear
         placeholder={t('common.searchPlaceHolder')}
         value={searchText}
         onChange={(e) => setSearchText(e.target.value)}
+        onSearch={setSearchText}
       />
       <div className={searchStyle.fields} style={style}>
         {!hasData ? (

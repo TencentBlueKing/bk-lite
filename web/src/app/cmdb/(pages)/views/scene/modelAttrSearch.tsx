@@ -2,14 +2,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Button,
   Checkbox,
   DatePicker,
-  Input,
   InputNumber,
   Select,
 } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import dayjs from 'dayjs';
 import customParseFormat from 'dayjs/plugin/customParseFormat';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -39,7 +38,7 @@ interface ModelAttrSearchProps {
 }
 
 const joinedControlClass =
-  '[&_.ant-select-selector]:rounded-none [&_.ant-input]:rounded-none [&_.ant-input-number]:rounded-none [&_.ant-picker]:rounded-none';
+  'rounded-none rounded-r-md [&_.ant-select-selector]:rounded-none [&_.ant-select-selector]:rounded-r-md [&_.ant-input-affix-wrapper]:rounded-none [&_.ant-input-affix-wrapper]:rounded-r-md [&_.ant-input-number]:rounded-none [&_.ant-input-number]:rounded-r-md [&_.ant-picker]:rounded-none [&_.ant-picker]:rounded-r-md';
 
 const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
   attrList,
@@ -248,11 +247,22 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
             value={typeof value === 'number' ? value : undefined}
             onChange={(next) => setValue(next)}
             onPressEnter={() => handleValueCommit(value)}
+            suffix={(
+              <button
+                type="button"
+                aria-label="搜索"
+                className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => handleValueCommit(value)}
+              >
+                <SearchOutlined aria-hidden="true" />
+              </button>
+            )}
           />
         );
       default:
         return (
-          <Input
+          <KeywordSearch
             size="small"
             allowClear
             className={joinedControlClass}
@@ -260,8 +270,7 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
             value={typeof value === 'string' ? value : value == null ? '' : String(value)}
             placeholder={t('SceneView.searchPlaceholder')}
             onChange={(event) => setValue(event.target.value)}
-            onPressEnter={() => handleValueCommit(value)}
-            onClear={() => handleValueCommit('')}
+            onSearch={(next) => handleValueCommit(next)}
           />
         );
     }
@@ -281,14 +290,6 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
         }))}
       />
       {renderValueInput()}
-      <Button
-        size="small"
-        type="primary"
-        icon={<SearchOutlined />}
-        className="rounded-l-none"
-        aria-label={t('SceneView.searchPlaceholder')}
-        onClick={() => handleValueCommit(value)}
-      />
       {selectedAttr?.attr_type === 'str' && (
         <Checkbox
           className="ml-2"

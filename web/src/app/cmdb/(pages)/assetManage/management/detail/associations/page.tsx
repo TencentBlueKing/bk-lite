@@ -46,12 +46,14 @@ const Associations: React.FC = () => {
   const { t } = useTranslation();
   const assoRef = useRef<any>(null);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [pagination, setPagination] = useState<any>({
     current: 1,
     total: 0,
     pageSize: 20,
   });
   const [loading, setLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [batchDeleting, setBatchDeleting] = useState<boolean>(false);
   const [tableData, setTableData] = useState<any[]>([]);
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
@@ -345,16 +347,17 @@ const Associations: React.FC = () => {
     setSearchText(e.target.value);
   };
 
-  const onTxtPressEnter = () => {
-    pagination.current = 1;
-    setPagination(pagination);
-    fetchData();
+  const onTxtPressEnter = (value?: string) => {
+    const next = typeof value === 'string' ? value : searchText;
+    setSearchText(next);
+    setAppliedSearch(next);
+    setPagination((prev: any) => ({ ...prev, current: 1 }));
   };
 
   const onTxtClear = () => {
-    pagination.current = 1;
-    setPagination(pagination);
-    fetchData();
+    setSearchText('');
+    setAppliedSearch('');
+    setPagination((prev: any) => ({ ...prev, current: 1 }));
   };
 
   const handleTableChange = (pagination = {}) => {
@@ -410,7 +413,10 @@ const Associations: React.FC = () => {
     try {
       const data = await getModelAssociations(modelId!);
       setTableData(data);
+      setLoadError(false);
       await loadIslandCounts();
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -425,6 +431,7 @@ const Associations: React.FC = () => {
     const fetchAssoData = getModelAssociations(modelId!);
     const getCroupList = getClassificationList();
     setLoading(true);
+    setLoadError(false);
     Promise.all([getAssoTypeList, fetchAssoData, getCroupList])
       .then((res) => {
         const assoTypeData: AssoTypeItem[] = res[0];
@@ -451,6 +458,9 @@ const Associations: React.FC = () => {
         pagination.total = res[1].length || 0;
         setPagination(pagination);
       })
+      .catch(() => {
+        setLoadError(true);
+      })
       .finally(() => {
         setLoading(false);
       });
@@ -464,11 +474,12 @@ const Associations: React.FC = () => {
           <Alert className="mb-4" type="info" showIcon message={t('Model.ciContextHint')} />
         ) : null}
         <SearchActionBar
+          layout="split"
           className="mb-4"
           spacing="flush"
           searchClassName="!w-[240px]"
           searchProps={{
-            placeholder: t('common.search'),
+            placeholder: t('Model.relationSearchPlaceholder'),
             value: searchText,
             allowClear: true,
             onChange: onSearchTxtChange,
@@ -501,17 +512,52 @@ const Associations: React.FC = () => {
             </PermissionWrapper>
           )}
         />
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getInitData()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && !tableData.length ? null : (
         <CustomTable
           size="middle"
           scroll={{ y: 'calc(100vh - 321px)' }}
           columns={columns}
-          dataSource={tableData}
+          dataSource={tableData.filter((record) => {
+            const keyword = appliedSearch.trim().toLowerCase();
+            if (!keyword) return true;
+            const assoName = `${showModelName(record.src_model_id)}_${
+              assoTypeList.find((item) => item.asst_id === record.asst_id)
+                ?.asst_name || ''
+            }_${showModelName(record.dst_model_id)}`;
+            return [
+              record.model_asst_id,
+              record.src_model_id,
+              record.dst_model_id,
+              record.asst_id,
+              assoName,
+              showModelName(record.src_model_id),
+              showModelName(record.dst_model_id),
+            ]
+              .filter(Boolean)
+              .join(' ')
+              .toLowerCase()
+              .includes(keyword);
+          })}
           pagination={pagination}
           loading={loading}
           rowKey="model_asst_id"
           rowSelection={rowSelection}
           onChange={handleTableChange}
         ></CustomTable>
+        )}
       </div>
       <AssociationsModal
         ref={assoRef}
