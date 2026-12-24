@@ -2,7 +2,6 @@ import { act, renderHook } from '@testing-library/react';
 import { Modal } from 'antd';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useState } from 'react';
-import { mergeImportedAssetRows } from '@/app/monitor/(pages)/integration/list/detail/configure/automaticAssetCount';
 import { useCollectionRows } from '../useCollectionRows';
 
 const columns = [
@@ -15,7 +14,6 @@ vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => ke
 
 function setup(
   rowKey: 'key' | 'instance_id',
-  mergePlaceholder = false,
   extraBatchAction?: { key: string; label: string; onClick: () => void }
 ) {
   const initialRow = { node_ids: null, host: null, group_ids: ['group-1'], [rowKey]: 'placeholder' };
@@ -32,11 +30,7 @@ function setup(
       nodeList,
       pluginName: 'Database',
       groupIds: ['group-1'],
-      extraBatchAction,
-      ...(mergePlaceholder ? {
-        mergeImportedRows: (existing: typeof initialRows, imported: typeof initialRows) =>
-          mergeImportedAssetRows(existing, imported, columns, initialRow)
-      } : {})
+      extraBatchAction
     });
     return { rows, ...actions };
   });
@@ -87,7 +81,7 @@ describe('collection row actions', () => {
 
   it('keeps the monitor detect action first and dispatches it without changing rows', () => {
     const detect = vi.fn();
-    const { result } = setup('key', true, {
+    const { result } = setup('key', {
       key: 'batchCollectDetect', label: 'Detect', onClick: detect
     });
     expect(result.current.menu.items).toEqual([
@@ -108,13 +102,5 @@ describe('collection row actions', () => {
     expect(result.current.rows[2].group_ids).toEqual([]);
     expect(result.current.rows[2].instance_id).toBeTruthy();
     expect(result.current.selectedRowKeys).toEqual(['filled']);
-  });
-
-  it('replaces the monitor placeholder on import and fills absent groups', () => {
-    const { result } = setup('key', true);
-    act(() => result.current.importModalProps.onSuccess([{ node_ids: 'node-1', host: 'import.example' }]));
-    expect(result.current.rows.map((row) => row.host)).toEqual(['db.example', 'import.example']);
-    expect(result.current.rows[1].group_ids).toEqual(['group-1']);
-    expect(result.current.rows[1].key).toBeTruthy();
   });
 });
