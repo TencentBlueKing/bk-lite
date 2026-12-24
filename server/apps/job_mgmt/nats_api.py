@@ -1162,14 +1162,27 @@ def get_job_usage_statistics(user_info=None, time=None, **kwargs):
     except ValueError as exc:
         return {"result": False, "data": {}, "message": str(exc)}
 
+    script_qs = _team_owned_queryset(Script, team_ids)
+    playbook_qs = _team_owned_queryset(Playbook, team_ids)
     execution_qs = _team_owned_queryset(JobExecution, team_ids).filter(created_at__gte=start, created_at__lt=end)
+    if not (user_info or {}).get("is_superuser"):
+        actor = {
+            "user": str((user_info or {}).get("user") or (user_info or {}).get("username") or "").strip(),
+            "domain": str((user_info or {}).get("domain") or "domain.com").strip(),
+            "authorized_team_ids": set(team_ids),
+        }
+        if not actor["user"] or _automation_user_denied(actor) is not None:
+            return _empty_job_usage()
+        script_qs = _filter_automation_queryset(script_qs, actor, "script", team_ids)
+        playbook_qs = _filter_automation_queryset(playbook_qs, actor, "playbook", team_ids)
+        execution_qs = _filter_automation_queryset(execution_qs, actor, "job_execution", team_ids)
     execution_count = execution_qs.count()
     success_count = execution_qs.filter(status=ExecutionStatus.SUCCESS).count()
     return {
         "result": True,
         "data": {
-            "job_count": _team_owned_queryset(Script, team_ids).count(),
-            "template_count": _team_owned_queryset(Playbook, team_ids).count(),
+            "job_count": script_qs.count(),
+            "template_count": playbook_qs.count(),
             "execution_count": execution_count,
             "success_count": success_count,
             "execution_success_rate": round(success_count / execution_count * 100, 1) if execution_count else 0,

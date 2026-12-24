@@ -151,11 +151,11 @@ class JobExecutionViewSet(AuthViewSet):
         ):
             data["playbook"] = None
         if instance.target_source == "manual":
-            visible_targets = self._visible_manual_targets(request, data.get("target_list") or instance.target_list)
-            data["target_list"] = visible_targets
+            related_targets = instance.target_list or data.get("target_list") or []
+            data["target_list"] = self._visible_manual_targets(request, related_targets)
             data["execution_results"] = filter_manual_execution_results(
                 data.get("execution_results"),
-                self._denied_manual_target_ids(request, data.get("target_list") or instance.target_list),
+                self._denied_manual_target_ids(request, related_targets),
             )
         return data
 
