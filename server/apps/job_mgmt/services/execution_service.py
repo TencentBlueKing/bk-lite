@@ -17,6 +17,7 @@ from typing import List
 from apps.job_mgmt.constants import CredentialSource, ExecutionStatus, JobType, TargetSource, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
+from apps.job_mgmt.services.instance_permission import job_instance_allowed
 from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, manual_unconfigured_message
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
 from apps.job_mgmt.services.script_params_service import ScriptParamsService
@@ -83,7 +84,30 @@ class ExecutionService:
     # ---------------- 目标 / 文件 / 模板对象校验 ---------------- #
 
     @staticmethod
-    def validate_manual_targets(target_list, authorized_team_ids, *, error_label: str = "执行", credential_actor=None) -> List[Target]:
+    def _require_instance_operate(instance, permission_key, permission_user, permission_team, include_children, message):
+        if permission_user is None:
+            return
+        if not job_instance_allowed(
+            permission_user,
+            permission_team,
+            permission_key,
+            instance,
+            operate=True,
+            include_children=include_children,
+        ):
+            raise ExecutionAuthorizationError(message, status_code=403)
+
+    @staticmethod
+    def validate_manual_targets(
+        target_list,
+        authorized_team_ids,
+        *,
+        error_label: str = "执行",
+        credential_actor=None,
+        permission_user=None,
+        permission_team=None,
+        include_children=False,
+    ) -> List[Target]:
         """校验 manual 来源的目标存在且属于授权团队。
 
         Args:
@@ -99,6 +123,15 @@ class ExecutionService:
             raise ExecutionAuthorizationError("部分目标不存在", status_code=400)
         if any(not is_team_authorized(t.team, authorized_team_ids) for t in targets):
             raise ExecutionAuthorizationError(f"部分目标不属于当前用户的团队，无权{error_label}", status_code=403)
+        for target in targets:
+            ExecutionService._require_instance_operate(
+                target,
+                "target",
+                permission_user,
+                permission_team,
+                include_children,
+                f"部分目标不在当前数据权限范围内，无权{error_label}",
+            )
         for target in targets:
             if target.credential_source == CredentialSource.CREDENTIAL and (credential_actor or {}).get("current_team") not in normalize_team(
                 target.team
@@ -119,19 +152,23 @@ class ExecutionService:
         return distribution_files
 
     @staticmethod
-    def fetch_authorized_script(script_id, authorized_team_ids) -> Script:
-        """按 ID 加载脚本并校验团队归属。"""
+    def fetch_authorized_script(script_id, authorized_team_ids, *, permission_user=None, permission_team=None, include_children=False) -> Script:
+        """按 ID 加载脚本并校验团队归属与实例 Operate。"""
         script = Script.objects.filter(id=script_id).first()
         if not script or not is_team_authorized(script.team, authorized_team_ids):
             raise ExecutionAuthorizationError("脚本不存在或无权访问", status_code=403)
+        ExecutionService._require_instance_operate(script, "script", permission_user, permission_team, include_children, "脚本不存在或无权访问")
         return script
 
     @staticmethod
-    def fetch_authorized_playbook(playbook_id, authorized_team_ids) -> Playbook:
-        """按 ID 加载 Playbook 并校验团队归属。"""
+    def fetch_authorized_playbook(
+        playbook_id, authorized_team_ids, *, permission_user=None, permission_team=None, include_children=False
+    ) -> Playbook:
+        """按 ID 加载 Playbook 并校验团队归属与实例 Operate。"""
         playbook = Playbook.objects.filter(id=playbook_id).first()
         if not playbook or not is_team_authorized(playbook.team, authorized_team_ids):
             raise ExecutionAuthorizationError("Playbook 不存在或无权访问", status_code=403)
+        ExecutionService._require_instance_operate(playbook, "playbook", permission_user, permission_team, include_children, "Playbook 不存在或无权访问")
         return playbook
 
     # ---------------- 危险命令 / 路径检测 ---------------- #
@@ -159,7 +196,7 @@ class ExecutionService:
     # ---------------- 文件分发：文件信息构建 ---------------- #
 
     @classmethod
-    def _source_destinations(cls, target_source, target_list, teams, actor):
+    def _source_destinations(cls, target_source, target_list, teams, actor, permission_user=None, permission_team=None, include_children=False):
         """按实际路由 ID 重建接收快照，不让请求体中的 IP/区域参与同机判定。"""
         manual = target_source == TargetSource.MANUAL
         key = "target_id" if manual else "node_id"
@@ -167,7 +204,15 @@ class ExecutionService:
         if not all(ids) or len(set(ids)) != len(ids) or (manual and not all(s.isdecimal() for s in ids)):
             raise ExecutionAuthorizationError(f"接收目标必须包含有效且唯一的 {key}")
         if manual:
-            hosts = cls.validate_manual_targets(target_list, teams, error_label="分发", credential_actor=actor)
+            hosts = cls.validate_manual_targets(
+                target_list,
+                teams,
+                error_label="分发",
+                credential_actor=actor,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
         else:
             from apps.node_mgmt.models import Node
 
@@ -205,7 +250,9 @@ class ExecutionService:
         return [_NodeFileSource(by_id[pk]) for pk in wanted]
 
     @classmethod
-    def _distribution_files(cls, data, authorized_team_ids, target_list, credential_actor) -> list:
+    def _distribution_files(
+        cls, data, authorized_team_ids, target_list, credential_actor, permission_user=None, permission_team=None, include_children=False
+    ) -> list:
         if data.get("file_source") != "target":
             return cls.build_files_info(cls.validate_distribution_files(data["file_ids"], authorized_team_ids))
         ids = data.get("source_node_ids") or []
@@ -225,6 +272,9 @@ class ExecutionService:
             authorized_team_ids,
             error_label="读取",
             credential_actor=credential_actor,
+            permission_user=permission_user,
+            permission_team=permission_team,
+            include_children=include_children,
         )
         by_id = {target.id: target for target in source_targets}
         try:
@@ -277,6 +327,9 @@ class ExecutionService:
         timeout_explicit,
         credential_actor=None,
         client_request_id=None,
+        permission_user=None,
+        permission_team=None,
+        include_children=False,
     ) -> JobExecution:
         """快速执行：校验对象 → 危险检测 → 创建执行记录 → 派发任务。
 
@@ -291,10 +344,38 @@ class ExecutionService:
         target_source = data["target_source"]
         target_list = data["target_list"]
         if target_source == TargetSource.MANUAL:
-            cls.validate_manual_targets(target_list, authorized_team_ids, error_label="执行", credential_actor=credential_actor)
+            cls.validate_manual_targets(
+                target_list,
+                authorized_team_ids,
+                error_label="执行",
+                credential_actor=credential_actor,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
 
-        script = cls.fetch_authorized_script(data["script_id"], authorized_team_ids) if data.get("script_id") else None
-        playbook = cls.fetch_authorized_playbook(data["playbook_id"], authorized_team_ids) if data.get("playbook_id") else None
+        script = (
+            cls.fetch_authorized_script(
+                data["script_id"],
+                authorized_team_ids,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
+            if data.get("script_id")
+            else None
+        )
+        playbook = (
+            cls.fetch_authorized_playbook(
+                data["playbook_id"],
+                authorized_team_ids,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
+            if data.get("playbook_id")
+            else None
+        )
         if client_request_id and (script or playbook):
             raise ExecutionAuthorizationError("作业提交键只用于已确认的自定义脚本")
 
@@ -381,17 +462,43 @@ class ExecutionService:
         return execution
 
     @classmethod
-    def create_file_distribution(cls, *, data, team, authorized_team_ids, username, credential_actor=None) -> JobExecution:
+    def create_file_distribution(
+        cls, *, data, team, authorized_team_ids, username, credential_actor=None, permission_user=None, permission_team=None, include_children=False
+    ) -> JobExecution:
         """文件分发：校验目标 / 文件 → 危险路径检测 → 创建执行记录 → 派发任务。"""
         target_source = data["target_source"]
         target_list = data["target_list"]
         target_path = data["target_path"]
 
         if data.get("file_source") == "target":
-            target_list = cls._source_destinations(target_source, target_list, authorized_team_ids, credential_actor)
+            target_list = cls._source_destinations(
+                target_source,
+                target_list,
+                authorized_team_ids,
+                credential_actor,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
         elif target_source == TargetSource.MANUAL:
-            cls.validate_manual_targets(target_list, authorized_team_ids, error_label="分发", credential_actor=credential_actor)
-        files = cls._distribution_files(data, authorized_team_ids, target_list, credential_actor)
+            cls.validate_manual_targets(
+                target_list,
+                authorized_team_ids,
+                error_label="分发",
+                credential_actor=credential_actor,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
+        files = cls._distribution_files(
+            data,
+            authorized_team_ids,
+            target_list,
+            credential_actor,
+            permission_user=permission_user,
+            permission_team=permission_team,
+            include_children=include_children,
+        )
         cls.check_dangerous_path(target_path, team)
 
         execution = JobExecution.objects.create(
@@ -416,7 +523,17 @@ class ExecutionService:
         return execution
 
     @classmethod
-    def create_re_execution(cls, *, original: JobExecution, username: str, authorized_team_ids, credential_actor=None) -> JobExecution:
+    def create_re_execution(
+        cls,
+        *,
+        original: JobExecution,
+        username: str,
+        authorized_team_ids,
+        credential_actor=None,
+        permission_user=None,
+        permission_team=None,
+        include_children=False,
+    ) -> JobExecution:
         """重新执行：基于原执行记录创建新执行并派发。
 
         与 quick_execute / file_distribution 一致，执行前校验调用者对原作业 team
@@ -426,10 +543,17 @@ class ExecutionService:
         # 团队归属校验（须在创建/派发前）
         if not is_team_authorized(original.team, authorized_team_ids):
             raise ExecutionAuthorizationError("无权重新执行该作业", status_code=403)
+        cls._require_instance_operate(original, "job_execution", permission_user, permission_team, include_children, "无权重新执行该作业")
         if original.script and not is_team_authorized(original.script.team, authorized_team_ids):
             raise ExecutionAuthorizationError("原关联脚本不属于当前用户的团队，无权执行", status_code=403)
+        if original.script:
+            cls._require_instance_operate(original.script, "script", permission_user, permission_team, include_children, "原关联脚本不在当前数据权限范围内，无权执行")
         if original.playbook and not is_team_authorized(original.playbook.team, authorized_team_ids):
             raise ExecutionAuthorizationError("原关联 Playbook 不属于当前用户的团队，无权执行", status_code=403)
+        if original.playbook:
+            cls._require_instance_operate(
+                original.playbook, "playbook", permission_user, permission_team, include_children, "原关联 Playbook 不在当前数据权限范围内，无权执行"
+            )
 
         target_list = original.target_list or []
         if not target_list:
@@ -440,15 +564,38 @@ class ExecutionService:
             for target in Target.objects.filter(id__in=manual_ids):
                 if not manual_secret_ready(target):
                     raise ExecutionAuthorizationError(manual_unconfigured_message(target.name))
+                cls._require_instance_operate(
+                    target,
+                    "target",
+                    permission_user,
+                    permission_team,
+                    include_children,
+                    "部分目标不在当前数据权限范围内，无权执行",
+                )
 
         if uses_vault_targets(original.target_source, target_list):
-            cls.validate_manual_targets(target_list, authorized_team_ids, credential_actor=credential_actor)
+            cls.validate_manual_targets(
+                target_list,
+                authorized_team_ids,
+                credential_actor=credential_actor,
+                permission_user=permission_user,
+                permission_team=permission_team,
+                include_children=include_children,
+            )
 
         if original.job_type == JobType.FILE_DISTRIBUTION:
             files = original.files or []
             sources = [f for f in files if f.get("source_kind") == "target"]
             if sources:
-                target_list = cls._source_destinations(original.target_source, target_list, authorized_team_ids, credential_actor)
+                target_list = cls._source_destinations(
+                    original.target_source,
+                    target_list,
+                    authorized_team_ids,
+                    credential_actor,
+                    permission_user=permission_user,
+                    permission_team=permission_team,
+                    include_children=include_children,
+                )
                 node_ids = list(dict.fromkeys(f["source_node_id"] for f in sources if f.get("source_node_id")))
                 source_payload = {
                     "file_source": "target",
@@ -464,6 +611,9 @@ class ExecutionService:
                     authorized_team_ids,
                     target_list,
                     credential_actor,
+                    permission_user=permission_user,
+                    permission_team=permission_team,
+                    include_children=include_children,
                 )
             execution = JobExecution.objects.create(
                 name=original.name,

@@ -28,6 +28,15 @@ from apps.job_mgmt.services.execution_cancellation_service import (
     request_execution_cancel,
 )
 from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError, ExecutionDispatchError, ExecutionService
+from apps.job_mgmt.services.instance_permission import (
+    actor_instance_allowed,
+    denied_manual_target_ids,
+    filter_actor_queryset,
+    filter_manual_execution_results,
+    is_automation_team_scoped_actor,
+    job_instance_allowed,
+    load_actor_user,
+)
 from apps.job_mgmt.services.nats_module_service import get_module_data, get_module_list
 from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.script_normalize import normalize_script_line_endings
@@ -1155,14 +1164,27 @@ def get_job_usage_statistics(user_info=None, time=None, **kwargs):
     except ValueError as exc:
         return {"result": False, "data": {}, "message": str(exc)}
 
+    script_qs = _team_owned_queryset(Script, team_ids)
+    playbook_qs = _team_owned_queryset(Playbook, team_ids)
     execution_qs = _team_owned_queryset(JobExecution, team_ids).filter(created_at__gte=start, created_at__lt=end)
+    if not (user_info or {}).get("is_superuser"):
+        actor = {
+            "user": str((user_info or {}).get("user") or (user_info or {}).get("username") or "").strip(),
+            "domain": str((user_info or {}).get("domain") or "domain.com").strip(),
+            "authorized_team_ids": set(team_ids),
+        }
+        if not actor["user"] or _automation_user_denied(actor) is not None:
+            return _empty_job_usage()
+        script_qs = _filter_automation_queryset(script_qs, actor, "script", team_ids)
+        playbook_qs = _filter_automation_queryset(playbook_qs, actor, "playbook", team_ids)
+        execution_qs = _filter_automation_queryset(execution_qs, actor, "job_execution", team_ids)
     execution_count = execution_qs.count()
     success_count = execution_qs.filter(status=ExecutionStatus.SUCCESS).count()
     return {
         "result": True,
         "data": {
-            "job_count": _team_owned_queryset(Script, team_ids).count(),
-            "template_count": _team_owned_queryset(Playbook, team_ids).count(),
+            "job_count": script_qs.count(),
+            "template_count": playbook_qs.count(),
             "execution_count": execution_count,
             "success_count": success_count,
             "execution_success_rate": round(success_count / execution_count * 100, 1) if execution_count else 0,
@@ -1186,6 +1208,40 @@ def _automation_actor_context(actor_context):
     }
 
 
+def _automation_permission_actor(actor, team_id):
+    return {"user": actor["user"], "domain": actor["domain"], "team": team_id}
+
+
+def _automation_user_denied(actor):
+    if is_automation_team_scoped_actor(actor):
+        return None
+    if load_actor_user(actor) is None:
+        return {"result": False, "message": "无权访问当前组织的作业资源"}
+    return None
+
+
+def _filter_automation_queryset(queryset, actor, permission_key, team_ids):
+    if is_automation_team_scoped_actor(actor):
+        return queryset
+    if load_actor_user(actor) is None:
+        return queryset.none()
+    visible = queryset.none()
+    for team_id in team_ids:
+        scoped = queryset.filter(build_json_membership_query(queryset, "team", [team_id]))
+        visible = visible | filter_actor_queryset(scoped, _automation_permission_actor(actor, team_id), permission_key)
+    return visible
+
+
+def _automation_manual_targets_allowed(actor, team_ids, target_source, target_list, *, operate):
+    if target_source != "manual" or is_automation_team_scoped_actor(actor):
+        return True
+    target_ids = [item.get("target_id") for item in target_list or [] if isinstance(item, dict) and item.get("target_id")]
+    for target in Target.objects.filter(id__in=target_ids):
+        if not any(actor_instance_allowed(_automation_permission_actor(actor, team_id), "target", target, operate=operate) for team_id in team_ids):
+            return False
+    return True
+
+
 def execute_automation_script_local(data: dict, actor_context: dict):
     """同进程自动化入口：身份与组织来自已鉴权的调用上下文。"""
     actor = _automation_actor_context(actor_context)
@@ -1201,6 +1257,13 @@ def execute_automation_script_local(data: dict, actor_context: dict):
     )
     if target_scope_error:
         return {"result": False, "message": target_scope_error}
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    if not _automation_manual_targets_allowed(
+        actor, requested_team_ids, (data or {}).get("target_source"), (data or {}).get("target_list") or [], operate=True
+    ):
+        return {"result": False, "message": "无权在目标组织执行作业"}
     return _run_script_execute(data or {}, trusted_actor=actor)
 
 
@@ -1282,11 +1345,24 @@ def execute_automation_template_local(data: dict, actor_context: dict):
         return {"result": False, "message": target_scope_error}
 
     template_id = script_id or playbook_id
+    if is_automation_team_scoped_actor(actor):
+        permission_scope = {}
+    else:
+        permission_user = load_actor_user(actor)
+        if permission_user is None:
+            return {"result": False, "message": "无权访问当前组织的作业资源"}
+        permission_scope = {
+            "permission_user": permission_user,
+            "permission_team": next(iter(requested_team_ids)),
+            "include_children": False,
+        }
+    if not _automation_manual_targets_allowed(actor, requested_team_ids, target_source, target_list, operate=True):
+        return {"result": False, "message": "无权在目标组织执行作业"}
     try:
         template = (
-            ExecutionService.fetch_authorized_script(script_id, requested_team_ids)
+            ExecutionService.fetch_authorized_script(script_id, requested_team_ids, **permission_scope)
             if script_id
-            else ExecutionService.fetch_authorized_playbook(playbook_id, requested_team_ids)
+            else ExecutionService.fetch_authorized_playbook(playbook_id, requested_team_ids, **permission_scope)
         )
         try:
             timeout = int(payload.get("timeout") or 600)
@@ -1307,6 +1383,7 @@ def execute_automation_template_local(data: dict, actor_context: dict):
             username=actor["user"],
             timeout_explicit=True,
             credential_actor=_trusted_vault_actor(actor, list(requested_team_ids)),
+            **permission_scope,
         )
     except ExecutionAuthorizationError as exc:
         return {"result": False, "message": exc.message}
@@ -1351,6 +1428,13 @@ def execute_automation_file_distribute_local(data: dict, actor_context: dict):
     )
     if scope_error:
         return {"result": False, "message": scope_error}
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    if not _automation_manual_targets_allowed(
+        actor, requested_team_ids, (data or {}).get("target_source"), (data or {}).get("target_list") or [], operate=True
+    ):
+        return {"result": False, "message": "无权在目标组织执行作业"}
     return _run_file_distribute(data or {}, trusted_actor=actor)
 
 
@@ -1387,7 +1471,10 @@ def list_automation_targets_local(data: dict, actor_context: dict):
         return {"result": False, "message": "分页参数非法"}
     query = str((data or {}).get("query") or "").strip()[:120]
 
-    queryset = _team_owned_queryset(Target, authorized_team_ids)
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    queryset = _filter_automation_queryset(_team_owned_queryset(Target, authorized_team_ids), actor, "target", authorized_team_ids)
     if target_ids is not None:
         queryset = queryset.filter(id__in=target_ids)
     if ips is not None:
@@ -1422,20 +1509,30 @@ def get_automation_execution_statuses_local(data: dict, actor_context: dict):
         normalized_task_ids = [int(task_id) for task_id in task_ids]
     except (TypeError, ValueError):
         return {"result": False, "message": "task_ids 包含非法 ID"}
-    executions = _team_owned_queryset(JobExecution, actor["authorized_team_ids"]).filter(id__in=normalized_task_ids)
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    executions = _filter_automation_queryset(
+        _team_owned_queryset(JobExecution, actor["authorized_team_ids"]),
+        actor,
+        "job_execution",
+        actor["authorized_team_ids"],
+    ).filter(id__in=normalized_task_ids)
     execution_map = {execution.id: execution for execution in executions}
     return {
         "result": True,
         "data": [
-            {
-                "task_id": execution.id,
-                "status": execution.status,
-                "total_count": execution.total_count,
-                "success_count": execution.success_count,
-                "failed_count": execution.failed_count,
-            }
-            if (execution := execution_map.get(task_id))
-            else {"task_id": task_id, "status": "not_found"}
+            (
+                {
+                    "task_id": execution.id,
+                    "status": execution.status,
+                    "total_count": execution.total_count,
+                    "success_count": execution.success_count,
+                    "failed_count": execution.failed_count,
+                }
+                if (execution := execution_map.get(task_id))
+                else {"task_id": task_id, "status": "not_found"}
+            )
             for task_id in normalized_task_ids
         ],
     }
@@ -1450,10 +1547,42 @@ def get_automation_execution_detail_local(data: dict, actor_context: dict):
         task_id = int((data or {}).get("task_id"))
     except (TypeError, ValueError):
         return {"result": False, "message": "task_id 必须是任务 ID"}
-    execution = _team_owned_queryset(JobExecution, actor["authorized_team_ids"]).filter(id=task_id).first()
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    execution = (
+        _filter_automation_queryset(
+            _team_owned_queryset(JobExecution, actor["authorized_team_ids"]),
+            actor,
+            "job_execution",
+            actor["authorized_team_ids"],
+        )
+        .filter(id=task_id)
+        .first()
+    )
     if execution is None:
         return {"result": False, "message": job_message(None, "error.task_not_found_or_denied", "Task not found or access denied")}
-    return {"result": True, "data": _build_job_detail_payload(execution, include_sensitive=True)}
+    payload = _build_job_detail_payload(execution, include_sensitive=True)
+    if is_automation_team_scoped_actor(actor):
+        return {"result": True, "data": payload}
+    user = load_actor_user(actor)
+    team_id = next(iter(actor["authorized_team_ids"]), None)
+    if execution.script_id and not job_instance_allowed(user, team_id, "script", execution.script, operate=False):
+        payload["script_content"] = ""
+    if execution.target_source == "manual":
+        visible_targets = []
+        target_ids = [item.get("target_id") for item in execution.target_list or [] if isinstance(item, dict) and item.get("target_id")]
+        targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
+        for item in payload.get("target_list") or []:
+            target = targets.get(item.get("target_id") if isinstance(item, dict) else None)
+            if target is not None and job_instance_allowed(user, team_id, "target", target, operate=False):
+                visible_targets.append(item)
+        payload["target_list"] = visible_targets
+        payload["execution_results"] = filter_manual_execution_results(
+            payload.get("execution_results"),
+            denied_manual_target_ids(user, team_id, execution.target_list),
+        )
+    return {"result": True, "data": payload}
 
 
 def cancel_automation_execution_local(data: dict, actor_context: dict):
@@ -1465,6 +1594,18 @@ def cancel_automation_execution_local(data: dict, actor_context: dict):
         task_id = int((data or {}).get("task_id"))
     except (TypeError, ValueError):
         return {"result": False, "message": "task_id 必须是任务 ID"}
+    denied = _automation_user_denied(actor)
+    if denied is not None:
+        return denied
+    execution = _team_owned_queryset(JobExecution, actor["authorized_team_ids"]).filter(id=task_id).first()
+    if execution is None or (
+        not is_automation_team_scoped_actor(actor)
+        and not any(
+            actor_instance_allowed(_automation_permission_actor(actor, team_id), "job_execution", execution, operate=True)
+            for team_id in actor["authorized_team_ids"]
+        )
+    ):
+        return {"result": False, "message": job_message(None, "error.task_not_found_or_denied", "Task not found or access denied")}
     try:
         execution, message = request_execution_cancel(
             task_id,
