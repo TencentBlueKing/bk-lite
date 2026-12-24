@@ -178,6 +178,13 @@ test('prepare skips are explained against the canvas before they are shown', () 
   assert.equal(sentence(filterOnly[0]).includes('已被去掉'), false);
 });
 
+test('a pending user param is not a canvas skip sentence', () => {
+  assert.equal(
+    sentence({ i: 'draft-6', name: '分类下模型实例数', reason: 'param-required' }),
+    '',
+  );
+});
+
 test('an unmatched group says the widget did not join and the rest was written', () => {
   const added = sentence({
     i: 'card-new',

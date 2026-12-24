@@ -17,6 +17,7 @@ import {
   type ScreenProposalItem,
 } from '@/app/ops-analysis/utils/applyScreenProposal';
 import type { ProposalSkip } from '@/app/ops-analysis/utils/proposalSkipNotice';
+import { untouchedNodesChanged } from '@/app/ops-analysis/utils/untouchedCanvasWrite';
 
 export interface AcceptScreenAiWriteInput {
   shareMode: boolean;
@@ -32,7 +33,7 @@ export interface AcceptScreenAiWriteInput {
 }
 
 export type AcceptScreenAiWriteResult =
-  | { ok: false; reason: 'locked' | 'target' | 'schema' | 'proposal' }
+  | { ok: false; reason: 'locked' | 'target' | 'schema' | 'proposal' | 'scope' }
   | { ok: true; changed: false; skips: ProposalSkip[] }
   | {
     ok: true;
@@ -90,7 +91,13 @@ export const acceptScreenAiWrite = (input: AcceptScreenAiWriteInput): AcceptScre
     viewSets = syncScreenFilterBindings({ ...viewSets, filters }, filters, [...dataSources]);
   }
   const nextDocument: ScreenEditDocument = { viewSets, filters };
-  if (sameDocument(input.document, nextDocument)) {
+  const valuesChanged = input.proposal.filterValues
+    && JSON.stringify(input.filterValues || {}) !== JSON.stringify(applied.filterValues);
+  const mentioned = new Set((input.proposal.items || []).map(itemId).filter(Boolean));
+  if (untouchedNodesChanged(input.document.viewSets.items, nextDocument.viewSets.items, mentioned)) {
+    return { ok: false, reason: 'scope' };
+  }
+  if (!valuesChanged && sameDocument(input.document, nextDocument)) {
     return { ok: true, changed: false, skips: applied.skips };
   }
   const base = input.editing && input.session

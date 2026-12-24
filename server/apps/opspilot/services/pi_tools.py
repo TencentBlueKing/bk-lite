@@ -70,6 +70,44 @@ from apps.opspilot.services.tool_policies.tool_runtime import (
 )
 from apps.opspilot.utils.pending_question import EXPIRED_RESULT_FILE, KIND_LIMIT_CONTINUE, RESULT_PREVIEW, allows_user_questions, deserialize_evidence
 
+_CANVAS_WRITE_TOOLS = frozenset({"prepare_dashboard_proposal", "prepare_screen_proposal"})
+
+
+def _canvas_payload(text: str) -> dict | None:
+    raw = str(text or "").strip()
+    if not raw.startswith("{"):
+        return None
+    try:
+        payload = json.loads(raw)
+    except (TypeError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _canvas_tool_requests_stop(name: str, text: str) -> bool:
+    if name not in _CANVAS_WRITE_TOOLS:
+        return False
+    payload = _canvas_payload(text)
+    if not payload:
+        return False
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    action = data.get("action") or payload.get("action")
+    reason = data.get("reason") or payload.get("reason")
+    return action == "stop" or reason == "already_delivered"
+
+
+def _canvas_stop_notice(name: str, text: str) -> str:
+    from apps.opspilot.metis.llm.tools.ops_analysis_dashboard.canvas_closeout import canvas_delivery_notice
+
+    payload = _canvas_payload(text) or {}
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    if data.get("delivered") is True or payload.get("delivered") is True or data.get("pageAction") or payload.get("pageAction"):
+        notice = canvas_delivery_notice([ToolMessage(content=text, name=name, tool_call_id="canvas-closeout")])
+        return notice or "方案已交给当前页面，尚未确认应用，也尚未保存。"
+    if (data.get("reason") or payload.get("reason")) == "already_delivered":
+        return "这一次请求已经送过页面动作。"
+    return "画布方案已收口，请查看当前页面。"
+
 
 def _credential_stop_tool(server_name: str, sentence: str) -> StructuredTool:
     safe = "".join(ch if ch.isalnum() or ch in "-_" else "_" for ch in server_name).strip("_") or "tool"
@@ -691,6 +729,10 @@ class ToolSession:
         self._submitted_python: set[str] = set()
         self._latest_inventory = []
         self._failures = set()
+        self._canvas_flushed = False
+        self._canvas_closed = False
+        self._canvas_notice = None
+        self._independent_tool_called = False
         pending = self.config["configurable"].get("pending_question") or {}
         self.messages = deserialize_evidence(pending.get("evidence_messages")) + [HumanMessage(content=request.user_message)]
         self.evidence = []
@@ -758,6 +800,9 @@ class ToolSession:
 
     async def __aexit__(self, *exc):
         try:
+            extra = self.request.extra_config or {}
+            if isinstance(extra.get("dashboard_canvas"), dict) or isinstance(extra.get("screen_canvas"), dict):
+                self._flush_held_canvas_delivery()
             if self.workspace:
                 await self.workspace.close(publish=not exc or exc[0] is None)
         finally:
@@ -773,9 +818,23 @@ class ToolSession:
             return None
         return "平台尚未收到本次任务的附件发布回执。请核对原任务和已有结果，自行判断是否继续。无法交付时请说明阻碍。"
 
+    def flush_held_canvas_delivery(self):
+        extra = self.request.extra_config or {}
+        if not isinstance(extra.get("dashboard_canvas"), dict) and not isinstance(extra.get("screen_canvas"), dict):
+            return
+        self._flush_held_canvas_delivery()
+
     def finalize_answer(self, text: str) -> str:
+        self._flush_held_canvas_delivery()
         if self.terminal is not None:
             return self.terminal
+        if self._canvas_notice:
+            spoken = (text or "").strip()
+            if self._independent_tool_called and spoken:
+                if self._canvas_notice in text:
+                    return text
+                return f"{self._canvas_notice}\n\n{spoken}"
+            return self._canvas_notice
         if self.expects_file and not self.published_file:
             text = "本轮未取得附件发布回执，暂时没有可下载的文件。"
             if self._report:
@@ -795,6 +854,69 @@ class ToolSession:
                     return notice
             return "本轮没有提交作业，请核实目标和授权。"
         return text
+
+    def _gate_canvas_tools(self):
+        extra = self.request.extra_config or {}
+        screen = isinstance(extra.get("screen_canvas"), dict)
+        dashboard = isinstance(extra.get("dashboard_canvas"), dict)
+        if not screen and not dashboard:
+            return
+        from apps.operation_analysis.services.analysis_ai_harness import (
+            ANALYSIS_TOOLS,
+            CHOICE_TOOL,
+            ToolExecutionPlan,
+            ToolExecutionStep,
+            ensure_dashboard_prepare_follows_search,
+        )
+
+        names = set(self._handlers)
+        planned = [name for name in names if name in ANALYSIS_TOOLS or name == CHOICE_TOOL]
+        if not planned:
+            return
+        gated = ensure_dashboard_prepare_follows_search(
+            ToolExecutionPlan(goal="本轮", steps=[ToolExecutionStep(objective="本轮", tools=planned)]),
+            names,
+            max_steps=8,
+            user_message=self.request.user_message,
+            screen_canvas=screen,
+            on_canvas=True,
+            config=self.config,
+        )
+        allowed = {tool for step in gated.steps for tool in step.tools}
+        blocked = (ANALYSIS_TOOLS | {CHOICE_TOOL}) - allowed
+        if not blocked:
+            return
+        for name in blocked:
+            self._handlers.pop(name, None)
+        self.tools = [spec for spec in self.tools if spec.get("name") not in blocked]
+
+    def _flush_held_canvas_delivery(self):
+        if self._canvas_flushed:
+            return
+        self._canvas_flushed = True
+        extra = self.request.extra_config or {}
+        if not isinstance(extra.get("dashboard_canvas"), dict) and not isinstance(extra.get("screen_canvas"), dict):
+            return
+        try:
+            from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import flush_held_analysis_tool_message
+
+            message = flush_held_analysis_tool_message(self.config)
+        except Exception as exc:
+            logger.warning("event=analysis_hold_flush_failed failed_stage=flush error_type=%s", type(exc).__name__)
+            return
+        if message is None:
+            return
+        from apps.opspilot.metis.llm.tools.ops_analysis_dashboard.canvas_closeout import canvas_delivery_notice
+
+        call_id = message.tool_call_id
+        self._emit_sync("host_tool_start", {"id": call_id, "name": message.name, "args": {}})
+        self._emit_sync(
+            "host_tool_end",
+            {"id": call_id, "name": message.name, "content": message.text, "is_error": False},
+        )
+        self._canvas_closed = True
+        if self._canvas_notice is None:
+            self._canvas_notice = canvas_delivery_notice([message]) or "方案已交给当前页面，尚未确认应用，也尚未保存。"
 
     def _finish(self, messages):
         self.messages.extend(message for message in messages if isinstance(message, ToolMessage))
@@ -876,6 +998,7 @@ class ToolSession:
             self._handlers[tool.name] = tool
             spec["active"] = tool.name in initial or tool.name in {"request_user_choice", "knowledge_retrieve"}
             self.tools.append(spec)
+        self._gate_canvas_tools()
         self._restore_evidence()
         if self._handlers or self.workspace.skills:
             for spec in self.workspace.tools():
@@ -1099,6 +1222,16 @@ class ToolSession:
 
         if self.terminal is not None or not call_id or call_id in self._invoked or (name not in self._handlers and name not in self._file_tools):
             return {"content": "本轮不可调用该工具。", "error": True, "stop": True}
+        if self._canvas_closed and name in _CANVAS_WRITE_TOOLS:
+            content = json.dumps(
+                {
+                    "success": False,
+                    "error": "这一次请求已经送过页面动作。",
+                    "data": {"ok": False, "reason": "already_delivered", "action": "stop"},
+                },
+                ensure_ascii=False,
+            )
+            return await self._record_result(name, args, call_id, ToolMessage(content=content, name=name, tool_call_id=call_id))
         self._invoked.add(call_id)
         call = {"name": name, "args": args, "id": call_id}
         if self.workspace.sandbox._root is not None:
@@ -1138,7 +1271,12 @@ class ToolSession:
             result = ToolMessage(content=self.terminal or "工具调用超时。", name=name, tool_call_id=call_id, status="error")
         except Exception as exc:
             logger.warning("event=pi_tool_failed failed_stage=invoke error_type=%s", type(exc).__name__)
-            result = ToolMessage(content="工具调用失败，请检查输入与连接配置。", name=name, tool_call_id=call_id, status="error")
+            result = ToolMessage(
+                content=f"工具 {name} 调用失败，请检查输入与连接配置。",
+                name=name,
+                tool_call_id=call_id,
+                status="error",
+            )
         return await self._record_result(name, args, call_id, result)
 
     async def _offload_result(self, call_id: str, result: ToolMessage) -> ToolMessage:
@@ -1153,13 +1291,21 @@ class ToolSession:
             saved.response_metadata = {**result.response_metadata, RESULT_PREVIEW: result.text[:512]}
         return saved
 
-    async def _record_result(self, name, args, call_id, result):
-        from apps.opspilot.metis.llm.chain.report_renderers import TOOL_RESULT_TO_CAPABILITY
+    def _as_tool_message(self, name, call_id, result):
+        if isinstance(result, ToolMessage):
+            return result
+        return ToolMessage(content=str(result), name=name, tool_call_id=call_id)
 
+    def _mark_independent_analysis_tool(self, name):
+        extra = self.request.extra_config or {}
+        if isinstance(extra.get("dashboard_canvas"), dict) or isinstance(extra.get("screen_canvas"), dict):
+            from apps.operation_analysis.services.analysis_ai_harness import ANALYSIS_TOOLS, CHOICE_TOOL
+
+            if name not in ANALYSIS_TOOLS and name != CHOICE_TOOL:
+                self._independent_tool_called = True
+
+    def _remember_job_inventory(self, name, result):
         scope = self.config["configurable"]
-        if not isinstance(result, ToolMessage):
-            result = ToolMessage(content=str(result), name=name, tool_call_id=call_id)
-        text = result.text
         if name in INVENTORY_TOOLS and (scope.get("_job_target_selection_step") or scope.get("_opspilot_target_lookup_source")):
             self._latest_inventory.append(result)
             targets = inventory_targets(self._latest_inventory, node_type=scope.get("_opspilot_target_node_type", ""))
@@ -1168,30 +1314,38 @@ class ToolSession:
                 scope["_opspilot_target_lookup_id"] = targets[0]["id"]
         if name == JOB_TOOL and isinstance(result.artifact, dict) and result.artifact.get("resource_lookup_source"):
             scope.setdefault("_opspilot_target_lookup_source", result.artifact["resource_lookup_source"])
+
+    async def _emit_job_script_output(self, name, call_id, result):
         if name in {"job_mgmt_run_custom", "job_mgmt_run_library", "job_mgmt_query"} and isinstance(result.artifact, dict):
             from apps.opspilot.services.job_tool_service import latest_display_payload
 
             if payload := latest_display_payload(result.artifact.get("task_id"), memory_only=True):
                 await self.emit("job_script_output", {**payload, "tool_call_id": call_id})
-        if capability := TOOL_RESULT_TO_CAPABILITY.get(name):
-            try:
-                data = json.loads(text)
-            except ValueError:
-                data = None
-            if isinstance(data, dict) and data.get("_report_emitted_capability") != capability:
-                await self.business._aemit_report_event(capability, data, self.config)
-        if name == "generate_attachment_file":
-            from apps.opspilot.metis.llm.common.tool_receipts import attachment_delivery_receipt
 
-            if receipt := attachment_delivery_receipt([result]):
-                # Only the delivery channel receives the signed URL.
-                self.published_file = True
-                summary = "文件已生成：" + receipt.filename
-                self.messages.append(result.model_copy(update={"content": summary}))
-                return {"content": summary, "artifact": asdict(receipt), "error": False, "stop": False}
-        if name not in {"read_file", "grep"}:
-            result = await self._offload_result(call_id, result)
-        self.messages.append(result)
+    async def _emit_capability_report(self, capability, text):
+        if not capability:
+            return
+        try:
+            data = json.loads(text)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and data.get("_report_emitted_capability") != capability:
+            await self.business._aemit_report_event(capability, data, self.config)
+
+    def _deliver_generated_attachment(self, name, result):
+        if name != "generate_attachment_file":
+            return None
+        from apps.opspilot.metis.llm.common.tool_receipts import attachment_delivery_receipt
+
+        if receipt := attachment_delivery_receipt([result]):
+            # Only the delivery channel receives the signed URL.
+            self.published_file = True
+            summary = "文件已生成：" + receipt.filename
+            self.messages.append(result.model_copy(update={"content": summary}))
+            return {"content": summary, "artifact": asdict(receipt), "error": False, "stop": False}
+        return None
+
+    async def _apply_recorded_question(self, capability):
         question = finalize_tool_question(messages=self.messages, config=self.config)
         if question:
             self.answer = question
@@ -1200,24 +1354,63 @@ class ToolSession:
             output = []
             if await self.business._run_pending_k8s_repair_workflow(self.messages, self.config, output_messages=output):
                 self._finish(output)
-        vault_denial = chat_vault_stop_in(text)
+
+    def _recorded_result_failed(self, name, result, full_text, vault_denial):
         native_python = _native_python(self._handlers.get(name))
-        failed = result.status == "error" or is_tool_result_failure(text) or bool(vault_denial)
+        failed = result.status == "error" or is_tool_result_failure(full_text) or bool(vault_denial)
         if failed and native_python and result.status == "success" and not vault_denial:
             # Successful scripts may print log summaries. Preserve JSON errors and terminal denials.
-            failed = text.lstrip().startswith("{") or is_terminal_tool_failure(text, result.status)
+            failed = full_text.lstrip().startswith("{") or is_terminal_tool_failure(full_text, result.status)
+        return failed
+
+    def _remember_tool_failure(self, name, args, result, full_text, failed):
+        if not (failed and self.terminal is None and (not self.business.replay or self._report)):
+            return
+        native_python = _native_python(self._handlers.get(name))
+        child = result.status == "error" and native_python
+        if name in _CANVAS_WRITE_TOOLS:
+            from apps.opspilot.metis.llm.common.tool_receipts import tool_receipt_fingerprint
+
+            fingerprint = tool_receipt_fingerprint(json.dumps(args, ensure_ascii=False, sort_keys=True), result, failed=True)
+        else:
+            fingerprint = (name, json.dumps(args, ensure_ascii=False, sort_keys=True), full_text)
+        if self._report and fingerprint in self._failures:
+            self.terminal = f"作业 #{self._report.task_id} 已返回，报告处理重复失败。回复「继续」可沿用这份回执。"
+        elif fingerprint in self._failures:
+            self.terminal = "本轮没有提交作业，请核实目标和授权。" if self.target_operation else "相同工具调用重复失败，已停止执行。"
+        elif is_terminal_tool_failure(full_text, result.status, child_process=child):
+            self.terminal = chat_vault_stop_sentence(self.request.locale) if name.endswith("_credential_stop") else "工具访问受阻，请检查权限或连接配置。"
+        self._failures.add(fingerprint)
+
+    def _close_canvas_after_result(self, name, full_text):
+        if _canvas_tool_requests_stop(name, full_text):
+            self._canvas_closed = True
+            if self._canvas_notice is None:
+                self._canvas_notice = _canvas_stop_notice(name, full_text)
+
+    async def _record_result(self, name, args, call_id, result):
+        from apps.opspilot.metis.llm.chain.report_renderers import TOOL_RESULT_TO_CAPABILITY
+
+        result = self._as_tool_message(name, call_id, result)
+        self._mark_independent_analysis_tool(name)
+        text = result.text
+        full_text = text
+        self._remember_job_inventory(name, result)
+        await self._emit_job_script_output(name, call_id, result)
+        capability = TOOL_RESULT_TO_CAPABILITY.get(name)
+        await self._emit_capability_report(capability, text)
+        if delivered := self._deliver_generated_attachment(name, result):
+            return delivered
+        if name not in {"read_file", "grep"} | _CANVAS_WRITE_TOOLS:
+            result = await self._offload_result(call_id, result)
+        self.messages.append(result)
+        await self._apply_recorded_question(capability)
+        vault_denial = chat_vault_stop_in(full_text)
+        failed = self._recorded_result_failed(name, result, full_text, vault_denial)
         if vault_denial:
             self.terminal = vault_denial
             return {"content": vault_denial, "error": True, "stop": True}
-        if failed and self.terminal is None and (not self.business.replay or self._report):
-            child = result.status == "error" and native_python
-            fingerprint = (name, json.dumps(args, ensure_ascii=False, sort_keys=True), text)
-            if self._report and fingerprint in self._failures:
-                self.terminal = f"作业 #{self._report.task_id} 已返回，报告处理重复失败。回复「继续」可沿用这份回执。"
-            elif fingerprint in self._failures:
-                self.terminal = "本轮没有提交作业，请核实目标和授权。" if self.target_operation else "相同工具调用重复失败，已停止执行。"
-            elif is_terminal_tool_failure(text, result.status, child_process=child):
-                self.terminal = chat_vault_stop_sentence(self.request.locale) if name.endswith("_credential_stop") else "工具访问受阻，请检查权限或连接配置。"
-            self._failures.add(fingerprint)
+        self._remember_tool_failure(name, args, result, full_text, failed)
+        self._close_canvas_after_result(name, full_text)
         localized = _localize_result(result, self.request.locale)
         return {"content": localized.text or json.dumps(localized.content, ensure_ascii=False), "error": failed, "stop": self.terminal is not None}

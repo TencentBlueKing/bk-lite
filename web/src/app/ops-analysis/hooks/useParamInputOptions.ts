@@ -84,7 +84,7 @@ export const useParamInputOptions = (
     }
     if (inputConfig.optionsSource.type === 'static') {
       const options = inputConfig.optionsSource.staticItems;
-      return options.length ? { status: 'success', options } : { status: 'error', options: [] };
+      return { status: 'success', options };
     }
     if (optionsBlocked) return { status: 'blocked', options: [] };
     return { status: 'loading', options: [] };

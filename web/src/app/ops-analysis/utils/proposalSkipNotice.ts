@@ -179,9 +179,10 @@ const labelOf = (item: { i?: string; name?: string }) => {
 };
 
 export const proposalSkipMessageParts = (
-  skip: ProposalSkip,
+  skip: Pick<ProposalSkip, 'i' | 'name' | 'kept' | 'ref' | 'path' | 'removed'> & { reason?: string },
 ): Array<{ key: string; values: Record<string, string> }> => {
-  const keys = NOTICE_KEYS[skip.reason];
+  const keys = skip.reason ? NOTICE_KEYS[skip.reason as ProposalSkipReason] : undefined;
+  if (!keys) return [];
   const parts: Array<{ key: string; values: Record<string, string> }> = [{
     key: skip.kept ? keys.kept : keys.added,
     values: { label: labelOf(skip), ref: skip.ref || '', path: skip.path || '' },

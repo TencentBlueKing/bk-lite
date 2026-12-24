@@ -298,3 +298,61 @@ test('an illegal design size is skipped and a legal background still applies', (
   assert.equal(result.viewSets.items.find((item) => item.id === 'cpu' && 'x' in item)?.x, 100);
   assert.equal(result.skips.some((skip) => skip.reason === 'screen-viewport-invalid'), true);
 });
+
+test('a title and height delta keeps valueConfig and the other geometry', () => {
+  const source = canvas();
+  const alarm = source.items.find((item) => item.id === 'alarm');
+  assert.ok(alarm && 'valueConfig' in alarm);
+  const result = apply(source, {
+    schemaVersion: '1.0',
+    items: [{ id: 'alarm', title: '故障列表', h: 480 }],
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const next = result.viewSets.items.find((item) => item.id === 'alarm');
+  assert.equal(next && 'title' in next ? next.title : '', '故障列表');
+  assert.equal(next && 'h' in next ? next.h : 0, 480);
+  assert.equal(next && 'x' in next ? next.x : -1, alarm && 'x' in alarm ? alarm.x : -1);
+  assert.equal(next && 'y' in next ? next.y : -1, alarm && 'y' in alarm ? alarm.y : -1);
+  assert.equal(next && 'w' in next ? next.w : 0, alarm && 'w' in alarm ? alarm.w : 0);
+  assert.deepEqual(next && 'valueConfig' in next ? next.valueConfig : {}, alarm && 'valueConfig' in alarm ? alarm.valueConfig : {});
+});
+
+test('new data widgets without coordinates do not stack, and an explicit coordinate stays', () => {
+  const viewSets = buildDefaultScreenViewSets();
+  viewSets.items = [];
+  let sequence = 0;
+  const result = applyScreenProposal({
+    viewSets,
+    filters: [],
+    proposal: {
+      schemaVersion: '1.0',
+      items: [
+        { chartType: 'single', title: '主机总数', valueConfig: { chartType: 'single', dataSource: 1, selectedFields: ['value'] } },
+        { chartType: 'pie', title: '资源类型分布', valueConfig: { chartType: 'pie', dataSource: 2, dimensionField: 'type', valueField: 'value' } },
+        { chartType: 'bar', title: '各业务资源数量', valueConfig: { chartType: 'bar', dataSource: 3, dimensionField: 'biz', valueField: 'value' } },
+        { chartType: 'line', title: '资源增长趋势', x: 1200, y: 640, valueConfig: { chartType: 'line', dataSource: 4, dimensionField: 'day', valueField: 'value' } },
+      ],
+    },
+    allocateId: (preferred, used) => {
+      const next = preferred && !used.has(preferred) ? preferred : `widget-${sequence}`;
+      sequence += 1;
+      return next;
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const widgets = result.viewSets.items.filter((item) => item.kind === 'widget');
+  const spots = widgets.map((item) => `${item.x},${item.y}`);
+  assert.equal(new Set(spots).size, widgets.length);
+  const pinned = widgets.find((item) => 'title' in item && item.title === '资源增长趋势');
+  assert.equal(pinned && 'x' in pinned ? pinned.x : 0, 1200);
+  assert.equal(pinned && 'y' in pinned ? pinned.y : 0, 640);
+  const width = viewSets.viewport.width;
+  const height = viewSets.viewport.height;
+  widgets.forEach((item) => {
+    assert.ok(item.x >= 0 && item.y >= 0);
+    assert.ok(item.x + item.w <= width);
+    assert.ok(item.y + item.h <= height);
+  });
+});

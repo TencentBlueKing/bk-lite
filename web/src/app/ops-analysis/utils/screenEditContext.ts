@@ -1,3 +1,4 @@
+import type { CanvasWriteReceipt } from './analysisTurnNotice';
 import { PAGE_CONTEXT_TEXT_BUDGET } from '@/components/ai-page-context/types';
 import type { AiContextSection } from '@/components/ai-page-context/types';
 import type { FilterValue } from '@/app/ops-analysis/types/dashBoard';
@@ -11,10 +12,15 @@ export type ScreenContextMode = 'view' | 'edit' | 'share' | 'playback';
 
 export interface ScreenEditSnapshotInput {
   screenId?: string | number;
+  lastWrite?: CanvasWriteReceipt;
+  canvasRevision?: number;
+  sessionEpoch?: string;
+  requestTurn?: number;
   name?: string;
   mode?: ScreenContextMode;
   viewSets: ScreenViewSets;
   filterValues?: Record<string, FilterValue>;
+  selectedItemId?: string | null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => (
@@ -25,12 +31,14 @@ const hasSavedValue = (value: unknown) => (
   value !== undefined && value !== null && value !== '' && !(Array.isArray(value) && value.length === 0)
 );
 
-const savedParams = (raw: unknown): { name: string; value: unknown }[] => {
+const savedParams = (raw: unknown): { name: string; value: unknown; alias_name?: string }[] => {
   if (!Array.isArray(raw)) return [];
-  const params: { name: string; value: unknown }[] = [];
+  const params: { name: string; value: unknown; alias_name?: string }[] = [];
   for (const item of raw) {
     if (!isRecord(item) || typeof item.name !== 'string' || !item.name || !hasSavedValue(item.value)) continue;
-    params.push({ name: item.name, value: item.value });
+    const entry: { name: string; value: unknown; alias_name?: string } = { name: item.name, value: item.value };
+    if (typeof item.alias_name === 'string' && item.alias_name.trim()) entry.alias_name = item.alias_name;
+    params.push(entry);
   }
   return params;
 };
@@ -44,7 +52,7 @@ const itemName = (item: ScreenItem) => {
 const serializeEditSnapshot = (input: ScreenEditSnapshotInput) => JSON.stringify({
   snapshotVersion: '1.0',
   screenId: input.screenId ?? '',
-  mode: input.mode === 'edit' ? 'edit' : 'view',
+  mode: input.mode || 'view',
   name: input.name || '',
   viewport: input.viewSets.viewport,
   items: input.viewSets.items,
@@ -55,10 +63,10 @@ const serializeEditSnapshot = (input: ScreenEditSnapshotInput) => JSON.stringify
 
 /**
  * 当前大屏用一个版本化 JSON 快照进入 page_context。
- * 分享页和轮播不发布可写快照。换一张大屏就换成那张的内容。
+ * 分享页和轮播也发布快照，并带上只读 mode，后端据此拒绝写入。
+ * 换一张大屏就换成那张的内容。
  */
 export const screenContextSections = (input: ScreenEditSnapshotInput): AiContextSection[] => {
-  if (input.mode === 'share' || input.mode === 'playback') return [];
   if (input.screenId == null || input.screenId === '') return [];
   let content = serializeEditSnapshot(input);
   if (content.length > PAGE_CONTEXT_TEXT_BUDGET - DISPLAY_RESERVE) {
@@ -71,6 +79,9 @@ export const screenContextSections = (input: ScreenEditSnapshotInput): AiContext
       kind: isScreenWidgetItem(item) ? 'widget' : item.kind,
       name: itemName(item),
     };
+    for (const key of ['x', 'y', 'w', 'h'] as const) {
+      if (typeof item[key] === 'number' && Number.isFinite(item[key])) entry[key] = item[key];
+    }
     if (isScreenWidgetItem(item)) {
       entry.chartType = item.chartType;
       const dataSource = item.valueConfig?.dataSource;
@@ -79,6 +90,12 @@ export const screenContextSections = (input: ScreenEditSnapshotInput): AiContext
       }
       const params = savedParams(item.valueConfig?.dataSourceParams);
       if (params.length) entry.params = params;
+      if (typeof item.valueConfig?.dimensionField === 'string' && item.valueConfig.dimensionField) {
+        entry.dimensionField = item.valueConfig.dimensionField;
+      }
+      if (typeof item.valueConfig?.valueField === 'string' && item.valueConfig.valueField) {
+        entry.valueField = item.valueConfig.valueField;
+      }
     }
     return [entry];
   });
@@ -95,8 +112,13 @@ export const screenContextSections = (input: ScreenEditSnapshotInput): AiContext
       priority: 110,
       content: JSON.stringify({
         screenId: input.screenId ?? '',
-        mode: input.mode === 'edit' ? 'edit' : 'view',
+        mode: input.mode || 'view',
         items: targets,
+        lastWrite: input.lastWrite,
+        ...(input.canvasRevision != null ? { canvasRevision: input.canvasRevision } : {}),
+        ...(input.sessionEpoch ? { sessionEpoch: input.sessionEpoch } : {}),
+        ...(input.requestTurn != null ? { requestTurn: input.requestTurn } : {}),
+        ...(input.selectedItemId ? { selectedItemId: input.selectedItemId } : {}),
       }),
     },
   ];

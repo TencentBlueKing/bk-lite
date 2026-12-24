@@ -188,11 +188,19 @@ def prepare_screen_proposal(proposal, team_id, user_info=None, utterance="", can
     verified_team = verify_dashboard_request(_internal_auth, team_id, "prepare_screen_proposal", user_info)
     body = _bounded_screen_proposal(proposal)
     group_ids = _dashboard_group_ids(verified_team, user_info)
+    from apps.operation_analysis.services.dashboard_proposal_service import load_declared_option_rows
+
+    identity = user_info if isinstance(user_info, dict) else {}
+
+    def option_rows(source_id, source_ref, query):
+        return load_declared_option_rows(source_id, source_ref, query, team_id=verified_team, user_info=identity)
+
     return prepare(
         body,
         list_visible_briefs(verified_team, group_ids),
         canvas=canvas if isinstance(canvas, dict) else None,
         utterance=utterance or "",
+        option_rows=option_rows,
     )
 
 
@@ -206,6 +214,9 @@ def resolve_dashboard_data_origin(
     conversation_key="",
     editing_dashboard_id=None,
     edit_state_too_long=False,
+    canvas_id=None,
+    surface="",
+    task_seq=None,
     _internal_auth=None,
 ):
     from apps.operation_analysis.services.dashboard_datasource_acquisition import actor_for_user_info
@@ -223,4 +234,7 @@ def resolve_dashboard_data_origin(
         conversation_key=conversation_key or "",
         editing_dashboard_id=editing_dashboard_id,
         edit_state_too_long=edit_state_too_long is True,
+        canvas_id=canvas_id,
+        surface=surface or "",
+        task_seq=task_seq,
     )

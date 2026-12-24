@@ -198,6 +198,26 @@ const applyScroll = (
   return next;
 };
 
+const sameStoredSource = (stored: ValueConfig | undefined, proposal: ValueConfig | undefined) => {
+  if (!proposal || !hasOwn(proposal, 'dataSource')) return true;
+  const current = stored?.dataSource == null ? '' : String(stored.dataSource);
+  const next = proposal.dataSource == null ? '' : String(proposal.dataSource);
+  return current === next;
+};
+
+const overlayScreenParams = (
+  stored: ValueConfig['dataSourceParams'],
+  proposal: ValueConfig['dataSourceParams'],
+): ValueConfig['dataSourceParams'] => {
+  const proposalByName = new Map((proposal || []).map((param) => [param.name, param]));
+  return (stored || []).map((param) => {
+    const next = proposalByName.get(param.name);
+    if (!next) return param;
+    const inputConfig = hasOwn(next, 'inputConfig') ? next.inputConfig : param.inputConfig;
+    return { ...param, ...next, name: param.name, inputConfig };
+  });
+};
+
 const mergeWidgetConfig = (
   stored: ValueConfig | undefined,
   proposal: ScreenProposalItem,
@@ -206,12 +226,22 @@ const mergeWidgetConfig = (
   existed: boolean,
   skips: ProposalSkip[],
 ): ValueConfig => {
+  const proposalConfig = proposal.valueConfig || {};
   const merged = omitForeignChartTypeFields({
     ...(stored || {}),
-    ...(proposal.valueConfig || {}),
+    ...proposalConfig,
     chartType,
     ...(isSceneWidgetType(chartType) ? { sceneWidgetType: chartType } : {}),
   }, chartType);
+  if (!sameStoredSource(stored, proposalConfig)) {
+    if (Array.isArray(proposalConfig.dataSourceParams)) {
+      merged.dataSourceParams = proposalConfig.dataSourceParams;
+    } else {
+      delete merged.dataSourceParams;
+    }
+  } else if (Array.isArray(proposalConfig.dataSourceParams)) {
+    merged.dataSourceParams = overlayScreenParams(stored?.dataSourceParams, proposalConfig.dataSourceParams);
+  }
   return applyScroll(merged, proposal.valueConfig, chartType, label, existed, skips);
 };
 
@@ -529,6 +559,49 @@ const updateChrome = (
   return next;
 };
 
+const boxOf = (item: ScreenItem) => ({
+  x: item.x,
+  y: item.y,
+  w: item.w,
+  h: item.h,
+});
+
+const overlaps = (left: { x: number; y: number; w: number; h: number }, right: { x: number; y: number; w: number; h: number }) => (
+  left.x < right.x + right.w
+  && left.x + left.w > right.x
+  && left.y < right.y + right.h
+  && left.y + left.h > right.y
+);
+
+const isDataWidget = (item: ScreenItem) => item.kind === 'widget';
+
+/** 只排没有给出坐标的新数据组件。已有组件、显式坐标和装饰叠层保持原位。 */
+const placeUnpinnedWidgets = (fresh: ScreenItem[], existing: ScreenItem[], unpinned: Set<string>, viewport: { width?: number; height?: number }) => {
+  const width = viewport.width && viewport.width > 0 ? viewport.width : 1920;
+  const height = viewport.height && viewport.height > 0 ? viewport.height : 1080;
+  const margin = 24;
+  const occupied = existing.filter(isDataWidget).map(boxOf);
+  fresh.forEach((item) => {
+    if (!unpinned.has(item.id) || !isDataWidget(item)) return;
+    const w = Math.min(item.w, Math.max(width - margin * 2, 1));
+    const h = Math.min(item.h, Math.max(height - margin * 2, 1));
+    let placed = false;
+    for (let y = margin; y + h <= height - margin && !placed; y += 24) {
+      for (let x = margin; x + w <= width - margin; x += 24) {
+        const box = { x, y, w, h };
+        if (occupied.some((other) => overlaps(box, other))) continue;
+        item.x = x;
+        item.y = y;
+        item.w = w;
+        item.h = h;
+        occupied.push(box);
+        placed = true;
+        break;
+      }
+    }
+  });
+};
+
 export const applyScreenProposal = (input: ApplyScreenProposalInput): ApplyScreenProposalResult => {
   const proposal = input.proposal;
   if (!proposal || proposal.schemaVersion !== SCREEN_PROPOSAL_SCHEMA_VERSION) {
@@ -563,6 +636,7 @@ export const applyScreenProposal = (input: ApplyScreenProposalInput): ApplyScree
   const removed = new Set<string>();
   const replacements = new Map<string, ScreenItem>();
   const added: ScreenItem[] = [];
+  const unpinned = new Set<string>();
 
   for (const raw of proposal.items || []) {
     if (!isRecord(raw)) {
@@ -643,6 +717,7 @@ export const applyScreenProposal = (input: ApplyScreenProposalInput): ApplyScree
       const nextId = input.allocateId(id || undefined, used);
       used.add(nextId);
       const title = proposalItem.title || proposalItem.name || created.title;
+      if (readPx(proposalItem.x) == null && readPx(proposalItem.y) == null) unpinned.add(nextId);
       added.push({
         ...withGeometry(created, proposalItem),
         id: nextId,
@@ -673,6 +748,7 @@ export const applyScreenProposal = (input: ApplyScreenProposalInput): ApplyScree
     if (created) added.push(created);
   }
 
+  placeUnpinnedWidgets(added, viewSets.items, unpinned, viewSets.viewport);
   const items = [
     ...viewSets.items.flatMap((item) => {
       if (removed.has(item.id)) return [];

@@ -154,3 +154,14 @@ test('adding a room3D widget keeps the screen room filter from the editor', () =
     true,
   );
 });
+
+test('a filter-only proposal changes query state once without adding a fake undo entry', () => {
+  const before = documentOf();
+  const level = { id: 'level__string', key: 'level', name: '级别', type: 'string' as const, order: 0, enabled: true };
+  before.filters = [level];
+  before.viewSets.filters = [level];
+  const result = write(before, { schemaVersion: '1.0', filterValues: { level__string: 'warning' } });
+  assert.ok(result.ok && result.changed);
+  assert.equal(result.filterValues?.level__string, 'warning');
+  assert.equal(result.session.canUndo, false);
+});

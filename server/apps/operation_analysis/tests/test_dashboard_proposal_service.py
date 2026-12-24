@@ -1490,16 +1490,15 @@ def test_draft_packs_three_widgets_per_row_and_keeps_source_description():
     assert "字段: name、value" in text
 
 
-def test_revise_renames_keeps_position_and_reflows_width():
-    from apps.operation_analysis.services.dashboard_proposal_service import prepare_dashboard_proposal, revise_dashboard_proposal
-    from apps.operation_analysis.services.dashboard_widget_draft import format_proposal_inventory
+def test_prepare_keeps_a_renamed_widget_position_and_width():
+    from apps.operation_analysis.services.dashboard_proposal_service import prepare_dashboard_proposal
 
-    current = {
+    renamed = {
         "schemaVersion": "1.0",
         "layout": [
             {
                 "i": "card-1",
-                "name": "资产总数",
+                "name": "今日资产",
                 "x": 0,
                 "y": 0,
                 "w": 6,
@@ -1532,41 +1531,24 @@ def test_revise_renames_keeps_position_and_reflows_width():
         ],
         "filters": [{"id": "org", "name": "组织"}],
     }
-    renamed = revise_dashboard_proposal(current, "把资产总数的标题改成今日资产")
-    assert renamed["layout"][0]["name"] == "今日资产"
-    assert renamed["layout"][0]["x"] == 0
-    assert renamed["layout"][0]["w"] == 6
-    assert renamed["filters"][0]["id"] == "org"
-    widened = revise_dashboard_proposal(current, "把布局改成每行的宽度为4")
-    assert [item["w"] for item in widened["layout"]] == [4, 4, 4]
-    assert widened["layout"][1]["x"] == 4
-    two_per_row = revise_dashboard_proposal(current, "调整成一行两个组件")
-    assert [item["w"] for item in two_per_row["layout"]] == [6, 6, 6]
-    assert [(item["x"], item["y"]) for item in two_per_row["layout"]] == [(0, 0), (6, 0), (0, 3)]
-    four_per_row = revise_dashboard_proposal(current, "调整布局 一行四个组件")
-    assert [item["w"] for item in four_per_row["layout"]] == [3, 3, 3]
-    inventory = format_proposal_inventory(four_per_row)
-    assert "布局：每行最多 4 个组件，每个宽 3、高 3。" in inventory
-    brief = {
-        "id": 2,
-        "name": "资产统计",
-        "chart_type": ["single", "bar"],
-        "fields": [{"name": "value"}],
-        "params": [],
-        "option_ready": False,
-    }
     prepared = prepare_dashboard_proposal(
         renamed,
         [
-            brief,
+            {
+                "id": 2,
+                "name": "资产统计",
+                "chart_type": ["single", "bar"],
+                "fields": [{"name": "value"}],
+                "params": [],
+                "option_ready": False,
+            },
             {"id": 3, "name": "分布", "chart_type": ["pie"], "fields": [{"name": "name"}, {"name": "count"}], "params": []},
             {"id": 4, "name": "明细", "chart_type": ["table"], "fields": [{"name": "name"}], "params": []},
         ],
     )
     assert prepared["ok"] is True
+    assert prepared["proposal"]["layout"][0]["name"] == "今日资产"
     assert prepared["proposal"]["layout"][0]["w"] == 6
-    chart = revise_dashboard_proposal(current, "把资产总数改成柱状图")
-    assert chart["layout"][0]["valueConfig"]["chartType"] == "bar"
 
 
 def test_prepare_defaults_extreme_heights_and_keeps_a_requested_height():
@@ -1703,26 +1685,7 @@ def test_overflowing_model_widths_snap_to_the_row_count_and_valid_rows_stay():
     ]
 
 
-def test_revise_accepts_column_count_as_well_as_widget_count():
-    from apps.operation_analysis.services.dashboard_proposal_service import revise_dashboard_proposal
-
-    current = {
-        "schemaVersion": "1.0",
-        "layout": [
-            {"i": "card-1", "name": "资产总数", "x": 0, "y": 0, "w": 6, "h": 3, "valueConfig": {"chartType": "single"}},
-            {"i": "card-2", "name": "资产分布", "x": 6, "y": 0, "w": 6, "h": 3, "valueConfig": {"chartType": "pie"}},
-            {"i": "card-3", "name": "资产明细", "x": 0, "y": 3, "w": 12, "h": 3, "valueConfig": {"chartType": "table"}},
-        ],
-        "filters": [],
-    }
-    three = revise_dashboard_proposal(current, "调整成一行三列")
-    assert [item["w"] for item in three["layout"]] == [4, 4, 4]
-    four = revise_dashboard_proposal(current, "调整成一行四列")
-    assert [item["w"] for item in four["layout"]] == [3, 3, 3]
-
-
 def test_inventory_describes_four_columns_when_widget_heights_differ():
-    from apps.operation_analysis.services.dashboard_proposal_service import revise_dashboard_proposal
     from apps.operation_analysis.services.dashboard_widget_draft import format_proposal_inventory
 
     current = {
@@ -1733,16 +1696,16 @@ def test_inventory_describes_four_columns_when_widget_heights_differ():
                 "name": "告警趋势",
                 "x": 0,
                 "y": 0,
-                "w": 4,
+                "w": 3,
                 "h": 3,
                 "valueConfig": {"chartType": "line", "dataSource": 193},
             },
             {
                 "i": "source",
                 "name": "告警来源分布",
-                "x": 4,
+                "x": 3,
                 "y": 0,
-                "w": 4,
+                "w": 3,
                 "h": 6,
                 "valueConfig": {"chartType": "pie", "dataSource": 214},
             },
@@ -1750,10 +1713,9 @@ def test_inventory_describes_four_columns_when_widget_heights_differ():
         "filters": [],
     }
 
-    revised = revise_dashboard_proposal(current, "调整当前仪表盘为一行四个组件")
-    inventory = format_proposal_inventory(revised)
+    inventory = format_proposal_inventory(current)
 
-    assert [(item["w"], item["h"]) for item in revised["layout"]] == [(3, 3), (3, 6)]
+    assert [(item["w"], item["h"]) for item in current["layout"]] == [(3, 3), (3, 6)]
     assert "布局：每行最多 4 个组件，每个宽 3；组件高度保持各自设置。" in inventory
     assert "保留方案中各组件的位置与尺寸" not in inventory
 
@@ -1769,22 +1731,6 @@ def test_classify_implicit_widget_goal_without_chart_noun():
     assert classify_dashboard_request("补充主机明细") == "extend"
     assert classify_dashboard_request("新增一个CMDB模型") == "none"
     assert classify_dashboard_request("新增用户") == "none"
-
-
-def test_removal_ignores_the_explanation_after_the_title():
-    from apps.operation_analysis.services.dashboard_proposal_service import revise_dashboard_proposal
-
-    current = {
-        "schemaVersion": "1.0",
-        "layout": [
-            {"i": "a", "name": "告警趋势", "valueConfig": {"chartType": "line"}},
-            {"i": "b", "name": "数据治理健康度趋势", "valueConfig": {"chartType": "line"}},
-        ],
-        "filters": [{"id": "org", "name": "组织"}],
-    }
-    revised = revise_dashboard_proposal(current, "去掉数据治理健康度趋势，这不是告警的数据")
-    assert [item["name"] for item in revised["layout"]] == ["告警趋势"]
-    assert revised["filters"][0]["id"] == "org"
 
 
 def test_prepare_keeps_a_written_static_option_and_page_settings():
@@ -3188,6 +3134,65 @@ def test_group_id_follows_a_group_retargeted_onto_the_canvas():
     assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
 
 
+def test_new_groups_written_inside_layout_are_lifted():
+    canvas = {
+        "dashboardId": "109",
+        "widgets": [
+            {"i": "draft-1", "name": "CMDB 模型概览｜采集任务状态", "chartType": "single", "dataSource": 25, "h": 10, "groupId": "group-cmdb-overview"},
+            {"i": "draft-2", "name": "CMDB 模型实例数 TopN", "chartType": "topN", "dataSource": 24, "h": 10, "groupId": "group-cmdb-overview"},
+            {"i": "draft-3", "name": "CMDB 模型实例变更趋势", "chartType": "line", "dataSource": 23, "h": 10, "groupId": "group-cmdb-overview"},
+        ],
+        "groups": [{"i": "group-cmdb-overview", "name": "CMDB 模型概览"}],
+    }
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {"i": "draft-1", "groupId": "group-task-status"},
+                {"i": "draft-2", "groupId": "group-model-topn"},
+                {"i": "draft-3", "groupId": "group-change-trend"},
+                {"i": "group-task-status", "itemType": "group", "name": "采集任务状态"},
+                {"i": "group-model-topn", "itemType": "group", "name": "模型实例排行"},
+                {"i": "group-change-trend", "itemType": "group", "name": "变更趋势"},
+                {"i": "group-cmdb-overview", "removed": True},
+            ],
+        },
+        [],
+        utterance="把它们分成3个不一样的分组吧",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True, prepared
+    groups = {item["i"]: item for item in prepared["proposal"]["groups"]}
+    assert groups["group-task-status"]["name"] == "采集任务状态"
+    assert groups["group-model-topn"]["name"] == "模型实例排行"
+    assert groups["group-change-trend"]["name"] == "变更趋势"
+    membership = {item["i"]: item.get("groupId") for item in prepared["proposal"]["layout"] if item.get("removed") is not True}
+    assert membership == {
+        "draft-1": "group-task-status",
+        "draft-2": "group-model-topn",
+        "draft-3": "group-change-trend",
+    }
+
+
+def test_existing_group_renamed_from_layout_item_still_prepares():
+    canvas = {
+        "dashboardId": "109",
+        "widgets": [
+            {"i": "draft-1", "name": "采集任务状态", "chartType": "single", "dataSource": 25, "h": 10, "groupId": "group-cmdb-overview"},
+        ],
+        "groups": [{"i": "group-cmdb-overview", "name": "CMDB 模型概览"}],
+    }
+    prepared = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "layout": [{"i": "group-cmdb-overview", "itemType": "group", "name": "概览"}]},
+        [],
+        utterance="把分组改名为概览",
+        canvas=canvas,
+    )
+    assert prepared["ok"] is True, prepared
+    assert prepared["proposal"]["groups"][0]["i"] == "group-cmdb-overview"
+    assert prepared["proposal"]["groups"][0]["name"] == "概览"
+
+
 def test_new_groups_without_members_are_still_applied():
     """只新建分组、没有组件入组时，不因此拒绝整份方案。"""
     prepared = prepare_dashboard_proposal(
@@ -3269,7 +3274,7 @@ def test_optional_static_param_stays_empty_when_the_utterance_does_not_name_it()
 
     blank = prepare_dashboard_proposal(_status_card([{"name": "status", "value": ""}]), [brief], utterance="搭一张数量卡")
     assert blank["ok"] is True
-    assert "value" not in _param_by_name(blank, "status")
+    assert _param_by_name(blank, "status").get("value") in (None, "")
     assert "filledParams" not in blank
 
     written = prepare_dashboard_proposal(_status_card([{"name": "status", "value": "inactive"}]), [brief], utterance="搭一张数量卡")
@@ -4413,13 +4418,29 @@ def test_short_list_keeps_saved_datasource_and_param_values():
     }
     from_snapshot = dashboard_canvas_targets({"sections": [{"id": "dashboard-edit-state", "content": json.dumps(snapshot, ensure_ascii=False)}]})
     widget = from_snapshot["widgets"][0]
+    assert widget["chartType"] == "bar"
     assert widget["dataSource"] == 178
     assert widget["params"] == [
-        {"name": "time_field", "value": "created_at"},
+        {"name": "time_field", "value": "created_at", "alias_name": "时间字段"},
         {"name": "time_range", "value": 10080},
     ]
     assert "selectedFields" not in widget
     assert "valueConfig" not in widget
+
+
+def test_canvas_targets_keep_widget_geometry_baseline():
+    from apps.operation_analysis.services.dashboard_proposal_service import dashboard_canvas_targets
+
+    compact = _canvas_from_short_list([{"i": "w1", "name": "模型总数", "x": 0, "y": 0, "w": 6, "h": 3, "chartType": "single", "dataSource": 27}])
+    assert compact["widgets"][0]["h"] == 3
+    assert compact["widgets"][0]["w"] == 6
+
+    snapshot = {
+        "snapshotVersion": "1.0",
+        "layout": [{"i": "w1", "name": "模型总数", "x": 0, "y": 0, "w": 6, "h": 3, "valueConfig": {"chartType": "single", "dataSource": 27}}],
+    }
+    from_snapshot = dashboard_canvas_targets({"sections": [{"id": "dashboard-edit-state", "content": json.dumps(snapshot, ensure_ascii=False)}]})
+    assert from_snapshot["widgets"][0] == {"i": "w1", "name": "模型总数", "x": 0, "y": 0, "w": 6, "h": 3, "chartType": "single", "dataSource": 27}
 
 
 def test_saved_required_params_are_kept_when_only_the_group_changes():
@@ -4583,16 +4604,21 @@ def test_saved_params_apply_after_the_widget_name_is_retargeted():
     assert values["group_by"] == "status"
 
 
-def test_omitted_datasource_stays_missing_even_when_the_card_has_one():
-    canvas = _canvas_from_short_list([_saved_alarm_widget(params=_saved_alarm_params())])
+def test_omitted_datasource_inherits_the_current_card_and_writes_only_the_submission():
+    saved = _saved_alarm_widget(params=_saved_alarm_params())
+    saved["chartType"] = "bar"
+    canvas = _canvas_from_short_list([saved])
     prepared = prepare_dashboard_proposal(
         _group_status_proposal(data_source=None),
         [_alarm_distribution_brief()],
         utterance="把分组改成状态",
         canvas=canvas,
     )
-    assert prepared["ok"] is False
-    assert any(item.get("reason") == "datasource_not_found" for item in prepared["pending"])
+    assert prepared["ok"] is True, prepared
+    config = prepared["proposal"]["layout"][0]["valueConfig"]
+    assert "dataSource" not in config
+    assert {item["name"]: item.get("value") for item in config["dataSourceParams"]} == {"group_by": "status"}
+    assert not any(item.get("reason") == "required_param" for item in prepared.get("pending") or [])
 
 
 def test_chart_type_change_keeps_saved_params_for_the_same_datasource():

@@ -1,4 +1,5 @@
 import type { ScreenProposal } from '@/app/ops-analysis/utils/applyScreenProposal';
+import { readCanvasWriteGrant, type CanvasWriteGrant } from '@/app/ops-analysis/utils/canvasWriteGrant';
 import type { ProposalSkip, ProposalSkipReason } from '@/app/ops-analysis/utils/proposalSkipNotice';
 
 export const SCREEN_APPLY_TOOL = 'prepare_screen_proposal';
@@ -23,6 +24,12 @@ export interface ScreenApplyAction {
   screenId: unknown;
   proposal: ScreenProposal;
   skips?: ProposalSkip[];
+  taskSeq?: number;
+  proposalId?: string;
+  requestTurn?: number;
+  baseRevision?: number;
+  sessionEpoch?: string;
+  grant?: CanvasWriteGrant;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -76,5 +83,11 @@ export const readScreenApplyAction = (content: string): ScreenApplyAction | null
     screenId: value.screenId,
     proposal,
     ...(skips?.length ? { skips } : {}),
+    ...(typeof value.taskSeq === 'number' ? { taskSeq: value.taskSeq } : {}),
+    ...(typeof value.proposalId === 'string' ? { proposalId: value.proposalId } : {}),
+    ...(typeof value.requestTurn === 'number' ? { requestTurn: value.requestTurn } : {}),
+    ...(typeof value.baseRevision === 'number' ? { baseRevision: value.baseRevision } : {}),
+    ...(typeof value.sessionEpoch === 'string' ? { sessionEpoch: value.sessionEpoch } : {}),
+    ...(readCanvasWriteGrant(value.grant) ? { grant: readCanvasWriteGrant(value.grant)! } : {}),
   };
 };
