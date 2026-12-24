@@ -23,7 +23,7 @@ import {
   CronEditor,
   MonthDayPicker,
   TimeListField,
-} from '@/app/opspilot/components/opspilot-scheduler-inputs';
+} from '@/app/opspilot/components/chatflow/components';
 import SkillCard from '@/app/opspilot/components/opspilot-skill-card';
 import SectionHeader from '@/components/section-header';
 import StudioCard from '@/app/opspilot/components/opspilot-studio-card';
