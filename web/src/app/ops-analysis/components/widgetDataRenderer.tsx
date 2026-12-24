@@ -138,6 +138,9 @@ const DEFAULT_RUNTIME_PRIORITY: RuntimeRequestPriority = {
   order: 0,
 };
 
+const parseDataSourceId = (id?: string | number) =>
+  typeof id === "string" ? parseInt(id, 10) : id;
+
 const validateEventTableData = (
   data: unknown,
 ): { isValid: boolean; message?: string } => {
@@ -533,20 +536,26 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       return next;
     });
   }, []);
-  const normalizedDataSourceId = useMemo(() => {
-    if (typeof config?.dataSource === "string") {
-      return parseInt(config.dataSource, 10);
-    }
-    return config?.dataSource;
-  }, [config?.dataSource]);
-  const composedSourcesReady = composedChart
-    && querySources.length === 2
-    && querySources.every((source) => {
-      const id = typeof source.dataSource === "string"
-        ? parseInt(source.dataSource, 10)
-        : source.dataSource;
-      return typeof id === "number" && Number.isFinite(id);
+  const normalizedDataSourceId = parseDataSourceId(config?.dataSource);
+  const composedSources = useMemo(() => {
+    if (!composedChart) return [];
+    return querySources.map((source) => {
+      const dataSourceId = parseDataSourceId(source.dataSource);
+      const record = typeof dataSourceId === "number" && Number.isFinite(dataSourceId)
+        ? dataSources.find((item) => item.id === dataSourceId)
+        : undefined;
+      const namespaces = record?.namespaces;
+      const namespaceId = Array.isArray(namespaces) && namespaces.length > 0
+        ? builtinNamespaceId !== undefined ? builtinNamespaceId : namespaces[0]
+        : undefined;
+      return { source, dataSourceId, record, namespaceId };
     });
+  }, [composedChart, querySources, dataSources, builtinNamespaceId]);
+  const composedSourcesReady = composedChart
+    && composedSources.length === 2
+    && composedSources.every(({ dataSourceId }) => (
+      typeof dataSourceId === "number" && Number.isFinite(dataSourceId)
+    ));
   const widgetDataSourceState = resolveWidgetDataSourceState({
     hasDataSourceId: Boolean(normalizedDataSourceId),
     hasResolvedDataSource: Boolean(dataSource),
@@ -554,38 +563,24 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   });
   const isTableLikeChart = chartType === "table" || chartType === "eventTable";
   const composedFetchReady = composedChart && composedSourcesReady;
-  const sourceRecord = (source: { dataSource?: string | number }) => {
-    const id = typeof source.dataSource === "string"
-      ? parseInt(source.dataSource, 10)
-      : source.dataSource;
-    if (typeof id !== "number" || !Number.isFinite(id)) return undefined;
-    return dataSources.find((item) => item.id === id);
-  };
   const composedAllDenied = composedChart
-    && querySources.length === 2
-    && querySources.every((source) => sourceRecord(source)?.hasAuth === false);
+    && composedSources.length === 2
+    && composedSources.every(({ record }) => record?.hasAuth === false);
   const composedFieldSchemas = useMemo((): [
     ResponseFieldDefinition[] | undefined,
     ResponseFieldDefinition[] | undefined,
   ] | undefined => {
-    if (!composedChart || querySources.length !== 2) return undefined;
+    if (!composedChart || composedSources.length !== 2) return undefined;
     return [
-      sourceRecord(querySources[0])?.field_schema,
-      sourceRecord(querySources[1])?.field_schema,
+      composedSources[0].record?.field_schema,
+      composedSources[1].record?.field_schema,
     ];
-  }, [composedChart, dataSources, querySources]);
-  const namespaceForSource = (source: { dataSource?: string | number }) => {
-    const record = sourceRecord(source);
-    const usesNamespace = Array.isArray(record?.namespaces) && record.namespaces.length > 0;
-    if (!usesNamespace) return undefined;
-    if (builtinNamespaceId !== undefined) return builtinNamespaceId;
-    return record?.namespaces?.[0];
-  };
+  }, [composedChart, composedSources]);
   const widgetUsesNamespace = useMemo(
     () => composedChart
-      ? querySources.some((source) => namespaceForSource(source) !== undefined)
+      ? composedSources.some(({ namespaceId }) => namespaceId !== undefined)
       : Array.isArray(dataSource?.namespaces) && dataSource.namespaces.length > 0,
-    [composedChart, dataSource?.namespaces, querySources, dataSources, builtinNamespaceId],
+    [composedChart, dataSource?.namespaces, composedSources],
   );
   const effectiveNamespaceId = useMemo(() => {
     if (builtinNamespaceId !== undefined) {
@@ -715,10 +710,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     requestSignatureParams,
   ]);
   const composedSlotPlan = useMemo(() => {
-    if (!composedChart || querySources.length !== 2) return null;
+    if (!composedChart || composedSources.length !== 2) return null;
     return ([0, 1] as const).map((slot) => {
-      const source = querySources[slot];
-      const record = sourceRecord(source);
+      const { source, dataSourceId, record, namespaceId } = composedSources[slot];
       const expectsSwitch = Boolean(readSourceSwitchParam(
         source.chartType,
         record?.params,
@@ -732,7 +726,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         config: source,
         dataSource: record,
         extraParams: buildWidgetExtraParams({
-          namespaceId: namespaceForSource(source),
+          namespaceId,
           isTableLikeChart: false,
           tableQueryParams: {},
           runtimeParams,
@@ -744,11 +738,11 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         dataVariableColumns: variableColumns,
         t,
       }, true);
-      return { source, denied, gate, runtimeParams, result };
+      return { source, dataSourceId, record, namespaceId, denied, gate, runtimeParams, result };
     });
   }, [
-    composedChart, dataSources, querySources, slotSwitches, unifiedFilterValues,
-    filterDefinitions, dateRangeResolutionContext, variableColumns, builtinNamespaceId, t,
+    composedChart, composedSources, slotSwitches, unifiedFilterValues,
+    filterDefinitions, dateRangeResolutionContext, variableColumns, t,
   ]);
   const composedRequestSignature = useMemo(() => {
     if (!composedChart || !composedSourcesReady || !composedSlotPlan) return null;
@@ -1005,20 +999,15 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       if (composedChart && composedSlotPlan) {
         const runnable = composedSlotPlan.filter((slot) => !slot.denied && slot.gate === "ready");
         const signed = runnable.map((slot) => {
-          const dataSourceId = typeof slot.source.dataSource === "string"
-            ? parseInt(slot.source.dataSource, 10)
-            : slot.source.dataSource;
           const requestParams = slot.result?.params;
           return {
             source: slot.source,
-            requestSignature: JSON.stringify({ dataSourceId, requestParams }),
+            requestSignature: JSON.stringify({ dataSourceId: slot.dataSourceId, requestParams }),
           };
         });
         const loaded = await loadGroupedQuerySources(signed, async (source) => {
           const plan = composedSlotPlan.find((slot) => slot.source.slot === source.slot);
-          const dataSourceId = typeof source.dataSource === "string"
-            ? parseInt(source.dataSource, 10)
-            : source.dataSource;
+          const dataSourceId = plan?.dataSourceId;
           if (typeof dataSourceId !== "number" || !Number.isFinite(dataSourceId)) {
             throw new Error("missing data source");
           }
@@ -1032,9 +1021,9 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
             dataSourceId,
             getSourceDataByApiId: scheduledSourceData,
             config: sourceConfig,
-            dataSource: sourceRecord(source),
+            dataSource: plan?.record,
             extraParams: buildWidgetExtraParams({
-              namespaceId: namespaceForSource(source),
+              namespaceId: plan?.namespaceId,
               isTableLikeChart: false,
               tableQueryParams: {},
               runtimeParams: plan?.runtimeParams ?? {},
@@ -1647,7 +1636,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
         <ComposedSlotSwitch
           key={slot}
           source={querySources[slot]}
-          dataSource={sourceRecord(querySources[slot])}
+          dataSource={composedSources[slot]?.record}
           enabled={runtimeActive}
           reloadKey={String(dashboardId ?? "")}
           filterDefinitions={filterDefinitions}

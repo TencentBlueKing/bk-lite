@@ -35,6 +35,7 @@ import {
 import { readSingleValueStyle } from '@/app/ops-analysis/utils/singleValueStyle';
 import {
   DEFAULT_SCROLL_SECONDS,
+  VALUE_FORMAT_CHART_TYPES,
   readChartDisplay,
   referenceLineColor,
 } from '@/app/ops-analysis/utils/chartDisplay';
@@ -47,15 +48,6 @@ const EMPTY_INTERACTION = {
   url: '',
   openMode: 'sameTab' as const,
 };
-
-export const VALUE_FORMAT_CHART_TYPES = new Set([
-  'line',
-  'bar',
-  'pie',
-  'multiValue',
-  'nodeGraph',
-  'topN',
-]);
 
 export interface SelectorLike {
   id?: unknown;

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const fetchState = vi.hoisted(() => ({
   ids: [] as number[],
+  namespaceIds: [] as Array<number | undefined>,
   failId: 0,
   lookupStatus: 'success' as 'idle' | 'loading' | 'success' | 'error',
   dataSources: [] as Array<{
@@ -53,8 +54,12 @@ vi.mock('@/app/ops-analysis/utils/compareQuery', async () => {
   );
   return {
     ...actual,
-    fetchCompareData: async ({ dataSourceId }: { dataSourceId: number }) => {
+    fetchCompareData: async ({ dataSourceId, extraParams }: {
+      dataSourceId: number;
+      extraParams?: { namespace_id?: number };
+    }) => {
       fetchState.ids.push(dataSourceId);
+      fetchState.namespaceIds.push(extraParams?.namespace_id);
       if (dataSourceId === fetchState.failId) {
         throw new Error('source failed');
       }
@@ -129,12 +134,53 @@ const lastTerminalStatus = (onRenderStatus: ReturnType<typeof vi.fn>) => {
 afterEach(() => {
   cleanup();
   fetchState.ids = [];
+  fetchState.namespaceIds = [];
   fetchState.failId = 0;
   fetchState.lookupStatus = 'success';
   fetchState.dataSources = [];
 });
 
 describe('composed chart fetch without a top-level dataSource', () => {
+  it('uses parseInt semantics for stored string source ids through readiness and fetch', async () => {
+    const config = {
+      ...composedConfig,
+      sources: composedConfig.sources.map((source, index) => ({
+        ...source,
+        dataSource: index === 0 ? '1legacy' : '2',
+      })),
+    };
+    render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={config}
+      />,
+    );
+
+    expect(await screen.findByText('has-payloads')).toBeTruthy();
+    expect(fetchState.ids.slice().sort()).toEqual([1, 2]);
+  });
+
+  it('uses the built-in namespace for sources that declare namespaces', async () => {
+    fetchState.dataSources = [
+      { id: 1, namespaces: [7] },
+      { id: 2, namespaces: [8] },
+    ];
+    render(
+      <WidgetWrapper
+        dashboardId="board"
+        widgetId="merged"
+        chartType="composedLineBar"
+        config={composedConfig}
+        builtinNamespaceId={99}
+      />,
+    );
+
+    await waitFor(() => expect(fetchState.ids).toHaveLength(2));
+    expect(fetchState.namespaceIds).toEqual([99, 99]);
+  });
+
   it('fetches both sources and draws instead of the empty state', async () => {
     const onRenderStatus = vi.fn();
     render(

@@ -67,6 +67,15 @@ export interface ChartDisplay {
   readonly scrollSeconds?: number;
 }
 
+export const VALUE_FORMAT_CHART_TYPES: ReadonlySet<string> = new Set([
+  'line',
+  'bar',
+  'pie',
+  'multiValue',
+  'nodeGraph',
+  'topN',
+]);
+
 /** One rendered row takes this many seconds when scrollSeconds is absent. */
 export const DEFAULT_SCROLL_SECONDS = 2;
 

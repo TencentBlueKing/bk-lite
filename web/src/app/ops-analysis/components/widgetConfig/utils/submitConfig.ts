@@ -43,7 +43,7 @@ import {
   resolveApplication3DWallConfig,
   type Application3DWallConfig,
 } from '@/app/ops-analysis/utils/application3DWallConfig';
-import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
+import { applyChartDisplay, VALUE_FORMAT_CHART_TYPES } from '@/app/ops-analysis/utils/chartDisplay';
 import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
 import { persistLineBarFormFields, persistLineBarOverlay, planOverlayMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
 import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
@@ -236,32 +236,29 @@ const buildWidgetConfigBase = (
 const buildSceneWidgetConfig = (
   values: WidgetConfigFormValues,
 ): WidgetConfig => {
+  const sceneBase = (type: SceneWidgetType) => ({
+    name: values.name,
+    description: values.description,
+    chartType: type,
+    sceneWidgetType: type,
+  });
   if (values.sceneWidgetType === 'application3D') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'application3D',
-      sceneWidgetType: 'application3D',
+      ...sceneBase('application3D'),
       application3DWall: resolveApplication3DWallConfig(values.application3DWall),
       appearance: values.appearance || { frame: 'bare' },
     };
   }
   if (values.sceneWidgetType === 'relatedTopology') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'relatedTopology',
-      sceneWidgetType: 'relatedTopology',
+      ...sceneBase('relatedTopology'),
       relatedTopology: persistRelatedTopologyConfig(values.relatedTopology),
       appearance: values.appearance,
     };
   }
   if (values.sceneWidgetType === 'applicationTopology') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'applicationTopology',
-      sceneWidgetType: 'applicationTopology',
+      ...sceneBase('applicationTopology'),
       applicationTopology: persistApplicationTopologyConfig(values.applicationTopology),
       filterBindings: {
         [APPLICATION_TOPOLOGY_FILTER_ID]: true,
@@ -272,10 +269,7 @@ const buildSceneWidgetConfig = (
   }
   if (values.sceneWidgetType === 'room3D') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'room3D',
-      sceneWidgetType: 'room3D',
+      ...sceneBase('room3D'),
       room3D: persistRoom3DConfig({
         rackTopLine1: values.room3D?.rackTopLine1,
         rackTopLine2: values.room3D?.rackTopLine2,
@@ -286,20 +280,10 @@ const buildSceneWidgetConfig = (
   }
   const topologyConfig = values.networkStatusTopology;
   return {
-    name: values.name,
-    description: values.description,
-    chartType: 'networkStatusTopology',
-    sceneWidgetType: 'networkStatusTopology',
+    ...sceneBase('networkStatusTopology'),
     networkStatusTopology: buildPersistedNetworkStatusTopologyConfig({
+      ...topologyConfig,
       instUuids: topologyConfig?.instUuids || [],
-      nodeLimit: topologyConfig?.nodeLimit,
-      linkTrafficDisplays: topologyConfig?.linkTrafficDisplays,
-      inboundTrafficThresholds: topologyConfig?.inboundTrafficThresholds,
-      outboundTrafficThresholds: topologyConfig?.outboundTrafficThresholds,
-      layoutMode: topologyConfig?.layoutMode,
-      layoutByMode: topologyConfig?.layoutByMode,
-      nodePositions: topologyConfig?.nodePositions,
-      linkVertices: topologyConfig?.linkVertices,
     }),
     appearance: values.appearance,
   };
@@ -487,15 +471,6 @@ const applyValueFormatFields = (
   result.unitId = values.unitId;
   applyOptionalNumericDisplayFields(result, values);
 };
-
-const VALUE_FORMAT_CHART_TYPES = new Set([
-  'line',
-  'bar',
-  'pie',
-  'multiValue',
-  'nodeGraph',
-  'topN',
-]);
 
 const stripUnsetOptionalNumericDisplayFields = <T extends object>(
   valueConfig: T,
