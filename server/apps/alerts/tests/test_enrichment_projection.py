@@ -35,3 +35,9 @@ def test_on_multiple_list():
 def test_empty_projection_does_not_merge_provider_fields():
     records = [{"a": 1, "b": 1}, {"a": 2}]
     assert project(records, [], "merge") == {}
+
+
+def test_project_copies_declared_cloud_display_name():
+    records = [{"cloud": 2, "cloud_display": "腾讯金融云"}]
+    projection = [{"source": "cloud"}, {"source": "cloud_display"}]
+    assert project(records, projection, "first") == {"cloud": 2, "cloud_display": "腾讯金融云"}
