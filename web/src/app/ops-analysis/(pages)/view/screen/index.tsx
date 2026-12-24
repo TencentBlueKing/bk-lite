@@ -13,10 +13,18 @@ import {
   type SetStateAction,
 } from "react";
 import { Badge, message, Modal, Select, Tabs } from "antd";
+import { v4 as uuidv4 } from "uuid";
 import { WidgetCsvExportRegistryProvider, notifyWidgetCsvExportNotStarted, useWidgetCsvExportRegistryState } from "@/app/ops-analysis/context/widgetCsvExportRegistry";
 import { FilterTemplateProvider } from "@/app/ops-analysis/context/filterTemplate";
 import { InteractionSurfaceProvider } from "@/app/ops-analysis/context/interactionSurface";
 import { useTranslation } from "@/utils/i18n";
+import { useAiPageContext } from "@/components/ai-page-context";
+import { registerToolResultHandler } from "@/components/ai-tool-results/registry";
+import { claimToolCall } from "@/app/ops-analysis/utils/dashboardToolResult";
+import { screenContextSections } from "@/app/ops-analysis/utils/screenEditContext";
+import { acceptScreenAiWrite } from "@/app/ops-analysis/utils/screenAiWrite";
+import { SCREEN_APPLY_TOOL, readScreenApplyAction } from "@/app/ops-analysis/utils/screenToolResult";
+import { proposalSkipMessageParts } from "@/app/ops-analysis/utils/proposalSkipNotice";
 import { useScreenApi } from "@/app/ops-analysis/api/screen";
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from "@/app/ops-analysis/context/playbackInitialDetail";
 import { useDirectoryApi } from "@/app/ops-analysis/api";
@@ -1136,6 +1144,128 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     queryState.namespaceDraftId,
     viewSets,
     resetScreenHistory,
+  ]);
+
+  const screenAiRef = useRef({
+    shareMode,
+    playbackMode,
+    editMode,
+    screenId: selectedScreen?.data_id as string | number | undefined,
+    viewSets,
+    draftViewSets,
+    filters: queryState.definitions,
+    filterValues: queryState.filterValues,
+    appliedFilterValues: queryState.appliedFilterValues,
+    namespaceDraftId: queryState.namespaceDraftId,
+    appliedNamespaceId: queryState.appliedNamespaceId,
+    dataSources,
+  });
+  screenAiRef.current = {
+    shareMode,
+    playbackMode,
+    editMode,
+    screenId: selectedScreen?.data_id,
+    viewSets,
+    draftViewSets,
+    filters: queryState.definitions,
+    filterValues: queryState.filterValues,
+    appliedFilterValues: queryState.appliedFilterValues,
+    namespaceDraftId: queryState.namespaceDraftId,
+    appliedNamespaceId: queryState.appliedNamespaceId,
+    dataSources,
+  };
+  const appliedScreenToolCallsRef = useRef(new Set<string>());
+
+  useEffect(() => {
+    if (shareMode || playbackMode) return undefined;
+    return registerToolResultHandler(SCREEN_APPLY_TOOL, (result) => {
+      if (!claimToolCall(appliedScreenToolCallsRef.current, result.toolCallId)) return;
+      const current = screenAiRef.current;
+      if (current.shareMode || current.playbackMode) return;
+      const action = readScreenApplyAction(result.content);
+      if (!action) return;
+      const stamped = action.proposal.screenId
+        ?? (typeof action.screenId === "string" || typeof action.screenId === "number"
+          ? action.screenId
+          : "current");
+      const accepted = acceptScreenAiWrite({
+        shareMode: current.shareMode,
+        playbackMode: current.playbackMode,
+        screenId: current.screenId,
+        editing: current.editMode,
+        session: sessionRef.current,
+        document: {
+          viewSets: current.editMode ? current.draftViewSets : current.viewSets,
+          filters: current.filters,
+        },
+        filterValues: current.filterValues,
+        proposal: { ...action.proposal, screenId: stamped },
+        allocateId: (preferred, used) => (preferred && !used.has(preferred) ? preferred : uuidv4()),
+        dataSources: current.dataSources,
+      });
+      const skips = [...(action.skips || []), ...(accepted.ok ? accepted.skips : [])];
+      skips.forEach((skip) => {
+        const text = proposalSkipMessageParts(skip).map((part) => t(part.key, undefined, part.values)).join("");
+        if (text) message.warning(text);
+      });
+      if (accepted.ok === false) {
+        if (accepted.reason === "locked") message.warning(t("opsAnalysis.screen.aiApplyLocked"));
+        else if (accepted.reason === "target") message.warning(t("opsAnalysis.screen.aiApplyTarget"));
+        else message.warning(t("opsAnalysis.screen.aiApplyRejected"));
+        return;
+      }
+      if (!accepted.changed) return;
+      if (accepted.startedEdit) {
+        setEditQuerySnapshot({
+          definitions: current.filters,
+          filterValues: current.filterValues,
+          appliedFilterValues: current.appliedFilterValues,
+          namespaceDraftId: current.namespaceDraftId,
+          appliedNamespaceId: current.appliedNamespaceId,
+          organizationId: selectedOrganizationIdRef.current,
+        });
+        setEditMode(true);
+        setSelectedItemId(null);
+        onEditingChangeRef.current?.(true);
+      }
+      rememberSession(accepted.session);
+      if (accepted.filterValues) {
+        queryState.setFilterValues(accepted.filterValues);
+        queryState.setAppliedFilterValues(accepted.filterValues);
+      }
+      message.success(t("opsAnalysis.screen.aiApplySuccess"));
+    });
+  }, [
+    playbackMode,
+    queryState.setAppliedFilterValues,
+    queryState.setFilterValues,
+    rememberSession,
+    shareMode,
+    t,
+  ]);
+
+  useAiPageContext(() => {
+    if (shareMode || playbackMode || selectedScreen?.data_id == null) {
+      return { sections: [] };
+    }
+    return {
+      app: "ops-analysis",
+      sections: screenContextSections({
+        screenId: selectedScreen.data_id,
+        name: selectedScreen.name,
+        mode: editMode ? "edit" : "view",
+        viewSets: activeViewSets,
+        filterValues: queryState.filterValues,
+      }),
+    };
+  }, [
+    activeViewSets,
+    editMode,
+    playbackMode,
+    queryState.filterValues,
+    selectedScreen?.data_id,
+    selectedScreen?.name,
+    shareMode,
   ]);
 
   const handleCancelEdit = useCallback(() => {

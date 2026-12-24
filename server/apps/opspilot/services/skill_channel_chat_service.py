@@ -1823,6 +1823,14 @@ def _append_turn_message(conversation, role, content, *, organization_id, execut
         return row
 
 
+def _remember_screen_canvas(params: dict, page_context) -> None:
+    from apps.operation_analysis.services.screen_proposal_service import screen_canvas_from_page_context
+
+    canvas = screen_canvas_from_page_context(page_context)
+    if canvas:
+        params["screen_canvas"] = canvas
+
+
 def stream_skill_channel_chat(
     *,
     channel: SkillChannel,
@@ -1907,6 +1915,7 @@ def stream_skill_channel_chat(
     params["chat_history"] = _history_for_focused_charts(params["chat_history"], focused_titles)
     params["user_message"] = inject_page_context(injected_message, page_context, mode="inline")
     _remember_dashboard_canvas(params, page_context)
+    _remember_screen_canvas(params, page_context)
     report_context = page_context
     if llm_model is not None and not getattr(llm_model, "is_multimodal", True):
         params["user_message"] = drop_images_from_user_message(params["user_message"])

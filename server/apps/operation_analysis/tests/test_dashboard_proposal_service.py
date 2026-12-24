@@ -731,9 +731,7 @@ def test_prepare_accepts_list_param_value_on_second_pass():
     first = prepare_dashboard_proposal(
         {
             "schemaVersion": "1.0",
-            "layout": [
-                {"i": "ai-267", "name": "主机数", "valueConfig": {"chartType": "single", "dataSource": 267, "selectedFields": ["host_count"]}}
-            ],
+            "layout": [{"i": "ai-267", "name": "主机数", "valueConfig": {"chartType": "single", "dataSource": 267, "selectedFields": ["host_count"]}}],
             "filters": [],
         },
         [brief],
@@ -3011,6 +3009,212 @@ def test_named_canvas_items_are_retargeted_and_unnamed_items_stay():
     )
     assert added["ok"] is True
     assert added["proposal"]["layout"][0]["i"] == "new-card"
+
+
+def _new_overview_card(**extra):
+    return {
+        "i": "card-new",
+        "name": "监控对象",
+        "valueConfig": {
+            "chartType": "single",
+            "dataSource": 200,
+            "selectedFields": ["instance_count"],
+        },
+        **extra,
+    }
+
+
+def test_new_widget_group_name_is_rewritten_to_the_new_group_id():
+    """groupId 写成这次新建分组的唯一名称时，改成该分组编号。"""
+    for canvas in ({"widgets": [], "groups": []}, None):
+        prepared = prepare_dashboard_proposal(
+            {
+                "schemaVersion": "1.0",
+                "groups": [{"i": "g1", "name": "总览指标"}],
+                "layout": [_new_overview_card(groupId="总览指标")],
+            },
+            [_count_source()],
+            utterance="帮我搭建一个监控中心仪表盘",
+            canvas=canvas,
+        )
+        assert prepared["ok"] is True
+        widget = prepared["proposal"]["layout"][0]
+        assert widget["i"] == "card-new"
+        assert widget["name"] == "监控对象"
+        assert widget["valueConfig"]["selectedFields"] == ["instance_count"]
+        assert widget["groupId"] == "g1"
+        assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
+
+
+def test_widget_group_name_matches_a_group_declared_on_the_layout():
+    """分组写在 layout 里时，组件用它的唯一名称，同样改成该分组编号。"""
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {"i": "group-1", "type": "group", "name": "旧组"},
+                _new_overview_card(groupId="旧组"),
+            ],
+        },
+        [_count_source()],
+        utterance="帮我搭建一个监控中心仪表盘",
+    )
+    assert prepared["ok"] is True
+    widget = next(item for item in prepared["proposal"]["layout"] if item.get("i") == "card-new")
+    assert widget["groupId"] == "group-1"
+    assert {item["i"] for item in prepared["proposal"]["groups"]} == {"group-1"}
+    assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
+
+
+def test_unmatched_group_id_keeps_the_widget_and_reports_it_did_not_join():
+    """groupId 对不上任何分组时，其余配置仍写入，并说明这个组件没有进组。"""
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "groups": [{"i": "g1", "name": "总览指标"}],
+            "layout": [_new_overview_card(groupId="不存在的组")],
+        },
+        [_count_source()],
+        utterance="帮我搭建一个监控中心仪表盘",
+        canvas={"widgets": [], "groups": []},
+    )
+    assert prepared["ok"] is True
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["name"] == "监控对象"
+    assert widget["valueConfig"]["chartType"] == "single"
+    assert widget["valueConfig"]["selectedFields"] == ["instance_count"]
+    assert "groupId" not in widget
+    assert prepared["proposal"]["groups"] == [{"i": "g1", "name": "总览指标"}]
+    assert prepared["skipped"] == [{"i": "card-new", "name": "监控对象", "reason": "group-unmatched"}]
+    assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("pending") or [])
+
+    ambiguous = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "groups": [{"i": "g1", "name": "总览指标"}, {"i": "g2", "name": "总览指标"}],
+            "layout": [_new_overview_card(groupId="总览指标")],
+        },
+        [_count_source()],
+        utterance="帮我搭建一个监控中心仪表盘",
+        canvas={"widgets": [], "groups": []},
+    )
+    assert ambiguous["ok"] is True
+    assert "groupId" not in ambiguous["proposal"]["layout"][0]
+    assert ambiguous["skipped"] == [{"i": "card-new", "name": "监控对象", "reason": "group-unmatched"}]
+
+    named_in_the_sentence = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [_new_overview_card(groupId="总览指标")],
+        },
+        [_count_source()],
+        utterance="把监控对象放进图表分组",
+        canvas={
+            "widgets": [],
+            "groups": [
+                {"i": "g1", "name": "总览指标"},
+                {"i": "g2", "name": "总览指标"},
+                {"i": "g3", "name": "图表"},
+            ],
+        },
+    )
+    assert named_in_the_sentence["ok"] is True
+    assert "groupId" not in named_in_the_sentence["proposal"]["layout"][0]
+    assert named_in_the_sentence["skipped"] == [{"i": "card-new", "name": "监控对象", "reason": "group-unmatched"}]
+
+    named_only_in_the_sentence = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [_new_overview_card(groupId="不存在的组")],
+        },
+        [_count_source()],
+        utterance="把监控对象放进图表分组",
+        canvas=_live_canvas(),
+    )
+    assert named_only_in_the_sentence["ok"] is True
+    assert "groupId" not in named_only_in_the_sentence["proposal"]["layout"][0]
+    assert named_only_in_the_sentence["skipped"] == [{"i": "card-new", "name": "监控对象", "reason": "group-unmatched"}]
+
+
+def test_same_group_listed_on_the_canvas_and_in_the_proposal_still_matches_its_name():
+    """画布和方案都写了同一个分组时，名称仍对上这一个编号，不当成对不上。"""
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "groups": [{"i": "group-1", "name": "图表"}],
+            "layout": [
+                {
+                    "i": "mc-instance-status",
+                    "name": "监控实例启用与停用分布",
+                    "groupId": "图表",
+                    "h": 20,
+                    "valueConfig": {
+                        "chartType": "single",
+                        "dataSource": 200,
+                        "selectedFields": ["instance_count"],
+                    },
+                }
+            ],
+        },
+        [_count_source()],
+        utterance="高度改成20",
+        canvas=_live_canvas(),
+    )
+    assert prepared["ok"] is True
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["i"] == "mc-instance-status"
+    assert widget["h"] == 20
+    assert widget["groupId"] == "group-1"
+    assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
+
+
+def test_group_id_follows_a_group_retargeted_onto_the_canvas():
+    """方案里的分组编号被改成画布上已有分组后，组件上的同一个编号跟着改。"""
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "groups": [{"i": "g-new", "name": "图表"}],
+            "layout": [_new_overview_card(groupId="g-new")],
+        },
+        [_count_source()],
+        utterance="把监控对象放进图表分组",
+        canvas=_live_canvas(),
+    )
+    assert prepared["ok"] is True
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["i"] == "card-new"
+    assert widget["groupId"] == "group-1"
+    assert prepared["proposal"]["groups"][0]["i"] == "group-1"
+    assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
+
+
+def test_new_groups_without_members_are_still_applied():
+    """只新建分组、没有组件入组时，不因此拒绝整份方案。"""
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "groups": [{"i": "g1", "name": "总览指标"}, {"i": "g2", "name": "实例分布"}],
+            "layout": [_new_overview_card()],
+        },
+        [_count_source()],
+        utterance="帮我搭建一个监控中心仪表盘",
+        canvas={"widgets": [], "groups": []},
+    )
+    assert prepared["ok"] is True
+    assert [item["name"] for item in prepared["proposal"]["groups"]] == ["总览指标", "实例分布"]
+    widget = prepared["proposal"]["layout"][0]
+    assert widget["i"] == "card-new"
+    assert "groupId" not in widget
+    assert not any(item.get("reason") == "group-unmatched" for item in prepared.get("skipped") or [])
+
+    only_groups = prepare_dashboard_proposal(
+        {"schemaVersion": "1.0", "groups": [{"i": "g1", "name": "总览指标"}], "layout": []},
+        [],
+        utterance="新建一个总览指标分组",
+        canvas={"widgets": [], "groups": []},
+    )
+    assert only_groups["ok"] is True
+    assert only_groups["proposal"]["groups"][0]["name"] == "总览指标"
 
 
 def _status_items():

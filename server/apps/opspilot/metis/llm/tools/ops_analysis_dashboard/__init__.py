@@ -75,9 +75,7 @@ _PROPOSAL_APPLIED_HINT = (
     "为 false 表示单选对上多个，或一个都对不上，用了数据源声明的默认值。回复要写出 alias 和 label，并说明这是声明默认，不是用户指定的。"
     "画布草稿由用户点击保存后持久化。"
 )
-_INSTRUCTION_UNCLEAR_HINT = (
-    "方案未写入画布。用户原话有多种解法，不能从原话和这份方案里选定。用 request_user_choice 问清要哪一种，不要猜，也不要写入画布。"
-)
+_INSTRUCTION_UNCLEAR_HINT = "方案未写入画布。用户原话有多种解法，不能从原话和这份方案里选定。用 request_user_choice 问清要哪一种，不要猜，也不要写入画布。"
 _CATALOG_HINT = (
     "这是数据源目录咨询。根据 candidates 的 name、desc、chart_type、fields、params 直接回答。"
     "回答和推荐都只用名称，禁止写 id=数字。推荐要写成「优先用受控监控指标趋势」，不要写「优先用 id=54」。"
@@ -338,9 +336,7 @@ def _search_choice_hint(utterance: str, candidates: list[dict]) -> str:
     decision = origin_decision(utterance or "", utterance or "", candidates)
     if decision["status"] == "wait":
         return "用户指定了来源，这些候选有多条对得上。先列出名称和 query，等用户选定。" "选定前不要调用 prepare_dashboard_proposal，不要写入画布。"
-    return (
-        "用户没有指定具体来源时，检索后直接配置，不要因为相关数据源有多条就让用户选。按这份目录调用一次 prepare_dashboard_proposal，页面会写入画布。"
-    )
+    return "用户没有指定具体来源时，检索后直接配置，不要因为相关数据源有多条就让用户选。按这份目录调用一次 prepare_dashboard_proposal，页面会写入画布。"
 
 
 def _public_search_result(result: dict, *, catalog: bool = False, utterance: str = "") -> dict:
@@ -567,6 +563,18 @@ _BARE_CHOICE_RE = re.compile(r"^(?:[1-9]\d?|[一二三四五六七八九十]|第
 def _is_bare_choice(text: str) -> bool:
     """「1」「第一个」才回到上一句搭盘要求。新的一句删除或修改不能被旧要求盖住。"""
     return bool(_BARE_CHOICE_RE.fullmatch("".join(str(text or "").split())))
+
+
+def _screen_canvas(config: RunnableConfig | None) -> dict | None:
+    configurable = config.get("configurable") if isinstance(config, dict) else None
+    if not isinstance(configurable, dict):
+        return None
+    request = configurable.get("graph_request")
+    extra = getattr(request, "extra_config", None) if request is not None else None
+    if not isinstance(extra, dict):
+        extra = configurable.get("extra_config")
+    canvas = extra.get("screen_canvas") if isinstance(extra, dict) else None
+    return canvas if isinstance(canvas, dict) else None
 
 
 def _dashboard_canvas(config: RunnableConfig | None) -> dict | None:
@@ -1093,30 +1101,45 @@ def _applied_with_skips_hint(skipped) -> str:
         "component-switch-unsupported",
         "component-switch-extra",
         "component-switch-control",
+        "group-unmatched",
     }
     parts = []
     if reasons - noted:
-        parts.append(
-            "部分组件因缺必填没有放进将要应用的方案，原因在 skipped，页面也会提示。" "其余已经返回页面应用动作。不要把被跳过的组件原样再提交。"
-        )
+        parts.append("部分组件因缺必填没有放进将要应用的方案，原因在 skipped，页面也会提示。" "其余已经返回页面应用动作。不要把被跳过的组件原样再提交。")
     if "dashboard-no-auto-scroll" in reasons:
-        parts.append(
-            "仪表盘没有自动滚动。autoScroll 和 scrollSeconds 已去掉，组件其余配置已写入。"
-            "用户若点名要自动滚动，告诉他要到大屏画布里使用，不要再写这两项。"
-        )
+        parts.append("仪表盘没有自动滚动。autoScroll 和 scrollSeconds 已去掉，组件其余配置已写入。" "用户若点名要自动滚动，告诉他要到大屏画布里使用，不要再写这两项。")
     if "options-source-invalid" in reasons:
-        parts.append(
-            "选项源不在检索结果里，或 valueField、labelField 不是该源字段。"
-            "这次的 optionsSource 已去掉，control 等其它 inputConfig 仍写入。不要再提交这个无效来源。"
-        )
+        parts.append("选项源不在检索结果里，或 valueField、labelField 不是该源字段。" "这次的 optionsSource 已去掉，control 等其它 inputConfig 仍写入。不要再提交这个无效来源。")
     if "static-options-invalid" in reasons:
         parts.append("自定义选项为空、缺 label 或 value，或选项值重复。" "这次的 optionsSource 已去掉，其它 inputConfig 仍写入。不要再交这份选项。")
     if reasons & {"component-switch-unsupported", "component-switch-extra", "component-switch-control"}:
-        parts.append(
-            "组件内切换没有写上。这种图不能用、控件不是下拉或单选，或筛选参数不能开。"
-            "其它配置已写入。不写 componentSwitch 会保留画布上的开关，关掉要写 false。"
-        )
+        parts.append("组件内切换没有写上。这种图不能用、控件不是下拉或单选，或筛选参数不能开。" "其它配置已写入。不写 componentSwitch 会保留画布上的开关，关掉要写 false。")
+    if "group-unmatched" in reasons:
+        parts.append("groupId 对不上分组编号，也不是这次新建分组的唯一名称。" "这项已去掉，组件没有进组，其余配置已写入。不要说这个组件已经分好组。")
     return "".join(parts)
+
+
+def _grouping_reply_hint(proposal) -> str:
+    """方案建了分组时，只把写了对应 groupId 的组件说成已经入组。"""
+    if not isinstance(proposal, dict):
+        return ""
+    groups = proposal.get("groups")
+    if not isinstance(groups, list):
+        return ""
+    ids = set()
+    for group in groups:
+        if not isinstance(group, dict) or group.get("removed") is True:
+            continue
+        ident = group.get("i") or group.get("id")
+        if isinstance(ident, str) and ident:
+            ids.add(ident)
+    if not ids:
+        return ""
+    layout = proposal.get("layout") if isinstance(proposal.get("layout"), list) else []
+    widgets = [item for item in layout if isinstance(item, dict) and item.get("removed") is not True]
+    if widgets and all(item.get("groupId") in ids for item in widgets):
+        return ""
+    return "方案里有分组。没有写上对应 groupId 的组件不要说已经分好组。"
 
 
 def _proposal_next_hint(result: dict):
@@ -1163,9 +1186,7 @@ def _proposal_next_hint(result: dict):
         "data_variable": "dataVariables 不合法。dataSourceId 必须是检索到的数字 id，valueField 必须是该源字段。不改变量时不要写 otherConfig。",
         "group": "groups 必须是对象数组。不改分组时不要写 groups。",
         "canvas_target": (
-            "方案里的编号对不上当前画布，未写入。"
-            "删改组件用 widgets 里的 i，删改分组用 groups 里的 i，放入分组的 groupId 也用分组的 i。"
-            "不要新编编号，也不要 request_user_choice。没点名的组件和分组不要写。"
+            "方案里的编号对不上当前画布，未写入。" "删改组件用 widgets 里的 i，删改分组用 groups 里的 i，放入分组的 groupId 也用分组的 i。" "不要新编编号，也不要 request_user_choice。没点名的组件和分组不要写。"
         ),
     }
     if reason in static:
@@ -1173,9 +1194,9 @@ def _proposal_next_hint(result: dict):
     if result.get("ok") is False:
         return "方案未应用。根据 reason 和 pending 修正对应组件后再调用，禁止原样重试，也不要换成未检索到的 id。"
     if result.get("ok") is True and isinstance(result.get("pageAction"), dict):
-        if result.get("skipped"):
-            return _applied_with_skips_hint(result.get("skipped"))
-        return _PROPOSAL_APPLIED_HINT
+        hint = _applied_with_skips_hint(result.get("skipped")) if result.get("skipped") else _PROPOSAL_APPLIED_HINT
+        extra = _grouping_reply_hint(result.get("proposal"))
+        return hint + extra if extra else hint
     return None
 
 
@@ -1188,7 +1209,8 @@ def _proposal_next_hint(result: dict):
         "选项依赖上游时，先把被引用的参数写成它自己的选项值。对不上就按返回的 choices 重写，不要用其它接口的 id，也不要让用户去下拉框里选。"
         "chartType 必须属于该数据源的 chart_type。composedLineBar 例外：它不要求数据源声明这个类型，sources 恰好两路，每路只能是 line 或 bar，并带上该路 dataSource 和完整字段映射，不能嵌套合成图。"
         "方案没写到的已有组件都留下，包括普通数据卡和合成图。拆开合成图时用原组件 i 写成一张折线或柱状，再写另一张。删除任何组件都写 removed:true，不能靠省略来删除。"
-        "删改已有组件或分组时，i 和 groupId 必须是当前画布上的编号。名称能对上时会改到那个编号；对不上则方案不写入，用返回的 widgets、groups 重写，不要新编编号。"
+        "删改已有组件或分组时，i 必须是当前画布上的编号。名称能对上时会改到那个编号。组件或分组的 i 对不上则方案不写入，用返回的 widgets、groups 重写，不要新编编号。"
+        "放入已有分组时，groupId 用该分组的编号。groupId 对不上分组编号，也不是这次新建分组的唯一名称时，只去掉这项，其余配置仍写入，组件没有进组。"
         "合成图任一路查询失败或两类目没有交集时，只跳过这一张并提示，其余照常写入。部分重叠和单位不同直接写入，不弹确认。"
         "single、gauge 没有 scalarCalc 时 selectedFields 必须有一个字段。scalarCalc.method 可以是 count、avg、max、min、sum、latest，latest 还要 timeField。"
         "除了 count，scalarCalc.field 用 selectedFields 里的数值字段。必填参数不要写空数组。"
@@ -1240,15 +1262,17 @@ def _proposal_next_hint(result: dict):
         "interaction、singleStyle、scalarCalc、filterBindings 写了就覆盖，不写就保留。名称和说明可写，标题可以插入筛选变量。"
         "图表类型和数据源都不变时，没写的键留在画布上，即使改了字段角色或 descriptionField。换图表类型或换数据源才整份替换。"
         "画布 24 列，同一行宽度之和不得超过 24。已有坐标能放进 24 列就原样保留。"
-        "只写用户这句话点名的配置。没点名的图表字段、位置、宽高和分组都不要写，省略的键留在画布上。"
-        "点名的宽度写 w，高度写 h，分组写 groupId。新组件没写坐标时不要填 0 或 8，页面会排到空位。"
+        "只写用户这句话点名的配置。没点名的图表字段、位置和宽高都不要写，省略的键留在画布上。"
+        "点名的宽度写 w，高度写 h。新组件没写坐标时不要填 0 或 8，页面会排到空位。"
+        "用户没提分组时，不要改已有组件原来属于哪一组。"
+        "如果方案里新建了分组，属于这些组的新组件必须写 groupId，值用这个分组的编号。"
         "filters 不写就保留定义，写 [] 也不清空。可改已有项的 enabled、name、defaultValue、order、inputConfig，没写到的定义留下。"
         "removed 不能删除筛选定义。新增定义的 key 必须是画布组件数据源上真实存在的参数，不能自造对不上的筛选项。"
         "filterValues 是当前选中的值，不写就保留。某条 id 写 null、空字符串或空数组才清空该条当前值，不要靠改 defaultValue 假装清空。"
         "filterBindings 写了就覆盖，不写就保留。组件是否跟随某条全局筛选看 filterBindings。"
         "groups 不写就保留分组和入组关系。新建或改名只写 groups 的 i 和 name，不要写 x、y、w、h。"
         "页面会按标题高度把新分组依次接在现有内容下面。不要把多个新分组都写成同一个 y，尤其不要都写 0。"
-        "解散一组写 removed:true。组件 groupId 写了才入组，null 才移出。"
+        "解散一组写 removed:true。组件 groupId 写了才入组，null 才移出。已有组件不写 groupId 则留在原来的组里。"
         "refreshInterval 只能是 0、60000、300000、600000，不写则保持原值。"
         "otherConfig.dataVariables 可写数据变量，字段是 id、name、dataSourceId、valueField、params、filterBindings、paramInputs。"
         "写了会替换整份变量列表。不写 otherConfig 则保留已有变量。不要写 timeSelector。"
@@ -1332,6 +1356,85 @@ def prepare_dashboard_proposal(
     return {"success": False, "error": notice, "_next_step_hint": notice, "data": data}
 
 
+_SCREEN_PROPOSAL_HINT = (
+    "校验并写入当前打开的运营分析大屏。仪表盘用 prepare_dashboard_proposal，不要用本工具改仪表盘。"
+    'proposal.schemaVersion 为 "1.0"。组件放在 items，不要写 layout。'
+    "大屏没有分组，不要写 groups 或 groupId。"
+    "位置和大小是画布像素 x、y、w、h，可写 zIndex。只写用户点名的项。"
+    "没点名的组件、位置、尺寸、背景、主题和筛选不要写，省略的键留在画布上。"
+    "图表、文本、时钟、标题、装饰和形状都可以改位置。"
+    "text、clock、titleFrame、decoration、shape 用对应 kind。"
+    "数据图表的 dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。"
+    "room3D 和 application3D 只写在大屏，valueConfig.sceneWidgetType 与 chartType 相同。"
+    "不要写 composedLineBar，那是仪表盘图表。"
+    "列表自动滚动只给 table、topN、eventTable、cardList、multiValue：autoScroll 为 true，scrollSeconds 为正数。"
+    "其他图表不要写 autoScroll 或 scrollSeconds。"
+    "viewport 可写 width、height、theme（screen-dark 或 screen-light）、adapter（fill、fitWidth、fitHeight）和 background。"
+    "decorations 可写 showTitle、showClock、title。"
+    "filters 不写就保留定义，写 [] 也不清空。removed 不能删除筛选定义。"
+    "filterValues 不写就保留。某条 id 写 null、空字符串或空数组才清空该条当前值。"
+    "removed 为 true 才删除点名的组件。"
+    "screen_id 用 current。分享页和轮播播放不会写入。"
+    "用户要求改这张大屏时必须调用本工具，不能只输出文字方案。"
+)
+
+
+@tool(description=_SCREEN_PROPOSAL_HINT)
+def prepare_screen_proposal(
+    proposal: dict,
+    screen_id: str = "current",
+    config: RunnableConfig = None,
+) -> dict:
+    caller = _caller(config)
+    if isinstance(caller, ValueError):
+        return _fail(str(caller))
+    from apps.operation_analysis.services.dashboard_proposal_service import is_datasource_catalog_question
+    from apps.operation_analysis.services.screen_proposal_service import screen_target_matches
+    from apps.opspilot.metis.llm.tools.search_terms import user_message_from_config
+
+    if is_datasource_catalog_question(user_message_from_config(config)):
+        return _fail("当前问题是在查询数据源目录。根据检索候选直接回答名称、说明、图表和参数，不要生成或应用大屏方案。")
+    if not isinstance(proposal, dict):
+        return _fail("proposal 必须是对象")
+    canvas = _screen_canvas(config)
+    requested = str(screen_id or "current")
+    if isinstance(canvas, dict) and not screen_target_matches(requested, canvas):
+        notice = "这份方案不是当前打开的大屏，没有写入。不要说已经改好。"
+        return {"success": False, "error": notice, "_next_step_hint": notice, "data": {"ok": False, "reason": "screen_target"}}
+    try:
+        result = _run_dashboard_rpc(
+            "prepare_screen_proposal",
+            proposal=proposal,
+            team_id=caller["team"],
+            user_info=caller,
+            utterance=user_message_from_config(config),
+            canvas=canvas,
+        )
+    except Exception as exc:
+        _log_rpc_failure("prepare_screen_proposal", exc)
+        return _fail(str(exc))
+    if not isinstance(result, dict):
+        return _fail("运营分析返回了无效的校验结果")
+    prepared = result.get("proposal")
+    if result.get("ok") is True and isinstance(prepared, dict):
+        value = {"screenId": prepared.get("screenId") or requested, "proposal": prepared}
+        if result.get("skipped"):
+            value["skips"] = result["skipped"]
+        result = {**result, "pageAction": {"name": "screen_config_apply", "value": value}}
+        hint = "已写入当前大屏编辑画布。只说明这次实际写入的内容。"
+        if result.get("skipped"):
+            hint = "已写入当前大屏编辑画布。跳过的条目没有写入，回复要说明原因，不要说那些也改好了。"
+        return {"_next_step_hint": hint, **_ok(result)}
+    reason = result.get("reason")
+    if reason == "screen_locked":
+        notice = "分享页和轮播播放不能改大屏。不要说已经改好。"
+    elif reason == "screen_missing":
+        notice = "当前没有打开的大屏，方案没有写入。"
+    else:
+        notice = "方案未写入大屏。回复只能说明没有写入和原因，不要说已经改好。"
+    return {"success": False, "error": notice, "_next_step_hint": notice, "data": _model_failure(result)}
+
+
 _ORIGIN_HINTS = {
     "reuse": "使用返回的 dataSource 调用 prepare_dashboard_proposal。不要说成新建了数据源。",
     "revise_widget": "只改组件参数，用返回的 dataSource 和 dataSourceParams 调用 prepare_dashboard_proposal。不要新增数据源。",
@@ -1362,10 +1465,7 @@ def _origin_hint(result: dict) -> str:
             "可以调用 request_user_choice，question_type 用 confirm。用户没确认不要说已经保存。"
         )
     if action == "saved" and "原来的数据源没有修改" in message:
-        return (
-            "回复说明新数据源已保存，原来的数据源没有修改。不要说已经改好了原来那条，也不要只说操作成功。"
-            "用返回的 dataSource 调用 prepare_dashboard_proposal。页面取消只恢复画布，不会撤销这条新数据源。"
-        )
+        return "回复说明新数据源已保存，原来的数据源没有修改。不要说已经改好了原来那条，也不要只说操作成功。" "用返回的 dataSource 调用 prepare_dashboard_proposal。页面取消只恢复画布，不会撤销这条新数据源。"
     return _ORIGIN_HINTS.get(action) or ""
 
 

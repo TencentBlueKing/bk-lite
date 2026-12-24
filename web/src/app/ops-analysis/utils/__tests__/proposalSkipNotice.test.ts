@@ -177,3 +177,24 @@ test('prepare skips are explained against the canvas before they are shown', () 
   assert.equal(filterOnly[0]?.removed, undefined);
   assert.equal(sentence(filterOnly[0]).includes('已被去掉'), false);
 });
+
+test('an unmatched group says the widget did not join and the rest was written', () => {
+  const added = sentence({
+    i: 'card-new',
+    name: '监控实例',
+    reason: 'group-unmatched',
+    kept: false,
+  });
+  assert.match(added, /监控实例 \(card-new\)/);
+  assert.match(added, /没有进入分组/);
+  assert.match(added, /其余配置已写入/);
+
+  const kept = sentence({
+    i: 'card-1',
+    name: '监控对象',
+    reason: 'group-unmatched',
+    kept: true,
+  });
+  assert.match(kept, /没有进入所写的分组/);
+  assert.match(kept, /仍留在原来的分组/);
+});

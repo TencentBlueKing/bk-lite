@@ -12,6 +12,7 @@ from apps.rpc.system_mgmt import SystemMgmt
 
 MAX_DASHBOARD_REQUIREMENTS = 64
 MAX_DASHBOARD_LAYOUT_ITEMS = 200
+MAX_SCREEN_PROPOSAL_ITEMS = 200
 
 
 @nats_client.register
@@ -103,10 +104,23 @@ def _bounded_dashboard_proposal(proposal):
     return body
 
 
+def _bounded_screen_proposal(proposal):
+    body = proposal or {}
+    if isinstance(body, dict):
+        items = body.get("items")
+        if isinstance(items, list) and len(items) > MAX_SCREEN_PROPOSAL_ITEMS:
+            raise ValueError("items exceed the screen proposal limit")
+    return body
+
+
 @nats_client.register
 def search_dashboard_data_sources(requirements, team_id, user_info=None, utterance="", conversation_key="", _internal_auth=None):
-    from apps.operation_analysis.services.dashboard_proposal_service import list_visible_briefs, option_list_briefs, search_briefs
-    from apps.operation_analysis.services.dashboard_proposal_service import utterance_supplies_origin
+    from apps.operation_analysis.services.dashboard_proposal_service import (
+        list_visible_briefs,
+        option_list_briefs,
+        search_briefs,
+        utterance_supplies_origin,
+    )
 
     verified_team = verify_dashboard_request(_internal_auth, team_id, "search_dashboard_data_sources", user_info)
     items = _dashboard_requirements(requirements)
@@ -120,8 +134,7 @@ def search_dashboard_data_sources(requirements, team_id, user_info=None, utteran
         if option_sources:
             payload["optionSources"] = option_sources
     if not catalog and not payload["candidates"] and not utterance_supplies_origin(spoken):
-        from apps.operation_analysis.services.dashboard_datasource_acquisition import actor_for_user_info
-        from apps.operation_analysis.services.dashboard_datasource_acquisition import note_unusable_datasource_search
+        from apps.operation_analysis.services.dashboard_datasource_acquisition import actor_for_user_info, note_unusable_datasource_search
 
         note_unusable_datasource_search(
             actor=actor_for_user_info(user_info if isinstance(user_info, dict) else {}),
@@ -165,6 +178,22 @@ def prepare_dashboard_proposal(
         if source_ids:
             prepared = {**prepared, "origins": bound_origin_facts(source_ids, group_ids)}
     return prepared
+
+
+@nats_client.register
+def prepare_screen_proposal(proposal, team_id, user_info=None, utterance="", canvas=None, _internal_auth=None):
+    from apps.operation_analysis.services.dashboard_proposal_service import list_visible_briefs
+    from apps.operation_analysis.services.screen_proposal_service import prepare_screen_proposal as prepare
+
+    verified_team = verify_dashboard_request(_internal_auth, team_id, "prepare_screen_proposal", user_info)
+    body = _bounded_screen_proposal(proposal)
+    group_ids = _dashboard_group_ids(verified_team, user_info)
+    return prepare(
+        body,
+        list_visible_briefs(verified_team, group_ids),
+        canvas=canvas if isinstance(canvas, dict) else None,
+        utterance=utterance or "",
+    )
 
 
 @nats_client.register

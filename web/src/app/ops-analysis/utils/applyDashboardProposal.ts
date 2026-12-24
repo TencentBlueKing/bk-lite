@@ -729,6 +729,31 @@ const settleGroupMembership = (
   return items;
 };
 
+/** groupId 对不上任何分组时不留下这个值。已有组件回到原来的组，新组件不入组。 */
+const releaseUnmatchedGroupIds = (
+  items: DashboardLayoutItem[],
+  previous: DashboardLayoutItem[],
+  skips: ProposalSkip[],
+): DashboardLayoutItem[] => {
+  const known = new Set(items.flatMap((item) => (
+    isDashboardGroupItem(item) ? [item.i] : []
+  )));
+  return items.map((item) => {
+    if (!isDashboardWidgetItem(item) || !item.groupId || known.has(item.groupId)) return item;
+    const stored = previous.find((widget) => widget.i === item.i);
+    const kept = Boolean(stored && isDashboardWidgetItem(stored));
+    const previousGroupId = stored && isDashboardWidgetItem(stored) ? (stored.groupId ?? null) : null;
+    skips.push({
+      i: item.i,
+      name: item.name,
+      reason: 'group-unmatched',
+      kept,
+    });
+    const restored = previousGroupId && known.has(previousGroupId) ? previousGroupId : null;
+    return { ...item, groupId: restored };
+  });
+};
+
 /**
  * 新分组或这次写了入组的分组，先把组件放到标题下沿，再按画布实际高度把后面的块往下推。
  * 左右并排、以及这次没改到的分组保持原样。
@@ -1802,7 +1827,11 @@ export const applyDashboardProposal = (
     : undefined;
   return {
     ok: true,
-    layout: settleGroupMembership(layoutWithQueryParams, input.layout, input.proposal),
+    layout: settleGroupMembership(
+      releaseUnmatchedGroupIds(layoutWithQueryParams, input.layout, skips),
+      input.layout,
+      input.proposal,
+    ),
     filters,
     filterValues: filtersSpecified || writtenValues
       ? runtimeFilterValues(input.filters, filters, input.filterValues, writtenValues)

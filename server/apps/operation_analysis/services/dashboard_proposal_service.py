@@ -3054,6 +3054,7 @@ def _pack_prepared_proposal(proposal: dict, briefs: list[dict], by_id: dict, sta
                 "component-switch-unsupported",
                 "component-switch-extra",
                 "component-switch-control",
+                "group-unmatched",
             }
         ]
         if blocking:
@@ -3070,6 +3071,7 @@ def _build_prepared_proposal(
     utterance: str = "",
     organization_choices=None,
     stored_widgets=None,
+    group_skips=None,
 ) -> dict:
     by_id = {brief.get("id"): brief for brief in briefs}
     state = {
@@ -3078,7 +3080,7 @@ def _build_prepared_proposal(
         "lifted_groups": [],
         "removed_stubs": [],
         "skipped_scene": False,
-        "skipped": [],
+        "skipped": [item for item in (group_skips or []) if isinstance(item, dict)],
         "option_rows": option_rows,
         "utterance": utterance or "",
         "filled_params": [],
@@ -3372,18 +3374,91 @@ def _canvas_miss(widgets: list[dict], groups: list[dict]) -> dict:
     }
 
 
-def _rewrite_group_ref(value, groups: list[dict], proposal_group_ids: set[str], utterance: str):
+def _proposal_group_rows(proposal: dict) -> list[dict]:
+    groups = proposal.get("groups")
+    if not isinstance(groups, list):
+        return []
+    return [item for item in groups if isinstance(item, dict)]
+
+
+def _layout_group_rows(proposal: dict) -> list[dict]:
+    """写在 layout 里的分组也会被收进 groups。名称和编号都算这次方案里的分组。"""
+    rows = []
+    for item in proposal.get("layout") or []:
+        if not isinstance(item, dict) or item.get("removed") is True:
+            continue
+        if item.get("itemType") != "group" and item.get("type") != "group":
+            continue
+        ident = _entry_id(item)
+        if ident:
+            rows.append({"i": ident, "name": item.get("name") or ""})
+    return rows
+
+
+def _group_name_pool(canvas_groups: list[dict], proposal_groups: list[dict]) -> list[dict]:
+    """名称对上画布上已有分组，或这次方案里新建、改名的分组。"""
+    pool = [item for item in canvas_groups if item.get("i")]
+    for item in proposal_groups:
+        if item.get("removed") is True:
+            continue
+        ident = _entry_id(item)
+        if not ident:
+            continue
+        pool.append({"i": ident, "name": item.get("name") or ""})
+    return pool
+
+
+def _rewrite_group_ref(value, canvas_groups: list[dict], proposal_group_ids: set[str], name_pool: list[dict]):
     if not isinstance(value, str) or not value or value in proposal_group_ids:
         return value
-    if any(item["i"] == value for item in groups):
+    if any(item["i"] == value for item in canvas_groups):
         return value
-    named = _unique_named(groups, value, set())
+    named = _unique_named(name_pool, value, set())
     if isinstance(named, dict):
         return named["i"]
-    hits = _named_hits(groups, utterance, set())
-    if len(hits) == 1:
-        return hits[0]["i"]
+    if named == "ambiguous":
+        needle = _compact_name(value)
+        ids = {item["i"] for item in name_pool if item.get("i") and _compact_name(item.get("name")) == needle}
+        if len(ids) == 1:
+            return next(iter(ids))
     return value
+
+
+def _moved_group_ids(before, after) -> dict[str, str]:
+    """分组编号被对上画布上已有分组时，记下改写前的编号。"""
+    moved = {}
+    if not isinstance(before, list) or not isinstance(after, list):
+        return moved
+    for old, new in zip(before, after):
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            continue
+        old_id = _entry_id(old)
+        new_id = _entry_id(new)
+        if old_id and new_id and old_id != new_id:
+            moved[old_id] = new_id
+    return moved
+
+
+def _resolve_widget_group_refs(proposal: dict, canvas_groups: list[dict]) -> list[dict]:
+    """把写成唯一分组名称的 groupId 改成编号。对不上的去掉，并记一笔没有进组。"""
+    rows = [*_proposal_group_rows(proposal), *_layout_group_rows(proposal)]
+    proposal_group_ids = {_entry_id(item) for item in rows if _entry_id(item)}
+    known_ids = {item["i"] for item in canvas_groups if item.get("i")} | proposal_group_ids
+    name_pool = _group_name_pool(canvas_groups, rows)
+    skips = []
+    for item in proposal.get("layout") or []:
+        if not isinstance(item, dict) or "groupId" not in item or item.get("removed") is True:
+            continue
+        if item.get("itemType") == "group" or item.get("type") == "group":
+            continue
+        item["groupId"] = _rewrite_group_ref(item.get("groupId"), canvas_groups, proposal_group_ids, name_pool)
+        value = item.get("groupId")
+        if not isinstance(value, str) or not value or value in known_ids:
+            continue
+        item.pop("groupId", None)
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        skips.append({"i": _entry_id(item), "name": name, "reason": "group-unmatched"})
+    return skips
 
 
 def _write_assigned_ids(entries: list, assigned, *, require) -> str | None:
@@ -3472,15 +3547,14 @@ def _retarget_canvas_proposal(proposal: dict, canvas: dict, utterance: str) -> d
         if _write_assigned_ids(unknown_widget_edits, assigned, require=_has_chart_type) == "miss":
             return _canvas_miss(widgets, groups)
 
-    proposal_group_ids = {_entry_id(item) for item in group_rows if _entry_id(item)}
+    moved = _moved_group_ids(proposal.get("groups"), next_groups)
     for item in layout:
-        if not isinstance(item, dict) or "groupId" not in item:
-            continue
-        item["groupId"] = _rewrite_group_ref(item.get("groupId"), groups, proposal_group_ids, utterance)
-
+        if isinstance(item, dict) and item.get("groupId") in moved:
+            item["groupId"] = moved[item["groupId"]]
     proposal["layout"] = layout
     if next_groups is not None:
         proposal["groups"] = next_groups
+    proposal["_group_membership_skips"] = _resolve_widget_group_refs(proposal, groups)
     return None
 
 
@@ -3534,8 +3608,7 @@ def _organization_choices_for_caller(user_info) -> list[dict]:
 
 _CN_COUNT = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 _WIDGET_COUNT_RE = re.compile(
-    r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]"
-    r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
+    r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]" r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
 )
 _EXPLICIT_SOURCE_ID_RE = re.compile(r"(?:数据源|编号|(?<![A-Za-z])id(?![A-Za-z]))\s*[:：]?\s*(\d+)", re.I)
 _CANVAS_BASELINE_TTL = 12 * 60 * 60
@@ -3884,6 +3957,9 @@ def prepare_dashboard_proposal(
         if missed:
             return missed
         stored_widgets = {item["i"]: item for item in _canvas_entries(canvas.get("widgets"))}
+    else:
+        proposal["_group_membership_skips"] = _resolve_widget_group_refs(proposal, [])
+    group_skips = proposal.pop("_group_membership_skips", [])
     return _build_prepared_proposal(
         proposal,
         briefs,
@@ -3891,6 +3967,7 @@ def prepare_dashboard_proposal(
         utterance or "",
         organization_choices=_organization_choices_for_caller(user_info),
         stored_widgets=stored_widgets,
+        group_skips=group_skips,
     )
 
 
