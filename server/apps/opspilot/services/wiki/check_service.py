@@ -1062,22 +1062,21 @@ def _spawn_pages_for_keep_all(
     context,
     alternatives,
     fallback_candidate,
+    versions,
     operator="",
 ):
     """保留当前页，并为每条候选新建独立页面。"""
     created = []
     for alt in _keep_all_candidate_entries(context, alternatives, fallback_candidate):
-        version = PageVersion.objects.select_for_update().filter(pk=alt.get("candidate_version_id")).first()
-        if version is None:
-            continue
+        version = versions[alt["candidate_version_id"]]
         material = None
         material_version = None
         mid = alt.get("material_id")
         mvid = alt.get("material_version_id")
         if mid not in (None, ""):
             material = Material.objects.filter(pk=mid, knowledge_base=knowledge_base).first()
-        if mvid not in (None, ""):
-            material_version = MaterialVersion.objects.filter(pk=mvid).first()
+        if material is not None and mvid not in (None, ""):
+            material_version = MaterialVersion.objects.filter(pk=mvid, material=material).first()
         if material is not None and material_version is None and getattr(material, "current_version_id", None):
             material_version = material.current_version
         title = _resolve_keep_all_title(
@@ -1262,13 +1261,17 @@ def _decide_knowledge_conflict(check, action, operator, original_check, *, body,
     accepting = action in {"use_new", "edit_accept"}
     selected_alternative = _select_conflict_alternative(alternatives, material) if accepting else None
     selected_candidate_id = selected_alternative.get("candidate_version_id") if selected_alternative is not None else check.candidate_version_id
-    candidate = PageVersion.objects.select_for_update().filter(pk=selected_candidate_id).first()
-    if candidate is None:
-        return _auto_resolve_stale_decision(check, original_check, "候选版本不存在")
-    page_id = context["page_identity"].get("page_id") or candidate.page_id
+    page_id = context["page_identity"]["page_id"]
     page = KnowledgePage.objects.select_for_update().filter(pk=page_id, knowledge_base_id=check.knowledge_base_id).first()
     if page is None:
         return _auto_resolve_stale_decision(check, original_check, "候选版本页面不存在或不属于当前知识库")
+    # 全部保留会逐个使用备选正文，写入前必须确认每个版本都属于冻结页面。
+    version_ids = {alt.get("candidate_version_id") for alt in alternatives}
+    version_ids.add(check.candidate_version_id)
+    versions = PageVersion.objects.select_for_update().filter(page_id=page.pk).order_by("pk").in_bulk(version_ids)
+    if versions.keys() != version_ids:
+        return _auto_resolve_stale_decision(check, original_check, "候选版本不存在或不属于当前页面")
+    candidate = versions[selected_candidate_id]
     current_version = PageVersion.objects.select_for_update().filter(pk=page.current_version_id).first() if page.current_version_id else None
     stale = _conflict_stale_reason(context, page, current_version, candidate, selected_alternative, accepting=accepting)
     if stale:
@@ -1348,6 +1351,7 @@ def _decide_knowledge_conflict(check, action, operator, original_check, *, body,
                 context=context,
                 alternatives=alternatives,
                 fallback_candidate=candidate,
+                versions=versions,
                 operator=operator,
             )
     else:
