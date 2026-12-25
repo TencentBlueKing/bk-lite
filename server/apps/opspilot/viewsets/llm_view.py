@@ -43,6 +43,7 @@ from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage, SkillRequestL
 from apps.opspilot.serializers.llm_serializer import (
     LLMModelSerializer,
     LLMSerializer,
+    LLMSkillDetailSerializer,
     SkillPackageSerializer,
     SkillRequestLogSerializer,
     SkillTemplateSerializer,
@@ -177,6 +178,11 @@ class LLMViewSet(PinMixin, AuthViewSet):
             "run_model_call_limit",
         }
     )
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return LLMSkillDetailSerializer
+        return super().get_serializer_class()
 
     def query_by_groups(self, request, queryset):
         """重写排序逻辑：当前用户置顶优先，再按 ID 倒序"""

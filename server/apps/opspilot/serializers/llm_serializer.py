@@ -207,6 +207,20 @@ class LLMSerializer(TeamSerializer, AuthSerializer):
         return mask_package_params(getattr(instance, "skill_package_params", None))
 
 
+class LLMSkillDetailSerializer(LLMSerializer):
+    llm_model_vendor_name = serializers.CharField(source="llm_model.vendor.name", read_only=True, default="")
+    llm_model_available = serializers.SerializerMethodField()
+
+    class Meta(LLMSerializer.Meta):
+        fields = [*LLMSerializer.Meta.fields, "llm_model_vendor_name", "llm_model_available"]
+
+    def get_llm_model_available(self, instance: LLMSkill) -> bool | None:
+        model = instance.llm_model
+        if model is None or model.vendor is None:
+            return None
+        return model.enabled and model.vendor.enabled
+
+
 class _CatalogAssetSerializer(AuthSerializer):
     """技能包和内置工具的标签编辑不写回其他目录属性。"""
 
