@@ -348,6 +348,138 @@
         "instance_id"
       ],
       "description": "This metric represents the average rate of total bytes sent by the entire device over the past 5 minutes."
+    },
+    {
+      "metric_group": "Status",
+      "name": "lb_vserver_state",
+      "query": "lb_vserver_state{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service State",
+      "data_type": "Enum",
+      "unit": "[{\"name\":\"不可用\",\"id\":1,\"color\":\"#ff4d4f\"},{\"name\":\"未知\",\"id\":2,\"color\":\"#8c8c8c\"},{\"name\":\"忙\",\"id\":3,\"color\":\"#faad14\"},{\"name\":\"停止服务\",\"id\":4,\"color\":\"#faad14\"},{\"name\":\"正在停止服务\",\"id\":5,\"color\":\"#faad14\"},{\"name\":\"正常\",\"id\":7,\"color\":\"#1ac44a\"},{\"name\":\"停止服务过程中不可用\",\"id\":8,\"color\":\"#ff4d4f\"}]",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current running state of each virtual service."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "lb_vserver_client_connections",
+      "query": "lb_vserver_client_connections{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service Client Connections",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current client connections of each virtual service."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "lb_vserver_server_connections",
+      "query": "lb_vserver_server_connections{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service Backend Connections",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Current connections from each virtual service to its backend servers."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "lb_vserver_services_up",
+      "query": "lb_vserver_services_up{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service Healthy Backend Services",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Number of backend services bound to each virtual service that are healthy."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "lb_vserver_services_down",
+      "query": "lb_vserver_services_down{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service Unavailable Backend Services",
+      "data_type": "Number",
+      "unit": "short",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Number of backend services bound to each virtual service that are unavailable."
+    },
+    {
+      "metric_group": "Loadbalance",
+      "name": "lb_vserver_health",
+      "query": "lb_vserver_health{instance_type='loadbalance', collect_type='snmp_netscaler', __$labels__}",
+      "display_name": "Virtual Service Health",
+      "data_type": "Number",
+      "unit": "percent",
+      "dimensions": [
+        {
+          "name": "vserver",
+          "description": "Virtual service name"
+        },
+        {
+          "name": "protocol",
+          "description": "Virtual service protocol"
+        }
+      ],
+      "instance_id_keys": [
+        "instance_id"
+      ],
+      "description": "Percentage of backend services bound to each virtual service that are healthy."
     }
   ]
 }
