@@ -9,7 +9,7 @@ from django.utils.translation import gettext_lazy as _
 from apps.core.mixinx import PeriodicTaskUtils
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
-from apps.core.utils.conditional_unique import ConditionalUniqueGuardQuerySet
+from apps.system_mgmt.models.sync_running_guard import IntegerRunningGuardMixin, IntegerRunningGuardQuerySet
 
 
 class UserSyncTriggerModeChoices(models.TextChoices):
@@ -107,16 +107,12 @@ class UserSyncSource(MaintainerInfo, TimeInfo, PeriodicTaskUtils):
         self.delete_periodic_task(self.periodic_task_name())
 
 
-class UserSyncRunQuerySet(ConditionalUniqueGuardQuerySet):
-    guard_rules = {
-        "status": (
-            "running_guard",
-            lambda status: True if status == UserSyncRunStatusChoices.RUNNING else None,
-        )
-    }
+class UserSyncRunQuerySet(IntegerRunningGuardQuerySet):
+    pass
 
 
-class UserSyncRun(TimeInfo):
+class UserSyncRun(IntegerRunningGuardMixin, TimeInfo):
+    running_status = UserSyncRunStatusChoices.RUNNING
     source = models.ForeignKey("system_mgmt.UserSyncSource", on_delete=models.CASCADE, related_name="runs")
     trigger_mode = models.CharField(max_length=16, choices=UserSyncTriggerModeChoices.choices, default=UserSyncTriggerModeChoices.MANUAL)
     status = models.CharField(max_length=16, choices=UserSyncRunStatusChoices.choices, default=UserSyncRunStatusChoices.RUNNING, db_index=True)
@@ -128,7 +124,7 @@ class UserSyncRun(TimeInfo):
     payload = models.JSONField(default=dict, blank=True)
     started_at = models.DateTimeField(default=timezone.now, db_index=True)
     finished_at = models.DateTimeField(null=True, blank=True)
-    running_guard = models.BooleanField(null=True, default=None, editable=False)
+    running_guard = models.BigIntegerField(default=0, editable=False)
 
     objects = UserSyncRunQuerySet.as_manager()
 
@@ -145,13 +141,6 @@ class UserSyncRun(TimeInfo):
                 name="uniq_user_sync_run_guard_per_source",
             ),
         ]
-
-    def save(self, *args, **kwargs):
-        self.running_guard = True if self.status == UserSyncRunStatusChoices.RUNNING else None
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None and "status" in update_fields:
-            kwargs["update_fields"] = set(update_fields) | {"running_guard"}
-        return super().save(*args, **kwargs)
 
 
 def instance_id_or_none(instance):

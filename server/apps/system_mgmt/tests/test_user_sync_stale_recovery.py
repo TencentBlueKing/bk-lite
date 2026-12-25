@@ -75,8 +75,10 @@ def test_execute_user_sync_releases_stale_running_run(monkeypatch, ready_user_sy
     assert stale_run.status == UserSyncRunStatusChoices.FAILED
     assert stale_run.finished_at is not None
     assert "timed out" in stale_run.summary.lower()
+    assert stale_run.running_guard == stale_run.id
     assert replacement_run.status == UserSyncRunStatusChoices.FAILED
     assert replacement_run.summary == "provider_fetch_failed"
+    assert replacement_run.running_guard == replacement_run.id
 
 
 @pytest.mark.django_db
