@@ -1,12 +1,13 @@
 import time
 import uuid
 from datetime import timedelta
+from threading import Barrier, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.hashers import make_password
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.utils import timezone
 
 from apps.system_mgmt.models import (
@@ -1887,6 +1888,51 @@ def test_disabled_source_can_record_two_create_as_terminal_failed_runs(ready_int
     assert all(run.status == UserSyncRunStatusChoices.FAILED for run in runs)
     assert runs[0].running_guard == runs[0].id
     assert runs[1].running_guard == runs[1].id
+
+
+@pytest.mark.django_db(transaction=True)
+def test_disabled_source_concurrent_failed_runs_both_record(ready_integration_instance):
+    if connection.vendor == "sqlite":
+        pytest.skip("sqlite locks UserSyncRun writers and cannot exercise this race")
+    for round_index in range(20):
+        source = UserSyncSource.objects.create(
+            name=f"source-concurrent-disabled-failed-{round_index}",
+            integration_instance=ready_integration_instance,
+            enabled=False,
+            root_group_name=f"Concurrent Disabled Failed Root {round_index}",
+            business_config={"root_department_id": "0"},
+            field_mapping={},
+            schedule_config={},
+        )
+        barrier = Barrier(2)
+        results = []
+        errors = []
+        source_id = source.id
+
+        def run_disabled_sync():
+            close_old_connections()
+            try:
+                barrier.wait(5)
+                results.append(execute_user_sync(source_id))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                close_old_connections()
+
+        threads = [Thread(target=run_disabled_sync) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+            assert not thread.is_alive()
+
+        runs = list(UserSyncRun.objects.filter(source=source).order_by("id"))
+        assert errors == []
+        assert len(results) == 2
+        assert all(item["result"] is False for item in results)
+        assert len(runs) == 2
+        assert all(run.status == UserSyncRunStatusChoices.FAILED for run in runs)
+        assert {run.running_guard for run in runs} == {run.id for run in runs}
 
 
 @pytest.mark.django_db

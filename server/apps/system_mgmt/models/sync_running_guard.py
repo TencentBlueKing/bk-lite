@@ -1,4 +1,4 @@
-from django.db import models
+from django.db import models, transaction
 from django.db.models import F
 from django.db.models.expressions import BaseExpression
 
@@ -46,15 +46,16 @@ class IntegerRunningGuardQuerySet(models.QuerySet):
                 setattr(obj, self.guard_field, placeholder)
                 placeholder -= 1
                 pending_finalize.append(obj)
-        created = super().bulk_create(objs, *args, **kwargs)
-        to_fix = []
-        for obj in pending_finalize:
-            if obj.pk and getattr(obj, self.guard_field) != obj.pk:
-                setattr(obj, self.guard_field, obj.pk)
-                to_fix.append(obj)
-        if to_fix:
-            super().bulk_update(to_fix, [self.guard_field])
-        return created
+        with transaction.atomic(using=self.db):
+            created = super().bulk_create(objs, *args, **kwargs)
+            to_fix = []
+            for obj in pending_finalize:
+                if obj.pk and getattr(obj, self.guard_field) != obj.pk:
+                    setattr(obj, self.guard_field, obj.pk)
+                    to_fix.append(obj)
+            if to_fix:
+                super().bulk_update(to_fix, [self.guard_field])
+            return created
 
     def bulk_update(self, objs, fields, *args, **kwargs):
         objs = list(objs)
@@ -90,8 +91,11 @@ class IntegerRunningGuardMixin:
                 needs_finalize = True
             if update_fields is not None:
                 kwargs["update_fields"] = set(update_fields) | {"running_guard"}
-        result = super().save(*args, **kwargs)
-        if needs_finalize and self.running_guard != self.pk:
-            self.running_guard = self.pk
-            super().save(update_fields=["running_guard"])
-        return result
+        if not needs_finalize:
+            return super().save(*args, **kwargs)
+        with transaction.atomic(using=kwargs.get("using")):
+            result = super().save(*args, **kwargs)
+            if self.running_guard != self.pk:
+                self.running_guard = self.pk
+                super().save(update_fields=["running_guard"])
+            return result
