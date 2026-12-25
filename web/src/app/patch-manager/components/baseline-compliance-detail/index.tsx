@@ -3,7 +3,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  Input,
   message,
   Pagination,
   Popconfirm,
@@ -22,6 +21,7 @@ import CustomTable from '@/components/custom-table';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import PermissionWrapper from '@/components/permission';
 import ComplianceTag from '@/app/patch-manager/components/compliance-tag';
 import SeverityTag from '@/app/patch-manager/components/severity-tag';
@@ -521,7 +521,10 @@ export default function BaselineComplianceDetail({
         </div>
         <div className={styles.drawerBody}>
           <aside className={styles.objectPane}>
-            <Input.Search
+            <KeywordSearch
+              live
+              size="small"
+              className="w-full"
               aria-label={perspective === 'host'
                 ? t('patchManager.baseline.complianceDetail.searchHost')
                 : t('patchManager.baseline.complianceDetail.objectSearch')}
@@ -618,7 +621,7 @@ export default function BaselineComplianceDetail({
                   className={styles.toolbar}
                   contentClassName="flex w-full flex-wrap items-center gap-2"
                 >
-                  <Input.Search
+                  <KeywordSearch
                     aria-label={perspective === 'host'
                       ? t('patchManager.baseline.complianceDetail.detailSearch')
                       : t('patchManager.baseline.complianceDetail.searchHostIp')}
@@ -627,7 +630,7 @@ export default function BaselineComplianceDetail({
                       : t('patchManager.baseline.complianceDetail.searchHostIp')}
                     value={detailSearch}
                     allowClear
-                    className={styles.detailSearch}
+                    className="w-60"
                     onChange={(event) => setDetailSearch(event.target.value)}
                     onSearch={(value) => {
                       setAppliedDetailSearch(value);

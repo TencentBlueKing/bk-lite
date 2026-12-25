@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
-import { Modal, Menu, List, Input, Spin, Empty, Tag, message } from 'antd';
+import { Modal, Menu, List, Spin, Empty, Tag, message } from 'antd';
 import { ApartmentOutlined, DatabaseOutlined, LockOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -15,6 +15,7 @@ import {
   filterChartTypesForSurface,
   hasSupportedChartTypeForSurface,
 } from '@/app/ops-analysis/utils/chartTypeSurface';
+import KeywordSearch from '@/components/keyword-search';
 import styles from './widgetSelector.module.scss';
 import type {
   DatasourceItem,
@@ -323,11 +324,11 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
 
           <div className={styles.listPane}>
             {selectorMode === 'dataSource' && (
-              <Input.Search
+              <KeywordSearch
                 allowClear
                 value={searchValue}
                 placeholder={t('common.search')}
-                className={styles.search}
+                className={`${styles.search} w-60`}
                 onChange={(event) => {
                   const nextValue = event.target.value;
                   setSearchValue(nextValue);
@@ -336,7 +337,6 @@ const ComponentSelector: React.FC<ComponentSelectorProps> = ({
                   }
                 }}
                 onSearch={(value) => applySearch(value)}
-                onClear={() => applySearch('')}
               />
             )}
 

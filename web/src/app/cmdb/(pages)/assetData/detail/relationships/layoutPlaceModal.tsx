@@ -8,7 +8,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Button, Input, List, Modal, Radio, Select, Spin, message } from 'antd';
+import { Button, List, Modal, Radio, Select, Spin, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
 import { useCommon } from '@/app/cmdb/context/common';
@@ -310,14 +311,15 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
 
           {mode === 'existing' && hasEdit && (
             <div>
-              <Input.Search
+              <KeywordSearch
                 allowClear
-                placeholder={t('common.search')}
+                className="mb-3 w-60"
+                placeholder={t('Model.resourceSearchPlaceholder')}
+                aria-label={t('Model.resourceSearchPlaceholder')}
                 onSearch={(value) => {
                   setSearch(value);
                   setPage(1);
                 }}
-                style={{ marginBottom: 12 }}
               />
               <Spin spinning={loading || saving}>
                 <List

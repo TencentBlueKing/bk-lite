@@ -1,7 +1,7 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
-  Input,
+  Alert as AntAlert,
   Button,
   Select,
   Tag,
@@ -13,6 +13,7 @@ import {
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
+import KeywordSearch from '@/components/keyword-search';
 import { getRecentTimeRange } from '@/app/log/utils/common';
 import {
   ColumnItem,
@@ -56,7 +57,6 @@ import useLogUserHabitApi, {
   LOG_ALERT_CHART_HABIT_KEY
 } from '@/app/log/api/userHabit';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
-const { Search } = Input;
 const { Option } = Select;
 
 const Alert: React.FC = () => {
@@ -78,7 +78,9 @@ const Alert: React.FC = () => {
   const chartRequestIdRef = useRef<number>(0);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [chartLoading, setChartLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [pagination, setPagination] = useState<Pagination>({
@@ -257,7 +259,7 @@ const Alert: React.FC = () => {
   }, [
     frequence,
     timeValues,
-    searchText,
+    appliedSearch,
     pagination.current,
     pagination.pageSize
   ]);
@@ -292,6 +294,7 @@ const Alert: React.FC = () => {
     };
     setFilters(filtersConfig);
     setSearchText('');
+    setAppliedSearch('');
     updateAlertRefreshQuerySnapshot(querySnapshotRef, {
       activeTab: val,
       filters: filtersConfig,
@@ -321,7 +324,7 @@ const Alert: React.FC = () => {
     const params = {
       status: isActive ? 'new' : 'closed,recovered',
       levels: filtersMap.level.join(','),
-      content: searchText || '',
+      content: appliedSearch || '',
       page: pagination.current,
       page_size: pagination.pageSize,
       end_event_time: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
@@ -353,18 +356,32 @@ const Alert: React.FC = () => {
     const params: any = getParams(tab, filtersMap, mine);
     if (extra?.text === 'clear') {
       params.content = '';
+    } else if (typeof extra?.text === 'string') {
+      params.content = extra.text;
     }
     try {
       setTableLoading(type !== 'timer');
+      if (type !== 'timer') setListLoadError(false);
       const data = await getLogAlert(params, {
         signal: abortController.signal
       });
       if (currentRequestId !== alertRequestIdRef.current) return;
       setTableData(data.items || []);
+      setListLoadError(false);
       setPagination((pre) => ({
         ...pre,
         total: data.count
       }));
+    } catch (error: any) {
+      if (currentRequestId !== alertRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === alertRequestIdRef.current) {
         setTableLoading(false);
@@ -458,6 +475,14 @@ const Alert: React.FC = () => {
 
   const handleSearch = (text: string) => {
     setSearchText(text);
+    setAppliedSearch(text);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
     getAssetInsts('refresh', { text: text || 'clear' });
   };
 
@@ -567,18 +592,31 @@ const Alert: React.FC = () => {
                   >
                     {t('log.event.myAlert')}
                   </Checkbox>
-                  <Search
+                  <KeywordSearch
                     allowClear
                     className="w-60"
-                    placeholder={t('common.searchPlaceHolder')}
+                    placeholder={t('common.search')}
                     value={searchText}
-                    enterButton
                     onChange={(e) => setSearchText(e.target.value)}
                     onSearch={handleSearch}
                   />
                 </>
               )}
             />
+            {listLoadError ? (
+              <AntAlert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts('refresh')}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               className="w-full"
               scroll={{
@@ -594,6 +632,7 @@ const Alert: React.FC = () => {
               rowKey="id"
               onChange={handleTableChange}
             />
+            )}
           </div>
         </div>
       </div>

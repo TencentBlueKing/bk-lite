@@ -67,7 +67,8 @@ assert.match(toolPageSource, /className="text-4xl"/, 'skill package icon should 
 assert.doesNotMatch(toolPageSource, /rounded-full[\s\S]*jinengpeixun|jinengpeixun[\s\S]*rounded-full/, 'skill package icon should not be clipped into a circle');
 assert.match(toolPageSource, /hoveredSkillAssetKey[\s\S]*Icon type="shanchu"/, 'skill package cards should reveal a delete action on hover');
 assert.doesNotMatch(toolPageSource, /renderSkillCardMenu|sangedian-copy[\s\S]*skillAssetKey|overlay=\{renderSkillCardMenu/, 'skill package cards should not use a dropdown for delete-only actions');
-assert.match(toolPageSource, /<Space\.Compact>[\s\S]*enterButton[\s\S]*className="w-60"/, 'skill package search should follow the tool list search style');
+assert.match(toolPageSource, /<KeywordSearch[\s\S]*className="w-60"/, 'skill package search should follow the tool list search style');
+assert.doesNotMatch(toolPageSource, /enterButton/, 'skill package search should not keep the blue enter button');
 assert.doesNotMatch(toolPageSource, /selectedSkillCategory|setSelectedSkillCategory|技能类型/, 'skill package toolbar should not expose a category filter');
 assert.match(toolPageSource, /w-full[\s\S]*grid-cols-\[repeat\(auto-fill,minmax\(280px,1fr\)\)\] gap-6/, 'skill cards should adapt across the full available width');
 assert.match(toolPageSource, /h-\[168px\]/, 'skill cards should keep a compact consistent height');

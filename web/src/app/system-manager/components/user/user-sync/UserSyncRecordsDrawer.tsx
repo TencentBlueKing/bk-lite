@@ -116,13 +116,14 @@ const UserSyncRecordsDrawer: React.FC<UserSyncRecordsDrawerProps> = ({
     >
       <div className="mb-4">
         <SearchActionBar
+          layout="split"
           spacing="flush"
           searchClassName="!w-60"
           searchProps={{
             size: 'middle',
             allowClear: true,
-            enterButton: true,
-            placeholder: `${t('common.search')}...`,
+            placeholder: t('system.user.userSyncPage.searchRecords'),
+            'aria-label': t('system.user.userSyncPage.searchRecords'),
             onSearch,
           }}
           actions={(

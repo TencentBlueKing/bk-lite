@@ -32,7 +32,7 @@ interface UseSettingsTableReturn<T> {
   pagination: Pagination;
   handleEdit: (type: 'add' | 'edit', row?: T) => void;
   handleDelete: (row: T & { id: number }) => void;
-  handleFilterChange: () => void;
+  handleFilterChange: (value?: unknown) => void;
   handleFilterClear: () => void;
   handleTableChange: (newPagination: Pagination) => void;
   handleStatusToggle: (row: T & { id: number }, checked: boolean) => void;
@@ -131,10 +131,12 @@ export function useSettingsTable<T>({
     });
   }, [deleteItem, getTableList, pagination.current, pagination.pageSize, t]);
 
-  const handleFilterChange = useCallback(() => {
+  const handleFilterChange = useCallback((value?: unknown) => {
+    const next = typeof value === 'string' ? value : searchKey;
+    if (typeof value === 'string') setSearchKey(next);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({ current: 1 });
-  }, [getTableList]);
+    getTableList({ current: 1, searchKey: next });
+  }, [getTableList, searchKey]);
 
   const handleFilterClear = useCallback(() => {
     setSearchKey('');

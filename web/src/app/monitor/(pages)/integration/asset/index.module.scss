@@ -1,22 +1,24 @@
 .asset {
     display: flex;
-    gap: 10px;
+    gap: 0;
     width: 100%;
     height: 100%;
     min-width: 0;
     min-height: 0;
     max-width: 100%;
     overflow: hidden;
+    border-radius: 8px;
+    background: var(--color-bg);
 
     .tree {
         display: flex;
         flex-direction: column;
         height: 100%;
         min-height: 0;
-        overflow-y: auto;
-        overflow-x: hidden;
-        padding: 20px 10px;
-        background-color: var(--color-bg-1);
+        overflow: hidden;
+        padding: 16px 0 12px 12px;
+        background-color: var(--color-bg);
+        border-right: 1px solid var(--color-border);
 
         :global(.ant-tree-list) {
             width: 100%;
@@ -32,15 +34,15 @@
         height: 100%;
         min-height: 0;
         overflow: hidden;
-        background: var(--color-bg-1);
-        padding: 20px;
+        background: var(--color-bg);
+        padding: 16px;
 
         .search {
             display: flex;
             flex-shrink: 0;
             align-items: center;
             justify-content: space-between;
-            gap: 12px;
+            gap: 16px;
             margin-bottom: 16px;
             min-width: 0;
         }

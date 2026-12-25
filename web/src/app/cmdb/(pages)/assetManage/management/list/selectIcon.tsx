@@ -6,7 +6,8 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
-import { Button, Input } from 'antd';
+import { Button } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import Image from 'next/image';
 import OperateModal from '@/components/operate-modal';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -75,15 +76,6 @@ const SelectIcon = forwardRef<SelectIconRef, SelectIconProps>(
       setKeyword('');
     };
 
-    const handleSearch = (value: string) => {
-      setKeyword(value);
-    };
-
-    const handleSearchClear = () => {
-      setSearchText('');
-      setKeyword('');
-    };
-
     return (
       <div>
         <OperateModal
@@ -103,11 +95,13 @@ const SelectIcon = forwardRef<SelectIconRef, SelectIconProps>(
             </div>
           }
         >
-          <Input.Search
+          <KeywordSearch
+            live
             value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            onSearch={handleSearch}
-            onClear={handleSearchClear}
+            onChange={(event) => {
+              setSearchText(event.target.value);
+              setKeyword(event.target.value);
+            }}
             placeholder={t('Model.searchIcon')}
             aria-label={t('Model.searchIcon')}
             allowClear

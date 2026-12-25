@@ -686,6 +686,11 @@ const LogQueryInput: React.FC<LogQueryInputProps> = React.memo(
           {...(addonAfter === undefined ? {} : { addonAfter })}
           ref={inputRef}
           placeholder={resolvedPlaceholder}
+          aria-label={
+            typeof inputProps['aria-label'] === 'string' && inputProps['aria-label']
+              ? inputProps['aria-label']
+              : resolvedPlaceholder
+          }
           disabled={disabled}
           allowClear={allowClear}
           onKeyDown={handleKeyDown}

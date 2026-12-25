@@ -1,7 +1,7 @@
 'use client';
 
 import { DownloadOutlined, FileOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Tabs, Tag } from 'antd';
+import { Button, Empty, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -22,6 +22,7 @@ import type { DownloadableArtifact, ExecutionRecord, ExecutionStatus, PaginatedR
 import { ExecutionDetailDrawer } from './execution-detail-drawer';
 import { WorkflowTablePanel } from './workflow-table-panel';
 import { WorkflowPermission } from './workflow-permission';
+import KeywordSearch from '@/components/keyword-search';
 
 const API = '/workflow/api';
 function ArtifactIcon({ format }: { format: string }) {
@@ -72,11 +73,13 @@ function ExecutionArtifactDrawer({
       }}
     >
       <div className="flex flex-col gap-3">
-        <Input.Search
+        <KeywordSearch
+          live
           allowClear
           value={keyword}
           placeholder={t('workflowOrchestration.execution.artifactSearch', '搜索文件')}
           onChange={(event) => setKeyword(event.target.value)}
+          className="w-60"
         />
         {visible.length ? (
           <div className="grid grid-cols-2 gap-3">
@@ -284,10 +287,9 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
       <WorkflowTablePanel
         filters={(
           <>
-            <Input.Search
+            <KeywordSearch
               allowClear
-              enterButton
-              className="w-[220px]"
+              className="w-60"
               placeholder={t('workflowOrchestration.workflow.searchPlaceholder', '搜索流程名称')}
               value={queryDraft}
               onChange={(event) => {

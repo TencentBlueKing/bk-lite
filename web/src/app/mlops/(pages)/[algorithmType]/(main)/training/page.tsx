@@ -4,7 +4,7 @@ import { useParams } from 'next/navigation';
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
 import useMlopsTaskApi from '@/app/mlops/api/task';
 import useMlopsManageApi from '@/app/mlops/api/manage';
-import { Button, Input, Popconfirm, message, Tag, Modal } from 'antd';
+import { Button, Popconfirm, message, Tag, Modal } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -20,7 +20,7 @@ import { TRAIN_STATUS_MAP, TRAIN_TEXT, ALGORITHM_TYPE_I18N_KEYS } from '@/app/ml
 import { DataSet } from '@/app/mlops/types/manage';
 import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const getStatusColor = (value: string, TrainStatus: Record<string, string>) => {
   return TrainStatus[value] || '';
@@ -389,10 +389,9 @@ const TrainingPage = () => {
         )}
         trailing={(
           <>
-            <Search
+            <KeywordSearch
               className="w-60"
               placeholder={t('traintask.searchText')}
-              enterButton
               onSearch={onSearch}
             />
             <PermissionWrapper requiredPermissions={['View']}>

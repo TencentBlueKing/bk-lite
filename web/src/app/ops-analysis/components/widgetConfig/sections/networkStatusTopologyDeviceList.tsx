@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { Button, Input, Pagination, Select, Table, message } from 'antd';
+import { Button, Pagination, Select, Table, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -88,9 +89,10 @@ export const NetworkStatusTopologyDeviceList: React.FC<
   return (
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-2">
-        <Input
+        <KeywordSearch
+          live
           allowClear
-          className="min-w-[180px] flex-1"
+          className="w-60"
           value={instanceKeyword}
           placeholder={t('dashboard.networkTopoSelectDevices')}
           onChange={(event) => onSearch(event.target.value)}

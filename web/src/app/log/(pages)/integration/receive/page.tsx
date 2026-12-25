@@ -1,8 +1,8 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import {
+  Alert,
   Button,
-  Input,
   message,
   Dropdown,
   Popconfirm,
@@ -13,6 +13,7 @@ import {
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
+import KeywordSearch from '@/components/keyword-search';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
 import { useTranslation } from '@/utils/i18n';
@@ -92,12 +93,15 @@ const Asset = () => {
     pageSize: 20
   });
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [statusById, setStatusById] = useState<
     Record<string, CollectInstanceStatus>
   >({});
   const [statusFailed, setStatusFailed] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [frequence, setFrequence] = useState<number>(0);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -106,6 +110,7 @@ const Asset = () => {
   const [categoryEnum, setCategoryEnum] = useState<{ id: string; name: string }[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [collectTypeMap, setCollectTypeMap] = useState<Record<number, string>>(
     {}
   );
@@ -405,7 +410,7 @@ const Asset = () => {
     frequence,
     pagination.current,
     pagination.pageSize,
-    searchText,
+    appliedSearch,
     objectId,
     unassignedOnly
   ]);
@@ -486,6 +491,7 @@ const Asset = () => {
     const currentRequestId = ++treeRequestIdRef.current;
     try {
       setTreeLoading(true);
+      setTreeLoadError(false);
       const [data, categoryEnum] = await Promise.all([
         getCollectTypes(
           { add_instance_count: true },
@@ -514,6 +520,18 @@ const Asset = () => {
         }))
       );
       setCategoryEnum(categoryEnum || []);
+      setTreeLoadError(false);
+    } catch (error: any) {
+      if (currentRequestId !== treeRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setTreeLoadError(true);
+      setCollectTypes([]);
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === treeRequestIdRef.current) {
@@ -602,13 +620,14 @@ const Asset = () => {
     const currentRequestId = ++instanceRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      if (type !== 'timer') setListLoadError(false);
       setStatusById({});
       setStatusFailed(false);
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
         collect_type_id: objectId === 'all' ? '' : String(objectId),
-        name: type === 'clear' ? '' : searchText,
+        name: type === 'clear' ? '' : appliedSearchRef.current,
         ...(unassignedOnly ? { unassigned: true } : {})
       };
       const data = await getInstanceList(params, {
@@ -617,6 +636,7 @@ const Asset = () => {
       // 只有最新请求才处理数据
       if (currentRequestId !== instanceRequestIdRef.current) return;
       const items = data?.items || [];
+      setListLoadError(false);
       setTableData(items);
       setPagination((prev: Pagination) => ({
         ...prev,
@@ -655,6 +675,16 @@ const Asset = () => {
         setStatusById({});
         setStatusFailed(true);
       }
+    } catch (error: any) {
+      if (currentRequestId !== instanceRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === instanceRequestIdRef.current) {
@@ -684,9 +714,18 @@ const Asset = () => {
     }
   };
 
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts('clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
+    getAssetInsts(value ? undefined : 'clear');
   };
 
   //判断是否禁用按钮
@@ -713,6 +752,18 @@ const Asset = () => {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden">
+      {treeLoadError ? (
+        <Alert
+          type="error"
+          showIcon
+          message={t('common.loadFailed')}
+          action={(
+            <Button size="small" onClick={() => void getObjects()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : (
       <TreeSelector
         data={treeData}
         loading={treeLoading}
@@ -721,23 +772,19 @@ const Asset = () => {
         onNodeSelect={handleObjectChange}
         style={{ width: 236, height: 'calc(100vh - 146px)' }}
       />
+      )}
       <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-[20px]">
         <ToolbarSplitShell
           leading={(
-            <Input.Search
-              allowClear
-              enterButton
-              className="w-60"
-              placeholder={t('common.searchPlaceHolder')}
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
-              onPressEnter={() => getAssetInsts()}
-              onSearch={() => getAssetInsts()}
-              onClear={clearText}
-            />
-          )}
-          trailing={(
             <>
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('common.search')}
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                onSearch={submitSearch}
+              />
               <CatalogScopeSegmented
                 unassignedOnly={unassignedOnly}
                 onChange={(checked) => {
@@ -746,6 +793,10 @@ const Asset = () => {
                   setPagination((prev) => ({ ...prev, current: 1 }));
                 }}
               />
+            </>
+          )}
+          trailing={(
+            <>
               <Dropdown
                 overlayClassName="customMenu"
                 menu={assetMenuProps}
@@ -766,6 +817,20 @@ const Asset = () => {
             </>
           )}
         />
+        {listLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getAssetInsts()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {listLoadError && !tableData.length ? null : (
         <CustomTable
           className="w-full"
           scroll={{ y: 'calc(100vh - 321px)', x: 'max-content' }}
@@ -777,6 +842,7 @@ const Asset = () => {
           onChange={handleTableChange}
           rowSelection={rowSelection}
         ></CustomTable>
+        )}
         <ReassignCollectorModal
           open={Boolean(reassignInstanceId)}
           title={t('log.integration.reassignCollectorNode')}

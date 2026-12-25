@@ -274,7 +274,7 @@ const UserSyncOperateModal: React.FC<UserSyncOperateModalProps> = ({
               1
             </div>
             <div className="flex min-h-7 flex-col justify-center">
-              <div className="text-[15px] font-semibold text-[var(--color-text-1)]">{t('system.user.userSyncPage.basicConfig')}</div>
+              <div className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{t('system.user.userSyncPage.basicConfig')}</div>
               <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
                 {t('system.user.userSyncPage.basicConfigDesc')}
               </div>
@@ -298,7 +298,7 @@ const UserSyncOperateModal: React.FC<UserSyncOperateModalProps> = ({
               2
             </div>
             <div className="flex min-h-7 flex-col justify-center">
-              <div className="text-[15px] font-semibold text-[var(--color-text-1)]">{t('system.user.userSyncPage.accessConfig')}</div>
+              <div className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{t('system.user.userSyncPage.accessConfig')}</div>
               <div className="mt-1 text-[12px] text-[var(--color-text-3)]">
                 {t('system.user.userSyncPage.accessConfigDesc')}
               </div>

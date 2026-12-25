@@ -116,8 +116,10 @@ const OperationLog: React.FC = () => {
     setInputValue(e.target.value);
   };
 
-  const handleInputSearch = () => {
-    handleFilterChange('message', inputValue);
+  const handleInputSearch = (value?: unknown) => {
+    const next = typeof value === 'string' ? value : inputValue;
+    setInputValue(next);
+    handleFilterChange('message', next);
   };
 
   const handleInputClear = () => {

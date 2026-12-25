@@ -11,6 +11,7 @@ export interface SemanticColorTokens {
   textTertiary: string;
   textDisabled: string;
   textActive: string;
+  textLink: string;
   textHoverBackground: string;
   surfacePage: string;
   surfaceContainer: string;

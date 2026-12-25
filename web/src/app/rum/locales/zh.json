@@ -52,7 +52,8 @@
       "save": "保存",
       "delete": "删除",
       "trend": "趋势",
-      "actions": "操作"
+      "actions": "操作",
+      "sort": "排序"
     },
     "applications": {
       "title": "应用",
@@ -68,7 +69,7 @@
       "sessions": "会话",
       "errorRate": "错误率",
       "subline": "{errors} 错误 · {views} 浏览 · {lastSeen}",
-      "searchPlaceholder": "搜索应用…",
+      "searchPlaceholder": "搜索应用",
       "openOverview": "总览",
       "glanceDistribution": "应用体验分布",
       "glanceTopError": "错误率最高",
@@ -100,7 +101,7 @@
       "filterEmpty": "没有符合筛选的应用",
       "lastAccepted": "最近接收",
       "configure": "配置",
-      "searchPlaceholder": "搜索应用…",
+      "searchPlaceholder": "搜索应用",
       "empty": "还没有需要接入的应用",
       "emptyHint": "先在应用里创建一个，再回到这里配置 Origin 与 SDK。",
       "goApplications": "去应用"
@@ -632,7 +633,7 @@
       },
       "empty": "还没有告警策略",
       "emptyHint": "创建一条策略，监控错误率或 Core Web Vitals。",
-      "searchPlaceholder": "搜索策略…",
+      "searchPlaceholder": "搜索策略",
       "forMinutes": "持续 {n} 分钟",
       "statusFiring": "告警中",
       "statusOk": "正常",
@@ -678,7 +679,7 @@
       "severity": "级别",
       "metricValue": "指标 / 值",
       "value": "指标值",
-      "searchPlaceholder": "搜索告警…",
+      "searchPlaceholder": "搜索告警",
       "handlers": "处理人",
       "notification": "通知",
       "myAlert": "我的告警",

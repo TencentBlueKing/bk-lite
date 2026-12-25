@@ -99,11 +99,14 @@ const CorrelationRulesPage: React.FC = () => {
     }
   };
 
-  const handleFilterChange = () => {
+  const handleFilterChange = (value?: unknown) => {
+    const next = typeof value === 'string' ? value : searchKey;
+    if (typeof value === 'string') setSearchKey(next);
     setPagination({ ...pagination, current: 1 });
     getTableList({
       ...pagination,
       current: 1,
+      searchKey: next,
     });
   };
 

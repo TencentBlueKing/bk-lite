@@ -77,7 +77,7 @@ const DetailIntro: React.FC<DetailIntroProps> = ({
           className={[
             isVertical ? 'max-w-full text-center' : '',
             titleOverflowClassName,
-            description ? 'mb-2 text-base font-semibold' : '',
+            description ? 'mb-2 text-[14.5px] font-semibold leading-[22px]' : '',
             titleClassName,
           ].join(' ').trim()}
         />

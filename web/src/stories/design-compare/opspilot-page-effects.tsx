@@ -461,7 +461,7 @@ export const OPS_ENTITY_LIST_MODULES = {
     icon: 'moxing2',
     listTitle: '模型供应商',
     subtitle: '同一 B 卡解剖；footer 为 N 个模型 + 开关（非 Owner/Team）',
-    searchPlaceholder: '搜索供应商...',
+    searchPlaceholder: '搜索供应商',
     filters: [{ key: 'all', label: '全部', count: 5 }],
     cards: [
       {

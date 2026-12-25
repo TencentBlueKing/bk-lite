@@ -44,7 +44,7 @@ import {
 } from '@/utils/portalTabTitle';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
 import { isSessionExpiredState } from '@/utils/sessionExpiry';
-import { isModuleLinkRoute } from '@/utils/route';
+import { isModuleLinkRoute, PORTAL_HOME_PATH } from '@/utils/route';
 import { useUserInfoContext } from '@/context/userInfo';
 import { OrgScopeContent } from '@/app/(core)/OrgScopeContent';
 import { RouteScopedLayout } from '@/app/routeScopedLayout';
@@ -174,19 +174,6 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   const searchParams = useSearchParams();
   const { layout: storedChromeLayout } = useConsoleLayout();
   const [isAllowed, setIsAllowed] = useState(false);
-  const [isHeaderScrolled, setIsHeaderScrolled] = useState(false);
-
-  useEffect(() => {
-    const updateHeaderBackground = () => {
-      setIsHeaderScrolled(window.scrollY > 0);
-    };
-
-    updateHeaderBackground();
-    window.addEventListener('scroll', updateHeaderBackground, { passive: true });
-
-    return () => window.removeEventListener('scroll', updateHeaderBackground);
-  }, []);
-
   const isAuthenticated = authContextAuthenticated
     && !(session?.user as any)?.temporary_pwd;
   const isAuthLoading = status === 'loading' && !authContextAuthenticated;
@@ -211,8 +198,13 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   const isStandaloneDashboardRoute = (
     isDashboardShareRoute || isDashboardRenderRoute || isScreenDisplayRoute
   );
-  // 仪表盘登录首页也锁定全幅视口：去掉 main 的 p-4 灰边，画布贴边铺满（与裸工作台一致）。
+  // 仪表盘登录首页也锁定全幅视口：去掉 main 的 p-3 灰边，画布贴边铺满（与裸工作台一致）。
   const lockConsoleViewport = hidePathChrome || isDashboardShareRoute || isScreenDisplayRoute || isDashboardHomepage;
+  const lockPortalHomeScroll = (
+    pathname === PORTAL_HOME_PATH
+    && !isDashboardHomepage
+    && !screenMode
+  );
   const isLoading = isAuthLoading || (
     isAuthenticated
     && (
@@ -352,15 +344,9 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   }
 
   const layoutContent = (
-    <div className={`flex flex-col pr-[var(--bk-webchat-dock-width)] transition-[padding-right] duration-200 ease-out ${lockConsoleViewport ? 'h-screen overflow-hidden' : screenMode ? 'h-screen overflow-x-hidden' : showAppTopSide ? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'} ${!isAuthRoute && !isResponsiveAppRoute && !screenMode ? 'min-w-[1280px]' : ''}`}>
+    <div className={`flex flex-col pr-[var(--bk-webchat-dock-width)] transition-[padding-right] duration-200 ease-out ${lockConsoleViewport || lockPortalHomeScroll ? 'h-screen overflow-hidden' : screenMode ? 'h-screen overflow-x-hidden' : showAppTopSide ? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'} ${!isAuthRoute && !isResponsiveAppRoute && !screenMode ? 'min-w-[1280px]' : ''}`}>
       {isAuthenticated && hasResolvedPathname && !isAuthRoute && !hideConsoleChrome && (
-        <header
-          className={`sticky top-0 left-0 right-0 z-20 flex shrink-0 justify-between items-center ${
-            storedChromeLayout === 'app-top'
-              ? 'bg-[color-mix(in_srgb,var(--color-bg-1)_40%,transparent)] backdrop-blur-md'
-              : `header-bg ${isHeaderScrolled ? 'header-bg-scrolled' : ''}`
-          }`}
-        >
+        <header className="sticky top-0 left-0 right-0 z-20 flex shrink-0 items-center justify-between border-b border-[var(--color-border-1)] bg-[var(--color-bg)]">
           <TopMenu />
         </header>
       )}
@@ -374,19 +360,19 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
               ? 'min-h-0 overflow-hidden p-0'
               : screenMode
                 ? 'min-h-0 min-w-0 h-full flex-1 flex-col p-0'
-                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-4 pr-4' : 'p-4'
+                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-3 pr-3' : lockPortalHomeScroll ? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-0' : 'p-3'
           } ${isDashboardShareRoute ? 'min-h-0 overflow-hidden' : ''} ${!isAuthenticated || isAuthRoute || lockConsoleViewport ? 'h-screen' : ''}`}
           style={
             screenMode
               ? { ['--custom-height' as string]: '100%' }
               : showAppTopSide
                 // 应用顶栏不能用 100%：中间层高度不定时百分比会回落成 content 高度，侧栏/主卡撑不满
-                ? { ['--custom-height' as string]: 'calc(100vh - 90px)' }
+                ? { ['--custom-height' as string]: 'calc(100vh - 82px)' }
                 : undefined
           }
         >
           {showAppTopSide ? (
-            <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-x-auto overflow-y-hidden pl-4">
+            <div className="flex h-full min-h-0 min-w-0 w-full flex-1 flex-col overflow-x-auto overflow-y-hidden pl-3">
               {shouldRenderMenu ? (
                 <WithSideMenuLayout
                   layoutType="segmented"
@@ -422,6 +408,13 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
                 {children}
               </OrgScopeContent>
             </div>
+          ) : lockPortalHomeScroll ? (
+            <OrgScopeContent
+              scopeKey={scopeKey}
+              className="flex min-h-full w-full flex-col"
+            >
+              {children}
+            </OrgScopeContent>
           ) : (
             <OrgScopeContent scopeKey={scopeKey}>
               {children}

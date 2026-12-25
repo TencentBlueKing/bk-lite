@@ -205,10 +205,16 @@ describe('asset list org scope', () => {
   it('空间不足时在更多中用文字呈现两项操作，记录入口保留任务数', async () => {
     const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(260);
     const bounds = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
-      return new DOMRect(0, 0, this.dataset.toolbarAction ? 48 : 0, 32);
+      const size = this.dataset.toolbarAction ? 48 : this.dataset.testid === 'search-width' ? 472 : 160;
+      return new DOMRect(0, 0, size, 32);
     });
     try {
       render(<Frame scopeKey="9:0" />);
+      await act(async () => {
+        await new Promise<void>((resolve) => {
+          requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
+        });
+      });
       const toolbar = within(screen.getByTestId('organization').closest('[role="toolbar"]') as HTMLElement);
       expect(toolbar.queryByText('subscription.dataSubscription')).toBeNull();
       expect(toolbar.queryByLabelText('Transfer.title (2)')).toBeNull();
@@ -236,6 +242,7 @@ describe('asset list org scope', () => {
       expect((toolbar.firstElementChild as HTMLElement).style.flexWrap).toBe('nowrap');
       expect(toolbar.style.flexWrap).toBe('nowrap');
       expect(toolbar.className).toContain('overflow-x-auto');
+      expect(toolbar.className).toContain('justify-between');
     } finally {
       bounds.mockRestore();
       width.mockRestore();

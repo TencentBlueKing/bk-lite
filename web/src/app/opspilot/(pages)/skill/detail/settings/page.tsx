@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Alert, Form, Input, Select, Switch, Button, InputNumber, message, Modal, Checkbox, Space, Tooltip } from 'antd';
-import { PlusOutlined, DeleteOutlined, SendOutlined, SearchOutlined, FullscreenOutlined, FullscreenExitOutlined } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, SendOutlined, FullscreenOutlined, FullscreenExitOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
@@ -18,6 +18,7 @@ import SkillMemorySettingsFields, {
   SKILL_CAPABILITY_TRAILING_SLOT_CLASS,
 } from '@/app/opspilot/components/skill/skillMemorySettingsFields';
 import SkillWikiMaterialWriteField from '@/app/opspilot/components/skill/skillWikiMaterialWriteField';
+import KeywordSearch from '@/components/keyword-search';
 import ToolSelector from '@/app/opspilot/components/skill/toolSelector';
 import { useMemoryApi, WorkflowMemorySpaceOption } from '@/app/opspilot/api/memory';
 import SkillPackageParamsModal, {
@@ -675,11 +676,11 @@ const SkillSettingsForm = ({ id }: { id: string }) => {
             </span>
           )}
         </div>
-        <Input
+        <KeywordSearch
+          live
           allowClear
-          className="w-64"
+          className="w-60"
           placeholder={t('skill.settings.searchPlaceholder')}
-          prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
           value={skillPickerKeyword}
           onChange={(event) => setSkillPickerKeyword(event.target.value)}
         />

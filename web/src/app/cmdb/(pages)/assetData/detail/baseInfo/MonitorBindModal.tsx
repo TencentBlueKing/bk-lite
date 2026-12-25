@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Modal, Table, message } from 'antd';
+import { Modal, Table, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import { HandledRequestError } from '@/utils/request';
@@ -19,8 +20,6 @@ interface MonitorBindModalProps {
   onSuccess: () => void;
 }
 
-const SEARCH_DEBOUNCE_MS = 300;
-
 const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
   open,
   instUuid,
@@ -31,6 +30,7 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
   const { t } = useTranslation();
   const { listMonitorBindCandidates, bindMonitor } = useInstanceApi();
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [items, setItems] = useState<MonitorBindCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [binding, setBinding] = useState(false);
@@ -39,6 +39,7 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
   useEffect(() => {
     if (!open) {
       setSearch('');
+      setAppliedSearch('');
       setItems([]);
       setSelectedId(undefined);
       setBinding(false);
@@ -48,11 +49,10 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
   useEffect(() => {
     if (!open || !instUuid) return undefined;
     let cancelled = false;
-    const delay = search ? SEARCH_DEBOUNCE_MS : 0;
-    const timer = window.setTimeout(async () => {
+    const load = async () => {
       setLoading(true);
       try {
-        const data = await listMonitorBindCandidates(instUuid, search.trim());
+        const data = await listMonitorBindCandidates(instUuid, appliedSearch.trim());
         if (!cancelled) {
           setItems(Array.isArray(data) ? data : []);
         }
@@ -63,12 +63,12 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, delay);
+    };
+    void load();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [open, instUuid, search]);
+  }, [open, instUuid, appliedSearch]);
 
   const columns: ColumnsType<MonitorBindCandidate> = useMemo(
     () => [
@@ -173,12 +173,17 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
       destroyOnClose
       centered
     >
-      <Input
+      <KeywordSearch
         allowClear
         value={search}
         placeholder={t('Model.systemLinkageBindSearch')}
-        className="mb-3"
+        aria-label={t('Model.systemLinkageBindSearch')}
+        className="mb-3 w-60"
         onChange={(event) => setSearch(event.target.value)}
+        onSearch={(value) => {
+          setSearch(value);
+          setAppliedSearch(value);
+        }}
       />
       <Table<MonitorBindCandidate>
         size="small"

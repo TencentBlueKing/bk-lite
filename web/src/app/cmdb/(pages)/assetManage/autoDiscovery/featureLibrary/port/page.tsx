@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -44,9 +45,11 @@ const PortFingerprintPage: React.FC = () => {
   const modelOptions = useFingerprintModelOptions();
 
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [dataList, setDataList] = useState<PortFingerprintItem[]>([]);
   const [selectedType, setSelectedType] = useState<string>(typeFromUrl);
   const [searchPort, setSearchPort] = useState<string>('');
+  const [appliedPort, setAppliedPort] = useState<string>('');
   const [pagination, setPagination] = useState({
     current: 1,
     total: 0,
@@ -67,10 +70,11 @@ const PortFingerprintPage: React.FC = () => {
     async (params: { current?: number; pageSize?: number; type?: string; port?: string } = {}) => {
       try {
         setTableLoading(true);
+        setLoadError(false);
         const curPage = params.current ?? paginationRef.current.current;
         const curPageSize = params.pageSize ?? paginationRef.current.pageSize;
         const curType = params.type !== undefined ? params.type : selectedType;
-        const curPort = params.port !== undefined ? params.port : searchPort;
+        const curPort = params.port !== undefined ? params.port : appliedPort;
 
         const queryParams: Record<string, unknown> = {
           page: curPage,
@@ -93,12 +97,13 @@ const PortFingerprintPage: React.FC = () => {
         }));
       } catch (error) {
         console.error(error);
+        setLoadError(true);
         message.error(t('common.loadListFailed'));
       } finally {
         setTableLoading(false);
       }
     },
-    [getPortFingerprintList, selectedType, searchPort, t]
+    [getPortFingerprintList, selectedType, appliedPort, t]
   );
 
   useEffect(() => {
@@ -107,14 +112,17 @@ const PortFingerprintPage: React.FC = () => {
     fetchData({ current: 1, type: typeFromUrl });
   }, [typeFromUrl]);
 
-  const handleFilterChange = () => {
+  const handleFilterChange = (value = searchPort) => {
+    setSearchPort(value);
+    setAppliedPort(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ current: 1, type: selectedType, port: searchPort });
+    fetchData({ current: 1, type: selectedType, port: value });
   };
 
   const handleResetFilter = () => {
     setSelectedType('');
     setSearchPort('');
+    setAppliedPort('');
     setPagination((prev) => ({ ...prev, current: 1 }));
     fetchData({ current: 1, type: '', port: '' });
   };
@@ -292,43 +300,59 @@ const PortFingerprintPage: React.FC = () => {
       </div>
 
       <SearchActionBar
+        layout="split"
         filters={(
-          <Select
-            allowClear
-            placeholder={t('OidLibrary.typePlaceholder')}
-            value={selectedType || undefined}
-            onChange={(val) => {
-              setSelectedType(val || '');
-            }}
-            style={{ width: 200 }}
-            options={modelOptions}
-          />
+          <>
+            <Select
+              allowClear
+              placeholder={t('OidLibrary.typePlaceholder')}
+              value={selectedType || undefined}
+              onChange={(val) => {
+                setSelectedType(val || '');
+              }}
+              style={{ width: 200 }}
+              options={modelOptions}
+            />
+            {(selectedType || searchPort) && (
+              <Button onClick={handleResetFilter}>{t('common.reset')}</Button>
+            )}
+          </>
         )}
         searchProps={{
           allowClear: true,
-          placeholder: t('OidLibrary.portPlaceholder'),
+          placeholder: t('common.searchKeywordPlaceholder'),
+          'aria-label': t('common.searchKeywordPlaceholder'),
           value: searchPort,
           onChange: (e) => setSearchPort(e.target.value),
           onSearch: handleFilterChange,
         }}
         actions={(
-          <>
-            {(selectedType || searchPort) && (
-              <Button onClick={handleResetFilter}>{t('common.reset')}</Button>
-            )}
-            <PermissionWrapper
-              requiredPermissions={['Add']}
-              permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
-            >
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
-          </>
+          <PermissionWrapper
+            requiredPermissions={['Add']}
+            permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
+          >
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
         )}
       />
 
       <div className="min-h-0 h-full flex-1 overflow-hidden">
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => fetchData()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && !dataList.length ? null : (
         <CustomTable
           size="middle"
           rowKey="id"
@@ -348,6 +372,7 @@ const PortFingerprintPage: React.FC = () => {
             });
           }}
         />
+        )}
       </div>
 
       <Modal

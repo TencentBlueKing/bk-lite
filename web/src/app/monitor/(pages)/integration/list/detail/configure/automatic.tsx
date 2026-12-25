@@ -14,7 +14,7 @@ import {
 import { useIntl } from 'react-intl';
 import { useTranslation } from '@/utils/i18n';
 import { formatCredentialError } from '@/app/monitor/components/integration/CredentialAccessField';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import CustomTable from '@/components/custom-table';
 import { v4 as uuidv4 } from 'uuid';
 import { useSearchParams, useRouter } from 'next/navigation';
@@ -1041,13 +1041,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       : null;
     const icon =
       presentation.tone === 'success' ? (
-        <CheckCircleOutlined className="text-[#52c41a]" />
+        <CheckCircleOutlined className="text-[var(--color-success)]" />
       ) : presentation.tone === 'error' ? (
-        <CloseCircleOutlined className="text-[#ff4d4f]" />
+        <CloseCircleOutlined className="text-[var(--color-fail)]" />
       ) : presentation.tone === 'warning' ? (
-        <ExclamationCircleFilled className="text-[#faad14]" />
+        <ExclamationCircleFilled className="text-[var(--color-warning)]" />
       ) : (
-        <LoadingOutlined className="text-[#1677ff]" />
+        <LoadingOutlined className="text-[var(--color-primary)]" />
       );
     Modal.info({
       icon,
@@ -1055,9 +1055,9 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       width: 720,
       content: (
         <div className="mt-[14px]">
-          <div className="grid grid-cols-2 gap-[10px] rounded-[6px] border border-[#e5e7eb] bg-[#fafafa] p-[12px]">
+          <div className="grid grid-cols-2 gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-fill-1)] p-3">
             <div>
-              <div className="text-[12px] text-[#6b7280]">
+              <div className="text-[12px] text-[var(--color-text-3)]">
                 {t('monitor.integrations.collectDetectStatus')}
               </div>
               <Tag
@@ -1076,10 +1076,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               </Tag>
             </div>
             <div>
-              <div className="text-[12px] text-[#6b7280]">
+              <div className="text-[12px] text-[var(--color-text-3)]">
                 {t('monitor.integrations.collectDetectExitCode')}
               </div>
-              <div className="mt-[6px] font-mono text-[13px] text-[#111827]">
+              <div className="mt-[6px] font-mono text-[13px] text-[var(--color-text-1)]">
                 {result.exit_code ?? '--'}
               </div>
             </div>
@@ -1107,18 +1107,18 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               outputBlocks.map((item) => (
                 <div
                   key={item.label}
-                  className="overflow-hidden rounded-[6px] border border-[#e5e7eb]"
+                  className="overflow-hidden rounded-lg border border-[var(--color-border)]"
                 >
-                  <div className="border-b border-[#e5e7eb] bg-[#f8fafc] px-[12px] py-[8px] font-mono text-[12px] text-[#374151]">
+                  <div className="border-b border-[var(--color-border)] bg-[var(--color-fill-1)] px-[12px] py-[8px] font-mono text-[12px] text-[var(--color-text-2)]">
                     {item.label}
                   </div>
-                  <pre className="m-0 max-h-[300px] overflow-auto whitespace-pre-wrap bg-[#111827] p-[12px] font-mono text-[12px] leading-[18px] text-[#e5e7eb]">
+                  <pre className="m-0 max-h-[300px] overflow-auto whitespace-pre-wrap bg-[var(--color-code-block-bg)] p-[12px] font-mono text-[12px] leading-[18px] text-[var(--color-code-block-text)]">
                     {String(item.value)}
                   </pre>
                 </div>
               ))
             ) : (
-              <div className="rounded-[6px] border border-dashed border-[#d1d5db] bg-[#fafafa] px-[12px] py-[18px] text-center text-[13px] text-[#6b7280]">
+              <div className="rounded-lg border border-dashed border-[var(--color-border-3)] bg-[var(--color-fill-1)] px-[12px] py-[18px] text-center text-[13px] text-[var(--color-text-3)]">
                 {t('monitor.integrations.collectDetectNoOutput')}
               </div>
             )}
@@ -1527,6 +1527,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           {dataSource.length > 1 && (
             <Button
               type="link"
+              danger
               onClick={() => handleDelete(record.key as string)}
             >
               {t('common.delete')}
@@ -2350,7 +2351,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       className="flex items-center justify-center"
       style={{ minHeight: '400px' }}
     >
-      <CompactEmptyState description={t('monitor.integrations.noConfigData')} />
+      <StandardEmptyState fill description={t('monitor.integrations.noConfigData')} />
     </div>
   ) : (
     <Form
@@ -2541,7 +2542,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           <span className="text-[14px]">
             {t('monitor.integrations.MonitoredObject')}
             <span
-              className="text-[#ff4d4f] align-middle text-[14px] ml-[4px]"
+              className="ml-[4px] align-middle text-[14px] text-[var(--color-fail)]"
               style={{ fontFamily: 'SimSun, sans-serif' }}
             >
               *

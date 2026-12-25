@@ -196,6 +196,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const metricSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
   const [metricIds, setMetricIds] = useState<number[]>([]);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
@@ -580,6 +581,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     metricCatalogAbortRef.current = abortController;
     const config = { signal: abortController.signal };
     setLoading(true);
+    setCatalogLoadFailed(false);
     try {
       const res = await Promise.all([
         getMetricsGroup(params, config),
@@ -626,6 +628,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       if (!abortController.signal.aborted) {
         setMetricData([]);
         setOriginMetricData([]);
+        setCatalogLoadFailed(true);
       }
     } finally {
       if (metricCatalogAbortRef.current === abortController) {
@@ -1292,7 +1295,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
   const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
   const emptyKind = directoryEmptyKind({
     favoritesReady: queriesReady,
-    loadFailed: false,
+    loadFailed: catalogLoadFailed,
     catalogLoading: catalogBusy,
     favoritesOn: queriesReady && favoritesOn,
     favoriteCount: favoriteKeys.length,
@@ -1338,7 +1341,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
     />
   ) : null;
   const favoriteChecks = (
-    <div className="ml-auto shrink-0">
+    <div className="shrink-0">
       <DirectoryFilterChecks
         favoritesOn={favoritesOn}
         favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
@@ -1369,12 +1372,12 @@ const MetricViews: React.FC<ViewDetailProps> = ({
         onChange={onTabChange}
       />
       {hideTimeSelector ? (
-        <div className="mb-[16px] flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="mb-[16px] flex w-full flex-wrap items-center gap-2">
           <Select
             className="min-w-[250px] max-w-[360px] shrink-0"
             mode="multiple"
             maxTagCount="responsive"
-            placeholder={t('common.searchPlaceHolder')}
+            placeholder={t('monitor.views.selectMetric')}
             value={metricIds}
             allowClear
             {...metricSelect.selectSearchProps}
@@ -1392,7 +1395,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
               className="min-w-0 w-full max-w-[360px] flex-1"
               mode="multiple"
               maxTagCount="responsive"
-              placeholder={t('common.searchPlaceHolder')}
+              placeholder={t('monitor.views.selectMetric')}
               value={metricIds}
               allowClear
               {...metricSelect.selectSearchProps}
@@ -1409,7 +1412,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
               />
             </div>
           </div>
-          <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+          <div className="flex w-full flex-wrap items-center gap-2">
             {processFilter}
             {favoriteChecks}
           </div>
@@ -1422,6 +1425,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
               kind={showLoadingNotice ? 'loading' : emptyKind}
               hiddenCount={filteredRound.hiddenCount}
               showHidden={showHidden}
+              onRetry={() => getInitData(activeTab, undefined, metricPage, metricKeyword)}
             />
           ) : null}
           {showDirectoryCards ? displayedMetricData.map((metricItem) => (

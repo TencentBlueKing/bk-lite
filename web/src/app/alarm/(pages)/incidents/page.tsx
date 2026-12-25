@@ -210,9 +210,11 @@ const IncidentsPage: React.FC = () => {
   const onTableChange = (pag: any) =>
     fetchIncidentList(pag.current, pag.pageSize);
 
-  const handleSearch = () => {
+  const handleSearch = (value?: unknown) => {
+    const keyword = typeof value === 'string' ? value : searchText;
+    setSearchText(keyword);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchIncidentList(1, pagination.pageSize);
+    fetchIncidentList(1, pagination.pageSize, keyword);
   };
 
   const handleSearchClear = () => {

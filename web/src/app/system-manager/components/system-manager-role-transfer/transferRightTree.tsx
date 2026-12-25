@@ -251,7 +251,7 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
 
   return (
     <TransferTreePanel
-      searchPlaceholder={t('common.search')}
+      searchPlaceholder={mode === 'group' ? t('system.role.searchSelectedOrganizations') : t('system.role.searchSelectedRoles')}
       searchValue={rightSearchValue}
       onSearchChange={onSearchChange}
       maxHeight={250}

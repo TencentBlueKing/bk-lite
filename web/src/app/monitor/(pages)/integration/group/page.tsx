@@ -1,7 +1,7 @@
 'use client';
 import './register-group-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Button, Popconfirm, Space } from 'antd';
+import { Alert, Button, Popconfirm, Space } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
@@ -27,7 +27,7 @@ import { showGroupName } from '@/app/monitor/utils/common';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
 import {
   resolveMonitorObjectQueryId,
@@ -53,10 +53,14 @@ const GroupPage = () => {
     pageSize: 20
   });
   const [ruleLoading, setRuleLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [ruleList, setRuleList] = useState<RuleInfo[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
@@ -134,7 +138,7 @@ const GroupPage = () => {
                 cancelText={t('common.cancel')}
                 onConfirm={() => showDeleteConfirm(record as RuleInfo)}
               >
-                <Button type="link">{t('common.delete')}</Button>
+                <Button type="link" danger>{t('common.delete')}</Button>
               </Popconfirm>
             </Permission>
           </Space>
@@ -169,6 +173,7 @@ const GroupPage = () => {
   const handleObjectChange = (id: string) => {
     cancelAllRequests();
     setRuleList([]);
+    setListLoadError(false);
     setObjectId(id);
     syncObjectId(id);
     setPagination((prev) => ({
@@ -205,17 +210,29 @@ const GroupPage = () => {
         monitor_object_id: objectId === 'all' ? '' : objectId,
         page: pagination.current,
         page_size: pagination.pageSize,
-        name: type === 'clear' ? '' : searchText
+        name: type === 'clear' ? '' : appliedSearchRef.current
       };
       const data = await getInstanceGroupRule(params, {
         signal: abortController.signal
       });
       if (currentRequestId !== ruleRequestIdRef.current) return;
       setRuleList(data?.items || []);
+      setListLoadError(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         total: data?.count || 0
       }));
+    } catch (error: any) {
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      if (currentRequestId === ruleRequestIdRef.current) {
+        setListLoadError(true);
+      }
     } finally {
       if (currentRequestId === ruleRequestIdRef.current) {
         setRuleLoading(false);
@@ -226,6 +243,7 @@ const GroupPage = () => {
   const getObjects = async (type?: string) => {
     try {
       setTreeLoading(type !== 'timer');
+      if (type !== 'timer') setTreeLoadError(false);
       const params = {
         name: ''
       };
@@ -233,6 +251,7 @@ const GroupPage = () => {
       setObjects(data);
       const _treeData = getTreeData(cloneDeep(data));
       setTreeData(_treeData);
+      setTreeLoadError(false);
       setDefaultSelectObj(
         resolveMonitorObjectTreeKey(
           data,
@@ -245,6 +264,12 @@ const GroupPage = () => {
           'all'
         )
       );
+    } catch {
+      if (type !== 'timer') {
+        setTreeLoadError(true);
+        setObjects([]);
+        setTreeData([]);
+      }
     } finally {
       setTreeLoading(false);
     }
@@ -272,7 +297,19 @@ const GroupPage = () => {
     ];
   };
 
-  const operateRule = () => {
+  const operateRule = (value?: string) => {
+    const next = typeof value === 'string' ? value : appliedSearchRef.current;
+    setSearchText(next);
+    setAppliedSearch(next);
+    appliedSearchRef.current = next;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getRuleList(objectId, next ? undefined : 'clear');
+  };
+
+  const refreshRules = () => {
     getRuleList(objectId);
   };
 
@@ -290,15 +327,22 @@ const GroupPage = () => {
     });
   };
 
-  const clearText = () => {
-    setSearchText('');
-    getRuleList(objectId, 'clear');
-  };
-
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       <ResizableSidebar collapseStorageKey="monitor.integration.group.sidebarCollapsed">
-        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden bg-[var(--color-bg-1)] px-2.5 py-5">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-y-auto overflow-x-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] pt-4 pb-3 pl-3">
+          {treeLoadError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => void getObjects()}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : (
           <TreeSelector
             showAllMenu
             data={treeData}
@@ -306,17 +350,18 @@ const GroupPage = () => {
             onNodeSelect={handleObjectChange}
             loading={treeLoading}
           />
+          )}
         </div>
       </ResizableSidebar>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] p-4">
         <SearchActionBar
+          layout="split"
           searchProps={{
             placeholder: t('monitor.integrations.searchRuleName'),
             value: searchText,
             allowClear: true,
             onChange: (e) => setSearchText(e.target.value),
             onSearch: operateRule,
-            onClear: clearText,
           }}
           actions={(
             <Permission requiredPermissions={['Add']}>
@@ -332,6 +377,20 @@ const GroupPage = () => {
           )}
         />
         <div className="min-h-0 min-w-0 flex-1">
+          {listLoadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadListFailed')}
+              action={(
+                <Button size="small" onClick={() => getRuleList(objectId)}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {listLoadError && !ruleList.length ? null : (
           <CustomTable
             scroll={{ x: 'max-content' }}
             columns={columns}
@@ -341,6 +400,7 @@ const GroupPage = () => {
             rowKey="id"
             onChange={handleTableChange}
           />
+          )}
         </div>
       </div>
       <RuleModal
@@ -348,9 +408,9 @@ const GroupPage = () => {
         monitorObject={objectId}
         groupList={organizationList}
         objects={objects}
-        onSuccess={operateRule}
+        onSuccess={refreshRules}
       />
-      <DeleteRule ref={deleteModalRef} onSuccess={operateRule} />
+      <DeleteRule ref={deleteModalRef} onSuccess={refreshRules} />
     </div>
   );
 };

@@ -31,6 +31,8 @@ export interface AssetToolbarFit {
   showMore: boolean;
 }
 
+const AUX_ACTION_IDS = new Set<keyof AssetToolbarWidths>(['refresh', 'saved']);
+
 function parseGap(value: string): number {
   const parsed = Number.parseFloat(value);
   return Number.isFinite(parsed) ? parsed : 0;
@@ -77,10 +79,8 @@ export function assetToolbarActionIds(
   collapsed: readonly AssetToolbarActionId[],
   showMore: boolean,
 ): Array<keyof AssetToolbarWidths> {
-  const ids: Array<keyof AssetToolbarWidths> = [];
-  ids.push(collapsed.includes('advanced') ? 'advancedIcon' : 'advanced');
+  const ids: Array<keyof AssetToolbarWidths> = ['refresh'];
   if (!collapsed.includes('saved')) ids.push('saved');
-  ids.push('refresh');
   if (!collapsed.includes('transfer')) ids.push('transfer');
   if (!collapsed.includes('subscription')) ids.push('subscription');
   if (includeExport && !collapsed.includes('export')) ids.push('export');
@@ -96,12 +96,14 @@ export function assetToolbarClusterWidth(
 ): number {
   if (ids.length === 0) return 0;
   const sum = ids.reduce((total, id) => total + widths[id], 0);
-  // 刷新是图标组的最后一项，组间距只算一次。
-  const refresh = ids.indexOf('refresh');
-  const spacing = ids.reduce((total, _, index) => {
+  const spacing = ids.reduce((total, id, index) => {
     if (index === 0) return total;
-    if (index <= refresh) return total + gaps.icons;
-    return total + (index === refresh + 1 ? gaps.groups : gaps.buttons);
+    const prev = ids[index - 1];
+    const prevAux = AUX_ACTION_IDS.has(prev);
+    const currentAux = AUX_ACTION_IDS.has(id);
+    if (prevAux && currentAux) return total + gaps.icons;
+    if (prevAux && !currentAux) return total + gaps.groups;
+    return total + gaps.buttons;
   }, 0);
   return sum + spacing;
 }

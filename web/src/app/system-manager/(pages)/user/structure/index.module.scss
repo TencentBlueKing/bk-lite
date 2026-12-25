@@ -1,17 +1,9 @@
-.userInfo {
-  font-weight: 300;
-}
-
 .userInfo :global(.ant-tree),
 .userInfo :global(.ant-tree-list),
 .userInfo :global(.ant-tree-list-holder),
 .userInfo :global(.ant-tree-list-holder-inner),
 .userInfo :global(.ant-tree-treenode) {
   background: transparent !important;
-}
-
-.userInfo :global(.ant-tree) {
-  color: var(--color-text-2) !important;
 }
 
 .userInfo :global(.ant-tree-switcher) {
@@ -42,10 +34,6 @@
 
 .userInfo :global(.ant-table-thead > tr > th) {
   border-left: none !important;
-}
-
-.userInfo :global(.sub-layout_sideMenuLayout__LStLh .sub-layout_sectionContext__6mM_M) {
-  overflow: hidden;
 }
 
 .batchOperationMenuCentered :global(.ant-dropdown-menu-item .ant-dropdown-menu-title-content) {

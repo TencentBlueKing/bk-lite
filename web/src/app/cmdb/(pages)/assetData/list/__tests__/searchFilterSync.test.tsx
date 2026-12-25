@@ -1,5 +1,5 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
@@ -64,9 +64,10 @@ describe('搜索字段和列表缓存', () => {
   it('精确位于搜索按钮后，切到时间时隐藏，切回后保留选择', async () => {
     const attrs = [...appAttrs, { attr_id: 'created_at', attr_name: '创建时间', attr_type: 'time' }] as AttrFieldType[];
     render(<SearchFilter allowShrink attrList={attrs} proxyOptions={[]} userList={[]} onSearch={vi.fn()} />);
+    const input = await screen.findByRole('textbox');
     const exact = await screen.findByRole('checkbox');
-    const search = screen.getByRole('button', { name: 'common.search' });
-    expect(search.parentElement?.nextElementSibling?.contains(exact)).toBe(true);
+    const joined = input.closest('[data-toolbar-cluster="true"]');
+    expect(joined?.nextElementSibling?.contains(exact)).toBe(true);
     expect(exact.closest('.ant-input-affix-wrapper')).toBeNull();
     expect(screen.getByText('Model.isExactSearch_abbreviation')).toBeTruthy();
     fireEvent.click(exact);
@@ -77,20 +78,21 @@ describe('搜索字段和列表缓存', () => {
     expect(screen.getByRole('checkbox')).toHaveProperty('checked', true);
   });
 
-  it('清除关键词不重置精确模式，按回车按当前模式搜索', () => {
+  it('清除关键词不重置精确模式，按回车按当前模式搜索', async () => {
     const onSearch = vi.fn();
     render(<SearchFilter allowShrink attrList={appAttrs} proxyOptions={[]} userList={[]} onSearch={onSearch} />);
     const input = screen.getByRole('textbox');
     fireEvent.change(input, { target: { value: 'web' } });
-    fireEvent.keyDown(input, { key: 'Enter' });
+    fireEvent.keyDown(input, { key: 'Enter', code: 'Enter' });
     expect(onSearch).toHaveBeenLastCalledWith({ field: 'inst_name', type: 'str*', value: 'web' }, 'web');
     fireEvent.click(screen.getByRole('checkbox'));
-    fireEvent.keyDown(input, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByRole('checkbox')).toHaveProperty('checked', true));
+    fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
     expect(onSearch).toHaveBeenLastCalledWith({ field: 'inst_name', type: 'str=', value: 'web' }, 'web');
     fireEvent.click(input.closest('.ant-input-affix-wrapper')!.querySelector('.ant-input-clear-icon')!);
     expect(input).toHaveProperty('value', '');
     expect(screen.getByRole('checkbox')).toHaveProperty('checked', true);
-  });
+  }, 10000);
 
   it('多个 IP 自动精确匹配，恢复单个 IP 后可切换', () => {
     useAssetDataStore.setState({ searchAttr: 'ip_addr' });

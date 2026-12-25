@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { DownloadOutlined, SearchOutlined, SettingFilled } from '@ant-design/icons';
-import { Alert, Button, Empty, Input, Select, Spin, Table, Tag, message } from 'antd';
+import { DownloadOutlined, SettingFilled } from '@ant-design/icons';
+import { Alert, Button, Empty, Select, Spin, Table, Tag, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import FieldSettingModal, { type FieldModalRef } from '@/components/custom-table/fieldSettingModal';
 import type { ColumnItem, GroupFieldItem } from '@/types';
 import type { ColumnsType } from 'antd/es/table';
@@ -581,17 +582,18 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       <SectionHeading>接口清单</SectionHeading>
       <div className="overflow-hidden rounded-md bg-[var(--color-bg)]">
       <div className="flex flex-wrap items-center gap-2 px-3 py-2">
-        <Input
+        <KeywordSearch
           allowClear
-          prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
           placeholder="接口名称"
           value={keyword}
           onChange={(event) => {
-            const next = event.target.value;
-            setKeyword(next);
-            setAppliedKeyword(next.trim());
+            setKeyword(event.target.value);
           }}
-          className="w-[220px]"
+          onSearch={(value) => {
+            setKeyword(value);
+            setAppliedKeyword(value.trim());
+          }}
+          className="w-60"
         />
         {selected.length > 0 ? (
           <Button size="small" onClick={() => setSelectedKeys([])}>

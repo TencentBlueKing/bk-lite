@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Input } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { TableProps } from 'antd/es/table';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
@@ -22,7 +22,6 @@ import {
   type InventoryRow
 } from './view';
 
-const { Search } = Input;
 
 const cell = (value: number | null, text: string) => (value == null ? '—' : text);
 
@@ -237,10 +236,10 @@ export function DockerInventory({
         )}
         toolbar={(
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-            <Search
+            <KeywordSearch
+              live
               allowClear
               size="small"
-              enterButton
               value={query}
               placeholder="搜索容器"
               aria-label="搜索容器"

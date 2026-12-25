@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Button, Modal, message, Space, Form, Input, Tag } from 'antd';
+import { Alert, Button, Modal, message, Space, Form, Input, Tag } from 'antd';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -91,6 +91,7 @@ const attrRef = useRef<any>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [filterText, setFilterText] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [tableData, setTableData] = useState<AttrItem[]>([]);
   const [groups, setGroups] = useState<AttrGroup[]>([]);
   const [groupModalVisible, setGroupModalVisible] = useState<boolean>(false);
@@ -207,6 +208,7 @@ const attrRef = useRef<any>(null);
 
   const fetchGroupsAndData = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const data: any = await getModelAttrGroupsFullInfo(modelId!);
       const apiGroups = data.groups || [];
@@ -227,6 +229,7 @@ const attrRef = useRef<any>(null);
       setTableData(allAttrs);
     } catch (error) {
       console.log(error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -531,11 +534,12 @@ const attrRef = useRef<any>(null);
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col">
       <SearchActionBar
+        layout="split"
         className="mb-4"
         spacing="flush"
-        searchClassName="!w-[240px]"
+        searchClassName="!w-60"
         searchProps={{
-          placeholder: t('common.search'),
+          placeholder: t('Model.searchAttributePlaceholder'),
           value: searchText,
           allowClear: true,
           onChange: onSearchTxtChange,
@@ -560,7 +564,20 @@ const attrRef = useRef<any>(null);
       />
 
       <div className="flex-1 overflow-y-auto">
-        {loading && groups.length === 0 ? (
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => fetchGroupsAndData()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && groups.length === 0 ? null : loading && groups.length === 0 ? (
           <div className="space-y-4" aria-busy="true" aria-label="loading">
             {[0, 1].map((index) => (
               <section

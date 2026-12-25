@@ -353,6 +353,7 @@
         "phone": "PHONE",
         "lastName": "NAME",
         "username": "USERNAME",
+        "searchPlaceholder": "Search username, name, or email",
         "role": "APP ROLES",
         "number": "NUMBER"
       },
@@ -672,6 +673,7 @@
         "syncTime": "Run Time",
         "syncNow": "Sync Now",
         "records": "Synchronized Log",
+        "searchRecords": "Search source or summary",
         "deleteConfirm": "Delete User Source",
         "deleteDisabledWhileRunning": "Cannot delete while a sync task is running",
         "passwordInit": {
@@ -878,6 +880,7 @@
         "search": "Search account associations",
         "results": "Association Results",
         "records": "Synchronized Log",
+        "searchRecords": "Search association name or summary",
         "receiveField": "Receive Field",
         "receiveFieldPlaceholder": "Select a receive field",
         "updateCycle": "Update Cycle",
@@ -1204,7 +1207,7 @@
       "openapiDocs": {
         "title": "API Documentation",
         "content": "Browse the currently exposed OpenAPI catalog. Content stays aligned with live registration.",
-        "searchPlaceholder": "Search service, path, method, summary, or field...",
+        "searchPlaceholder": "Search service, path, method, summary, or field",
         "kind": "Kind",
         "internal": "Internal",
         "external": "External",
@@ -1544,6 +1547,7 @@
       "pageTitle": "Notification Channels",
       "pageDesc": "Configure the channels the platform uses to send notifications for alerts, license reminders, and similar cases.",
       "settings": {
+        "searchPlaceholder": "Search name or description",
         "editChannel": "Edit Channel",
         "smtp_usetls": "Use TLS",
         "addChannel": "Add Channel",
@@ -1829,6 +1833,7 @@
       "archiveSuccess": "Organization archived",
       "archiveFailed": "Failed to archive organization",
       "addRootGroup": "Add Root Organization",
+      "searchPlaceholder": "Search organizations",
       "restoreArchivedGroup": "Restore Archived Organizations",
       "archivedDrawerTitle": "Archived Organizations",
       "archivedEmpty": "No archived organizations",
@@ -1859,6 +1864,13 @@
     "role": {
       "organizationTip": "Note: When selecting organization nodes, only the current level is effective. Multiple organizations can be selected for batch authorization.",
       "addOrganization": "Add Organizations",
+      "searchUsers": "Search username, name, or email",
+      "searchOrganizations": "Search organization name",
+      "searchAvailableRoles": "Search available roles",
+      "searchSelectedRoles": "Search selected roles",
+      "searchAvailableOrganizations": "Search available organizations",
+      "searchSelectedOrganizations": "Search selected organizations",
+      "searchRoles": "Search roles",
       "permission": {
         "menu": "MENU",
         "operation": "OPERATION",
@@ -1971,6 +1983,7 @@
       "createOnly": "Create Instance",
       "createAndConfigure": "Create and Continue",
       "searchProviders": "Search registered integrations",
+      "capabilityFilter": "All capabilities",
       "instanceName": "Instance Name",
       "instanceNamePlaceholder": "Enter an instance name",
       "usageDescription": "Usage Description",

@@ -1,7 +1,7 @@
 import { Space } from 'antd';
 import type { CustomReportingReviewStatusSummary as ReviewStatusSummary } from '@/app/cmdb/components/custom-reporting-shared/types';
 import CustomReportingReviewStatusBadge from '@/app/cmdb/components/custom-reporting-review-status-badge';
-import StatusBadgeShell from '@/components/status-badge-shell';
+import StatusBadgeShell, { STATUS_BADGE_NEUTRAL_BACKGROUND } from '@/components/status-badge-shell';
 import { useTranslation } from '@/utils/i18n';
 
 export interface CustomReportingReviewStatusSummaryProps {
@@ -41,7 +41,7 @@ const CustomReportingReviewStatusSummary = ({
           palette={{
             textColor: 'var(--color-text-2)',
             backgroundColor:
-              'color-mix(in srgb, var(--color-fill-5) 32%, transparent)',
+              STATUS_BADGE_NEUTRAL_BACKGROUND,
           }}
         />
       </Space>

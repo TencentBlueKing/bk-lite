@@ -282,17 +282,17 @@ const TemplateConfigDrawer = forwardRef<
     const getStatusInfo = (status: string) => {
       if (status === 'normal') {
         return {
-          color: '#52c41a',
+          color: 'var(--color-success)',
           tagColor: 'success',
           text: t('monitor.integrations.normal'),
           icon: (
             <div
               className="w-6 h-6 rounded-lg flex items-center justify-center"
-              style={{ backgroundColor: 'rgba(82, 196, 26, 0.1)' }}
+              style={{ backgroundColor: 'color-mix(in srgb, var(--color-success) 10%, transparent)' }}
             >
               <CheckCircleOutlined
                 style={{
-                  color: '#52c41a',
+                  color: 'var(--color-success)',
                   fontWeight: 'bold',
                   fontSize: '12px',
                 }}
@@ -302,17 +302,17 @@ const TemplateConfigDrawer = forwardRef<
         };
       } else {
         return {
-          color: '#ff4d4f',
+          color: 'var(--color-fail)',
           tagColor: 'error',
           text: t('monitor.integrations.unavailable'),
           icon: (
             <div
               className="w-6 h-6 rounded-lg flex items-center justify-center"
-              style={{ backgroundColor: 'rgba(255, 77, 79, 0.1)' }}
+              style={{ backgroundColor: 'color-mix(in srgb, var(--color-fail) 10%, transparent)' }}
             >
               <CloseCircleOutlined
                 style={{
-                  color: '#ff4d4f',
+                  color: 'var(--color-fail)',
                   fontWeight: 'bold',
                   fontSize: '12px',
                 }}

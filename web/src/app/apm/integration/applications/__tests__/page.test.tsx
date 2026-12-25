@@ -160,7 +160,7 @@ describe('APM 应用管理', () => {
   it('普通用户不展示未归属筛选', async () => {
     renderWithApmIntl(<ApmApplicationsPage />);
     await screen.findByText('演示应用');
-    expect(screen.queryByRole('button', { name: /未归属/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '仅看未归属' })).toBeNull();
     expect(api.getApplications).not.toHaveBeenCalledWith(expect.objectContaining({
       params: expect.objectContaining({ unassigned: true }),
     }));
@@ -172,7 +172,7 @@ describe('APM 应用管理', () => {
     renderWithApmIntl(<ApmApplicationsPage />);
     await screen.findByText('演示应用');
 
-    await user.click(screen.getByRole('button', { name: /未归属/ }));
+    await user.click(screen.getByRole('checkbox', { name: '仅看未归属' }));
 
     await waitFor(() => expect(api.getApplications).toHaveBeenCalledWith({ params: { unassigned: true } }));
   });

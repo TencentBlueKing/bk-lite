@@ -12,6 +12,7 @@ import {
 import dayjs from 'dayjs';
 import FilterToolbar from '@/components/filter-toolbar';
 import RefreshIconButton from '@/components/refresh-icon-button';
+import KeywordSearch from '@/components/keyword-search';
 import SearchActionBar from '@/components/search-action-bar';
 import SearchCombination from '@/components/search-combination';
 import SearchCombinationToolbar from '@/components/search-combination-toolbar';
@@ -60,33 +61,37 @@ const FamilyOverview = () => {
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)] p-4">
             <ToolbarSplitShell
               leading={(
-                <Input.Search allowClear className="w-60" placeholder="Search knowledge source" />
-              )}
-              trailing={(
                 <>
+                  <Input.Search allowClear className="w-60" placeholder="Search knowledge source" />
                   <UserInfoContext.Provider value={SUPERUSER_STUB}>
                     <CatalogScopeStoryControl />
                   </UserInfoContext.Provider>
-                  <Button icon={<ReloadOutlined />} />
-                  <Button type="primary" icon={<PlusOutlined />}>
-                    Add source
-                  </Button>
-                  <Dropdown
-                    menu={{
-                      items: [
-                        { key: 'train', label: 'Start training' },
-                        { key: 'delete', label: 'Delete selected' },
-                      ],
-                    }}
-                  >
-                    <Button>
-                      <Space>
-                        Batch actions
-                        <DownOutlined />
-                      </Space>
-                    </Button>
-                  </Dropdown>
                 </>
+              )}
+              trailing={(
+                <div className="flex flex-wrap items-center gap-4">
+                  <div className="flex items-center gap-2">
+                    <Button type="primary" icon={<PlusOutlined />}>
+                      Add source
+                    </Button>
+                    <Dropdown
+                      menu={{
+                        items: [
+                          { key: 'train', label: 'Start training' },
+                          { key: 'delete', label: 'Delete selected' },
+                        ],
+                      }}
+                    >
+                      <Button>
+                        <Space>
+                          Batch actions
+                          <DownOutlined />
+                        </Space>
+                      </Button>
+                    </Dropdown>
+                  </div>
+                  <Button icon={<ReloadOutlined />} />
+                </div>
               )}
             />
           </div>
@@ -113,6 +118,7 @@ const FamilyOverview = () => {
         <div className="grid gap-4 xl:grid-cols-2">
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)] p-4">
             <SearchActionBar
+              layout="split"
               searchProps={{
                 placeholder: 'Search',
               }}
@@ -127,6 +133,7 @@ const FamilyOverview = () => {
 
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)] p-4">
             <SearchActionBar
+              layout="split"
               spacing="flush"
               searchProps={{
                 placeholder: 'Search metrics',
@@ -150,12 +157,12 @@ const FamilyOverview = () => {
               </Button>
             </div>
             <SearchActionBar
+              layout="split"
               spacing="flush"
               searchProps={{
                 placeholder: 'Search paragraph',
                 className: 'w-[240px]',
                 allowClear: true,
-                enterButton: true,
               }}
               actions={<Button danger>Batch Delete</Button>}
             />
@@ -219,7 +226,7 @@ const FamilyOverview = () => {
         </div>
         <div className="grid gap-4">
           <div className="rounded-lg border border-[var(--color-border)] bg-[var(--color-bg-2)] p-4">
-            <FilterToolbar>
+            <FilterToolbar align="start">
               <Input.Search allowClear className="w-48" placeholder="Operator" />
               <Select
                 allowClear
@@ -298,8 +305,8 @@ const FamilyOverview = () => {
                 ]}
                 value="skills"
               />
-              <div className="flex flex-wrap items-center gap-2">
-                <Input.Search allowClear enterButton className="w-60" placeholder="Search skill package" />
+              <div className="flex flex-wrap items-center gap-4">
+                <KeywordSearch allowClear className="w-60" placeholder="Search skill package" />
                 <Button>Import package</Button>
               </div>
             </FilterToolbar>

@@ -1,7 +1,8 @@
 'use client';
 
-import { ReloadOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons';
-import { Alert, Button, Input, InputNumber, Segmented, Select } from 'antd';
+import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
+import { Alert, Button, InputNumber, Segmented, Select } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import useApmApi from '@/app/apm/api';
 import ApmRouteShell, { ApmSurface } from '@/app/apm/components/apm-route-shell';
@@ -241,11 +242,11 @@ export default function ApmTopologyPage() {
                   nodes={visibleGraph.nodes}
                   selected={selection}
                   toolbar={(
-                    <Input
+                    <KeywordSearch
+                      live
                       allowClear
-                      aria-label={t('apm.topology.locate', '定位拓扑节点')}
                       placeholder={t('apm.topology.locatePlaceholder', '定位节点')}
-                      prefix={<SearchOutlined aria-hidden="true" />}
+                      className="w-full"
                       value={keyword}
                       onChange={(event) => setKeyword(event.target.value)}
                     />

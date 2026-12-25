@@ -5,7 +5,8 @@ import useMlopsManageApi from "@/app/mlops/api/manage";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/auth";
 import JSZip from 'jszip';
-import { LeftOutlined, RightOutlined, PlusOutlined, SearchOutlined, MinusCircleOutlined } from "@ant-design/icons";
+import { LeftOutlined, RightOutlined, PlusOutlined, MinusCircleOutlined } from "@ant-design/icons";
+import KeywordSearch from '@/components/keyword-search';
 import PermissionWrapper from '@/components/permission';
 import styles from './index.module.scss';
 import { hashColor } from "@/app/mlops/utils/common";
@@ -494,11 +495,13 @@ const ImageContent = () => {
             </div>
             <div className="flex flex-col justify-center items-start mb-2 gap-1 py-1">
               {/* 搜索框 */}
-              <Input
-                placeholder={t('common.inputMsg')}
-                prefix={<SearchOutlined />}
+              <KeywordSearch
+                live
+                placeholder={t('common.search')}
                 value={searchValue}
                 onChange={(e) => setSearchValue(e.target.value)}
+                size="small"
+                className="w-full"
               />
               <div>
                 <a className="ml-1 text-blue-600 text-xs" onClick={() => { setLoadingState((prev) => ({ ...prev, showAddLabel: true })) }}>{t('datasets.addLabel')}</a>
