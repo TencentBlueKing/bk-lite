@@ -6,6 +6,7 @@ const IMPOSED_PARENT_SLACK_PX = 8;
 type TableSize = 'small' | 'middle' | 'large';
 
 interface ResolveTableDimensionsOptions {
+  measuredScrollY?: boolean;
   scrollY: number | string | undefined;
   viewportHeight: number;
   parentHeight: number;
@@ -70,6 +71,7 @@ const parseScrollY = (
 };
 
 export const resolveTableDimensions = ({
+  measuredScrollY = false,
   scrollY,
   viewportHeight,
   parentHeight,
@@ -79,7 +81,7 @@ export const resolveTableDimensions = ({
   const headerHeight = TABLE_HEADER_HEIGHT[size];
   const paginationHeight = hasPagination ? paginationSlotHeight(size) : 0;
   const fixedHeight = headerHeight + paginationHeight;
-  const bodyExtra = TABLE_HEADER_BOX[size] - headerHeight;
+  const bodyExtra = measuredScrollY ? 0 : TABLE_HEADER_BOX[size] - headerHeight;
 
   if (scrollY === 'auto') {
     return { tableHeight: undefined, containerHeight: undefined };

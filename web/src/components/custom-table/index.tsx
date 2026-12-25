@@ -39,6 +39,8 @@ interface CustomTableProps<T>
     fixedFields?: string[]
   ) => void | Promise<void>;
   rowDraggable?: boolean;
+  /** 调用方已实测表头和分页，直接使用剩余表体高度。 */
+  measuredScrollY?: boolean;
   autoScrollX?: boolean;
   onRowDragStart?: (index: number) => void;
   onRowDragEnd?: (
@@ -69,6 +71,7 @@ const CustomTable = <T extends object>({
   onRowDragStart,
   onRowDragEnd,
   rowSelection,
+  measuredScrollY = false,
   autoScrollX = true,
   ...TableProps
 }: CustomTableProps<T>) => {
@@ -129,6 +132,7 @@ const CustomTable = <T extends object>({
         suppressed: parentFillSuppressedRef.current,
       });
       const dimensions = resolveTableDimensions({
+        measuredScrollY,
         scrollY,
         viewportHeight: window.innerHeight,
         parentHeight: copyParentHeight ? parentElement.clientHeight : 0,
@@ -173,7 +177,7 @@ const CustomTable = <T extends object>({
       window.removeEventListener('resize', scheduler.schedule);
       scheduler.cancel();
     };
-  }, [scrollY, hasPagination, size]);
+  }, [scrollY, hasPagination, size, measuredScrollY]);
 
   const enhanceColumnRender = (column: any) => {
     const { headerTitle, ...columnFields } = column ?? {};
@@ -382,7 +386,7 @@ const CustomTable = <T extends object>({
       ref={containerRef}
       className={`relative min-h-0 ${customTableStyle.customTable}${hasPagination && scrollY !== 'auto' ? ' h-full' : ''}${hideHorizontalScroll ? ` ${customTableStyle.noHorizontalScroll}` : ''}`}
       style={{
-        height: lockVerticalSize
+        height: lockVerticalSize && !measuredScrollY
           ? `${containerHeight}px`
           : hasPagination && scrollY !== 'auto'
             ? '100%'

@@ -143,6 +143,7 @@ export const WidgetTableFrame = ({
           onChange={isPaginated ? handleTableChange : undefined}
           // y 是槽位减去当时表头和分页后的像素，未乘 widgetUiScale。
           // 省略时无分页表格按内容撑高，会被卡片 overflow:hidden 裁掉且没有滚动条。
+          measuredScrollY
           scroll={{
             x: 'max-content',
             y: tableScrollY,
