@@ -30,9 +30,13 @@ const KeywordSearch = React.forwardRef<InputRef, KeywordSearchProps>(({
   defaultValue,
   disabled,
   live = false,
+  'aria-label': ariaLabel,
+  placeholder,
   ...rest
 }, ref) => {
   const { t } = useTranslation();
+  const resolvedAriaLabel = ariaLabel
+    || (typeof placeholder === 'string' ? placeholder : undefined);
   const composingRef = useRef(false);
   const innerRef = useRef<InputRef>(null);
 
@@ -70,6 +74,8 @@ const KeywordSearch = React.forwardRef<InputRef, KeywordSearchProps>(({
       disabled={disabled}
       allowClear={allowClear}
       className={className}
+      placeholder={placeholder}
+      aria-label={resolvedAriaLabel}
       onCompositionStart={(event) => {
         composingRef.current = true;
         onCompositionStart?.(event);

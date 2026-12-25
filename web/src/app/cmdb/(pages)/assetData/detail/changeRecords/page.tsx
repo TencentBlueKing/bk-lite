@@ -325,7 +325,6 @@ const ChangeRecords: React.FC = () => {
           <div className={styles.filterRow}>
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
               <KeywordSearch
-                size="small"
                 placeholder={t('Model.changeRecord.searchPlaceholder')}
                 aria-label={t('Model.changeRecord.searchPlaceholder')}
                 value={searchText}
@@ -335,7 +334,7 @@ const ChangeRecords: React.FC = () => {
                   setAppliedSearch(value);
                 }}
                 allowClear
-                className="min-w-[140px] flex-1"
+                className="w-60 shrink-0"
               />
               <RangePicker
                 size="small"

@@ -47,7 +47,7 @@ const PluginCatalogView: React.FC<PluginCatalogViewProps> = ({
           >
             {/* 分类行标题：纯文字排版，名字 + 数量药丸，不加logo */}
             <div className="flex items-center gap-2 pb-3">
-              <h2 className="m-0 text-sm font-semibold text-[var(--color-text-1)]">
+              <h2 className="m-0 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                 {category.name}
               </h2>
               <span className="inline-flex items-center justify-center rounded-full bg-[var(--color-fill-2)] px-2 py-0.5 text-xs font-semibold tabular-nums text-[var(--color-text-3)]">
@@ -106,7 +106,7 @@ const PluginCatalogView: React.FC<PluginCatalogViewProps> = ({
                       {/* 标题、标签与任务信息 */}
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
-                          <span className="block truncate text-sm font-semibold text-[var(--color-text-1)] transition-colors group-hover:text-[var(--color-primary)]">
+                          <span className="block truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)] transition-colors group-hover:text-[var(--color-primary)]">
                             {cleanName}
                           </span>
                           {isBeta && (

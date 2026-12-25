@@ -269,7 +269,7 @@ const SkillHistoryPage: React.FC = () => {
               allowClear
               enterButton
               className="w-60"
-              placeholder={t('skill.history.filterUser', '请输入用户名进行搜索...')}
+              placeholder={t('skill.history.filterUser', '请输入用户名进行搜索')}
               value={person}
               onChange={(event) => setPerson(event.target.value)}
               onSearch={value => {

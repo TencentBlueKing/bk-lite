@@ -239,7 +239,8 @@ const ChannelSettingsPage: React.FC = () => {
           <KeywordSearch
             allowClear
             className="w-60 mr-2"
-            placeholder={`${t("common.search")}...`}
+            placeholder={t("system.channel.settings.searchPlaceholder")}
+            aria-label={t("system.channel.settings.searchPlaceholder")}
             onSearch={handleSearchChange}
           />
           <PermissionWrapper requiredPermissions={['Add']}>

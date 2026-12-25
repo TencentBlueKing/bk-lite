@@ -194,8 +194,8 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
           <div className="mb-3 flex items-center">
             <KeywordSearch
               className="w-60"
-              placeholder={t('common.search')}
-              aria-label={t('common.search')}
+              placeholder={t('system.role.searchRoles')}
+              aria-label={t('system.role.searchRoles')}
               value={keyword}
               allowClear
               onChange={(event) => setKeyword(event.target.value)}

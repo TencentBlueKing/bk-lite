@@ -720,7 +720,7 @@ const StudioLogsPage: React.FC = () => {
           {botType !== 3 && <div />}
           <div className='flex space-x-4'>
             <Search
-              placeholder={`${t('studio.logs.searchUser')}...`}
+              placeholder={t('studio.logs.searchUser')}
               allowClear
               onSearch={handleSearch}
               enterButton

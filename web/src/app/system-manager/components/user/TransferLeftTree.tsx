@@ -259,8 +259,10 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
       {showSearch ? (
         <div className="p-2">
           <KeywordSearch
-            placeholder={t('common.search')}
-            aria-label={t('common.search')}
+            size="small"
+            className="w-full"
+            placeholder={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
+            aria-label={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
             value={searchDraft}
             onChange={(event) => setSearchDraft(event.target.value)}
             onSearch={(value) => {

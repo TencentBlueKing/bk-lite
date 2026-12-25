@@ -114,7 +114,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
         searchProps={{
           placeholder: t('subscription.searchRules'),
           value: search,
-          className: 'w-[240px]',
+          className: 'w-60',
           onChange: (e) => setSearch(e.target.value),
           onSearch: handleSearch,
         }}

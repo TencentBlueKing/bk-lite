@@ -275,6 +275,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
               value={searchText}
               className={assetSearchStyle.heroSearch}
               placeholder={t('AssetSearch.heroPlaceholder')}
+              aria-label={t('AssetSearch.heroPlaceholder')}
               prefix={<SearchOutlined className={assetSearchStyle.searchPrefix} />}
               suffix={(
                 <Button

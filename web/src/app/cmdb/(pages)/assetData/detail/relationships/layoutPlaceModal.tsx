@@ -283,8 +283,9 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
             <div>
               <KeywordSearch
                 allowClear
-                className="mb-3 w-full"
+                className="mb-3 w-60"
                 placeholder={t('Model.resourceSearchPlaceholder')}
+                aria-label={t('Model.resourceSearchPlaceholder')}
                 onSearch={(value) => {
                   setSearch(value);
                   setPage(1);

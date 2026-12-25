@@ -7,8 +7,9 @@
     max-width: 100%;
     flex: 1 1 0%;
     overflow: hidden;
-    background: transparent;
-    gap: 12px;
+    background: var(--color-bg);
+    gap: 0;
+    border-radius: 8px;
 
     .containerTree {
         display: flex;
@@ -17,8 +18,8 @@
         min-height: 0;
         width: 100%;
         padding: 16px 0 12px 12px;
-        background-color: var(--color-bg-1);
-        border-radius: 8px;
+        background-color: var(--color-bg);
+        border-right: 1px solid var(--color-border);
         overflow: hidden;
 
         .tree {
@@ -31,8 +32,7 @@
         display: flex;
         flex: 1 1 0%;
         flex-direction: column;
-        background: var(--color-bg-1);
-        border-radius: 8px;
+        background: var(--color-bg);
         padding: 16px 16px 120px;
         min-width: 0;
         max-width: 100%;
@@ -85,7 +85,7 @@
 
 .groupName {
     color: var(--color-text-1);
-    font-size: 16px;
+    font-size: 14.5px;
     font-weight: 700;
     margin-right: 10px;
 }
@@ -396,7 +396,7 @@
 
     :global(.ant-modal-title) {
         color: var(--color-text-1);
-        font-size: 18px;
+        font-size: 14.5px;
         font-weight: 700;
     }
 

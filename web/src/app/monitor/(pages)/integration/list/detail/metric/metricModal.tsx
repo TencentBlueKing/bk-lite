@@ -837,7 +837,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
           aria-label={t('monitor.integrations.searchMetricNamePlaceholder')}
           onChange={(e) => handleMetricSearch(e.target.value)}
           onSearch={(value) => handleMetricSearch(value)}
-          className="mb-2 w-full"
+          className="mb-2 w-60"
         />
         <p className="mb-2 text-xs leading-5 text-[var(--color-text-3)]">
           {t('monitor.integrations.selectMetricRawOnlyHint')}

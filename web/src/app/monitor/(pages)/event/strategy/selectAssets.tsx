@@ -517,7 +517,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
                 <div className={selectInstanceStyle.instanceList}>
                   <div className="flex items-center justify-between mb-[10px]">
                     <KeywordSearch
-                      className="w-80"
+                      className="w-60"
                       allowClear
                       placeholder={t('monitor.events.searchInstanceName')}
                       aria-label={t('monitor.events.searchInstanceName')}
@@ -540,8 +540,9 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
               ) : (
                 <div className={selectInstanceStyle.instanceList}>
                   <KeywordSearch
+                    size="small"
                     value={treeSearchText}
-                    className="mb-[10px] w-80"
+                    className="mb-[10px] w-full"
                     allowClear
                     placeholder={t('monitor.events.searchOrganization')}
                     aria-label={t('monitor.events.searchOrganization')}

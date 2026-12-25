@@ -21,4 +21,11 @@ describe('asset search result surface', () => {
     expect(searchResult).toMatch(/border-left:\s*1px solid var\(--color-border-1\)/);
     expect(searchResult).not.toMatch(/border-radius:\s*8px/);
   });
+
+  it('uses ordinary KeywordSearch on the result page', () => {
+    expect(page).toContain('<KeywordSearch');
+    expect(page).toContain('className="w-60 max-w-full"');
+    expect(page).not.toContain('enterButton');
+    expect(page).not.toContain('!w-80');
+  });
 });

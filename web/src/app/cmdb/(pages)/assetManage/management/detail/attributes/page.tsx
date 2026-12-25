@@ -537,7 +537,7 @@ const attrRef = useRef<any>(null);
         layout="split"
         className="mb-4"
         spacing="flush"
-        searchClassName="!w-[240px]"
+        searchClassName="!w-60"
         searchProps={{
           placeholder: t('Model.searchAttributePlaceholder'),
           value: searchText,

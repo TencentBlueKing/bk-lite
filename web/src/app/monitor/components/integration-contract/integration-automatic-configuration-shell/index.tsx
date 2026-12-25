@@ -143,7 +143,7 @@ const IntegrationAutomaticConfigurationShell: React.FC<
             <SectionHeader
               className="mb-[10px] ml-[-10px]"
               title={configurationTitle}
-              titleClassName="m-0 text-[14px] font-semibold text-[var(--color-text-1)]"
+              titleClassName="m-0 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]"
             />
             {formItems ? (
               <div className={formItemsWrapperClassName}>{formItems}</div>
@@ -152,7 +152,7 @@ const IntegrationAutomaticConfigurationShell: React.FC<
               <SectionHeader
                 className="mb-[10px] ml-[-10px]"
                 title={basicInformationTitle}
-                titleClassName="m-0 text-[14px] font-semibold text-[var(--color-text-1)]"
+                titleClassName="m-0 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]"
               />
             ) : null}
             <div className={tableSectionClassName}>

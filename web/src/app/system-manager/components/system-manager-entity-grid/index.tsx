@@ -69,7 +69,8 @@ export default function SystemManagerEntityGrid<T>({
         <KeywordSearch
           allowClear
           className="w-60"
-          placeholder={searchPlaceholder || `${t('common.search')}...`}
+          placeholder={searchPlaceholder || t('common.search')}
+          aria-label={searchPlaceholder || t('common.search')}
           onSearch={handleSearch}
           defaultValue={searchTerm}
         />

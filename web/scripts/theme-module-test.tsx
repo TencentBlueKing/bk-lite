@@ -38,6 +38,10 @@ assert.equal(resolved.light.chartPrimary, '#123456');
 assert.equal(resolved.light.textPrimary, defaultTheme.light.textPrimary);
 assert.equal(resolved.dark.surfacePage, '#010203');
 assert.equal(resolved.dark.textPrimary, defaultTheme.dark.textPrimary);
+assert.equal(defaultDarkTokens.navigationButtonText, defaultDarkTokens.textPrimary);
+assert.equal(defaultDarkTokens.sideNavigationText, defaultDarkTokens.textPrimary);
+assert.equal(defaultDarkTokens.navigationButtonText, '#F2F4F7');
+assert.equal(defaultDarkTokens.sideNavigationText, '#F2F4F7');
 
 const css = createThemeCss(defaultTheme);
 assert.match(css, /:root,html\.light\{/);

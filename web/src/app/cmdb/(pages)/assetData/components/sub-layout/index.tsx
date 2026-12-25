@@ -95,7 +95,7 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
               {topSection}
             </div>
           )}
-          <div className="w-full flex grow flex-1 h-full overflow-hidden">
+          <div className="w-full flex grow flex-1 h-full overflow-hidden rounded-lg bg-[var(--color-bg)]">
             {showSideMenu && menuItems.length > 0 && !screenMode && (
               <SideMenu
                 menuItems={menuItems}
@@ -109,11 +109,11 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
             )}
             <section className="flex-1 flex flex-col overflow-hidden min-w-0">
               {(intro && topSection) && (
-                <div className={`mb-3 w-full rounded-lg ${sideMenuStyle.sectionContainer}`}>
+                <div className={`w-full border-b border-[var(--color-border)] ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`pt-4 pb-4 pl-4 pr-5 flex-1 min-h-0 min-w-0 rounded-lg overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`p-4 flex-1 min-h-0 min-w-0 overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>

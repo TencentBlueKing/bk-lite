@@ -370,7 +370,7 @@ export default function RumApplicationsPage() {
                 <Input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用…')}
+                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用')}
                   prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   allowClear
                   className="!h-8 w-60 !items-center !py-0"

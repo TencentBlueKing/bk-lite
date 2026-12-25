@@ -176,9 +176,8 @@ const TaskTable: React.FC<TaskTableProps> = ({ columns, data }) => {
     <div className="flex flex-col h-full">
       <div className="mb-4">
         <KeywordSearch
-          placeholder={
-            t('common.inputMsg') + t('Collection.taskDetail.instanceName')
-          }
+          placeholder={t('Collection.taskDetail.searchInstance')}
+          aria-label={t('Collection.taskDetail.searchInstance')}
           className="w-60"
           allowClear
           value={pendingSearchText}

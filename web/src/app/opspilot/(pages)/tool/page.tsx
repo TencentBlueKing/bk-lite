@@ -603,7 +603,7 @@ const ToolListPage: React.FC = () => {
       placeholder={
         assetView === 'skills'
           ? t('tool.searchPlaceholder')
-          : `${t('common.search')}...`
+          : t('common.search')
       }
       value={assetView === 'skills' ? skillSearchKeyword : toolSearchKeyword}
       onChange={(event) => {

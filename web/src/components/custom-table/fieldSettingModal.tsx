@@ -384,8 +384,8 @@ const FieldSettingModal = forwardRef<FieldModalRef, FieldModalProps>(
                 allowClear
                 className="mb-[12px]"
                 value={searchText}
-                placeholder={t('common.searchPlaceHolder')}
-                aria-label={t('common.searchPlaceHolder')}
+                placeholder={t('common.search')}
+                aria-label={t('common.search')}
                 onChange={(event) => setSearchText(event.target.value)}
                 onSearch={setSearchText}
               />

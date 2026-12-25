@@ -1,5 +1,7 @@
 # Ops Analysis UI/UE Design Guide
 
+全局颜色、间距、页眉、工具栏、表格、加载、空态、反馈和文案以 [`web/DESIGN.md`](../../../DESIGN.md) 为准。本文只保留 ops-analysis 的信息架构、画布、筛选、图表主题和模块特例。
+
 ## Context
 
 `ops-analysis` 是面向运营分析场景的工作台模块，当前主要包含：
@@ -187,28 +189,7 @@ settings 页面优先服务基础资源配置。
 
 ## Theme Rules
 
-### Theme Source
-
-全局主题由 Ant Design `defaultAlgorithm` / `darkAlgorithm` 和 CSS variables 支撑。ops-analysis 不维护独立主题系统。
-
-### Use CSS Tokens For Common UI
-
-普通 UI 推荐使用：
-
-```tsx
-bg-(--color-bg-1)
-bg-(--color-fill-1)
-text-(--color-text-1)
-text-(--color-text-2)
-border-(--color-border-2)
-```
-
-避免：
-
-- 大面积硬编码 `#fff`、`#f8fafc`、`#1f2329`。
-- 只在亮色主题下成立的阴影和渐变。
-- 暗色主题下仍使用高亮白背景卡片。
-- 不经过主题 token 的文本、边框、填充颜色。
+普通 UI 的颜色、间距、圆角、阴影、按钮和文字遵循 `web/DESIGN.md`。ops-analysis 不维护独立主题系统。
 
 ### Use Chart Theme For Charts
 
@@ -226,31 +207,7 @@ getOpsChartTheme(themeName)
 - 图表边框使用 `panelBorderColor`。
 - 单值指标颜色和辅助文本使用 `singleValueColor` / `singleValueMetaColor`。
 - 不在 `comLine`、`comBar`、`comPie`、`comSingle` 等 widget 内各自发明主题规则。
-
-### Light Theme
-
-亮色主题应保持清爽、克制、可扫描。
-
-建议：
-
-- 主背景使用 `var(--color-bg-1)` 或轻量中性背景。
-- 面板边框优先使用 `var(--color-border-2)` 或 `chartTheme.panelBorderColor`。
-- 阴影只用于强调浮层、拖拽态或卡片层级，不大面积堆叠。
-- 图表网格线和坐标轴保持低对比，避免干扰数据本身。
-
-### Dark Theme
-
-暗色主题应保证层次和可读性，不只是反转颜色。
-
-避免：
-
-- 低透明白色叠加过多导致层级发灰。
-- 蓝色主色和图表线条过亮造成刺眼。
-- tooltip 阴影过重。
-- grid、minimap、canvas 背景仍保留亮色渐变。
-- 依赖纯黑 / 纯白形成强烈割裂。
-
-topology 的 canvas 和 minimap 样式如果继续优化，应优先抽成基于 `.dark` 或 token 的双主题样式。
+- topology 的 canvas 和 minimap 如需继续优化，优先抽成基于 `.dark` 或 token 的双主题样式，不保留亮色渐变底。
 
 ## Shared Component Boundaries
 
@@ -396,28 +353,7 @@ topology 可以保留专属节点配置面板，例如形状节点、边配置�
 
 ## Visual Rules
 
-### Radius
-
-普通卡片、筛选区、工具栏建议保持 8px 左右圆角。画布节点和按钮遵循现有 AntD / Tailwind 风格即可，避免过度圆角导致工作台显得轻浮。
-
-### Shadow
-
-阴影需要克制。图表卡片可以轻阴影，编辑拖拽态可增强，但不要大面积使用强浮层阴影。
-
-### Buttons
-
-- 主按钮用于主要确认动作，如保存、搜索、新增。
-- 次按钮用于取消、重置、普通操作。
-- 删除等危险动作需要 Popconfirm 或明确危险态。
-- 工具按钮优先图标 + tooltip。
-- 长文本按钮只用于明确命令，不用于密集工具区。
-
-### Text
-
-- 页面标题使用中等尺寸，避免 hero 级大字。
-- 卡片标题建议 14px 左右，单行截断。
-- 辅助说明建议 12px 左右，颜色使用 `text-2` / `text-3`。
-- 说明文字不应占据主要操作区。
+圆角、阴影、按钮、标题和辅助文字遵循 `web/DESIGN.md`。下面只保留本模块特例。
 
 ### Editable Mapping Tables
 

@@ -606,9 +606,9 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
             <div className="mb-3 flex items-center justify-between gap-4">
               <KeywordSearch
                 allowClear
-                className="w-80"
-                placeholder={t('monitor.events.searchAssetName', '请输入资产名称')}
-                aria-label={t('monitor.events.searchAssetName', '请输入资产名称')}
+                className="w-60"
+                placeholder={t('monitor.events.searchAssetName', '搜索资产名称')}
+                aria-label={t('monitor.events.searchAssetName', '搜索资产名称')}
                 value={assetSearchInput}
                 onChange={handleAssetSearchInputChange}
                 onSearch={handleAssetSearch}

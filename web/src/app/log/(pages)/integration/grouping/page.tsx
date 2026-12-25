@@ -249,7 +249,7 @@ const Grouping = () => {
         searchProps={{
           allowClear: true,
           enterButton: true,
-          placeholder: t('common.searchPlaceHolder'),
+          placeholder: t('common.search'),
           value: searchText,
           onChange: (e) => setSearchText(e.target.value),
           onSearch: handleSearch,

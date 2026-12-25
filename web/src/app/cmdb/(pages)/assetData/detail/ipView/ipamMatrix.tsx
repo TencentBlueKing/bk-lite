@@ -260,9 +260,9 @@ const SquareGrid: React.FC<SquareGridProps> = ({
                 onClick={() => handleCellClick(hostNum, ip)}
                 style={{
                   height: CELL_H,
-                  background: dim ? 'var(--color-fill-2)' : isFree ? 'rgba(82,196,26,0.12)' : color,
-                  border: `1px solid ${dim ? 'var(--color-border-2)' : isFree ? 'rgba(82,196,26,0.35)' : color}`,
-                  color: dim ? 'var(--color-text-4)' : isFree ? '#389e0d' : undefined,
+                  background: dim ? 'var(--color-fill-2)' : isFree ? 'color-mix(in srgb, var(--color-success) 12%, transparent)' : color,
+                  border: `1px solid ${dim ? 'var(--color-border-2)' : isFree ? 'color-mix(in srgb, var(--color-success) 35%, transparent)' : color}`,
+                  color: dim ? 'var(--color-text-4)' : isFree ? 'var(--color-success)' : undefined,
                 }}
               >
                 {hostNum}

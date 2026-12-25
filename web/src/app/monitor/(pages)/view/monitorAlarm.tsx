@@ -349,7 +349,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <KeywordSearch
           allowClear
-          className="w-80"
+          className="w-60"
           placeholder={t('monitor.events.searchAlertContent')}
           aria-label={t('monitor.events.searchAlertContent')}
           value={searchText}

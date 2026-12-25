@@ -1468,9 +1468,9 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
             <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
               <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.instanceName')}
-                aria-label={t('Collection.instanceName')}
+                className="w-60"
+                placeholder={t('Collection.searchInstanceName')}
+                aria-label={t('Collection.searchInstanceName')}
                 value={hostNameKeyword}
                 onChange={(event) => setHostNameKeyword(event.target.value)}
                 onSearch={(value) => {
@@ -1480,9 +1480,9 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
               />
               <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.manageIp')}
-                aria-label={t('Collection.manageIp')}
+                className="w-60"
+                placeholder={t('Collection.searchManageIp')}
+                aria-label={t('Collection.searchManageIp')}
                 value={hostIpKeyword}
                 onChange={(event) => setHostIpKeyword(event.target.value)}
                 onSearch={(value) => {
@@ -1502,7 +1502,6 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                   searchHostPicker({ osType: value });
                 }}
               />
-              <Button onClick={() => searchHostPicker()}>{t('common.search')}</Button>
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">

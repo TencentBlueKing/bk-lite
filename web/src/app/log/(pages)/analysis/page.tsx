@@ -214,7 +214,7 @@ const Analysis: React.FC = () => {
         <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)]">
           <SidebarToolbar className="shrink-0 px-3 pb-2 pt-3">
             <KeywordSearch
-              placeholder={t('common.searchPlaceHolder', '搜索...')}
+              placeholder={t('common.search')}
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
               onSearch={(value) => {

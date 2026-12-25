@@ -174,7 +174,7 @@ const QuotaManagementPage: React.FC = () => {
         <div className="p-4 rounded-md bg-[var(--color-bg)]">
           <div className="flex justify-end mb-4">
             <Search
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               onSearch={handleSearch}
               enterButton={<SearchOutlined />}
               className="mr-2 w-60"

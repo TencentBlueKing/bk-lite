@@ -112,8 +112,10 @@ const OrganizationTab: React.FC<OrganizationTabProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <SearchActionBar
+        layout="split"
         searchProps={{
-          placeholder: `${t('common.search')}`,
+          placeholder: t('system.role.searchOrganizations'),
+          'aria-label': t('system.role.searchOrganizations'),
           onSearch,
         }}
         actions={(

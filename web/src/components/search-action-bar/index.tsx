@@ -10,7 +10,7 @@ export interface SearchActionBarProps {
   className?: string;
   searchClassName?: string;
   spacing?: 'default' | 'flush';
-  /** grouped 保持搜索与操作成组；split 为查询筛选靠左、业务操作靠右。默认 grouped，避免未试点模块被带着改布局。 */
+  /** grouped 保持搜索与操作成组；split 为查询筛选靠左、业务操作靠右。默认 grouped，因为组件看不到当前行左侧有没有标题。无左侧上下文时由调用方传 split。 */
   layout?: 'grouped' | 'split';
 }
 

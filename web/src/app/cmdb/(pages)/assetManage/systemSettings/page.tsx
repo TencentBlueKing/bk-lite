@@ -49,7 +49,7 @@ export default function SystemSettingsPage() {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
-      <h2 className="mb-4 text-lg font-medium">{t('SystemSettings.title')}</h2>
+      <h2 className="mb-4 text-[14.5px] font-semibold leading-[22px]">{t('SystemSettings.title')}</h2>
       {loading && !policy ? (
         <div className="space-y-3" aria-busy="true" aria-label={t('common.loading')}>
           <div className="h-8 w-48 animate-neutral-pulse rounded bg-[var(--color-fill-2)]" />

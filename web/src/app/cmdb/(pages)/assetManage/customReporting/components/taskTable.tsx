@@ -379,14 +379,15 @@ export default function TaskTable({
           </div>
         </div>
       </div>
-      <div className="mb-4 flex shrink-0 items-center gap-4">
+      <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
         <div className="text-[14px] font-[600]">
           {t('CustomReporting.taskList')}
         </div>
         <SearchActionBar
-          className="min-w-0 flex-1"
+          layout="grouped"
+          className="min-w-0"
           spacing="flush"
-          searchClassName="!w-[240px]"
+          searchClassName="!w-60"
           searchProps={{
             allowClear: true,
             placeholder: t('CustomReporting.searchPlaceholder'),

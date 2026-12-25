@@ -198,7 +198,7 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
         <KeywordSearch
           className="mb-[10px] w-full"
           style={inputStyle}
-          placeholder={searchPlaceholder || t('common.searchPlaceHolder')}
+          placeholder={searchPlaceholder || t('common.search')}
           value={treeSearchValue}
           allowClear
           onChange={(e) => setTreeSearchValue(e.target.value)}

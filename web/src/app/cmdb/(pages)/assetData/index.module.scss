@@ -8,7 +8,10 @@
     height: 100%;
     min-width: 0;
     max-width: 100%;
-    gap: 12px;
+    gap: 0;
+    overflow: hidden;
+    border-radius: 8px;
+    background: var(--color-bg);
 
     .assetList {
       display: flex;
@@ -21,7 +24,6 @@
       overflow: hidden;
       padding: 16px;
       position: relative;
-      border-radius: 8px;
       background: var(--color-bg);
     }
 
@@ -45,7 +47,7 @@
       width: 100%;
       min-width: 0;
       position: relative;
-      border-radius: 8px;
+      border-right: 1px solid var(--color-border);
       background: var(--color-bg);
 
       .treeSearchWrapper {
@@ -112,21 +114,18 @@
 
         :global(.ant-tree-treenode) {
           width: 100%;
-          min-height: 28px;
-          padding-bottom: 0;
         }
 
         :global(.ant-tree-node-content-wrapper) {
           display: flex;
           flex: 1 1 auto;
+          align-items: center;
           min-width: 0;
-          min-height: 28px;
           overflow: hidden;
-          line-height: 28px;
         }
 
         :global(.ant-tree-title) {
-          display: block;
+          flex: 1;
           min-width: 0;
           overflow: hidden;
           font-size: 14px;

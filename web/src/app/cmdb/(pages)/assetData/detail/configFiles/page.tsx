@@ -457,7 +457,7 @@ const ConfigFilesPage = () => {
       <div className="pt-2 px-2">
         <Flex justify="space-between" align="center" className="mb-4">
           <div>
-            <div className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+            <div className="text-[14.5px] font-semibold text-[var(--color-text-primary)]">
               {t('ConfigFile.title')}
             </div>
             <div className="mt-1 text-xs text-[var(--color-text-tertiary)]">

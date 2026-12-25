@@ -54,7 +54,7 @@ const AppManageLayout = ({ children }: { children: React.ReactNode }) => {
 
   return (
     <div className="flex h-[var(--custom-height,calc(100vh-82px))] min-h-0 w-full flex-col overflow-hidden">
-      <div className="mb-4 flex shrink-0 items-center gap-3 rounded-md bg-[var(--color-bg)] px-4 py-3">
+      <div className="mb-3 flex shrink-0 items-center gap-3 rounded-md bg-[var(--color-bg)] px-4 py-3">
         <label htmlFor={APP_SELECT_ID} className="shrink-0 text-sm text-[var(--color-text-1)]">
           {t('system.application.title')}
         </label>
@@ -72,9 +72,9 @@ const AppManageLayout = ({ children }: { children: React.ReactNode }) => {
           onChange={handleSwitchApp}
         />
       </div>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)]">
         {!screenMode && (
-          <SideMenu showBackButton={false} menuItems={menuItems} />
+          <SideMenu showBackButton={false} menuItems={menuItems} flush />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {children}

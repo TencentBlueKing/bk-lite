@@ -1290,7 +1290,7 @@ const PolicyGroupPage: React.FC = () => {
           <>
             <KeywordSearch
               allowClear
-              className="mb-3 w-80"
+              className="mb-3 w-60"
               placeholder={t('monitor.events.searchInstanceName')}
               aria-label={t('monitor.events.searchInstanceName')}
               value={joinKeyword}

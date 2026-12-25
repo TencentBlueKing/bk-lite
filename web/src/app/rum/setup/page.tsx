@@ -201,7 +201,7 @@ export default function RumSetupIndexPage() {
                 <Input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder={t('rum.setup.searchPlaceholder', '搜索应用…')}
+                  placeholder={t('rum.setup.searchPlaceholder', '搜索应用')}
                   prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   allowClear
                   className="!h-8 w-60 !items-center !py-0"

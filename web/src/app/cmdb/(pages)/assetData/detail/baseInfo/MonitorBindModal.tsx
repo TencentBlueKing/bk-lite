@@ -178,7 +178,7 @@ const MonitorBindModal: React.FC<MonitorBindModalProps> = ({
         value={search}
         placeholder={t('Model.systemLinkageBindSearch')}
         aria-label={t('Model.systemLinkageBindSearch')}
-        className="mb-3 w-full"
+        className="mb-3 w-60"
         onChange={(event) => setSearch(event.target.value)}
         onSearch={(value) => {
           setSearch(value);

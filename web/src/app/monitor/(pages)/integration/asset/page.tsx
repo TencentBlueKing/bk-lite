@@ -1770,7 +1770,7 @@ const Asset = () => {
                 allowClear
                 placeholder={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
                 aria-label={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
-                className="w-80 max-w-full min-w-0"
+                className="w-60 max-w-full min-w-0"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
                 onSearch={submitSearch}

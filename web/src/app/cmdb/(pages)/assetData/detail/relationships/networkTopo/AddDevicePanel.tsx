@@ -109,8 +109,10 @@ const AddDevicePanel: React.FC<AddDevicePanelProps> = ({
           }))}
         />
         <KeywordSearch
+          size="small"
           className="w-full"
           placeholder={t('Model.resourceSearchPlaceholder')}
+          aria-label={t('Model.resourceSearchPlaceholder')}
           value={keyword}
           onChange={(e) => setKeyword(e.target.value)}
           onSearch={(value) => {

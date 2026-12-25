@@ -26,6 +26,8 @@ interface SideMenuProps {
   itemClassName?: string;
   activeItemClassName?: string;
   linkClassName?: string;
+  /** 默认开启。嵌在同一块工作面内：去掉栏间距和内侧圆角，右侧用分割线。独立卡片侧栏传 false。 */
+  flush?: boolean;
 }
 
 const SideMenu: React.FC<SideMenuProps> = ({
@@ -47,6 +49,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
   itemClassName = 'rounded-md mb-1',
   activeItemClassName = sideMenuStyle.active,
   linkClassName,
+  flush = true,
 }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -79,6 +82,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
       className={className || sideMenuStyle.sideMenu}
       introClassName={introClassName || sideMenuStyle.introduction}
       navClassName={navClassName || sideMenuStyle.nav}
+      flush={flush}
     >
       <SideMenuNavList
         menuItems={menuItems}

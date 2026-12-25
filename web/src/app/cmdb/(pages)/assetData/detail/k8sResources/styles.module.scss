@@ -38,7 +38,7 @@
   justify-content: space-between;
   height: 40px;
   padding: 0 8px 8px;
-  color: #172b4d;
+  color: var(--color-text-1);
   font-weight: 600;
 }
 
@@ -339,7 +339,7 @@
 
 .nodeName {
   overflow: hidden;
-  color: #172b4d;
+  color: var(--color-text-1);
   font-size: 13px;
   line-height: 18px;
   text-overflow: ellipsis;

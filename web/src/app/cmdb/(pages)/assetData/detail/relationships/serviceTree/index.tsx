@@ -368,7 +368,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
   const treeData: DataNode[] = tree ? [toAntdTree(tree)] : [];
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden rounded border border-[var(--color-border)]">
+    <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       <ResizableSidebar
         storageKey="cmdb.serviceTree.sidebar.width"
         collapseStorageKey="cmdb.serviceTree.sidebar.collapsed"
@@ -376,9 +376,9 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
         minWidth={180}
         maxWidth={480}
       >
-      <aside className="flex h-full w-full flex-col border-r border-[var(--color-border)] bg-[var(--color-fill-1)]">
+      <aside className="flex h-full w-full flex-col border-r border-[var(--color-border)] bg-[var(--color-bg)]">
         <SidebarToolbar className="border-b border-[var(--color-border)] bg-[var(--color-bg)] py-3 pl-3">
-          <div className="text-lg font-semibold leading-7">{t('Model.serviceTree')}</div>
+          <div className="text-[14.5px] font-semibold leading-[22px]">{t('Model.serviceTree')}</div>
         </SidebarToolbar>
         <div className="min-h-0 flex-1 overflow-auto py-2">
           <Tree
@@ -419,7 +419,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
       <section className="flex min-w-0 flex-1 flex-col bg-[var(--color-bg)]">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] px-4 py-3">
           <div>
-            <h2 className="m-0 text-base font-semibold">{selected?.inst_name || '-'}</h2>
+            <h2 className="m-0 text-[14.5px] font-semibold">{selected?.inst_name || '-'}</h2>
             <div className="text-xs text-[var(--color-text-3)]">
               {kindLabel(currentKind, selected?.model_name)}
             </div>
@@ -561,10 +561,11 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
         classNames={{ body: 'flex h-[520px] flex-col overflow-hidden' }}
       >
         <KeywordSearch
-          className="mb-3 w-full"
+          className="mb-3 w-60"
           value={hostKeyword}
           allowClear
           placeholder={t('Model.serviceTreeSearchHost')}
+          aria-label={t('Model.serviceTreeSearchHost')}
           onChange={(event) => setHostKeyword(event.target.value)}
           onSearch={(value) => {
             setHostKeyword(value);

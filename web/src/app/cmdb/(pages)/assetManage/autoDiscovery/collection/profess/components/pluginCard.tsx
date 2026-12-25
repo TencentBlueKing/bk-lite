@@ -119,7 +119,7 @@ const PluginCard: React.FC<PluginCardProps> = React.memo(
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div
-                  className={`text-sm font-semibold leading-5 tracking-[0.01em] wrap-break-word flex items-center gap-1 ${isActive ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
+                  className={`text-[14.5px] font-semibold leading-[22px] tracking-[0.01em] wrap-break-word flex items-center gap-1 ${isActive ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-1)]'}`}
                 >
                   <span>{cleanName}</span>
                   {isBeta && (

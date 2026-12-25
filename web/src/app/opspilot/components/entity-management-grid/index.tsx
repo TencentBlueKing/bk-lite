@@ -330,7 +330,7 @@ const EntityManagementGrid = <T,>({
             <Search
               allowClear
               enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               className="w-60"
               onSearch={handleSearch}
             />
@@ -339,7 +339,7 @@ const EntityManagementGrid = <T,>({
           <Search
             allowClear
             enterButton
-            placeholder={`${t('common.search')}...`}
+            placeholder={t('common.search')}
             className="w-60"
             onSearch={handleSearch}
           />

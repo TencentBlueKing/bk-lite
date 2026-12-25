@@ -146,7 +146,7 @@ const ModelTree: React.FC<ModelTreeProps> = ({
     <div className="h-full flex flex-col rounded-md bg-(--color-bg-1)">
       <div className="flex items-center justify-between gap-2 border-b border-(--color-border-2) p-3">
         <Search
-          placeholder={`${t('common.search')}...`}
+          placeholder={t('common.search')}
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
           allowClear

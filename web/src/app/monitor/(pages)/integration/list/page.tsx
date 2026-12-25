@@ -548,9 +548,9 @@ const Integration = () => {
   ];
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       <ResizableSidebar collapseStorageKey="monitor.integration.list.sidebarCollapsed">
-        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] pt-4 pb-3 pl-3">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] pt-4 pb-3 pl-3">
           {treeLoadError ? (
             <Alert
               type="error"
@@ -582,7 +582,7 @@ const Integration = () => {
           )}
         </div>
       </ResizableSidebar>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] p-4">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] p-4">
         {searchParams.get('cmdb_draft') ? (
           <Alert
             className="mb-3"
@@ -600,7 +600,7 @@ const Integration = () => {
             onChange: onSearchTxtChange,
             onSearch: onTxtPressEnter,
           }}
-          searchClassName="w-80"
+          searchClassName="w-60"
           actions={(
             <div className="flex flex-wrap items-center gap-4">
               <IntegrationDependencyHelp />
@@ -703,7 +703,7 @@ const Integration = () => {
                           <div className="min-w-0 flex-1">
                             <h2
                               title={app.display_name}
-                              className="m-0 truncate text-[15px] font-semibold text-[var(--color-text-1)]"
+                              className="m-0 truncate text-[14.5px] font-semibold text-[var(--color-text-1)]"
                             >
                               {app.display_name || '--'}
                             </h2>

@@ -20,11 +20,11 @@ describe('monitor integration workspace spacing contract', () => {
     '%s uses the shared tree workspace gutters',
     (_name, source) => {
       expect(source).toMatch(
-        /flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden/,
+        /flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-\[var\(--color-bg\)\]/,
       );
-      expect(source).toMatch(/rounded-lg bg-\[var\(--color-bg-1\)\] pt-4 pb-3 pl-3/);
+      expect(source).toMatch(/border-r border-\[var\(--color-border\)\] bg-\[var\(--color-bg\)\] pt-4 pb-3 pl-3/);
       expect(source).toMatch(
-        /flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-\[var\(--color-bg-1\)\] p-4/,
+        /flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-\[var\(--color-bg\)\] p-4/,
       );
       expect(source).not.toMatch(/calc\(100vh/);
     },
@@ -41,7 +41,7 @@ describe('monitor integration workspace spacing contract', () => {
 
   it('keeps the asset page on the same 12/12/16 gutters', () => {
     const source = read(root, 'asset/index.module.scss');
-    expect(source).toMatch(/gap:\s*12px;/);
+    expect(source).toMatch(/gap:\s*0;/);
     expect(source).toMatch(/padding:\s*16px 0 12px 12px;/);
     expect(source).toMatch(/padding:\s*16px;/);
     expect(source).toMatch(/margin-bottom:\s*16px;/);
@@ -69,10 +69,10 @@ describe('monitor integration workspace spacing contract', () => {
       'components/tree-workspace-shell/index.tsx',
     );
     expect(source).toMatch(
-      /containerClassName = 'flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden'/,
+      /containerClassName = 'flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-\[var\(--color-bg\)\]'/,
     );
-    expect(source).toMatch(/rounded-lg bg-\[var\(--color-bg-1\)\] pt-4 pb-3 pl-3/);
-    expect(source).toMatch(/rounded-lg bg-\[var\(--color-bg-1\)\] p-4/);
+    expect(source).toMatch(/border-r border-\[var\(--color-border\)\] bg-\[var\(--color-bg\)\] pt-4 pb-3 pl-3/);
+    expect(source).toMatch(/overflow-hidden bg-\[var\(--color-bg\)\] p-4/);
     expect(source).not.toMatch(/calc\(100vh/);
   });
 });

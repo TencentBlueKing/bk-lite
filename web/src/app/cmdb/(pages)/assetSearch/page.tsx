@@ -5,7 +5,6 @@ import { useTranslation } from '@/utils/i18n';
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
 import {
@@ -19,13 +18,13 @@ import {
 import {
   Alert,
   Skeleton,
-  Input,
   Tabs,
   Button,
   Pagination,
   Checkbox,
   message,
 } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import StandardEmptyState from '@/components/standard-empty-state';
 import ResizableSidebar from '@/components/resizable-sidebar';
 import useApiClient from '@/utils/request';
@@ -64,7 +63,6 @@ import {
   type HighRiskChangeType,
   type RecentChangeFilter,
 } from '@/app/cmdb/utils/assetSearchLandingData';
-const { Search } = Input;
 
 const RECENT_CHANGE_LIMIT = 10;
 const FOLLOWED_ASSET_LIMIT = 12;
@@ -959,19 +957,14 @@ const AssetSearch = () => {
                 {t('common.backToHome')}
               </Button>
               <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-                <Search
-                  className={`${assetSearchStyle.input} !w-80 max-w-full`}
+                <KeywordSearch
+                  className="w-60 max-w-full"
                   value={searchText}
                   allowClear
                   placeholder={t('AssetSearch.heroPlaceholder')}
-                  enterButton={(
-                    <span className={assetSearchStyle.searchBtn}>
-                      <SearchOutlined className="pr-[8px]" />
-                      {t('common.search')}
-                    </span>
-                  )}
+                  aria-label={t('AssetSearch.heroPlaceholder')}
                   onChange={handleTextChange}
-                  onSearch={() => void handleSearch()}
+                  onSearch={(value) => void handleSearch(value)}
                 />
                 <div className="shrink-0 whitespace-nowrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-bg)] px-3 py-1">
                   <Checkbox

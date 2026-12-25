@@ -215,7 +215,7 @@ const MemoryPage = () => {
             <Search
               allowClear
               enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               onSearch={(value) => setSearchTerm(value)}
               onChange={(e) => !e.target.value && setSearchTerm('')}
               className="w-60"

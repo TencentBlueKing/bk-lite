@@ -578,10 +578,10 @@ const ObjectPage = () => {
   };
 
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 gap-3 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       {/* 左侧对象类型列表 */}
       <ResizableSidebar collapseStorageKey="monitor.integration.object.sidebarCollapsed">
-        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] pt-4 pb-3 pl-3">
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] pt-4 pb-3 pl-3">
           <div className="mb-4 flex shrink-0 items-center justify-between">
             <span className="font-semibold">
               {t('monitor.object.objectType')}
@@ -655,7 +655,7 @@ const ObjectPage = () => {
       </ResizableSidebar>
 
       {/* 右侧对象列表 */}
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)] p-4">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] p-4">
         <SearchActionBar
           layout="split"
           searchProps={{
@@ -665,7 +665,7 @@ const ObjectPage = () => {
             onChange: (e) => setObjectSearchText(e.target.value),
             onSearch: handleSearchObject,
           }}
-          searchClassName="w-80"
+          searchClassName="w-60"
           actions={(
             <Permission requiredPermissions={['Add']}>
               <Button

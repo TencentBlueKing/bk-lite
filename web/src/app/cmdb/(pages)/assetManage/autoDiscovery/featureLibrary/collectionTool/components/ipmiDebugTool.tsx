@@ -109,9 +109,9 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
   };
 
   return (
-    <div className="flex h-full min-h-0 gap-3">
+    <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       {/* Left: Form，内容溢出时表单区滚动，按钮固定底部 */}
-      <div className="flex h-full min-h-0 w-100 shrink-0 flex-col">
+      <div className="flex h-full min-h-0 w-100 shrink-0 flex-col border-r border-[var(--color-border)] p-4">
         <div className="flex-1 overflow-y-auto min-h-0 pr-2">
           <Form
             form={form}
@@ -224,7 +224,7 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
       </div>
 
       {/* Right: Result */}
-      <div className="flex-1 min-h-0 min-w-0">
+      <div className="min-h-0 min-w-0 flex-1 p-4">
         <ResultPanel
           result={result}
           execStatus={execStatus}

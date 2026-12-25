@@ -193,7 +193,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
           <KeywordSearch
             className="mb-5 w-80"
             allowClear
-            placeholder={t('common.searchPlaceHolder')}
+            placeholder={t('common.search')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             onSearch={handleSearch}

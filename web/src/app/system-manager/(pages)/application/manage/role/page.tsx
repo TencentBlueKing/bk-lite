@@ -342,7 +342,7 @@ const RoleManagement: React.FC = () => {
 
   return (
     <div className="flex h-full min-h-0 w-full flex-1 flex-col overflow-hidden">
-      <div className="flex min-h-0 w-full flex-1 overflow-hidden rounded-md bg-[var(--color-bg)]">
+      <div className="flex min-h-0 w-full flex-1 overflow-hidden bg-[var(--color-bg)]">
         <RoleList
           loadingRoles={loadingRoles}
           roleList={roleList}
@@ -355,7 +355,7 @@ const RoleManagement: React.FC = () => {
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-4">
           {selectedRole && roleDescription ? (
             <div className="mb-2 shrink-0">
-              <h2 className="m-0 truncate text-base font-semibold leading-tight text-[var(--color-text-1)]">
+              <h2 className="m-0 truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                 {roleHeading}
               </h2>
               <EllipsisWithTooltip

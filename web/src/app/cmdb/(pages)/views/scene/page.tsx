@@ -379,7 +379,7 @@ const SceneViewPage = () => {
   };
 
   return (
-    <div className="flex h-full min-h-0 gap-3">
+    <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       <ResizableSidebar
         storageKey="cmdb.sceneView.sidebar.width"
         collapseStorageKey="cmdb.sceneView.sidebar.collapsed"
@@ -387,7 +387,7 @@ const SceneViewPage = () => {
         minWidth={180}
         maxWidth={480}
       >
-      <aside className="flex h-full w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)]">
+      <aside className="flex h-full w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)]">
         <SidebarToolbar className="py-3 pl-3">
           <div className="flex items-center justify-between gap-x-4">
             <div className="text-sm font-medium text-[var(--color-text-1)]">
@@ -459,7 +459,7 @@ const SceneViewPage = () => {
       </aside>
       </ResizableSidebar>
 
-      <section className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)]">
+      <section className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]">
         {!selected ? (
           <div className="flex h-full items-center justify-center">
             <StandardEmptyState fill description={t('SceneView.emptyPick')} />
@@ -469,7 +469,7 @@ const SceneViewPage = () => {
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <div className="truncate text-base font-medium text-[var(--color-text-1)]">
+                  <div className="truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                     {selected.name}
                   </div>
                   {!selected.can_edit && (

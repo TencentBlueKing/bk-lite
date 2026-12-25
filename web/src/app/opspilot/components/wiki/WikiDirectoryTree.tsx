@@ -275,7 +275,7 @@ const WikiDirectoryTree: React.FC<WikiDirectoryTreeProps> = ({
           enterButton
           size="small"
           value={searchInput.value}
-          placeholder={`${t("common.search")}...`}
+          placeholder={t("common.search")}
           onChange={searchInput.onChange}
           onCompositionStart={searchInput.onCompositionStart}
           onCompositionEnd={searchInput.onCompositionEnd}

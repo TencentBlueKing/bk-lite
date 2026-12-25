@@ -148,17 +148,17 @@ const SideMenu: React.FC<SideMenuProps> = ({
 
   return (
     <aside
-      className={`w-[216px] pr-3 flex flex-shrink-0 flex-col h-full ${sideMenuStyle.sideMenu}`}
+      className={`w-[216px] flex flex-shrink-0 flex-col h-full border-r border-[var(--color-border)] ${sideMenuStyle.sideMenu}`}
     >
       {children && (
         <div
-          className={`p-3 rounded-lg mb-3 min-h-[80px] ${sideMenuStyle.introduction}`}
+          className={`p-3 border-b border-[var(--color-border)] min-h-[80px] ${sideMenuStyle.introduction}`}
         >
           {children}
         </div>
       )}
       <nav
-        className={`flex flex-1 overflow-hidden relative rounded-lg ${sideMenuStyle.nav}`}
+        className={`flex flex-1 overflow-hidden relative ${sideMenuStyle.nav}`}
       >
         <ul className="p-3 flex-1">
           {orderedMenuItems.map((item) => (

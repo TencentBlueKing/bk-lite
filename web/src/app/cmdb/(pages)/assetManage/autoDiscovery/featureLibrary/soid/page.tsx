@@ -321,7 +321,7 @@ const OidLibrary: React.FC = () => {
   return (
     <div className="oid-library-container flex h-full min-h-0 flex-1 flex-col overflow-hidden">
       <div className="shrink-0 px-4 pb-3 pt-4">
-        <h2 className="m-0 text-base font-semibold text-[var(--color-text-1)]">
+        <h2 className="m-0 text-[14.5px] font-semibold text-[var(--color-text-1)]">
           {t('OidLibrary.soidTitle')}
         </h2>
         <p className="mb-0 mt-1 text-xs text-[var(--color-text-3)]">
@@ -344,7 +344,8 @@ const OidLibrary: React.FC = () => {
         searchProps={{
           allowClear: true,
           value: searchKey,
-          placeholder: t('common.search'),
+          placeholder: t('common.searchKeywordPlaceholder'),
+          'aria-label': t('common.searchKeywordPlaceholder'),
           onChange: (e) => setSearchKey(e.target.value),
           onSearch: handleFilterChange,
           onClear: handleFilterClear,

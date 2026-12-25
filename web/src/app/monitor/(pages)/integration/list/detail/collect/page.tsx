@@ -94,7 +94,7 @@ const CollectPage = () => {
     <Spin spinning={loading}>
       <div className="px-[10px] h-[calc(100vh-270px)] overflow-y-auto">
         <div className="mb-4">
-          <div className="mb-2 text-[20px] font-semibold text-[var(--color-text-1)]">
+          <div className="mb-2 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
             {t('monitor.integrations.collect')}
           </div>
           <div className="text-[14px] text-[var(--color-text-2)]">

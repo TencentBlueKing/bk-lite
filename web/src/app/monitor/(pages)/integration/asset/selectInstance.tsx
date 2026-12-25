@@ -171,7 +171,7 @@ const SelectInstance = forwardRef<ModalRef, ModalConfig>(
               <div className="flex items-center justify-between mb-[10px]">
                 <KeywordSearch
                   allowClear
-                  className="w-80"
+                  className="w-60"
                   placeholder={t(
                     getAssetSearchPlaceholderKey(
                       findByMonitorId(objects as ObjectItem[], monitorObject)

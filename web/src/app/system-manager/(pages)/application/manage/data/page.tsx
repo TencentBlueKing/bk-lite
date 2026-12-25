@@ -248,9 +248,10 @@ const DataManagement: React.FC = () => {
   ], [t, openEdit, openCopy, openPreview, handleDelete, id, filterGroups, builtinGroupLabel, moduleConfigLoading]);
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 w-full flex-col p-4">
       <SearchActionBar
         key={clientId || 'none'}
+        layout="split"
         searchProps={{
           placeholder: t('system.data.searchRuleName', '搜索规则名称'),
           defaultValue: search,

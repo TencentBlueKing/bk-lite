@@ -57,8 +57,9 @@
     }
 
     .pageTitle {
-        font-size: 14px;
+        font-size: 14.5px;
         font-weight: 600;
+        line-height: 22px;
         margin-bottom: 12px;
         display: flex;
         align-items: center;
@@ -195,7 +196,7 @@
 
     .monthActive .monthBadge {
         background: var(--color-primary);
-        color: #fff;
+        color: var(--color-primary-foreground);
     }
 
     .timelineList {

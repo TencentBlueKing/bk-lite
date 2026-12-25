@@ -62,7 +62,7 @@ export const Default: Story = {
   args: {
     data: mockData,
     searchable: true,
-    searchPlaceholder: 'Search...',
+    searchPlaceholder: 'Search',
   },
 };
 

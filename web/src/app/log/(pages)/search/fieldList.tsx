@@ -389,7 +389,7 @@ const FieldList: React.FC<FieldListProps> = ({
     <div className={`${searchStyle.fieldTree} ${className}`}>
       <KeywordSearch
         allowClear
-        placeholder={t('common.searchPlaceHolder')}
+        placeholder={t('common.search')}
         value={searchText}
         onChange={(e) => setSearchText(e.target.value)}
         onSearch={setSearchText}

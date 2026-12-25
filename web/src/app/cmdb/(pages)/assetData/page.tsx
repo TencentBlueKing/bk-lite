@@ -121,12 +121,12 @@ import { resolveDefaultAssetSelection } from './defaultAssetSelection';
 const { confirm } = Modal;
 
 const AssetDataWorkspaceSkeleton = () => (
-  <div className="flex h-full min-h-0 gap-3" aria-busy="true" aria-label="loading">
-    <div className="w-60 shrink-0 rounded-lg bg-[var(--color-bg)] p-3">
+  <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]" aria-busy="true" aria-label="loading">
+    <div className="w-60 shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg)] p-3 pt-4">
       <Skeleton.Input active className="!h-8 !w-full !min-w-0" />
       <Skeleton active title={false} paragraph={{ rows: 8 }} className="mt-4" />
     </div>
-    <div className="min-w-0 flex-1 rounded-lg bg-[var(--color-bg)] p-4">
+    <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-4">
       <div className="mb-4 flex justify-between gap-2">
         <Skeleton.Input active className="!h-8 !w-64 !min-w-0" />
         <Skeleton.Button active className="!h-8 !w-20" />

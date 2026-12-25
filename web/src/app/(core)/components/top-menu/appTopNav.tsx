@@ -41,7 +41,8 @@ const AppTopNav = ({ apps, pathname, menus = [] }: AppTopNavProps) => {
     if (!node) {
       return;
     }
-    setOverflow(getAppStripOverflow(node.scrollLeft, node.clientWidth, node.scrollWidth));
+    const next = getAppStripOverflow(node.scrollLeft, node.clientWidth, node.scrollWidth);
+    setOverflow((prev) => (prev.left === next.left && prev.right === next.right ? prev : next));
   }, []);
 
   useLayoutEffect(() => {
@@ -95,18 +96,18 @@ const AppTopNav = ({ apps, pathname, menus = [] }: AppTopNavProps) => {
   };
 
   const maskClass = overflow.left && overflow.right
-    ? '[mask-image:linear-gradient(to_right,transparent,#000_18px,#000_calc(100%-18px),transparent)] [-webkit-mask-image:linear-gradient(to_right,transparent,#000_18px,#000_calc(100%-18px),transparent)]'
+    ? '[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)] [-webkit-mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)]'
     : overflow.left
-      ? '[mask-image:linear-gradient(to_right,transparent,#000_18px,#000)] [-webkit-mask-image:linear-gradient(to_right,transparent,#000_18px,#000)]'
+      ? '[mask-image:linear-gradient(to_right,transparent,#000_16px,#000)] [-webkit-mask-image:linear-gradient(to_right,transparent,#000_16px,#000)]'
       : overflow.right
-        ? '[mask-image:linear-gradient(to_right,#000_calc(100%-18px),transparent)] [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-18px),transparent)]'
+        ? '[mask-image:linear-gradient(to_right,#000_calc(100%-16px),transparent)] [-webkit-mask-image:linear-gradient(to_right,#000_calc(100%-16px),transparent)]'
         : '';
 
   return (
     <div
       role="navigation"
       aria-label={t('common.appList')}
-      className="flex min-w-0 items-center gap-0.5 pr-2"
+      className="flex min-w-0 items-center gap-2 pr-2"
     >
       {overflow.left && (
         <StripArrow
@@ -158,9 +159,9 @@ const StripArrow = ({
       type="button"
       aria-label={label}
       onClick={onClick}
-      className="flex h-7 w-7 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border-0 bg-[var(--color-fill-2)] p-0 text-[14px] leading-none text-[var(--color-components-nav-button-text)] shadow-none transition-colors hover:bg-[var(--color-fill-3)] hover:text-[var(--color-text-1)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-primary)]"
+      className="flex h-9 w-7 shrink-0 cursor-pointer appearance-none items-center justify-center rounded-md border-0 bg-transparent p-0 text-[14px] leading-none text-[var(--color-text-2)] shadow-none transition-colors hover:bg-[var(--color-components-nav-button-bg-hover)] hover:text-[var(--color-text-1)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[var(--color-primary)]"
     >
-      <Icon aria-hidden />
+      <Icon aria-hidden className={styles.stripArrowIcon} />
     </button>
   );
 };

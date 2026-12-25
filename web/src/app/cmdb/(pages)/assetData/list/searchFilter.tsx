@@ -46,7 +46,7 @@ const SAVED_FILTERS_CONFIG_KEY = 'cmdb_saved_filters';
 
 const TEXT_VALUE_FLEX = 'value w-60 min-w-[120px] max-w-60 shrink';
 const MULTI_IP_VALUE_FLEX = 'value w-[300px] min-w-[160px] max-w-[300px] shrink';
-const WIDE_VALUE_FLEX = 'value w-[200px] min-w-[140px] max-w-[200px] shrink';
+const WIDE_VALUE_FLEX = 'value w-60 min-w-[120px] max-w-60 shrink';
 const TIME_VALUE_FLEX = 'value w-[360px] min-w-[320px] max-w-[360px] shrink';
 const TAG_VALUE_FLEX = 'value w-[260px] min-w-[160px] max-w-[260px] shrink';
 
@@ -220,7 +220,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           placeholder={t('common.selectTip')}
           allowClear
           showSearch
-          className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
+          className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
           value={toCloudSelectValue(searchValue)}
           onChange={applySearchValue}
           onClear={() => applySearchValue('')}
@@ -302,7 +302,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
           <Select
             allowClear
             showSearch
-            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
+            className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={applySearchValue}
             onClear={() => applySearchValue('')}
@@ -341,7 +341,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
         return (
           <Select
             allowClear
-            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
+            className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={applySearchValue}
             onClear={() => applySearchValue('')}
@@ -398,7 +398,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case 'int':
         return (
           <InputNumber
-            className={valueClass(allowShrink, 'value w-[200px]', TEXT_VALUE_FLEX)}
+            className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
             value={searchValue}
             onChange={(val) => {
               setSearchValue(val);
@@ -414,7 +414,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
             suffix={(
               <button
                 type="button"
-                aria-label="搜索"
+                aria-label={t('common.search')}
                 className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => onSearchValueChange(searchValue, isExactSearch)}
@@ -431,11 +431,12 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
             allowClear
             className={valueClass(
               allowShrink,
-              multiIp ? 'value w-[300px]' : 'value w-[200px] shrink-0',
+              multiIp ? 'value w-[300px]' : 'value w-60 shrink-0',
               multiIp && showToolbarExact ? MULTI_IP_VALUE_FLEX : WIDE_VALUE_FLEX,
             )}
             value={searchValue}
-            placeholder={multiIp ? t('FilterBar.multiIpPlaceholder') : allowShrink ? t('FilterBar.keyword') : undefined}
+            placeholder={multiIp ? t('FilterBar.multiIpPlaceholder') : t('common.searchKeywordPlaceholder')}
+            aria-label={multiIp ? t('FilterBar.multiIpPlaceholder') : t('common.searchKeywordPlaceholder')}
             onChange={(e) => setSearchValue(e.target.value)}
             onPaste={(e) => {
               if (!multiIp) return;

@@ -290,7 +290,7 @@ const Strategy: React.FC = () => {
         <SearchActionBar
           searchProps={{
             allowClear: true,
-            placeholder: t('common.searchPlaceHolder'),
+            placeholder: t('common.search'),
             value: searchText,
             onChange: (e) => setSearchText(e.target.value),
             onSearch: submitSearch,

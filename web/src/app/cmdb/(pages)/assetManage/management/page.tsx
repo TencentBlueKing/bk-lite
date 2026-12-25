@@ -720,7 +720,7 @@ const AssetManage = () => {
               )}
             />
           ) : (
-            <div className={`${assetManageStyle.managementLayout} mt-1.5`}>
+            <div className={`${assetManageStyle.managementLayout} mt-3`}>
               {/* 左栏：分类（可拖拽 + 选中 + 可见性），独立滚动 */}
               <ResizableSidebar
                 storageKey="cmdb.assetManage.classification.width"
@@ -789,7 +789,7 @@ const AssetManage = () => {
               </div>
               </ResizableSidebar>
               {/* 右栏：选中分类下的模型，表格自身独立滚动 */}
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto rounded-[8px] border border-solid border-[var(--color-border-1)] bg-[var(--color-bg)] text-[var(--color-text-3)] [&_.ant-table-tbody>tr>td]:!text-[14px] [&_.ant-table-tbody>tr>td]:!font-normal">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--color-bg)] text-[var(--color-text-3)] [&_.ant-table-tbody>tr>td]:!text-[14px] [&_.ant-table-tbody>tr>td]:!font-normal">
                 {activeDraftGroup ? (
                   <CustomTable
                     size="small"

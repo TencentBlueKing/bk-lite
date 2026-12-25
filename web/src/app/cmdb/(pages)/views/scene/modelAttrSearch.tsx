@@ -250,7 +250,7 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
             suffix={(
               <button
                 type="button"
-                aria-label="搜索"
+                aria-label={t('common.search')}
                 className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 text-[var(--color-text-3)] hover:text-[var(--color-primary)]"
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={() => handleValueCommit(value)}
@@ -263,12 +263,11 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
       default:
         return (
           <KeywordSearch
-            size="small"
             allowClear
-            className={joinedControlClass}
-            style={{ width: VALUE_CONTROL_WIDTH }}
+            className={`${joinedControlClass} w-80`}
             value={typeof value === 'string' ? value : value == null ? '' : String(value)}
-            placeholder={t('SceneView.searchPlaceholder')}
+            placeholder={t('common.searchKeywordPlaceholder')}
+            aria-label={t('common.searchKeywordPlaceholder')}
             onChange={(event) => setValue(event.target.value)}
             onSearch={(next) => handleValueCommit(next)}
           />

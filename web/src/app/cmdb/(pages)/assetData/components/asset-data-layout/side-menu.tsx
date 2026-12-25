@@ -214,6 +214,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
       showProgress={showProgress}
       taskProgressComponent={taskProgressComponent}
       onBackButtonClick={onBackButtonClick}
+      flush
       className={sideMenuStyle.sideMenu}
       introClassName={sideMenuStyle.introduction}
       navClassName={`${sideMenuStyle.nav} flex overflow-hidden`}
@@ -232,7 +233,7 @@ const SideMenu: React.FC<SideMenuProps> = ({
               className={`rounded-md mb-1 ${active ? sideMenuStyle.active : ''}`}
             >
               <a
-                className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5"
+                className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-[14.5px] font-normal leading-[22px]"
                 onClick={() => goShortcut(shortcut.tab)}
               >
                 <span className="inline-flex items-center pr-1.5 text-base leading-none">

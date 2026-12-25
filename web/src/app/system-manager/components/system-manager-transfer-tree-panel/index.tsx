@@ -26,6 +26,8 @@ const TransferTreePanel: React.FC<TransferTreePanelProps> = ({
     <div className="flex flex-col w-full">
       <div className="p-2">
         <KeywordSearch
+          size="small"
+          className="w-full"
           placeholder={searchPlaceholder}
           aria-label={searchPlaceholder}
           value={searchDraft}

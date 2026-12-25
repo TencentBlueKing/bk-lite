@@ -171,7 +171,7 @@ const NetworkWhitelistPage: React.FC = () => {
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="mb-4 shrink-0">
+      <div className="mb-3 shrink-0">
         <TopSection
           title={t('system.settings.networkWhitelist.title')}
           content={t('system.settings.networkWhitelist.content')}

@@ -271,8 +271,10 @@ const TransferRightTree: React.FC<TransferRightTreeProps> = ({
     <div className="flex flex-col w-full">
       <div className="p-2">
         <KeywordSearch
-          placeholder={t('common.search')}
-          aria-label={t('common.search')}
+          size="small"
+          className="w-full"
+          placeholder={mode === 'group' ? t('system.role.searchSelectedOrganizations') : t('system.role.searchSelectedRoles')}
+          aria-label={mode === 'group' ? t('system.role.searchSelectedOrganizations') : t('system.role.searchSelectedRoles')}
           value={searchDraft}
           onChange={(event) => setSearchDraft(event.target.value)}
           onSearch={(value) => {

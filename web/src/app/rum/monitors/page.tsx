@@ -377,7 +377,7 @@ export default function RumMonitorsPage() {
                 <Input
                   allowClear
                   prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略…')}
+                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略')}
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   className="!h-8 w-60 !items-center !py-0"

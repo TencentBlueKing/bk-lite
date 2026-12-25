@@ -65,7 +65,7 @@ const OpenApiDocsToolbar: React.FC<OpenApiDocsToolbarProps> = ({
       <div className="flex flex-wrap items-center gap-2.5">
         <KeywordSearch
           allowClear
-          className="w-72"
+          className="w-60"
           placeholder={t('system.settings.openapiDocs.searchPlaceholder')}
           aria-label={t('system.settings.openapiDocs.searchPlaceholder')}
           value={query}

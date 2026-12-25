@@ -510,7 +510,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
           <SearchActionBar
             layout="split"
             spacing="flush"
-            searchClassName="!w-80"
+            searchClassName="!w-60"
             searchProps={{
               allowClear: true,
               placeholder: t('Collection.nodeMgmtSync.searchPlaceholder'),

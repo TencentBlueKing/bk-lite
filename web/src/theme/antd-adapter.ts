@@ -45,6 +45,9 @@ export const createAntdTheme = (
       itemSelectedBg: tokens.sideNavigationActiveBackground,
       itemSelectedColor: tokens.sideNavigationActiveText,
     },
+    Modal: {
+      titleFontSize: 14.5,
+    },
     Table: {
       cellFontSize: 14,
       cellFontSizeMD: 14,

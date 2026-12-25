@@ -1665,7 +1665,7 @@ const ProfessionalCollection: React.FC = () => {
             <>
               <KeywordSearch
                 allowClear
-                className="!w-80"
+                className="!w-60"
                 placeholder={
                   taskScope === 'catalog'
                     ? t('Collection.catalog.searchPlaceholder')

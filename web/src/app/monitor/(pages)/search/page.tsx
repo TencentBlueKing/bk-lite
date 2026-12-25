@@ -298,7 +298,7 @@ const SearchView: React.FC = () => {
   };
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 w-full gap-3">
+    <div className="flex h-full min-h-0 min-w-0 w-full overflow-hidden rounded-lg bg-[var(--color-bg)]">
       <ResizableSidebar
         storageKey="monitor.search.queryPanel.width"
         collapseStorageKey="monitor.search.queryPanel.collapsed"
@@ -309,7 +309,7 @@ const SearchView: React.FC = () => {
         <QueryPanel ref={queryPanelRef} onSearch={handleSearchFromPanel} />
       </ResizableSidebar>
       {/* 右侧内容区 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)]">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]">
         {/* 顶部工具栏 */}
         <div className="flex items-center justify-between p-4 pb-0">
           <TimeSelector

@@ -326,7 +326,7 @@ function TreeSelectorPanel<TSortData = unknown>({
             size="small"
             className="w-full"
             style={inputStyle}
-            placeholder={t('common.searchPlaceHolder')}
+            placeholder={t('common.search')}
             value={treeSearchValue}
             allowClear
             onChange={(event) => setTreeSearchValue(event.target.value)}

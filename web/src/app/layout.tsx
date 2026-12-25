@@ -360,7 +360,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
               ? 'min-h-0 overflow-hidden p-0'
               : screenMode
                 ? 'min-h-0 min-w-0 h-full flex-1 flex-col p-0'
-                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-3 pr-3' : lockPortalHomeScroll ? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-3' : 'p-3'
+                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-3 pr-3' : lockPortalHomeScroll ? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-0' : 'p-3'
           } ${isDashboardShareRoute ? 'min-h-0 overflow-hidden' : ''} ${!isAuthenticated || isAuthRoute || lockConsoleViewport ? 'h-screen' : ''}`}
           style={
             screenMode

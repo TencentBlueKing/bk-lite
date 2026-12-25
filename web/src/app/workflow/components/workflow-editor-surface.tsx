@@ -149,7 +149,7 @@ export function WorkflowNodePickerPanel({
           autoFocus
           allowClear
           prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-          placeholder={t('workflowOrchestration.editor.searchNodes', '搜索节点…')}
+          placeholder={t('workflowOrchestration.editor.searchNodes', '搜索节点')}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />

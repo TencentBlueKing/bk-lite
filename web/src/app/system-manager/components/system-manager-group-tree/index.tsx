@@ -185,8 +185,8 @@ const GroupTree: React.FC<GroupTreeProps> = ({
         <KeywordSearch
           size="small"
           className="min-w-0 flex-1"
-          placeholder={`${t('common.search')}...`}
-          aria-label={`${t('common.search')}...`}
+          placeholder={t('system.group.searchPlaceholder')}
+          aria-label={t('system.group.searchPlaceholder')}
           value={searchDraft}
           allowClear
           onChange={(event) => setSearchDraft(event.target.value)}

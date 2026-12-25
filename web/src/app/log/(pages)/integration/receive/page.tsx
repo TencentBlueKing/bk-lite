@@ -779,7 +779,7 @@ const Asset = () => {
             <KeywordSearch
               allowClear
               className="w-60"
-              placeholder={t('common.searchPlaceHolder')}
+              placeholder={t('common.search')}
               value={searchText}
               onChange={(event) => setSearchText(event.target.value)}
               onSearch={submitSearch}

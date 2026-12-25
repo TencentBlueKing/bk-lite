@@ -178,7 +178,7 @@ const OpspilotSelectorOperateModal: React.FC<
               <Input
                 allowClear
                 className="w-64"
-                placeholder={`${t('common.search')}...`}
+                placeholder={t('common.search')}
                 prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
                 value={searchTerm}
                 onChange={handleSearch}

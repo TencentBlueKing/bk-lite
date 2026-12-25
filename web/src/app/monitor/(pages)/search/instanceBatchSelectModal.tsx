@@ -84,7 +84,7 @@ const InstanceBatchSelectModal: React.FC<InstanceBatchSelectModalProps> = ({
         <KeywordSearch
           allowClear
           value={keyword}
-          className="w-full"
+          className="w-60"
           placeholder={t('monitor.search.batchSelectKeyword')}
           aria-label={t('monitor.search.batchSelectKeyword')}
           onChange={(event) => setKeyword(event.target.value)}

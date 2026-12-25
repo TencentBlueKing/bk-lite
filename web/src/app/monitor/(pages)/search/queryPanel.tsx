@@ -1372,7 +1372,7 @@ const QueryPanel = forwardRef<QueryPanelRef, QueryPanelProps>(
       : '';
 
     return (
-      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg-1)]">
+      <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)]">
         <SidebarToolbar className="shrink-0 border-b border-solid border-[var(--color-border-2)] py-3 pl-4">
           <div className="flex min-w-0 items-center justify-between gap-2">
             <span className="font-medium text-[var(--color-text-1)]">

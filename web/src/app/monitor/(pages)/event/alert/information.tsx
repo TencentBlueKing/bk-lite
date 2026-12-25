@@ -300,7 +300,7 @@ const Information: React.FC<InformationProps> = ({
       <div className="mt-4">
         {formData.policy?.query_condition?.type === 'pmq' ? (
           <div>
-            <h3 className="font-[600] text-[16px] mb-[15px]">
+            <h3 className="font-[600] text-[14.5px] mb-[15px]">
               {t('monitor.events.message')}
             </h3>
             <div className="leading-[24px]">
@@ -322,7 +322,7 @@ const Information: React.FC<InformationProps> = ({
           </div>
         ) : (
           <div>
-            <h3 className="font-[600] text-[16px] mb-[15px]">
+            <h3 className="font-[600] text-[14.5px] mb-[15px]">
               {t('monitor.views.indexView')}
             </h3>
             {conditionCharts.length ? null : (

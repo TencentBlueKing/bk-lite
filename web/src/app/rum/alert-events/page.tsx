@@ -315,7 +315,7 @@ export default function RumAlertEventsPage() {
                 <Input
                   allowClear
                   prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警…')}
+                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
                   value={keyword}
                   onChange={(event) => {
                     setKeyword(event.target.value);

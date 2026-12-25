@@ -13,20 +13,20 @@ const CustomLayout: React.FC<CustomLayoutProps> = ({ topSection, leftSection, ri
       {topSection && <div>{topSection}</div>}
 
       <div
-        className={`flex w-full min-w-0 overflow-hidden ${topSection ? 'mt-4' : ''}`}
+        className={`flex w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)] ${topSection ? 'mt-3' : ''}`}
         style={{
-          height: height || (topSection ? 'calc(100vh - 185px)' : 'calc(100vh - 105px)'),
+          height: height || (topSection ? 'calc(100vh - 181px)' : 'calc(100vh - 105px)'),
         }}
       >
         {leftSection && (
           <div
-            className="p-3 w-[230px] flex-shrink-0 flex flex-col justify-items-center items-center rounded-md mr-[17px] bg-[var(--color-bg)]"
+            className="flex w-[230px] flex-shrink-0 flex-col items-center justify-items-center border-r border-[var(--color-border)] bg-[var(--color-bg)] p-3 pt-4"
           >
             {leftSection}
           </div>
         )}
         <div
-          className="min-w-0 flex-1 h-full rounded-md overflow-x-auto overflow-y-hidden p-3 bg-[var(--color-bg)]"
+          className="h-full min-w-0 flex-1 overflow-x-auto overflow-y-hidden bg-[var(--color-bg)] p-4"
         >
           {rightSection}
         </div>

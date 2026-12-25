@@ -215,7 +215,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
       >
         <SearchActionBar
           layout="split"
-          searchClassName="!w-[300px]"
+          searchClassName="!w-60"
           searchProps={{
             allowClear: true,
             placeholder: t('monitor.search.searchByName'),

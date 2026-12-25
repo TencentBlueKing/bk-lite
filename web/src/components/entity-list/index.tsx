@@ -219,7 +219,8 @@ const EntityList = <T,>({
               {search && (<KeywordSearch
                 size={searchSize}
                 allowClear
-                placeholder={`${t('common.search')}...`}
+                placeholder={t('common.search')}
+                aria-label={t('common.search')}
                 className="w-60"
                 onSearch={handleSearch}
               />)}

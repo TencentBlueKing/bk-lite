@@ -98,7 +98,7 @@ describe('screen mode height chain', () => {
 describe('portal home content scroll', () => {
   it('locks the card homepage to the viewport and scrolls main below the header', () => {
     expect(source).toMatch(/pathname === PORTAL_HOME_PATH/);
-    expect(source).toMatch(/lockPortalHomeScroll \? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-3'/);
+    expect(source).toMatch(/lockPortalHomeScroll \? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-0'/);
     expect(source).toMatch(/className="flex min-h-full w-full flex-col"/);
     expect(source).not.toMatch(/lockPortalHomeScroll \? 'h-screen'/);
   });

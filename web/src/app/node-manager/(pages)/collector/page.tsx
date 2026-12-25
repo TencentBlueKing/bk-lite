@@ -493,7 +493,7 @@ const Collector = () => {
             <Search
               allowClear
               enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               className="w-60"
               value={search}
               onChange={(e) => setSearch(e.target.value)}

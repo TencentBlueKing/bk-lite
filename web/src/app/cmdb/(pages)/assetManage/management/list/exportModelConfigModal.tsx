@@ -132,8 +132,9 @@ const ExportModelConfigModal = forwardRef<
         <div className="flex items-center mb-[10px]">
           <KeywordSearch
             allowClear
-            className="mr-2 min-w-0 flex-1"
+            className="mr-2 w-60"
             placeholder={t('Model.searchModelPlaceholder')}
+            aria-label={t('Model.searchModelPlaceholder')}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
             onSearch={setSearchValue}

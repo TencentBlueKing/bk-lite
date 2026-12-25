@@ -69,20 +69,20 @@ const FullCollection: React.FC = () => {
     },
   ];
   return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="mb-4 flex justify-between items-center flex-shrink-0">
           <KeywordSearch
             placeholder={t('Collection.inputTaskPlaceholder')}
             aria-label={t('Collection.inputTaskPlaceholder')}
-            className="max-w-md"
+            className="w-60"
             allowClear
           />
           <Button type="primary" className="!rounded-button whitespace-nowrap">
             {t('Collection.addTaskTitle')}
           </Button>
         </div>
-        <div className="rounded-lg shadow-sm flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto">
           <Table
             columns={fullColumns}
             dataSource={fullData}

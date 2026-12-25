@@ -1262,7 +1262,7 @@ const ViewList: React.FC<ViewListProps> = ({
           ) : null}
           <KeywordSearch
             allowClear
-            className="w-80"
+            className="w-60"
             placeholder={t(
               getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
             )}

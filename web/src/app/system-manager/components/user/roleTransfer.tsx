@@ -207,8 +207,9 @@ const RoleTransfer: React.FC<TreeTransferProps> = ({
           titles={searchInHeader ? [
             <KeywordSearch
               key="header-search"
-              placeholder={t('common.search')}
-              aria-label={t('common.search')}
+              size="small"
+              placeholder={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
+              aria-label={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
               value={leftSearchDraft}
               allowClear
               className="w-full"

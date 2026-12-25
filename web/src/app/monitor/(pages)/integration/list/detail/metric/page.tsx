@@ -1568,7 +1568,7 @@ const Configure = () => {
             </Tag>
           ) : null}
           <KeywordSearch
-            className="w-80"
+            className="w-60"
             placeholder={t('monitor.integrations.searchMetricPlaceholder')}
             aria-label={t('monitor.integrations.searchMetricPlaceholder')}
             value={searchText}

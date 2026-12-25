@@ -327,7 +327,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
                     prefetch={false}
                     ref={menuRefs.current[item.url] || null}
                     id={item.name}
-                    className={`flex items-center rounded-[10px] px-3 py-2 ${styles.menuCol} ${isActive ? styles.active : ''}`}
+                    className={`flex items-center rounded-[10px] px-3 py-2 text-[14.5px] leading-[22px] ${styles.menuCol} ${isActive ? styles.active : ''}`}
                   >
                     <Icon type={resolveMenuIcon(item)} className="mr-2 h-4 w-4" />
                     {item.title}

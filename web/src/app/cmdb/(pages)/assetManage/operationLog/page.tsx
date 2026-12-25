@@ -325,8 +325,8 @@ const OperationLog: React.FC = () => {
               <KeywordSearch
                 allowClear
                 className="w-60"
-                placeholder={t('OperationLog.summary')}
-                aria-label={t('OperationLog.summary')}
+                placeholder={t('OperationLog.searchPlaceholder')}
+                aria-label={t('OperationLog.searchPlaceholder')}
                 value={inputValue}
                 onChange={handleInputChange}
                 onSearch={handleInputSearch}

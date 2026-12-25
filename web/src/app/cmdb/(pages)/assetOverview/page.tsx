@@ -110,7 +110,7 @@ const AssetsOverview: React.FC = () => {
         <div className="mb-3 flex justify-end">
           <KeywordSearch
             allowClear
-            className="w-80 max-w-full"
+            className="w-60 max-w-full"
             placeholder={t('Model.searchModelPlaceholder')}
             aria-label={t('Model.searchModelPlaceholder')}
             onSearch={handleSearch}
