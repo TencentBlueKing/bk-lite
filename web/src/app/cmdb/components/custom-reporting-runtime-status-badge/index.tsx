@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import StatusBadgeShell from '@/components/status-badge-shell';
+import StatusBadgeShell, { STATUS_BADGE_NEUTRAL_BACKGROUND } from '@/components/status-badge-shell';
 
 export type CustomReportingTaskRuntimeStatus =
   | 'receiving'
@@ -30,7 +30,7 @@ const TASK_STATUS_PALETTE: Record<
   },
   no_report: {
     textColor: 'var(--color-text-3)',
-    backgroundColor: 'color-mix(in srgb, var(--color-fill-5) 32%, transparent)',
+    backgroundColor: STATUS_BADGE_NEUTRAL_BACKGROUND,
   },
 };
 

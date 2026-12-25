@@ -10,7 +10,6 @@ import {
   DeleteOutlined,
   UserAddOutlined,
   PaperClipOutlined,
-  SearchOutlined,
   MessageOutlined,
   DownOutlined,
   UpOutlined,
@@ -18,6 +17,7 @@ import {
 import { useTranslation } from '@/utils/i18n';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { useCommon } from '@/app/alarm/context/common';
+import KeywordSearch from '@/components/keyword-search';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
@@ -518,12 +518,12 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
               onChange={(val) => setFilterType(val || undefined)}
               options={typeFilterOptions}
             />
-            <Input
+            <KeywordSearch
+              live
               size="small"
               allowClear
               placeholder={t('incidents.searchContent')}
-              prefix={<SearchOutlined className="text-gray-300" />}
-              className="w-[220px]"
+              className="w-60"
               value={searchKeyword}
               onChange={(e) => setSearchKeyword(e.target.value)}
             />

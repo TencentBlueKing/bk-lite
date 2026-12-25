@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Pagination, Spin } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Pagination, Spin } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import useViewApi from '@/app/monitor/api/view';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { DashboardPanel } from '../../shared/widgets';
@@ -22,7 +22,6 @@ interface FlowConversationTableProps {
 }
 
 const DEFAULT_PAGE_SIZE = 10;
-const SEARCH_DEBOUNCE_MS = 300;
 
 const CONVERSATION_GUIDE = [{
   label: 'Top 会话',
@@ -67,16 +66,6 @@ export function FlowConversationTable({
     () => buildConversationTopQuery(instanceType, protocol),
     [instanceType, protocol],
   );
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => {
-      const nextKeyword = keywordInput.trim();
-      if (nextKeyword === keyword) return;
-      setKeyword(nextKeyword);
-      setPage(1);
-    }, SEARCH_DEBOUNCE_MS);
-    return () => window.clearTimeout(timer);
-  }, [keyword, keywordInput]);
 
   useEffect(() => {
     if (!dashboard.isDashboardMode || !instanceType || !dashboard.idValues.length) {
@@ -157,13 +146,18 @@ export function FlowConversationTable({
     >
       <Spin spinning={loading}>
         <div className="mb-2.5 flex items-center justify-between gap-2">
-          <Input
+          <KeywordSearch
             allowClear
             size="small"
-            prefix={<SearchOutlined className="text-gray-400" />}
             value={keywordInput}
             placeholder="搜索源/目的地址"
             onChange={(event) => setKeywordInput(event.target.value)}
+            onSearch={(value) => {
+              const nextKeyword = value.trim();
+              setKeywordInput(value);
+              setKeyword(nextKeyword);
+              setPage(1);
+            }}
             className="w-60"
           />
         </div>

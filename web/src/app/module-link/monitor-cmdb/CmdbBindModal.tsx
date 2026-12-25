@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Modal, Table, message } from 'antd';
+import { Modal, Table, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import { HandledRequestError } from '@/utils/request';
@@ -23,8 +24,6 @@ interface CmdbBindModalProps {
   onSuccess: () => void;
 }
 
-const SEARCH_DEBOUNCE_MS = 300;
-
 const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
   open,
   modelId,
@@ -35,6 +34,7 @@ const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
   const { t } = useTranslation();
   const { searchInstances, bindMonitor } = useInstanceApi();
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [items, setItems] = useState<CmdbCandidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [binding, setBinding] = useState(false);
@@ -43,6 +43,7 @@ const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
   useEffect(() => {
     if (!open) {
       setSearch('');
+      setAppliedSearch('');
       setItems([]);
       setSelectedId(undefined);
       setBinding(false);
@@ -52,14 +53,13 @@ const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
   useEffect(() => {
     if (!open || !modelId) return undefined;
     let cancelled = false;
-    const delay = search ? SEARCH_DEBOUNCE_MS : 0;
-    const timer = window.setTimeout(async () => {
+    const load = async () => {
       setLoading(true);
       try {
         const data = await searchInstances({
           model_id: modelId,
-          query_list: search.trim()
-            ? [{ field: 'inst_name', type: 'str*', value: search.trim() }]
+          query_list: appliedSearch.trim()
+            ? [{ field: 'inst_name', type: 'str*', value: appliedSearch.trim() }]
             : [],
           page: 1,
           page_size: 20,
@@ -88,12 +88,12 @@ const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, delay);
+    };
+    void load();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [open, modelId, search, searchInstances]);
+  }, [open, modelId, appliedSearch, searchInstances]);
 
   const columns: ColumnsType<CmdbCandidate> = useMemo(
     () => [
@@ -173,12 +173,17 @@ const CmdbBindModal: React.FC<CmdbBindModalProps> = ({
       destroyOnClose
       centered
     >
-      <Input
+      <KeywordSearch
         allowClear
         value={search}
         placeholder={t('Model.systemLinkageBindSearch')}
-        className="mb-3"
+        aria-label={t('Model.systemLinkageBindSearch')}
+        className="mb-3 w-full"
         onChange={(event) => setSearch(event.target.value)}
+        onSearch={(value) => {
+          setSearch(value);
+          setAppliedSearch(value);
+        }}
       />
       <Table<CmdbCandidate>
         size="small"

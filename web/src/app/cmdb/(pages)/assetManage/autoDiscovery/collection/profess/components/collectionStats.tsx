@@ -67,12 +67,12 @@ export interface CollectionStatsProps {
 }
 
 const ACTIVE_CARD_STYLES: Record<string, string> = {
-  total: 'border-blue-500 bg-blue-50/25 ring-2 ring-blue-100 shadow-[0_4px_16px_rgba(37,99,235,0.1)]',
-  normal: 'border-emerald-500 bg-emerald-50/25 ring-2 ring-emerald-100 shadow-[0_4px_16px_rgba(5,150,105,0.1)]',
-  error: 'border-rose-500 bg-rose-50/25 ring-2 ring-rose-100 shadow-[0_4px_16px_rgba(220,38,38,0.1)]',
-  partial: 'border-amber-500 bg-amber-50/25 ring-2 ring-amber-100 shadow-[0_4px_16px_rgba(217,119,6,0.1)]',
-  coveredModels: 'border-teal-500 bg-teal-50/25 ring-2 ring-teal-100 shadow-[0_4px_16px_rgba(13,148,136,0.1)]',
-  recent: 'border-purple-500 bg-purple-50/25 ring-2 ring-purple-100 shadow-[0_4px_16px_rgba(124,58,237,0.1)]',
+  total: 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]',
+  normal: 'border-[var(--color-success)] bg-[var(--color-fill-1)]',
+  error: 'border-[var(--color-fail)] bg-[var(--color-fill-1)]',
+  partial: 'border-[var(--color-warning)] bg-[var(--color-fill-1)]',
+  coveredModels: 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]',
+  recent: 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]',
 };
 
 const CollectionStats: React.FC<CollectionStatsProps> = ({
@@ -136,51 +136,51 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
       key: 'total',
       label: t('Collection.stats.totalTasks'),
       value: o.total,
-      iconBg: '#EFF6FF',
-      iconColor: '#2563EB',
+      iconBg: 'var(--color-primary-bg-active)',
+      iconColor: 'var(--color-primary)',
       icon: <ProfileIcon />,
     },
     {
       key: 'normal',
       label: t('Collection.stats.normalTasks'),
       value: o.normal,
-      iconBg: '#ECFDF5',
-      iconColor: '#059669',
+      iconBg: 'var(--color-fill-1)',
+      iconColor: 'var(--color-success)',
       icon: <CheckCircleIcon />,
-      valueColor: o.normal > 0 ? 'text-emerald-600' : undefined,
+      valueColor: o.normal > 0 ? 'text-[var(--color-success)]' : undefined,
     },
     {
       key: 'error',
       label: t('Collection.stats.errorTasks'),
       value: o.error,
-      iconBg: '#FEF2F2',
-      iconColor: '#DC2626',
+      iconBg: 'var(--color-fill-1)',
+      iconColor: 'var(--color-fail)',
       icon: <ExclamationCircleIcon />,
-      valueColor: o.error > 0 ? 'text-rose-600' : undefined,
+      valueColor: o.error > 0 ? 'text-[var(--color-fail)]' : undefined,
     },
     {
       key: 'partial',
       label: t('Collection.stats.partialTasks'),
       value: o.partial,
-      iconBg: '#FFFBEB',
-      iconColor: '#D97706',
+      iconBg: 'var(--color-fill-1)',
+      iconColor: 'var(--color-warning)',
       icon: <WarningIcon />,
-      valueColor: o.partial > 0 ? 'text-amber-600' : undefined,
+      valueColor: o.partial > 0 ? 'text-[var(--color-warning)]' : undefined,
     },
     {
       key: 'coveredModels',
       label: t('Collection.stats.coveredModels'),
       value: o.covered_models,
-      iconBg: '#F0FDFA',
-      iconColor: '#0D9488',
+      iconBg: 'var(--color-fill-1)',
+      iconColor: 'var(--color-primary)',
       icon: <AppstoreIcon />,
     },
     {
       key: 'recent',
       label: t('Collection.stats.recentSync'),
       value: formatRelative(o.recent_sync_at, t),
-      iconBg: '#F5F3FF',
-      iconColor: '#7C3AED',
+      iconBg: 'var(--color-fill-1)',
+      iconColor: 'var(--color-text-2)',
       icon: <ClockCircleIcon />,
     },
   ];
@@ -197,10 +197,10 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
     : t('Collection.stats.expand');
 
   return (
-    <div className="shrink-0 px-1">
+    <div className="shrink-0">
       {expanded && (
-        <div className="relative pb-2">
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+        <div className="relative pb-3">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             {cards.map((c) => {
               const isActive = activeKey === c.key;
               const tooltipText = onSelectStat ? getTooltipText(c.key, c.label) : '';
@@ -216,27 +216,27 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
                       onSelectStat(c.key);
                     }
                   }}
-                  className={`group flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all duration-200 ${
-                    onSelectStat ? 'cursor-pointer hover:-translate-y-0.5 active:scale-[0.99]' : ''
+                  className={`group flex items-center gap-2 rounded-lg border px-3 py-2.5 transition-colors duration-200 ${
+                    onSelectStat ? 'cursor-pointer' : ''
                   } ${
                     isActive
-                      ? (ACTIVE_CARD_STYLES[c.key] || 'border-blue-500 ring-2 ring-blue-100 bg-blue-50/25 shadow-sm')
-                      : 'border-slate-200/80 bg-white hover:border-slate-300 hover:shadow-md'
+                      ? (ACTIVE_CARD_STYLES[c.key] || 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]')
+                      : 'border-[var(--color-border)] bg-[var(--color-bg)] hover:border-[var(--color-border-3)]'
                   }`}
                 >
                   <div
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[16px] transition-transform duration-200 group-hover:scale-105"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[16px]"
                     style={{ background: c.iconBg, color: c.iconColor }}
                   >
                     {c.icon}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-medium text-slate-500">
+                    <div className="truncate text-xs font-medium text-[var(--color-text-3)]">
                       {c.label}
                     </div>
                     <div
                       className={`mt-0.5 truncate text-xl font-bold leading-6 tracking-tight tabular-nums ${
-                        c.valueColor || 'text-slate-900'
+                        c.valueColor || 'text-[var(--color-text-1)]'
                       }`}
                     >
                       {c.value}
@@ -260,7 +260,7 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
               aria-expanded={expanded}
               aria-label={toggleLabel}
               onClick={toggleExpanded}
-              className="absolute bottom-[-4px] left-1/2 flex h-4 w-7 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full bg-white/90 text-slate-400 shadow-xs border border-slate-200 transition-colors hover:border-blue-300 hover:text-blue-500 focus:outline-none"
+              className="absolute bottom-[-4px] left-1/2 flex h-4 w-7 -translate-x-1/2 cursor-pointer items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] text-[var(--color-text-4)] transition-colors hover:border-[var(--color-primary)] hover:text-[var(--color-primary)] focus:outline-none"
             >
               <DoubleRightIcon aria-hidden="true" className="-rotate-90 text-[10px]" />
             </button>
@@ -269,19 +269,19 @@ const CollectionStats: React.FC<CollectionStatsProps> = ({
       )}
       {!expanded && (
         <div className="flex items-center pb-1 pt-0.5">
-          <div className="h-px flex-1 bg-slate-200/60" />
+          <div className="h-px flex-1 bg-[var(--color-border)]" />
           <button
             type="button"
             aria-expanded={expanded}
             aria-label={toggleLabel}
             onClick={toggleExpanded}
-            className="mx-3 flex h-6 cursor-pointer items-center gap-1.5 rounded-full border border-slate-200/70 bg-white px-2.5 text-[11px] font-normal text-slate-400 shadow-xs transition-colors hover:border-blue-200 hover:bg-blue-50/70 hover:text-blue-500 focus:outline-none"
+            className="mx-3 flex h-6 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 text-[11px] font-normal text-[var(--color-text-4)] transition-colors hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-bg-active)] hover:text-[var(--color-primary)] focus:outline-none"
           >
             <AppstoreIcon aria-hidden="true" className="text-xs" />
             <span>{toggleLabel}</span>
             <DownIcon aria-hidden="true" className="text-[9px]" />
           </button>
-          <div className="h-px flex-1 bg-slate-200/60" />
+          <div className="h-px flex-1 bg-[var(--color-border)]" />
         </div>
       )}
     </div>

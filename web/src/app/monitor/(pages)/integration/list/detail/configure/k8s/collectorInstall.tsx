@@ -50,7 +50,7 @@ const CollectorInstall: React.FC<CollectorInstallProps> = ({
         <div className="flex items-center justify-between mb-[10px]">
           <div className="flex items-center">
             <Icon type="caijiqi" className="text-lg mr-2" />
-            <h3 className="text-base font-semibold">
+            <h3 className="text-[14.5px] font-semibold">
               {t('monitor.integrations.k8s.installCollector')}
             </h3>
           </div>
@@ -81,7 +81,7 @@ const CollectorInstall: React.FC<CollectorInstallProps> = ({
       <div className="mb-[10px]">
         <div className="flex items-center mb-3">
           <Icon type="renzhengyuanguanli" className="text-2xl mr-2" />
-          <h3 className="text-base font-semibold">
+          <h3 className="text-[14.5px] font-semibold">
             {t('monitor.integrations.k8s.verifyStatus')}
           </h3>
         </div>
@@ -121,12 +121,12 @@ const CollectorInstall: React.FC<CollectorInstallProps> = ({
       {verificationStatus === 'failed' && (
         <Alert
           message={
-            <b className="text-[#faad14]">
+            <b className="text-[var(--color-warning)]">
               {t('monitor.integrations.k8s.verifyFailed')}
             </b>
           }
           description={
-            <div className="flex items-center text-[#faad14]">
+            <div className="flex items-center text-[var(--color-warning)]">
               <span className="font-medium">
                 {t('monitor.integrations.k8s.verifyFailedDesc')}
                 <Button

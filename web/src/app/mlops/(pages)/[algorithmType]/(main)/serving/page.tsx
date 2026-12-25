@@ -7,7 +7,7 @@ import useMlopsModelReleaseApi from "@/app/mlops/api/modelRelease";
 import CustomTable from "@/components/custom-table";
 import EllipsisWithTooltip from "@/components/ellipsis-with-tooltip";
 import { useTranslation } from "@/utils/i18n";
-import { Button, Popconfirm, message, Tag, Tooltip, Input } from "antd";
+import { Button, Popconfirm, message, Tag, Tooltip } from "antd";
 import { ReloadOutlined } from '@ant-design/icons';
 import ReleaseModal from "@/app/mlops/components/ReleaseModal";
 import ServingGuideDrawer from "@/app/mlops/components/ServingGuideDrawer";
@@ -18,8 +18,7 @@ import { TrainJob } from "@/app/mlops/types/task";
 import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
 import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const CONTAINER_STATE_MAP: Record<string, string> = {
   'running': 'green',
@@ -338,12 +337,10 @@ const ServingPage = () => {
           <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('model-release.pageDescription')} />
         </div>
         <div className="flex items-center shrink-0">
-          <Search
+          <KeywordSearch
             className="w-60 mr-1.5"
             placeholder={t('model-release.searchText')}
-            enterButton
             onSearch={onSearch}
-            style={{ fontSize: 15 }}
           />
           <PermissionWrapper requiredPermissions={['Add']}>
             <Button type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</Button>

@@ -63,6 +63,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [searchText, setSearchText] = useState<string>('');
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
     const [pagination, setPagination] = useState({
       current: 1,
       total: 0,
@@ -127,7 +128,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
 
     const getParams = () => {
       return {
-        name: searchText,
+        name: appliedSearch,
         page: pagination.current,
         page_size: pagination.pageSize
       };
@@ -149,6 +150,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
 
     const handleSearch = (val: string) => {
       setSearchText(val);
+      setAppliedSearch(val);
       setPagination((prev) => ({ ...prev, current: 1 }));
       fetchData({
         ...getParams(),
@@ -186,6 +188,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     const handleClose = () => {
       setVisible(false);
       setSearchText('');
+      setAppliedSearch('');
       setTableData([]);
     };
 
@@ -211,7 +214,8 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
         onClose={handleClose}
       >
         <SearchActionBar
-          searchClassName="!w-[300px]"
+          layout="split"
+          searchClassName="!w-60"
           searchProps={{
             allowClear: true,
             placeholder: t('monitor.search.searchByName'),

@@ -41,6 +41,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
   const { rules, loading, pagination, fetchRules, refresh } = useSubscriptionList();
   const { submitting, createRule, updateRule, deleteRule, toggleRule } = useSubscriptionMutation();
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [editingRule, setEditingRule] = useState<SubscriptionRule | undefined>();
   const [formOpen, setFormOpen] = useState(false);
   const formRef = useRef<SubscriptionRuleFormRef>(null);
@@ -49,6 +50,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
     if (open) {
       fetchRules({ page: 1, page_size: 10, name: '' });
       setSearch('');
+      setAppliedSearch('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -68,6 +70,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
 
   const handleSearch = (value: string) => {
     setSearch(value);
+    setAppliedSearch(value);
     fetchRules({ page: 1, page_size: pagination.pageSize, name: value });
   };
 
@@ -112,10 +115,11 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
       }}
     >
       <SearchActionBar
+        layout="split"
         className="shrink-0"
         searchClassName="!w-60"
         searchProps={{
-          placeholder: t('common.search'),
+          placeholder: t('subscription.searchRules'),
           allowClear: true,
           value: search,
           onChange: (e) => setSearch(e.target.value),
@@ -169,7 +173,7 @@ const SubscriptionDrawer: React.FC<SubscriptionDrawerProps> = ({
           rules={rules}
           loading={loading}
           pagination={pagination}
-          onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: search })}
+          onPageChange={(page, pageSize) => fetchRules({ page, page_size: pageSize, name: appliedSearch })}
           onEdit={(rule) => {
             setEditingRule(rule);
             setFormOpen(true);

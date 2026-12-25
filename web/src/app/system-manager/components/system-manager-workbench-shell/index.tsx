@@ -24,7 +24,7 @@ export function SystemManagerWorkbenchPanel({
     <section className={`flex h-full min-h-0 flex-col overflow-hidden rounded-md bg-[var(--color-bg)] ${className}`}>
       {title ? (
         <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/60 px-4">
-          <div className="min-w-0 truncate text-sm font-semibold text-[var(--color-text-1)]">{title}</div>
+          <div className="min-w-0 truncate text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</div>
           {extra ? <div className="shrink-0">{extra}</div> : null}
         </header>
       ) : null}
@@ -57,13 +57,13 @@ export default function SystemManagerWorkbenchShell({
     return (
       <div className="flex h-full min-h-0 flex-col">
         {header ? <div className="shrink-0">{header}</div> : null}
-        <div className="mt-4 flex min-h-0 flex-1 gap-4" aria-busy="true" aria-label="loading">
+        <div className="mt-3 flex min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)]" aria-busy="true" aria-label="loading">
           {left ? (
-            <div className={`h-full ${leftWidthClassName} overflow-hidden rounded-md bg-[var(--color-bg)] p-4`}>
+            <div className={`h-full ${leftWidthClassName} overflow-hidden bg-[var(--color-bg)] p-4`}>
               <Skeleton active paragraph={{ rows: 8 }} />
             </div>
           ) : null}
-          <div className="h-full min-w-0 flex-1 overflow-hidden rounded-md bg-[var(--color-bg)] p-4">
+          <div className="h-full min-w-0 flex-1 overflow-hidden bg-[var(--color-bg)] p-4">
             <Skeleton active paragraph={{ rows: 8 }} />
           </div>
         </div>
@@ -74,7 +74,7 @@ export default function SystemManagerWorkbenchShell({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       {header ? <div className="shrink-0">{header}</div> : null}
-      <div className={`flex min-h-0 flex-1 gap-4 ${header ? 'mt-4' : ''}`}>
+      <div className={`flex min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] [&_section]:rounded-none ${header ? 'mt-3' : ''}`}>
         {left ? <div className={`h-full min-h-0 shrink-0 ${leftWidthClassName}`}>{left}</div> : null}
         <div className="h-full min-h-0 min-w-0 flex-1">{right}</div>
       </div>

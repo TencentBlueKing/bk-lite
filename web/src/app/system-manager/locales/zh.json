@@ -353,6 +353,7 @@
         "phone": "手机号",
         "lastName": "姓名",
         "username": "用户名",
+        "searchPlaceholder": "搜索用户名、姓名或邮箱",
         "role": "应用角色",
         "number": "号码"
       },
@@ -672,6 +673,7 @@
         "syncTime": "执行时间",
         "syncNow": "立即同步",
         "records": "同步记录",
+        "searchRecords": "搜索同步源或摘要",
         "deleteConfirm": "确定要删除此同步源吗？",
         "deleteDisabledWhileRunning": "同步任务运行中，无法删除",
         "passwordInit": {
@@ -878,6 +880,7 @@
         "search": "搜索账号关联",
         "results": "关联结果",
         "records": "同步记录",
+        "searchRecords": "搜索关联名称或摘要",
         "receiveField": "消息接收标识",
         "receiveFieldPlaceholder": "请选择消息接收标识",
         "updateCycle": "更新周期",
@@ -1204,7 +1207,7 @@
       "openapiDocs": {
         "title": "API 文档",
         "content": "查看平台当前对外暴露的接口目录，内容与线上注册保持一致。",
-        "searchPlaceholder": "搜索服务名、路径、方法、摘要或字段...",
+        "searchPlaceholder": "搜索服务名、路径、方法、摘要或字段",
         "kind": "类型",
         "internal": "内部",
         "external": "外部",
@@ -1544,6 +1547,7 @@
       "pageTitle": "通知渠道",
       "pageDesc": "配置平台发送通知的渠道，供告警、许可提醒等场景选用。",
       "settings": {
+        "searchPlaceholder": "搜索名称或说明",
         "editChannel": "编辑通知渠道",
         "smtp_usetls": "是否使用 TLS",
         "addChannel": "新增通知渠道",
@@ -1829,6 +1833,7 @@
       "archiveSuccess": "归档成功",
       "archiveFailed": "归档失败",
       "addRootGroup": "添加根组织",
+      "searchPlaceholder": "搜索组织",
       "restoreArchivedGroup": "恢复归档组织",
       "archivedDrawerTitle": "归档组织",
       "archivedEmpty": "暂无归档组织",
@@ -1859,6 +1864,13 @@
     "role": {
       "organizationTip": "提示：选择组织节点时，仅当前层级生效。可多选组织进行批量授权。",
       "addOrganization": "添加组织",
+      "searchUsers": "搜索用户名、姓名或邮箱",
+      "searchOrganizations": "搜索组织名称",
+      "searchAvailableRoles": "搜索可选角色",
+      "searchSelectedRoles": "搜索已选角色",
+      "searchAvailableOrganizations": "搜索可选组织",
+      "searchSelectedOrganizations": "搜索已选组织",
+      "searchRoles": "搜索角色",
       "permission": {
         "menu": "菜单",
         "operation": "操作",
@@ -1971,6 +1983,7 @@
       "createOnly": "创建实例",
       "createAndConfigure": "创建并继续配置",
       "searchProviders": "搜索已注册的集成应用",
+      "capabilityFilter": "全部能力",
       "instanceName": "实例名称",
       "instanceNamePlaceholder": "请输入实例名称",
       "usageDescription": "用途说明",

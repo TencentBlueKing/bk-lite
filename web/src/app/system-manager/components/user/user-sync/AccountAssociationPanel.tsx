@@ -452,7 +452,7 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             />
           </Form.Item>
           <div className="mb-6">
-            <div className="mb-2 text-[16px] font-semibold text-[var(--color-text-1)]">
+            <div className="mb-2 text-[14.5px] font-semibold text-[var(--color-text-1)]">
               {t('system.channel.imNotificationPage.fieldMappingTitle')}
             </div>
             <div className="mb-5 text-[13px] text-[var(--color-text-3)]">
@@ -521,13 +521,14 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
       >
         <div className="mb-4">
           <SearchActionBar
+            layout="split"
             spacing="flush"
             searchClassName="!w-60"
             searchProps={{
               size: 'middle',
               allowClear: true,
-              enterButton: true,
-              placeholder: `${t('common.search')}...`,
+              placeholder: t('system.user.accountAssociation.searchRecords', '搜索关联名称或摘要'),
+              'aria-label': t('system.user.accountAssociation.searchRecords', '搜索关联名称或摘要'),
               onSearch: (value) => {
                 setRecordsSearch(value);
                 fetchRecords(1, recordsPagination.pageSize, value);

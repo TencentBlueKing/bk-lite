@@ -1,12 +1,12 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { Input, Spin, Dropdown, Tag, Button, Empty, Select, Space, Tooltip } from 'antd';
+import { Spin, Dropdown, Tag, Button, Empty, Select, Space, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import styles from './index.module.scss';
 import { EntityListProps } from '@/types';
 import PermissionWrapper from '@/components/permission';
 
-const { Search } = Input;
 const TAG_COLOR_MAP: Record<string, string> = {
   search: 'blue',
   搜索: 'blue',
@@ -34,6 +34,7 @@ const EntityList = <T,>({
   searchSize = 'middle',
   filterOptions = [],
   filter = false,
+  filterPlaceholder,
   filterLoading = false,
   search = true,
   toolbarPrefix,
@@ -204,10 +205,18 @@ const EntityList = <T,>({
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Space.Compact>
+              {search && (<KeywordSearch
+                size={searchSize}
+                allowClear
+                placeholder={t('common.search')}
+                aria-label={t('common.search')}
+                className="w-60"
+                onSearch={handleSearch}
+              />)}
               {filter && (<Select
                 size={searchSize}
                 allowClear={true}
-                placeholder={`${t('common.select')}...`}
+                placeholder={filterPlaceholder || t('common.select')}
                 mode="multiple"
                 maxTagCount="responsive"
                 className="w-[170px]"
@@ -215,14 +224,6 @@ const EntityList = <T,>({
                 disabled={filterLoading}
                 loading={filterLoading}
                 onChange={handleFilter}
-              />)}
-              {search && (<Search
-                size={searchSize}
-                allowClear
-                enterButton
-                placeholder={`${t('common.search')}...`}
-                className="w-60"
-                onSearch={handleSearch}
               />)}
             </Space.Compact>
             {operateSection && <>{operateSection}</>}

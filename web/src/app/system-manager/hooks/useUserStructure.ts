@@ -197,8 +197,8 @@ export function useUserTable(
 
   const handleUserSearch = useCallback((value: string) => {
     setSearchValue(value);
-    fetchUsers({ search: value, page: currentPage, page_size: pageSize });
-  }, [fetchUsers, currentPage, pageSize]);
+    setCurrentPage(1);
+  }, []);
 
   const handleTableChange = useCallback((page: number, newPageSize: number) => {
     setCurrentPage(page);

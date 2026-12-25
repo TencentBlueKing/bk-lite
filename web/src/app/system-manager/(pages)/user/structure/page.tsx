@@ -219,7 +219,7 @@ const User: React.FC = () => {
             minWidth={200}
             maxWidth={420}
           >
-            <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
+            <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col px-3 pb-3 pt-4">
               <div className={`flex h-full min-h-0 flex-col ${styles.userInfo}`}>
                 <GroupTree
                   treeData={filteredTreeData}
@@ -239,24 +239,28 @@ const User: React.FC = () => {
         right={(
           <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
             <SearchActionBar
+              layout="split"
               searchProps={{
-                placeholder: `${t('common.search')}...`,
+                placeholder: t('system.user.table.searchPlaceholder'),
+                'aria-label': t('system.user.table.searchPlaceholder'),
                 onSearch: handleUserSearch,
               }}
+              filters={(
+                <Select
+                  className="w-[140px]"
+                  value={employmentStatus || undefined}
+                  allowClear
+                  placeholder={t('system.user.form.employmentStatus')}
+                  onChange={(value) => setEmploymentStatus(value || '')}
+                  options={[
+                    { value: 'unspecified', label: t('system.user.form.employmentUnspecified') },
+                    { value: 'employed', label: t('system.user.form.employmentEmployed') },
+                    { value: 'resigned', label: t('system.user.form.employmentResigned') },
+                  ]}
+                />
+              )}
               actions={(
                 <>
-                  <Select
-                    className="w-[140px]"
-                    value={employmentStatus || undefined}
-                    allowClear
-                    placeholder={t('system.user.form.employmentStatus')}
-                    onChange={(value) => setEmploymentStatus(value || '')}
-                    options={[
-                      { value: 'unspecified', label: t('system.user.form.employmentUnspecified') },
-                      { value: 'employed', label: t('system.user.form.employmentEmployed') },
-                      { value: 'resigned', label: t('system.user.form.employmentResigned') },
-                    ]}
-                  />
                   <PermissionWrapper requiredPermissions={['Add User']}>
                     <Button icon={<UploadOutlined />} onClick={() => userImportModalRef.current?.showModal()}>
                       {t('common.import')}

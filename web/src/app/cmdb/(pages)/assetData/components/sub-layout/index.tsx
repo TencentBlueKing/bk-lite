@@ -91,7 +91,7 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
       {layoutType === 'sideMenu' ? (
         <>
           {(!intro && topSection) && (
-            <div className="mb-4 w-full rounded-md">
+            <div className="mb-3 w-full rounded-lg">
               {topSection}
             </div>
           )}
@@ -109,11 +109,11 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
             )}
             <section className="flex-1 flex flex-col overflow-hidden min-w-0">
               {(intro && topSection) && (
-                <div className={`mb-4 w-full rounded-md ${sideMenuStyle.sectionContainer}`}>
+                <div className={`mb-3 w-full rounded-lg ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`p-4 flex-1 min-h-0 min-w-0 rounded-md overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`pt-4 pb-4 pl-4 pr-5 flex-1 min-h-0 min-w-0 rounded-lg overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>
@@ -123,20 +123,22 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
         <div className={`flex flex-col w-full h-full ${sideMenuStyle.segmented}`}>
           {menuItems.length > 0 && !screenMode ? (
             <>
-              <Segmented
-                options={menuItems.map(item => ({
-                  label: (
-                    <div className="flex items-center justify-center">
-                      {item.icon && (
-                        <Icon type={item.icon} className="mr-2 text-sm" />
-                      )} {item.title}
-                    </div>
-                  ),
-                  value: item.url,
-                }))}
-                value={selectedKey}
-                onChange={handleSegmentChange}
-              />
+              <div className="mb-3">
+                <Segmented
+                  options={menuItems.map(item => ({
+                    label: (
+                      <div className="flex items-center justify-center">
+                        {item.icon && (
+                          <Icon type={item.icon} className="mr-2 text-sm" />
+                        )} {item.title}
+                      </div>
+                    ),
+                    value: item.url,
+                  }))}
+                  value={selectedKey}
+                  onChange={handleSegmentChange}
+                />
+              </div>
               <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-lg [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
                 {children}
               </div>

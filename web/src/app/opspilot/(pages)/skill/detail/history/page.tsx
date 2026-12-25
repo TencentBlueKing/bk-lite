@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Input, Select, Tooltip } from 'antd';
+import { Button, Drawer, Select, Tooltip } from 'antd';
 import { FundOutlined, SyncOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
@@ -16,6 +16,7 @@ import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custo
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 import AnalysisDrawer from './AnalysisDrawer';
+import KeywordSearch from '@/components/keyword-search';
 
 interface SkillChannelOption {
   id: number;
@@ -251,6 +252,18 @@ const SkillHistoryPage: React.FC = () => {
       <ToolbarSplitShell
         trailing={
           <>
+            <KeywordSearch
+              allowClear
+              className="w-60"
+              placeholder={t('skill.history.filterUser', '请输入用户名进行搜索')}
+              value={person}
+              onChange={(event) => setPerson(event.target.value)}
+              onSearch={value => {
+                setAppliedPerson(value.trim());
+                setPagination((prev) => ({ ...prev, current: 1 }));
+                if (value.trim() === appliedPerson && pagination.current === 1) loadConversations(1, pagination.pageSize);
+              }}
+            />
             <Select
               allowClear
               className="w-[220px]"
@@ -263,19 +276,6 @@ const SkillHistoryPage: React.FC = () => {
               onChange={(value) => {
                 setChannelId(value);
                 setPagination((prev) => ({ ...prev, current: 1 }));
-              }}
-            />
-            <Input.Search
-              allowClear
-              enterButton
-              className="w-60"
-              placeholder={t('skill.history.filterUser', '请输入用户名进行搜索...')}
-              value={person}
-              onChange={(event) => setPerson(event.target.value)}
-              onSearch={value => {
-                setAppliedPerson(value.trim());
-                setPagination((prev) => ({ ...prev, current: 1 }));
-                if (value.trim() === appliedPerson && pagination.current === 1) loadConversations(1, pagination.pageSize);
               }}
             />
             <Tooltip title={t('common.refresh', '刷新')}>

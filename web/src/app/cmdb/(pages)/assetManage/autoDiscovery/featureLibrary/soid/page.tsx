@@ -7,7 +7,7 @@ import SearchActionBar from '@/components/search-action-bar';
 import PermissionWrapper from '@/components/permission';
 import { PlusOutlined } from '@ant-design/icons';
 import { getNetworkDeviceOptions } from '@/app/cmdb/constants/professCollection';
-import { Button, Select, Modal, message } from 'antd';
+import { Alert, Button, Select, Modal, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useOidApi } from '@/app/cmdb/api';
 import { useSearchParams } from 'next/navigation';
@@ -32,7 +32,7 @@ const OidLibrary: React.FC = () => {
   const { getOidList, deleteOid } = useOidApi();
 
   const listCount = useRef<number>(0);
-  const searchKeyRef = useRef<string>('');
+  const searchKeyRef = useRef<string>(oidFromUrl);
   const deviceTypeRef = useRef<string[]>([]);
   const paginationRef = useRef({
     current: 1,
@@ -43,6 +43,7 @@ const OidLibrary: React.FC = () => {
   const deviceTypeList = useMemo(() => getNetworkDeviceOptions(t), [t]);
   const [deviceType, setDeviceType] = useState<string[]>([]);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [operateVisible, setOperateVisible] = useState<boolean>(false);
   const [searchKey, setSearchKey] = useState<string>(oidFromUrl);
   const [filterType, setFilterType] = useState<string>(oidFromUrl ? 'oid' : 'version');
@@ -54,10 +55,6 @@ const OidLibrary: React.FC = () => {
     total: 0,
     pageSize: 20,
   });
-
-  useEffect(() => {
-    searchKeyRef.current = searchKey;
-  }, [searchKey]);
 
   useEffect(() => {
     deviceTypeRef.current = deviceType;
@@ -140,11 +137,12 @@ const OidLibrary: React.FC = () => {
   ) => {
     try {
       setTableLoading(true);
+      setLoadError(false);
 
       const searchVal =
         params.searchKey !== undefined
           ? params.searchKey
-          : searchKeyRef.current || searchKey;
+          : searchKeyRef.current;
       const deviceTypeVal =
         params.deviceType !== undefined
           ? params.deviceType
@@ -172,6 +170,7 @@ const OidLibrary: React.FC = () => {
         current: params.current !== undefined ? params.current : prev.current,
       }));
     } catch {
+      setLoadError(true);
       message.error(t('common.loadListFailed'));
       return { data: [], total: 0, success: false };
     } finally {
@@ -179,17 +178,20 @@ const OidLibrary: React.FC = () => {
     }
   };
 
-  const handleFilterChange = () => {
+  const handleFilterChange = (value = searchKey) => {
+    setSearchKey(value);
+    searchKeyRef.current = value;
     setPagination((prev) => ({ ...prev, current: 1 }));
     getTableList({
       current: 1,
-      searchKey,
+      searchKey: value,
       deviceType,
     });
   };
 
   const handleFilterClear = () => {
     setSearchKey('');
+    searchKeyRef.current = '';
     setPagination((prev) => ({ ...prev, current: 1 }));
     getTableList({
       current: 1,
@@ -211,7 +213,7 @@ const OidLibrary: React.FC = () => {
     getTableList({
       ...curPage,
       deviceType: filters.device_type,
-      searchKey,
+      searchKey: searchKeyRef.current,
     });
   };
 
@@ -306,7 +308,7 @@ const OidLibrary: React.FC = () => {
     setPagination(newPagination);
     getTableList({
       current: newPagination.current,
-      searchKey,
+      searchKey: searchKeyRef.current,
       deviceType,
     });
   };
@@ -327,7 +329,8 @@ const OidLibrary: React.FC = () => {
         </p>
       </div>
       <SearchActionBar
-        filters={(
+        layout="split"
+        scope={(
           <Select
             value={filterType}
             style={{ width: 90 }}
@@ -341,7 +344,8 @@ const OidLibrary: React.FC = () => {
         searchProps={{
           allowClear: true,
           value: searchKey,
-          placeholder: t('common.search'),
+          placeholder: t('common.searchKeywordPlaceholder'),
+          'aria-label': t('common.searchKeywordPlaceholder'),
           onChange: (e) => setSearchKey(e.target.value),
           onSearch: handleFilterChange,
           onClear: handleFilterClear,
@@ -355,6 +359,20 @@ const OidLibrary: React.FC = () => {
         )}
       />
       <div className="min-h-0 h-full flex-1 overflow-hidden">
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getTableList()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && !dataList.length ? null : (
         <CustomTable
           size="middle"
           rowKey="id"
@@ -364,6 +382,7 @@ const OidLibrary: React.FC = () => {
           pagination={pagination}
           onChange={handleTableChange}
         />
+        )}
       </div>
       <OperateOid
         visible={operateVisible}

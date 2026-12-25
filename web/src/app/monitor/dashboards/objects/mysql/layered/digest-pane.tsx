@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { mergeChartSeries } from '../../../shared/utils/chart-data';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import type { EntityTableRow } from '../../host/entity-series';
@@ -219,7 +219,6 @@ const waitTableColumnsOf = (
   csvValue: (entity: EntityTableRow) => entity.labels[key] || '--'
 }));
 
-const { Search } = Input;
 
 function TableSearch({
   value,
@@ -231,10 +230,10 @@ function TableSearch({
   placeholder: string;
 }) {
   return (
-    <Search
+    <KeywordSearch
+      live
       allowClear
       size="small"
-      enterButton
       value={value}
       placeholder={placeholder}
       aria-label={placeholder}

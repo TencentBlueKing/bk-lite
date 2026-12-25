@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useCallback } from 'react';
-import { Input, Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
+import { Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
 import { ClockCircleOutlined, SyncOutlined, RightOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
@@ -15,8 +15,7 @@ import { fetchLogDetails, createConversation } from '@/app/opspilot/utils/logUti
 import { formatDurationMs } from '@/app/opspilot/utils/duration';
 import { useStudioApi } from '@/app/opspilot/api/studio';
 import dayjs from 'dayjs';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const StudioLogsPage: React.FC = () => {
   const { t } = useTranslation();
@@ -719,11 +718,10 @@ const StudioLogsPage: React.FC = () => {
           )}
           {botType !== 3 && <div />}
           <div className='flex space-x-4'>
-            <Search
-              placeholder={`${t('studio.logs.searchUser')}...`}
+            <KeywordSearch
+              placeholder={t('studio.logs.searchUser')}
               allowClear
               onSearch={handleSearch}
-              enterButton
               className='w-60'
             />
             <Tooltip className='mr-2' title={t('common.refresh')}>

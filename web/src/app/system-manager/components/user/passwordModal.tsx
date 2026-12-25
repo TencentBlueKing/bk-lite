@@ -144,11 +144,11 @@ const PasswordModal = forwardRef<PasswordModalRef, PasswordModalProps>(
       return (
         <div className="flex items-center gap-2 font-mini mb-2">
           {isValid ? (
-            <CheckCircleFilled style={{ color: '#10b981', fontSize: '12px' }} />
+            <CheckCircleFilled style={{ color: 'var(--color-success)', fontSize: '12px' }} />
           ) : (
-            <CloseCircleFilled style={{ color: '#ef4444', fontSize: '12px' }} />
+            <CloseCircleFilled style={{ color: 'var(--color-fail)', fontSize: '12px' }} />
           )}
-          <span style={{ color: isValid ? '#059669' : '#dc2626', fontWeight: 500 }}>{label}</span>
+          <span style={{ color: isValid ? 'var(--color-success)' : 'var(--color-fail)', fontWeight: 500 }}>{label}</span>
         </div>
       );
     };

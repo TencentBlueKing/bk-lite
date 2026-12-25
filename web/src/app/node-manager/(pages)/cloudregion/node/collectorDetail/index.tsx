@@ -15,7 +15,6 @@ import {
   Badge,
   Popconfirm,
   message,
-  Input,
   Space,
   Tabs
 } from 'antd';
@@ -47,6 +46,7 @@ import { Pagination } from '@/app/node-manager/types';
 import useNodeManagerApi from '@/app/node-manager/api';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import ConfigModal from './configModal';
 import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
 import PermissionWrapper from '@/components/permission';
@@ -964,7 +964,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                                         'node-manager.cloudregion.Configuration.subconfiguration'
                                       )}
                                     </span>
-                                    <Input.Search
+                                    <KeywordSearch
                                       placeholder={t(
                                         'node-manager.cloudregion.Configuration.searchPlaceholder'
                                       )}
@@ -973,7 +973,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                                       onSearch={handleSearch}
                                       onClear={handleClearSearch}
                                       allowClear
-                                      className="w-[250px]"
+                                      className="w-60"
                                     />
                                   </div>
                                   <div className="flex-1">

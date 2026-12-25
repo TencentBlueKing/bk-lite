@@ -97,6 +97,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const metricSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
   const [metricIds, setMetricIds] = useState<number[]>([]);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
@@ -427,6 +428,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
     metricCatalogAbortRef.current = abortController;
     const config = { signal: abortController.signal };
     setLoading(true);
+    setCatalogLoadFailed(false);
     try {
       const res = await Promise.all([
         getMetricsGroup(params, config),
@@ -462,6 +464,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
       if (!abortController.signal.aborted) {
         setMetricData([]);
         setOriginMetricData([]);
+        setCatalogLoadFailed(true);
       }
     } finally {
       if (metricCatalogAbortRef.current === abortController) {
@@ -1149,7 +1152,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
   const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
   const emptyKind = directoryEmptyKind({
     favoritesReady: queriesReady,
-    loadFailed: false,
+    loadFailed: catalogLoadFailed,
     catalogLoading: catalogBusy,
     favoritesOn: queriesReady && favoritesOn,
     favoriteCount: favoriteKeys.length,
@@ -1186,7 +1189,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
             className="min-w-0 w-full max-w-[360px] flex-1"
             mode="multiple"
             maxTagCount="responsive"
-            placeholder={t('common.searchPlaceHolder')}
+            placeholder={t('monitor.views.selectMetric')}
             value={metricIds}
             allowClear
             {...metricSelect.selectSearchProps}
@@ -1203,7 +1206,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
             />
           </div>
         </div>
-        <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="flex w-full flex-wrap items-center gap-2">
           {isProcessMetricsView ? (
             <Select
               className="min-w-[220px] max-w-[360px] shrink-0"
@@ -1221,7 +1224,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
               aria-label={t('monitor.views.filterProcess')}
             />
           ) : null}
-          <div className="ml-auto shrink-0">
+          <div className="shrink-0">
             <DirectoryFilterChecks
               favoritesOn={favoritesOn}
               favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
@@ -1256,6 +1259,7 @@ const MonitorView: React.FC<ViewModalProps> = ({
               kind={showLoadingNotice ? 'loading' : emptyKind}
               hiddenCount={filteredRound.hiddenCount}
               showHidden={showHidden}
+              onRetry={() => getInitData(activeTab, undefined, metricPage, metricKeyword)}
             />
           ) : null}
           {showDirectoryCards ? displayedMetricData.map((metricItem) => (

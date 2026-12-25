@@ -366,7 +366,6 @@ export function PatchSourcesSettings() {
         <SearchActionBar
           className='mb-[12px]'
           spacing="default"
-          searchClassName="!w-[200px]"
           searchProps={{
             placeholder: t('patchManager.patchSourceName'),
             value: sourceSearch,

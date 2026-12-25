@@ -4,13 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckOutlined,
   ReloadOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import {
   Avatar,
   Button,
   Checkbox,
-  Input,
   message,
   Space,
   Tabs,
@@ -19,6 +17,7 @@ import {
   type TableColumnsType,
 } from 'antd';
 import useApmApi from '@/app/apm/api';
+import KeywordSearch from '@/components/keyword-search';
 import {
   canRetryAlertEventDelivery,
   commitAlertEventEvidenceSettled,
@@ -522,18 +521,17 @@ export default function ApmAlertsPage() {
         <section className={`${styles.alertsContent} flex flex-col gap-4`} aria-label={t('apm.alerts.workspace', '告警工作区')}>
           <section className={styles.alertsToolbar} aria-label={t('apm.alerts.filters', '告警筛选')}>
             <div className={styles.alertsToolbarActions}>
-              <Input
+              <KeywordSearch
                 allowClear
-                aria-label={t('apm.alerts.listSearchAria', '搜索告警')}
+                className="w-60"
                 placeholder={t('apm.alerts.searchPlaceholder', '搜索告警标题 / 服务 / 规则')}
-                prefix={<SearchOutlined aria-hidden="true" />}
                 value={keyword}
                 onChange={(event) => {
                   const value = event.target.value;
                   setKeyword(value);
                   if (!value) setSubmittedKeyword('');
                 }}
-                onPressEnter={() => setSubmittedKeyword(keyword.trim())}
+                onSearch={(value) => setSubmittedKeyword(value.trim())}
               />
               {activeTab === 'history' ? (
                 <TimeSelector

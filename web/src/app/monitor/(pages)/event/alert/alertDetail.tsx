@@ -364,7 +364,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
                   top: 16,
                   bottom: 0,
                   width: 2,
-                  background: 'rgba(5, 5, 5, 0.06)'
+                  background: 'var(--color-fill-2)'
                 }}
               />
             )}
@@ -378,7 +378,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
                 insetInlineStart: 3,
                 borderRadius: '50%',
                 border: '3px solid var(--color-primary)',
-                backgroundColor: '#fff',
+                backgroundColor: 'var(--color-bg)',
                 boxSizing: 'border-box'
               }}
             />

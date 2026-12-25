@@ -1,11 +1,12 @@
 .panel {
   display: flex;
   flex-direction: column;
-  padding: 20px 10px;
+  height: 100%;
+  min-height: 0;
+  padding: 16px 0 12px 12px;
   background-color: var(--color-bg-1);
-  overflow-y: auto;
-  overflow-x: hidden;
-  margin-right: 10px;
+  overflow: hidden;
+  margin-right: 12px;
 }
 
 .treeWrap :global(.ant-tree-list) {

@@ -1,6 +1,7 @@
 import type { Meta, StoryObj } from '@storybook/nextjs';
 import { Button, Form, Input, Segmented, Tag } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import ContentDrawer from '@/components/content-drawer';
 import ContentFormDrawer from '@/components/content-form-drawer';
 import IntegrationAccessComplete from '@/components/integration-access-complete';
@@ -56,6 +57,12 @@ const FamilyOverview = () => {
               >
                 <Button type="primary">Retry</Button>
               </CompactEmptyState>
+              <div className="flex h-64 flex-col rounded-lg border border-[var(--color-border)]">
+                <StandardEmptyState
+                  fill
+                  description="No integrations match the current filters."
+                />
+              </div>
             </div>
           </div>
 

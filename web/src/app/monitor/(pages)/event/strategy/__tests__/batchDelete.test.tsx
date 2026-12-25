@@ -74,7 +74,7 @@ vi.mock('@/components/search-action-bar', () => ({
   default: ({ actions }: { actions?: React.ReactNode }) => <div>{actions}</div>
 }));
 
-vi.mock('@/app/monitor/components/resizableSidebar', () => ({
+vi.mock('@/components/resizable-sidebar', () => ({
   default: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
 }));
 

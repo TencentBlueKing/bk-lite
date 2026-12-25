@@ -99,8 +99,8 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
   };
 
   return (
-    <div className="rounded-md bg-[var(--color-bg)] p-4">
-      <div className="mb-4 flex flex-wrap items-end justify-end gap-2">
+    <div className="rounded-lg bg-[var(--color-bg)] p-4">
+      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
         <Select
           allowClear
           showSearch
@@ -121,8 +121,21 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
           {t('OwnerHandover.historyDelete')}
         </Button>
       </div>
-      {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
+      {error ? (
+        <Alert
+          className="mb-4"
+          type="error"
+          showIcon
+          message={error}
+          action={(
+            <Button size="small" onClick={() => load(page, userId)}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
       {message ? <Alert className="mb-4" type="success" showIcon message={message} /> : null}
+      {error && !rows.length ? null : (
       <Table
         rowKey="id"
         size="small"
@@ -158,6 +171,7 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
           },
         ]}
       />
+      )}
     </div>
   );
 };
@@ -173,7 +187,7 @@ const CleanupPanel: React.FC = () => {
   const [error, setError] = useState('');
 
   return (
-    <div className="rounded-md bg-[var(--color-bg)] p-4">
+    <div className="rounded-lg bg-[var(--color-bg)] p-4">
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex w-full max-w-md flex-col gap-2 text-sm">
           {t('OwnerHandover.cleanupUser')}
@@ -270,6 +284,7 @@ const OwnerHandoverPage: React.FC = () => {
   const { t } = useTranslation();
   const api = useOwnerHandoverApi();
   const [models, setModels] = useState<HandoverModel[]>([]);
+  const [modelsLoadError, setModelsLoadError] = useState(false);
   const [fromUser, setFromUser] = useState<number | undefined>();
   const [toUser, setToUser] = useState<number | undefined>();
   const [fromOptions, setFromOptions] = useState<HandoverUser[]>([]);
@@ -294,8 +309,13 @@ const OwnerHandoverPage: React.FC = () => {
     return message || t('OwnerHandover.loadFailed');
   };
 
+  const loadModels = () => {
+    setModelsLoadError(false);
+    api.getModels().then(setModels).catch(() => setModelsLoadError(true));
+  };
+
   useEffect(() => {
-    api.getModels().then(setModels).catch(() => setModels([]));
+    loadModels();
   }, []);
 
   const fieldOptions = useMemo(() => {
@@ -463,13 +483,13 @@ const OwnerHandoverPage: React.FC = () => {
   ];
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="flex h-full flex-col gap-3">
       <TopSection title={t('OwnerHandover.title')} content={t('OwnerHandover.description')} />
       <Tabs
         activeKey={tab}
         onChange={setTab}
         items={[
-          { key: 'transfer', label: t('OwnerHandover.tabTransfer'), children: <div className="rounded-md bg-[var(--color-bg)] p-4">
+          { key: 'transfer', label: t('OwnerHandover.tabTransfer'), children: <div className="rounded-lg bg-[var(--color-bg)] p-4">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <label className="flex flex-col gap-2 text-sm">
             {t('OwnerHandover.field')}
@@ -527,7 +547,20 @@ const OwnerHandoverPage: React.FC = () => {
         </div>
         <fieldset className="mt-4 border-0 p-0">
           <legend className="mb-2 text-sm">{t('OwnerHandover.models')}</legend>
-          {selectedField ? (
+          {modelsLoadError ? (
+            <Alert
+              className="mb-2"
+              type="error"
+              showIcon
+              message={t('OwnerHandover.loadFailed')}
+              action={(
+                <Button size="small" onClick={loadModels}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {modelsLoadError ? null : selectedField ? (
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <Checkbox
                 checked={allModels}

@@ -311,7 +311,7 @@ export function SettingsManageWorkbench() {
       </div>
       <div className="rounded-md bg-[var(--color-bg)] p-4">
         <div className="mb-4 flex justify-end gap-2">
-          <Input.Search placeholder="搜索..." enterButton={<SearchOutlined />} className="w-60" />
+          <Input.Search placeholder="搜索" enterButton={<SearchOutlined />} className="w-60" />
           <Button type="primary">+ 添加</Button>
         </div>
         <Table

@@ -136,7 +136,8 @@ describe('流程列表', () => {
     expect(container.querySelector('main')?.className).toContain('h-full');
     expect(container.querySelector('main')?.className).toContain('p-4');
     expect(container.querySelector('main')?.className).not.toContain('h-[calc(100vh-64px)]');
-    expect(screen.getByPlaceholderText('搜索流程名称').closest('.ant-input-search')?.className).toContain('w-[220px]');
+    expect(screen.getByPlaceholderText('搜索流程名称').closest('.ant-input-affix-wrapper')?.className).toContain('w-60');
+    expect(screen.getByPlaceholderText('搜索流程名称').closest('.ant-input-search')).toBeNull();
     expect(screen.queryByPlaceholderText('流程状态')).toBeNull();
     expect(screen.queryByPlaceholderText('触发器')).toBeNull();
     expect(screen.getByRole('columnheader', { name: /^发布状态/ }).querySelector('.ant-table-filter-trigger')).not.toBeNull();
@@ -554,11 +555,11 @@ describe('流程列表', () => {
     const search = screen.getByPlaceholderText('搜索流程名称');
     fireEvent.change(search, { target: { value: '旧条件' } });
     expect(mocks.get).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'search' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     await waitFor(() => expect(pending).toHaveLength(1));
 
     fireEvent.change(search, { target: { value: '新条件' } });
-    fireEvent.click(screen.getByRole('button', { name: 'search' }));
+    fireEvent.click(screen.getByRole('button', { name: '搜索' }));
     await waitFor(() => expect(pending).toHaveLength(2));
     expect(pending[0].config?.signal?.aborted).toBe(true);
 

@@ -64,7 +64,7 @@ export default function RetentionPolicyForm({
 
   return (
     <div className="flex max-w-[640px] flex-col gap-4">
-      <h3 className="text-base font-medium">{t('SystemSettings.retentionTitle')}</h3>
+      <h3 className="text-[14.5px] font-semibold leading-[22px]">{t('SystemSettings.retentionTitle')}</h3>
       <Radio.Group value={mode} onChange={(e) => setMode(e.target.value)} disabled={running}>
         <Space direction="vertical">
           <Radio value="off">{t('SystemSettings.modeOff')}</Radio>

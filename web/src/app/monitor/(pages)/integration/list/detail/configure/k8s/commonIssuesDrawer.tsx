@@ -61,7 +61,7 @@ const CommonIssuesDrawer = forwardRef<DrawerRef, CommonIssuesDrawerProps>(
                   {issue.id}
                 </div>
                 <div className="flex-1">
-                  <h4 className="text-base font-semibold mb-2">
+                  <h4 className="text-[14.5px] font-semibold mb-2">
                     {issue.title}
                   </h4>
                   <div className="text-sm text-[var(--color-text-3)] mb-3">

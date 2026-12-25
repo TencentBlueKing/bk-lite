@@ -25,14 +25,18 @@ const DuplicateRulesPage: React.FC = () => {
     deleteModelDuplicateRule,
   } = useModelApi();
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [rules, setRules] = useState<DuplicateRuleItem[]>([]);
 
   const loadData = async () => {
     if (!modelId) return;
     setLoading(true);
+    setLoadError(false);
     try {
       const data = await getModelDuplicateRules(modelId);
       setRules(data.rules || []);
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -136,6 +140,20 @@ const DuplicateRulesPage: React.FC = () => {
           </Button>
         </PermissionWrapper>
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => loadData()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {loadError && !rules.length ? null : (
       <CustomTable
         rowKey="rule_id"
         loading={loading}
@@ -143,6 +161,7 @@ const DuplicateRulesPage: React.FC = () => {
         dataSource={rules}
         pagination={false}
       />
+      )}
       <DuplicateRuleModal ref={modalRef} onSubmit={handleSubmit} />
     </div>
   );

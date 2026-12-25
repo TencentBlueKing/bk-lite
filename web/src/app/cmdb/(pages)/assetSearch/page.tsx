@@ -5,7 +5,6 @@ import { useTranslation } from '@/utils/i18n';
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
 import {
@@ -19,14 +18,15 @@ import {
 import {
   Alert,
   Skeleton,
-  Input,
   Tabs,
   Button,
   Pagination,
   Checkbox,
   message,
 } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import KeywordSearch from '@/components/keyword-search';
+import StandardEmptyState from '@/components/standard-empty-state';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import useApiClient from '@/utils/request';
 import { useCommon, useCmdbUserList } from '@/app/cmdb/context/common';
 import { deepClone, getFieldItem } from '@/app/cmdb/utils/common';
@@ -63,7 +63,6 @@ import {
   type HighRiskChangeType,
   type RecentChangeFilter,
 } from '@/app/cmdb/utils/assetSearchLandingData';
-const { Search } = Input;
 
 const RECENT_CHANGE_LIMIT = 10;
 const FOLLOWED_ASSET_LIMIT = 12;
@@ -147,6 +146,7 @@ const AssetSearch = () => {
   const modelList = commonContext?.modelList || [];
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [activeTab, setActiveTab] = useState<string>('');
   const [items, setItems] = useState<TabJsxItem[]>([]);
   const [showSearch, setShowSearch] = useState<boolean>(true);
@@ -168,9 +168,12 @@ const AssetSearch = () => {
   const [followedLoading, setFollowedLoading] = useState<boolean>(false);
   const [recentChanges, setRecentChanges] = useState<RecentChangeItem[]>([]);
   const [recentChangeFilter, setRecentChangeFilter] = useState<RecentChangeFilter>('all');
+  const [recentChangeLoadError, setRecentChangeLoadError] = useState(false);
   const [followedAssets, setFollowedAssets] = useState<FollowedAssetViewItem[]>([]);
+  const [followedLoadError, setFollowedLoadError] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [categoryEntries, setCategoryEntries] = useState<CategoryEntryItem[]>([]);
+  const [categoryLoadError, setCategoryLoadError] = useState(false);
   const recentChangesFetchingRef = useRef(false);
   const followedAssetsLoadedRef = useRef(false);
 
@@ -275,6 +278,7 @@ const AssetSearch = () => {
       setChangesLoadingMore(true);
     } else {
       setChangesLoading(true);
+      setRecentChangeLoadError(false);
     }
     try {
       const operator = username || '';
@@ -309,9 +313,11 @@ const AssetSearch = () => {
       appendRecentChanges(list, append);
       setRecentChangePage(page);
       setRecentChangeHasMore(canLazyLoadRecentChanges(filter) && hasMore);
+      if (!append) setRecentChangeLoadError(false);
     } catch {
       if (!append) {
         setRecentChanges([]);
+        setRecentChangeLoadError(true);
       }
       setRecentChangeHasMore(false);
     } finally {
@@ -323,6 +329,7 @@ const AssetSearch = () => {
 
   const loadFollowedAssets = async (sourceItems = followedItems) => {
     setFollowedLoading(true);
+    setFollowedLoadError(false);
     try {
       const resolvedAssets = await resolveVisibleFollowedAssets<FollowedAssetDetailResponse>(
         sourceItems,
@@ -357,14 +364,17 @@ const AssetSearch = () => {
           } as FollowedAssetViewItem;
         })
       );
+      setFollowedLoadError(false);
     } catch {
       setFollowedAssets([]);
+      setFollowedLoadError(true);
     } finally {
       setFollowedLoading(false);
     }
   };
 
   const loadCategoryEntries = async () => {
+    setCategoryLoadError(false);
     try {
       const [groups, instCount] = await Promise.all([
         getClassificationList(),
@@ -379,11 +389,13 @@ const AssetSearch = () => {
       setCategoryEntries(entries);
     } catch {
       setCategoryEntries([]);
+      setCategoryLoadError(true);
     }
   };
 
   const resetToLanding = () => {
     setSearchText('');
+    setAppliedSearch('');
     setShowSearch(true);
     setModelStats([]);
     setCurrentModelData([]);
@@ -412,6 +424,7 @@ const AssetSearch = () => {
       return;
     }
     setSearchText(nextSearchText);
+    setAppliedSearch(nextSearchText);
     setShowSearch(false);
     setSearchError(false);
 
@@ -477,7 +490,7 @@ const AssetSearch = () => {
     modelId: string,
     page: number,
     size: number,
-    keyword = searchText,
+    keyword = appliedSearch,
     statsList: ModelStat[] = modelStats
   ) => {
     setPageLoading(true);
@@ -585,11 +598,11 @@ const AssetSearch = () => {
                         const isTagField = fieldItem.attr_type === 'tag';
                         const tagValues = isTagField ? normalizeTagValues(list.children) : [];
                         const isTagMatch = isTagField
-                          ? tagValues.some((tag) => tag.includes(searchText))
+                          ? tagValues.some((tag) => tag.includes(appliedSearch))
                           : false;
                         const isStrField =
                           typeof fieldVal === 'string' &&
-                          fieldVal.includes(searchText);
+                          fieldVal.includes(appliedSearch);
                         return isStrField ||
                           isTagMatch ||
                           ['inst_name', 'organization'].includes(list.key) ? (
@@ -633,6 +646,14 @@ const AssetSearch = () => {
                 </div>
               )}
             </div>
+            <ResizableSidebar
+              placement="end"
+              collapsible={false}
+              storageKey="cmdb.assetSearch.detail.width"
+              defaultWidth={400}
+              minWidth={280}
+              maxWidth={640}
+            >
             <div className={assetSearchStyle.detail}>
               <div className={assetSearchStyle.detailTile}>
                 <div className={assetSearchStyle.title}>{`${modelName} - ${
@@ -667,7 +688,7 @@ const AssetSearch = () => {
                   const tagValues = isTagField ? normalizeTagValues(list.children) : [];
                   const isStrField =
                     typeof fieldVal === 'string' &&
-                    fieldVal.includes(searchText);
+                    fieldVal.includes(appliedSearch);
                   return (
                     <li
                       key={list.key}
@@ -701,6 +722,7 @@ const AssetSearch = () => {
                 })}
               </ul>
             </div>
+            </ResizableSidebar>
           </div>
         ),
       },
@@ -892,6 +914,9 @@ const AssetSearch = () => {
             loading={landingLoading}
             changesLoading={changesLoading}
             followedLoading={followedLoading}
+            recentChangeLoadError={recentChangeLoadError}
+            followedLoadError={followedLoadError}
+            categoryLoadError={categoryLoadError}
             caseSensitive={caseSensitive}
             recentChangeFilter={recentChangeFilter}
             recentChangeHasMore={recentChangeHasMore}
@@ -912,6 +937,9 @@ const AssetSearch = () => {
             onOpenAsset={openFollowedAsset}
             onToggleFollow={(item) => void toggleFollowedAsset(item)}
             onRefreshFollowedAssets={() => void refreshFollowedAssets()}
+            onRetryFollowedAssets={() => void loadFollowedAssets()}
+            onRetryCategoryEntries={() => void loadCategoryEntries()}
+            onRetryRecentChanges={() => void loadRecentChanges({ filter: recentChangeFilter, page: 1, append: false })}
             onOpenCategory={openCategory}
             onViewAllChanges={() => router.push('/cmdb/assetManage/operationLog')}
             onRefreshRecentChanges={refreshRecentChanges}
@@ -919,7 +947,7 @@ const AssetSearch = () => {
             onRecentChangeFilterChange={handleRecentChangeFilterChange}
           />
         ) : (
-          <div className={`${assetSearchStyle.searchDetail} flex h-full min-h-0 flex-col p-3`}>
+          <div className={`${assetSearchStyle.searchDetail} flex h-full min-h-0 flex-col`}>
             <div className="mb-3 flex shrink-0 items-center justify-between gap-4 rounded-lg bg-[var(--color-bg)] p-3">
               <Button
                 type="text"
@@ -929,19 +957,14 @@ const AssetSearch = () => {
                 {t('common.backToHome')}
               </Button>
               <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-                <Search
-                  className={`${assetSearchStyle.input} !w-80 max-w-full`}
+                <KeywordSearch
+                  className="w-60 max-w-full"
                   value={searchText}
                   allowClear
-                  placeholder={t('assetSearchTxt')}
-                  enterButton={(
-                    <span className={assetSearchStyle.searchBtn}>
-                      <SearchOutlined className="pr-[8px]" />
-                      {t('common.search')}
-                    </span>
-                  )}
+                  placeholder={t('AssetSearch.heroPlaceholder')}
+                  aria-label={t('AssetSearch.heroPlaceholder')}
                   onChange={handleTextChange}
-                  onSearch={() => void handleSearch()}
+                  onSearch={(value) => void handleSearch(value)}
                 />
                 <div className="shrink-0 whitespace-nowrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-bg)] px-3 py-1">
                   <Checkbox
@@ -953,7 +976,7 @@ const AssetSearch = () => {
                 </div>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-3">
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
               {pageLoading ? (
                 <AssetSearchResultSkeleton />
               ) : searchError ? (
@@ -969,12 +992,13 @@ const AssetSearch = () => {
                 />
               ) : modelStats.length ? (
                 <Tabs
+                  className="flex h-full min-h-0 flex-col"
                   activeKey={activeTab}
                   items={getModelTabs()}
                   onChange={onTabChange}
                 />
               ) : (
-                <CompactEmptyState description={t('common.noData')} />
+                <StandardEmptyState fill description={t('AssetSearch.noMatches')} />
               )}
             </div>
           </div>

@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button,  Segmented, Spin } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
@@ -533,7 +533,7 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
       <div className="min-h-0 flex-1 p-4">
         {!focus ? (
           <div className="h-full flex items-center justify-center">
-            <CompactEmptyState description={t('ViewsHub.emptyHint')} />
+            <StandardEmptyState fill description={t('ViewsHub.emptyHint')} />
           </div>
         ) : (
           <ViewCanvasHost

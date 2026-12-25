@@ -658,6 +658,7 @@ const FamilyOverview = () => {
               <div className="space-y-4">
                 <Segmented options={['List', 'Topology']} value="List" />
                 <SearchActionBar
+                  layout="split"
                   spacing="flush"
                   searchProps={{
                     className: 'w-[320px]',

@@ -1,9 +1,10 @@
 'use client';
 
 import React from 'react';
-import { Input, Select, Button } from 'antd';
-import { SearchOutlined, UndoOutlined } from '@ant-design/icons';
+import { Select, Button } from 'antd';
+import { UndoOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 interface FilterBarProps {
   search: string;
@@ -28,12 +29,12 @@ const FilterBar: React.FC<FilterBarProps> = ({
 
   return (
     <div className="flex items-center gap-3 mb-[18px]">
-      <Input
+      <KeywordSearch
+        live
         value={search}
         onChange={e => onSearch(e.target.value)}
         placeholder={t('integration.searchPlaceholder')}
-        prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-        className="!w-[220px]"
+        className="w-60"
         allowClear
       />
 

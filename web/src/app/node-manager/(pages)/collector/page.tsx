@@ -1,6 +1,6 @@
 'use client';
 import { useEffect, useState, useRef } from 'react';
-import { Input, Button, message, Modal, Tag, Segmented, Tooltip } from 'antd';
+import { Button, message, Modal, Tag, Segmented, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import useNodeManagerApi from '@/app/node-manager/api';
@@ -22,7 +22,7 @@ import { buildCollectorPackStatusTag } from '@/app/node-manager/utils/collectorC
 import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
 import { cloneDeep } from 'lodash';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 const { confirm } = Modal;
 
 type CollectorCard = CardItem & {
@@ -417,7 +417,7 @@ const Collector = () => {
   };
 
   return (
-    <div className="h-[calc(100vh-88px)] w-full">
+    <div className="h-[calc(100vh-80px)] w-full">
       <EntityList
         data={collectorCards}
         loading={loading}
@@ -490,10 +490,9 @@ const Collector = () => {
         }
         operateSection={
           <div className="flex items-center gap-2">
-            <Search
+            <KeywordSearch
               allowClear
-              enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               className="w-60"
               value={search}
               onChange={(e) => setSearch(e.target.value)}

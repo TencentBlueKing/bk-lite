@@ -149,6 +149,32 @@ monitor_object_metric:
     device_flow_top_conversation_bytes_rate:
       name: Top 会话 Flow 流量速率
       desc: 按源地址、目的地址、协议和目的端口聚合的会话流量排行，用于定位主要通信关系。
+    lb_vserver_state:
+      name: 虚拟服务状态
+      desc: 每个虚拟服务当前的运行状态。
+      enum:
+        "1": 不可用
+        "2": 未知
+        "3": 忙
+        "4": 停止服务
+        "5": 正在停止服务
+        "7": 正常
+        "8": 停止服务过程中不可用
+    lb_vserver_client_connections:
+      name: 虚拟服务客户端连接数
+      desc: 每个虚拟服务当前的客户端连接数。
+    lb_vserver_server_connections:
+      name: 虚拟服务后端连接数
+      desc: 每个虚拟服务当前到后端服务器的连接数。
+    lb_vserver_services_up:
+      name: 虚拟服务正常后端服务数
+      desc: 绑定到该虚拟服务且处于正常状态的后端服务数量。
+    lb_vserver_services_down:
+      name: 虚拟服务不可用后端服务数
+      desc: 绑定到该虚拟服务且处于不可用状态的后端服务数量。
+    lb_vserver_health:
+      name: 虚拟服务健康度
+      desc: 绑定到该虚拟服务的后端服务中处于正常状态的百分比。
 monitor_object_metric_group:
   Loadbalance:
     Packet Loss: 数据包丢失

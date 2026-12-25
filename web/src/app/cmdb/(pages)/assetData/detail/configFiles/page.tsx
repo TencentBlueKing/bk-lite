@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
+  Alert,
   Button,
   Empty,
   Flex,
@@ -65,6 +66,7 @@ const ConfigFilesPage = () => {
 
   const [fileList, setFileList] = useState<ConfigFileItem[]>([]);
   const [fileListLoading, setFileListLoading] = useState(false);
+  const [fileListLoadError, setFileListLoadError] = useState(false);
   const [expandedVersions, setExpandedVersions] = useState<Record<string, ConfigFileVersion[]>>({});
   const [expandedVersionsLoading, setExpandedVersionsLoading] = useState<Record<string, boolean>>({});
 
@@ -98,8 +100,11 @@ const ConfigFilesPage = () => {
     }
     try {
       setFileListLoading(true);
+      setFileListLoadError(false);
       const data = await getConfigFileList(instanceId);
       setFileList(Array.isArray(data) ? data : []);
+    } catch {
+      setFileListLoadError(true);
     } finally {
       setFileListLoading(false);
     }
@@ -452,7 +457,7 @@ const ConfigFilesPage = () => {
       <div className="pt-2 px-2">
         <Flex justify="space-between" align="center" className="mb-4">
           <div>
-            <div className="text-[16px] font-semibold text-[var(--color-text-primary)]">
+            <div className="text-[14.5px] font-semibold text-[var(--color-text-primary)]">
               {t('ConfigFile.title')}
             </div>
             <div className="mt-1 text-xs text-[var(--color-text-tertiary)]">
@@ -467,6 +472,20 @@ const ConfigFilesPage = () => {
             {t('ConfigFile.manualUpload')}
           </Button>
         </Flex>
+        {fileListLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => void fetchFileList()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {fileListLoadError && !fileList.length ? null : (
         <Table
           rowKey="latest_version_id"
           className="[&_.ant-table-body]:!min-h-[calc(100vh-300px)] [&_.ant-table-thead_th]:!bg-[var(--color-fill-1)] [&_.ant-table-thead_th]:!py-3 [&_.ant-table-thead_th]:text-sm [&_.ant-table-thead_th]:font-semibold [&_.ant-table-tbody_td]:!py-2.5 [&_.ant-table-tbody_td]:!align-middle [&_.ant-table-tbody_tr:hover_td]:!bg-[var(--color-fill-1)] [&_.ant-table-placeholder_td]:!h-[calc(100vh-330px)] [&_.ant-table-expanded-row>td]:!bg-[var(--color-bg)] [&_.ant-table-expanded-row]:!bg-[var(--color-bg)]"
@@ -493,6 +512,7 @@ const ConfigFilesPage = () => {
           }}
           scroll={{ x: 960, y: 'calc(100vh - 281px)' }}
         />
+        )}
       </div>
 
       <ContentDrawer
