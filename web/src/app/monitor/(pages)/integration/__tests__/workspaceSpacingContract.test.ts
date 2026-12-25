@@ -1,7 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import SearchActionBar from '@/components/search-action-bar';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -25,10 +28,18 @@ describe('monitor integration workspace spacing contract', () => {
       expect(source).toMatch(
         /flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-\[var\(--color-bg-1\)\] p-5/,
       );
-      expect(source).toMatch(/mb-4 flex min-w-0 shrink-0/);
+      expect(source).toContain('<SearchActionBar');
+      expect(source).not.toMatch(/spacing\s*=\s*\{?\s*["']flush["']/);
       expect(source).not.toMatch(/calc\(100vh/);
     },
   );
+
+  it('keeps the default 16px gap below the shared search toolbar', () => {
+    const { container } = render(createElement(SearchActionBar, { searchProps: {} }));
+    const toolbar = container.firstElementChild;
+    expect(toolbar?.classList.contains('mb-4')).toBe(true);
+    expect(toolbar?.classList.contains('!mb-0')).toBe(false);
+  });
 
   it('keeps the asset page on the same 10/20/16 gutters', () => {
     const source = read(root, 'asset/index.module.scss');

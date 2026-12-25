@@ -160,6 +160,15 @@ const singleItem = (): LayoutItem => ({
   },
 });
 
+const multipleMetrics: DatasourceItem = {
+  ...lineDataSource,
+  chart_type: ['single', 'line'],
+  field_schema: [
+    { key: 'cpu', title: 'CPU', value_type: 'number' },
+    { key: 'memory', title: 'Memory', value_type: 'number' },
+  ],
+};
+
 const singleItemWithoutFields = (): LayoutItem => ({
   ...singleItem(),
   valueConfig: {
@@ -860,7 +869,7 @@ describe('ViewConfig interaction validation', () => {
         open
         item={singleItemWithoutFields()}
         onClose={() => undefined}
-        dataSourceManager={buildManager(lineDataSource) as never}
+        dataSourceManager={buildManager(multipleMetrics) as never}
       />,
     );
 
@@ -898,7 +907,7 @@ describe('ViewConfig interaction validation', () => {
         item={singleItemWithoutFields()}
         onClose={() => undefined}
         onSectionErrorsChange={onSectionErrorsChange}
-        dataSourceManager={buildManager(lineDataSource) as never}
+        dataSourceManager={buildManager(multipleMetrics) as never}
       />,
     );
 
@@ -919,7 +928,7 @@ describe('ViewConfig interaction validation', () => {
         item={nextItem}
         onClose={() => undefined}
         onSectionErrorsChange={onSectionErrorsChange}
-        dataSourceManager={buildManager(lineDataSource) as never}
+        dataSourceManager={buildManager(multipleMetrics) as never}
       />,
     );
 
@@ -951,7 +960,7 @@ describe('ViewConfig interaction validation', () => {
     const user = userEvent.setup();
     const errorSpy = vi.spyOn(message, 'error').mockImplementation(() => ({}) as never);
     const source = {
-      ...lineDataSource,
+      ...multipleMetrics,
       chart_type: ['single', 'line', 'table'],
     } as DatasourceItem;
     const view = render(
@@ -1013,7 +1022,7 @@ describe('ViewConfig interaction validation', () => {
         open
         item={singleItemWithoutFields()}
         onClose={() => undefined}
-        dataSourceManager={buildManager(lineDataSource) as never}
+        dataSourceManager={buildManager(multipleMetrics) as never}
       />,
     );
 
@@ -1052,7 +1061,7 @@ describe('ViewConfig interaction validation', () => {
         onSectionErrorsChange={onSectionErrorsChange}
         item={singleItemWithoutFields()}
         onClose={() => undefined}
-        dataSourceManager={buildManager(lineDataSource) as never}
+        dataSourceManager={buildManager(multipleMetrics) as never}
         surface="screen"
         showSingleValueStyle={false}
       />,

@@ -333,8 +333,10 @@ describe('ErrorLogsPage export', () => {
     exportErrorLogs.mockRejectedValueOnce(new Error('export failed'));
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      fireEvent.click(exportButton);
-      await waitFor(() => expect(exportErrorLogs).toHaveBeenCalledTimes(1));
+      await act(async () => {
+        fireEvent.click(exportButton);
+      });
+      expect(exportErrorLogs).toHaveBeenCalledTimes(1);
       await waitFor(() => expect((exportButton as HTMLButtonElement).disabled).toBe(false));
       fireEvent.click(exportButton);
       await waitFor(() => expect(exportErrorLogs).toHaveBeenCalledTimes(2));
