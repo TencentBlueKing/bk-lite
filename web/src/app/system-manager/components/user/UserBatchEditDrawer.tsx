@@ -33,8 +33,43 @@ import {
   type RuleAssignments,
 } from '@/app/system-manager/utils/ruleAssignments';
 import { previewSelectedUsers, type SelectedUserPreview } from '@/app/system-manager/utils/userBatchSelection';
-import type { BatchUpdateUsersResponse, UserDataType } from '@/app/system-manager/types/user';
+import type { BatchUpdateUsersFailedItem, BatchUpdateUsersResponse, UserDataType } from '@/app/system-manager/types/user';
 import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
+
+const FAILED_REASON_I18N: Record<string, string> = {
+  no_permission: 'system.user.batchEdit.failedReasons.noPermission',
+  cannot_join_org: 'system.user.batchEdit.failedReasons.cannotJoinOrg',
+  grant_scope_insufficient: 'system.user.batchEdit.failedReasons.grantScopeInsufficient',
+  user_not_found: 'system.user.batchEdit.failedReasons.userNotFound',
+  write_failed: 'system.user.batchEdit.failedReasons.writeFailed',
+};
+
+function translateFailedReason(
+  t: (key: string, fallback?: string, values?: Record<string, string>) => string,
+  reason: string,
+) {
+  return t(FAILED_REASON_I18N[reason] || 'system.user.batchEdit.failedReasons.unknown');
+}
+
+function failedUsername(item: BatchUpdateUsersFailedItem, selectedUsers: UserDataType[]) {
+  if (item.username) {
+    return item.username;
+  }
+  const local = selectedUsers.find((user) => String(user.key) === String(item.id) || String(user.id) === String(item.id));
+  return local?.username || String(item.id);
+}
+
+function formatFailedItem(
+  t: (key: string, fallback?: string, values?: Record<string, string>) => string,
+  item: BatchUpdateUsersFailedItem,
+  selectedUsers: UserDataType[],
+) {
+  return t('system.user.batchEdit.failedItem', undefined, {
+    username: failedUsername(item, selectedUsers),
+    id: String(item.id),
+    reason: translateFailedReason(t, item.reason),
+  });
+}
 
 const DATA_RULE_PERMISSION_PATH = '/system-manager/application/manage/data';
 
@@ -249,15 +284,8 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
           failed: String(response.failed.length),
           total: String(response.total),
         }),
-        ...response.failed.map((item) => t('system.user.batchEdit.failedItem', undefined, {
-          id: String(item.id),
-          reason: item.reason,
-        })),
+        ...response.failed.map((item) => formatFailedItem(t, item, selectedUsers)),
       ].join(' '));
-      if (response.success_ids.length > 0) {
-        onSuccess();
-        onClose();
-      }
     } catch {
       message.error(t('common.operationFailed'));
     } finally {
@@ -462,6 +490,19 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
                 </li>
               ))}
             </ul>
+            {conflictResult.failed.length > 0 ? (
+              <>
+                <p className="mb-0 text-sm text-[var(--color-text-2)]">{t('system.user.batchEdit.conflictFailedHint')}</p>
+                <ul
+                  className="mb-0 max-h-48 list-disc overflow-auto pl-5 text-sm text-[var(--color-text-1)]"
+                  data-testid="batch-edit-conflict-failed"
+                >
+                  {conflictResult.failed.map((item) => (
+                    <li key={`failed-${item.id}`}>{formatFailedItem(t, item, selectedUsers)}</li>
+                  ))}
+                </ul>
+              </>
+            ) : null}
           </div>
         ) : null}
       </Modal>

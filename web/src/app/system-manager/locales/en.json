@@ -565,10 +565,19 @@
         "conflictTitle": "Rule conflicts found",
         "conflictContent": "Some users already have a different rule for the same organization and app. Overwrite replaces the conflicting rule with the rule selected in this batch. Abort leaves those users unchanged.",
         "conflictItem": "{username} / {app}: current rule {current}, submitted rule {next}",
+        "conflictFailedHint": "These users already failed and will not be written, whether you overwrite or abort:",
         "overwrite": "Overwrite conflicting rules",
         "abort": "Abort",
         "resultSummary": "{total} users, {success} succeeded, {failed} failed",
-        "failedItem": "User {id}: {reason}"
+        "failedItem": "{username}: {reason}",
+        "failedReasons": {
+          "noPermission": "You do not have permission to edit this user",
+          "cannotJoinOrg": "This user cannot join the selected organization",
+          "grantScopeInsufficient": "Your organization scope cannot grant the selected rule or role",
+          "userNotFound": "User not found",
+          "writeFailed": "Save failed",
+          "unknown": "Submit failed"
+        }
       },
       "desc": "Display all information about the organization structure and users. You can maintain organizations at all levels, perform CRUD operations, set user information, and assign roles and organizations.",
       "organizationRoles": "Organization Roles",

@@ -110,6 +110,10 @@ def _user_rules_by_org_app(user):
     return mapping
 
 
+def _failed_item(user_id, reason, username=""):
+    return {"id": user_id, "username": username, "reason": reason}
+
+
 def _parse_request(request, loader):
     payload = request.data if isinstance(request.data, dict) else {}
     rejected = sorted(field for field in REJECTED_FIELDS if field in payload)
@@ -230,6 +234,11 @@ def _classify_user(view, request, user, parsed, loader):
     except (ModuleRoleGrantError, ModuleRoleIdentityTransitionError):
         return {"status": "failed", "reason": "grant_scope_insufficient"}
 
+    if parsed["rules"]:
+        rule_org_ids = _ordered_unique(rule.group_id for rule in parsed["rules"])
+        if view._validate_group_scope_for_request(request, rule_org_ids, loader):
+            return {"status": "failed", "reason": "grant_scope_insufficient"}
+
     target_group_set = set(merged_groups)
     existing_rules = _user_rules_by_org_app(user)
     conflicts = []
@@ -320,11 +329,11 @@ def batch_update_users(view, request):
     for user_id in parsed["user_ids"]:
         user = user_map.get(user_id)
         if user is None:
-            failed.append({"id": user_id, "reason": "user_not_found"})
+            failed.append(_failed_item(user_id, "user_not_found"))
             continue
         classified = _classify_user(view, request, user, parsed, loader)
         if classified["status"] == "failed":
-            failed.append({"id": user_id, "reason": classified["reason"]})
+            failed.append(_failed_item(user_id, classified["reason"], user.username))
             continue
         remaining.append((user, classified))
 
@@ -369,7 +378,7 @@ def batch_update_users(view, request):
                 "write_user",
                 type(error).__name__,
             )
-            failed.append({"id": user.id, "reason": "write_failed"})
+            failed.append(_failed_item(user.id, "write_failed", user.username))
 
     if success_ids:
         log_operation(

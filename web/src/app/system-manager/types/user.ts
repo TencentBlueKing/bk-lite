@@ -53,6 +53,7 @@ interface BatchUpdateUsersParams {
 
 interface BatchUpdateUsersFailedItem {
   id: number;
+  username?: string;
   reason: string;
 }
 

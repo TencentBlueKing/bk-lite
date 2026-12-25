@@ -218,7 +218,7 @@ def test_hard_fail_skips_only_that_user():
     outsider.refresh_from_db()
 
     assert body["data"]["success_ids"] == [editable.id]
-    assert body["data"]["failed"] == [{"id": outsider.id, "reason": "no_permission"}]
+    assert body["data"]["failed"] == [{"id": outsider.id, "username": outsider.username, "reason": "no_permission"}]
     assert role.id in editable.role_list
     assert outsider.role_list == []
 
@@ -242,7 +242,7 @@ def test_mixed_hard_fail_and_conflict_writes_remaining_only_after_overwrite():
 
     assert first_body["data"]["overwrite_required"] is True
     assert first_body["data"]["success_ids"] == []
-    assert first_body["data"]["failed"] == [{"id": outsider.id, "reason": "no_permission"}]
+    assert first_body["data"]["failed"] == [{"id": outsider.id, "username": outsider.username, "reason": "no_permission"}]
     assert first_body["data"]["pending_user_ids"] == [conflict_user.id]
     assert _rule_ids(conflict_user) == {rule_old.id}
 
@@ -255,7 +255,7 @@ def test_mixed_hard_fail_and_conflict_writes_remaining_only_after_overwrite():
     outsider.refresh_from_db()
 
     assert second_body["data"]["success_ids"] == [conflict_user.id]
-    assert second_body["data"]["failed"] == [{"id": outsider.id, "reason": "no_permission"}]
+    assert second_body["data"]["failed"] == [{"id": outsider.id, "username": outsider.username, "reason": "no_permission"}]
     assert _rule_ids(conflict_user) == {rule_new.id}
     assert _rule_ids(outsider) == set()
 
@@ -292,7 +292,7 @@ def test_local_user_cannot_append_synced_org():
     user.refresh_from_db()
 
     assert body["data"]["success_ids"] == []
-    assert body["data"]["failed"] == [{"id": user.id, "reason": "cannot_join_org"}]
+    assert body["data"]["failed"] == [{"id": user.id, "username": user.username, "reason": "cannot_join_org"}]
     assert user.group_list == [local_org.id]
 
 
@@ -306,7 +306,7 @@ def test_unauthorized_target_user_fails():
     resp = _req(actor, {"user_ids": [target.id], "role_ids": [role.id]})
     target.refresh_from_db()
 
-    assert _body(resp)["data"]["failed"] == [{"id": target.id, "reason": "no_permission"}]
+    assert _body(resp)["data"]["failed"] == [{"id": target.id, "username": target.username, "reason": "no_permission"}]
     assert target.role_list == []
 
 
@@ -369,3 +369,38 @@ def test_batch_update_logs_bounded_summary(caplog):
     assert "success=1" in message
     assert "batch-log-user" not in message
     assert str({"user_ids": [user.id]}) not in message
+
+
+def test_scoped_actor_cannot_grant_rule_on_unmanaged_org():
+    org_a = _local_group("batch-grant-a")
+    org_b = _local_group("batch-grant-b")
+    rule_b = _rule("batch-grant-b-rule", org_b)
+    user = _local_user("batch-grant-user", [org_a.id, org_b.id])
+    actor = _scoped_actor([org_a.id])
+
+    resp = _req(actor, {"user_ids": [user.id], "rule_ids": [rule_b.id]})
+    body = _body(resp)
+    user.refresh_from_db()
+
+    assert resp.status_code == 200
+    assert body["data"]["success_ids"] == []
+    assert body["data"]["failed"] == [{"id": user.id, "username": user.username, "reason": "grant_scope_insufficient"}]
+    assert _rule_ids(user) == set()
+    assert user.group_list == [org_a.id, org_b.id]
+
+
+def test_scoped_actor_can_grant_rule_on_managed_org():
+    org_a = _local_group("batch-grant-ok-a")
+    org_b = _local_group("batch-grant-ok-b")
+    rule_b = _rule("batch-grant-ok-b-rule", org_b)
+    user = _local_user("batch-grant-ok-user", [org_a.id, org_b.id])
+    actor = _scoped_actor([org_b.id])
+
+    resp = _req(actor, {"user_ids": [user.id], "rule_ids": [rule_b.id]})
+    body = _body(resp)
+    user.refresh_from_db()
+
+    assert resp.status_code == 200
+    assert body["data"]["success_ids"] == [user.id]
+    assert body["data"]["failed"] == []
+    assert _rule_ids(user) == {rule_b.id}

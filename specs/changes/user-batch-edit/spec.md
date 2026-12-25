@@ -38,11 +38,11 @@ CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会
 - 规则按组织生效。冲突定义为：同一用户、同一组织、同一应用，已有不同规则。用该组织+应用上已有的 `UserRule` 判断，即使用户当前已不在该组织。离开组织后留下的 `UserRule` 仍算冲突。本次不清理这些残留规则。
 - 当前界面约定每个组织每个应用一条规则。相同授予跳过。覆盖只替换冲突的那条组织+应用规则。
 - 混合批次：先排除硬失败用户。若剩余用户有冲突且未确认覆盖，剩余用户全部不写并返回冲突详情。确认覆盖后写入剩余用户。硬失败用户仍然失败。
-- 应用角色没有互斥。同步用户可以追加本地组织。本地用户不能加入同步组织。复用 `_validate_target_user_permission`、`_resolve_synced_user_groups`、`_validate_local_user_group_changes`、`_validate_group_scope_for_request`、`sanitize_submitted_roles`。
+- 应用角色没有互斥。同步用户可以追加本地组织。本地用户不能加入同步组织。复用 `_validate_target_user_permission`、`_resolve_synced_user_groups`、`_validate_local_user_group_changes`、`_validate_group_scope_for_request`、`sanitize_submitted_roles`。提交规则时，即使未追加组织，也要校验操作者能管理每条规则所属组织；不能管理则该用户硬失败 `grant_scope_insufficient`，不写规则。
 - 跨页勾选必须可用。现有批量启用、禁用、解锁、解绑 OTP、删除改为使用跨页 `selectedRowKeys`，删除的同步源检查也跨页生效。列表有勾选时显示「清空已选」，无勾选时不渲染；点击后清空全部跨页勾选。
 - 不设批量人数上限。
 - 审计写一条有界批次汇总，风格对齐 `change_status`。不写逐用户编辑日志，不写 payload。
-- 前端新建批量抽屉，复用组织选择的 `RoleTransfer` group 模式、`UserRolePermissionTab`、`UserInstancePermissionTab`。不复用单用户 `UserModal` 保存路径。抽屉顶部显示本次已选人数，点查看打开名单弹窗。弹窗用表格列出用户名和姓名，名单与跨页 `selectedRowKeys` 一致，并可从操作列移除用户。提交后若返回冲突，弹出覆盖或放弃。全部成功时用 message.success 提示并关闭抽屉，不再弹出结果确认框。硬失败用 message.error 列出失败原因。
+- 前端新建批量抽屉，复用组织选择的 `RoleTransfer` group 模式、`UserRolePermissionTab`、`UserInstancePermissionTab`。不复用单用户 `UserModal` 保存路径。抽屉顶部显示本次已选人数，点查看打开名单弹窗。弹窗用表格列出用户名和姓名，名单与跨页 `selectedRowKeys` 一致，并可从操作列移除用户。提交后若返回冲突，弹出覆盖或放弃，并同时列出同批硬失败用户。全部成功时用 message.success 提示并关闭抽屉，不再弹出结果确认框。硬失败用 message.error 列出用户名和可读原因，不展示机器码。部分成功时不关闭抽屉、不清空勾选。
 
 ### API
 
@@ -68,7 +68,7 @@ CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会
   "data": {
     "total": 2,
     "success_ids": [1],
-    "failed": [{"id": 2, "reason": "no_permission"}],
+    "failed": [{"id": 2, "username": "bob", "reason": "no_permission"}],
     "conflicts": [],
     "pending_user_ids": [],
     "overwrite_required": false
@@ -76,7 +76,7 @@ CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会
 }
 ```
 
-剩余用户存在冲突且未确认覆盖时：`success_ids` 为空，`overwrite_required` 为 true，`conflicts` 列出用户、组织、应用、当前规则和本次规则。硬失败用户仍在 `failed` 中。此时剩余用户的组织、角色、规则均不写。
+剩余用户存在冲突且未确认覆盖时：`success_ids` 为空，`overwrite_required` 为 true，`conflicts` 列出用户、组织、应用、当前规则和本次规则。硬失败用户仍在 `failed` 中，界面一并展示。此时剩余用户的组织、角色、规则均不写。
 
 ## Testing Decisions
 
@@ -92,6 +92,8 @@ CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会
 - 同步用户可以追加本地组织。
 - 本地用户不能追加同步组织。
 - 无权编辑的目标用户失败。
+- 作用域管理员不能给其未管理组织授予实例规则；能管理该组织时可以授予。
+- 前端失败项展示用户名和翻译后的原因；部分成功不关闭抽屉；冲突弹窗列出同批硬失败。
 - 身份字段被拒绝，身份保持不变。
 - 前端：跨页勾选、抽屉三个页签、已选用户预览、冲突对话框。
 
@@ -120,4 +122,6 @@ CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会
 11. 列表第 1 页勾选用户后翻到第 2 页再勾选，批量操作包含两页用户。删除时若跨页选中含同步用户，前端拦截。
 12. 跨页勾选后打开批量编辑抽屉，点查看能在表格中看到全部已选用户的用户名和姓名，不只当前页。从弹窗操作列移除某人后，该用户不再参与本次批量编辑，列表勾选同步取消。
 13. 列表无勾选时不显示「清空已选」。勾选后出现该按钮，点击后全部勾选清空，按钮消失。
-14. 批量编辑全部成功后出现成功提示，不出现结果确认弹窗。规则冲突时弹出冲突原因，并可放弃或覆盖。
+14. 批量编辑全部成功后出现成功提示，不出现结果确认弹窗。规则冲突时弹出冲突原因，并可放弃或覆盖。同批硬失败用户和原因也出现在该冲突流程中。
+15. 部分用户成功、部分硬失败时，抽屉保持打开，已选用户不清空，失败项显示用户名和可读原因。
+16. 操作者只管理组织 A，目标用户同时属于 A 和 B。仅授予 B 上的实例规则时，该用户失败，规则不写。操作者管理 B 时同一授予成功。

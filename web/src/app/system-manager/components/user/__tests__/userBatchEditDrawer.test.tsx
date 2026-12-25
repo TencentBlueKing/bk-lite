@@ -341,14 +341,14 @@ describe('UserBatchEditDrawer', () => {
     expect(messageSuccess).toHaveBeenCalledWith('common.updateSuccess');
   });
 
-  it('shows hard-fail reasons in a message instead of a result dialog', async () => {
+  it('shows username and translated hard-fail reasons without closing the drawer', async () => {
     const user = userEvent.setup();
     const onClose = vi.fn();
     const onSuccess = vi.fn();
     batchUpdateUsers.mockResolvedValue({
       total: 2,
       success_ids: [1],
-      failed: [{ id: 21, reason: 'no permission' }],
+      failed: [{ id: 21, username: 'bob', reason: 'no_permission' }],
       conflicts: [],
       pending_user_ids: [],
       overwrite_required: false,
@@ -371,12 +371,62 @@ describe('UserBatchEditDrawer', () => {
     await user.click(screen.getByRole('button', { name: 'common.confirm' }));
 
     await waitFor(() => {
-      expect(onSuccess).toHaveBeenCalledTimes(1);
-      expect(onClose).toHaveBeenCalledTimes(1);
+      expect(messageError).toHaveBeenCalledWith(
+        'system.user.batchEdit.resultSummary:1,1,2 system.user.batchEdit.failedItem:bob,21,system.user.batchEdit.failedReasons.noPermission',
+      );
     });
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByTestId('batch-edit-selected-users').textContent).toContain('system.user.batchEdit.selectedUsers:2');
     expect(screen.queryByTestId('batch-edit-result')).toBeNull();
-    expect(messageError).toHaveBeenCalledWith(
-      'system.user.batchEdit.resultSummary:1,1,2 system.user.batchEdit.failedItem:21,no permission',
+  });
+
+  it('lists same-batch hard fails in the conflict dialog', async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    const onSuccess = vi.fn();
+    batchUpdateUsers.mockResolvedValue({
+      total: 2,
+      success_ids: [],
+      failed: [{ id: 21, username: 'bob', reason: 'grant_scope_insufficient' }],
+      conflicts: [{
+        user_id: 1,
+        username: 'alice',
+        group_id: 10,
+        app: 'cmdb',
+        current_rule_id: 1,
+        current_rule_name: 'old-rule',
+        submitted_rule_id: 2,
+        submitted_rule_name: 'new-rule',
+      }],
+      pending_user_ids: [1],
+      overwrite_required: true,
+    });
+
+    render(
+      <UserBatchEditDrawer
+        open
+        userIds={['1', '21']}
+        selectedUsers={selectedUsers}
+        treeData={[{ key: '10', title: 'Org A' }]}
+        onClose={onClose}
+        onSuccess={onSuccess}
+        onRemoveUser={vi.fn()}
+      />,
     );
+
+    await user.click(screen.getByText('select-org'));
+    expect(await screen.findByText('selected-orgs:10')).toBeTruthy();
+    await user.click(screen.getByRole('button', { name: 'common.confirm' }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('batch-edit-conflict-dialog')).toBeTruthy();
+    });
+    expect(screen.getByText('system.user.batchEdit.conflictItem:alice,cmdb,old-rule,new-rule')).toBeTruthy();
+    expect(screen.getByTestId('batch-edit-conflict-failed').textContent).toContain(
+      'system.user.batchEdit.failedItem:bob,21,system.user.batchEdit.failedReasons.grantScopeInsufficient',
+    );
+    expect(onSuccess).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
