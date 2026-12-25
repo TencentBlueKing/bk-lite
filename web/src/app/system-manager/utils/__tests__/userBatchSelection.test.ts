@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rememberSelectedUsers, selectedUsersFromKeys } from '../userBatchSelection';
+import { previewSelectedUsers, rememberSelectedUsers, selectedUsersFromKeys } from '../userBatchSelection';
 
 interface Row {
   key: string;
@@ -28,5 +28,19 @@ describe('userBatchSelection', () => {
     const selected = rememberSelectedUsers(new Map(), ['1'], pageOne);
     const next = rememberSelectedUsers(selected, [], pageOne);
     expect(selectedUsersFromKeys(next, [])).toEqual([]);
+  });
+
+  it('lists every selected user id, including users remembered from earlier pages', () => {
+    expect(previewSelectedUsers(
+      ['1', '21', '99'],
+      [
+        { key: '1', username: 'alice', display_name: 'Alice' },
+        { key: '21', username: 'bob', name: 'Bob' },
+      ],
+    )).toEqual([
+      { key: '1', username: 'alice', displayName: 'Alice' },
+      { key: '21', username: 'bob', displayName: 'Bob' },
+      { key: '99', username: '99', displayName: '' },
+    ]);
   });
 });

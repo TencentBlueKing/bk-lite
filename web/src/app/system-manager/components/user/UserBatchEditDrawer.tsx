@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Modal, Tabs, message } from 'antd';
+import type { ColumnsType } from 'antd/es/table';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import { useTranslation } from '@/utils/i18n';
 import usePermissions from '@/hooks/usePermissions';
@@ -11,6 +12,7 @@ import RoleTransfer from '@/app/system-manager/components/user/roleTransfer';
 import UserRolePermissionTab from '@/app/system-manager/components/user/userRolePermissionTab';
 import UserInstancePermissionTab from '@/app/system-manager/components/user/userInstancePermissionTab';
 import CompactEmptyState from '@/components/compact-empty-state';
+import CustomTable from '@/components/custom-table';
 import { USER_EDIT_DRAWER_WIDTH, USER_FORM_NOTICE } from '@/app/system-manager/components/user/userDrawerVisual';
 import { useUserApi } from '@/app/system-manager/api/user/index';
 import { useGroupApi } from '@/app/system-manager/api/group/index';
@@ -30,6 +32,7 @@ import {
   replaceApp,
   type RuleAssignments,
 } from '@/app/system-manager/utils/ruleAssignments';
+import { previewSelectedUsers, type SelectedUserPreview } from '@/app/system-manager/utils/userBatchSelection';
 import type { BatchUpdateUsersResponse, UserDataType } from '@/app/system-manager/types/user';
 import type { TreeSelectNode } from '@/app/system-manager/utils/userFormUtils';
 
@@ -42,6 +45,7 @@ interface UserBatchEditDrawerProps {
   treeData: TreeDataNode[];
   onClose: () => void;
   onSuccess: () => void;
+  onRemoveUser: (userId: React.Key) => void;
 }
 
 const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
@@ -51,6 +55,7 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
   treeData,
   onClose,
   onSuccess,
+  onRemoveUser,
 }) => {
   const { t } = useTranslation();
   const { clientData } = useClientData();
@@ -74,8 +79,8 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
   const [roleTreeData, setRoleTreeData] = useState<TreeDataNode[]>([]);
   const [roleLoading, setRoleLoading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [result, setResult] = useState<BatchUpdateUsersResponse | null>(null);
   const [conflictResult, setConflictResult] = useState<BatchUpdateUsersResponse | null>(null);
+  const [selectedUsersOpen, setSelectedUsersOpen] = useState(false);
 
   const canViewRules = hasDataRulePermission(['View']);
   const canAddRules = hasDataRulePermission(['Add']);
@@ -95,9 +100,42 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
     const groupMap = new Map(flattenTreeSelectNodes(filteredTreeData).map((node) => [String(node.key), node]));
     return selectedGroups.map((id) => groupMap.get(String(id))).filter(Boolean) as TreeSelectNode[];
   }, [filteredTreeData, selectedGroups]);
+  const selectedUserPreview = useMemo(
+    () => previewSelectedUsers(userIds, selectedUsers),
+    [selectedUsers, userIds],
+  );
+  const selectedUserColumns = useMemo<ColumnsType<SelectedUserPreview>>(
+    () => [
+      {
+        title: t('system.user.table.username'),
+        dataIndex: 'username',
+      },
+      {
+        title: t('system.user.table.lastName'),
+        dataIndex: 'displayName',
+      },
+      {
+        title: t('system.permission.actions'),
+        key: 'action',
+        width: 80,
+        render: (_: unknown, user: SelectedUserPreview) => (
+          <Button
+            type="link"
+            danger
+            className="h-auto p-0 text-[13px]"
+            onClick={() => onRemoveUser(user.key)}
+          >
+            {t('system.user.batchEdit.removeUser')}
+          </Button>
+        ),
+      },
+    ],
+    [onRemoveUser, t],
+  );
 
   useEffect(() => {
     if (!open) {
+      setSelectedUsersOpen(false);
       return;
     }
     setActiveTab('orgs');
@@ -106,8 +144,8 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
     setOrganizationRoleIds([]);
     setOrganizationRoleSourceMap({});
     setRuleAssignments({});
-    setResult(null);
     setConflictResult(null);
+    setSelectedUsersOpen(false);
   }, [open]);
 
   useEffect(() => {
@@ -199,9 +237,26 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
         return;
       }
       setConflictResult(null);
-      setResult(response);
+      if (response.failed.length === 0) {
+        message.success(t('common.updateSuccess'));
+        onSuccess();
+        onClose();
+        return;
+      }
+      message.error([
+        t('system.user.batchEdit.resultSummary', undefined, {
+          success: String(response.success_ids.length),
+          failed: String(response.failed.length),
+          total: String(response.total),
+        }),
+        ...response.failed.map((item) => t('system.user.batchEdit.failedItem', undefined, {
+          id: String(item.id),
+          reason: item.reason,
+        })),
+      ].join(' '));
       if (response.success_ids.length > 0) {
         onSuccess();
+        onClose();
       }
     } catch {
       message.error(t('common.operationFailed'));
@@ -235,6 +290,19 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
         )}
       >
         <p className={USER_FORM_NOTICE}>{t('system.user.batchEdit.appendOnlyHint')}</p>
+        <div className="mb-3 flex shrink-0 items-center justify-between gap-3" data-testid="batch-edit-selected-users">
+          <span className="text-[13px] text-[var(--color-text-1)]">
+            {t('system.user.batchEdit.selectedUsers', undefined, { count: String(selectedUserPreview.length) })}
+          </span>
+          <Button
+            type="link"
+            className="h-auto px-0"
+            data-testid="batch-edit-view-selected-users"
+            onClick={() => setSelectedUsersOpen(true)}
+          >
+            {t('system.user.batchEdit.viewSelectedUsers')}
+          </Button>
+        </div>
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}
@@ -324,6 +392,37 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
         />
       </Drawer>
       <Modal
+        open={selectedUsersOpen}
+        title={t('system.user.batchEdit.selectedUsersTitle')}
+        width={640}
+        centered
+        destroyOnHidden
+        onCancel={() => setSelectedUsersOpen(false)}
+        footer={(
+          <div className="flex justify-end gap-2">
+            <Button data-testid="batch-edit-selected-users-cancel" onClick={() => setSelectedUsersOpen(false)}>
+              {t('common.cancel')}
+            </Button>
+            <Button type="primary" onClick={() => setSelectedUsersOpen(false)}>
+              {t('common.confirm')}
+            </Button>
+          </div>
+        )}
+      >
+        <div data-testid="batch-edit-selected-users-dialog">
+          <CustomTable
+            size="small"
+            pagination={false}
+            autoScrollX={false}
+            tableLayout="fixed"
+            rowKey="key"
+            scroll={{ y: 320 }}
+            dataSource={selectedUserPreview}
+            columns={selectedUserColumns}
+          />
+        </div>
+      </Modal>
+      <Modal
         open={Boolean(conflictResult)}
         title={t('system.user.batchEdit.conflictTitle')}
         centered
@@ -363,52 +462,6 @@ const UserBatchEditDrawer: React.FC<UserBatchEditDrawerProps> = ({
                 </li>
               ))}
             </ul>
-          </div>
-        ) : null}
-      </Modal>
-      <Modal
-        open={Boolean(result)}
-        title={t('system.user.batchEdit.resultTitle')}
-        destroyOnHidden
-        onCancel={() => {
-          setResult(null);
-          onClose();
-        }}
-        onOk={() => {
-          setResult(null);
-          onClose();
-        }}
-        footer={(
-          <div className="flex justify-end">
-            <Button
-              type="primary"
-              onClick={() => {
-                setResult(null);
-                onClose();
-              }}
-            >
-              {t('common.confirm')}
-            </Button>
-          </div>
-        )}
-      >
-        {result ? (
-          <div className="flex flex-col gap-2 text-sm text-[var(--color-text-1)]" data-testid="batch-edit-result">
-            <p className="mb-0">{t('system.user.batchEdit.resultSummary', undefined, {
-              success: String(result.success_ids.length),
-              failed: String(result.failed.length),
-              total: String(result.total),
-            })}</p>
-            {result.failed.length > 0 ? (
-              <ul className="mb-0 list-disc pl-5">
-                {result.failed.map((item) => (
-                  <li key={item.id}>{t('system.user.batchEdit.failedItem', undefined, {
-                    id: String(item.id),
-                    reason: item.reason,
-                  })}</li>
-                ))}
-              </ul>
-            ) : null}
           </div>
         ) : null}
       </Modal>

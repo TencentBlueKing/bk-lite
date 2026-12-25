@@ -210,6 +210,10 @@ const User: React.FC = () => {
   const canDeleteUser = hasPermission(['Delete User']);
   const hasBatchActions = canEditUser || canDeleteUser;
   const canBatchUnbindOtp = otpEnabled && selectedUsers.some((user) => user.has_otp);
+  const handleClearSelected = useCallback(() => {
+    setSelectedRowKeys([]);
+    setBatchEditOpen(false);
+  }, [setSelectedRowKeys]);
 
   return (
     <>
@@ -274,7 +278,7 @@ const User: React.FC = () => {
                             <Menu.Item key="batch-edit">
                               <PermissionWrapper requiredPermissions={['Edit User']}>
                                 <Button type="text" className="w-full" onClick={() => setBatchEditOpen(true)}>
-                                  {t('system.user.batchEdit.title')}
+                                  {t('common.edit')}
                                 </Button>
                               </PermissionWrapper>
                             </Menu.Item>
@@ -335,6 +339,11 @@ const User: React.FC = () => {
                       </Button>
                     </Dropdown>
                   )}
+                  {selectedRowKeys.length > 0 ? (
+                    <Button data-testid="user-list-clear-selected" onClick={handleClearSelected}>
+                      {t('system.user.clearSelected')}
+                    </Button>
+                  ) : null}
                   <PermissionWrapper requiredPermissions={['Add User']}>
                     <Button type="primary" icon={<PlusOutlined />} onClick={() => openUserModal('add')}>
                       {t('common.new')}
@@ -388,6 +397,13 @@ const User: React.FC = () => {
         selectedUsers={selectedUsers}
         treeData={treeData}
         onClose={() => setBatchEditOpen(false)}
+        onRemoveUser={(userId) => {
+          const next = selectedRowKeys.filter((key) => String(key) !== String(userId));
+          setSelectedRowKeys(next);
+          if (next.length === 0) {
+            setBatchEditOpen(false);
+          }
+        }}
         onSuccess={() => {
           setSelectedRowKeys([]);
           fetchUsers({ search: searchValue, page: currentPage, page_size: pageSize });
