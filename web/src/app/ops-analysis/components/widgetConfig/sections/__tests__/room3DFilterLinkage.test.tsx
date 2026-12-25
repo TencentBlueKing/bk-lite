@@ -1,4 +1,5 @@
 import React from 'react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 
@@ -53,6 +54,20 @@ describe('Room3DFilterLinkage', () => {
 
   afterEach(() => {
     cleanup();
+  });
+
+  it('keeps the room linked after mouse and keyboard attempts to turn it off', async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Room3DFilterLinkage definitions={[savedRoom()]} />);
+    const toggle = screen.getByRole('switch');
+    await user.click(toggle);
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    await user.keyboard('[Space]');
+    expect(toggle.getAttribute('aria-checked')).toBe('true');
+    rerender(<Room3DFilterLinkage definitions={[savedRoom({ name: '新机房' })]} />);
+    expect(screen.getByText('新机房')).toBeTruthy();
+    expect(screen.getByText('已联动')).toBeTruthy();
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
   });
 
   it('shows the room filter linked and keeps the switch on and disabled', () => {

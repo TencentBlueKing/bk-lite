@@ -45,6 +45,7 @@ const Room3DFilterLinkage: React.FC<Room3DFilterLinkageProps> = ({
 
   return (
     <FilterBindingPanel
+      readOnly
       definitions={displayDefinitions}
       dataSourceParams={dataSourceParams}
       filterBindings={{ [ROOM3D_FILTER_ID]: true }}
