@@ -66,7 +66,8 @@ def test_list_returns_internal_schema_with_view_permission():
     endpoint = next(item for item in patch_service["endpoints"] if item["path"] == "patch-mgmt/module-data")
     assert endpoint["method"] == "GET"
     assert "team" not in endpoint["request_schema"]["properties"]
-    assert endpoint["response_schema"] is None
+    target = endpoint["response_schema"]["properties"]["data"]["properties"]["items"]["items"]
+    assert target["properties"]["name"]["description"] == "补丁目标名称"
 
 
 def test_list_matches_live_gateway_docs(client):

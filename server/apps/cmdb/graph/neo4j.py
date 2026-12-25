@@ -448,6 +448,8 @@ class Neo4jClient:
             sql_str += order_clause
         else:
             sql_str += f" ORDER BY n.{order} {order_type}" if order else f" ORDER BY ID(n) {order_type}"
+            if page and label == INSTANCE and order and order != "inst_uuid":
+                sql_str += ", ID(n) ASC"
 
         count_str = f"MATCH (n{label_str}) {params_str} RETURN COUNT(n) AS count"
         count = None
@@ -1246,6 +1248,8 @@ class Neo4jClient:
         created: str = "",
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        page: int | None = None,
+        page_size: int = 20,
     ):
         """全文检索。签名与 FalkorDB 及 InstanceManage.fulltext_search 对齐。"""
         where_clause, query_params = self._full_text_where(
@@ -1256,7 +1260,15 @@ class Neo4jClient:
             case_sensitive=case_sensitive,
             permission_params_dict=permission_params_dict,
         )
-        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"
+        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause}"
+        if page is not None:
+            if type(page) is not int or type(page_size) is not int or page < 1 or not 1 <= page_size <= 500:
+                raise BaseAppException("invalid pagination")
+            count = self.session.run(query + " RETURN COUNT(n) AS total", **query_params).single()
+            start = (page - 1) * page_size
+            rows = self.session.run(query + f" RETURN n ORDER BY ID(n) SKIP {start} LIMIT {page_size}", **query_params)
+            return {"count": int(count["total"]) if count else 0, "page": page, "page_size": page_size, "items": self.entity_to_list(rows)}
+        query += " RETURN n"
         objs = self.session.run(query, **query_params)
         return self.entity_to_list(objs)
 

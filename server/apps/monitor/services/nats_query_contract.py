@@ -43,6 +43,8 @@ def normalize_bool(value, field_name: str):
 
 
 def normalize_time_value(value, field_name: str):
+    if isinstance(value, datetime):
+        return value
     if value in (None, ""):
         raise ValueError(f"{field_name} 不能为空")
     if isinstance(value, (int, float)):

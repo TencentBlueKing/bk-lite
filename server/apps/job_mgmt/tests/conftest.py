@@ -26,3 +26,20 @@ def su_client(api_client, authenticated_user):
     authenticated_user.is_superuser = True
     api_client.cookies["current_team"] = "1"
     return api_client
+
+
+@pytest.fixture
+def miss_first_job_replay(monkeypatch):
+    """模拟并发提交预查时尚未看到首个请求，实际插入仍由数据库唯一约束裁决。"""
+    from apps.job_mgmt import nats_api
+
+    def install():
+        original = nats_api._script_execute_idempotent_response
+
+        def miss_once(*args, **kwargs):
+            monkeypatch.setattr(nats_api, "_script_execute_idempotent_response", original)
+            return None
+
+        monkeypatch.setattr(nats_api, "_script_execute_idempotent_response", miss_once)
+
+    return install

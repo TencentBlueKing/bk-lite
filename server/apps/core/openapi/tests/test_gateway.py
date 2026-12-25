@@ -221,7 +221,7 @@ def captured_cmdb(monkeypatch):
 
     def fake(**kwargs):
         captured.update(kwargs)
-        return {"count": 0, "items": []}
+        return {"count": 0, "items": [], "page": kwargs["page"], "page_size": kwargs["page_size"]}
 
     monkeypatch.setattr(endpoint, "func", fake)
     return captured
@@ -377,3 +377,31 @@ def test_unrecognized_business_code_does_not_change_http_contract(client, monkey
     response = client.get(PATCH_URL, {"module": "patch_target", "group_id": 1}, **bearer(token))
     assert response.status_code == 400
     assert response.json()["code"] == "BUSINESS_REJECTED"
+
+
+def test_module_data_pages_follow_trusted_anchor(client, monkeypatch):
+    from apps.cmdb.nats import nats
+
+    def scope(user_info, model_id):
+        assert model_id == "host"
+        return {user_info["team"]: {}}
+
+    def search(model, group, page, size, permissions, query, ids):
+        assert page == 2 and size == 1
+        if group not in permissions:
+            return [], 0
+        return [{"inst_uuid": f"host-{group}", "inst_name": "web", "ip_addr": "192.0.2.1"}], 2
+
+    monkeypatch.setattr(nats, "_build_nats_permission_map", scope)
+    monkeypatch.setattr(nats, "_search_instances", search)
+    for team in (7, 8):
+        _, token = create_api_tenant(team, username=f"module-{team}")
+        params = {"module": "instances", "child_module": "host", "page": 2, "page_size": 1, "group_id": 7, "team": 7}
+        response = client.get(CMDB_URL, params, **bearer(token))
+        assert response.status_code == 200
+        assert response.json()["data"] == {
+            "count": 2 if team == 7 else 0,
+            "page": 2,
+            "page_size": 1,
+            "items": [{"id": "host-7", "name": "web", "ip": "192.0.2.1"}] if team == 7 else [],
+        }

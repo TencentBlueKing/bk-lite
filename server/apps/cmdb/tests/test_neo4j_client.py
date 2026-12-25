@@ -627,3 +627,25 @@ def test_conditional_delete_guards_identity_owner_and_heartbeat(records, deleted
     for field in ("model_id", "inst_uuid", "collect_task", "collect_time"):
         assert f"n.{field} = ${field}" in c.session.last_query
     assert "DETACH DELETE n RETURN deleted_id" in c.session.last_query
+
+
+def test_full_text_page_applies_identical_permissions_to_count_and_data(monkeypatch):
+    monkeypatch.setattr("apps.cmdb.graph.neo4j.ExcludeFieldsCache.get_exclude_fields", lambda: [])
+    node = FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})
+
+    def factory(query, _params):
+        return [{"total": 2}] if "COUNT(n)" in query else [(node,)]
+
+    client = _client(result_factory=factory)
+    out = client.full_text("h", permission_params="n.organization IN $list1", permission_params_dict={"list1": [7]}, page=2, page_size=1)
+    assert out["count"] == 2 and out["items"][0]["inst_name"] == "h1"
+    (count, count_args), (data, data_args) = client.session.calls
+    assert count.split(" RETURN ")[0] == data.split(" RETURN ")[0]
+    assert count_args == data_args and data_args["list1"] == [7]
+    assert "ORDER BY ID(n) SKIP 1 LIMIT 1" in data
+
+
+def test_instance_page_breaks_attribute_ties_by_id():
+    client = _client([])
+    client.query_entity("instance", [], page={"skip": 0, "limit": 2}, order="inst_name", include_count=False)
+    assert ", ID(n) ASC SKIP 0 LIMIT 2" in client.session.calls[-1][0]

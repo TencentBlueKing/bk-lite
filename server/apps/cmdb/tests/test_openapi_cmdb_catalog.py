@@ -183,3 +183,30 @@ def test_model_associations_forged_team_is_rejected(tenants, catalog):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+@pytest.mark.parametrize(
+    "path,params,key",
+    [
+        ("models", {}, "model_id"),
+        ("classifications", {}, "classification_id"),
+        ("model-attributes", {"model_id": "host-a"}, "attr_id"),
+        ("model-associations", {"model_id": "host-a"}, "model_asst_id"),
+    ],
+)
+def test_paged_catalog_matches_authorized_legacy_result(tenants, catalog, path, params, key):
+    url = f"/openapi/v1/cmdb/{path}"
+    for tenant in (tenants.a, tenants.b):
+        client = APIClient()
+        client.credentials(**auth(tenant.token))
+        legacy = client.get(url, params)
+        if tenant is tenants.b and params:
+            assert client.get(url, {**params, "page": 1}).status_code == legacy.status_code == 400
+            continue
+        rows = legacy.json()["data"]
+        assert rows
+        for index, expected in enumerate(sorted(rows, key=lambda row: row[key]), start=1):
+            response = client.get(url, {**params, "page": index, "page_size": 1})
+            assert response.status_code == 200
+            assert response.json()["data"] == {"count": len(rows), "page": index, "page_size": 1, "items": [expected]}
+        assert not client.get(url, {**params, "page": len(rows) + 1, "page_size": 1}).json()["data"]["items"]

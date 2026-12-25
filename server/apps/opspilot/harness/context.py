@@ -47,7 +47,8 @@ def _history(request, anthropic):
 
 
 class Context:
-    def __init__(self, request, evidence=()):
+    def __init__(self, request, evidence=(), *, registry=None):
+        self.registry = registry
         self.request = request
         self.anthropic = request.protocol_type == "anthropic"
         self.history = _history(request, self.anthropic)
@@ -90,10 +91,18 @@ class Context:
         system = payload.get("system") or [m for m in messages[:current] if m["role"] == "system"]
         system_text = system if isinstance(system, str) else "\n".join(str(m.get("text") or m.get("content") or "") for m in system)
         segments = split_system_text(system_text, self.request.model)
-        segments["tools"] = tokens(payload["tools"]) if payload.get("tools") else 0
         sizes = [estimate(m) for m in self.history]
         total = sum(sizes) + sum(segments.values()) + sum(estimate(m) for m in messages[current:])
         target = min(self.threshold, self.limit) if self.request.compaction_enabled else self.limit
+        schemas = payload.get("tools") or []
+        count = len(schemas)
+        if self.registry is not None and schemas:
+            # 先允许裁掉历史对话，避免同一段旧历史迫使每轮都移除刚发现的定义。
+            available = target - total + sum(sizes[: self.evictable])
+            segments["tools"] = self.registry.fit(schemas, tokens, available)
+        else:
+            segments["tools"] = tokens(schemas) if schemas else 0
+        total += segments["tools"]
         start = 0
         while start < self.evictable and total > target:
             total -= sizes[start]
@@ -102,7 +111,7 @@ class Context:
                 total -= sizes[start]
                 start += 1
         # Evict only complete exchanges. Keep the user's request and latest tool results paired.
-        compacted = start > 0
+        compacted = start > 0 or len(schemas) < count
         while total > target and current + 3 < len(messages):
             end = current + 2
             if messages[current + 1]["role"] != "assistant":

@@ -21,6 +21,8 @@ def test_module_data_returns_target_instances_and_supports_pagination():
 
     assert result == {
         "count": 2,
+        "page": 2,
+        "page_size": 1,
         "items": [{"id": second.id, "name": "host-b"}],
     }
     assert first.id < second.id

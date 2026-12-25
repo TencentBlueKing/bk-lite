@@ -46,13 +46,21 @@ def test_offloaded_result_to_local_execution_tools():
         sandbox.close()
 
 
+def _pdf_bytes():
+    import pymupdf
+
+    with pymupdf.open() as doc:
+        doc.new_page().insert_text((50, 50), "Sandbox PDF")
+        return doc.tobytes()
+
+
 @pytest.mark.parametrize("type_args", [{"file_type": "pdf"}, {}], ids=["explicit", "inferred"])
 def test_attachment_tool_publishes_sandbox_bytes(mocker, type_args):
     import importlib
 
     module = importlib.import_module("apps.opspilot.metis.llm.tools.attachment.generate_attachment")
     sandbox = MagicMock()
-    sandbox.read_workspace_file.return_value = b"%PDF-document"
+    sandbox.read_workspace_file.return_value = _pdf_bytes()
     asset = SimpleNamespace(attachment_id="a", filename="report.pdf", mime_type="application/pdf", id=5)
     mocker.patch.object(module, "build_workflow_attachment_id", return_value="a")
     create = mocker.patch.object(module, "create_workflow_attachment_asset", return_value=asset)
@@ -63,7 +71,7 @@ def test_attachment_tool_publishes_sandbox_bytes(mocker, type_args):
     )
     assert result["file_url"] == "/download"
     assert create.call_args.kwargs["filename"] == "report.pdf"
-    assert create.call_args.kwargs["content_bytes"] == b"%PDF-document"
+    assert create.call_args.kwargs["content_bytes"] == sandbox.read_workspace_file.return_value
     sandbox.read_workspace_file.assert_called_once_with("/workspace/report.pdf")
 
 
@@ -151,7 +159,7 @@ def test_real_sandbox_to_attachment_preserves_binary(mocker, type_args):
     module = importlib.import_module("apps.opspilot.metis.llm.tools.attachment.generate_attachment")
     sandbox = PythonSandbox()
     try:
-        payload = bytes(range(256)) * 500
+        payload = _pdf_bytes()
         sandbox.write_workspace_file(sandbox.workspace + "/report.pdf", payload)
         asset = SimpleNamespace(attachment_id="a", filename="report.pdf", mime_type="application/pdf", id=5)
         mocker.patch.object(module, "build_workflow_attachment_id", return_value="a")
@@ -423,6 +431,7 @@ def test_ppt_master_materializes_and_exports_in_local_workspace(mocker, tmp_path
     from pathlib import Path
 
     from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
+    from apps.opspilot.services.attachment_verification import verify_document
     from apps.opspilot.services.ppt_master_runtime import discard_ppt_run, inspect_ppt_run, materialize_ppt_export, newest_export_pptx
 
     monkeypatch.setenv("OPSPILOT_PPT_TMP_ROOT", str(tmp_path))
@@ -446,7 +455,9 @@ def test_ppt_master_materializes_and_exports_in_local_workspace(mocker, tmp_path
         execution = mocker.spy(sandbox, "execute_command")
         assert materialize_ppt_export(sandbox, Path(directory)) == "exported", execution.spy_return.output
         host_exec.assert_not_called()
+        mocker.stop(host_exec)
         data = newest_export_pptx(Path(directory)).read_bytes()
+        verify_document(data, "pptx", expected={"slides": 3})
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             slides = [name for name in archive.namelist() if name.startswith("ppt/slides/slide") and name.endswith(".xml")]
             assert len(slides) == 3

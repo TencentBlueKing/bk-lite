@@ -155,9 +155,12 @@ def _install_trend_handler(monkeypatch, query_range, instances=None):
         def order_by(self, *_args):
             return self
 
+        def distinct(self):
+            return self
+
     class _Authorized:
         def filter(self, **_kwargs):
-            return instances
+            return _QS(instances)
 
     class _VM:
         def query_range(self, query, start, end, step):
@@ -331,3 +334,85 @@ def test_vm_error_returns_stable_message_and_omits_body(monkeypatch, caplog):
     assert sentinel not in record.getMessage()
     assert sentinel not in caplog.text
     assert not [item for item in caplog.records if item.levelno >= logging.ERROR]
+
+
+def test_report_trend_covers_all_partitions_but_not_other_tenants(monkeypatch):
+    from apps.monitor.nats import monitor as nm
+
+    instances = [SimpleNamespace(id=f"node-{i}") for i in range(65)]
+    windows = []
+
+    def query_range(query, start, end, step):
+        windows.append((start, end, step))
+        rows = [_points(host.id, f"/data-{part}", 96, 1) for host in instances for part in range(4)]
+        rows.extend([rows[0], _points("unauthorized", "/", 100, 0)])
+        return {"status": "success", "data": {"result": rows}}
+
+    _install_trend_handler(monkeypatch, query_range, instances)
+    result = nm.summarize_metric_trend({"monitor_obj_id": 12, "metric": "disk_used_percent", "report": True}, user_info={"user": "alice", "team": 2})
+    assert result["result"] is True
+    assert len(windows) == 2 and len(set(windows)) == 1
+    start, end, step = windows[0]
+    assert end - start == 14 * 86400
+    assert step == result["data"]["sample_step"] == "2h"
+    budget = nm.Metrics._prepare_range_budget(int(start * 1000), int(end * 1000), step)
+    assert budget["points_per_series"] * budget["limits"]["series"] <= budget["limits"]["total_points"]
+    data = result["data"]
+    assert "unauthorized" not in json.dumps(data)
+    assert data["instance_count"] == data["risk_host_count"] == data["analyzed_count"] == 65
+    assert data["hit_count"] == len(data["rows"]) == 260
+    assert data["missing_count"] == 0
+    assert data["omitted_count"] == 0
+    assert data["partial"] is False
+    assert data["threshold"] == 100
+    assert data["horizon_days"] == 7
+    assert data["rows"][0]["days_to_threshold"] == 4
+
+
+def test_trend_report_counts_missing_separately_from_no_risk():
+    targets = [f"node-{i}" for i in range(800)]
+    series = [_points(host, "/", 10, 0.1) for host in targets[:750]]
+    series.extend(
+        [
+            {"metric": {"instance_id": targets[750]}, "values": [[1, "99"]]},
+            {"metric": {"instance_id": targets[751]}, "values": [[1, "nan"], [2, "inf"]]},
+            {"metric": {"instance_id": targets[752]}, "values": [[1, "32"], [1, "33"]]},
+            {"metric": {"instance_id": targets[1], "path": "/var"}, "values": [[1, "99"]]},
+        ]
+    )
+    result = summarize_trend_rows(series, threshold=100, horizon_days=7, report_ids=targets)
+    assert result["instance_count"] == 800
+    assert result["analyzed_count"] == 750
+    assert result["missing_count"] == 50
+    assert set(result["missing_ids"]) == set(targets[750:])
+    assert result["incomplete_ids"] == ["node-1"]
+    assert result["partial"] is True
+    assert result["hit_count"] == result["risk_host_count"] == 0
+    assert result["rows"] == []
+    assert result["truncated"] is False
+
+
+def test_trend_report_detail_limit_marks_partial_and_preserves_totals(monkeypatch):
+    from apps.monitor.services import metric_trend_summary as summary
+
+    records = [_points("node", f"/data-{index}", 100, 0.0) for index in range(65)]
+    complete = summarize_trend_rows(records, threshold=100, horizon_days=7, report_ids=["node"])
+    assert complete["hit_count"] == len(complete["rows"]) == 65
+    assert complete["risk_host_count"] == 1
+    assert complete["partial"] is False
+    monkeypatch.setattr(summary, "MAX_REPORT_DETAIL_BYTES", 512)
+    limited = summarize_trend_rows(records, threshold=100, horizon_days=7, report_ids=["node"])
+    assert limited["partial"] and limited["truncated"]
+    assert limited["hit_count"] == len(limited["rows"]) + limited["omitted_count"] == 65
+    assert limited["risk_host_count"] == 1
+    assert len(json.dumps(limited["rows"]).encode()) <= 512
+
+
+def test_trend_report_rejects_unbounded_coverage_before_query(monkeypatch):
+    from apps.monitor.nats import monitor as nm
+
+    monkeypatch.setattr(nm.Metrics, "RANGE_QUERY_MAX_SERIES", 1)
+    _install_trend_handler(monkeypatch, lambda *args: pytest.fail("query over budget"), [SimpleNamespace(id="a"), SimpleNamespace(id="b")])
+    request = {"monitor_obj_id": 12, "metric": "disk_used_percent", "report": True}
+    result = nm.summarize_metric_trend(request, user_info={"user": "alice", "team": 2})
+    assert not result["result"] and "预算" in result["message"]

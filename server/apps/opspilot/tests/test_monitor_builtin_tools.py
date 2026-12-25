@@ -10,16 +10,23 @@ from apps.opspilot.services import builtin_tools
 from apps.opspilot.services.chat_service import ChatService
 
 
-def test_openapi_http_language_keys_describe_internal_api():
-    en_loader = LanguageLoader(app="opspilot", default_lang="en")
-    zh_loader = LanguageLoader(app="opspilot", default_lang="zh-Hans")
+@pytest.mark.parametrize(
+    "locale, display_name, query, action, scope",
+    [
+        ("zh-Hans", "平台能力调用", "查询资产", "执行作业", "当前组织"),
+        ("en", "Platform Actions", "look up assets", "run jobs", "current organization"),
+    ],
+)
+def test_openapi_http_describes_platform_actions(locale, display_name, query, action, scope):
+    tool = builtin_tools.build_builtin_openapi_http_tool(LanguageLoader(app="opspilot", default_lang=locale))
 
-    zh_pkg = zh_loader.get("tools.openapi_http.description")
-    en_pkg = en_loader.get("tools.openapi_http.description")
-    assert zh_pkg.strip() == "以当前用户的权限为基准，调用平台内部的 OpenAPI 接口。"
-    assert en_pkg.strip() == "Call the platform's internal OpenAPI based on the current user's permissions."
-    assert "request_user_choice" not in zh_pkg
-    assert "monitor_list_policy_groups" not in zh_pkg
+    assert tool["display_name"] == display_name
+    assert tool["description_tr"] == tool["description"]
+    assert query in tool["description"]
+    assert action in tool["description"]
+    detail = tool["tools"][0]["description"]
+    assert scope in detail
+    assert "openapi-catalog" not in detail
 
 
 def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
@@ -58,19 +65,15 @@ def test_builtin_tool_display_name_keys_exist_in_en_and_zh():
 
 
 def test_build_builtin_openapi_http_tool_exposes_single_http_subtool(mocker):
-    mocker.patch.object(
-        LanguageLoader,
-        "get",
-        side_effect=lambda key: {
-            "tools.openapi_http.description": "Call the OpenAPI gateway",
-            "tools.openapi_http.tools.openapi_http.description": "Call catalog then path",
-        }.get(key, ""),
-    )
     loader = LanguageLoader(app="opspilot", default_lang="en")
+    description = loader.get("tools.openapi_http.description")
+    mocker.patch.object(loader, "get", return_value="")
 
     data = builtin_tools.build_builtin_openapi_http_tool(loader)
 
     assert data["name"] == "openapi_http"
+    assert data["display_name"] == "Platform Actions"
+    assert data["description"] == description
     assert data["params"]["url"] == "langchain:openapi_http"
     assert data["params"]["kwargs"] == []
     names = [tool["name"] for tool in data["tools"]]
@@ -236,7 +239,6 @@ def test_generate_attachment_file_versions_from_max_db_prior(monkeypatch):
         return _Asset(kwargs["filename"])
 
     monkeypatch.setattr(attachment_tool.WorkflowAttachmentAsset, "objects", _Manager())
-    monkeypatch.setattr(attachment_tool, "build_attachment_bytes", lambda **kwargs: b"pptx")
     monkeypatch.setattr(attachment_tool, "create_workflow_attachment_asset", _create)
     monkeypatch.setattr(attachment_tool, "build_signed_attachment_download_url", lambda asset: "/api/proxy/x")
 

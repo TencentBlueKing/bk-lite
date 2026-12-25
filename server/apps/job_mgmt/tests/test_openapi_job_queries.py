@@ -387,3 +387,39 @@ def test_personal_token_does_not_search_child_org_target(tenant):
 
     assert response.status_code == 200, response.json()
     assert response.json()["data"]["hits"] == []
+
+
+def test_target_search_cursor_covers_ip_hits_and_string_node_ids(tenant):
+    from apps.node_mgmt.models import CloudRegion, Node, NodeOrganization
+
+    region = CloudRegion.objects.create(name="query-region")
+    for node_id in ["node-c", "node-b", "node-a"]:
+        node = Node.objects.create(id=node_id, name="node", ip="10.1.0.1", operating_system="linux", cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=tenant.team.id if node_id != "node-c" else tenant.other_team.id)
+    body = {"keyword": "10.1.", "page_size": 1}
+    ids = []
+    for _ in range(3):
+        response = APIClient().post(TARGET_SEARCH_URL, body, format="json", **_auth(tenant.token))
+        assert response.status_code == 200, response.json()
+        data = response.json()["data"]
+        if not ids:
+            assert data["count"] == 2
+            assert len(data["hits"]) == 1
+        ids.extend(hit["id"] for hit in data["hits"])
+        body["cursor"] = data["next_cursor"]
+    assert ids == [str(tenant.own_target.id), "node-a", "node-b"]
+    assert body["cursor"] is None
+    assert not data["has_more"]
+
+
+@pytest.mark.parametrize("url", [TARGET_SEARCH_URL, TARGETS_URL])
+def test_target_query_keeps_bounded_name_and_ip_candidate_count(url, tenant):
+    second = Target.objects.create(name="node-10.1.", ip="192.0.2.1", os_type="linux", team=[tenant.team.id])
+    body = {"keyword": "10.1.", "source": "manual", "page_size": 1}
+    first = APIClient().post(url, body, format="json", **_auth(tenant.token)).json()["data"]
+    assert first["count"] == 2
+    assert [item["id"] for item in first["hits"]] == [str(second.id)]
+    body["cursor"] = first["next_cursor"]
+    last = APIClient().post(url, body, format="json", **_auth(tenant.token)).json()["data"]
+    assert last["count"] == 1 and last["next_cursor"] is None
+    assert [item["id"] for item in last["hits"]] == [str(tenant.own_target.id)]
