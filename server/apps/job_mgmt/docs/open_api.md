@@ -2,6 +2,12 @@
 
 > 供第三方 App（如补丁管理）调用作业管理能力
 
+## 网关作业重试
+
+`script-execute`、`script-execute-async` 和 `file-distribute` 均可传入最长 128 字符的 `idempotency_key`。同一接口、组织、账号和域下重复提交同一键时复用原作业。重试必须保持请求内容不变。相同键提交不同内容会沿用首次作业，不会覆盖原参数或返回参数冲突，新的作业应换键。未传键时沿用旧逻辑。异步脚本仍优先按 `callback_token` 判断回放，新任务须同时更换该令牌。
+
+同步受理的脚本和文件分发返回 `task_id`，复用时另有 `idempotent_replay=true`。异步回调脚本返回 `accepted` 和字符串 `execution_id`，重试不会更新原回调。收到任务号后通过 `job-status` 或 `job-detail` 确认执行结果。
+
 ## 概览
 
 | 接口 | 通道 | 鉴权 | 说明 |
@@ -167,7 +173,9 @@ Request:
 
 ```json
 {
-  "count": 3,
+  "count": 1,
+  "page": 1,
+  "page_size": 20,
   "items": [
     {
       "id": "1",
@@ -233,7 +241,9 @@ HTTPS 默认校验证书。Compose 打到内部 Traefik 自签证书时自动跳
 
 **目标清单** `POST /openapi/v1/job-mgmt/targets`。`source` 必须是 `manual` 或 `node_mgmt`。
 
-**Playbook 列表** `POST /openapi/v1/job-mgmt/playbooks`。请求可带 `name`、`path`、`page`、`page_size`。返回 `id`、`name`、`version`、`path`、`paths` 和 `params`。不返回文件内容。
+目标搜索与目标清单均用游标连续读取。首次省略 `cursor`，后续保持检索条件不变，将返回的 `next_cursor` 原样传入 `cursor`。每页默认 20 条，最多 100 条。兼容字段 `count` 为各来源限量查询后的候选数。作业目标分别按名称和 IP 取一页后去重，再加上节点候选数。该值可能超过本页 `hits` 的长度。`has_more=false` 表示已到末页。混合搜索先按 ID 降序返回作业目标，再按 ID 升序返回节点。
+
+**Playbook 列表** `POST /openapi/v1/job-mgmt/playbooks`。请求可带 `name`、`path`、`page`、`page_size`。分页返回 `count`、`page`、`page_size`、`items`，每项包括 `id`、`name`、`version`、`path`、`paths` 和 `params`。不返回文件内容。
 
 **Playbook 执行** `POST /openapi/v1/job-mgmt/playbook-execute`。`playbook_id`、`script_id`、`script_content` 只能有一个，且必须是 `playbook_id`。`target_source` 只能是 `manual`。不传 `playbook_version` 时用当前版本。成功返回 `{"task_id": ...}`。
 

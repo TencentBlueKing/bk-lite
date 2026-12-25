@@ -1,7 +1,8 @@
 # CMDB 机房机柜布局产品决策记忆
 
-- 最近更新：2026-08-14
-- 当前规格：`specs/changes/cmdb-rack-room-layout-editing/spec.md`
+- 最近更新：2026-12-24
+- 当前规格：`specs/changes/cmdb-rack-view-placeable-models/spec.md`
+- 前序规格：`specs/changes/cmdb-rack-room-layout-editing/spec.md`
 
 ## 产品定位
 
@@ -18,7 +19,10 @@
 - 位置字段：机柜只写 `location`（画布行列由该字段解析）；设备 `rack_u_start`。移出保留设备 `u_size`。
 - 机柜内设备抽屉只读展示 CMDB 属性，不允许在抽屉里编辑。
 - 关联：机房→机柜为 `run`，机柜→设备为 `contains`。
-- 设备模型仅限 `switch` / `router` / `firewall` / `loadbalance` / `physcial_server`。
+- 设备能否进入机柜视图，只看当前模型定义。必须同时具备机柜 `contains` 该模型，以及字段 `rack_u_start`、`u_size`。字段 ID 必须与布局读写使用的 ID 一致。
+- 内置安全设备 `security_device` 由种子补齐上述条件。自定义模型由管理员在模型管理里自行补齐。缺任一条件的模型不进入放置列表和机柜视图。
+- 原来的交换机、路由器、防火墙、负载均衡、物理服务器继续可上架，因为它们已经满足同一套条件。代码不再写死这 5 个模型 ID。
+- 模型后来失去机柜关联或任一 U 位字段后，其实例从机柜正视图、机房占用和 3D 摘要中消失。系统不自动删除实例，不自动拆关联，不自动清空 U 位值。
 - 点起始 U，高度在表单填；超出或重叠则拒绝。
 - 空机房也画默认 12×6 网格；网格随已放置范围增大。不加行加列。
 - 权限对齐资产列表：新建要新增；选已有与移出要编辑 + 该实例 Operate。后端同样拒绝越权。
@@ -28,7 +32,7 @@
 
 - 拖拽改位、同机房挪格、加行加列。
 - 布局内删除实例。
-- `host` 等无 U 字段模型上架。
+- 给 `host`、存储、磁带库默认补 U 位字段或机柜关联。
 - 3D 机房大屏对等编辑。
 - 独立「布局编辑」权限点。
 
@@ -40,7 +44,9 @@
 
 - 2026-08-14：曾倾向「这一期视图内不提供移出、只去详情解关联」；已改为抽屉内「移出布局」（不删实例）。
 - 2026-08-14：曾在放置/移出时同步写机柜 `row`/`col`；现网模型只维护 `location`，布局写入不再带这两个字段。
+- 2026-12-24：曾把可上架设备限定为 `switch` / `router` / `firewall` / `loadbalance` / `physcial_server`。现改为按机柜包含关联和两个 U 位字段判定。
 
 ## 决策来源
 
 - 2026-08-14 产品讨论，规格 `specs/changes/cmdb-rack-room-layout-editing/spec.md`。
+- 2026-12-24 产品讨论，规格 `specs/changes/cmdb-rack-view-placeable-models/spec.md`。

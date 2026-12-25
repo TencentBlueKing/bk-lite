@@ -1,6 +1,27 @@
 # CMDB OpenAPI 接口说明
 
-本文说明 CMDB 对外开放的模型、实例和关联接口。接口以 API Secret 对调用方进行认证，并继续使用该 Secret 所绑定用户及团队的 CMDB 权限。
+## 统一网关
+
+新调用使用 `/openapi/v1/cmdb/`。个人令牌限定绑定组织，目录、实例和目标关联均须通过业务授权。请求与响应字段、嵌套对象和样例按方法查 `GET /openapi/v1/_docs`。以下路径相对于网关前缀。
+
+| 方法和路径 | 数据单位和范围 |
+| --- | --- |
+| GET classifications、models | 模型分类和可见模型，分别按分类标识、模型标识翻页 |
+| GET model、model-attributes、model-associations | 按模型标识取详情、按属性标识或关联标识翻页。动态属性按 model-attributes 解释 |
+| GET instances、module-data | 按模型查询实例或选项。instances 每页最多 200 条，按指定属性排序时用节点 ID 区分并列值。module-data 只允许 instances 分支 |
+| GET、PUT、DELETE instance | 按 model_id 和 inst_uuid 操作单条实例 |
+| POST instance-create、instance-batch-create、instance-batch-update、instance-batch-delete | 创建或批量处理同模型实例，每批最多 100 个。写入前核实属性是否可编辑及组织范围 |
+| GET、POST instance-associations，DELETE instance-association | 查询按模型关联分组的可见实例，或以两端实例 UUID 和关联标识创建、删除关系。分页单位为关联组 |
+| GET fulltext-search | 关键词匹配可见实例。显式分页时在图库用同一授权和搜索条件分别计数、按节点 ID 切页 |
+| GET fulltext-search/stats | total 是匹配实例数，count 是分组数。分页时 model_stats 与 items 同为当前页，按模型标识升序 |
+| GET fulltext-search/by-model | 按模型检索，每页最多 100 条。兼容原 total、data，并提供 count、items |
+| GET topo/lite、topo/expand | 指定实例返回两个方向的可见树，最多 5 层，继续展开时可排除已访问的父节点 |
+
+`page` 从 1 开始，`page_size` 默认 20，除表中更小上限外最高 500。示例为 `GET /openapi/v1/cmdb/models?page=1&page_size=20`。目录集合、实例关联和全文检索传任一分页参数即返回 `count/page/page_size/items`。原来返回数组的调用省略两个分页参数仍返回数组。实例列表筛选使用 JSON 数组字符串，例如 `[{"field":"inst_name","type":"str*","value":"web"}]`。
+
+收到 400 `SCHEMA_INVALID` 时检查参数名和类型。400 `BUSINESS_REJECTED` 时核实模型、属性、对象可见性和权限。写入尚无统一去重保证，超时后先核实原对象及批量结果，不要直接重放。
+
+以下章节说明旧接入路径。旧路径的地址、分页与状态码只适用于该路径。
 
 ## 1. 基础约定
 

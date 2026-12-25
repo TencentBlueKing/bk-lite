@@ -51,6 +51,19 @@ def test_search_instances_batch_by_monitor_id_prefers_same_org(monkeypatch):
 
 
 @pytest.mark.unit
+def test_search_instances_batch_other_org_host_does_not_leak_cloud_display(monkeypatch):
+    monkeypatch.setattr(
+        N.InstanceManage,
+        "query_entity_by_uuids",
+        lambda inst_uuids, *, fields=None: [
+            {"inst_uuid": UUID, "organization": [2], "cloud": 2, "owner": "other", "_id": 1, "_labels": [], "permission": {}}
+        ],
+    )
+
+    assert N.search_instances_batch({"protocol_version": "2", "inst_uuids": [UUID], "organization_ids": [7]}) == {}
+
+
+@pytest.mark.unit
 def test_search_inst_by_monitor_ids_queries_attribute(monkeypatch):
     class _Graph:
         def __enter__(self):

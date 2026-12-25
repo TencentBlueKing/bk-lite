@@ -10,7 +10,7 @@ _DEFAULT_PAGE_SIZE_MAX = 100
 _HARD_PAGE_SIZE_MAX = 100
 
 
-def _page_size_max():
+def target_page_size_max():
     try:
         configured = int(os.getenv("JOB_TARGET_LIST_V2_MAX_PAGE_SIZE", str(_DEFAULT_PAGE_SIZE_MAX)))
     except (TypeError, ValueError):
@@ -32,7 +32,7 @@ def _parse_int(value, error_message):
 
 
 def _parse_page(data):
-    max_page_size = _page_size_max()
+    max_page_size = target_page_size_max()
     page_size, error = _parse_int(data.get("page_size", 20), "page_size 参数非法")
     if error:
         return None, error
@@ -48,6 +48,11 @@ def _parse_page(data):
     return (page_size, cursor), None
 
 
+def visible_targets(authorized_team_ids):
+    authorized_membership = TargetTeamMembership.objects.filter(target_id=OuterRef("id"), team_id__in=authorized_team_ids)
+    return Target.objects.filter(Exists(authorized_membership))
+
+
 def query_target_list_v2(data, authorized_team_ids):
     """按已由服务端确认的活动团队集合执行键集分页查询。"""
     if not isinstance(data, dict):
@@ -57,8 +62,7 @@ def query_target_list_v2(data, authorized_team_ids):
         return {"result": False, "message": error}
     page_size, cursor = page_info
 
-    authorized_membership = TargetTeamMembership.objects.filter(target_id=OuterRef("id"), team_id__in=authorized_team_ids)
-    queryset = Target.objects.filter(Exists(authorized_membership))
+    queryset = visible_targets(authorized_team_ids)
     for field in ("name", "ip", "os_type"):
         value = data.get(field)
         if value:

@@ -5,7 +5,7 @@ from apps.core.openapi.decorators import openapi_expose
 from apps.core.openapi.envelope import ErrorCode
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.patch_mgmt.models import PatchTarget
-from apps.patch_mgmt.openapi_serializers import ModuleDataQuerySerializer
+from apps.patch_mgmt.openapi_serializers import ModuleDataQuerySerializer, ModuleDataResponseSerializer
 from apps.patch_mgmt.utils.i18n import patch_message
 
 
@@ -19,6 +19,7 @@ def get_patch_mgmt_module_list():
     path="patch-mgmt/module-data",
     method="GET",
     schema=ModuleDataQuerySerializer,
+    response_schema=ModuleDataResponseSerializer,
     inject="team_list",
     summary="数据权限规则可选的补丁管理实例（组织口径：注入集合精确成员匹配，不级联子组织）",
 )
@@ -57,5 +58,7 @@ def get_patch_mgmt_module_data(module, child_module, page, page_size, group_id, 
     rows = queryset.values("id", "name")[start : start + normalized_page_size]
     return {
         "count": queryset.count(),
+        "page": normalized_page,
+        "page_size": normalized_page_size,
         "items": [{"id": row["id"], "name": row["name"]} for row in rows],
     }

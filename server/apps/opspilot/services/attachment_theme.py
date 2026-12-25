@@ -1194,10 +1194,10 @@ def _add_docx_table(document, header, rows, qn, OxmlElement, Mm, RGBColor) -> No
     table.autofit = False
     widths = [_USABLE_MM * weight / (sum(weights) or 1) for weight in weights]
     _set_docx_table_borders(table, qn, OxmlElement)
-    _write_docx_row(table.rows[0], header, weights, qn, OxmlElement, RGBColor, header=True)
+    _write_docx_row(table.rows[0], header, qn, OxmlElement, RGBColor, header=True)
     for row_index, row in enumerate(rows, start=1):
         padded = list(row) + [[] for _ in range(len(weights) - len(row))]
-        _write_docx_row(table.rows[row_index], padded, weights, qn, OxmlElement, RGBColor, header=False)
+        _write_docx_row(table.rows[row_index], padded, qn, OxmlElement, RGBColor, header=False)
     _set_docx_widths(table, widths, qn, OxmlElement, Mm)
 
 
@@ -1221,11 +1221,16 @@ def _set_docx_table_borders(table, qn, OxmlElement) -> None:
     properties.append(cell_margin)
 
 
-def _write_docx_row(row, cells, weights, qn, OxmlElement, RGBColor, *, header: bool) -> None:
-    for index in range(len(weights)):
+def _write_docx_row(row, cells, qn, OxmlElement, RGBColor, *, header: bool) -> None:
+    from docx.shared import Pt
+
+    # 长表跨页时重复列名，单台主机的数据尽可能留在同一页。
+    properties = row._tr.get_or_add_trPr()
+    properties.append(OxmlElement("w:cantSplit"))
+    if header:
+        properties.append(OxmlElement("w:tblHeader"))
+    for index, cell in enumerate(row.cells):
         runs = cells[index] if index < len(cells) else []
-        cell = row.cells[index]
-        from docx.shared import Pt
 
         paragraph = cell.paragraphs[0]
         for existing in list(paragraph.runs):

@@ -45,6 +45,67 @@ def test_create_shield_writes_owner_and_log():
     assert shield.match_type == "all"
 
 
+NON_TRADING_WINDOWS = {
+    "windows": [
+        {"type": "week", "week_month": [6, 7], "start_time": "00:00:00", "end_time": "23:59:59"},
+        {"type": "one", "start_time": "2026-10-01 00:00:00", "end_time": "2026-10-07 23:59:59"},
+        {"type": "one", "start_time": "2026-01-01 00:00:00", "end_time": "2026-01-03 23:59:59"},
+    ]
+}
+
+
+@pytest.mark.django_db
+def test_create_shield_keeps_legacy_object_and_accepts_windows():
+    legacy = _service(username="alice").create_shield(
+        {
+            "name": "旧单段",
+            "match_type": "all",
+            "match_rules": [],
+            "suppression_time": {"type": "day", "start_time": "00:00:00", "end_time": "23:59:59"},
+        }
+    )
+    assert legacy["suppression_time"] == {"type": "day", "start_time": "00:00:00", "end_time": "23:59:59"}
+
+    created = _service(username="alice").create_shield(
+        {
+            "name": "非证券交易日",
+            "match_type": "all",
+            "match_rules": [],
+            "suppression_time": NON_TRADING_WINDOWS,
+        }
+    )
+    assert created["suppression_time"]["windows"] == NON_TRADING_WINDOWS["windows"]
+    stored = AlertShield.objects.get(name="非证券交易日")
+    assert stored.suppression_time["windows"] == NON_TRADING_WINDOWS["windows"]
+
+    updated = _service(username="alice").update_shield(
+        {
+            "name": "非证券交易日",
+            "match_type": "all",
+            "match_rules": [],
+            "suppression_time": {"windows": NON_TRADING_WINDOWS["windows"][:2]},
+        }
+    )
+    assert updated["suppression_time"]["windows"] == NON_TRADING_WINDOWS["windows"][:2]
+    stored.refresh_from_db()
+    assert stored.suppression_time["windows"] == NON_TRADING_WINDOWS["windows"][:2]
+
+
+@pytest.mark.django_db
+def test_create_shield_rejects_array_suppression_time():
+    with pytest.raises(AlertsOpenAPIError) as exc:
+        _service().create_shield(
+            {
+                "name": "array-shield",
+                "match_type": "all",
+                "match_rules": [],
+                "suppression_time": [{"type": "day", "start_time": "00:00:00", "end_time": "23:59:59"}],
+            }
+        )
+    assert exc.value.code == "alerts.validation.failed"
+    assert not AlertShield.objects.filter(name="array-shield").exists()
+
+
 @pytest.mark.django_db
 def test_create_shield_rejects_invalid_filter_rules():
     with pytest.raises(AlertsOpenAPIError) as exc:

@@ -13,7 +13,7 @@ const note = (content: string): TimelineChunk => ({ type: 'text', content });
 const steer = (id: string, content: string): TimelineChunk => ({ type: 'steer', id, content });
 const call = (id: string): TimelineChunk => ({ type: 'toolCalls', toolCalls: [{ id }] });
 const tools = ['磁盘', '网卡', '内存', '进程'].map(query => ({
-  id: query, name: 'search_tools', args: JSON.stringify({ query }), result: query + '结果', status: 'completed',
+  id: query, name: 'tool_search', args: JSON.stringify({ query }), result: query + '结果', status: 'completed',
 }));
 const steps = tools.map(({ id, name }, i) => ({
   step_index: i + 1, total_steps: 0, toolCallIds: [id], status: 'done' as const, objective: name,
@@ -54,12 +54,18 @@ it('运行时说明、工具和追加按发生顺序显示，结束后逐段独�
   const group = view.getByRole('button', { name: /已搜索工具.*2 次/ });
   fireEvent.click(group);
   const details = within(document.getElementById(group.getAttribute('aria-controls')!)!);
-  expect(details.getByText('磁盘结果')).toBeTruthy();
-  expect(details.getByText('网卡结果')).toBeTruthy();
+  expect(details.queryByText('磁盘结果')).toBeNull();
+  expect(details.queryByText('网卡结果')).toBeNull();
+  const second = details.getByRole('button', { name: /网卡/ });
+  fireEvent.click(second);
+  expect(details.queryByText('磁盘结果')).toBeNull();
   expect(details.queryByText('内存结果')).toBeNull();
   const result = details.getByText('网卡结果');
   result.focus();
   fireEvent.keyDown(result, { key: 'Escape' });
+  expect(document.activeElement).toBe(second);
+  expect(second.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.keyDown(second, { key: 'Escape' });
   expect(document.activeElement).toBe(group);
   expect(group.getAttribute('aria-expanded')).toBe('false');
   expect(before.getAttribute('aria-expanded')).toBe('true');
@@ -97,4 +103,48 @@ it('仅归并连续同名工具，保留独立失败与其他工具', () => {
   expect(view.getByText('查询被拒绝')).toBeTruthy();
   expect(view.getByRole('button', { name: /已搜索工具“进程”/ })).toBeTruthy();
   expect(view.getByRole('button', { name: /已加载工具/ })).toBeTruthy();
+});
+
+it('54 次接口调用只按需挂载单条详情，追加结果不重置已展开的条目', () => {
+  const items = Array.from({ length: 55 }, (_, index) => ({
+    id: String(index), name: 'openapi_http', status: 'completed',
+    args: JSON.stringify({ method: 'GET', path: 'monitor/metrics/trend?token=secret', body: { index } }),
+    result: JSON.stringify({ success: true, data: { status: index < 10 ? 400 : 200, body: { index } } }),
+  }));
+  const panel = (count: number) => (
+    <ExecutionPlanPanel inline isStreaming tools={items.slice(0, count)} chunks={items.slice(0, count).map(item => call(item.id))}
+      steps={items.slice(0, count).map(({ id, name }, i) => ({
+        step_index: i + 1, objective: name, status: 'done', total_steps: 0, toolCallIds: [id],
+      }))} renderTools={() => null} />
+  );
+  const view = render(panel(54));
+  const group = view.getByRole('button', { name: /GET monitor\/metrics\/trend.*54 次/ });
+  expect(group.textContent).toMatch(/10.*失败/);
+  fireEvent.click(group);
+  expect(view.container.querySelectorAll('pre')).toHaveLength(0);
+  expect(view.container.textContent).not.toContain('secret');
+  const errors = view.getAllByRole('button', { name: /GET monitor\/metrics\/trend.*400/ });
+  expect(errors).toHaveLength(10);
+  fireEvent.click(errors[1]);
+  view.rerender(panel(55));
+  expect(view.container.querySelectorAll('pre')).toHaveLength(2);
+  expect(view.getByLabelText('结果').textContent).toContain('"index": 1');
+  fireEvent.keyDown(view.getByLabelText('结果'), { key: 'Escape' });
+  expect(document.activeElement).toBe(errors[1]);
+  expect(group.getAttribute('aria-expanded')).toBe('true');
+});
+
+it('历史步骤的附件跳过和接口业务失败不再显示成功', () => {
+  const items = [
+    { id: 'a', name: 'generate_attachment_file', status: 'completed', result: '{"skipped":true}' },
+    { id: 'b', name: 'openapi_http', status: 'completed', args: '{"method":"GET","path":"https://secret"}',
+      result: '{"success":true,"data":{"status":200,"body":{"result":false}}}' },
+  ];
+  const view = render(<ExecutionPlanPanel inline tools={items} steps={items.map(({ id, name }, i) => ({
+    step_index: i + 1, objective: name, status: 'done', total_steps: 0, toolCallIds: [id],
+  }))} renderTools={() => null} />);
+  fireEvent.click(view.getByRole('button', { name: /1 步失败.*1 步跳过/ }));
+  expect(view.getByRole('button', { name: /已跳过/ })).toBeTruthy();
+  expect(view.queryByText('已生成附件')).toBeNull();
+  expect(view.container.textContent).not.toContain('secret');
 });

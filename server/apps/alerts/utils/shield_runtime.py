@@ -1,7 +1,7 @@
 # -- coding: utf-8 --
 """屏蔽策略在列表上的当前结果。
 
-启用开关和生效时段是两件事。这里只读 TimeRangeChecker 的判断，
+启用开关和生效时段是两件事。这里按窗口列表判断此刻是否命中，
 按创建人时区区分：未启用、屏蔽中、未开始、已结束、时段外。
 """
 
@@ -10,7 +10,7 @@ import datetime
 from django.utils import timezone
 
 from apps.alerts.notification_templates.timefmt import coerce_display_timezone, resolve_display_timezone
-from apps.alerts.utils.time_range_checker import TimeRangeChecker
+from apps.alerts.utils.suppression_windows import parse_suppression_windows, suppression_in_range
 
 RUNTIME_DISABLED = "disabled"
 RUNTIME_SHIELDING = "shielding"
@@ -26,19 +26,20 @@ def classify_shield_runtime(is_active, suppression_time, created_by, now=None):
     if not is_active:
         return RUNTIME_DISABLED
 
-    config = suppression_time if isinstance(suppression_time, dict) else {}
     tz_name = resolve_display_timezone([created_by])
     check_time = now or timezone.now()
-    checker = TimeRangeChecker(config, check_time, tz_name)
-    if checker.is_in_range():
+    if suppression_in_range(suppression_time, check_time, tz_name):
         return RUNTIME_SHIELDING
-    if config.get("type") != "one":
+
+    windows = parse_suppression_windows(suppression_time)
+    if not windows or any(window.get("type") != "one" for window in windows):
         return RUNTIME_OUTSIDE
 
-    bounds = _one_time_bounds(config, tz_name)
-    if bounds is None:
+    bounds = [_one_time_bounds(window, tz_name) for window in windows]
+    if any(item is None for item in bounds):
         return RUNTIME_OUTSIDE
-    start, end = bounds
+    start = min(item[0] for item in bounds)
+    end = max(item[1] for item in bounds)
     try:
         if check_time < start:
             return RUNTIME_NOT_STARTED

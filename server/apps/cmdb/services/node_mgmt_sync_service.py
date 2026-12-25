@@ -919,6 +919,23 @@ class NodeMgmtSyncService:
         return result
 
     @classmethod
+    def _cloud_region_zone_map(cls, run: NodeMgmtSyncRun | None = None) -> dict[int, str]:
+        if run is not None:
+            cls.heartbeat_run(run)
+        rows = cls._node_mgmt_client().cloud_region_list()
+        if run is not None:
+            cls.heartbeat_run(run)
+        result: dict[int, str] = {}
+        for item in rows if isinstance(rows, list) else []:
+            if not isinstance(item, dict):
+                continue
+            cloud_region_id = cls._safe_int(item.get("id"))
+            if cloud_region_id is None:
+                continue
+            result[cloud_region_id] = str(item.get("zone_name") or item.get("name") or "").strip()
+        return result
+
+    @classmethod
     def _raise_for_node_response(cls, response: Any) -> None:
         if isinstance(response, dict) and response.get("result") is False:
             error_type = "remote_rejected"
@@ -1072,7 +1089,7 @@ class NodeMgmtSyncService:
         run: NodeMgmtSyncRun | None = None,
     ) -> dict[str, Any] | None:
         logger.debug("[NodeMgmtSync] 查找云区域接入点, cloud_region_id=%d", cloud_region_id)
-        cloud_region_name = cls._cloud_region_name_map(run=run).get(int(cloud_region_id), "")
+        cloud_region_name = cls._cloud_region_zone_map(run=run).get(int(cloud_region_id), "")
         nodes = cls._fetch_node_mgmt_pages(
             {"cloud_region_id": cloud_region_id, "is_container": True},
             deadline_at=getattr(run, "deadline_at", None),
@@ -1149,7 +1166,9 @@ class NodeMgmtSyncService:
         team: list[int],
         instances: list[dict[str, Any]],
         interval_minutes: int,
+        cloud_region_zone: str = "",
     ) -> dict[str, Any]:
+        routing_name = str((access_point or {}).get("cloud_name") or "").strip() or str(cloud_region_zone or "").strip() or cloud_region_name
         return {
             "name": cls._task_name(cloud_region_name, cloud_region_id),
             "task_type": "host",
@@ -1164,7 +1183,7 @@ class NodeMgmtSyncService:
             "params": {
                 "source": cls.SYSTEM_SOURCE,
                 "cloud": cloud_region_id,
-                "cloud_name": cloud_region_name,
+                "cloud_name": routing_name,
             },
             "is_system": True,
             "is_visible": False,
@@ -1189,6 +1208,7 @@ class NodeMgmtSyncService:
         instances: list[dict[str, Any]],
         interval_minutes: int,
         run: NodeMgmtSyncRun | None = None,
+        cloud_region_zone: str = "",
     ) -> CollectModels:
         from apps.cmdb.services.collect_service import CollectModelService
         from apps.cmdb.services.collection_offset_policy import restore_owned_offsets
@@ -1211,6 +1231,7 @@ class NodeMgmtSyncService:
             team=team,
             instances=instances,
             interval_minutes=interval_minutes,
+            cloud_region_zone=cloud_region_zone,
         )
         task = CollectModels.objects.filter(system_code=cls._system_code(cloud_region_id)).first()
         if task:
@@ -3525,6 +3546,7 @@ class NodeMgmtSyncService:
         for cloud_region_id, region_nodes in grouped_nodes.items():
             cls.heartbeat_run(run)
             cloud_region_name = str(region_nodes[0].get("cloud_region_name") or cloud_region_id)
+            cloud_region_zone = cls._cloud_region_zone_map(run=run).get(int(cloud_region_id), "")
             access_point = cls._pick_access_point(cloud_region_id, run=run)
             team = cls._normalize_org_ids([org_id for node in region_nodes for org_id in node.get("organization_ids", [])])
             instances = cls._query_region_host_instances(
@@ -3540,6 +3562,7 @@ class NodeMgmtSyncService:
                 instances=instances,
                 interval_minutes=task_config.collect_interval_minutes,
                 run=run,
+                cloud_region_zone=cloud_region_zone,
             )
         return cls._retire_missing_region_collect_tasks(
             cls.get_task(),

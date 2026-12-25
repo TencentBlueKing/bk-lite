@@ -1356,6 +1356,27 @@ class CollectConfigUpdateService:
             )
 
     @staticmethod
+    def restart_failed_postgres_telegraf(*, config_obj=None, node_ids=None, instance_id=None):
+        """PostgreSQL 子配置写好或删掉后，节点上失败的 Telegraf 立即 restart。下发失败不影响已写入的配置。"""
+        if config_obj is not None:
+            if str(getattr(config_obj, "config_type", "") or "").lower() != "postgres":
+                return
+            instance_id = getattr(config_obj, "monitor_instance_id", instance_id)
+        try:
+            from apps.node_mgmt.tasks.collector_auto_restart import restart_failed_collector_on_nodes
+
+            ids = [node_id for node_id in (node_ids or []) if node_id]
+            if not ids and instance_id:
+                ids = CollectConfigUpdateService._instance_node_ids(instance_id)
+            restart_failed_collector_on_nodes(ids, "Telegraf")
+        except Exception as exc:
+            logger.warning(
+                "event=postgres_telegraf_restart_skipped instance_id=%s failed_stage=restart error_type=%s",
+                instance_id or "-",
+                type(exc).__name__,
+            )
+
+    @staticmethod
     def mark_hand_edited(config_obj: CollectConfig, rendered_content: str, acknowledge_plugin: bool = False):
         """标记手改。默认不 acknowledge 新包指纹，避免「去编辑保存」误清 need_update。"""
         applied_rendered = (getattr(config_obj, "applied_rendered_sha256", None) or "").strip()

@@ -36,7 +36,7 @@ def _allow_node_org(monkeypatch, org_ids=(1,)):
 
     monkeypatch.setattr("apps.node_mgmt.services.node.SystemMgmt", _SystemMgmt)
     monkeypatch.setattr(
-        "apps.node_mgmt.services.node.get_permission_rules",
+        "apps.node_mgmt.services.node.get_node_data_permission",
         lambda *args, **kwargs: {"team": list(org_ids), "instance": []},
     )
 

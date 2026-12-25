@@ -91,11 +91,42 @@ class MonitorInstanceRemovalService:
                 removed_ids = tuple(instance_id for instance_id in normalized_ids if instance_id in existing_ids)
                 missing_ids = tuple(instance_id for instance_id in normalized_ids if instance_id not in existing_ids)
 
-                config_rows = CollectConfig.objects.filter(monitor_instance_id__in=removed_ids).values_list("id", "is_child")
+                config_rows = list(
+                    CollectConfig.objects.filter(monitor_instance_id__in=removed_ids).values_list(
+                        "id",
+                        "is_child",
+                        "collector",
+                        "config_type",
+                        "monitor_instance__node_id",
+                    )
+                )
                 child_config_ids = []
                 base_config_ids = []
-                for config_id, is_child in config_rows:
+                postgres_telegraf_node_ids = []
+                postgres_child_ids = []
+                for config_id, is_child, collector, config_type, node_id in config_rows:
                     (child_config_ids if is_child else base_config_ids).append(config_id)
+                    if str(collector or "") == "Telegraf" and str(config_type or "").lower() == "postgres":
+                        if node_id:
+                            postgres_telegraf_node_ids.append(str(node_id))
+                        if is_child:
+                            postgres_child_ids.append(config_id)
+
+                if postgres_child_ids:
+                    from apps.node_mgmt.models.sidecar import ChildConfig, NodeCollectorConfiguration
+
+                    base_ids = list(
+                        ChildConfig.objects.filter(id__in=postgres_child_ids).values_list("collector_config_id", flat=True)
+                    )
+                    if base_ids:
+                        postgres_telegraf_node_ids.extend(
+                            str(node_id)
+                            for node_id in NodeCollectorConfiguration.objects.filter(
+                                collector_config_id__in=base_ids
+                            ).values_list("node_id", flat=True)
+                            if node_id
+                        )
+                postgres_telegraf_node_ids = list(dict.fromkeys(postgres_telegraf_node_ids))
 
                 if child_config_ids or base_config_ids:
                     node_mgmt = NodeMgmt()
@@ -127,6 +158,11 @@ class MonitorInstanceRemovalService:
 
             for instance_id in removed_ids:
                 cancel_child_instance_discovery(instance_id)
+
+            if postgres_telegraf_node_ids:
+                from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+
+                CollectConfigUpdateService.restart_failed_postgres_telegraf(node_ids=postgres_telegraf_node_ids)
 
             # IoC：删除后通知节点/CMDB 只清关联 ID（best-effort）
             try:

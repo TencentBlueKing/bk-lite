@@ -3,16 +3,17 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from typing import Any
 
-from langchain_core.messages import AIMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 
 from apps.opspilot.metis.llm.common.job_target_choice import selected_job_targets
 from apps.opspilot.metis.llm.common.tool_failure import POLICY_RESULT_MARKER, is_tool_result_failure
 from apps.opspilot.metis.llm.common.tool_input import tool_input_request
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_READ_TOOLS
 from apps.opspilot.services.workflow_attachment_service import MINIO_CONNECTION_FAILURE_MESSAGE
-from apps.opspilot.utils.pending_question import EXPIRED_RESULT_FILE, job_confirmation_owner
+from apps.opspilot.utils.pending_question import CLEARED_TOOL_RESULT_PLACEHOLDER, EXPIRED_RESULT_FILE, job_confirmation_owner
 
 
 def _canonical_tool_args(args: Any) -> str:
@@ -142,6 +143,11 @@ def _empty_result_scope(args: dict, fields: dict) -> tuple[str, ...]:
 
 
 def is_read_only_query(request: Any) -> bool:
+    call = getattr(request, "tool_call", None) or {}
+    if call.get("name") == "openapi_http":
+        from apps.opspilot.metis.llm.tools.openapi_http import is_builtin_http, is_http_query
+
+        return is_builtin_http(getattr(request, "tool", None)) and is_http_query(call.get("args") or {})
     metadata = getattr(getattr(request, "tool", None), "metadata", None) or {}
     return metadata.get("readOnlyHint") is True
 
@@ -155,7 +161,7 @@ def repeated_or_search_denial(request: Any) -> ToolMessage | None:
     call_id = str(call.get("id") or "")
     metadata = getattr(getattr(request, "tool", None), "metadata", None) or {}
     scope_fields = metadata.get("empty_result_scope") or {}
-    check_empty = bool(scope_fields) or not is_read_only_query(request)
+    check_empty = bool(scope_fields) or (name != "openapi_http" and not is_read_only_query(request))
     current_scope = _empty_result_scope(call.get("args") or {}, scope_fields)
     prior_scopes = {}
     saw_empty = False
@@ -297,7 +303,10 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
                 _canonical_tool_args(previous.get("args")),
             )
     last_question = None
-    for message in messages:
+    read = is_read_only_query(request)
+    human = next((i for i in range(len(messages) - 1, -1, -1) if isinstance(messages[i], HumanMessage)), -1)
+    refresh = human >= 0 and re.search(r"刷新|重新(?:查询|获取|拉取|读取)|再查一次|\b(?:refresh|refetch|requery)\b", messages[human].text, re.I)
+    for index, message in enumerate(messages):
         if not isinstance(message, ToolMessage) or args_by_id.get(message.tool_call_id) != (name, args_key):
             continue
         if tool_input_request(message) is not None:
@@ -306,10 +315,12 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
         if str(getattr(message, "status", "") or "").lower() == "error":
             continue
         content = str(getattr(message, "content", "") or "")
-        if message.response_metadata.get(EXPIRED_RESULT_FILE) and is_read_only_query(request):
+        if read and (message.response_metadata.get(EXPIRED_RESULT_FILE) or content == CLEARED_TOOL_RESULT_PLACEHOLDER or (refresh and index < human)):
             continue
         if POLICY_RESULT_MARKER in content or is_tool_result_failure(content):
             continue
+        if read and name == "openapi_http":
+            return message.model_copy(update={"tool_call_id": call_id, "response_metadata": {**message.response_metadata, "query_reused": True}})
         return _retry_denial(
             name,
             call_id,
@@ -318,6 +329,27 @@ def repeated_successful_tool_denial(request: Any) -> ToolMessage | None:
     if last_question is not None and not _input_was_answered(request, last_question):
         return _retry_denial(name, call_id, f"{POLICY_RESULT_MARKER} 工具 {name} 仍需用户输入。请说明工具提出的问题并结束本步。")
     return None
+
+
+def literal_shell_output(tool, args):
+    """只识别无输入、无重定向、无展开的常量输出。"""
+    from apps.opspilot.metis.llm.tools.shell import shell_execute
+
+    if getattr(tool, "func", None) is not shell_execute.func or getattr(tool, "coroutine", None):
+        return False
+    commands = args.get("commands")
+    if not isinstance(commands, list) or not commands:
+        return False
+    for command in commands:
+        if not isinstance(command, str) or re.search(r"[|&;<>\n$\x60*?{}()\\\[]", command):
+            return False
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            return False
+        if not words or words[0] not in {"echo", "printf", "true", ":"} or words[:2] == ["printf", "-v"]:
+            return False
+    return True
 
 
 def _request_messages(request: Any) -> list[Any]:

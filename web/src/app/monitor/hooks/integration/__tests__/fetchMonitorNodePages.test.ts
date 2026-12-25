@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  MONITOR_NODE_PAGE_SIZE,
   MONITOR_NODE_SEARCH_DELAY_MS,
   createMonitorNodeQueryCache,
+  fetchAllMonitorNodePages,
   scheduleMonitorNodeSearch,
   shouldLoadNextMonitorNodePage,
 } from '../fetchMonitorNodePages';
@@ -88,5 +90,27 @@ describe('shouldLoadNextMonitorNodePage', () => {
   it('loads the next page only when the list is scrolled near the bottom', () => {
     expect(shouldLoadNextMonitorNodePage(0, 256, 800)).toBe(false);
     expect(shouldLoadNextMonitorNodePage(520, 256, 800)).toBe(true);
+  });
+});
+
+describe('fetchAllMonitorNodePages', () => {
+  it('keeps paging until every eligible node is collected', async () => {
+    const pages = [
+      Array.from({ length: MONITOR_NODE_PAGE_SIZE }, (_, index) => ({ id: `n${index + 1}` })),
+      [{ id: 'n51' }, { id: 'n52' }, { id: 'n53' }],
+    ];
+    const fetchPage = vi.fn(async (page: number) => ({
+      count: 53,
+      nodes: pages[page - 1] || [],
+    }));
+
+    const nodes = await fetchAllMonitorNodePages(fetchPage, (node) => node.id);
+
+    expect(fetchPage).toHaveBeenCalledTimes(2);
+    expect(fetchPage).toHaveBeenNthCalledWith(1, 1, MONITOR_NODE_PAGE_SIZE);
+    expect(fetchPage).toHaveBeenNthCalledWith(2, 2, MONITOR_NODE_PAGE_SIZE);
+    expect(nodes).toHaveLength(53);
+    expect(nodes[0].id).toBe('n1');
+    expect(nodes[52].id).toBe('n53');
   });
 });

@@ -1,0 +1,32 @@
+name: OpenAPI governance
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  openapi-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 安装网关及业务模块测试依赖
+        working-directory: server
+        run: |
+          python -m pip install uv
+          uv venv .venv --python 3.12
+          uv pip install --python .venv/bin/python -e '.[cmdb,dev,mlops,opspilot]' \
+            'factory-boy>=3.3.3' 'opentelemetry-exporter-otlp-proto-http==1.37.0' 'pytest-bdd>=8.1.0'
+      - name: 比对目标分支并验证契约、权限与实际响应
+        run: bash server/scripts/check_openapi.sh "$BASE_SHA"

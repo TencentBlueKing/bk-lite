@@ -113,7 +113,7 @@ CMDB 全文检索三个接口使用 `search-View`，应用是 `cmdb`。两个拓
 
 监控六个接口使用 `view_list-View`，应用是 `monitor`。
 
-- `GET monitor/metrics/trend` 返回当前值、变化和到达阈值的天数，不返回原始点。
+- `GET monitor/metrics/history` 按实例分页返回历史采样点。OpsPilot 在本地计算当前值、变化和到达阈值的天数，趋势问答与报告只向模型提供摘要。
 - `GET monitor/hosts/snapshot` 返回主机当前的 CPU、内存和磁盘。
 - `GET monitor/hosts/top` 接收明确的起止时间。它不接受口语里的最近 N 分钟。
 - `GET monitor/instances/metrics` 返回该实例实际有数据的指标。

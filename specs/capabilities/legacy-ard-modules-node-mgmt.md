@@ -14,7 +14,7 @@
 | SidecarApiToken | `models/sidecar.py:162` | sidecar 鉴权令牌（`node_id` + `token`），节点激活后注册获得（对齐 PRD 云区域.md §5） |
 | NodeCollectorConfiguration | `models/sidecar.py:120` | 节点与采集器配置的关联 |
 | NodeCollectorInstallStatus | `models/installer.py:9` | 节点-采集器安装状态跟踪 |
-| CloudRegion / SidecarEnv | `models/cloud_region.py` | 部署区域、sidecar 环境变量；CloudRegion 含 `proxy_address` 字段（migration `0027_cloudregion_proxy_address.py` 新增，`models/cloud_region.py:9`），被 NATS handler `get_cloud_region_proxy_address` 与采集器配置下发逻辑消费 |
+| CloudRegion / SidecarEnv | `models/cloud_region.py` | 部署区域、sidecar 环境变量；CloudRegion 含 `proxy_address` 字段（migration `0027_cloudregion_proxy_address.py` 新增，`models/cloud_region.py:9`），被 NATS handler `get_cloud_region_proxy_address` 与采集器配置下发逻辑消费。`name` 是可改显示名，`zone_name` 是创建后不变的运行身份，探活、部署 `ZONE_NAME` 和 Stargazer 命名空间使用 `zone_name` |
 | CloudRegionService | `models/cloud_region.py:30` | 云区域服务（stargazer/nats-executor）的部署与健康状态，为 §4 `check_all_region_services` 健康检查的存储载体 |
 | PackageVersion | `models/package.py` | agent/采集器安装包（存 MinIO） |
 | ControllerTask(Node) / CollectorActionTask(Node) | `models/{installer,action}.py` | 安装/升级、采集器启停动作及节点级状态 |

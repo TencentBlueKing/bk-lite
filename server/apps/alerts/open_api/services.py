@@ -22,6 +22,7 @@ from apps.alerts.open_api.serializers import (
 from apps.alerts.service.alter_operator import AlertOperator
 from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.rule_catalog import validate_rules_for_serializer
+from apps.alerts.utils.suppression_windows import SuppressionTimeError, normalize_suppression_time_for_storage
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.viewset_utils import build_json_membership_query
@@ -116,11 +117,11 @@ class AlertsOpenAPIService:
             raise
 
     def _normalize_suppression_time(self, suppression_time):
-        if suppression_time in (None, ""):
-            return {}
-        if not isinstance(suppression_time, dict):
-            self._validation_failed("suppression_time 必须是对象")
-        return suppression_time
+        try:
+            return normalize_suppression_time_for_storage(suppression_time)
+        except SuppressionTimeError as exc:
+            self._validation_failed(str(exc))
+            raise
 
     def _apply_actor(self, shield, *, include_created=False):
         for key, value in self._actor_fields(include_created=include_created).items():
@@ -273,7 +274,7 @@ class AlertsOpenAPIService:
         queryset = self._base_alert_qs()
         request = SimpleNamespace(user=self.context.user)
         filterset = AlertModelFilter(data=query_params, queryset=queryset, request=request)
-        queryset = filterset.qs.order_by(parse_ordering(query_params))
+        queryset = filterset.qs.order_by(parse_ordering(query_params), "pk")
         count, page, page_size, page_items = self._paginate(queryset, query_params, max_page_size=max_page_size)
         rows = list(page_items)
         timezone_name = self._display_timezone() if rows else None
@@ -298,7 +299,7 @@ class AlertsOpenAPIService:
             alert = self._base_alert_qs().get(alert_id=alert_id)
         except Alert.DoesNotExist:
             self._not_found()
-        events_qs = Event.objects.select_related("source").filter(alert=alert).order_by("-received_at")
+        events_qs = Event.objects.select_related("source").filter(alert=alert).order_by("-received_at", "pk")
         count, page, page_size, page_items = self._paginate(events_qs, query_params, max_page_size=max_page_size)
         rows = list(page_items)
         timezone_name = self._display_timezone() if rows else None

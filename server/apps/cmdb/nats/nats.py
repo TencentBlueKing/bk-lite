@@ -44,7 +44,6 @@ from apps.cmdb.graph.drivers.graph_client import GraphClient
 from apps.cmdb.models.change_record import CREATE_INST, DELETE_INST, OPERATE_TYPE_CHOICES, UPDATE_INST, ChangeRecord
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.config_file_version import ConfigFileVersion, ConfigFileVersionStatus
-from apps.cmdb.openapi_serializers import CmdbModuleDataQuerySerializer
 from apps.cmdb.services import rack_room
 from apps.cmdb.services.application_system import build_application_system_row
 from apps.cmdb.services.asset_overview_query import (
@@ -55,6 +54,7 @@ from apps.cmdb.services.asset_overview_query import (
     query_cloud_region_resource_counts,
 )
 from apps.cmdb.services.classification import ClassificationManage
+from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_to_instance, attach_cloud_region_display_to_mapping
 from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
 from apps.cmdb.services.instance import InstanceManage
@@ -69,7 +69,6 @@ from apps.cmdb.utils.base import get_default_group_id
 from apps.cmdb.utils.config_file_path import validate_absolute_path
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
-from apps.core.openapi.decorators import openapi_expose
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
@@ -577,13 +576,6 @@ def _search_instances(model_id, group_id, page, page_size, permission_map, query
 
 
 @nats_client.register
-@openapi_expose(
-    path="cmdb/module-data",
-    method="GET",
-    schema=CmdbModuleDataQuerySerializer,
-    inject="user_info",
-    summary="cmdb 实例模块数据（组织口径：以锚点做子树级联展开，锚点须为直属组织）",
-)
 def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query="", ids=""):
     """
     获取cmdb模块实例数据
@@ -733,7 +725,7 @@ def search_instances(params):
     result = instances[0] if instances else {}
     if result and not allowed_org_ids.intersection(_normalize_allowed_org_ids_for_scope(result.get("organization"))):
         return {}
-    return _serialize_instance_for_transport(result)
+    return attach_cloud_region_display_to_instance(_serialize_instance_for_transport(result))
 
 
 def _instance_org_ids(instance):
@@ -776,7 +768,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(instances, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     if not model_id and inst_uuids:
         from apps.cmdb.services.instance_identity import optional_inst_uuid
 
@@ -798,7 +790,7 @@ def search_instances_batch(params):
             chosen = _select_instance_for_orgs(matches, allowed_org_ids)
             if chosen:
                 selected[key] = chosen
-        return selected
+        return attach_cloud_region_display_to_mapping(selected)
     result = InstanceManage.search_inst_batch(
         model_id=params["model_id"],
         inst_uuids=inst_uuids,
@@ -808,7 +800,7 @@ def search_instances_batch(params):
     for key, instance in result.items():
         if allowed_org_ids & _instance_org_ids(instance):
             filtered[key] = _serialize_instance_for_transport(instance)
-    return filtered
+    return attach_cloud_region_display_to_mapping(filtered)
 
 
 def _normalize_allowed_org_ids_for_scope(raw_allowed):

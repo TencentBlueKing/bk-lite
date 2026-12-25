@@ -3,6 +3,7 @@
 import React, { useId, useRef, useState, type ReactNode } from 'react';
 import { CodeOutlined, FileTextOutlined, RightOutlined, SearchOutlined, ToolOutlined } from '@ant-design/icons';
 import { useTranslation, type Translate } from './host';
+import { openApiOuterLabel } from './openApiCallLabel';
 import type { PlannedStepStatus } from './plannedExecution';
 
 export interface ActivityTool {
@@ -11,6 +12,24 @@ export interface ActivityTool {
   args?: string;
   result?: string;
   status?: string;
+  httpStatus?: number;
+}
+
+// Older conversations marked every completed transport as a successful step.
+export function recordedTool<T extends ActivityTool>(tool: T): T {
+  if (!tool.result || (tool.name !== 'openapi_http' && tool.name !== 'generate_attachment_file')) return tool;
+  try {
+    const result = JSON.parse(tool.result);
+    if (tool.name === 'generate_attachment_file') {
+      return result?.skipped === true ? { ...tool, status: 'skipped' } : tool;
+    }
+    const code = result?.data?.status;
+    const httpStatus = Number.isInteger(code) && code >= 100 && code <= 599 ? code : undefined;
+    const failed = result?.success === false || httpStatus >= 400 || result?.data?.body?.result === false;
+    return { ...tool, httpStatus, status: failed ? 'error' : tool.status };
+  } catch {
+    return tool;
+  }
 }
 
 function formatValue(value?: string) {
@@ -38,9 +57,10 @@ function ToolDetail({ tool, index, count }: { tool: ActivityTool; index: number;
   );
 }
 
-function action(tool: ActivityTool, running: boolean, t: Translate, count: number) {
+function action(tool: ActivityTool, running: boolean, t: Translate, count: number, outerLabel?: string) {
   const key = running ? 'running' : 'done';
   switch (tool.name) {
+    case 'tool_search':
     case 'search_tools': {
       if (count > 1) return t('activity.search.' + key);
       let query: unknown;
@@ -57,12 +77,52 @@ function action(tool: ActivityTool, running: boolean, t: Translate, count: numbe
     case 'execute':
     case 'execute_command':
     case 'shell': return t('activity.command.' + key);
-    default: return t('activity.call.' + key, undefined, { name: tool.name || '' });
+    default: return t('activity.call.' + key, undefined, { name: outerLabel || tool.name || '' });
   }
+}
+
+function CallRow({ tool, index, count, live }: {
+  tool: ActivityTool;
+  index: number;
+  count: number;
+  live: boolean;
+}) {
+  const { t } = useTranslation();
+  const [open, setOpen] = useState(false);
+  const expandedId = useId();
+  const button = useRef<HTMLButtonElement>(null);
+  const failed = tool.status === 'error';
+  const running = live && (tool.status === 'running' || tool.status === 'calling');
+  const state = failed ? t('chat.plannedStep.failed', '失败')
+    : tool.status === 'skipped' ? t('chat.plannedStep.skipped', '已跳过')
+    : tool.status === 'completed' ? t('chat.plannedStep.done', '已完成')
+    : running ? t('chat.plannedStep.running', '执行中') : t('chat.plannedStep.unconfirmed');
+  const label = openApiOuterLabel(tool) || (tool.name === 'tool_search' || tool.name === 'search_tools' ? action(tool, running, t, 1) : tool.name);
+  return (
+    <div data-activity-step={failed ? 'failed' : undefined} onKeyDown={event => {
+      if (event.key !== 'Escape' || !open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      button.current?.focus({ preventScroll: true });
+    }}>
+      <button type="button" ref={button} className="bk-activity-action" aria-controls={expandedId}
+        aria-expanded={open} onClick={() => setOpen(value => !value)}>
+        <span className="shrink-0 tabular-nums">{index + 1}</span>
+        <span className="min-w-0 flex-1 truncate" title={label}>{label}</span>
+        <span className="shrink-0 text-xs tabular-nums">{tool.httpStatus} {state}</span>
+        <RightOutlined aria-hidden className="bk-activity-chevron shrink-0 text-[10px]" />
+      </button>
+      <div hidden={!open} id={expandedId}>
+        {open && <ToolDetail tool={tool} index={index} count={count} />}
+      </div>
+    </div>
+  );
 }
 
 function toolIcon(name?: string) {
   switch (name) {
+    case 'tool_search':
     case 'search_tools':
     case 'grep':
     case 'list_files': return SearchOutlined;
@@ -75,9 +135,10 @@ function toolIcon(name?: string) {
   }
 }
 
-export default function ActivityRow({ tools, objective, status, statusLabel, children, hasDetails, reveal }: {
+export default function ActivityRow({ tools, objective, outerLabel, status, statusLabel, children, hasDetails, reveal }: {
   tools: ActivityTool[];
   objective?: string;
+  outerLabel?: string;
   status: PlannedStepStatus;
   statusLabel: string;
   children?: ReactNode;
@@ -93,12 +154,20 @@ export default function ActivityRow({ tools, objective, status, statusLabel, chi
   const Icon = toolIcon(first?.name);
   const running = status === 'running';
   const useAction = first?.name && (!objective || first.name === objective) && (running || status === 'done');
-  const label = useAction ? action(first, running, t, tools.length) : objective || first?.name;
+  const label = useAction
+    ? action(first, running, t, tools.length, outerLabel)
+    : (outerLabel && (!objective || objective === first?.name) ? outerLabel : objective || first?.name);
+  const failedCalls = tools.filter(tool => tool.status === 'error').length;
+  const endpoint = tools.length === 1 && (!objective || objective === first?.name) ? outerLabel || openApiOuterLabel(first) || undefined : undefined;
   const expandable = Boolean(hasDetails || tools.length);
+  const [showAll, setShowAll] = useState(false);
+  const preview = 10;
   const body = <>
     <Icon aria-hidden className="shrink-0 text-sm" />
-    <span className="min-w-0 break-words">{label}</span>
+    <span className={endpoint ? 'min-w-0 truncate' : 'min-w-0 break-words'} title={endpoint}>{endpoint || label}</span>
+    {endpoint && first.httpStatus && <span className="tabular-nums">{first.httpStatus}</span>}
     {tools.length > 1 && <span className="shrink-0 tabular-nums">{t('activity.calls', undefined, { count: tools.length })}</span>}
+    {tools.length > 1 && failedCalls > 0 && <span className="shrink-0 text-[var(--color-fail)]">{t('activity.failedCalls', undefined, { count: failedCalls })}</span>}
     {status !== 'done' && !useAction && <span className="shrink-0">· {statusLabel}</span>}
     {expandable && <RightOutlined aria-hidden className="bk-activity-chevron shrink-0 text-[10px] transition-transform motion-reduce:transition-none" />}
   </>;
@@ -117,7 +186,15 @@ export default function ActivityRow({ tools, objective, status, statusLabel, chi
       ) : <div className="bk-activity-action">{body}</div>}
       {expandable && <div className="bk-activity-detail" id={id} role="region" aria-labelledby={id + '-action'} hidden={!open}>
         {open && <>
-          {tools.map((tool, index) => <ToolDetail key={tool.id} tool={tool} index={index} count={tools.length} />)}
+          {tools.length === 1 ? <ToolDetail tool={first} index={0} count={1} /> : <>
+            {tools.slice(0, showAll ? tools.length : preview).map((tool, index) => (
+              <CallRow key={tool.id} tool={tool} index={index} count={tools.length} live={running} />
+            ))}
+            {tools.length > preview && <button type="button" className="bk-activity-action"
+              onClick={() => setShowAll(value => !value)}>
+              {showAll ? t('activity.less') : t('activity.remaining', undefined, { count: tools.length - preview })}
+            </button>}
+          </>}
           {children}
         </>}
       </div>}

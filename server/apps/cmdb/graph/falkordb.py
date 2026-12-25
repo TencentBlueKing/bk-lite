@@ -876,6 +876,8 @@ class FalkorDBClient:
         elif order:
             validated_order = CQLValidator.validate_field(order)
             sql_str += f" ORDER BY n.{validated_order} {validated_order_type}"
+            if page and label == INSTANCE and validated_order != "inst_uuid":
+                sql_str += ", ID(n) ASC"
         else:
             sql_str += f" ORDER BY ID(n) {validated_order_type}"
 
@@ -2352,6 +2354,8 @@ class FalkorDBClient:
         created: str = "",
         case_sensitive: bool = False,
         permission_params_dict: dict = None,
+        page: int | None = None,
+        page_size: int = 20,
     ):
         """
         全文检索（兼容旧接口，参数化版本）
@@ -2365,7 +2369,7 @@ class FalkorDBClient:
             case_sensitive: 是否区分大小写（默认False，模糊匹配）
 
         Returns:
-            匹配的实例列表
+            未传 page 时返回实例列表，显式分页时返回含授权总数和当前页的字典
         """
         logger.info(f"[全文检索] 开始查询（旧接口），关键词: {search}")
 
@@ -2402,7 +2406,16 @@ class FalkorDBClient:
         conditions.append(self._fulltext_search_condition(exclude_clause, value_predicate))
         where_clause = " AND ".join(conditions) if conditions else "true"
 
-        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause} RETURN n"
+        query = f"MATCH (n:{INSTANCE}) WHERE {where_clause}"
+        if page is not None:
+            if type(page) is not int or type(page_size) is not int or page < 1 or not 1 <= page_size <= 500:
+                raise BaseAppException("invalid pagination")
+            params = query_params if self.ENABLE_PARAMETERIZATION else None
+            counts = FormatDBResult(self._execute_query(query + " RETURN COUNT(n) AS total", params=params)).to_list_of_lists()
+            start = (page - 1) * page_size
+            rows = self._execute_query(query + f" RETURN n ORDER BY ID(n) SKIP {start} LIMIT {page_size}", params=params)
+            return {"count": counts[0] if counts else 0, "page": page, "page_size": page_size, "items": self.entity_to_list(rows)}
+        query += " RETURN n"
 
         objs = self._execute_query(query, params=query_params if self.ENABLE_PARAMETERIZATION else None)
         result = self.entity_to_list(objs)

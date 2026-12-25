@@ -68,10 +68,13 @@ class SkillSandboxMixin:
                 elif not str(getattr(graph_request, "_ppt_user_notice", "") or ""):
                     notice = "页面已经写好，但导出没有生成 pptx。" if status == "compile_failed" else "页面 SVG 没有写出来，所以没有导出 pptx。"
                     graph_request._ppt_user_notice = notice
+                if status != "exported":
+                    return
         # 登记附件会写数据库。ASGI 请求里直接调用会抛 SynchronousOnlyOperation，下载卡片就出不来。
-        await sync_to_async(publish_latest_export, thread_sensitive=True)(graph_request, prior_filenames)
+        scope = (config or {}).get("configurable", {})
+        filename = await sync_to_async(publish_latest_export, thread_sensitive=True)(graph_request, prior_filenames, configurable=scope)
         event = getattr(graph_request, "_ppt_download_event", None)
-        if not isinstance(event, dict) or config is None:
+        if not filename or not isinstance(event, dict) or config is None:
             return
         emit = config["configurable"].get("pi_emit")
         if emit:

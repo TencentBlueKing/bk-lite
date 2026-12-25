@@ -3502,6 +3502,8 @@ class InstanceManage(object):
         permission_map: dict,
         creator: str = "",
         case_sensitive: bool = False,
+        page: int | None = None,
+        page_size: int = 20,
     ):
         """
         全文检索（兼容旧接口）
@@ -3527,7 +3529,10 @@ class InstanceManage(object):
                 created="",
                 case_sensitive=case_sensitive,
                 permission_params_dict=permission_params_dict,
+                **({"page": page, "page_size": page_size} if page is not None else {}),
             )
+        if page is not None:
+            return data
 
         logger.info(f"[InstanceManage.fulltext_search] 返回 {len(data)} 条结果")
         return data

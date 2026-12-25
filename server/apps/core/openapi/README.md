@@ -26,7 +26,7 @@
 - 当前内部注册器支持 `GET`、`POST`、`PUT`、`DELETE`。不要因 ITSM 方法下拉包含 PATCH/HEAD/OPTIONS/ANY 就声明它们；增加网关方法支持需单独评审。
 - GET 参数通过 query string，其他已支持方法通过 JSON object body。服务端输入 Serializer 字段名须与函数形参匹配，必要时使用 `param_map`，不能依赖启动检查发现参数错配。
 - 已发布 path、请求字段名/类型、错误码语义冻结：请求只新增可选字段，响应允许新增字段；删除、改名或收紧既有字段需新 path 或新版本。
-- 同 path 不同 method 分别声明请求与响应契约，并分别测试；登记表按 path 聚合不代表只需测试其中一个方法。
+- 同 path 不同 method 分别声明请求与响应契约，并分别测试；登记键使用 `METHOD service/sub-path`。
 
 ## 3. 请求 Serializer
 
@@ -39,13 +39,15 @@ from apps.core.openapi.serializers import OpenAPIRequestSerializer, PaginatedReq
 
 
 class ApplicationQuerySerializer(PaginatedRequestSerializer):
-    keyword = serializers.CharField(required=False, default="", allow_blank=True, max_length=128)
+    published_examples = [{"keyword": "store", "page": 1, "page_size": 20}]
+    keyword = serializers.CharField(required=False, default="", allow_blank=True, max_length=128, help_text="应用名或标识，忽略大小写的包含匹配")
 
 
 class ApplicationCreateSerializer(OpenAPIRequestSerializer):
-    application_id = serializers.RegexField(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", max_length=128)
-    name = serializers.CharField(max_length=128)
-    description = serializers.CharField(required=False, allow_blank=True, max_length=512)
+    published_examples = [{"application_id": "store", "name": "商城"}]
+    application_id = serializers.RegexField(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$", max_length=128, help_text="应用标识")
+    name = serializers.CharField(max_length=128, help_text="应用名称")
+    description = serializers.CharField(required=False, allow_blank=True, max_length=512, help_text="应用说明")
 ```
 
 要求：
@@ -61,18 +63,20 @@ class ApplicationCreateSerializer(OpenAPIRequestSerializer):
 响应类独立定义，只描述函数返回的业务 data；不要再声明一层 result/data。
 
 ```python
+from apps.core.openapi.serializers import PageResponseSerializer
+
+
 class ApplicationResponseSerializer(serializers.Serializer):
-    id = serializers.UUIDField()
-    application_id = serializers.CharField(max_length=128)
-    name = serializers.CharField(max_length=128)
-    description = serializers.CharField(allow_blank=True, max_length=512)
+    published_examples = [{"id": "11111111-1111-4111-8111-111111111111", "application_id": "store", "name": "商城", "description": ""}]
+    id = serializers.UUIDField(help_text="应用记录 UUID")
+    application_id = serializers.CharField(max_length=128, help_text="应用标识")
+    name = serializers.CharField(max_length=128, help_text="应用名称")
+    description = serializers.CharField(allow_blank=True, max_length=512, help_text="应用说明，未填写时为空串")
 
 
-class ApplicationPageResponseSerializer(serializers.Serializer):
-    count = serializers.IntegerField(min_value=0)
-    page = serializers.IntegerField(min_value=1)
-    page_size = serializers.IntegerField(min_value=1)
-    items = ApplicationResponseSerializer(many=True)
+class ApplicationPageResponseSerializer(PageResponseSerializer):
+    published_examples = [{"count": 0, "page": 1, "page_size": 20, "items": []}]
+    items = ApplicationResponseSerializer(many=True, help_text="本页可见应用")
 ```
 
 函数直接返回业务字典，网关将其包装成：
@@ -89,12 +93,12 @@ class ApplicationPageResponseSerializer(serializers.Serializer):
 }
 ```
 
-- 新增且需要目录展示或 ITSM 输出引用的接口，应声明准确的 response_schema。
+- 新增和修改的接口必须声明准确的 `response_schema`。每项请求与响应字段都写 `help_text`，两个类都提供 `published_examples`。
 - response_schema 在协议上仍可选；存量端点未声明时目录返回 null，不能因此阻止注册或调用。不要增加“所有端点必须补齐响应”的启动门禁。
 - 目录发布的是完整成功响应 Schema，包含 required result/data，result 限定 true；失败响应不属于成功契约。
 - 响应根、data 及嵌套 Serializer/数组元素对象允许新增字段，已声明字段的类型、必填、枚举和范围保留。不要手工重新施加递归 additionalProperties=false。
 - 响应 Serializer 目前只用于目录投影，不会重新序列化或拦截真实返回。开发者须用实际返回测试保证二者一致；不要宣称仅加声明即可保证运行时响应合规。
-- 顶层响应 data 当前按 object 描述，列表放到 items 等对象字段中；不要把顶层 ListSerializer 当作已支持的响应声明方式。
+- 新集合使用分页对象。兼容历史数组的响应类可用 `legacy_array = True` 说明省略分页参数时的旧数组，用 `published_many = True` 描述原有批量回执数组。两种形式均不改变实际响应。
 
 ## 5. 注册与薄适配函数
 
@@ -225,16 +229,18 @@ class ApmConfig(AppConfig):
 ```python
 TENANT_ISOLATION_COVERAGE = {
     # 保留既有登记，此处只展示新增项。
-    "your-service/resources": [
+    "GET your-service/resources": [
         "apps.your_app.tests.test_openapi_gateway::test_other_org_cannot_read_resource",
+    ],
+    "POST your-service/resources": [
         "apps.your_app.tests.test_openapi_gateway::test_create_belongs_to_acting_org",
     ],
 }
 ```
 
-`test_governance.py` 检查登记存在及测试引用可解析，不能替代测试本身的行为断言。同 path 多方法须在同一登记项中覆盖相关行为。
+`test_governance.py` 检查登记存在及测试引用可解析，不能替代测试本身的行为断言。同一路径的每个请求方法单独登记，分别验证读写行为。
 
-在 server 目录、现有开发依赖与独立测试数据库下执行：
+从仓库根目录执行 `bash server/scripts/check_openapi.sh tencent/master` 可检查与目标分支的差异并运行网关回归。单独调试可在 server 目录执行以下命令。
 
 ```bash
 pytest apps/core/openapi/tests apps/<app>/tests/<相关测试文件> --no-cov

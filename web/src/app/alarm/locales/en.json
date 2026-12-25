@@ -698,10 +698,15 @@
       "wecom": "WeCom group Markdown",
       "dingtalk": "DingTalk group Markdown",
       "feishu": "Feishu group Markdown",
+      "teams": "Teams text",
       "imNotification": "IM app notification",
       "webhook": "Custom Webhook text",
       "opspilot": "OpsPilot text",
       "genericText": "Other body channels",
+      "parameterSlot": "Parameter {index}",
+      "parameterHint": "This channel only receives variables. The vendor template ID stays on the channel in system management.",
+      "parameterMismatch": "Channel fields have changed. Edit this template again.",
+      "regenerateParameters": "Rebuild from current channel parameters",
       "subject": "Subject",
       "body": "Body",
       "variables": "Variables",
@@ -784,7 +789,9 @@
     "shieldStrategyMessage": "By implementing a blocking strategy, you can manage the sending of alarm information more efficiently, improving the efficiency and user experience of the alarm system.",
     "shieldStrategyForm": {
       "editTitle": "Edit Shielding Strategy",
-      "addTitle": "Add Shielding Strategy"
+      "addTitle": "Add Shielding Strategy",
+      "addEffectiveTime": "Add effective time",
+      "removeEffectiveTime": "Delete"
     },
     "shieldDisplay": {
       "creator": "Creator",
@@ -796,7 +803,10 @@
       "runtimeShielding": "Shielding",
       "runtimeNotStarted": "Not started",
       "runtimeExpired": "Expired",
-      "runtimeOutside": "Outside window"
+      "runtimeOutside": "Outside window",
+      "moreWindows": "{count} windows",
+      "expandWindows": "Expand",
+      "collapseWindows": "Collapse"
     },
     "correlationRulesMessage": "Explore the correlation between low-level events and aggregate them into high-level events. Here, you can define aggregation rules from 'Event' to 'Alert' to reduce the amount of information that needs to be processed and improve the information value of individual events.",
     "correlationAlertPlaceholder": "Alert to Incident aggregation rules feature is under development, stay tuned...",
@@ -1257,13 +1267,17 @@
       "title": "Alert title",
       "content": "Alert content",
       "level": "Alert level",
+      "level_name": "Alert severity",
       "status": "Alert status",
       "alert_id": "Alert ID",
       "resource_name": "Resource name",
       "resource_id": "Resource ID",
       "resource_type": "Resource type",
       "item": "Metric",
-      "source_names": "Integration source"
+      "source_names": "Integration source",
+      "push_source_ids": "Monitoring source",
+      "first_event_time": "Alert start time",
+      "closed_at": "Alert end time"
     },
     "submitFailed": "Operation incomplete. Retry or refresh to check the result.",
     "retryClose": "Resume alert closing",

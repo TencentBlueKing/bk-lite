@@ -97,3 +97,41 @@ def test_get_channel_list_merges_managed_workflow_channels_and_excludes_plain_na
     assert im["channel_type"] == "im_notification"
     assert not any("已停用IM" in item["name"] for item in data)
     assert not any("外组织IM" in item["name"] for item in data)
+
+
+@pytest.mark.django_db
+def test_get_channel_list_returns_sms_declaration_without_secrets(authenticated_user):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=["is_superuser"])
+    Channel.objects.create(
+        name="短信甲",
+        channel_type="sms",
+        config={"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}], "secret_id": "leak"},
+        description="",
+        team=[1],
+    )
+    Channel.objects.create(
+        name="外组织短信",
+        channel_type="sms",
+        config={"provider": "tencent", "parameters": [{}, {}]},
+        description="",
+        team=[2],
+    )
+    factory = APIRequestFactory()
+    request = factory.get("/api/settings/get_channel_list/")
+    force_authenticate(request, user=authenticated_user)
+    request.COOKIES["current_team"] = "1"
+    with patch("apps.alerts.views.system_setting.SystemMgmtUtils.search_opspilot_nats_channels", return_value=[]), patch(
+        "apps.alerts.views.system_setting.SystemMgmtUtils.search_workflow_nats_channels",
+        return_value=[],
+    ):
+        response = SystemSettingModelViewSet.as_view({"get": "get_channel_list"})(request)
+
+    data = _render(response)["data"]
+    sms = next(item for item in data if item["name"] == "短信甲")
+    assert sms["delivery"] == "template_params"
+    assert sms["parameter_mode"] == "named"
+    assert sms["parameter_names"] == ["title", "level"]
+    assert "secret_id" not in sms
+    assert "config" not in sms
+    assert not any("外组织短信" in item["name"] for item in data)

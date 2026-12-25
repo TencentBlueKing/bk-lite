@@ -4,6 +4,62 @@
 
 已发布的 `GET monitor/policies` 和 `GET monitor/policy-groups` 保持原契约。策略管理走下面的 `monitor/policy-admin` 路径。
 
+## 指标历史
+
+`GET /openapi/v1/monitor/metrics/history` 需要 `monitor` 的 `view_list-View` 权限。必填监控对象 ID `monitor_obj_id`、指标名称 `metric`、起止时间 `start` 和 `end`、正整数秒或带单位的采样步长 `step`。可用 `instance_ids` 指定最多 100 个逗号分隔的实例 ID、名称或 IP。省略时只查询当前组织范围内有查看权限的实例。
+
+```http
+GET /openapi/v1/monitor/metrics/history?monitor_obj_id=1&metric=cpu_usage&start=2026-01-01T00:00:00Z&end=2026-01-01T02:00:00Z&step=2h&page=1&page_size=20
+```
+
+```json
+{"result":true,"data":{"count":1,"page":1,"page_size":20,"items":[{"instance_id":"host-a","series":[{"labels":{},"points":[{"timestamp":1767225600,"value":"80"},{"timestamp":1767232800,"value":"82"}]}]}],"skipped_instance_ids":[]}}
+```
+
+- 在固定窗口内按实例 ID 升序翻页。`page` 从 1 开始，`page_size` 默认 20，上限 500。当 `page * page_size >= count` 时结束。没有数据的授权实例仍计入总数，`series` 为空。部分无法解析的输入项列入 `skipped_instance_ids`，全部无法解析时返回 400。
+- 起止时间为 ISO 8601，包含两端，无时区时按北京时间。采样从起点按步长递增，返回 Unix 秒和字符串形式的指标值，单位见指标目录。未采集时不补零。可用标签仅含挂载点 `path`、设备 `device` 和文件系统类型 `fstype`。
+- 默认单次最多 366 天、2,000 条序列、每条 10,000 个点、总计 500,000 个点，以部署配置为准。超过预算返回 400。可减少每页实例数，或把窗口拆成多段，下一段从上一段最后一个采样时刻加一个步长开始。末段只剩一个点时，可与上段重叠一个点，再按序列和时间去重。
+
+## 趋势查询迁移
+
+`GET /openapi/v1/monitor/metrics/trend` 已移除，旧地址返回 404。使用上面的历史接口取数，在调用方计算斜率、阈值和报告明细。网关不接收 `lookback_days`、`horizon_days`、`threshold` 或 `report`。
+
+OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默认回看 14 天，按默认预算每 2 小时取样一次，预测未来 7 天。普通问答按分区统计变化方向，报告保留风险明细和缺数清单。样本不足时标为未知。具体计算和限制见[趋势分析说明](../../../../specs/changes/openapi-governance/spec.md#5趋势调用方与退役)。
+
+发布时通过 `batch_init` 中的 `init_opspilot_builtin_openapi_token` 同步内置令牌。同步更新名单和密钥哈希，保留启用状态及过期时间。使用自定义授权名单的调用方须将历史查询加入名单，并改用新请求和响应结构。
+
+## 可选告警指标
+
+`GET /openapi/v1/monitor/condition-metrics` 和 `GET /openapi/v1/monitor/policy-admin/condition-metrics` 需要 `strategy_list-View`，均按指标 ID 升序。传入 `monitor_object_id`，前者还可传授权范围内的 `organization_id`。响应包括授权总数 `count`、页码 `page`、实际每页上限 `page_size` 和指标列表 `items`。无权访问对象时返回 `BUSINESS_REJECTED`，不返回总数。
+
+例如，`?monitor_object_id=3&page=2&page_size=500` 从第 501 条开始。页码从 1 开始，传页码时默认每页 20 条，上限 500 条。兼容旧调用，两个分页参数都省略时返回前 500 条。使用 `page * page_size >= count` 判断已取完。
+
+## 指标历史曲线
+
+`GET /openapi/v1/monitor/metrics/range` 和 `GET /openapi/v1/monitor/metrics/range-by-name` 需要 `view_list-View`。传 ISO 8601 起止时刻 `start` 和 `end`，间隔不超过 6 小时，建议显式附时区。采样间隔 `step` 默认 `5m`，点数超限时会自动增大。起止均包含在查询范围内，下一段从最后一个采样网格时刻加实际步长开始。返回的 `series` 按标签区分序列，`points` 的时间戳为 Unix 秒，缺失采样为 null。`truncated=true` 表示超过卡片序列预算，不能视为完整结果。
+
+按 ID 查询时使用 `?metric_id=12&instance_ids=node-a,node-b&start=2026-01-01T00:00:00Z&end=2026-01-01T01:00:00Z`。批量参数原先已对外声明，但传入会触发 500。本次修正保留逐实例授权检查。每个实例最多 10 万个采样点，按单批 50 万个点限制为 5 个实例。批量查询的 `items` 按输入顺序逐项返回 `instance_id` 和 `result`。失败项带 `code` 和 `message`，无权访问和不存在同样处理。单实例改用 `instance_id`，结果直接位于 `data`。两种参数同时传入或超过批量上限返回 `SCHEMA_INVALID`。
+
+按名称查询时改传 `instance_name`、`metric_name` 和可选的 `object_name`，例如 `?instance_name=web-01&metric_name=cpu_usage&start=2026-01-01T00:00:00Z&end=2026-01-01T01:00:00Z`。名称需精确匹配，结果不唯一时改用 ID 查询。
+
+## 目录、实例和告警分页
+
+下列 GET 路径均相对 `/openapi/v1/monitor/`。传 `page=1&page_size=20` 获取首页，默认每页 20 条，超过 500 条按 500 返回。单策略和策略管理列表每页最多 50 条，超过上限会被拒绝。翻页期间保持筛选条件不变，以 `page * page_size >= count` 判断结束。
+
+| 路径 | 权限 | 分页位置和排序 |
+| --- | --- | --- |
+| `objects`、`instances` | 分别为 `object-View`、`asset-View` | `data`。对象按配置顺序、ID 升序，实例按 ID 升序 |
+| `metrics`、`plugins` | 分别为 `view_list-View`、`integration_list-View` | `data`。指定 `monitor_object_id`，指标按配置顺序、ID 升序，插件按 ID 升序 |
+| `policies`、`policy-groups`、`standalone-policies` | `strategy_list-View` | `data`。按 ID 升序 |
+| `policies/search` | `strategy_list-View` | `data`。按 `name` 精确匹配后按 ID 升序。兼容旧调用，不传分页参数时返回前 200 条 |
+| `instances/metrics` | `view_list-View` | `data.data`。按分组顺序、指标顺序和 ID 升序。传 `only_with_data=true` 时先分页再检查采样，`count` 仍为候选总数，空页后可能还有数据 |
+| `policy-alerts/active` | `view_list-View` | `data.data`。默认按最新时间排序，可传 `order=severity` 按严重度排序，ID 区分同分同时间项。不传分页参数时返回前 10 条。旧参数 `limit` 最多 100，与 `page_size` 同传时取较小值 |
+| `policy-alerts/segments` | `view_list-View` | `data.data`。按开始时间、创建时间、ID 降序。指定 `monitor_obj_id`、`start`、`end`，时间用 ISO 8601，无时区按北京时间解释，包含边界相交的告警 |
+
+例如，`GET /openapi/v1/monitor/policy-alerts/active?page=2&page_size=50` 从第 51 条活动告警开始，读取 `data.data.items`。同一层的 `count`、`max_level` 和指定实例的 `instance_summaries` 汇总全部授权匹配结果。
+
+`hosts/snapshot` 和 `hosts/top` 使用 `view_list-View`，返回授权范围的统计。快照默认统计选定的 `instance_ids`，`scope=all_authorized` 统计全部授权主机。排名需指定 `metric_type`、`start` 和 `end`，`aggregation` 默认为峰值 `max`，也可选均值 `avg`。用 `limit` 限制前 N 名，默认 10，最多 100。
+
 ## 策略管理
 
 | 方法 | 路径 | 权限 | 说明 |

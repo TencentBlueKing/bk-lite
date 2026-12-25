@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
+from jsonschema import Draft7Validator
 from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
@@ -359,6 +360,58 @@ def test_instance_policy_forged_team_is_rejected(tenants):
     )
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+@pytest.mark.parametrize("url", [METRICS_URL, "/openapi/v1/monitor/condition-metrics"])
+def test_condition_metrics_pagination_and_catalog_contract(tenants, url, mocker):
+    mocker.patch("apps.core.openapi.renderer.get_external_catalog", return_value=[])
+    obj = _object("host")
+    plugin = _plugin(obj, "cpu")
+    group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="os")
+    client = APIClient()
+    auth = _auth(tenants.a.token)
+    catalog = client.get("/openapi/v1/_docs", **auth).json()["data"]["services"]
+    endpoint = next(e for module in catalog if module["name"] == "monitor" for e in module["endpoints"] if url == "/openapi/v1/" + e["path"])
+    query = {"monitor_object_id": obj.id}
+
+    def fetch(**params):
+        response = client.get(url, {**query, **params}, **auth)
+        assert response.status_code == 200, response.json()
+        return response.json()["data"]
+
+    assert fetch(page=1) == {"count": 0, "items": [], "page": 1, "page_size": 20}
+    first = _metric(obj, plugin)
+    assert [item["id"] for item in fetch(page_size=1)["items"]] == [first.id]
+    Metric.objects.bulk_create(
+        [Metric(monitor_object=obj, monitor_plugin=plugin, metric_group=group, name=f"metric-{n}", query="private") for n in range(499)]
+    )
+    assert fetch(page=2, page_size=500)["items"] == []
+    last = Metric.objects.create(monitor_object=obj, metric_group=group, name="last", dimensions=[{"name": "device", "description": "设备"}])
+    legacy = fetch()
+    one = fetch(page=1, page_size=501)
+    two = fetch(page=2, page_size=500)
+    assert legacy["items"] == one["items"]
+    assert len(legacy["items"]) == one["page_size"] == 500
+    assert len(fetch(page=1)["items"]) == 20
+    assert one["count"] == two["count"] == 501
+    assert [item["id"] for item in one["items"] + two["items"]] == list(
+        Metric.objects.filter(monitor_object=obj).order_by("id").values_list("id", flat=True)
+    )
+    assert two["items"][0]["id"] == last.id
+    assert two["items"][0]["dimensions"] == [{"name": "device", "label": "设备"}]
+    assert not any("query" in item for item in one["items"])
+    validator = Draft7Validator(endpoint["response_schema"])
+    for data in (legacy, one, two):
+        validator.validate({"result": True, "data": data})
+    for bad in ({"page": 0}, {"page_size": -1}):
+        assert client.get(url, {**query, **bad}, **auth).json()["code"] == "SCHEMA_INVALID"
+    mocker.patch(
+        "apps.monitor.nats.policy_admin.get_permissions_rules",
+        side_effect=lambda user, team, *args, **kwargs: {"data": {str(obj.id): {"team": [], "instance": []}} if team == tenants.b.team.id else {}},
+    )
+    denied = client.get(url, {**query, "page": 2}, **_auth(tenants.b.token))
+    assert denied.status_code == 400 and "data" not in denied.json()
+    assert fetch(page=2)["count"] == 501
 
 
 def test_api_tenant_can_list_own_condition_metrics(tenants):

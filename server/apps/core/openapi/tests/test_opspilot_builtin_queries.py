@@ -69,6 +69,8 @@ def test_catalog_returns_permission_intersection_without_itself(client):
     rows = allowed.json()["data"]["endpoints"]
     paths = {f"{row['method']} {row['path']}" for row in rows}
     assert CATALOG_ENDPOINT not in paths
+    assert "GET monitor/metrics/history" in paths
+    assert "GET monitor/metrics/trend" not in paths
     assert "GET cmdb/instances" in paths
     assert rows
     assert {"method", "path", "summary", "request_schema"} <= set(rows[0])
@@ -85,20 +87,30 @@ def test_builtin_cmdb_queries_keep_each_tenant_org(client):
         "/openapi/v1/cmdb/topo/expand": {"inst_uuid": "11111111-1111-4111-8111-111111111111"},
     }
 
-    def _scoped(search, permission_map, creator="", case_sensitive=False):
-        del search, creator, case_sensitive
-        return {"groups": _groups(permission_map)}
+    observed = []
+    row = {"inst_uuid": "11111111-1111-4111-8111-111111111111", "model_id": "host", "inst_name": "host"}
+
+    def _scoped(search, permission_map, creator="", case_sensitive=False, **paging):
+        observed.append(_groups(permission_map))
+        if paging:
+            return {**paging, "count": 1, "items": [row]}
+        return [row]
+
+    def _stats(search, permission_map, creator="", case_sensitive=False):
+        observed.append(_groups(permission_map))
+        return {"total": 1, "model_stats": [{"model_id": "host", "count": 1}]}
 
     def _by_model(search, model_id, permission_map, creator="", page=1, page_size=20, case_sensitive=False, include_count=True):
-        del search, model_id, creator, page, page_size, case_sensitive, include_count
-        return {"groups": _groups(permission_map), "data": []}
+        observed.append(_groups(permission_map))
+        return {"model_id": model_id, "page": page, "page_size": page_size, "total": 1, "data": [row]}
 
     def _topo(*args, **kwargs):
-        return {"groups": _groups(kwargs.get("permission_map"))}
+        observed.append(_groups(kwargs.get("permission_map")))
+        return {"src_result": row, "dst_result": {}}
 
     with (
         patch("apps.cmdb.openapi_api.InstanceManage.fulltext_search", side_effect=_scoped),
-        patch("apps.cmdb.openapi_api.InstanceManage.fulltext_search_stats", side_effect=_scoped),
+        patch("apps.cmdb.openapi_api.InstanceManage.fulltext_search_stats", side_effect=_stats),
         patch("apps.cmdb.openapi_api.InstanceManage.fulltext_search_by_model", side_effect=_by_model),
         patch("apps.cmdb.openapi_api.InstanceManage.topo_search_lite_by_uuid", side_effect=_topo),
         patch("apps.cmdb.openapi_api.InstanceManage.topo_search_expand_by_uuid", side_effect=_topo),
@@ -115,18 +127,20 @@ def test_builtin_cmdb_queries_keep_each_tenant_org(client):
             assert own.status_code == 200, own.content
             assert other.status_code == 200, other.content
             assert cross.status_code == 200, cross.content
-            assert str(team_a.id) in own.json()["data"]["groups"]
-            assert str(team_b.id) not in own.json()["data"]["groups"]
-            assert other.json()["data"]["groups"] == own.json()["data"]["groups"]
-            assert str(team_b.id) in cross.json()["data"]["groups"]
-            assert str(team_a.id) not in cross.json()["data"]["groups"]
+            groups_a, forged, groups_b = observed[-3:]
+            assert str(team_a.id) in groups_a and str(team_b.id) not in groups_a
+            assert forged == groups_a
+            assert str(team_b.id) in groups_b and str(team_a.id) not in groups_b
+            if "fulltext-search" in path:
+                data = client.get(path, {**query, "page_size": 1}, **bearer(token_a)).json()["data"]
+                assert data["count"] == data["page_size"] == data["page"] == len(data["items"]) == 1
+                assert observed[-1] == groups_a
 
 
 def test_builtin_monitor_queries_keep_each_tenant_org(client):
     team_a, token_a = _tenant("monitor", ["view_list-View"])
     team_b, token_b = _tenant("monitor", ["view_list-View"])
     calls = {
-        "/openapi/v1/monitor/metrics/trend": {"monitor_obj_id": "1", "metric": "cpu"},
         "/openapi/v1/monitor/hosts/snapshot": {"instance_ids": "1"},
         "/openapi/v1/monitor/hosts/top": {
             "metric_type": "cpu",
@@ -142,16 +156,24 @@ def test_builtin_monitor_queries_keep_each_tenant_org(client):
         },
     }
 
-    def _echo(*args, **kwargs):
-        return {"team": kwargs["user_info"]["team"]}
+    observed = []
+    page = {"count": 0, "items": [], "page": 1, "page_size": 20}
+    snapshot = dict.fromkeys(("avg_cpu", "avg_disk", "avg_memory", "max_cpu", "max_cpu_host", "max_memory", "max_memory_host"))
+    snapshot["host_count"] = 0
+
+    def scoped(data):
+        def query(*args, **kwargs):
+            observed.append(kwargs["user_info"]["team"])
+            return {"result": True, "message": "", "data": data}
+
+        return query
 
     with (
-        patch("apps.monitor.openapi_api.summarize_metric_trend", side_effect=_echo),
-        patch("apps.monitor.openapi_api.get_host_resource_snapshot", side_effect=_echo),
-        patch("apps.monitor.openapi_api.get_host_resource_top_by_time", side_effect=_echo),
-        patch("apps.monitor.openapi_api.monitor_instance_metrics", side_effect=_echo),
-        patch("apps.monitor.openapi_api.query_latest_active_alerts", side_effect=_echo),
-        patch("apps.monitor.openapi_api.query_monitor_alert_segments", side_effect=_echo),
+        patch("apps.monitor.openapi_api.get_host_resource_snapshot", side_effect=scoped(snapshot)),
+        patch("apps.monitor.openapi_api.get_host_resource_top_by_time", side_effect=scoped([])),
+        patch("apps.monitor.openapi_api.monitor_instance_metrics", side_effect=scoped(dict(page, instance_id="1", monitor_obj_id="1"))),
+        patch("apps.monitor.openapi_api.query_latest_active_alerts", side_effect=scoped(dict(page, max_level=None, instance_summaries=[]))),
+        patch("apps.monitor.openapi_api.query_monitor_alert_segments", side_effect=scoped(page)),
     ):
         for path, query in calls.items():
             own = client.get(path, query, **bearer(token_a))
@@ -160,9 +182,7 @@ def test_builtin_monitor_queries_keep_each_tenant_org(client):
             assert own.status_code == 200, own.content
             assert forged.status_code == 200, forged.content
             assert cross.status_code == 200, cross.content
-            assert own.json()["data"]["team"] == team_a.id
-            assert forged.json()["data"]["team"] == team_a.id
-            assert cross.json()["data"]["team"] == team_b.id
+            assert observed[-3:] == [team_a.id, team_a.id, team_b.id]
 
 
 def test_metric_range_rejects_both_instance_forms(client):

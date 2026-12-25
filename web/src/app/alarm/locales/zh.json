@@ -698,10 +698,15 @@
       "wecom": "企业微信群聊 Markdown",
       "dingtalk": "钉钉群聊 Markdown",
       "feishu": "飞书群聊 Markdown",
+      "teams": "Teams 文本",
       "imNotification": "IM应用通知",
       "webhook": "自定义 Webhook 文本",
       "opspilot": "OpsPilot 文本",
       "genericText": "其他正文渠道",
+      "parameterSlot": "参数 {index}",
+      "parameterHint": "这条渠道只接收变量。厂商模板 ID 仍在系统管理的渠道配置上。",
+      "parameterMismatch": "渠道字段已经改变，需要重新修改这份模板。",
+      "regenerateParameters": "按当前渠道参数重新生成",
       "subject": "标题",
       "body": "正文",
       "variables": "可用变量",
@@ -784,7 +789,9 @@
     "shieldStrategyMessage": "通过屏蔽策略，您可以更加高效地管理告警信息的发送，提高告警系统的效率和用户体验。",
     "shieldStrategyForm": {
       "editTitle": "编辑屏蔽策略",
-      "addTitle": "新增屏蔽策略"
+      "addTitle": "新增屏蔽策略",
+      "addEffectiveTime": "添加生效时间",
+      "removeEffectiveTime": "删除"
     },
     "shieldDisplay": {
       "creator": "创建人",
@@ -796,7 +803,10 @@
       "runtimeShielding": "屏蔽中",
       "runtimeNotStarted": "未开始",
       "runtimeExpired": "已结束",
-      "runtimeOutside": "时段外"
+      "runtimeOutside": "时段外",
+      "moreWindows": "等 {count} 段",
+      "expandWindows": "展开",
+      "collapseWindows": "收起"
     },
     "correlationRulesMessage": "挖掘低层次事件的关联性，从而聚合为高层次事件，在这里您可以定义Event到Alert的聚合规则，以减少需要处理的信息量，提高单个事件的信息价值。",
     "correlationAlertPlaceholder": "Alert 到 Incident 的聚合规则功能开发中，敬请期待...",
@@ -1257,13 +1267,17 @@
       "title": "告警标题",
       "content": "告警内容",
       "level": "告警级别",
+      "level_name": "告警等级",
       "status": "告警状态",
       "alert_id": "告警 ID",
       "resource_name": "资源名称",
       "resource_id": "资源 ID",
       "resource_type": "资源类型",
       "item": "指标",
-      "source_names": "集成源"
+      "source_names": "集成源",
+      "push_source_ids": "监控源",
+      "first_event_time": "告警开始时间",
+      "closed_at": "告警结束时间"
     },
     "submitFailed": "操作未完成，请重试或刷新核对结果",
     "retryClose": "恢复关闭回写",

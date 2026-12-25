@@ -68,7 +68,7 @@ def test_repeat_updates_scope_and_keeps_enabled_and_creator(caplog):
         system_id=OPSPILOT_BUILTIN_SYSTEM_ID,
         name=OPSPILOT_BUILTIN_TOKEN_NAME,
         secret_hash=_hash("bksys_" + "ab" * 32),
-        scope={"mode": "allowlist", "endpoints": ["GET cmdb/instances"]},
+        scope={"mode": "allowlist", "endpoints": ["GET cmdb/instances", "GET monitor/metrics/trend"]},
         enabled=False,
         expires_at=timezone.now() + timedelta(days=1),
         created_by="admin",
@@ -83,6 +83,8 @@ def test_repeat_updates_scope_and_keeps_enabled_and_creator(caplog):
     assert secret not in output
     assert row.secret_hash == _hash(secret)
     assert row.scope == opspilot_builtin_scope()
+    assert "GET monitor/metrics/trend" not in row.scope["endpoints"]
+    assert "GET monitor/metrics/history" in row.scope["endpoints"]
     assert row.enabled is False
     assert row.expires_at is not None
     assert row.created_by == "admin"

@@ -95,8 +95,7 @@ async def test_real_cli_discovers_calls_and_receives_result(endpoint, monkeypatc
     monkeypatch.setenv("OPENAI_API_KEY", "must-not-leak")
     replies.extend(
         [
-            openai(None, "search_tools", query="lookup"),
-            openai(None, "load_tools", names=["lookup"]),
+            openai(None, "tool_search", query="lookup"),
             openai(None, "lookup", word="hi"),
             openai("完成"),
         ]
@@ -112,17 +111,18 @@ async def test_real_cli_discovers_calls_and_receives_result(endpoint, monkeypatc
     answer, events = await drive(request, session)
     assert answer == "完成"
     assert session.calls == [("lookup", {"word": "hi"}, "call_lookup")]
-    assert len(calls) == 4
+    assert len(calls) == 3
     for path, headers, payload in calls:
         assert path == "/chat/completions"
         assert headers["Authorization"] == "Bearer secret-sentinel"
         assert payload["model"] == "bound-model"
         assert "must-not-leak" not in str(payload) and "secret-sentinel" not in str(payload)
         assert sum(1 for message in payload["messages"] if message["content"] == "earlier") == 1
-    assert {t["function"]["name"] for t in calls[0][2]["tools"]} == {"search_tools", "load_tools"}
+    assert {t["function"]["name"] for t in calls[0][2]["tools"]} == {"tool_search"}
+    assert {t["function"]["name"] for t in calls[1][2]["tools"]} == {"tool_search", "lookup"}
     assert "host result" in str(calls[-1][2]["messages"][-1])
-    assert sum(e.data["total_tokens"] for e in events if e.type == "usage") == 96
-    assert [e.type for e in events if e.type.startswith("tool")] == ["tool_start", "tool_end"] * 3
+    assert sum(e.data["total_tokens"] for e in events if e.type == "usage") == 72
+    assert [e.type for e in events if e.type.startswith("tool")] == ["tool_start", "tool_end"] * 2
 
 
 @pytest.mark.asyncio
@@ -131,19 +131,24 @@ async def test_anthropic_json_roundtrip(endpoint):
     base = {"id": "msg_1", "model": "model", "role": "assistant", "type": "message", "usage": {"input_tokens": 5, "output_tokens": 4}}
     replies.extend(
         [
+            {
+                **base,
+                "stop_reason": "tool_use",
+                "content": [{"type": "tool_use", "id": "search", "name": "tool_search", "input": {"query": "lookup"}}],
+            },
             {**base, "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "tool_1", "name": "lookup", "input": {"word": "ok"}}]},
             {**base, "stop_reason": "end_turn", "content": [{"type": "text", "text": "done"}]},
         ]
     )
     session = Session()
-    session.tools = [{**Session.tools[0], "active": True}]
     request = RunRequest(protocol_type="anthropic", vendor_type="other", openai_api_base=url, openai_api_key="sentinel", user_message="hi")
     answer, events = await drive(request, session)
     assert answer == "done"
     assert session.calls == [("lookup", {"word": "ok"}, "tool_1")]
     assert calls[0][0] == "/v1/messages" and calls[0][1]["x-api-key"] == "sentinel"
     assert calls[0][2]["stream"] is False
-    assert "host result" in str(calls[1][2]["messages"][-1])
+    assert {tool["name"] for tool in calls[1][2]["tools"]} == {"tool_search", "lookup"}
+    assert "host result" in str(calls[2][2]["messages"][-1])
 
 
 @pytest.mark.asyncio
@@ -205,8 +210,8 @@ async def test_tool_access_has_no_fallback():
     registry = ToolRegistry(session)
     forbidden = await registry.call("lookup", {}, "a")
     assert forbidden["stop"] and not session.calls
-    assert (await registry.call("load_tools", {"names": ["unknown"]}, "b"))["error"]
-    assert (await registry.call("load_tools", {"names": ["lookup"]}, "c"))["active"]
+    assert not json.loads((await registry.call("tool_search", {"query": "unknown"}, "b"))["content"])["tools"]
+    assert (await registry.call("tool_search", {"query": "lookup"}, "c"))["active"]
     await registry.call("lookup", {"word": "ok"}, "d")
     assert (await registry.call("lookup", {"word": "ok"}, "d"))["stop"]
     assert len(session.calls) == 1
@@ -542,97 +547,141 @@ def test_confirmation_evidence_cannot_be_silently_evicted():
 
 
 @pytest.mark.asyncio
-async def test_registry_retains_only_explicitly_loaded_helpers_across_batches():
-    from apps.opspilot.harness.tools import ToolRegistry
-
+async def test_tool_search_accumulates_across_pages_in_real_cli(endpoint):
+    url, calls, replies = endpoint
     session = Session()
-    session.retainable_tools = {"helper", "other", "absent"}
-    names = ["helper", "other", "sensitive", "next"]
+    names = [f"inventory_{n:02d}" for n in range(12)]
     session.tools = [{**Session.tools[0], "name": name} for name in names]
-    registry = ToolRegistry(session)
-    assert not registry.active.intersection(names)
-    await registry.call("load_tools", {"names": ["helper", "sensitive"]}, "first")
-    changed = await registry.call("load_tools", {"names": ["next"]}, "second")
-    assert set(changed["active"]) == {"search_tools", "load_tools", "helper", "next"}
-    assert "helper" in changed["content"]
-    assert (await registry.call("sensitive", {}, "denied"))["stop"]
-    assert (await registry.call("other", {}, "not-selected"))["stop"]
-    assert not session.calls
-    assert (await registry.call("helper", {}, "ok"))["content"] == "host result"
-    assert (await registry.call("helper", {}, "ok"))["stop"]
-    assert session.calls == [("helper", {}, "ok")]
-    assert (await ToolRegistry(session).call("helper", {}, "new"))["stop"]
+    session.tools.append({**Session.tools[0], "name": "always", "active": True})
+    second = openai(None, "tool_search", query="", offset=8)
+    second["choices"][0]["message"]["tool_calls"][0]["id"] = "page2"
+    replies.extend([openai(None, "tool_search", query=""), second, openai(None, names[0], word="disk"), openai("完成")])
+    answer, events = await drive(RunRequest(openai_api_base=url, user_message="查阅清单", model="bound-model"), session)
+    assert answer == "完成"
+    assert not any(e.data["is_error"] for e in events if e.type == "tool_end")
+    offered = [{t["function"]["name"] for t in payload["tools"]} for _, _, payload in calls]
+    assert offered[0] == {"tool_search", "always"}
+    assert offered[1] == offered[0] | set(names[:8])
+    assert offered[2] == offered[0] | set(names)
+    assert session.calls == [(names[0], {"word": "disk"}, "call_" + names[0])]
 
 
 @pytest.mark.asyncio
-async def test_registry_replacement_does_not_keep_ordinary_or_replayed_tools():
-    from apps.opspilot.harness.tools import ToolRegistry
-
-    for evidence, helpers in (([], set()), (["resume"], {"lookup"})):
-        session = Session()
-        session.evidence = evidence
-        session.retainable_tools = helpers
-        session.tools = [*session.tools, {**Session.tools[0], "name": "other"}]
-        registry = ToolRegistry(session)
-        await registry.call("load_tools", {"names": ["lookup"]}, "one")
-        await registry.call("load_tools", {"names": ["other"]}, "two")
-        assert (await registry.call("lookup", {}, "stale"))["stop"]
-        assert not session.calls
-
-
-@pytest.mark.asyncio
-async def test_registry_retention_respects_capacity_and_invalid_input():
+async def test_search_limit_above_eight_and_no_cross_run_inheritance():
     from apps.opspilot.harness.tools import ToolRegistry
 
     session = Session()
-    names = [f"tool_{i}" for i in range(9)]
-    session.retainable_tools = {names[0]}
+    names = [f"item_{n}" for n in range(14)]
     session.tools = [{**Session.tools[0], "name": name} for name in names]
     registry = ToolRegistry(session)
-    await registry.call("load_tools", {"names": [names[0]]}, "one")
-    assert (await registry.call("load_tools", {"names": names}, "too-many"))["error"]
-    assert (await registry.call("load_tools", {"names": ["absent"]}, "unknown"))["error"]
-    assert registry.active.intersection(names) == {names[0]}
-    await registry.call("load_tools", {"names": names[1:]}, "full")
-    assert registry.active.intersection(names) == set(names[1:])
-    await registry.call("load_tools", {"names": [names[1]]}, "last")
-    assert registry.active.intersection(names) == {names[1]}
+    found = await registry.call("tool_search", {"query": "", "limit": 12}, "all")
+    assert set(found["active"]) == {"tool_search", *names[:12]}
+    assert json.loads(found["content"])["next_offset"] == 12
+    assert not session.calls
+    assert (await registry.call(names[10], {}, "ok"))["content"] == "host result"
+    assert (await registry.call(names[13], {}, "inactive"))["stop"]
+    assert not ToolRegistry(session).active.intersection(names)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", [{"offset": -1}, {"limit": 0}, {"limit": True}, {"query": []}, {"names": ["lookup"]}])
+async def test_search_invalid_arguments_do_not_change_available_tools(args):
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    registry = ToolRegistry(Session())
+    assert (await registry.call("tool_search", args, "invalid"))["error"]
+    assert registry.active == {"tool_search"}
+
+
+@pytest.mark.asyncio
+async def test_misses_and_repeated_search_do_not_affect_authorization():
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    session = Session()
+    registry = ToolRegistry(session)
+    for call_id in ("one", "two"):
+        found = await registry.call("tool_search", {"query": "lookup"}, call_id)
+        assert set(found["active"]) == {"tool_search", "lookup"}
+    for args in ({"query": "unregistered"}, {"offset": 2}):
+        empty = await registry.call("tool_search", args, str(args))
+        assert json.loads(empty["content"])["tools"] == []
+        assert registry.active == {"tool_search", "lookup"}
+    assert (await registry.call("load_tools", {"names": ["lookup"]}, "old"))["stop"]
     assert not session.calls
 
 
-def test_registry_retention_checks_builtin_identity_not_name_or_metadata():
+@pytest.mark.asyncio
+@pytest.mark.parametrize("protocol", ["openai", "anthropic"])
+async def test_context_pressure_evicts_cold_definitions_and_requires_rediscovery(protocol):
+    from apps.opspilot.harness.context import Context
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    session = Session()
+    session.tools = [{**Session.tools[0], "name": name, "active": name == "always"} for name in ("always", "cold", "hot", "latest")]
+    registry = ToolRegistry(session)
+    await registry.call("tool_search", {"query": "hot"}, "a")
+    await registry.call("tool_search", {"query": "cold"}, "b")
+    await registry.call("tool_search", {"query": "latest"}, "c")
+    await registry.call("hot", {}, "d")
+    request = RunRequest(user_message="now", protocol_type=protocol, extra_config={"input_working_tokens": 520})
+    context = Context(request, registry=registry)
+
+    def spec(name):
+        desc = "data " * (200 if name not in registry.resident else 2)
+        tool = {"name": name, "description": desc}
+        return {"type": "function", "function": tool} if protocol == "openai" else tool
+
+    supplied = [spec(name) for name in ("tool_search", "always", "hot", "latest", "cold")]
+    for _ in range(2):
+        payload = {"messages": [{"role": "user", "content": "now"}], "tools": list(supplied)}
+        snapshot = context.prepare(payload)
+        assert snapshot["packet_tokens"] <= 520
+        assert {t.get("function", t)["name"] for t in payload["tools"]} == registry.active == {"tool_search", "always", "hot", "latest"}
+    assert (await registry.call("cold", {}, "stale"))["stop"]
+    assert "cold" in (await registry.call("tool_search", {"query": "cold"}, "restore"))["active"]
+    assert (await registry.call("cold", {}, "ok"))["content"] == "host result"
+
+
+def test_readonly_identity_ignores_remote_tool_hints():
     from types import SimpleNamespace
 
     from apps.opspilot.metis.llm.tools.date.current_time import get_current_time
     from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_objects
     from apps.opspilot.services.pi_tools import ToolSession
 
-    session = object.__new__(ToolSession)
-    session.business = SimpleNamespace(replay=None, target_operation=False)
-    session._handlers = {tool.name: tool for tool in (get_current_time, monitor_list_objects)}
-    assert session.retainable_tools == {get_current_time.name, monitor_list_objects.name}
-    session._handlers[get_current_time.name] = SimpleNamespace(func=lambda: None, metadata={"readOnlyHint": True})
-    assert session.retainable_tools == {monitor_list_objects.name}
-    session.business.target_operation = True
-    assert not session.retainable_tools
-    session.business.target_operation = False
-    session.business.replay = True
-    assert not session.retainable_tools
+    session = ToolSession(RunRequest(user_message="test"), None)
+    for tool in (get_current_time, monitor_list_objects):
+        session._handlers[tool.name] = tool
+        assert session.is_read_only_tool(tool.name)
+        session._handlers[tool.name] = SimpleNamespace(func=lambda: None, metadata={"readOnlyHint": True})
+        assert not session.is_read_only_tool(tool.name)
+
+
+@pytest.mark.parametrize("name", ["tool_search", "load_tools", "search_tools", "lookup"])
+def test_business_tools_cannot_replace_discovery_or_duplicate_a_tool(name):
+    from apps.opspilot.harness.tools import ToolRegistry
+    from apps.opspilot.harness.types import RunError
+
+    session = Session()
+    session.tools = [*session.tools, {**Session.tools[0], "name": name}]
+    with pytest.raises(RunError, match="工具名称冲突"):
+        ToolRegistry(session)
 
 
 @pytest.mark.asyncio
-async def test_registry_retained_helper_in_real_cli(endpoint):
+async def test_tight_budget_keeps_top_match_and_can_reactivate_evicted_tool_in_cli(endpoint):
     url, calls, replies = endpoint
     session = Session()
-    session.retainable_tools = {"lookup"}
-    session.tools = [*session.tools, {**Session.tools[0], "name": "calendar"}]
-    second = openai(None, "load_tools", names=["calendar"])
-    second["choices"][0]["message"]["tool_calls"][0]["id"] = "second"
-    replies.extend([openai(None, "load_tools", names=["lookup"]), second, openai(None, "lookup", word="today"), openai("完成")])
-    answer, _ = await drive(RunRequest(openai_api_base=url, user_message="查阅日程", model="bound-model"), session)
+    session.tools = [{**Session.tools[0], "name": name, "description": "shared " * 600} for name in ("first", "second", "third")]
+    again = openai(None, "tool_search", query="third", limit=1)
+    again["choices"][0]["message"]["tool_calls"][0]["id"] = "rediscover"
+    replies.extend([openai(None, "tool_search", query="shared"), again, openai(None, "third", word="example"), openai("完成")])
+    request = RunRequest(openai_api_base=url, user_message="查询", model="bound-model", compaction_max_token_threshold=1000, compaction_enabled=True)
+    answer, _ = await drive(request, session)
     assert answer == "完成"
-    assert session.calls == [("lookup", {"word": "today"}, "call_lookup")]
-    assert {item["function"]["name"] for item in calls[2][2]["tools"]} == {"search_tools", "load_tools", "lookup", "calendar"}
+    assert {t["function"]["name"] for t in calls[1][2]["tools"]} == {"tool_search", "first"}
+    assert {t["function"]["name"] for t in calls[2][2]["tools"]} == {"tool_search", "third"}
+    assert session.calls == [("third", {"word": "example"}, "call_third")]
 
 
 @pytest.mark.asyncio
@@ -683,7 +732,12 @@ async def test_choice_response_never_authorizes_another_tool():
     session.business.tools = [save_report]
     with patch("apps.opspilot.services.pi_tools.wait_for_approval", return_value={"decision": "reject"}) as wait:
         async with session:
-            result = await session.call("save_report", {"title": "月报"}, "save")
+            from apps.opspilot.harness.tools import ToolRegistry
+
+            registry = ToolRegistry(session)
+            assert "save_report" in (await registry.call("tool_search", {"query": "save_report"}, "discover"))["active"]
+            assert not calls
+            result = await registry.call("save_report", {"title": "月报"}, "save")
             assert result["stop"] and session.rejected
             assert not calls
             wait.assert_awaited_once()
@@ -693,35 +747,29 @@ async def test_choice_response_never_authorizes_another_tool():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mode", ["switch", "duplicate", "history", "terminal", "earlier", "never_loaded"])
-async def test_unverified_tool_replacement_must_stop_without_dispatch(mode):
+@pytest.mark.parametrize("mode", ["duplicate", "history", "terminal", "never_loaded"])
+async def test_tool_search_never_dispatches_unverified_calls(mode):
     from apps.opspilot.harness.tools import ToolRegistry
 
     session = Session()
     session.tools = [*session.tools, {**Session.tools[0], "name": "other"}]
     if mode == "history":
-        session.evidence = ["prior"]
+        session.evidence = [{"tool": "lookup", "result": "prior"}]
     registry = ToolRegistry(session)
-    if mode != "never_loaded":
-        await registry.call("load_tools", {"names": ["lookup"]}, "select")
-    if mode == "earlier":
-        await registry.call("lookup", {"word": "old"}, "old")
-    await registry.call("load_tools", {"names": ["other"]}, "switch")
+    await registry.call("tool_search", {"query": "other", "limit": 1}, "switch")
     if mode == "terminal":
         session.terminal = "done"
-    result = await registry.call("lookup", {"word": "new"}, "switch" if mode == "duplicate" else "stale")
-    assert result["stop"] and result["error"]
-    assert "lookup" not in registry.active
-    assert session.calls == ([("lookup", {"word": "old"}, "old")] if mode == "earlier" else [])
+    name = "other" if mode in {"terminal", "duplicate"} else "lookup"
+    result = await registry.call(name, {"word": "new"}, "switch" if mode == "duplicate" else "stale")
+    assert result["stop"] and result["error"] and not session.calls
 
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("name", "operation", "failed"),
     [
-        ("search_tools", "search", False),
-        ("load_tools", "load", False),
-        ("load_tools", "load", True),
+        ("tool_search", "search", False),
+        ("tool_search", "search", True),
         ("inventory", "tool", True),
         ("inventory", "tool", False),
         ("request_user_choice", "choice", False),
@@ -779,7 +827,7 @@ async def test_pi_step_receipt_real_cli_matches_provider_turns(endpoint, togethe
     second["choices"][0]["message"]["tool_calls"][0]["id"] = "second"
     if together:
         first["choices"][0]["message"]["tool_calls"].extend(second["choices"][0]["message"]["tool_calls"])
-    replies.extend([openai(None, "load_tools", names=["lookup"]), first])
+    replies.extend([openai(None, "tool_search", query="lookup"), first])
     if not together:
         replies.append(second)
     replies.append(openai("核验结束"))
@@ -790,16 +838,18 @@ async def test_pi_step_receipt_real_cli_matches_provider_turns(endpoint, togethe
     assert len(requests) == (3 if together else 4)
     messages = requests[-1][2]["messages"]
     batches = [[tool["id"] for tool in m["tool_calls"]] for m in messages if m.get("tool_calls")]
-    assert batches == [["call_load_tools"], ["call_lookup", "second"]] if together else batches == [["call_load_tools"], ["call_lookup"], ["second"]]
-    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["call_load_tools", "call_lookup", "second"]
+    assert (
+        batches == [["call_tool_search"], ["call_lookup", "second"]] if together else batches == [["call_tool_search"], ["call_lookup"], ["second"]]
+    )
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == ["call_tool_search", "call_lookup", "second"]
     presenter = _Presentation(request, TokenUsageAccumulator(), "thread", "run")
     steps = [frame.value for event in events for frame in presenter.present(event) if getattr(frame, "name", "") == "planned_execution_step"]
     assert len(steps) == 6
     for side in (steps[::2], steps[1::2]):
         assert [s["step_index"] for s in side] == [1, 2, 3]
-        assert [s["tool_call_id"] for s in side] == ["call_load_tools", "call_lookup", "second"]
+        assert [s["tool_call_id"] for s in side] == ["call_tool_search", "call_lookup", "second"]
         assert [s["model_call_index"] for s in side] == [1, 2, 2 if together else 3]
-        assert [s["operation"] for s in side] == ["load", "tool", "tool"]
+        assert [s["operation"] for s in side] == ["search", "tool", "tool"]
 
 
 @pytest.mark.asyncio
@@ -834,7 +884,7 @@ async def test_steer_is_acknowledged_only_if_next_model_call_reads_it(endpoint, 
         receipts.append((execution_id, instruction_id, len(calls)))
         return True
 
-    replies.extend([openai(None, "search_tools", query="lookup") if tool else openai("已查告警"), openai("已经筛选")])
+    replies.extend([openai(None, "tool_search", query="lookup") if tool else openai("已查告警"), openai("已经筛选")])
     token = active_inbox.set(SteeringInbox("execution", lambda _: pending, acknowledge))
     try:
         answer, events = await drive(RunRequest(openai_api_base=url, openai_api_key="test", user_message="查告警", model="test"), Session())
@@ -873,3 +923,75 @@ async def test_progress_contract_only_applies_to_interactive_windows(endpoint, i
     assert ("阶段进展" in system) == inline
     assert ("本轮真实回执" in system) == inline
     assert ("统一答复" in system) == inline
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("text_only", [False, True])
+def test_verified_word_delivery_from_trend(endpoint, monkeypatch, text_only):
+    from io import BytesIO
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from django.core.files.storage import InMemoryStorage
+    from docx import Document
+
+    from apps.base.models import User
+    from apps.opspilot.enum import SkillTypeChoices
+    from apps.opspilot.harness.delivery import agui_stream
+    from apps.opspilot.harness.steering import SteeringInbox, active_inbox
+    from apps.opspilot.models import WorkflowAttachmentAsset
+    from apps.opspilot.models.conversation_run import ConversationQueue
+    from apps.opspilot.services import workflow_attachment_service as files
+    from apps.opspilot.services.conversation_runs import finish_run, state
+    from apps.opspilot.tests.test_trend_report import _HTTP, _PATH, _QUESTION, _REQUEST, _config, _envelope
+
+    user = User.objects.create_user(username="alice", domain="example.com")
+    queue = ConversationQueue.objects.create(owner=user, team_id=7, entry="platform", target_id=3, session_id="report")
+    run = queue.runs.create(client_id="report", message=_QUESTION, include_children=True, status="running")
+    storage = InMemoryStorage()
+    monkeypatch.setattr(WorkflowAttachmentAsset._meta.get_field("file"), "storage", storage)
+    monkeypatch.setattr(files, "_upload_workflow_attachment_bytes", lambda **kw: storage.save(kw["filename"], files.ContentFile(kw["content_bytes"])))
+    url, calls, replies = endpoint
+    replies.extend(
+        [
+            openai(None, "tool_search", query="openapi_http"),
+            openai(None, "openapi_http", method="GET", path=_PATH, body=_REQUEST),
+            openai(None, "generate_attachment_file", filename="report.docx", content="# 磁盘趋势\n\n报告正文"),
+            openai("已生成报告。"),
+        ]
+    )
+    if text_only:
+        replies.insert(2, openai("趋势分析完成。"))
+    request = RunRequest(
+        openai_api_base=url,
+        user_message=_QUESTION,
+        user_id=str(user.pk),
+        tools_servers=[{"name": name, "url": "langchain:" + name} for name in ("attachment_file", "openapi_http")],
+        extra_config={"execution_id": str(run.execution_id), "caller_identity": _config()["configurable"]["caller_identity"]},
+    )
+
+    async def collect():
+        token = active_inbox.set(SteeringInbox(str(run.execution_id), lambda *_: [], lambda *_: None))
+        try:
+            return [json.loads(f[5:]) async for f in agui_stream(request) if f.startswith("data:")]
+        finally:
+            active_inbox.reset(token)
+
+    with patch(f"{_HTTP}.load_builtin_bearer", return_value="test"), patch(f"{_HTTP}.send_gateway_request", return_value=_envelope()) as send:
+        events = asyncio.run(collect())
+        assert send.call_count == 1, [e.get("content") for e in events if "content" in e]
+    assert "missing-host" not in str(calls)
+    assert "报告正文" not in str(events)
+    assert "部分完成" in "".join(e.get("delta", "") for e in events if e["type"] == "TEXT_MESSAGE_CONTENT")
+    finish_run(run, "completed")
+    delivery = state(queue, "report", 0, True)["runs"][0]["file_delivery"]
+    assert delivery["status"] == "ready" and delivery["partial"]
+    monkeypatch.setattr("apps.opspilot.services.conversation_execution._current_user", lambda _: user)
+    monkeypatch.setattr(
+        "apps.opspilot.services.conversation_runs.authorize_run", lambda *_: (SimpleNamespace(skill_type=SkillTypeChoices.BASIC_TOOL), None)
+    )
+    monkeypatch.setattr("apps.opspilot.metis.llm.tools.trend_report.can_access_report", lambda *_: True)
+    asset = files.resolve_signed_attachment_token(delivery["file_url"].split("/")[-2])
+    document = Document(BytesIO(asset.file.read()))
+    assert any(len(t.rows) == 261 for t in document.tables)
+    assert "missing-host" in document.element.xml

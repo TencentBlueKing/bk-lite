@@ -17,7 +17,9 @@ from apps.workflow.openapi_serializers import (
     WorkflowListRequestSerializer,
     WorkflowListResponseSerializer,
     WorkflowTriggerInvokeRequestSerializer,
+    WorkflowTriggerResponseSerializer,
     WorkflowWebhookTestRequestSerializer,
+    WorkflowWebhookTestResponseSerializer,
 )
 from apps.workflow.permissions import actor_can_access_workflow
 from apps.workflow.services.conductor import ConductorClient, ConductorUnavailable, ExecutionStartUnknown
@@ -77,6 +79,7 @@ def _gateway_execution_locale(identity):
     path="workflow/trigger",
     method="POST",
     schema=WorkflowTriggerInvokeRequestSerializer,
+    response_schema=WorkflowTriggerResponseSerializer,
     inject="team_list_with_user",
     permission="workflow-Execute",
     permission_app="workflow",
@@ -127,6 +130,7 @@ def openapi_workflow_trigger(trigger_id, idempotency_key, inputs=None, *, team=N
     path="workflow/webhook-test",
     method="POST",
     schema=WorkflowWebhookTestRequestSerializer,
+    response_schema=WorkflowWebhookTestResponseSerializer,
     inject="team_list_with_user",
     permission="workflow-Execute",
     permission_app="workflow",
@@ -172,7 +176,7 @@ def openapi_workflow_list(name="", page=1, page_size=20, *, team=None):
                 "enabled": workflow.enabled,
             }
         )
-    return {"count": total, "items": items}
+    return {"count": total, "items": items, "page": page, "page_size": page_size}
 
 
 @openapi_expose(

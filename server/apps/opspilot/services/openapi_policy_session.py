@@ -124,4 +124,4 @@ def after_policy_response(config, method, path, request_body, parsed):
             "summary": summary,
         },
     )
-    return parsed
+    return {**parsed, "data": {k: v for k, v in data.items() if k != "confirm_token"}}

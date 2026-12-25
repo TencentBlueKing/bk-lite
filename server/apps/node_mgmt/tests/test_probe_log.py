@@ -72,7 +72,7 @@ def _patch_scope(monkeypatch, team_id):
 
     monkeypatch.setattr(current_team_scope, "SystemMgmt", _ScopedSystemMgmt)
     monkeypatch.setattr(node_permission, "SystemMgmt", _ScopedSystemMgmt)
-    monkeypatch.setattr(node_permission, "get_permission_rules", lambda *args, **kwargs: {"team": [team_id], "instance": []})
+    monkeypatch.setattr(node_permission, "get_node_data_permission", lambda *args, **kwargs: {"team": [team_id], "instance": []})
     monkeypatch.setattr(probe_log_service, "Executor", _Recorder)
     monkeypatch.setattr(probe_log_service.timezone, "now", lambda: FROZEN)
 
