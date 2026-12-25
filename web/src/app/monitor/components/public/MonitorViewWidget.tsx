@@ -9,7 +9,8 @@ import MonitorView from '@/app/monitor/(pages)/view/monitorView';
 import { buildMonitorHrefFromContext } from '@/app/monitor/utils/embeddedObjectLink';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { publicWidgetFailure } from './publicWidgetError';
+import type { PublicWidgetFailure } from './publicWidgetError';
 import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface MonitorViewWidgetProps {
@@ -38,14 +39,14 @@ const MonitorViewWidget = ({
     getEffectivePlugins,
   };
   const [context, setContext] = useState<MonitorPublicContext | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PublicWidgetFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError(null);
+    setFailure(null);
     setContext(null);
     resolveMonitorPublicContext(monitorId, apisRef.current, {
       refresh: reloadKey > 0,
@@ -55,8 +56,8 @@ const MonitorViewWidget = ({
       })
       .catch((requestError) => {
         if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
+          setFailure(
+            publicWidgetFailure(
               requestError,
               t,
               'monitor.views.publicWidgetNotFound',
@@ -94,13 +95,15 @@ const MonitorViewWidget = ({
       </div>,
     );
   }
-  if (error || !context) {
+  if (failure || !context) {
     return frame(
       <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
+        <CompactEmptyState description={failure?.message || t('common.loadFailed')} />
+        {failure == null || failure.retryable ? (
+          <Button onClick={() => setReloadKey((current) => current + 1)}>
+            {t('common.retry')}
+          </Button>
+        ) : null}
       </div>,
     );
   }

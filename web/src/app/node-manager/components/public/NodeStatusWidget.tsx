@@ -77,6 +77,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   getNodeListRef.current = getNodeList;
   const [node, setNode] = useState<NodeStatusPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [retryable, setRetryable] = useState(true);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -86,11 +87,13 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
     if (!id) {
       setLoading(false);
       setError(tRef.current('common.loadFailed'));
+      setRetryable(true);
       setNode(null);
       return;
     }
     setLoading(true);
     setError(null);
+    setRetryable(true);
     getNodeListRef
       .current({
         page: 1,
@@ -104,6 +107,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
         const item = data?.items?.[0] || null;
         if (!item) {
           setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
+          setRetryable(false);
           setNode(null);
           return;
         }
@@ -118,6 +122,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
               'node-manager.cloudregion.node.publicWidgetNotFound',
             ),
           );
+          setRetryable(true);
         }
       })
       .finally(() => {
@@ -269,9 +274,11 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
     return (
       <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
         <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
+        {retryable ? (
+          <Button onClick={() => setReloadKey((current) => current + 1)}>
+            {t('common.retry')}
+          </Button>
+        ) : null}
       </div>
     );
   }
