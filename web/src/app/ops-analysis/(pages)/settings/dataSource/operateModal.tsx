@@ -73,7 +73,7 @@ import {
   SOURCE_TYPE_REST_API,
   TABLE_CHART_TYPE,
   TABULAR_CHART_TYPES,
-  normalizeTabularChartTypes,
+  resolveDatasourceFormChartTypes,
 } from "./operateModalUtils";
 import {
   FormSection,
@@ -1027,11 +1027,10 @@ const OperateModal: React.FC<OperateModalProps> = ({
         desc: values.desc ? values.desc.trim() : "",
         namespaces: isNatsSource ? values.namespaces || [] : [],
         tag: values.tag || [],
-        chart_type: isNatsSource
-          ? values.chart_type || []
-          : isPrometheusSource
-            ? values.chart_type || [...PROMETHEUS_DEFAULT_CHART_TYPES]
-            : normalizeTabularChartTypes(values.chart_type),
+        chart_type: resolveDatasourceFormChartTypes(
+          (values.source_type as DataSourceSourceType) || SOURCE_TYPE_NATS,
+          values.chart_type,
+        ),
         groups: values.groups || [],
         field_schema: fieldSchema,
         params:

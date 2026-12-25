@@ -134,10 +134,29 @@ export const TABULAR_CHART_TYPES = [
 ];
 
 export function normalizeTabularChartTypes(chartTypes?: string[]): string[] {
-  const supported = (chartTypes || []).filter((type) =>
+  const selected = chartTypes || [];
+  if (!selected.length) {
+    return [];
+  }
+  const supported = selected.filter((type) =>
     TABULAR_CHART_TYPES.includes(type),
   );
   return supported.length ? supported : [TABLE_CHART_TYPE];
+}
+
+export function resolveDatasourceFormChartTypes(
+  sourceType: DataSourceSourceType | undefined,
+  chartTypes?: string[] | null,
+): string[] {
+  const selected = Array.isArray(chartTypes) ? chartTypes : [];
+  if (
+    !sourceType
+    || sourceType === SOURCE_TYPE_NATS
+    || sourceType === SOURCE_TYPE_PROMETHEUS
+  ) {
+    return selected;
+  }
+  return normalizeTabularChartTypes(selected);
 }
 
 export interface TransformConfig {
@@ -994,14 +1013,7 @@ export function buildHydratedDatasourceFormState(
     connection_overrides: row.connection_overrides || {},
     namespaces: row.namespaces || [],
     groups: row.groups || [],
-    chart_type:
-      rowSourceType === SOURCE_TYPE_NATS
-        ? row.chart_type || []
-        : rowSourceType === SOURCE_TYPE_PROMETHEUS
-          ? row.chart_type?.length
-            ? row.chart_type
-            : [...PROMETHEUS_DEFAULT_CHART_TYPES]
-          : normalizeTabularChartTypes(row.chart_type),
+    chart_type: resolveDatasourceFormChartTypes(rowSourceType, row.chart_type),
     connection_config: {
       ...prometheusConnectionConfig,
       headersText: formatJsonText(connectionConfig.headers),
