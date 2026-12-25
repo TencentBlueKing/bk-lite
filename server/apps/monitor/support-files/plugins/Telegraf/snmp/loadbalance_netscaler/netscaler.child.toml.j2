@@ -76,3 +76,35 @@
         oid = "1.3.6.1.4.1.5951.4.1.1.46.12.0"
         name = "lb_established_connections"
 # ---- 温度/风扇/电源：nsSysHealthTable 按传感器名字符串索引混合电压/风扇/温度，inputs.snmp 不支持行级名称过滤 → N/A 不采。----
+
+    # ---- 虚拟服务逐个：状态 / 客户端连接 / 后端连接 / 健康度 / 绑定服务 up、down 数。表列不带 .0；索引为虚拟服务名。----
+    [[inputs.snmp.table]]
+        name = "lb_vserver"
+        inherit_tags = ["source"]
+        index_as_tag = true
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.59"
+        name = "vserver"
+        is_tag = true
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.4"
+        name = "protocol"
+        is_tag = true
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.5"
+        name = "state"
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.7"
+        name = "client_connections"
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.8"
+        name = "server_connections"
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.37"
+        name = "services_down"
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.41"
+        name = "services_up"
+    [[inputs.snmp.table.field]]
+        oid = "1.3.6.1.4.1.5951.4.1.3.1.1.62"
+        name = "health"
