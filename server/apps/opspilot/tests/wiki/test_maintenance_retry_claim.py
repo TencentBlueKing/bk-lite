@@ -279,5 +279,8 @@ def test_retry_preserves_historical_partition_rules(monkeypatch, first, second, 
     assert record.maintenance["relations"] == 4
     stage = record.maintenance["stages"]["relations"]
     assert (stage["count"], stage["status"], stage["error"]) == (4, stage_status, error)
-    assert list(stage["components"]) == [first, second]
+    assert stage["components"] == {
+        first: {"status": "running", "count": 2, "error": "same"},
+        second: {"status": "success", "count": 2, "error": "same"},
+    }
     assert wiki_page_view._MAINTENANCE_RETRY_CLAIM_KEY not in record.inputs

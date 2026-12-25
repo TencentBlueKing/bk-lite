@@ -368,7 +368,7 @@ class DjangoKnowledgeCandidateAdapter:
     ) -> CandidateHandle:
         """Create a stable non-current candidate compatible with decide_check."""
 
-        from django.db import transaction
+        from django.db import connection, transaction
 
         from apps.opspilot.models import (
             BuildRecord,
@@ -392,8 +392,9 @@ class DjangoKnowledgeCandidateAdapter:
             )
             if generation.status not in {"preparing", "ready"}:
                 raise ValueError("body conflict generation must still be preparing or ready")
+            lock_of = ("self",) if connection.vendor == "postgresql" else ()
             page = (
-                KnowledgePage.objects.select_for_update()
+                KnowledgePage.objects.select_for_update(of=lock_of)
                 .select_related("current_version")
                 .get(
                     pk=conflict_key.page_id,
@@ -409,7 +410,7 @@ class DjangoKnowledgeCandidateAdapter:
                     raise ValueError("build record belongs to another generation")
 
             existing = (
-                CheckItem.objects.select_for_update()
+                CheckItem.objects.select_for_update(of=lock_of)
                 .select_related("candidate_version")
                 .filter(
                     knowledge_base=knowledge_base,

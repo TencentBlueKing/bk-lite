@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from django.db import transaction
+from django.db import connection, transaction
 
 from apps.opspilot.models import BuildRecord, KnowledgePage, Material, MaterialVersion, WikiDirectory, WikiGenerationPage, WikiStructureRevision
 from apps.opspilot.services.wiki.build_generation_service import (
@@ -147,7 +147,12 @@ def _assert_live_context(kb, context):
 
 def _all_state_pages(kb):
     grouped = {}
-    pages = list(KnowledgePage.objects.select_for_update().filter(knowledge_base=kb).select_related("current_version", "directory").order_by("id"))
+    pages = (
+        KnowledgePage.objects.select_for_update(of=("self",) if connection.vendor == "postgresql" else ())
+        .filter(knowledge_base=kb)
+        .select_related("current_version", "directory")
+        .order_by("id")
+    )
     for page in pages:
         grouped.setdefault(title_identity_key(page.title), []).append(page)
     unique = {identity: rows[0] for identity, rows in grouped.items() if len(rows) == 1}
@@ -247,7 +252,12 @@ def _stage_rebuild_candidate(
         pk=context.structure_revision_id,
         knowledge_base=kb,
     )
-    directory_rows = list(WikiDirectory.objects.select_for_update().filter(knowledge_base=kb).select_related("parent", "merged_into").order_by("id"))
+    directory_rows = list(
+        WikiDirectory.objects.select_for_update(of=("self",) if connection.vendor == "postgresql" else ())
+        .filter(knowledge_base=kb)
+        .select_related("parent", "merged_into")
+        .order_by("id")
+    )
     directory_batch = DirectoryBatch(revision, directory_rows)
     base_members = list(
         WikiGenerationPage.objects.select_for_update()

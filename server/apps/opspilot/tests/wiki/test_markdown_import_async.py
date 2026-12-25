@@ -501,6 +501,14 @@ def test_recorded_celery_task_id_is_live_without_inspect():
     assert markdown_import_celery_task_is_live(None) is False
 
 
+def _reclaim_under_kb_lock(knowledge_base):
+    from django.db import transaction
+
+    with transaction.atomic():
+        WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
+        return reclaim_stale_markdown_import_builds(knowledge_base.pk)
+
+
 def test_reclaim_does_not_close_fresh_recorded_id(wiki_factory):
     knowledge_base = _ready_kb(wiki_factory)
     build = BuildRecord.objects.create(
@@ -511,7 +519,7 @@ def test_reclaim_does_not_close_fresh_recorded_id(wiki_factory):
         inputs={"celery_task_id": "recorded-import-task"},
     )
 
-    assert reclaim_stale_markdown_import_builds(knowledge_base.pk) == 0
+    assert _reclaim_under_kb_lock(knowledge_base) == 0
     build.refresh_from_db()
     assert build.status == "running"
     assert build.inputs["celery_task_id"] == "recorded-import-task"
@@ -528,7 +536,7 @@ def test_reclaim_closes_recorded_id_after_stale_timeout(wiki_factory):
     )
     _age_markdown_import_build(build)
 
-    assert reclaim_stale_markdown_import_builds(knowledge_base.pk) == 1
+    assert _reclaim_under_kb_lock(knowledge_base) == 1
     build.refresh_from_db()
     assert build.status == "failed"
     assert "markdown_import_stale" in build.errors[0]
@@ -602,7 +610,7 @@ def test_heartbeat_keeps_recorded_import_from_ttl_reclaim(wiki_factory):
     )
     _age_markdown_import_build(build)
     _touch_markdown_import_build(build)
-    assert reclaim_stale_markdown_import_builds(knowledge_base.pk) == 0
+    assert _reclaim_under_kb_lock(knowledge_base) == 0
     build.refresh_from_db()
     assert build.status == "running"
     assert build.inputs["celery_task_id"] == "heartbeat-keeps-live"

@@ -739,9 +739,10 @@ def test_one_hop_filters_endpoints_in_graph_and_fails_closed(monkeypatch):
         assert "t.model_id = $end_model_id" not in query
         assert ["host_belong_app", "host_run_app"] in params.values()
         assert "s.model_id = $start_model_id" in query
-        assert "s.inst_name" in query
-        assert "t.inst_name" in query
-        assert "organization" in query
+        where = query.split(" WHERE ", 1)[1].split(" WITH ", 1)[0]
+        for alias in ("s", "t"):
+            assert f"{alias}.inst_uuid IN $" in where
+            assert f"{alias}.organization" in where
         assert ["可见"] in params.values()
         assert [1] in params.values()
     assert "ORDER BY start_name ASC, end_name ASC, start_uuid ASC, end_uuid ASC" in queries[-1][0]
