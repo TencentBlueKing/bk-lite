@@ -9,6 +9,13 @@ const NOTICE_KEYS = {
   'filter-remove-ignored': notice('dashboard.aiSkipFilterKept'),
   'filter-unmatched': notice('dashboard.aiSkipFilterUnmatched'),
   'dashboard-no-auto-scroll': notice('dashboard.aiSkipDashboardScroll'),
+  'screen-chart-unsupported': notice('dashboard.aiSkipScreenChart', 'dashboard.aiSkipScreenChartKept'),
+  'screen-scroll-unsupported': notice('dashboard.aiSkipScreenScroll'),
+  'screen-no-groups': notice('dashboard.aiSkipScreenGroups'),
+  'screen-target-unknown': notice('dashboard.aiSkipScreenTarget'),
+  'screen-viewport-invalid': notice('dashboard.aiSkipScreenViewport'),
+  'screen-chrome-invalid': notice('dashboard.aiSkipScreenChrome', 'dashboard.aiSkipScreenChromeKept'),
+  'screen-widget-rejected': notice('dashboard.aiSkipScreenWidgetRejected', 'dashboard.aiSkipScreenWidgetRejectedKept'),
   'overlay-series-conflict': notice('dashboard.aiSkipOverlaySeriesConflict'),
   'query-concat': notice('dashboard.aiSkipQueryConcat'),
   'query-self': notice('dashboard.aiSkipQuerySelf'),
@@ -23,6 +30,7 @@ const NOTICE_KEYS = {
   'component-switch-unsupported': notice('dashboard.aiSkipComponentSwitchUnsupported'),
   'component-switch-extra': notice('dashboard.aiSkipComponentSwitchExtra'),
   'component-switch-control': notice('dashboard.aiSkipComponentSwitchControl'),
+  'group-unmatched': notice('dashboard.aiSkipGroupUnmatchedAdded', 'dashboard.aiSkipGroupUnmatchedKept'),
 } as const;
 
 export type ProposalSkipReason = keyof typeof NOTICE_KEYS;
@@ -53,9 +61,10 @@ const labelOf = (item: { i?: string; name?: string }) => {
 };
 
 export const proposalSkipMessageParts = (
-  skip: ProposalSkip,
+  skip: Pick<ProposalSkip, 'i' | 'name' | 'kept' | 'ref' | 'path' | 'removed'> & { reason?: string },
 ): Array<{ key: string; values: Record<string, string> }> => {
-  const keys = NOTICE_KEYS[skip.reason];
+  const keys = skip.reason ? NOTICE_KEYS[skip.reason as ProposalSkipReason] : undefined;
+  if (!keys) return [];
   const parts: Array<{ key: string; values: Record<string, string> }> = [{
     key: skip.kept ? keys.kept : keys.added,
     values: { label: labelOf(skip), ref: skip.ref || '', path: skip.path || '' },

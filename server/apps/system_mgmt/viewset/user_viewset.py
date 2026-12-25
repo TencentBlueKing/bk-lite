@@ -227,18 +227,11 @@ def _user_group_rows(user):
         group_rule = rule.group_rule
         rule_ids_by_group.setdefault(group_rule.group_id, {}).setdefault(group_rule.app, []).append(group_rule.id)
 
-    assigned_rule_ids = {
-        rule_id
-        for apps in rule_ids_by_group.values()
-        for ids in apps.values()
-        for rule_id in ids
-    }
+    assigned_rule_ids = {rule_id for apps in rule_ids_by_group.values() for ids in apps.values() for rule_id in ids}
     data_rules_by_group = {}
     if assigned_rule_ids:
         for group_rule in GroupDataRule.objects.filter(id__in=assigned_rule_ids).order_by("id"):
-            data_rules_by_group.setdefault(group_rule.group_id, []).append(
-                {"id": group_rule.id, "name": group_rule.name, "app": group_rule.app}
-            )
+            data_rules_by_group.setdefault(group_rule.group_id, []).append({"id": group_rule.id, "name": group_rule.name, "app": group_rule.app})
 
     rows = []
     for group in groups:
@@ -1037,6 +1030,13 @@ class UserViewSet(ViewSetUtils):
                 "skipped": skipped,
             }
         )
+
+    @action(detail=False, methods=["POST"])
+    @HasPermission("user_group-Edit User")
+    def batch_update_users(self, request):
+        from apps.system_mgmt.services.user_batch_update import batch_update_users as run_batch_update_users
+
+        return run_batch_update_users(self, request)
 
     @action(detail=False, methods=["POST"])
     @HasPermission("user_group-Edit User")

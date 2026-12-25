@@ -4,19 +4,26 @@ import json
 from functools import cached_property
 
 
+DASHBOARD_LOCKED_MODES = frozenset({"share", "homepage", "playback", "render"})
+
+
 def empty_param_value(value) -> bool:
     return value in (None, "", [])
 
 
-def _saved_param_entries(raw) -> list[dict]:
-    """只留参数名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
+def saved_param_entries(raw) -> list[dict]:
+    """只留参数名、别名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
     entries = []
     for item in raw or []:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item.get("name"):
             continue
-        if empty_param_value(item.get("value")):
+        if "value" not in item or empty_param_value(item.get("value")):
             continue
-        entries.append({"name": item["name"], "value": item.get("value")})
+        entry = {"name": item["name"], "value": item.get("value")}
+        alias = item.get("alias_name")
+        if isinstance(alias, str) and alias.strip():
+            entry["alias_name"] = alias.strip()
+        entries.append(entry)
     return entries
 
 
@@ -27,7 +34,7 @@ def _saved_source_entries(raw) -> list[dict]:
             continue
         data_source = item.get("dataSource")
         raw_params = item.get("params", item.get("dataSourceParams"))
-        params = _saved_param_entries(raw_params)
+        params = saved_param_entries(raw_params)
         if data_source in (None, "") and not params:
             continue
         entry = {"params": params}
@@ -37,24 +44,41 @@ def _saved_source_entries(raw) -> list[dict]:
     return sources
 
 
+def canvas_geometry(item: dict) -> dict:
+    geometry = {}
+    for key in ("x", "y", "w", "h"):
+        value = item.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        geometry[key] = value
+    return geometry
+
+
 def _canvas_widget_entry(item: dict, ident: str) -> dict:
-    """短名单和完整快照都收成同一份：编号、名称、数据源、已存参数。不带整份编辑配置。"""
+    """短名单和完整快照都收成同一份：编号、名称、几何基线、图表类型、数据源、已存参数。不带整份编辑配置。"""
     name = item.get("name") if isinstance(item.get("name"), str) else ""
-    entry = {"i": ident, "name": name.strip()}
+    entry = {"i": ident, "name": name.strip(), **canvas_geometry(item)}
     config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else {}
+    chart = item.get("chartType") if isinstance(item.get("chartType"), str) else config.get("chartType")
+    if isinstance(chart, str) and chart:
+        entry["chartType"] = chart
     data_source = item.get("dataSource")
     if data_source in (None, ""):
         data_source = config.get("dataSource")
     if data_source not in (None, ""):
         entry["dataSource"] = data_source
-    raw_params = item.get("params", config.get("dataSourceParams"))
-    params = _saved_param_entries(raw_params)
+    raw_params = item.get("params") if "params" in item else config.get("dataSourceParams")
+    params = saved_param_entries(raw_params)
     if params:
         entry["params"] = params
-    raw_sources = item.get("sources", config.get("sources"))
+    raw_sources = item.get("sources") if "sources" in item else config.get("sources")
     sources = _saved_source_entries(raw_sources)
     if sources:
         entry["sources"] = sources
+    for key in ("dimensionField", "valueField"):
+        value = item.get(key) if item.get(key) not in (None, "") else config.get(key)
+        if isinstance(value, str) and value:
+            entry[key] = value
     return entry
 
 
@@ -95,6 +119,18 @@ def _parse(content: str) -> dict | None:
     return None
 
 
+def _copy_canvas_identity(targets: dict, source: dict) -> None:
+    revision = source.get("canvasRevision")
+    if isinstance(revision, int) and not isinstance(revision, bool):
+        targets["canvasRevision"] = revision
+    epoch = source.get("sessionEpoch")
+    if isinstance(epoch, str) and epoch:
+        targets["sessionEpoch"] = epoch
+    request_turn = source.get("requestTurn")
+    if isinstance(request_turn, int) and not isinstance(request_turn, bool):
+        targets["requestTurn"] = request_turn
+
+
 class DashboardCanvas:
     def __init__(self, page_context):
         self.sections = (page_context.get("sections") or []) if isinstance(page_context, dict) else []
@@ -126,8 +162,22 @@ class DashboardCanvas:
     @property
     def targets(self) -> dict | None:
         """优先用短名单。完整快照可能已被过长提示替代。"""
-        compact = _parse(self._content("dashboard-canvas-targets"))
-        if compact and isinstance(compact.get("widgets"), list):
-            return {key: canvas_entries(compact.get(key)) for key in ("widgets", "groups")}
-        layout = self._snapshot.get("layout")
-        return _targets_from_layout(layout) if isinstance(layout, list) else None
+        compact = _parse(self._content("dashboard-canvas-targets")) or {}
+        if isinstance(compact.get("widgets"), list):
+            targets = {key: canvas_entries(compact.get(key)) for key in ("widgets", "groups")}
+            if compact.get("dashboardId") not in (None, "", "current"):
+                targets["dashboardId"] = compact["dashboardId"]
+                if isinstance(compact.get("lastWrite"), dict):
+                    targets["lastWrite"] = compact["lastWrite"]
+        else:
+            layout = self._snapshot.get("layout")
+            if not isinstance(layout, list):
+                return None
+            targets = _targets_from_layout(layout)
+            _copy_canvas_identity(targets, self._snapshot)
+        _copy_canvas_identity(targets, compact)
+        for payload in (self._snapshot, compact):
+            if payload.get("mode") in DASHBOARD_LOCKED_MODES:
+                targets["mode"] = payload["mode"]
+                break
+        return targets

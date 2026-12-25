@@ -1383,6 +1383,73 @@ describe('WidgetWrapper component switch options runtime', () => {
     expect(screen.queryByTestId('chart-renderer')).toBeNull();
   });
 
+  it('keeps the selected switch value when options briefly succeed as empty, then restores after options return', async () => {
+    testState.optionState = {
+      status: 'success',
+      options: [{ value: 'room-1', label: 'Room 1' }],
+      resultKey: 'ok',
+    };
+    testState.fetchCompareData.mockResolvedValue({
+      currentData: [{ name: 'A', value: 1 }],
+      baselineData: null,
+    });
+
+    const { rerender } = render(
+      <WidgetWrapper
+        dashboardId="dashboard-1"
+        widgetId="widget-1"
+        chartType="topN"
+        config={{ dataSource: topNDatasource.id, dataSourceParams: [switchParam] }}
+        dataSource={topNDatasource}
+        reloadVersion="0:0"
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('chart-renderer')).toBeTruthy();
+    });
+
+    testState.optionState = {
+      status: 'success',
+      options: [],
+      resultKey: 'empty',
+    };
+    rerender(
+      <WidgetWrapper
+        dashboardId="dashboard-1"
+        widgetId="widget-1"
+        chartType="topN"
+        config={{ dataSource: topNDatasource.id, dataSourceParams: [switchParam] }}
+        dataSource={topNDatasource}
+        reloadVersion="1:0"
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByText('dashboard.noData')).toBeTruthy();
+    });
+    expect(screen.queryByTestId('chart-renderer')).toBeNull();
+
+    testState.optionState = {
+      status: 'success',
+      options: [{ value: 'room-1', label: 'Room 1' }],
+      resultKey: 'back',
+    };
+    rerender(
+      <WidgetWrapper
+        dashboardId="dashboard-1"
+        widgetId="widget-1"
+        chartType="topN"
+        config={{ dataSource: topNDatasource.id, dataSourceParams: [switchParam] }}
+        dataSource={topNDatasource}
+        reloadVersion="2:0"
+      />,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId('chart-renderer')).toBeTruthy();
+    });
+    expect(testState.fetchCompareData).toHaveBeenCalled();
+    expect(screen.queryByText('dashboard.noData')).toBeNull();
+  });
+
   it('aborts an in-flight request when the canvas id changes and does not start another', async () => {
     const signals: AbortSignal[] = [];
     const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});

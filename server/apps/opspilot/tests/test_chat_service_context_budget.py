@@ -50,6 +50,18 @@ def test_format_chat_server_kwargs_keeps_the_editing_dashboard_id():
     assert chat_kwargs["extra_config"]["dashboard_canvas"] == {"widgets": [], "groups": []}
 
 
+def test_format_chat_server_kwargs_keeps_the_open_screen_canvas():
+    model = LLMModel.objects.create(name="chat-screen-canvas", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
+    kwargs = _kwargs([])
+    kwargs["skill_type"] = SkillTypeChoices.BASIC_TOOL
+    kwargs["screen_canvas"] = {"screenId": "a", "mode": "view", "items": [{"id": "alarm", "name": "告警"}]}
+
+    chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
+
+    assert chat_kwargs["extra_config"]["screen_canvas"]["screenId"] == "a"
+    assert "dashboard_canvas" not in chat_kwargs["extra_config"]
+
+
 def test_format_chat_server_kwargs_injects_derived_budget_and_keeps_count_window():
     model = LLMModel.objects.create(name="chat-200k", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
     history = [{"event": "user", "message": f"turn-{index}"} for index in range(11)]

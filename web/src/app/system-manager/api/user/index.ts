@@ -1,6 +1,8 @@
 import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
+  BatchUpdateUsersParams,
+  BatchUpdateUsersResponse,
   ChangeUserStatusParams,
   ChangeUserStatusResponse,
   UserImportResult,
@@ -31,6 +33,10 @@ export const useUserApi = () => {
     post,
     `/system_mgmt/user/change_status/`
   );
+  const batchUpdateUsers = bindPost<BatchUpdateUsersParams, BatchUpdateUsersResponse>(
+    post,
+    '/system_mgmt/user/batch_update_users/'
+  );
   const importUsers = bindPost<{ group_id: number; file_name: string; users: any[] }, UserImportResult>(
     post,
     `/system_mgmt/user/import_users/`
@@ -47,6 +53,7 @@ export const useUserApi = () => {
     deleteUser,
     setUserPassword,
     changeUserStatus,
+    batchUpdateUsers,
     importUsers,
   }
 }

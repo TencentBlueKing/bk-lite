@@ -64,7 +64,7 @@ def _unique_briefs(rows: list[dict]) -> list[dict]:
     return unique
 
 
-def _explicit_source_ids(text: str) -> set[int]:
+def explicit_source_ids(text: str) -> set[int]:
     """「数据源 10」「编号 10」才是点名。原话里的日期和数量不算编号。"""
     return {int(match.group(1)) for match in _EXPLICIT_SOURCE_ID_RE.finditer(str(text or ""))}
 
@@ -179,7 +179,7 @@ def utterance_selects_source(text: str, candidates: list[dict]) -> dict | None:
         return None
     utterance = str(text or "")
     by_name = _names_in_text(candidates, utterance)
-    explicit_ids = _explicit_source_ids(utterance)
+    explicit_ids = explicit_source_ids(utterance)
     by_id = []
     for row in candidates:
         try:
