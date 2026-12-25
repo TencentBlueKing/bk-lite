@@ -171,6 +171,11 @@ error:
   user_ids_list_required: user_ids 必须是非空列表
   invalid_user_status_action: action 必须是 enable、disable 或 unlock
   invalid_user_ids: '非法的用户 ID: {ids}'
+  batch_update_identity_fields_forbidden: 批量编辑不能修改用户身份或基础资料
+  batch_update_invalid_rule_ids: '非法的规则 ID: {ids}'
+  batch_update_invalid_overwrite: overwrite_conflicts 必须是布尔值
+  batch_update_empty_changes: 请至少追加组织、角色或规则中的一项
+  batch_update_duplicate_org_app_rule: 同一组织同一应用只能授予一条规则
   import_users_empty: 没有可导入的用户数据
   import_users_limit: 单次最多导入 500 名用户
   import_users_invalid_row: 数据格式不正确
