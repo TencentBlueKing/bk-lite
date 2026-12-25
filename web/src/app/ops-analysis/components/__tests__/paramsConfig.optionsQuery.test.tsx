@@ -259,7 +259,7 @@ describe('DataSourceParamsConfig options query', () => {
     expect(screen.queryByText('保留')).toBeNull();
   });
 
-  it('keeps a stale value while options are loading and clears it when the list is empty', async () => {
+  it('keeps a stale value while options are loading and when the list is empty', async () => {
     let finish: (value: { data: unknown[]; warnings: string[] }) => void = () => undefined;
     getSourceDataByApiId.mockImplementation(() => new Promise((resolve) => {
       finish = resolve;
@@ -281,11 +281,12 @@ describe('DataSourceParamsConfig options query', () => {
 
     finish({ data: [], warnings: [] });
     await waitFor(() => {
-      expect(readZone().zone_id).toBeNull();
+      expect(getSourceDataByApiId).toHaveBeenCalled();
     });
+    expect(readZone().zone_id).toBe('zone-stale');
   });
 
-  it('clears a stale value when the upstream is empty', async () => {
+  it('keeps a stale value when the upstream is empty and does not query downstream options', async () => {
     render(
       <QueryForm
         source={dataSource}
@@ -296,10 +297,8 @@ describe('DataSourceParamsConfig options query', () => {
     );
 
     expect(await screen.findByText('请先选择上游')).not.toBeNull();
-    await waitFor(() => {
-      const params = JSON.parse(screen.getByTestId('form-params').textContent || '{}') as Record<string, unknown>;
-      expect(params.zone_id).toBeNull();
-    });
+    const params = JSON.parse(screen.getByTestId('form-params').textContent || '{}') as Record<string, unknown>;
+    expect(params.zone_id).toBe('zone-stale');
     expect(getSourceDataByApiId).not.toHaveBeenCalled();
   });
 

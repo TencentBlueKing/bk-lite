@@ -29,6 +29,7 @@ import type { ProposalSkip, ProposalSkipReason } from '@/app/ops-analysis/utils/
 import { optionsSourceIdentity } from '@/app/ops-analysis/utils/optionsSourceIdentity';
 import { normalizeInputConfigResult } from '@/app/ops-analysis/utils/paramInputConfigUtils';
 import { CHART_DISPLAY_KEYS } from '@/app/ops-analysis/utils/chartDisplay';
+import { omitForeignChartTypeFields } from '@/app/ops-analysis/components/widgetConfig/utils/submitConfig';
 import {
   activeOverlayFields,
   persistLineBarOverlay,
@@ -433,9 +434,7 @@ const NESTED_OVERLAY_KEYS = new Set([
   'cardList',
 ]);
 
-const sameChartAndSource = (stored: ValueConfig | undefined, proposal: ValueConfig) => {
-  const proposalType = hasOwn(proposal, 'chartType') ? (proposal.chartType || '') : (stored?.chartType || '');
-  if ((stored?.chartType || '') !== proposalType) return false;
+const sameStoredSource = (stored: ValueConfig | undefined, proposal: ValueConfig) => {
   if (!hasOwn(proposal, 'dataSource')) return true;
   const storedSource = stored?.dataSource == null ? '' : String(stored.dataSource);
   const proposalSource = proposal.dataSource == null ? '' : String(proposal.dataSource);
@@ -555,6 +554,34 @@ const finishWrittenConfig = (
 const isComposedValue = (config: ValueConfig | undefined) => config?.chartType === 'composedLineBar';
 
 /** 与 buildWidgetSubmitConfig 的雷达、卡片必填相同。空的折线或柱状不在此列。 */
+const QUERY_ROLE_KEYS = [
+  'dimensionField',
+  'valueField',
+  'valueFields',
+  'selectedFields',
+  'scalarCalc',
+  'topNLabelField',
+  'topNValueField',
+  'filterBindings',
+] as const;
+
+const hasQueryRole = (config: ValueConfig | undefined, key: typeof QUERY_ROLE_KEYS[number]) => {
+  if (!config || !hasOwn(config, key)) return false;
+  const value = (config as Record<string, unknown>)[key];
+  if (value == null || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value as object).length > 0;
+  return true;
+};
+
+const chartSwitchDropsQueryRoles = (
+  stored: ValueConfig | undefined,
+  next: ValueConfig,
+  proposal: ValueConfig,
+) => QUERY_ROLE_KEYS.some((key) => (
+  hasQueryRole(stored, key) && !hasQueryRole(next, key) && !hasOwn(proposal, key)
+));
+
 const requiredGap = (config: ValueConfig): ProposalSkipReason | null => {
   if (config.chartType === 'radar') {
     const radar = config.radar;
@@ -727,6 +754,31 @@ const settleGroupMembership = (
   });
   separateGroupsTouchedByProposal(items, previousById, incoming, assignedGroupIds);
   return items;
+};
+
+/** groupId 对不上任何分组时不留下这个值。已有组件回到原来的组，新组件不入组。 */
+const releaseUnmatchedGroupIds = (
+  items: DashboardLayoutItem[],
+  previous: DashboardLayoutItem[],
+  skips: ProposalSkip[],
+): DashboardLayoutItem[] => {
+  const known = new Set(items.flatMap((item) => (
+    isDashboardGroupItem(item) ? [item.i] : []
+  )));
+  return items.map((item) => {
+    if (!isDashboardWidgetItem(item) || !item.groupId || known.has(item.groupId)) return item;
+    const stored = previous.find((widget) => widget.i === item.i);
+    const kept = Boolean(stored && isDashboardWidgetItem(stored));
+    const previousGroupId = stored && isDashboardWidgetItem(stored) ? (stored.groupId ?? null) : null;
+    skips.push({
+      i: item.i,
+      name: item.name,
+      reason: 'group-unmatched',
+      kept,
+    });
+    const restored = previousGroupId && known.has(previousGroupId) ? previousGroupId : null;
+    return { ...item, groupId: restored };
+  });
 };
 
 /**
@@ -1613,11 +1665,25 @@ export const applyDashboardProposal = (
       }, proposal));
       return;
     }
-    const sameContract = sameChartAndSource(item.valueConfig, proposal.valueConfig);
-    const overlaid = sameContract
+    const sameSource = sameStoredSource(item.valueConfig, proposal.valueConfig);
+    const overlaid = sameSource
       ? overlayValueConfig(item.valueConfig || {}, proposal.valueConfig)
       : { config: materializeValueConfig(proposal.valueConfig), overlayConflict: false };
-    const nextConfig = overlaid.config;
+    const nextChart = overlaid.config.chartType || item.valueConfig?.chartType || '';
+    const nextConfig = sameSource
+      ? materializeValueConfig(omitForeignChartTypeFields(overlaid.config, String(nextChart)))
+      : overlaid.config;
+    const storedChart = item.valueConfig?.chartType || '';
+    if (
+      sameSource
+      && storedChart
+      && nextChart
+      && storedChart !== nextChart
+      && chartSwitchDropsQueryRoles(item.valueConfig, nextConfig, proposal.valueConfig)
+    ) {
+      nextLayout.push(keepStoredWidget(item));
+      return;
+    }
     const gap = requiredGap(nextConfig);
     if (gap) {
       nextLayout.push(keepStoredWidget(item));
@@ -1802,7 +1868,11 @@ export const applyDashboardProposal = (
     : undefined;
   return {
     ok: true,
-    layout: settleGroupMembership(layoutWithQueryParams, input.layout, input.proposal),
+    layout: settleGroupMembership(
+      releaseUnmatchedGroupIds(layoutWithQueryParams, input.layout, skips),
+      input.layout,
+      input.proposal,
+    ),
     filters,
     filterValues: filtersSpecified || writtenValues
       ? runtimeFilterValues(input.filters, filters, input.filterValues, writtenValues)

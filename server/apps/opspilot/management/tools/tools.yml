@@ -1208,14 +1208,14 @@ toolkits:
   description: 用当前用户身份检索运营分析数据源，并把校验通过的方案应用到当前仪表盘。
   tools:
   - name: search_data_sources
-    description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
+    description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。没有特别要求时单值卡默认不超过两张。用户明确要求多张合法的同源指标卡时按要求配置。检索之后是否调用方案工具由本轮意图决定：只有搭建、修改或已授权的重新设计才调用当前画布的方案工具；询问、否定、取消、只看目录、数据源还没保存，以及不支持的能力都不要调用。已经说清要展示的内容时不要把选指标交回用户。只有目标不唯一，或统计口径会改变结果时，才保留提问。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
     parameters:
       requirements:
         type: array
         description: 结构化数据需求列表，每项至少包含 text，可包含 purpose、domain、metric、dimension、analysisType、chartType。
         required: true
   - name: prepare_dashboard_proposal
-    description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。single 和 gauge 的 selectedFields 必须有一个字段。pie 填写 dimensionField 与 valueField。画布 12 列，同一行宽度之和不得超过 12。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+    description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。首次新建组件可以省略编号；暂存后的修复必须沿用回执 identities 和 pending 里的编号。优先只提交失败组件的修正，已暂存合法组件不必重复提交。只有补建回执标成 omission 的遗漏需求时，才使用新编号。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。画布 24 列，同一行宽度之和不得超过 24。字段细节调用 describe_dashboard_capability。只写用户点名的配置，没点名的字段、位置、宽高和分组由页面保留。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
     parameters:
       proposal:
         type: object
@@ -1225,6 +1225,38 @@ toolkits:
         type: string
         description: 当前打开的仪表盘用 current。目录节点 id（如 dashboard_426）也表示这张盘。
         required: false
+  - name: prepare_screen_proposal
+    description: 校验并写入当前打开的运营分析大屏。仪表盘仍用 prepare_dashboard_proposal。proposal.schemaVersion 为 "1.0"。组件放在 items。首次新建组件可以省略编号；暂存后的修复必须沿用回执 identities 和 pending 里的编号。优先只提交失败组件的修正，已暂存合法组件不必重复提交。只有补建回执标成 omission 的遗漏需求时，才使用新编号。位置和大小是画布像素 x、y、w、h。不要写 layout。groups 或 groupId 会被跳过，大屏不写入分组。大屏元素有 widget、text、clock、titleFrame、decoration、shape。画布标题是 titleFrame，不是 decorations.showTitle。数据图表边框写 valueConfig.appearance.frame。数据图表的 kind 固定为 widget，图表类型写 chartType，不要把 single、pie、bar 写进 kind。dataSource 和字段写在 valueConfig。不要写 composedLineBar。字段细节调用 describe_screen_capability。screen_id 用 current。分享页和轮播播放不会写入。
+    parameters:
+      proposal:
+        type: object
+        description: schemaVersion 为 "1.0" 的对象。组件在 items，不在 layout。数据图表 kind 为 widget，chartType 写图表类型，valueConfig 写 dataSource 和字段。位置是像素。不要写 groups 或 groupId。
+        required: true
+      screen_id:
+        type: string
+        description: 当前打开的大屏用 current。目录节点 id（如 screen_426）也表示这张大屏。
+        required: false
+  - name: describe_screen_capability
+    description: 读取大屏编辑器某一类配置的字段和合法值。category 由调用方根据要改的内容选择，例如 titleFrame、appearance、widget、text、clock、decoration、shape、viewport、filters、scroll。不要根据用户原话里的词来决定类别。
+    parameters:
+      category:
+        type: string
+        description: 要读取的类别。用 widget、appearance、text、clock、titleFrame、decoration、shape、viewport、filters 或 scroll。
+        required: true
+  - name: describe_dashboard_capability
+    description: 读取仪表盘编辑器某一类配置的字段和合法值。category 由调用方根据要改的内容选择，例如 widget、layout、filters、groups、params、appearance、composed、overlay、refresh、variables、table。不要根据用户原话里的词来决定类别。
+    parameters:
+      category:
+        type: string
+        description: 要读取的类别。用 widget、layout、filters、groups、params、appearance、composed、overlay、refresh、variables 或 table。
+        required: true
+  - name: describe_datasource_capability
+    description: 读取新增数据源某一类必填项、类型和确认规则。category 由调用方根据要补的内容选择。结果不含凭据。不要根据用户原话里的词来决定类别。
+    parameters:
+      category:
+        type: string
+        description: 要读取的类别。用 types、mysql、postgresql、rest_api、elasticsearch、prometheus、nats、excel 或 confirm。
+        required: true
   - name: resolve_dashboard_data_origin
     description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
     parameters:

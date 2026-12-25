@@ -7,6 +7,13 @@ export type ProposalSkipReason =
   | 'filter-remove-ignored'
   | 'filter-unmatched'
   | 'dashboard-no-auto-scroll'
+  | 'screen-chart-unsupported'
+  | 'screen-scroll-unsupported'
+  | 'screen-no-groups'
+  | 'screen-target-unknown'
+  | 'screen-viewport-invalid'
+  | 'screen-chrome-invalid'
+  | 'screen-widget-rejected'
   | 'overlay-series-conflict'
   | 'query-concat'
   | 'query-self'
@@ -20,7 +27,8 @@ export type ProposalSkipReason =
   | 'static-options-invalid'
   | 'component-switch-unsupported'
   | 'component-switch-extra'
-  | 'component-switch-control';
+  | 'component-switch-control'
+  | 'group-unmatched';
 
 export interface ProposalSkip {
   i?: string;
@@ -66,6 +74,34 @@ const NOTICE_KEYS: Record<ProposalSkipReason, { added: string; kept: string }> =
   'dashboard-no-auto-scroll': {
     added: 'dashboard.aiSkipDashboardScroll',
     kept: 'dashboard.aiSkipDashboardScroll',
+  },
+  'screen-chart-unsupported': {
+    added: 'dashboard.aiSkipScreenChart',
+    kept: 'dashboard.aiSkipScreenChartKept',
+  },
+  'screen-scroll-unsupported': {
+    added: 'dashboard.aiSkipScreenScroll',
+    kept: 'dashboard.aiSkipScreenScroll',
+  },
+  'screen-no-groups': {
+    added: 'dashboard.aiSkipScreenGroups',
+    kept: 'dashboard.aiSkipScreenGroups',
+  },
+  'screen-target-unknown': {
+    added: 'dashboard.aiSkipScreenTarget',
+    kept: 'dashboard.aiSkipScreenTarget',
+  },
+  'screen-viewport-invalid': {
+    added: 'dashboard.aiSkipScreenViewport',
+    kept: 'dashboard.aiSkipScreenViewport',
+  },
+  'screen-chrome-invalid': {
+    added: 'dashboard.aiSkipScreenChrome',
+    kept: 'dashboard.aiSkipScreenChromeKept',
+  },
+  'screen-widget-rejected': {
+    added: 'dashboard.aiSkipScreenWidgetRejected',
+    kept: 'dashboard.aiSkipScreenWidgetRejectedKept',
   },
   'overlay-series-conflict': {
     added: 'dashboard.aiSkipOverlaySeriesConflict',
@@ -123,6 +159,10 @@ const NOTICE_KEYS: Record<ProposalSkipReason, { added: string; kept: string }> =
     added: 'dashboard.aiSkipComponentSwitchControl',
     kept: 'dashboard.aiSkipComponentSwitchControl',
   },
+  'group-unmatched': {
+    added: 'dashboard.aiSkipGroupUnmatchedAdded',
+    kept: 'dashboard.aiSkipGroupUnmatchedKept',
+  },
 };
 
 const WIDGET_SKIP_REASONS = new Set<ProposalSkipReason>([
@@ -139,9 +179,10 @@ const labelOf = (item: { i?: string; name?: string }) => {
 };
 
 export const proposalSkipMessageParts = (
-  skip: ProposalSkip,
+  skip: Pick<ProposalSkip, 'i' | 'name' | 'kept' | 'ref' | 'path' | 'removed'> & { reason?: string },
 ): Array<{ key: string; values: Record<string, string> }> => {
-  const keys = NOTICE_KEYS[skip.reason];
+  const keys = skip.reason ? NOTICE_KEYS[skip.reason as ProposalSkipReason] : undefined;
+  if (!keys) return [];
   const parts: Array<{ key: string; values: Record<string, string> }> = [{
     key: skip.kept ? keys.kept : keys.added,
     values: { label: labelOf(skip), ref: skip.ref || '', path: skip.path || '' },

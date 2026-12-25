@@ -12,20 +12,16 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.operation_analysis.services.dashboard_editor_catalog import ICON_SIZES as _ICON_SIZES
+from apps.operation_analysis.services.dashboard_editor_catalog import REFRESH_MS as _REFRESH_MS
+from apps.operation_analysis.services.dashboard_editor_catalog import SCALAR_METHODS as _SCALAR_METHODS
+from apps.operation_analysis.services.dashboard_editor_catalog import SCENE_CHART_TYPES, grid_columns, load_widget_capabilities, widget_chart_types
+from apps.operation_analysis.services.dashboard_editor_catalog import widget_specs as catalog_widget_specs
 
-_CAPABILITY_PATH = Path(__file__).with_name("dashboard_widget_capabilities.json")
+# 测试和大屏工具从本模块导入该函数，这里显式保留这个再导出。
+load_widget_capabilities = load_widget_capabilities
 
-
-def load_widget_capabilities() -> dict:
-    with _CAPABILITY_PATH.open(encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise ValueError("dashboard widget capabilities must be an object")
-    return payload
-
-
-AI_CHART_TYPES = frozenset(item["type"] for item in load_widget_capabilities().get("widgets") or [] if isinstance(item, dict) and item.get("type"))
-SCENE_CHART_TYPES = frozenset({"networkStatusTopology", "relatedTopology", "applicationTopology", "application3D", "room3D"})
+AI_CHART_TYPES = widget_chart_types()
 
 SCHEMA_VERSION = "1.0"
 
@@ -476,6 +472,118 @@ def _accepted_chart_types(raw) -> set[str] | None:
     return accepted or None
 
 
+def _demand_profile(text: str) -> dict:
+    """从一项需求判断计数、分布、增长，不把来源名称写死。"""
+    compact = str(text or "")
+    return {
+        "count": bool(re.search(r"总数|数量|计数|多少", compact)) and not re.search(r"分布|占比|构成", compact),
+        "distribution": bool(re.search(r"分布|占比|构成", compact)),
+        "grouped": bool(re.search(r"各|业务|分类|分组", compact)),
+        "relation": bool(re.search(r"关联|一跳", compact)),
+        "growth": bool(re.search(r"增长|新增|净增", compact)),
+        "trend": bool(re.search(r"趋势|走势", compact)),
+        "cost": bool(re.search(r"费用|成本|金额", compact)),
+    }
+
+
+def _source_profile(brief: dict) -> dict:
+    charts = set(brief.get("chart_type") or [])
+    blob = " ".join(
+        [
+            str(brief.get("name") or ""),
+            str(brief.get("desc") or ""),
+            " ".join(str(item) for item in charts),
+        ]
+    )
+    combined_changes = bool(re.search(r"新增、修改|修改和删除", blob))
+    return {
+        "count": bool(charts & {"single", "gauge"}) and bool(re.search(r"实例数|计数|总数|留空时是", blob)),
+        "distribution": bool(charts & {"pie", "bar", "topN", "multiValue"}) and bool(re.search(r"分布|分类|分组|类型|占比", blob)),
+        "cost": bool(re.search(r"费用|成本|金额", blob)),
+        "growth": bool(re.search(r"新增|增长|净增", blob)) and not combined_changes,
+        "all_changes": combined_changes,
+        "relation": bool(re.search(r"关联|一跳", blob)),
+        "trend": bool(charts & {"line", "bar"}),
+    }
+
+
+def _fit_adjustment(demand: dict, source: dict) -> int:
+    score = 0
+    if demand["count"] and source["count"]:
+        score += 36
+    if demand["count"] and source["cost"] and not demand["cost"]:
+        score -= 48
+    if demand["count"] and source["distribution"] and not demand["grouped"] and not demand["distribution"]:
+        score -= 12
+    if demand["count"] and source["relation"] and not demand["relation"]:
+        score -= 24
+    if demand["grouped"] and source["distribution"] and not source["cost"]:
+        score += 16
+    if demand["distribution"] and source["distribution"] and not source["cost"]:
+        score += 24
+    if demand["distribution"] and source["cost"] and not demand["cost"]:
+        score -= 48
+    if demand["growth"] and source["growth"]:
+        score += 28
+    if demand["growth"] and not source["growth"]:
+        score -= 36
+    if demand["growth"] and source["all_changes"]:
+        score -= 40
+    if demand["trend"] and source["trend"] and not demand["growth"]:
+        score += 8
+    return score
+
+
+def _named_group(text: str) -> str:
+    """「各业务数量」里的业务是统计维度。资源、实例这种泛称不是。"""
+    match = re.search(r"(?:各|每个|按)([\u4e00-\u9fff]{2,6}?)(?:的)?(?:资源|实例|数量|总数|计数)", str(text or ""))
+    if not match:
+        return ""
+    word = match.group(1)
+    if word in {"资源", "实例", "数据", "当前"}:
+        return ""
+    return word
+
+
+def _covers_named_group(brief: dict, word: str) -> bool:
+    name, _tags, field_names, body = _brief_search_text(brief)
+    return word in name or word in field_names or word in body
+
+
+def requirement_gap(utterance: str, briefs: list[dict]) -> str:
+    """口径会改变结果、又没有对应来源时，只指出这一项。"""
+    notes = []
+    word = _named_group(utterance)
+    if word and not any(isinstance(item, dict) and _covers_named_group(item, word) for item in briefs or []):
+        notes.append(f"按{word}统计这一项没有对应数据源，不能改用其它分类口径。")
+    demand = _demand_profile(utterance)
+    if demand["growth"] and not any(isinstance(item, dict) and _source_profile(item)["growth"] for item in briefs or []):
+        notes.append("增长或新增这一项没有只统计新增或净增的数据源。同时包含新增、修改和删除的变更趋势不能当成新增或净增。")
+    if not notes:
+        return ""
+    return "".join(notes) + "这些项说明缺口，其它项继续配置。"
+
+
+def _explore_count_source(ranked, briefs, demand, requested_domains, limit):
+    """计数需求的前几名里没有计数源时，用能力再找一条，不重复同一组条件。"""
+    if not demand["count"] or any(_source_profile(item)["count"] for _, item in ranked[:limit]):
+        return ranked
+    seen_ids = {item.get("id") for _, item in ranked}
+    best = None
+    for brief in briefs:
+        if brief.get("id") in seen_ids or not _source_profile(brief)["count"]:
+            continue
+        brief_domains = {_canonical_tag(item) for item in (brief.get("tags") or []) if _canonical_tag(item)}
+        if requested_domains and not (requested_domains & brief_domains):
+            continue
+        score = 36 + 24 * len(requested_domains & brief_domains)
+        if best is None or score > best[0]:
+            best = (score, brief)
+    if best is not None:
+        ranked.append(best)
+    return ranked
+
+
 def search_briefs(
     requirements: list[dict],
     briefs: list[dict],
@@ -492,6 +600,7 @@ def search_briefs(
         purpose = requirement.get("purpose") or "visualization"
         catalog = purpose == "catalog"
         query = _requirement_query(requirement)
+        demand = _demand_profile(query)
         needles = {item for item in _tokens(query) if item not in _GENERIC_QUERY_TOKENS}
         requested_domains = _requested_domains(requirement, briefs) if purpose in {"visualization", "catalog"} else set()
         if catalog or purpose != "visualization":
@@ -525,9 +634,10 @@ def search_briefs(
                     evidence_score += 2
                 elif needle in body:
                     evidence_score += 1
-            if evidence_score <= 0:
+            adjustment = _fit_adjustment(demand, _source_profile(brief))
+            if evidence_score + adjustment <= 0:
                 continue
-            score = evidence_score
+            score = evidence_score + adjustment
             if chart_types:
                 score += 3
             if overview:
@@ -540,6 +650,7 @@ def search_briefs(
                 )
                 score += min(number_fields, 6)
             ranked.append((score, brief))
+        ranked = _explore_count_source(ranked, briefs, demand, requested_domains, limit_per_requirement)
         if catalog and not ranked and not requested_domains:
             ranked = [(1, brief) for brief in briefs if isinstance(brief, dict)]
         ranked.sort(key=lambda item: (-item[0], item[1].get("id") or 0))
@@ -549,6 +660,9 @@ def search_briefs(
         else:
             cap = total_limit if catalog else limit_per_requirement
             picked = [brief for _, brief in ranked[:cap]]
+            named = _named_group(query)
+            if named:
+                picked = [brief for brief in picked if _covers_named_group(brief, named)]
         if pins:
             pinned_ids = {item.get("id") for item in pins}
             picked = pins + [item for item in picked if item.get("id") not in pinned_ids]
@@ -626,13 +740,8 @@ def _widget_fields(config: dict) -> set[str]:
 
 
 def _proposal_grid_columns() -> int:
-    raw = load_widget_capabilities().get("gridColumns")
-    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
-        return raw
-    return 24
+    return grid_columns()
 
-
-_SCALAR_METHODS = frozenset({"count", "avg", "max", "min", "sum", "latest"})
 
 _OVERLAY_KEYS = (
     "overlayFields",
@@ -687,7 +796,6 @@ _VALUE_CONFIG_KEYS = (
     "autoScroll",
     "scrollSeconds",
 )
-_ICON_SIZES = frozenset({"small", "medium", "large"})
 _SINGLE_STYLE_FIELDS = ("showIcon", "iconSource", "iconKey", "iconImage", "iconPosition", "iconSize", "align")
 _DEFAULT_ICON_KEY = "cc-default"
 _ICON_CATALOG: list[dict] | None = None
@@ -984,9 +1092,9 @@ def _editor_gaps(config: dict, chart_type: str) -> list[str]:
         "pie": _pie_gaps,
         "table": _table_gaps,
         "eventTable": _table_gaps,
-        "multiValue": lambda item: ["multiValue"]
-        if not _clean_text(item.get("multiValueLabelField")) or not _clean_text(item.get("multiValueValueField"))
-        else [],
+        "multiValue": lambda item: (
+            ["multiValue"] if not _clean_text(item.get("multiValueLabelField")) or not _clean_text(item.get("multiValueValueField")) else []
+        ),
         "eventTimeline": _timeline_gaps,
         "radar": _radar_gaps,
         "cardList": _card_list_gaps,
@@ -994,6 +1102,23 @@ def _editor_gaps(config: dict, chart_type: str) -> list[str]:
     }
     checker = checks.get(chart_type)
     return checker(config) if checker else []
+
+
+def _gap_was_submitted(submitted: dict, gap: str) -> bool:
+    """局部修改只核对这次写到的必填项。没写到的原配置留给页面合并保留。"""
+    if gap in submitted:
+        return True
+    if "." in gap:
+        return gap.split(".", 1)[0] in submitted
+    aliases = {
+        "pie": ("dimensionField", "valueField", "pieScalarFields"),
+        "multiValue": ("multiValueLabelField", "multiValueValueField"),
+        "overlay": _OVERLAY_KEYS,
+        "mapping": ("dimensionField", "valueField", "valueFields", "seriesField"),
+        "series_conflict": ("dimensionField", "valueField", "valueFields", "seriesField"),
+        "overlay_series_conflict": _OVERLAY_KEYS,
+    }
+    return any(key in submitted for key in aliases.get(gap, ()))
 
 
 def _param_labels(declared: dict) -> set[str]:
@@ -1267,7 +1392,128 @@ def _coerce_widget_item(item: dict) -> dict:
         coerced.pop("interaction", None)
     if group_id not in (None, "") and coerced.get("groupId") in (None, ""):
         coerced["groupId"] = group_id
+    normalize_widget_field_shapes(config)
     return coerced
+
+
+_FIELD_NAME_KEYS = ("name", "field", "key")
+_FIELD_LIST_KEYS = ("selectedFields", "valueFields", "fields", "overlayFields")
+_FIELD_OBJECT_LIST_KEYS = ("pieScalarFields", "topNScalarFields")
+_FIELD_SCALAR_KEYS = (
+    "dimensionField",
+    "valueField",
+    "seriesField",
+    "descriptionField",
+    "topNLabelField",
+    "topNValueField",
+    "multiValueLabelField",
+    "multiValueValueField",
+)
+
+
+def unique_field_name(item) -> str:
+    """对象里只有一个可确认的字段名时才取出。多个候选互相矛盾则不取。"""
+    if isinstance(item, str):
+        return item.strip()
+    if not isinstance(item, dict):
+        return ""
+    found = []
+    for key in _FIELD_NAME_KEYS:
+        value = item.get(key)
+        if isinstance(value, str) and value.strip() and value.strip() not in found:
+            found.append(value.strip())
+    return found[0] if len(found) == 1 else ""
+
+
+def field_name_list(raw) -> list[str] | None:
+    if isinstance(raw, str) and raw.strip():
+        return [raw.strip()]
+    if not isinstance(raw, list):
+        return None
+    names = []
+    for item in raw:
+        text = unique_field_name(item)
+        if not text:
+            return None
+        if text not in names:
+            names.append(text)
+    return names
+
+
+def _role_keys_for_chart(chart: str) -> set[str]:
+    spec = widget_specs().get(str(chart or "")) or {}
+    keys = set()
+    for role in spec.get("roles") or []:
+        if isinstance(role, dict) and role.get("key"):
+            keys.add(str(role["key"]))
+            keys.add(str(role["key"]).split(".", 1)[0])
+    return keys
+
+
+def normalize_widget_field_shapes(config: dict) -> None:
+    """把能唯一确定的对象字段收成现有校验接受的名字。歧义形状保持原样。"""
+    if not isinstance(config, dict):
+        return
+    chart = str(config.get("chartType") or "")
+    for key in _FIELD_LIST_KEYS:
+        if key not in config:
+            continue
+        names = field_name_list(config.get(key))
+        if names is not None:
+            config[key] = names
+    for key in _FIELD_OBJECT_LIST_KEYS:
+        raw = config.get(key)
+        if not isinstance(raw, list):
+            continue
+        rewritten = []
+        mapped = True
+        for item in raw:
+            if isinstance(item, str) and item.strip():
+                rewritten.append(item)
+                continue
+            if isinstance(item, dict) and isinstance(item.get("field"), str) and item.get("field").strip():
+                rewritten.append(item)
+                continue
+            name = unique_field_name(item)
+            if not name or not isinstance(item, dict):
+                mapped = False
+                break
+            copied = dict(item)
+            copied["field"] = name
+            rewritten.append(copied)
+        if mapped:
+            config[key] = rewritten
+    for key in _FIELD_SCALAR_KEYS:
+        value = config.get(key)
+        if isinstance(value, dict):
+            name = unique_field_name(value)
+            if name:
+                config[key] = name
+    raw_fields = config.get("fields")
+    if isinstance(raw_fields, dict):
+        allowed = _role_keys_for_chart(chart)
+        if allowed and raw_fields and all(str(key) in allowed for key in raw_fields):
+            mapped = True
+            for key, value in raw_fields.items():
+                name = unique_field_name(value) if not isinstance(value, str) else value.strip()
+                if not name:
+                    mapped = False
+                    break
+                if "." in str(key):
+                    parent, child = str(key).split(".", 1)
+                    nested = dict(config.get(parent) or {}) if isinstance(config.get(parent), dict) else {}
+                    if nested.get(child) not in (None, "", name):
+                        mapped = False
+                        break
+                    nested[child] = name
+                    config[parent] = nested
+                elif config.get(key) in (None, "", []):
+                    config[key] = [name] if key in _FIELD_LIST_KEYS else name
+                elif config.get(key) != name and config.get(key) != [name]:
+                    mapped = False
+                    break
+            if mapped:
+                config.pop("fields", None)
 
 
 def _widget_field_keys(config: dict) -> list[str]:
@@ -1404,7 +1650,6 @@ def _label_widget(item: dict, config: dict, source: dict) -> dict:
     return labeled
 
 
-_REFRESH_MS = {0: 0, 60: 60_000, 300: 300_000, 600: 600_000, 60_000: 60_000, 300_000: 300_000, 600_000: 600_000}
 _PERCENT_TERMS = ("占比", "%", "percent", "pct")
 _COUNT_TERMS = ("数量", "实例", "count")
 
@@ -2020,6 +2265,50 @@ def _note_param_fill(fills, declared: dict, chosen: list, matched: bool, value, 
     )
 
 
+def _fill_open_upstream(name, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen):
+    """上游还空时，先查它自己不依赖未定参数的选项。用户点名且唯一才写入，查不到就不问下游。"""
+    if not isinstance(name, str) or name in seen or option_rows is None:
+        return None, None
+    current = by_name.get(name)
+    if not isinstance(current, dict):
+        return None, None
+    if not _empty_param_value(current.get("value")):
+        return current.get("value"), None
+    declared = declared_by_name.get(name) or {}
+    source = _declared_option_source(declared)
+    if source.get("type") != "dynamic":
+        return None, None
+    seen.add(name)
+    query = {}
+    for key, ref in _upstream_refs(source).items():
+        value, failure = _fill_open_upstream(ref, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen)
+        if failure or _empty_param_value(value):
+            return None, failure
+        query[key] = value
+    choices = _load_option_choices(source, query, option_rows) or []
+    if not choices:
+        return None, None
+    failure = _apply_user_decision(current, declared, choices, utterance, fills, widget_id, index)
+    if failure:
+        return None, failure
+    if _empty_param_value(current.get("value")):
+        _fill_from_choices_or_default(current, declared, choices, utterance, fills, widget_id)
+    if _empty_param_value(current.get("value")):
+        return None, None
+    return current.get("value"), None
+
+
+def _upstream_query_value(ref, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen):
+    upstream = by_name.get(ref)
+    value = upstream.get("value") if isinstance(upstream, dict) else None
+    if not _empty_param_value(value):
+        return value, None
+    declared = declared_by_name.get(ref) or {}
+    if declared.get("required") and declared.get("filterType") != "filter":
+        return None, "blocked"
+    return _fill_open_upstream(ref, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen)
+
+
 def _fill_required_dynamic_params(
     params: list,
     declared_by_name: dict,
@@ -2058,14 +2347,15 @@ def _fill_required_dynamic_params(
             source = _declared_option_source(declared)
             query = {}
             blocked = False
+            seen = set()
             for key, ref in _upstream_refs(source).items():
-                upstream = by_name.get(ref)
-                upstream_value = upstream.get("value") if isinstance(upstream, dict) else None
+                upstream_value, failure = _upstream_query_value(ref, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen)
+                if failure == "blocked":
+                    blocked = True
+                    break
+                if failure:
+                    return failure
                 if _empty_param_value(upstream_value):
-                    upstream_declared = declared_by_name.get(ref) or {}
-                    if upstream_declared.get("required") and upstream_declared.get("filterType") != "filter":
-                        blocked = True
-                        break
                     return _option_failure(index, param, missing_upstream=ref)
                 query[key] = upstream_value
             if blocked:
@@ -2095,7 +2385,9 @@ def _choices_from_rows(rows, value_field, label_field) -> list[dict]:
     return choices
 
 
-def _align_option_values(params: list, declared_by_name: dict, index: int, option_rows) -> dict | None:
+def _align_option_values(
+    params: list, declared_by_name: dict, index: int, option_rows, utterance: str = "", fills=None, widget_id=None
+) -> dict | None:
     """把写上的名称收成该参数选项里的值。对不上就不改画布，把选项交回。"""
     by_name = {item.get("name"): item for item in params if isinstance(item, dict)}
     dynamic = []
@@ -2136,10 +2428,12 @@ def _align_option_values(params: list, declared_by_name: dict, index: int, optio
             declared = declared_by_name.get(param.get("name")) or {}
             source = _declared_option_source(declared)
             query = {}
+            seen = set()
             for key, ref in _upstream_refs(source).items():
-                upstream = by_name.get(ref)
-                upstream_value = upstream.get("value") if isinstance(upstream, dict) else None
-                if _empty_param_value(upstream_value):
+                upstream_value, failure = _upstream_query_value(ref, by_name, declared_by_name, option_rows, utterance, fills, widget_id, index, seen)
+                if failure not in (None, "blocked"):
+                    return failure
+                if failure == "blocked" or _empty_param_value(upstream_value):
                     return _option_failure(index, param, missing_upstream=ref)
                 query[key] = upstream_value
             if option_rows is None:
@@ -2185,7 +2479,7 @@ def _saved_value_map(entry) -> dict:
     if not isinstance(entry, dict):
         return values
     for item in entry.get("params") or []:
-        if isinstance(item, dict) and isinstance(item.get("name"), str) and not _empty_param_value(item.get("value")):
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and "value" in item and item.get("value") not in (None,):
             values[item["name"]] = item.get("value")
     return values
 
@@ -2245,8 +2539,10 @@ def _complete_declared_params(
         if not isinstance(declared, dict) or not declared.get("name"):
             continue
         declared_by_name[declared["name"]] = declared
-        current = dict(provided.get(declared["name"]) or {})
+        submitted_item = provided.get(declared["name"])
+        current = dict(submitted_item or {})
         current["name"] = declared["name"]
+        cleared = isinstance(submitted_item, dict) and submitted_item.get("value") == ""
         current.setdefault("alias_name", declared.get("alias_name"))
         current.setdefault("type", declared.get("type"))
         current.setdefault("filterType", declared.get("filterType"))
@@ -2264,22 +2560,32 @@ def _complete_declared_params(
                 failure = _apply_user_decision(current, declared, choices, utterance, fills, widget_id, index)
                 if failure:
                     return params, pending, failure
-                if _empty_param_value(current.get("value")) and not _apply_saved_value(current, saved_values):
+                if cleared:
+                    current["value"] = submitted_item.get("value")
+                elif _empty_param_value(current.get("value")) and not _apply_saved_value(current, saved_values):
                     _fill_from_choices_or_default(current, declared, choices, utterance, fills, widget_id)
+            elif cleared:
+                current["value"] = submitted_item.get("value")
             elif _empty_param_value(current.get("value")):
                 _apply_saved_value(current, saved_values)
         elif declared.get("required") and declared.get("filterType") == "filter":
-            if _empty_param_value(current.get("value")) and declared.get("default") not in (None, ""):
-                current["value"] = declared.get("default")
-            if _empty_param_value(current.get("value")):
-                choices = static_param_choices(declared)
-                if choices:
-                    multiple = _param_multiple(declared)
-                    current["value"] = [choices[0]["value"]] if multiple else choices[0]["value"]
+            if cleared:
+                current["value"] = submitted_item.get("value")
+            else:
+                if _empty_param_value(current.get("value")) and declared.get("default") not in (None, ""):
+                    current["value"] = declared.get("default")
+                if _empty_param_value(current.get("value")):
+                    choices = static_param_choices(declared)
+                    if choices:
+                        multiple = _param_multiple(declared)
+                        current["value"] = [choices[0]["value"]] if multiple else choices[0]["value"]
+        elif cleared:
+            current["value"] = submitted_item.get("value")
         elif _empty_param_value(current.get("value")):
-            current.pop("value", None)
+            if not _apply_saved_value(current, saved_values):
+                current.pop("value", None)
         params.append(current)
-    failure = _align_option_values(params, declared_by_name, index, option_rows)
+    failure = _align_option_values(params, declared_by_name, index, option_rows, utterance, fills, widget_id)
     if failure:
         return params, pending, failure
     failure = _fill_required_dynamic_params(params, declared_by_name, index, option_rows, utterance, fills, widget_id)
@@ -2288,25 +2594,31 @@ def _complete_declared_params(
     for current in params:
         declared = declared_by_name.get(current.get("name")) or {}
         if declared.get("required") and _empty_param_value(current.get("value")) and declared.get("filterType") != "filter":
-            item = {
-                "index": index,
-                "reason": "required_param",
-                "name": declared["name"],
-                "alias": declared.get("alias_name") or declared["name"],
-            }
-            choices, missing_upstream = _ask_choices(declared, params, option_rows, organization_choices)
-            if missing_upstream:
-                item["missingUpstream"] = missing_upstream
-            elif choices:
-                shown, truncated = _shown_choices(choices)
-                if shown:
-                    item["choices"] = shown
-                if truncated:
-                    item["choicesTruncated"] = True
-            if declared.get("type") in {"timeRange", "dateRange"} and _preset_ask_choices(declared):
-                item["customChoice"] = dict(_CUSTOM_CHOICE)
-            pending.append(item)
+            pending.append(_required_param_gap(declared, params, index, option_rows, organization_choices, widget_id))
     return params, pending, None
+
+
+def _required_param_gap(declared, params, index, option_rows, organization_choices, widget_id) -> dict:
+    item = {
+        "index": index,
+        "reason": "required_param",
+        "name": declared["name"],
+        "alias": declared.get("alias_name") or declared["name"],
+    }
+    choices, missing_upstream = _ask_choices(declared, params, option_rows, organization_choices)
+    if missing_upstream:
+        item["missingUpstream"] = missing_upstream
+    elif choices:
+        shown, truncated = _shown_choices(choices)
+        if shown:
+            item["choices"] = shown
+        if truncated:
+            item["choicesTruncated"] = True
+    if declared.get("type") in {"timeRange", "dateRange"} and _preset_ask_choices(declared):
+        item["customChoice"] = dict(_CUSTOM_CHOICE)
+    if widget_id:
+        item["i"] = widget_id
+    return item
 
 
 def _strip_invalid_options_source(config: dict, by_id: dict, skipped: list, ident, name) -> bool:
@@ -2458,6 +2770,17 @@ def _prepare_composed_widget(
     organization_choices=None,
     stored_widgets=None,
 ) -> dict:
+    stored = _stored_widget(stored_widgets, item)
+    if _composed_partial_same_binding(stored, config):
+        written = {key: value for key, value in config.items() if key != "sources"}
+        written["chartType"] = "composedLineBar"
+        sources = config.get("sources")
+        if isinstance(sources, list) and any(isinstance(source, dict) and ("dataSourceParams" in source or "params" in source) for source in sources):
+            written["sources"] = [
+                {key: source[key] for key in ("dataSource", "dataSourceParams", "params") if isinstance(source, dict) and key in source}
+                for source in sources
+            ]
+        return {"status": "ok", "item": {**item, "valueConfig": written}, "skipped": []}
     sources = config.get("sources")
     if not isinstance(sources, list) or len(sources) != 2:
         return {
@@ -2647,7 +2970,7 @@ def _source_geometry(source: dict, widget: dict, slot: int) -> dict | None:
 def _apply_default_source_geometry(layout: list[dict]) -> None:
     for item in layout:
         config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else None
-        if not config or config.get("chartType") != "composedLineBar":
+        if not config or config.get("chartType") != "composedLineBar" or "sources" not in config:
             continue
         sources = []
         for slot, source in enumerate(config.get("sources") or []):
@@ -2824,6 +3147,115 @@ def _note_dashboard_scroll(config: dict, item: dict, skipped: list) -> None:
     )
 
 
+def _submitted_config(config: dict) -> dict:
+    submitted = {key: value for key, value in config.items() if key != "dataSourceParams"}
+    params = config.get("dataSourceParams")
+    if isinstance(params, list):
+        submitted["dataSourceParams"] = [dict(item) if isinstance(item, dict) else item for item in params]
+    return submitted
+
+
+def _inherit_omitted_source(config: dict, item: dict, stored_widgets) -> bool:
+    """只在对上当前组件、且提案没写数据源时，用这张卡原来的数据源做校验。显式提交的值不回退。"""
+    stored = _stored_widget(stored_widgets, item)
+    inherited = False
+    if "dataSource" not in config or config.get("dataSource") is None:
+        source = stored.get("dataSource") if isinstance(stored, dict) else None
+        if source not in (None, ""):
+            config["dataSource"] = source
+            inherited = True
+    if isinstance(stored, dict) and _same_saved_source(stored.get("dataSource"), config.get("dataSource")):
+        stored_config = stored.get("valueConfig") if isinstance(stored.get("valueConfig"), dict) else stored
+        for key in ("dimensionField", "valueField", "selectedFields"):
+            if config.get(key) in (None, "", []) and stored_config.get(key) not in (None, "", []):
+                config[key] = stored_config.get(key)
+    return inherited
+
+
+def _partial_same_binding(stored, source_id, chart_type) -> bool:
+    """图表类型和数据源都没变时，省略数据源和显式提交原编号是同一种局部修改。"""
+    if not isinstance(stored, dict) or not _same_saved_source(stored.get("dataSource"), source_id):
+        return False
+    stored_chart = stored.get("chartType")
+    return isinstance(stored_chart, str) and bool(stored_chart) and stored_chart == str(chart_type or "")
+
+
+_COMPOSED_SOURCE_REPEAT_KEYS = frozenset({"dataSource", "dataSourceParams", "params"})
+
+
+def _composed_partial_same_binding(stored, config) -> bool:
+    """已有合成图没换槽位数据源时，省略 sources 或只重复原编号都是局部修改。"""
+    if not isinstance(stored, dict) or stored.get("chartType") != "composedLineBar":
+        return False
+    if "sources" not in config:
+        return True
+    stored_sources = stored.get("sources")
+    sources = config.get("sources")
+    if not isinstance(stored_sources, list) or not isinstance(sources, list):
+        return False
+    if len(stored_sources) != 2 or len(sources) != 2:
+        return False
+    for stored_source, source in zip(stored_sources, sources):
+        if not isinstance(stored_source, dict) or not isinstance(source, dict):
+            return False
+        if not _same_saved_source(stored_source.get("dataSource"), source.get("dataSource")):
+            return False
+        if set(source) - _COMPOSED_SOURCE_REPEAT_KEYS:
+            return False
+    return True
+
+
+def _validated_param_delta(submitted: dict, validated: dict, fills, widget_id) -> list:
+    """参数名来自提交或用户原话。值只取校验后仍存在的声明参数，不把未声明参数写回去。"""
+    by_name = {}
+    validated_params = []
+    for param in validated.get("dataSourceParams") or []:
+        if not isinstance(param, dict) or not isinstance(param.get("name"), str) or not param.get("name"):
+            continue
+        by_name[param["name"]] = param
+        validated_params.append(param)
+    spoken = set()
+    for fill in fills or []:
+        if not isinstance(fill, dict) or fill.get("fromUtterance") is not True:
+            continue
+        if fill.get("widget") not in (None, widget_id):
+            continue
+        if isinstance(fill.get("name"), str) and fill.get("name"):
+            spoken.add(fill["name"])
+    ordered = []
+    seen = set()
+    for param in submitted.get("dataSourceParams") or []:
+        name = param.get("name") if isinstance(param, dict) else None
+        if name in by_name and name not in seen:
+            ordered.append(name)
+            seen.add(name)
+    for param in validated_params:
+        name = param["name"]
+        if name in spoken and name not in seen:
+            ordered.append(name)
+            seen.add(name)
+    kept = []
+    for name in ordered:
+        current = by_name[name]
+        if "value" not in current:
+            continue
+        kept.append({"name": name, "value": current.get("value")})
+    return kept
+
+
+def _partial_delta(submitted: dict, validated: dict, fills, item: dict) -> dict:
+    """提交内容只决定改哪些字段。写回值必须是校验和清理之后还留着的结果。"""
+    delta = {}
+    for key in submitted:
+        if key in {"dataSource", "dataSourceParams"} or key not in validated:
+            continue
+        delta[key] = validated[key]
+    params = _validated_param_delta(submitted, validated, fills, item.get("i") or item.get("id"))
+    if params:
+        delta["dataSourceParams"] = params
+    return delta
+
+
 def _take_datasource_widget(
     item: dict,
     config: dict,
@@ -2840,6 +3272,9 @@ def _take_datasource_widget(
     stored_widgets=None,
 ) -> dict | None:
     _drop_retired_topn(config)
+    normalize_widget_field_shapes(config)
+    submitted = _submitted_config(config)
+    _inherit_omitted_source(config, item, stored_widgets)
     source = _brief_for_datasource(by_id, config.get("dataSource"))
     if source is None:
         pending.append({"index": index, "reason": "datasource_not_found", "dataSource": config.get("dataSource")})
@@ -2877,6 +3312,9 @@ def _take_datasource_widget(
     _normalize_editor_defaults(config, chart)
     _bind_scalar_calc_field(config)
     gaps = _editor_gaps(config, chart)
+    stored = _stored_widget(stored_widgets, item)
+    if gaps and _partial_same_binding(stored, config.get("dataSource"), chart_type):
+        gaps = [gap for gap in gaps if _gap_was_submitted(submitted, gap)]
     if gaps:
         return {"ok": False, "reason": "incomplete_widget", "pending": [{"index": index, "chartType": chart_type, "missing": gaps}]}
     _normalize_overlay(config, chart)
@@ -2886,7 +3324,10 @@ def _take_datasource_widget(
         return icon_failure
     if isinstance(style, dict):
         config["singleStyle"] = style
-    layout.append(_label_widget({**item, "valueConfig": config}, config, source))
+    if _partial_same_binding(stored, config.get("dataSource"), chart_type):
+        layout.append({**item, "valueConfig": _partial_delta(submitted, config, fills, item)})
+    else:
+        layout.append(_label_widget({**item, "valueConfig": config}, config, source))
     return None
 
 
@@ -2928,6 +3369,10 @@ def _take_layout_item(item, index: int, by_id: dict, state: dict) -> dict | None
         _note_dashboard_scroll(config, item, state["skipped"])
         state["skipped"].extend(composed.get("skipped") or [])
         state["layout"].append(composed["item"])
+        return None
+    identity = _identity_delta(item, state.get("stored_widgets"))
+    if identity is not None:
+        state["layout"].append(identity)
         return None
     if chart_type not in AI_CHART_TYPES:
         return {"ok": False, "reason": "chart_type", "pending": [{"index": index, "chartType": chart_type}]}
@@ -3025,7 +3470,26 @@ def _pack_prepared_proposal(proposal: dict, briefs: list[dict], by_id: dict, sta
     packed = preserve_placed_widgets(moderate_widget_heights(state["layout"]))
     _apply_default_source_geometry(packed)
     packed = [*packed, *state["removed_stubs"]]
-    pending = state["pending"]
+    pending = list(state["pending"])
+    isolated = [item for item in pending if isinstance(item, dict) and item.get("reason") == "required_param" and item.get("i")]
+    if isolated and len(isolated) == len(pending):
+        held = {item.get("i") for item in isolated}
+        kept_widgets = [item for item in packed if (item.get("i") or item.get("id")) not in held]
+        if kept_widgets:
+            for ident in held:
+                related = [item for item in isolated if item.get("i") == ident]
+                skip = {
+                    "i": ident,
+                    "name": next((item.get("name") for item in packed if (item.get("i") or item.get("id")) == ident), None),
+                    "reason": "param-required",
+                    "missing": [item.get("name") for item in related if item.get("name")],
+                }
+                choices = next((item.get("choices") for item in related if item.get("choices")), None)
+                if choices:
+                    skip["choices"] = choices
+                state["skipped"].append(skip)
+            packed = kept_widgets
+            pending = []
     if pending:
         payload = {"ok": False, "reason": "pending", "pending": pending, "proposal": {**proposal, "layout": packed}}
         if any(isinstance(item, dict) and item.get("reason") == "datasource_not_found" for item in pending):
@@ -3054,6 +3518,7 @@ def _pack_prepared_proposal(proposal: dict, briefs: list[dict], by_id: dict, sta
                 "component-switch-unsupported",
                 "component-switch-extra",
                 "component-switch-control",
+                "group-unmatched",
             }
         ]
         if blocking:
@@ -3070,6 +3535,7 @@ def _build_prepared_proposal(
     utterance: str = "",
     organization_choices=None,
     stored_widgets=None,
+    group_skips=None,
 ) -> dict:
     by_id = {brief.get("id"): brief for brief in briefs}
     state = {
@@ -3078,14 +3544,18 @@ def _build_prepared_proposal(
         "lifted_groups": [],
         "removed_stubs": [],
         "skipped_scene": False,
-        "skipped": [],
+        "skipped": [item for item in (group_skips or []) if isinstance(item, dict)],
         "option_rows": option_rows,
         "utterance": utterance or "",
         "filled_params": [],
         "organization_choices": organization_choices or [],
         "stored_widgets": stored_widgets or {},
     }
+    deferred = []
     for index, item in enumerate(proposal.get("layout") or []):
+        if isinstance(item, dict) and _duplicate_new_widget(item, state.get("stored_widgets") or {}, state.get("utterance") or ""):
+            state["skipped"].append({"i": item.get("i") or item.get("id"), "name": item.get("name"), "reason": "duplicate-widget"})
+            continue
         failed = _take_layout_item(item, index, by_id, state)
         if not failed:
             continue
@@ -3100,8 +3570,46 @@ def _build_prepared_proposal(
                 }
             )
             continue
+        if _isolated_widget_failure(failed) and isinstance(item, dict):
+            deferred.append((failed, item))
+            continue
         return failed
+    if deferred and not state["layout"] and not state["removed_stubs"] and not state["lifted_groups"]:
+        return deferred[0][0]
+    for failed, item in deferred:
+        pending = failed.get("pending") or [{}]
+        detail = pending[0] if isinstance(pending[0], dict) else {}
+        skip = {
+            "i": item.get("i") or item.get("id"),
+            "name": item.get("name"),
+            "reason": failed.get("reason") or "rejected",
+            "missing": detail.get("missing") or detail.get("fields"),
+        }
+        field = detail.get("field") or ((detail.get("fields") or [None])[0] if isinstance(detail.get("fields"), list) else None)
+        if field:
+            skip["field"] = field
+        if detail.get("allowedFields"):
+            skip["allowedFields"] = detail.get("allowedFields")
+        state["skipped"].append(skip)
     return _pack_prepared_proposal(proposal, briefs, by_id, state)
+
+
+_AGAIN_RE = re.compile(r"再加|再来|另外加|再新增|再建")
+_ISOLATED_WIDGET_REASONS = frozenset({"chart_type_mismatch", "unknown_field", "incomplete_widget", "param_value_rejected", "icon_key"})
+
+
+def _duplicate_new_widget(item: dict, stored: dict, utterance: str) -> bool:
+    ident = item.get("i") or item.get("id")
+    if not isinstance(stored, dict) or (isinstance(ident, str) and ident in stored):
+        return False
+    name = str(item.get("name") or item.get("title") or "").strip()
+    if not name or _AGAIN_RE.search(utterance or ""):
+        return False
+    return any(str((widget or {}).get("name") or "").strip() == name for widget in stored.values() if isinstance(widget, dict))
+
+
+def _isolated_widget_failure(failed: dict) -> bool:
+    return isinstance(failed, dict) and failed.get("reason") in _ISOLATED_WIDGET_REASONS
 
 
 _ADD_WIDGET_RE = re.compile(r"加一张|再加|新建一张|新增一张|再建一张")
@@ -3128,14 +3636,18 @@ def _canvas_from_section(page_context, section_id: str) -> dict | None:
 
 
 def _saved_param_entries(raw) -> list[dict]:
-    """只留参数名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
+    """只留参数名、别名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
     entries = []
     for item in raw or []:
         if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item.get("name"):
             continue
         if "value" not in item or _empty_param_value(item.get("value")):
             continue
-        entries.append({"name": item["name"], "value": item.get("value")})
+        entry = {"name": item["name"], "value": item.get("value")}
+        alias = item.get("alias_name")
+        if isinstance(alias, str) and alias.strip():
+            entry["alias_name"] = alias.strip()
+        entries.append(entry)
     return entries
 
 
@@ -3156,11 +3668,24 @@ def _saved_source_entries(raw) -> list[dict]:
     return sources
 
 
+def _canvas_geometry(item: dict) -> dict:
+    geometry = {}
+    for key in ("x", "y", "w", "h"):
+        value = item.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            continue
+        geometry[key] = value
+    return geometry
+
+
 def _canvas_widget_entry(item: dict) -> dict:
-    """短名单和完整快照都收成同一份：编号、名称、数据源、已存参数。不带整份编辑配置。"""
+    """短名单和完整快照都收成同一份：编号、名称、几何基线、图表类型、数据源、已存参数。不带整份编辑配置。"""
     name = item.get("name") if isinstance(item.get("name"), str) else ""
-    entry = {"i": item["i"], "name": name.strip()}
+    entry = {"i": item["i"], "name": name.strip(), **_canvas_geometry(item)}
     config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else {}
+    chart = item.get("chartType") if isinstance(item.get("chartType"), str) else config.get("chartType")
+    if isinstance(chart, str) and chart:
+        entry["chartType"] = chart
     data_source = item.get("dataSource")
     if data_source in (None, ""):
         data_source = config.get("dataSource")
@@ -3174,6 +3699,10 @@ def _canvas_widget_entry(item: dict) -> dict:
     sources = _saved_source_entries(raw_sources)
     if sources:
         entry["sources"] = sources
+    for key in ("dimensionField", "valueField"):
+        value = item.get(key) if item.get(key) not in (None, "") else config.get(key)
+        if isinstance(value, str) and value:
+            entry[key] = value
     return entry
 
 
@@ -3228,21 +3757,59 @@ def editing_dashboard_id_from_page_context(page_context) -> int | None:
     return None
 
 
+def _published_locked_mode(page_context) -> str | None:
+    from apps.operation_analysis.services.analysis_ai_harness import DASHBOARD_LOCKED_MODES
+
+    for section_id in ("dashboard-edit-state", "dashboard-canvas-targets"):
+        payload = _canvas_from_section(page_context, section_id)
+        if isinstance(payload, dict) and payload.get("mode") in DASHBOARD_LOCKED_MODES:
+            return payload["mode"]
+    return None
+
+
+def _with_locked_mode(targets: dict, page_context) -> dict:
+    mode = _published_locked_mode(page_context)
+    if not mode:
+        return targets
+    return {**targets, "mode": mode}
+
+
+def _copy_canvas_identity(targets: dict, source: dict) -> None:
+    revision = source.get("canvasRevision")
+    if isinstance(revision, int) and not isinstance(revision, bool):
+        targets["canvasRevision"] = revision
+    epoch = source.get("sessionEpoch")
+    if isinstance(epoch, str) and epoch:
+        targets["sessionEpoch"] = epoch
+    request_turn = source.get("requestTurn")
+    if isinstance(request_turn, int) and not isinstance(request_turn, bool):
+        targets["requestTurn"] = request_turn
+
+
 def dashboard_canvas_targets(page_context) -> dict | None:
-    """从本轮页面状态抽出组件编号、名称、数据源和已存参数。
+    """从本轮页面状态抽出组件编号、名称、几何基线、数据源和已存参数。
 
     完整快照超过页面文字预算时会被换成提示句。短名单一直保留，优先用它。
+    只读面的 mode 一并带上，编辑和查看不带，避免两份快照只因模式不同就对不上。
     """
     compact = _canvas_from_section(page_context, "dashboard-canvas-targets")
     if isinstance(compact, dict) and isinstance(compact.get("widgets"), list):
-        return {
-            "widgets": _canvas_entries(compact.get("widgets")),
-            "groups": _canvas_entries(compact.get("groups")),
-        }
+        targets = {"widgets": _canvas_entries(compact.get("widgets")), "groups": _canvas_entries(compact.get("groups"))}
+        if compact.get("dashboardId") not in (None, "", "current"):
+            targets["dashboardId"] = compact["dashboardId"]
+            if isinstance(compact.get("lastWrite"), dict):
+                targets["lastWrite"] = compact["lastWrite"]
+        _copy_canvas_identity(targets, compact)
+        return _with_locked_mode(targets, page_context)
     snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
     if not isinstance(snapshot, dict) or not isinstance(snapshot.get("layout"), list):
         return None
-    return _targets_from_layout(snapshot.get("layout"))
+    targets = _targets_from_layout(snapshot.get("layout"))
+    _copy_canvas_identity(targets, snapshot)
+    compact = _canvas_from_section(page_context, "dashboard-canvas-targets")
+    if isinstance(compact, dict):
+        _copy_canvas_identity(targets, compact)
+    return _with_locked_mode(targets, page_context)
 
 
 def _canvas_entries(raw) -> list[dict]:
@@ -3372,18 +3939,91 @@ def _canvas_miss(widgets: list[dict], groups: list[dict]) -> dict:
     }
 
 
-def _rewrite_group_ref(value, groups: list[dict], proposal_group_ids: set[str], utterance: str):
+def _proposal_group_rows(proposal: dict) -> list[dict]:
+    groups = proposal.get("groups")
+    if not isinstance(groups, list):
+        return []
+    return [item for item in groups if isinstance(item, dict)]
+
+
+def _layout_group_rows(proposal: dict) -> list[dict]:
+    """写在 layout 里的分组也会被收进 groups。名称和编号都算这次方案里的分组。"""
+    rows = []
+    for item in proposal.get("layout") or []:
+        if not isinstance(item, dict) or item.get("removed") is True:
+            continue
+        if item.get("itemType") != "group" and item.get("type") != "group":
+            continue
+        ident = _entry_id(item)
+        if ident:
+            rows.append({"i": ident, "name": item.get("name") or ""})
+    return rows
+
+
+def _group_name_pool(canvas_groups: list[dict], proposal_groups: list[dict]) -> list[dict]:
+    """名称对上画布上已有分组，或这次方案里新建、改名的分组。"""
+    pool = [item for item in canvas_groups if item.get("i")]
+    for item in proposal_groups:
+        if item.get("removed") is True:
+            continue
+        ident = _entry_id(item)
+        if not ident:
+            continue
+        pool.append({"i": ident, "name": item.get("name") or ""})
+    return pool
+
+
+def _rewrite_group_ref(value, canvas_groups: list[dict], proposal_group_ids: set[str], name_pool: list[dict]):
     if not isinstance(value, str) or not value or value in proposal_group_ids:
         return value
-    if any(item["i"] == value for item in groups):
+    if any(item["i"] == value for item in canvas_groups):
         return value
-    named = _unique_named(groups, value, set())
+    named = _unique_named(name_pool, value, set())
     if isinstance(named, dict):
         return named["i"]
-    hits = _named_hits(groups, utterance, set())
-    if len(hits) == 1:
-        return hits[0]["i"]
+    if named == "ambiguous":
+        needle = _compact_name(value)
+        ids = {item["i"] for item in name_pool if item.get("i") and _compact_name(item.get("name")) == needle}
+        if len(ids) == 1:
+            return next(iter(ids))
     return value
+
+
+def _moved_group_ids(before, after) -> dict[str, str]:
+    """分组编号被对上画布上已有分组时，记下改写前的编号。"""
+    moved = {}
+    if not isinstance(before, list) or not isinstance(after, list):
+        return moved
+    for old, new in zip(before, after):
+        if not isinstance(old, dict) or not isinstance(new, dict):
+            continue
+        old_id = _entry_id(old)
+        new_id = _entry_id(new)
+        if old_id and new_id and old_id != new_id:
+            moved[old_id] = new_id
+    return moved
+
+
+def _resolve_widget_group_refs(proposal: dict, canvas_groups: list[dict]) -> list[dict]:
+    """把写成唯一分组名称的 groupId 改成编号。对不上的去掉，并记一笔没有进组。"""
+    rows = [*_proposal_group_rows(proposal), *_layout_group_rows(proposal)]
+    proposal_group_ids = {_entry_id(item) for item in rows if _entry_id(item)}
+    known_ids = {item["i"] for item in canvas_groups if item.get("i")} | proposal_group_ids
+    name_pool = _group_name_pool(canvas_groups, rows)
+    skips = []
+    for item in proposal.get("layout") or []:
+        if not isinstance(item, dict) or "groupId" not in item or item.get("removed") is True:
+            continue
+        if item.get("itemType") == "group" or item.get("type") == "group":
+            continue
+        item["groupId"] = _rewrite_group_ref(item.get("groupId"), canvas_groups, proposal_group_ids, name_pool)
+        value = item.get("groupId")
+        if not isinstance(value, str) or not value or value in known_ids:
+            continue
+        item.pop("groupId", None)
+        name = item.get("name") if isinstance(item.get("name"), str) else ""
+        skips.append({"i": _entry_id(item), "name": name, "reason": "group-unmatched"})
+    return skips
 
 
 def _write_assigned_ids(entries: list, assigned, *, require) -> str | None:
@@ -3457,30 +4097,42 @@ def _retarget_canvas_proposal(proposal: dict, canvas: dict, utterance: str) -> d
     unknown_widget_edits = [
         item
         for item in layout
-        if isinstance(item, dict) and item.get("removed") is not True and _entry_id(item) not in widget_ids and _entry_id(item) not in group_ids
+        if isinstance(item, dict)
+        and item.get("removed") is not True
+        and _entry_id(item) not in widget_ids
+        and _entry_id(item) not in group_ids
+        and item.get("itemType") != "group"
+        and item.get("type") != "group"
     ]
     if unknown_widget_edits:
-        allow_utterance = _ADD_WIDGET_RE.search(user_utterance(utterance)) is None
-        assigned = _assign_ids(
-            unknown_widget_edits,
-            widgets,
-            utterance if allow_utterance else "",
-            taken_widgets,
-            pair_unnamed=False,
-            allow_new=True,
-        )
-        if _write_assigned_ids(unknown_widget_edits, assigned, require=_has_chart_type) == "miss":
-            return _canvas_miss(widgets, groups)
+        canvas_names = {_compact_name(item.get("name")) for item in widgets if _compact_name(item.get("name"))}
+        pending = []
+        for item in unknown_widget_edits:
+            name = _compact_name(item.get("name"))
+            if name and name not in canvas_names and _has_chart_type(item):
+                continue
+            pending.append(item)
+        if pending:
+            allow_utterance = _ADD_WIDGET_RE.search(user_utterance(utterance)) is None
+            assigned = _assign_ids(
+                pending,
+                widgets,
+                utterance if allow_utterance else "",
+                taken_widgets,
+                pair_unnamed=False,
+                allow_new=True,
+            )
+            if _write_assigned_ids(pending, assigned, require=_has_chart_type) == "miss":
+                return _canvas_miss(widgets, groups)
 
-    proposal_group_ids = {_entry_id(item) for item in group_rows if _entry_id(item)}
+    moved = _moved_group_ids(proposal.get("groups"), next_groups)
     for item in layout:
-        if not isinstance(item, dict) or "groupId" not in item:
-            continue
-        item["groupId"] = _rewrite_group_ref(item.get("groupId"), groups, proposal_group_ids, utterance)
-
+        if isinstance(item, dict) and item.get("groupId") in moved:
+            item["groupId"] = moved[item["groupId"]]
     proposal["layout"] = layout
     if next_groups is not None:
         proposal["groups"] = next_groups
+    proposal["_group_membership_skips"] = _resolve_widget_group_refs(proposal, groups)
     return None
 
 
@@ -3534,8 +4186,7 @@ def _organization_choices_for_caller(user_info) -> list[dict]:
 
 _CN_COUNT = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10}
 _WIDGET_COUNT_RE = re.compile(
-    r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]"
-    r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
+    r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]" r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
 )
 _EXPLICIT_SOURCE_ID_RE = re.compile(r"(?:数据源|编号|(?<![A-Za-z])id(?![A-Za-z]))\s*[:：]?\s*(\d+)", re.I)
 _CANVAS_BASELINE_TTL = 12 * 60 * 60
@@ -3845,6 +4496,30 @@ def _recall_canvas_baseline(conversation_key: str, user_info) -> set[str] | None
     return {item for item in value if isinstance(item, str) and item}
 
 
+_IDENTITY_KEYS = {"i", "id", "name", "title", "description", "x", "y", "w", "h", "groupId", "valueConfig"}
+
+
+def _identity_delta(item: dict, stored_widgets) -> dict | None:
+    """已有组件只改标题、尺寸或分组时，不要求再写图表类型，也不补空的 valueConfig。"""
+    if not isinstance(item, dict) or not isinstance(stored_widgets, dict):
+        return None
+    ident = item.get("i") or item.get("id")
+    if not isinstance(ident, str) or not ident or ident not in stored_widgets:
+        return None
+    config = item.get("valueConfig")
+    if isinstance(config, dict) and config:
+        return None
+    if any(key not in _IDENTITY_KEYS for key in item):
+        return None
+    prepared = {"i": ident}
+    if "title" in item:
+        prepared["name"] = item["title"]
+    for key in ("name", "description", "x", "y", "w", "h", "groupId"):
+        if key in item:
+            prepared[key] = item[key]
+    return prepared
+
+
 def prepare_dashboard_proposal(
     proposal: dict,
     briefs: list[dict],
@@ -3856,6 +4531,10 @@ def prepare_dashboard_proposal(
     conversation_key: str = "",
 ) -> dict:
     """补全固定参数并校验方案。参数值按该参数自己的选项核对，不预览图表数据。"""
+    from apps.operation_analysis.services.analysis_ai_harness import DASHBOARD_LOCKED_MODES
+
+    if isinstance(canvas, dict) and canvas.get("mode") in DASHBOARD_LOCKED_MODES:
+        return {"ok": False, "reason": "dashboard_locked", "pending": []}
     if not isinstance(proposal, dict) or proposal.get("schemaVersion") != SCHEMA_VERSION:
         return {"ok": False, "reason": "schema", "pending": []}
     if not isinstance(proposal.get("layout"), list):
@@ -3884,6 +4563,9 @@ def prepare_dashboard_proposal(
         if missed:
             return missed
         stored_widgets = {item["i"]: item for item in _canvas_entries(canvas.get("widgets"))}
+    else:
+        proposal["_group_membership_skips"] = _resolve_widget_group_refs(proposal, [])
+    group_skips = proposal.pop("_group_membership_skips", [])
     return _build_prepared_proposal(
         proposal,
         briefs,
@@ -3891,6 +4573,7 @@ def prepare_dashboard_proposal(
         utterance or "",
         organization_choices=_organization_choices_for_caller(user_info),
         stored_widgets=stored_widgets,
+        group_skips=group_skips,
     )
 
 
@@ -4225,11 +4908,7 @@ _ROLE_KEYS = {
 
 
 def widget_specs() -> dict[str, dict]:
-    specs = {}
-    for item in load_widget_capabilities().get("widgets") or []:
-        if isinstance(item, dict) and item.get("type"):
-            specs[str(item["type"])] = item
-    return specs
+    return catalog_widget_specs()
 
 
 def compact_text(text: str) -> str:
@@ -4249,10 +4928,6 @@ def user_utterance(message: str) -> str:
     return text
 
 
-def is_widget_removal(message: str) -> bool:
-    return bool(_REMOVE_RE.search(user_utterance(message)))
-
-
 _DEFERRED_RE = re.compile(r"字段|筛选|单位|小数|阈值|精度|换算|值映射")
 _UNSUPPORTED_RE = re.compile(r"分组|刷新周期|刷新间隔|另存|导出|网络拓扑|关联拓扑|场景组件|仪表盘改名|盘名")
 _BUILD_RE = re.compile(r"搭盘|搭一个|搭建|搞一个|帮我.*仪表盘|加一张|加个|再加|新建.*仪表盘|创建.*仪表盘")
@@ -4268,7 +4943,6 @@ _IMPLICIT_WIDGET_GOAL_RE = re.compile(
 _BUILD_NEGATION_RE = re.compile(r"(?:不想|不要|无需|别).{0,6}(?:搭建|创建|新建|新增|增加|生成|制作|配置)")
 _SPLIT_RE = re.compile(r"加一张|加个|再加|搭一个|(?:新建|新增|增加|创建).*仪表盘")
 _EDIT_RE = re.compile(r"改成|改为|换成|调成|调整|改名|标题|布局|每行|一行|宽度|高度|并排|挪到|移到|交换|删除|去掉|移除")
-_REVISE_RE = _EDIT_RE
 _CHART_ALIASES = (
     ("事件时间线", "eventTimeline"),
     ("时间线", "eventTimeline"),
@@ -4289,14 +4963,14 @@ _CHART_ALIASES = (
     ("表格", "table"),
     ("卡片", "cardList"),
 )
-_TITLE_RE = re.compile(r"把(?P<src>.+?)的?(?:标题|名字)(?:改成|改为|换成)(?P<dst>.+)")
-_DESC_RE = re.compile(r"把(?P<src>.+?)的说明(?:改成|改为|换成)(?P<dst>.+)")
-_CHART_RE = re.compile(r"把(?P<src>.+?)(?:改成|换成|改为)(?P<chart>事件时间线|时间线|事件表格|卡片列表|节点关系图|关系拓扑|柱状图|柱状|折线图|折线|饼图|雷达图|雷达|多值指标|多值|单值指标|单值|排行|TopN|表格|卡片)")
-_MOVE_RE = re.compile(r"把(?P<src>.+?)(?:挪到|移到)(?P<place>上面|下面|底部|左边|右边)")
-_SIDE_RE = re.compile(r"把(?P<a>.+?)和(?P<b>.+?)并排")
-_SWAP_RE = re.compile(r"交换(?P<a>.+?)和(?P<b>.+)")
-_WIDTH_ONE_RE = re.compile(r"把(?P<src>.+?)的?宽度(?:改成|改为|为|到)(?P<size>\d+)")
-_HEIGHT_ONE_RE = re.compile(r"把(?P<src>.+?)的?高度(?:改成|改为|为|到)(?P<size>\d+)")
+
+
+def _chart_type_from_text(text: str) -> str:
+    folded = str(text or "")
+    for label, chart_type in _CHART_ALIASES:
+        if label.lower() in folded.lower():
+            return chart_type
+    return ""
 
 
 def _creates_new_dashboard(utterance: str) -> bool:
@@ -4363,174 +5037,3 @@ def preserve_placed_widgets(layout: list[dict]) -> list[dict]:
         else:
             omitted.append(item)
     return fit_layout_to_grid(placed, columns) + omitted
-
-
-def _trim_clause(text: str) -> str:
-    return re.sub(r"(吗|吧|了|啊|呀)+$", "", str(text or "").strip(" ，。！？、"))
-
-
-def _match_widgets(layout: list[dict], needle: str) -> list[dict]:
-    compact_needle = compact_text(_trim_clause(needle))
-    if len(compact_needle) < 1:
-        return []
-    matched = []
-    for item in layout:
-        if not isinstance(item, dict):
-            continue
-        name = compact_text(str(item.get("name") or ""))
-        widget_id = compact_text(str(item.get("i") or ""))
-        if name and (name in compact_needle or compact_needle in name):
-            matched.append(item)
-        elif widget_id and widget_id in compact_needle:
-            matched.append(item)
-    return matched
-
-
-def _one_widget(layout: list[dict], needle: str) -> tuple[dict | None, str]:
-    matched = _match_widgets(layout, needle)
-    if len(matched) == 1:
-        return matched[0], ""
-    if not matched:
-        return None, "没有找到要改的组件，请说出组件标题。"
-    names = "、".join(str(item.get("name") or item.get("i")) for item in matched)
-    return None, f"匹配到多个组件（{names}），请说出完整标题。"
-
-
-def _chart_type_from_text(text: str) -> str:
-    folded = str(text or "")
-    for label, chart_type in _CHART_ALIASES:
-        if label.lower() in folded.lower():
-            return chart_type
-    return ""
-
-
-def _small_positive_int(value: str) -> int | None:
-    text = str(value or "").strip()
-    if text.isdigit():
-        number = int(text)
-        return number if 1 <= number <= 12 else None
-    digits = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9}
-    if text in digits:
-        return digits[text]
-    if text == "十":
-        return 10
-    if text.startswith("十") and text[1:] in digits:
-        return 10 + digits[text[1:]]
-    return None
-
-
-def _apply_uniform_layout(layout: list[dict], message: str) -> list[dict] | None:
-    from apps.operation_analysis.services.dashboard_widget_draft import pack_widgets
-
-    compact = compact_text(user_utterance(message))
-    per_row_match = re.search(r"(?:每行|一行)(?:放|展示|显示|排|摆)?(?P<count>\d{1,2}|[一二两三四五六七八九十]{1,3})(?:个|列)", compact)
-    width_match = re.search(r"宽(?:度)?(?:改为|改成|为|到)?(\d+)", compact)
-    height_match = re.search(r"高(?:度)?(?:改为|改成|为|到)?(\d+)", compact)
-    single_width = _WIDTH_ONE_RE.search(user_utterance(message))
-    single_height = _HEIGHT_ONE_RE.search(user_utterance(message))
-    if single_width and not re.search(r"布局|每行", single_width.group("src")):
-        width_match = None
-    if single_height and not re.search(r"布局|每行", single_height.group("src")):
-        height_match = None
-    per_row = _small_positive_int(per_row_match.group("count")) if per_row_match else None
-    width = int(width_match.group(1)) if width_match else None
-    height = int(height_match.group(1)) if height_match else None
-    if per_row:
-        width = width or max(1, 12 // max(1, per_row))
-    if not width and height is None:
-        return None
-    if width:
-        per = max(1, 12 // max(1, width))
-        packed = pack_widgets(layout, per_row=per)
-        if height is not None:
-            packed = [{**item, "h": height} for item in packed]
-        return packed
-    return [{**item, "h": height} for item in layout]
-
-
-def revise_dashboard_proposal(proposal: dict | None, message: str) -> dict:  # noqa: C901
-    """在当前画布上改标题、说明、布局、图表类型或删除。认不出目标时返回 reply。"""
-    from apps.operation_analysis.services.dashboard_widget_draft import widget_matches_removal
-
-    if not isinstance(proposal, dict):
-        return {"reply": "还看不到当前画布，不能改组件。"}
-    layout = [dict(item) for item in (proposal.get("layout") or []) if isinstance(item, dict)]
-    utterance = user_utterance(message)
-    reply = ""
-    if _REMOVE_RE.search(utterance):
-        matched = [item for item in layout if widget_matches_removal(item, message)]
-        if not matched:
-            return {"reply": "没有找到要去掉的组件，请说出图上的标题。"}
-        if len(matched) > 1:
-            names = "、".join(str(item.get("name") or item.get("i")) for item in matched)
-            return {"reply": f"匹配到多个组件（{names}），请说出完整标题。"}
-        layout = [item for item in layout if item not in matched]
-    title_match = _TITLE_RE.search(utterance)
-    if title_match:
-        widget, reply = _one_widget(layout, title_match.group("src"))
-        if widget:
-            widget["name"] = _trim_clause(title_match.group("dst"))
-    desc_match = _DESC_RE.search(utterance)
-    if desc_match and not reply:
-        widget, reply = _one_widget(layout, desc_match.group("src"))
-        if widget:
-            widget["description"] = _trim_clause(desc_match.group("dst"))
-    chart_match = _CHART_RE.search(utterance)
-    if chart_match and not reply:
-        widget, reply = _one_widget(layout, chart_match.group("src"))
-        chart_type = _chart_type_from_text(chart_match.group("chart"))
-        if widget and chart_type:
-            config = dict(widget.get("valueConfig") or {})
-            config["chartType"] = chart_type
-            widget["valueConfig"] = config
-    for pattern, key in ((_WIDTH_ONE_RE, "w"), (_HEIGHT_ONE_RE, "h")):
-        found = pattern.search(utterance)
-        if not found or reply or re.search(r"布局|每行", found.group("src")):
-            continue
-        widget, reply = _one_widget(layout, found.group("src"))
-        if widget:
-            widget[key] = int(found.group("size"))
-    uniform = None if reply else _apply_uniform_layout(layout, message)
-    if uniform is not None:
-        layout = uniform
-    move_match = _MOVE_RE.search(utterance)
-    if move_match and not reply:
-        widget, reply = _one_widget(layout, move_match.group("src"))
-        if widget:
-            place = move_match.group("place")
-            bottom = max((int(item.get("y") or 0) + int(item.get("h") or 3) for item in layout), default=0)
-            if place in {"下面", "底部"}:
-                widget["y"] = bottom
-                widget["x"] = 0
-            elif place == "上面":
-                widget["y"] = 0
-            elif place == "左边":
-                widget["x"] = 0
-            elif place == "右边":
-                widget["x"] = max(0, 12 - int(widget.get("w") or 4))
-    side_match = _SIDE_RE.search(utterance)
-    if side_match and not reply:
-        left, left_reply = _one_widget(layout, side_match.group("a"))
-        right, right_reply = _one_widget(layout, side_match.group("b"))
-        reply = left_reply or right_reply
-        if left and right:
-            right["x"] = int(left.get("x") or 0) + int(left.get("w") or 4)
-            right["y"] = left.get("y") or 0
-    swap_match = _SWAP_RE.search(utterance)
-    if swap_match and not reply:
-        first, first_reply = _one_widget(layout, swap_match.group("a"))
-        second, second_reply = _one_widget(layout, swap_match.group("b"))
-        reply = first_reply or second_reply
-        if first and second:
-            for key in ("x", "y", "w", "h"):
-                first[key], second[key] = second.get(key), first.get(key)
-    if reply:
-        return {"reply": reply}
-    if layout == [dict(item) for item in (proposal.get("layout") or []) if isinstance(item, dict)] and not _REMOVE_RE.search(utterance):
-        if _REVISE_RE.search(utterance):
-            return {"reply": "没有识别出要改的标题、布局或图表，请说得更具体一些。"}
-    return {
-        "schemaVersion": proposal.get("schemaVersion") or SCHEMA_VERSION,
-        "layout": layout,
-        "filters": proposal.get("filters") or [],
-    }
