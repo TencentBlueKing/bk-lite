@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Button, Checkbox, Empty, Input, Radio, Spin, Tooltip } from 'antd';
-import { EyeOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Empty, Radio, Spin, Tooltip } from 'antd';
+import { EyeOutlined, PlusOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import type { ColumnsType } from 'antd/es/table';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import CustomTable from '@/components/custom-table';
@@ -191,20 +192,17 @@ const UserRolePermissionTab: React.FC<UserRolePermissionTabProps> = ({
       {userKind === 'normal' ? (
         <Spin spinning={roleLoading}>
           <div className="mb-3 flex items-center">
-            <Input
+            <KeywordSearch
               className="w-60"
-              prefix={<SearchOutlined />}
-              placeholder={t('common.search')}
+              placeholder={t('system.role.searchRoles')}
+              aria-label={t('system.role.searchRoles')}
               value={keyword}
               allowClear
-              onChange={(event) => {
-                const next = event.target.value;
-                setKeyword(next);
-                if (!next) {
-                  setSearch('');
-                }
+              onChange={(event) => setKeyword(event.target.value)}
+              onSearch={(value) => {
+                setKeyword(value);
+                setSearch(value.trim());
               }}
-              onPressEnter={() => setSearch(keyword.trim())}
             />
             {viewMenusLink}
             <span className="ml-auto text-xs text-[var(--color-text-3)]">

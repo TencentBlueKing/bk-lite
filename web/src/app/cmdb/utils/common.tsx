@@ -199,7 +199,7 @@ const TableFieldReadonlyDisplay: React.FC<{
 };
 
 const collectTaskLinkClassName =
-  'text-[var(--color-primary)] underline cursor-pointer hover:text-[var(--color-primary-hover,#3a84ff)]';
+  'text-[var(--color-link)] underline cursor-pointer hover:text-[var(--color-link)]';
 
 const renderCollectTaskValue = (value: unknown) => {
   // Given 实例页需要按任务跳转采集详情，When 拿到 collect_task 值，Then 先解析是否可生成完整路由。
@@ -474,9 +474,11 @@ export const getAssetColumns = (config: {
   userList?: UserItem[];
   t?: any;
   showFieldHint?: boolean;
+  fieldHintVariant?: 'default' | 'table';
   sortable?: boolean;
 }): ColumnItem[] => {
   const showFieldHint = config.showFieldHint !== false;
+  const fieldHintVariant = config.fieldHintVariant ?? 'default';
   const sortable = config.sortable === true;
   return config.attrList.map((item: AttrFieldType) => {
     const attrType = item.attr_type;
@@ -490,6 +492,7 @@ export const getAssetColumns = (config: {
           userPrompt={item.user_prompt}
           placement="bottomLeft"
           t={config.t}
+          variant={fieldHintVariant}
         />
       ) : undefined,
       dataIndex: attrId,

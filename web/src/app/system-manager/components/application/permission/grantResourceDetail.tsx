@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal, Popover, Spin, Tooltip } from 'antd';
+import { Button, Modal, Popover, Spin, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useRoleApi } from '@/app/system-manager/api/application';
@@ -146,6 +147,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
   const conditionQuery = JSON.stringify(validQueryList(queryList));
   const serverSearch = Boolean(clientId && SERVER_SEARCH_APPS.has(clientId));
   const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [page, setPage] = useState(1);
   const [knownIds, setKnownIds] = useState<Set<string>>(new Set());
   const [liveRows, setLiveRows] = useState<Map<string, PickerRow>>(new Map());
@@ -166,7 +168,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
       : specificRows.some((row) => row.ip)
   );
   const filteredSpecific = specificRows.filter((row) => {
-    const needle = query.trim().toLowerCase();
+    const needle = appliedQuery.trim().toLowerCase();
     if (!needle) {
       return true;
     }
@@ -183,6 +185,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
       return undefined;
     }
     setQuery('');
+    setAppliedQuery('');
     setPage(1);
     setAllRows([]);
     setAllTotal(0);
@@ -257,7 +260,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         page,
         page_size: DETAIL_PAGE_SIZE,
         group_id: formGroupId,
-        ...(serverSearch && query.trim() ? { query: query.trim() } : {}),
+        ...(serverSearch && appliedQuery.trim() ? { query: appliedQuery.trim() } : {}),
         ...(scope === 'condition' ? { query_list: conditionQuery } : {}),
       },
     }).then((data: { items?: Array<{ id?: string; name?: string; ip?: string }>; count?: number }) => {
@@ -270,7 +273,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         name: item.name || String(item.id),
         ip: item.ip,
       }));
-      const needle = query.trim().toLowerCase();
+      const needle = appliedQuery.trim().toLowerCase();
       const visible = !serverSearch && needle
         ? mapped.filter((row) => (
           (row.name || '').toLowerCase().includes(needle)
@@ -291,7 +294,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [clientId, conditionQuery, formGroupId, isAll, module, open, page, query, reloadKey, scope, serverSearch, subModule]);
+  }, [appliedQuery, clientId, conditionQuery, formGroupId, isAll, module, open, page, reloadKey, scope, serverSearch, subModule]);
 
   return (
     <Modal
@@ -310,13 +313,16 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         </p>
       ) : null}
       <div className="mb-3 flex justify-end">
-        <Input.Search
+        <KeywordSearch
           allowClear
-          className="w-[230px] max-w-full"
+          className="w-60 max-w-full"
           placeholder={copy.searchPlaceholder}
+          aria-label={copy.searchPlaceholder}
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
+          onChange={(event) => setQuery(event.target.value)}
+          onSearch={(value) => {
+            setQuery(value);
+            setAppliedQuery(value);
             setPage(1);
           }}
         />

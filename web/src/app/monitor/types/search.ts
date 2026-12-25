@@ -111,6 +111,7 @@ export interface ChartItem {
   data: ChartData[];
   unit: string;
   loading: boolean;
+  loadError?: boolean;
   duration: number;
   objectName: string;
   aggregation: string;

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Form,
   Input,
@@ -40,9 +41,11 @@ const ProcessFingerprintPage: React.FC = () => {
   const modelOptions = useFingerprintModelOptions();
 
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [loadError, setLoadError] = useState(false);
   const [dataList, setDataList] = useState<ProcessFingerprintItem[]>([]);
   const [selectedType, setSelectedType] = useState<string>(typeFromUrl);
   const [searchKeyword, setSearchKeyword] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [pagination, setPagination] = useState({
     current: 1,
     total: 0,
@@ -63,10 +66,11 @@ const ProcessFingerprintPage: React.FC = () => {
     async (params: { current?: number; pageSize?: number; type?: string; search?: string } = {}) => {
       try {
         setTableLoading(true);
+        setLoadError(false);
         const curPage = params.current ?? paginationRef.current.current;
         const curPageSize = params.pageSize ?? paginationRef.current.pageSize;
         const curType = params.type !== undefined ? params.type : selectedType;
-        const curSearch = params.search !== undefined ? params.search : searchKeyword;
+        const curSearch = params.search !== undefined ? params.search : appliedSearch;
 
         const queryParams: Record<string, unknown> = {
           page: curPage,
@@ -89,12 +93,13 @@ const ProcessFingerprintPage: React.FC = () => {
         }));
       } catch (error) {
         console.error(error);
+        setLoadError(true);
         message.error(t('common.loadListFailed'));
       } finally {
         setTableLoading(false);
       }
     },
-    [getProcessFingerprintList, selectedType, searchKeyword, t]
+    [getProcessFingerprintList, selectedType, appliedSearch, t]
   );
 
   useEffect(() => {
@@ -103,14 +108,17 @@ const ProcessFingerprintPage: React.FC = () => {
     fetchData({ current: 1, type: typeFromUrl });
   }, [typeFromUrl]);
 
-  const handleFilterChange = () => {
+  const handleFilterChange = (value = searchKeyword) => {
+    setSearchKeyword(value);
+    setAppliedSearch(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchData({ current: 1, type: selectedType, search: searchKeyword });
+    fetchData({ current: 1, type: selectedType, search: value });
   };
 
   const handleResetFilter = () => {
     setSelectedType('');
     setSearchKeyword('');
+    setAppliedSearch('');
     setPagination((prev) => ({ ...prev, current: 1 }));
     fetchData({ current: 1, type: '', search: '' });
   };
@@ -291,17 +299,23 @@ const ProcessFingerprintPage: React.FC = () => {
       </div>
 
       <SearchActionBar
+        layout="split"
         filters={(
-          <Select
-            allowClear
-            placeholder={t('OidLibrary.typePlaceholder')}
-            value={selectedType || undefined}
-            onChange={(val) => {
-              setSelectedType(val || '');
-            }}
-            style={{ width: 200 }}
-            options={modelOptions}
-          />
+          <>
+            <Select
+              allowClear
+              placeholder={t('OidLibrary.typePlaceholder')}
+              value={selectedType || undefined}
+              onChange={(val) => {
+                setSelectedType(val || '');
+              }}
+              style={{ width: 200 }}
+              options={modelOptions}
+            />
+            {(selectedType || searchKeyword) && (
+              <Button onClick={handleResetFilter}>{t('common.reset')}</Button>
+            )}
+          </>
         )}
         searchProps={{
           allowClear: true,
@@ -311,23 +325,32 @@ const ProcessFingerprintPage: React.FC = () => {
           onSearch: handleFilterChange,
         }}
         actions={(
-          <>
-            {(selectedType || searchKeyword) && (
-              <Button onClick={handleResetFilter}>{t('common.reset')}</Button>
-            )}
-            <PermissionWrapper
-              requiredPermissions={['Add']}
-              permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
-            >
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
-          </>
+          <PermissionWrapper
+            requiredPermissions={['Add']}
+            permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
+          >
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
         )}
       />
 
       <div className="min-h-0 h-full flex-1 overflow-hidden">
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => fetchData()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && !dataList.length ? null : (
         <CustomTable
           size="middle"
           rowKey="id"
@@ -347,6 +370,7 @@ const ProcessFingerprintPage: React.FC = () => {
             });
           }}
         />
+        )}
       </div>
 
       <Modal

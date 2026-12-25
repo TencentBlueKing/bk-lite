@@ -214,7 +214,7 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
 
   return (
     <TransferTreePanel
-      searchPlaceholder={t('common.search')}
+      searchPlaceholder={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
       searchValue={leftSearchValue}
       onSearchChange={onSearchChange}
       maxHeight={250}

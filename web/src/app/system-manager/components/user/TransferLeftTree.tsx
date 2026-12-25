@@ -1,6 +1,7 @@
-import React from 'react';
-import { Tree, Input, Checkbox } from 'antd';
-import { CaretDownFilled, SearchOutlined } from '@ant-design/icons';
+import React, { useEffect, useState } from 'react';
+import { Tree, Checkbox } from 'antd';
+import { CaretDownFilled } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
   isFullySelected,
@@ -191,6 +192,11 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
 }) => {
   const treeHostRef = React.useRef<HTMLDivElement>(null);
   const [filledTreeHeight, setFilledTreeHeight] = React.useState(0);
+  const [searchDraft, setSearchDraft] = useState(leftSearchValue);
+
+  useEffect(() => {
+    setSearchDraft(leftSearchValue);
+  }, [leftSearchValue]);
 
   React.useLayoutEffect(() => {
     if (!fillHeight) {
@@ -252,11 +258,17 @@ const TransferLeftTree: React.FC<TransferLeftTreeProps> = ({
     <div className={fillHeight ? 'flex h-full min-h-0 flex-1 flex-col overflow-hidden' : 'flex flex-col'}>
       {showSearch ? (
         <div className="p-2">
-          <Input
-            prefix={<SearchOutlined />}
-            placeholder={t('common.search')}
-            value={leftSearchValue}
-            onChange={(e) => onSearchChange(e.target.value)}
+          <KeywordSearch
+            size="small"
+            className="w-full"
+            placeholder={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
+            aria-label={mode === 'group' ? t('system.role.searchAvailableOrganizations') : t('system.role.searchAvailableRoles')}
+            value={searchDraft}
+            onChange={(event) => setSearchDraft(event.target.value)}
+            onSearch={(value) => {
+              setSearchDraft(value);
+              onSearchChange(value);
+            }}
             allowClear
           />
         </div>

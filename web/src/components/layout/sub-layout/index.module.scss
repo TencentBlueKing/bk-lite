@@ -1,5 +1,5 @@
 .sideMenuLayout {
-  height: var(--custom-height, calc(100vh - 90px)) !important;
+  height: var(--custom-height, calc(100vh - 82px)) !important;
   min-height: 0;
   min-width: 0;
   overflow: hidden;
@@ -50,5 +50,5 @@
 }
 
 .segmentedNav {
-  padding-bottom: 10px;
+  padding-bottom: 12px;
 }

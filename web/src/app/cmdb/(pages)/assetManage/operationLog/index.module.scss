@@ -1,18 +1,13 @@
 .container {
   position: relative;
   height: 100%;
-  padding: 0 16px 16px;
-}
-
-.container :global(.introduction) {
-  margin-bottom: 16px;
+  padding: 0;
 }
 
 .content {
   background-color: var(--color-bg);
   padding: 16px;
   border-radius: 8px;
-  border: 1px solid var(--color-border-1);
 }
 
 .filterWrapper {

@@ -196,7 +196,7 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
   return (
     <ModelDetailContext.Provider value={modelDetail}>
       <div className={`${attrLayoutStyle.attrLayout} flex h-full min-h-0 min-w-0 w-full flex-col`}>
-        <div className="mb-4 flex shrink-0 items-center rounded-md bg-[var(--color-bg)]">
+        <div className="mb-3 flex shrink-0 items-center rounded-md bg-[var(--color-bg)]">
           <TopSection
             className="min-w-0 flex-1"
             title={(
@@ -298,6 +298,7 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
             showBackButton={true}
             onBackButtonClick={handleBackButtonClick}
             customMenuItems={detailMenuItems}
+            menuItemTextClassName="text-[14.5px] leading-[22px]"
           >
             {children}
           </WithSideMenuLayout>

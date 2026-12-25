@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState, type ReactNode } from 'react';
-import { Switch } from 'antd';
+import { Checkbox } from 'antd';
 import { ProSection } from '../../host/layered/section-title';
 import {
   columnPeak,
@@ -358,10 +358,9 @@ export default function UpstreamPane({
             empty={tableEmpty}
             exportSlug="上游-上游"
             extra={model.upstreamDownOnly ? (
-              <label className="inline-flex items-center gap-2 text-[13px] text-[var(--color-text-1)]">
+              <Checkbox checked={downOnly} onChange={(event) => setDownOnly(event.target.checked)}>
                 仅看已下线
-                <Switch size="small" checked={downOnly} onChange={setDownOnly} />
-              </label>
+              </Checkbox>
             ) : null}
             onSort={(_pagination, _filters, sorter) => {
               setSort(readNginxColumnSort(sorter) ?? { key: 'rate', order: 'descend' });

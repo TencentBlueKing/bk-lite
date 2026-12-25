@@ -79,6 +79,7 @@ function IntegrationInstanceManagementShell<TSortData = unknown>({
         searchProps={searchProps}
         actions={actions}
         searchClassName={searchClassName}
+        searchLayout="split"
         columns={columns}
         dataSource={dataSource}
         rowKey={rowKey}

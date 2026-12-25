@@ -1,14 +1,13 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Input, message, Spin, Modal, Select, Space } from 'antd';
+import { message, Spin, Modal, Select, Space } from 'antd';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import styles from '@/app/opspilot/styles/common.module.scss';
 import PermissionWrapper from '@/components/permission';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface TypeConfig {
   options: { key: number; title: string }[];
@@ -327,19 +326,17 @@ const EntityManagementGrid = <T,>({
               options={currentTypeOptions.map(option => ({ value: option.key, label: option.title }))}
               maxTagCount="responsive"
             />
-            <Search
+            <KeywordSearch
               allowClear
-              enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               className="w-60"
               onSearch={handleSearch}
             />
           </Space.Compact>
         ) : (
-          <Search
+          <KeywordSearch
             allowClear
-            enterButton
-            placeholder={`${t('common.search')}...`}
+            placeholder={t('common.search')}
             className="w-60"
             onSearch={handleSearch}
           />

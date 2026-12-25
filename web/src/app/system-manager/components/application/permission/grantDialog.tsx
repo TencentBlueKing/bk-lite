@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Checkbox, Dropdown, Input, Modal, Radio, Select, Spin, Tooltip, TreeSelect } from 'antd';
+import { Button, Checkbox, Dropdown, Modal, Radio, Select, Spin, Tooltip, TreeSelect } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { DownOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import CustomTable from '@/components/custom-table';
@@ -670,10 +671,11 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
           wrapperClassName="flex min-h-0 flex-1 flex-col [&_.ant-spin-container]:flex [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col"
         >
           <div className="mb-3 flex items-center justify-start gap-2">
-            <Input.Search
+            <KeywordSearch
               allowClear
               value={query}
               placeholder={copy.searchPlaceholder}
+              aria-label={copy.searchPlaceholder}
               onChange={(event) => {
                 const value = event.target.value;
                 setQuery(value);

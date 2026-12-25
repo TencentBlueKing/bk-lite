@@ -222,6 +222,32 @@ monitor_object_metric:
       name: Top Conversation Flow Traffic Rate
       desc: Conversation traffic ranked by source, destination, protocol, and destination
         port, used to locate dominant communication pairs.
+    lb_vserver_state:
+      name: Virtual Service State
+      desc: Current running state of each virtual service.
+      enum:
+        "1": Down
+        "2": Unknown
+        "3": Busy
+        "4": Out of service
+        "5": Transitioning to out of service
+        "7": Up
+        "8": Down while transitioning to out of service
+    lb_vserver_client_connections:
+      name: Virtual Service Client Connections
+      desc: Current client connections of each virtual service.
+    lb_vserver_server_connections:
+      name: Virtual Service Backend Connections
+      desc: Current connections from each virtual service to its backend servers.
+    lb_vserver_services_up:
+      name: Virtual Service Healthy Backend Services
+      desc: Number of backend services bound to the virtual service that are healthy.
+    lb_vserver_services_down:
+      name: Virtual Service Unavailable Backend Services
+      desc: Number of backend services bound to the virtual service that are unavailable.
+    lb_vserver_health:
+      name: Virtual Service Health
+      desc: Percentage of backend services bound to the virtual service that are healthy.
 monitor_object_metric_group:
   Loadbalance:
     Packet Loss: Packet Loss

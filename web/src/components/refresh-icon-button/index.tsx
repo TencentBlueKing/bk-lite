@@ -17,13 +17,17 @@ const RefreshIconButton: React.FC<RefreshIconButtonProps> = ({
   onClick,
   className = '',
   title,
+  variant = 'outlined',
 }) => {
   const { t } = useTranslation();
   const label = title ?? t('common.refresh');
+  const variantClassName = variant === 'outlined'
+    ? 'border border-[var(--color-border-1)] bg-[var(--color-bg-1)] hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-1)]'
+    : 'border-0 bg-transparent hover:bg-[var(--color-fill-1)]';
   return (
     <button
       type="button"
-      className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-[var(--color-border-1)] bg-[var(--color-bg-1)] text-[13px] text-[var(--color-primary)] transition hover:border-[var(--color-primary)] hover:bg-[var(--color-fill-1)] disabled:cursor-not-allowed disabled:opacity-60 ${className}`}
+      className={`inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-full text-[13px] text-[var(--color-primary)] transition disabled:cursor-not-allowed disabled:opacity-60 ${variantClassName} ${className}`}
       onClick={onClick}
       disabled={disabled || loading}
       aria-label={label}

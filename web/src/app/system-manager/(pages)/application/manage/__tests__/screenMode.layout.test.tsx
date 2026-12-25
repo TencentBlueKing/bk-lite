@@ -159,7 +159,7 @@ describe('system-manager application manage screen mode', () => {
 
     expect(await screen.findByText('演示应用')).not.toBeNull();
     expect(container.firstElementChild?.className).toContain(
-      'h-[var(--custom-height,calc(100vh-90px))]',
+      'h-[var(--custom-height,calc(100vh-82px))]',
     );
     expect(container.firstElementChild?.className).toContain('overflow-hidden');
     expect(container.firstElementChild?.className).toContain('min-h-0');

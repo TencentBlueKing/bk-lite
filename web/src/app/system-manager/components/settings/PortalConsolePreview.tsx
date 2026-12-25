@@ -115,7 +115,7 @@ const PortalConsolePreview: React.FC<PortalConsolePreviewProps> = ({
 
   return (
     <div className="overflow-hidden rounded-[14px] border border-(--color-border-1) bg-(--color-bg) shadow-[0_10px_28px_var(--color-portal-card-shadow)]">
-      <div className="px-4 pt-4 text-base font-semibold text-(--color-text-1)">
+      <div className="px-4 pt-4 text-[14.5px] font-semibold text-(--color-text-1)">
         {t('system.settings.portal.preview')}
       </div>
       <div className="p-4">

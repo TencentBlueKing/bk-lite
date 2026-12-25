@@ -93,8 +93,12 @@ describe('AppTopNav overflow arrows', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'common.scrollAppsRight' })).toBeTruthy();
     });
+    const rightArrow = screen.getByRole('button', { name: 'common.scrollAppsRight' });
+    expect(rightArrow.className).toContain('cursor-pointer');
+    expect(rightArrow.querySelector('.anticon')?.className).toContain('stripArrowIcon');
     expect(screen.queryByRole('button', { name: 'common.scrollAppsLeft' })).toBeNull();
     expect(screen.getByText('告警中心')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).toContain('text-[14.5px]');
   });
 
   it('scrolls the strip when the right arrow is clicked', async () => {

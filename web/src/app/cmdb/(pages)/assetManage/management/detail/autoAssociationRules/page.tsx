@@ -46,6 +46,7 @@ const AutoAssociationRulesPage: React.FC = () => {
   } = useModelApi();
 
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [submittingRuleId, setSubmittingRuleId] = useState<string>('');
   const [rules, setRules] = useState<ModelAutoAssociationRuleItem[]>([]);
   const [editableAssociations, setEditableAssociations] = useState<AutoAssociationRuleFormAssociationItem[]>([]);
@@ -74,6 +75,7 @@ const AutoAssociationRulesPage: React.FC = () => {
   const loadData = async () => {
     if (!modelId) return;
     setLoading(true);
+    setLoadError(false);
     try {
       const [ruleData, attrData, associationData] = await Promise.all([
         getModelAutoAssociationRules(modelId) as Promise<ModelAutoAssociationRuleListResponse>,
@@ -94,6 +96,8 @@ const AutoAssociationRulesPage: React.FC = () => {
       );
       const targetAttrs = await getModelAttrListBatch(targetModelIds);
       setAllModelAttrsMap(targetAttrs as Record<string, AttrFieldType[]>);
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -221,8 +225,7 @@ const AutoAssociationRulesPage: React.FC = () => {
           <Switch
             checked={enabled}
             loading={submittingRuleId === `${record.model_asst_id}-${record.rule_id}`}
-            checkedChildren={t('Model.enabled', 'Enabled')}
-            unCheckedChildren={t('Model.disabled', 'Disabled')}
+            aria-label={t('Model.ruleStatus', 'Rule Status')}
             onChange={(checked) => handleToggle(record, checked)}
           />
         );
@@ -284,6 +287,20 @@ const AutoAssociationRulesPage: React.FC = () => {
           </Button>
         </PermissionWrapper>
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => loadData()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {loadError && !rules.length ? null : (
       <CustomTable
         size="middle"
         columns={columns}
@@ -293,6 +310,7 @@ const AutoAssociationRulesPage: React.FC = () => {
         pagination={false}
         scroll={{ y: 'calc(100vh - 450px)' }}
       />
+      )}
       <AutoAssociationRuleModal
         ref={modalRef}
         onSubmit={async (payload, editingRule) => {

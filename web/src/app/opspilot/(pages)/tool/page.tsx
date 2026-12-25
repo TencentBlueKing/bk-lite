@@ -1,6 +1,6 @@
 'use client';
 import React, { useState, useEffect, useMemo } from 'react';
-import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Upload, Input, Tag, Select } from 'antd';
+import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Upload, Tag, Select } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import type { UploadFile } from 'antd/es/upload/interface';
@@ -24,6 +24,7 @@ import PlatformActionHelp from '@/app/opspilot/components/tool/PlatformActionHel
 import AssetTagFilterBar from '@/app/opspilot/components/tool/assetTagFilterBar';
 import Icon from '@/components/icon';
 import UnifiedOpsCard from '@/app/opspilot/components/unified-ops-card';
+import KeywordSearch from '@/components/keyword-search';
 import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { collectTagChips, filterTaggedAssets, normalizeUserTags } from '@/app/opspilot/utils/assetTagFilter';
@@ -600,14 +601,14 @@ const ToolListPage: React.FC = () => {
   }, [currentToolItems, selectedTags, toolSearchKeyword, toolChips]);
 
   const headerSearch = (
-    <Input.Search
+    <KeywordSearch
       allowClear
-      enterButton
+      live
       className="w-60"
       placeholder={
         assetView === 'skills'
           ? t('tool.searchPlaceholder')
-          : `${t('common.search')}...`
+          : t('common.search')
       }
       value={assetView === 'skills' ? skillSearchKeyword : toolSearchKeyword}
       onChange={(event) => {

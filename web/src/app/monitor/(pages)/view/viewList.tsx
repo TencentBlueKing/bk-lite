@@ -1,6 +1,7 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Alert, Button, Dropdown, Form, Input, Modal, Select, message } from 'antd';
+import { Alert, Button, Dropdown, Form, Modal, Select, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { DownOutlined } from '@ant-design/icons';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import useApiClient from '@/utils/request';
@@ -112,10 +113,12 @@ const ViewList: React.FC<ViewListProps> = ({
     order: 'ascend' | 'descend';
   } | null>(null);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const openedChainRef = useRef('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [instancesLoaded, setInstancesLoaded] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [selectedInstanceIds, setSelectedInstanceIds] = useState<React.Key[]>([]);
   const [groupChoices, setGroupChoices] = useState<Array<{ id: number; name: string; is_default?: boolean }>>([]);
@@ -133,13 +136,27 @@ const ViewList: React.FC<ViewListProps> = ({
   } | null>(null);
   const [frequence, setFrequence] = useState<number>(0);
   const [plugins, setPlugins] = useState<ViewPluginOption[]>([]);
+  const currentMonitorObject = findByMonitorId(objects, objectId);
+  const actionHasExtraLink = (() => {
+    const meta = findProfessionalDashboardMeta(
+      currentMonitorObject?.name,
+      currentMonitorObject?.display_name
+    );
+    const hasInterfaceView = Boolean(
+      meta && ['switch', 'router', 'firewall', 'loadbalance'].includes(meta.key)
+    );
+    const hasApList =
+      currentMonitorObject?.name === 'Wireless' &&
+      objects.some((item) => item.name === 'Wireless AP');
+    return hasInterfaceView || hasApList;
+  })();
   const columns: ColumnItem[] = [
     buildReportTimeColumn({ t, convertToLocalizedTime }),
     {
       title: t('common.action'),
       key: INSTANCE_VIEW_ACTION_KEY,
       dataIndex: INSTANCE_VIEW_ACTION_KEY,
-      width: 320,
+      width: actionHasExtraLink ? 280 : 184,
       fixed: 'right',
       render: (_, record) => {
         const apObject = objects.find((item) => item.name === 'Wireless AP');
@@ -149,7 +166,7 @@ const ViewList: React.FC<ViewListProps> = ({
           Boolean(apObject && parentLabel) &&
           wirelessApModelKind(String(record.instance_id || '')) !== 'other';
         return (
-          <span className="inline-flex items-center">
+          <span className="inline-flex items-center gap-4">
             <Button
               className="h-auto px-0"
               type="link"
@@ -157,10 +174,6 @@ const ViewList: React.FC<ViewListProps> = ({
             >
               {t('common.detail')}
             </Button>
-            <span
-              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
-              aria-hidden
-            />
             <Button
               className="h-auto px-0"
               type="link"
@@ -169,40 +182,28 @@ const ViewList: React.FC<ViewListProps> = ({
               {t('monitor.views.dashboard')}
             </Button>
             {interfaceViewUrl(record) ? (
-              <>
-                <span
-                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
-                  aria-hidden
-                />
-                <Button
-                  className="h-auto px-0"
-                  type="link"
-                  onClick={() => router.push(interfaceViewUrl(record))}
-                >
-                  {t('monitor.views.interfaceView', '接口视图')}
-                </Button>
-              </>
+              <Button
+                className="h-auto px-0"
+                type="link"
+                onClick={() => router.push(interfaceViewUrl(record))}
+              >
+                {t('monitor.views.interfaceView', '接口视图')}
+              </Button>
             ) : null}
             {showApList && apObject ? (
-              <>
-                <span
-                  className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
-                  aria-hidden
-                />
-                <Button
-                  className="h-auto px-0"
-                  type="link"
-                  onClick={() => {
-                    const params = new URLSearchParams({
-                      objId: String(apObject.id),
-                      'vm_params.instance_id': String(parentLabel),
-                    });
-                    router.push(`/monitor/view?${params.toString()}`);
-                  }}
-                >
-                  {t('monitor.views.wirelessApList', 'AP 列表')}
-                </Button>
-              </>
+              <Button
+                className="h-auto px-0"
+                type="link"
+                onClick={() => {
+                  const params = new URLSearchParams({
+                    objId: String(apObject.id),
+                    'vm_params.instance_id': String(parentLabel),
+                  });
+                  router.push(`/monitor/view?${params.toString()}`);
+                }}
+              >
+                {t('monitor.views.wirelessApList', 'AP 列表')}
+              </Button>
             ) : null}
           </span>
         );
@@ -241,8 +242,8 @@ const ViewList: React.FC<ViewListProps> = ({
     columnFiltersRef.current = columnFilters;
   }, [columnFilters]);
   useEffect(() => {
-    searchTextRef.current = searchText;
-  }, [searchText]);
+    searchTextRef.current = appliedSearch;
+  }, [appliedSearch]);
   useEffect(() => {
     unassignedOnlyRef.current = unassignedOnly;
   }, [unassignedOnly]);
@@ -568,6 +569,7 @@ const ViewList: React.FC<ViewListProps> = ({
       setTableColumn(columns);
       setTableData([]);
       setInstancesLoaded(false);
+      setListLoadError(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         current: 1
@@ -625,7 +627,7 @@ const ViewList: React.FC<ViewListProps> = ({
     objectId,
     pagination.current,
     pagination.pageSize,
-    searchText,
+    appliedSearch,
     unassignedOnly
   ]);
 
@@ -953,6 +955,7 @@ const ViewList: React.FC<ViewListProps> = ({
       // 检查是否是最新的请求且 objectId 仍然匹配
       if (applied) {
         setTableData(results);
+        setListLoadError(false);
         setPagination((prev: Pagination) => ({
           ...prev,
           total: data.count || 0
@@ -987,6 +990,16 @@ const ViewList: React.FC<ViewListProps> = ({
         if (stillCurrent()) {
           setTableData(filled);
         }
+      }
+    } catch (error: any) {
+      if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED' || abortController.signal.aborted) {
+        return;
+      }
+      if (
+        currentRequestId === requestIdRef.current &&
+        objectId === currentObjectIdRef.current
+      ) {
+        setListLoadError(true);
       }
     } finally {
       if (abortControllerRef.current === abortController) {
@@ -1100,10 +1113,18 @@ const ViewList: React.FC<ViewListProps> = ({
     }
   };
 
-  const clearText = () => {
-    setSearchText('');
-    searchTextRef.current = '';
-    getAssetInsts(objectId, 'clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    searchTextRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev: Pagination) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
+    getAssetInsts(objectId, value ? undefined : 'clear');
   };
 
   const openViewModal = async (row: TableDataItem, chainHop = '') => {
@@ -1171,7 +1192,7 @@ const ViewList: React.FC<ViewListProps> = ({
   };
 
   const instanceQueryActive = hasActiveInstanceQuery({
-    searchText,
+    searchText: appliedSearch,
     unassignedOnly,
     colony,
     node,
@@ -1180,10 +1201,11 @@ const ViewList: React.FC<ViewListProps> = ({
   const showEmptyInstanceGuide =
     instancesLoaded &&
     !tableLoading &&
+    !listLoadError &&
     tableData.length === 0 &&
     pagination.total === 0 &&
     !instanceQueryActive;
-  const showToolbarGoToIntegration = instancesLoaded && !showEmptyInstanceGuide;
+  const showToolbarGoToIntegration = instancesLoaded && !listLoadError && !showEmptyInstanceGuide;
 
   const handleNodeChange = (id: string) => {
     setNode(id);
@@ -1197,9 +1219,22 @@ const ViewList: React.FC<ViewListProps> = ({
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
-      <div className="mb-[10px] flex shrink-0 justify-between">
-        <div className="flex items-center gap-2">
-          {showTopFilterBar && (
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t(
+              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+            )}
+            aria-label={t(
+              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+            )}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onSearch={submitSearch}
+          />
+          {showTopFilterBar ? (
             <div className="flex flex-wrap items-center gap-y-2">
               <span className="mr-2.5 text-sm">
                 {t('monitor.views.filterOptions')}
@@ -1237,21 +1272,9 @@ const ViewList: React.FC<ViewListProps> = ({
                 </Select>
               )}
             </div>
-          )}
-          <Input
-            allowClear
-            className={`w-[360px] ${showTopFilterBar ? 'ml-2' : ''}`}
-            placeholder={t(
-              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
-            )}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onPressEnter={onRefresh}
-            onClear={clearText}
-          />
-        </div>
-        <div className="flex items-center gap-2">
+          ) : null}
           <CatalogScopeSegmented
+            appearance="checkbox"
             unassignedOnly={unassignedOnly}
             onChange={(checked) => {
               setUnassignedOnly(checked);
@@ -1261,45 +1284,48 @@ const ViewList: React.FC<ViewListProps> = ({
               }));
             }}
           />
-          <Permission requiredPermissions={['Edit']} permissionPath="/monitor/event/strategy">
-            <span className="inline-flex items-center gap-2">
-              <Dropdown
-                disabled={!selectedInstanceIds.length}
-                menu={{
-                  items: [
-                    {
-                      key: 'join',
-                      label: t('monitor.views.joinOrReplacePolicyGroup'),
-                      onClick: openJoinModal
-                    },
-                    {
-                      key: 'leave',
-                      label: t('monitor.views.leavePolicyGroup'),
-                      onClick: confirmLeavePolicyGroup
-                    }
-                  ]
-                }}
-              >
-                <Button
-                  aria-label={t('monitor.views.batchActions')}
-                  disabled={!selectedInstanceIds.length}
-                >
-                  {t('monitor.views.batchActions')}
-                  <DownOutlined aria-hidden="true" />
-                </Button>
-              </Dropdown>
-              {selectedInstanceIds.length > 0 ? (
-                <span className="text-[var(--color-text-3)] tabular-nums">
-                  {t('monitor.views.selectedHostCount', '已选 {count} 台', {
-                    count: selectedInstanceIds.length
-                  })}
-                </span>
-              ) : null}
-            </span>
-          </Permission>
+        </div>
+        <div className="flex flex-wrap items-center gap-4">
           {showToolbarGoToIntegration ? (
-            <GoToIntegrationButton objectId={objectId} />
+            <GoToIntegrationButton objectId={objectId} variant="link" />
           ) : null}
+          <Permission requiredPermissions={['Edit']} permissionPath="/monitor/event/strategy">
+            <Dropdown
+              disabled={!selectedInstanceIds.length}
+              menu={{
+                items: [
+                  {
+                    key: 'join',
+                    label: t('monitor.views.joinOrReplacePolicyGroup'),
+                    onClick: openJoinModal
+                  },
+                  {
+                    key: 'leave',
+                    label: t('monitor.views.leavePolicyGroup'),
+                    onClick: confirmLeavePolicyGroup
+                  }
+                ]
+              }}
+            >
+              <Button
+                aria-label={
+                  selectedInstanceIds.length
+                    ? t('monitor.views.batchActionsWithCount', '批量操作 ({count})', {
+                      count: selectedInstanceIds.length
+                    })
+                    : t('monitor.views.batchActions')
+                }
+                disabled={!selectedInstanceIds.length}
+              >
+                {selectedInstanceIds.length
+                  ? t('monitor.views.batchActionsWithCount', '批量操作 ({count})', {
+                    count: selectedInstanceIds.length
+                  })
+                  : t('monitor.views.batchActions')}
+                <DownOutlined aria-hidden="true" />
+              </Button>
+            </Dropdown>
+          </Permission>
           <TimeSelector
             onlyRefresh
             className="[&>div]:!ml-0"
@@ -1352,9 +1378,23 @@ const ViewList: React.FC<ViewListProps> = ({
         </Form>
       </OperateModal>
       <div className="min-h-0 flex-1 overflow-hidden">
-      {currentObjectName === 'Wireless AP' && !tableLoading && tableData.length === 0
+      {listLoadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => getAssetInsts(objectId)}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {currentObjectName === 'Wireless AP' && !tableLoading && !listLoadError && tableData.length === 0
         ? renderWirelessApEmpty(colony[0] || '', t)
         : null}
+      {listLoadError && !tableData.length ? null : (
       <CustomTable
         scroll={{
           x: 'max-content'
@@ -1397,6 +1437,7 @@ const ViewList: React.FC<ViewListProps> = ({
             : undefined
         }
       ></CustomTable>
+      )}
       </div>
       <ViewModal
         ref={viewRef}

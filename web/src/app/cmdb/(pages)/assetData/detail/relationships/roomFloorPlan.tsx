@@ -4,6 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Spin, Alert, Drawer, Tag, Button, Modal, message, Tooltip } from 'antd';
 import { DisconnectOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useThemeMode } from '@/theme';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -122,7 +123,7 @@ const RoomFloorPlan: React.FC<Props> = ({
   }, [highlightRackId, data, loading]);
 
   if (loading) return <div className="p-[60px] text-center"><Spin spinning /></div>;
-  if (!data) return <CompactEmptyState description={t('Model.noRoomLayout')} />;
+  if (!data) return <StandardEmptyState fill description={t('Model.noRoomLayout')} />;
 
   const missingLocationRacks = data.unplaced.filter(
     (rack) => rack.unplaced_reason === 'missing_location'

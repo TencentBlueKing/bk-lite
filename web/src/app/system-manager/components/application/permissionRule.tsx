@@ -144,7 +144,7 @@ export const PermissionSectionHeading: React.FC = () => {
   const { t } = useTranslation();
   const hint = t('system.permission.unaddedTypeHint', '同一资源有多条授权时，按最高权限生效。');
   return (
-    <div className="flex min-w-0 items-center gap-1 text-[14px] font-semibold leading-5 text-[var(--color-text-1)]">
+    <div className="flex min-w-0 items-center gap-1 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
       <span>{t('system.permission.dataPermissionSection', '数据权限配置')}</span>
       <Tooltip title={hint}>
         <span

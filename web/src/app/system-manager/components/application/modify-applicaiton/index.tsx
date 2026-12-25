@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Form, Input, message, Tag, Tooltip, Button, InputRef } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import OperateModal from '@/components/operate-modal';
 import Icon from '@/components/icon';
@@ -220,12 +221,13 @@ const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               ref={iconSelectorRef}
               className="absolute z-50 left-0 right-0 mt-10 max-h-[300px] overflow-y-auto rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-4 shadow-lg"
             >
-              <Input
+              <KeywordSearch
                 ref={searchInputRef}
                 placeholder={t('system.application.searchIcon')}
-                prefix={<SearchOutlined />}
+                aria-label={t('system.application.searchIcon')}
                 value={searchValue}
                 onChange={handleSearchChange}
+                onSearch={setSearchValue}
                 className="mb-3"
                 allowClear
               />

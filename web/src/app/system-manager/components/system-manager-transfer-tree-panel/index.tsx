@@ -1,6 +1,5 @@
-import React from 'react';
-import { Input } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import React, { useEffect, useState } from 'react';
+import KeywordSearch from '@/components/keyword-search';
 
 interface TransferTreePanelProps {
   children: React.ReactNode;
@@ -17,14 +16,26 @@ const TransferTreePanel: React.FC<TransferTreePanelProps> = ({
   searchPlaceholder,
   searchValue,
 }) => {
+  const [searchDraft, setSearchDraft] = useState(searchValue);
+
+  useEffect(() => {
+    setSearchDraft(searchValue);
+  }, [searchValue]);
+
   return (
     <div className="flex flex-col w-full">
       <div className="p-2">
-        <Input
-          prefix={<SearchOutlined />}
+        <KeywordSearch
+          size="small"
+          className="w-full"
           placeholder={searchPlaceholder}
-          value={searchValue}
-          onChange={(e) => onSearchChange(e.target.value)}
+          aria-label={searchPlaceholder}
+          value={searchDraft}
+          onChange={(event) => setSearchDraft(event.target.value)}
+          onSearch={(value) => {
+            setSearchDraft(value);
+            onSearchChange(value);
+          }}
           allowClear
         />
       </div>

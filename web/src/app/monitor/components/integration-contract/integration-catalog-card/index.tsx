@@ -34,7 +34,7 @@ const IntegrationCatalogCard: React.FC<IntegrationCatalogCardProps> = ({
       <div className="my-2 flex items-center space-x-4">
         {media}
         <div className="min-w-0 flex-1">
-          <h2 className="m-0 hide-text text-xl font-bold" title={typeof title === 'string' ? title : undefined}>
+          <h2 className="m-0 hide-text text-[14.5px] font-semibold leading-[22px]" title={typeof title === 'string' ? title : undefined}>
             {title}
           </h2>
           {details ? <div className="mt-[4px] flex flex-wrap items-center gap-[6px]">{details}</div> : null}

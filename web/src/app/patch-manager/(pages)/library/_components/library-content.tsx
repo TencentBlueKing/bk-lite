@@ -19,6 +19,7 @@ import CustomTable from '@/components/custom-table';
 import OperateDrawer from '@/components/operate-drawer';
 import PatchDeletePopconfirm from '@/app/patch-manager/components/delete-popconfirm';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import {
   getWindowsPackageUploadState,
   windowsPackageReplacementSelected,
@@ -815,13 +816,12 @@ export default function LibraryContent({ activeTab }: { activeTab: LibraryTabKey
                   onChange={handleSourceChange}
                   options={sources.map((s) => ({ value: s.id, label: `${s.name} (${s.source_type_display || s.source_type})` }))}
                 />
-                <Input.Search
+                <KeywordSearch
                   placeholder={activeTab === 'win' ? t('patchManager.kbNumber') : t('patchManager.packageName')}
                   value={candidateSearch}
                   onChange={(e) => setCandidateSearch(e.target.value)}
                   onSearch={(v) => handleCandidateSearch(v)}
-                  className="w-[200px]"
-                  enterButton
+                  className="w-60"
                 />
               </FilterToolbar>
             </div>

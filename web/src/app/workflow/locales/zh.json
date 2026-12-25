@@ -498,7 +498,7 @@
       "pickerHint": "选择触发、动作、控制或响应节点",
       "chooseTrigger": "选择触发器",
       "firstNodeHint": "每个流程先从一个触发器开始",
-      "searchNodes": "搜索节点…",
+      "searchNodes": "搜索节点",
       "noMatchingNodes": "没有匹配的节点",
       "nodeInput": "节点输入",
       "inputHint": "展示当前节点可引用的上游数据和运行信息，请在参数中选择引用。",

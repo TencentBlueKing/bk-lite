@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Tree, Button, Modal, Input } from 'antd';
+import { Tree, Button, Modal } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { DataNode } from 'antd/lib/tree';
 import { ModelTreeProps } from '@/app/opspilot/types/provider';
@@ -7,8 +7,7 @@ import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import { ModelTreeSkeleton } from '@/app/opspilot/components/provider/skeleton';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const ModelTree: React.FC<ModelTreeProps> = ({
   groups,
@@ -145,13 +144,14 @@ const ModelTree: React.FC<ModelTreeProps> = ({
   return (
     <div className="h-full flex flex-col rounded-md bg-(--color-bg-1)">
       <div className="flex items-center justify-between gap-2 border-b border-(--color-border-2) p-3">
-        <Search
-          placeholder={`${t('common.search')}...`}
+        <KeywordSearch
+          live
+          placeholder={t('common.search')}
           value={searchValue}
           onChange={(e) => setSearchValue(e.target.value)}
           allowClear
           size="small"
-          className="flex-1"
+          className="w-full"
         />
         <PermissionWrapper requiredPermissions={['Setting']}>
           <Button

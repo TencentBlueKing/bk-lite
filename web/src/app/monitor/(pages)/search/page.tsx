@@ -2,13 +2,14 @@
 import './register-search-pilot';
 import React, { useEffect, useState, useRef } from 'react';
 import { Segmented } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import {
   AppstoreOutlined,
   BarsOutlined
 } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import TimeSelector from '@/components/time-selector';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { useTranslation } from '@/utils/i18n';
 import { TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import { Dayjs } from 'dayjs';
@@ -164,6 +165,7 @@ const SearchView: React.FC = () => {
         data: [],
         unit: '',
         loading: true,
+        loadError: false,
         duration: 0,
         objectName: objectItem?.display_name || '',
         aggregation: card.group.aggregation || 'AVG'
@@ -233,11 +235,12 @@ const SearchView: React.FC = () => {
           data: chartData,
           unit: displayUnit,
           loading: false,
+          loadError: false,
           duration: Date.now() - startTime
         });
       } catch {
         if (currentRequestId !== searchRequestIdRef.current) return;
-        patchCard({ loading: false, duration: Date.now() - startTime });
+        patchCard({ loading: false, loadError: true, duration: Date.now() - startTime });
       }
     });
     await Promise.all(requests);
@@ -295,24 +298,28 @@ const SearchView: React.FC = () => {
   };
 
   return (
-    <div
-      className="flex h-full min-h-0 min-w-0 w-full"
-      style={{ backgroundColor: 'var(--color-bg-1)' }}
-    >
-      {/* 左侧查询面板 */}
-      <QueryPanel ref={queryPanelRef} onSearch={handleSearchFromPanel} />
+    <div className="flex h-full min-h-0 min-w-0 w-full overflow-hidden rounded-lg bg-[var(--color-bg)]">
+      <ResizableSidebar
+        storageKey="monitor.search.queryPanel.width"
+        collapseStorageKey="monitor.search.queryPanel.collapsed"
+        defaultWidth={400}
+        minWidth={320}
+        maxWidth={560}
+      >
+        <QueryPanel ref={queryPanelRef} onSearch={handleSearchFromPanel} />
+      </ResizableSidebar>
       {/* 右侧内容区 */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)]">
         {/* 顶部工具栏 */}
-        <div className="flex items-center justify-end p-5 pb-0">
-          <div className="flex items-center gap-4">
-            <TimeSelector
-              defaultValue={timeDefaultValue}
-              frequenceValue={frequence}
-              onChange={onTimeChange}
-              onFrequenceChange={onFrequenceChange}
-              onRefresh={onRefresh}
-            />
+        <div className="flex items-center justify-between p-4 pb-0">
+          <TimeSelector
+            defaultValue={timeDefaultValue}
+            frequenceValue={frequence}
+            onChange={onTimeChange}
+            onFrequenceChange={onFrequenceChange}
+            onRefresh={onRefresh}
+          />
+          <div className="flex items-center gap-3">
             <Segmented
               value={layoutMode}
               onChange={(value) => {
@@ -336,10 +343,10 @@ const SearchView: React.FC = () => {
           </div>
         </div>
         {/* 图表列表 - 可滚动区域 */}
-        <div className="flex-1 overflow-y-auto p-5">
+        <div className="flex-1 overflow-y-auto p-4">
           {chartItems.length > 0 ? (
             <div
-              className={`grid gap-4 ${
+              className={`grid gap-3 ${
                 layoutMode === 'double' ? 'grid-cols-2' : 'grid-cols-1'
               }`}
             >
@@ -372,7 +379,7 @@ const SearchView: React.FC = () => {
             </div>
           ) : (
             <div className="flex items-center justify-center h-full">
-              <CompactEmptyState description={t('monitor.search.noData')} />
+              <StandardEmptyState fill description={t('monitor.search.noData')} />
             </div>
           )}
         </div>

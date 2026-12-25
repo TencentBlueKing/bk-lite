@@ -357,6 +357,17 @@ describe('paramInputOptionsLoader runtime errors', () => {
     });
   });
 
+  it('treats a successful empty option list as success rather than a load failure', async () => {
+    const loader = createParamInputOptionsLoader({
+      getDataSourceList: async () => [],
+      getSourceDataByApiId: async () => asSourceData([]),
+    });
+    assert.deepEqual(await loader.load(dynamicConfig).promise, {
+      status: 'success',
+      options: [],
+    });
+  });
+
   it('does not request another page for an array option source', async () => {
     const getSourceDataByApiId = vi.fn<GetSourceDataByApiId>(
       async () => asSourceData([{ id: 1, name: 'only' }]),

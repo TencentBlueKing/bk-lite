@@ -34,6 +34,7 @@ export interface ManagementTableShellProps {
   toolbarContainerClassName?: string;
   tableContainerClassName?: string;
   searchClassName?: string;
+  searchLayout?: 'grouped' | 'split';
 }
 
 const joinClassName = (...values: Array<string | undefined>) =>
@@ -61,6 +62,7 @@ const ManagementTableShell: React.FC<ManagementTableShellProps> = ({
   toolbarContainerClassName = '',
   tableContainerClassName = '',
   searchClassName = 'gap-2',
+  searchLayout = 'grouped',
 }) => {
   const toolbarContainerVariantClassName =
     toolbarContainerVariant === 'spaced'
@@ -89,6 +91,7 @@ const ManagementTableShell: React.FC<ManagementTableShellProps> = ({
               searchProps={searchProps}
               actions={actions}
               className={searchClassName}
+              layout={searchLayout}
             />
           </div>
         ) : actions ? (

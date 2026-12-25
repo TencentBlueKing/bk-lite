@@ -8,7 +8,7 @@ export const USER_INHERIT_CHIP =
   'inline-block max-w-full truncate rounded border border-[var(--color-border-3)] bg-[var(--color-fill-1)] px-2 py-0.5 text-xs font-medium text-[var(--color-text-2)]';
 
 export const USER_SECTION_TITLE =
-  'mb-2 text-[14px] font-semibold leading-5 text-[var(--color-text-1)]';
+  'mb-2 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]';
 
 /** 编辑抽屉里的同步说明：同一套底、字号和行高。 */
 export const USER_FORM_NOTICE =

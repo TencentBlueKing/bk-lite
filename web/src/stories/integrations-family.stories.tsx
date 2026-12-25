@@ -34,6 +34,7 @@ import { createMonitorK8sCollectorInstallCopy } from '@/app/monitor/components/k
 import SnmpTrapGuidePanel from '@/app/alarm/components/integration-guide/SnmpTrapGuidePanel';
 import SearchActionBar from '@/components/search-action-bar';
 import SemanticBadge from '@/components/semantic-badge';
+import { STATUS_BADGE_NEUTRAL_BACKGROUND } from '@/components/status-badge-shell';
 import SourceOriginBadge from '@/components/source-origin-badge';
 import TimeSelector from '@/components/time-selector';
 import {
@@ -288,6 +289,7 @@ const FamilyOverview = () => {
               }}
               search={(
                 <SearchActionBar
+                  layout="split"
                   spacing="flush"
                   searchProps={{
                     className: 'w-60',
@@ -311,7 +313,7 @@ const FamilyOverview = () => {
                       <SemanticBadge
                         label={item.category}
                         textColor="var(--color-text-2)"
-                        backgroundColor="color-mix(in srgb, var(--color-fill-5) 32%, transparent)"
+                        backgroundColor={STATUS_BADGE_NEUTRAL_BACKGROUND}
                       />
                       {item.custom ? <SourceOriginBadge kind="custom" label="Custom" /> : null}
                     </>
@@ -345,6 +347,7 @@ const FamilyOverview = () => {
               }}
               search={(
                 <SearchActionBar
+                  layout="split"
                   spacing="flush"
                   searchProps={{
                     className: 'w-[400px]',
@@ -374,7 +377,7 @@ const FamilyOverview = () => {
                       <SemanticBadge
                         label={item.category}
                         textColor="var(--color-text-2)"
-                        backgroundColor="color-mix(in srgb, var(--color-fill-5) 32%, transparent)"
+                        backgroundColor={STATUS_BADGE_NEUTRAL_BACKGROUND}
                       />
                       {item.custom ? <SourceOriginBadge kind="custom" label="Self-built" /> : null}
                     </>
@@ -419,6 +422,7 @@ const FamilyOverview = () => {
               }}
               search={(
                 <SearchActionBar
+                  layout="split"
                   spacing="flush"
                   searchProps={{
                     className: 'w-60',
@@ -634,7 +638,7 @@ const FamilyOverview = () => {
                 enterButton: false,
               }}
               actions={(
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-4">
                   <Dropdown
                     menu={{ items: [{ key: 'edit', label: 'Batch edit' }] }}
                   >
@@ -691,23 +695,25 @@ const FamilyOverview = () => {
                 enterButton: false,
               }}
               actions={(
-                <div className="flex items-center gap-2">
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined />}
-                  >
-                    Access
-                  </Button>
-                  <Dropdown
-                    menu={{ items: [{ key: 'delete', label: 'Delete' }] }}
-                  >
-                    <Button>
-                      <Space>
-                        Action
-                        <DownOutlined />
-                      </Space>
+                <div className="flex items-center gap-4">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="primary"
+                      icon={<PlusOutlined />}
+                    >
+                      Access
                     </Button>
-                  </Dropdown>
+                    <Dropdown
+                      menu={{ items: [{ key: 'delete', label: 'Delete' }] }}
+                    >
+                      <Button>
+                        <Space>
+                          Action
+                          <DownOutlined />
+                        </Space>
+                      </Button>
+                    </Dropdown>
+                  </div>
                   <TimeSelector
                     onlyRefresh
                     onFrequenceChange={() => undefined}

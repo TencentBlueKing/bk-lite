@@ -260,7 +260,7 @@ const TemplateAccessGuide: React.FC = () => {
       <div className="px-[10px]">
         <Space direction="vertical" size={20} className="w-full">
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.accessConfig')}
             </div>
             <Card
@@ -317,7 +317,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.apiEndpoint')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)] p-4">
@@ -347,7 +347,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.requestExample')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)]">
@@ -397,7 +397,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div className="mb-[10px]">
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.requestParamsDesc')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)] p-4">

@@ -298,6 +298,7 @@ const OpenApiCallLogs: React.FC = () => {
       <FilterToolbar className="w-full" contentClassName="w-full">
         <Input
           placeholder={t('system.security.callAccount')}
+          aria-label={t('system.security.callAccount')}
           className="w-40"
           allowClear
           value={filters.username}
@@ -305,6 +306,7 @@ const OpenApiCallLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.apiCallRequest')}
+          aria-label={t('system.security.apiCallRequest')}
           className="w-48"
           allowClear
           value={filters.path}
@@ -312,6 +314,7 @@ const OpenApiCallLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.secretName')}
+          aria-label={t('system.security.secretName')}
           className="w-40"
           allowClear
           value={filters.token_name}
@@ -319,6 +322,7 @@ const OpenApiCallLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.sourceIp')}
+          aria-label={t('system.security.sourceIp')}
           className="w-40"
           allowClear
           value={filters.source_ip}
@@ -326,6 +330,7 @@ const OpenApiCallLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.httpStatus')}
+          aria-label={t('system.security.httpStatus')}
           className="w-32"
           allowClear
           value={filters.http_status}
@@ -377,7 +382,7 @@ const OpenApiCallLogs: React.FC = () => {
           }}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+          <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 import { triggerReportDownload } from './downloadUrl';
@@ -55,11 +56,14 @@ const SessionFileBar: React.FC<{ files: SessionFileItem[] }> = ({ files }) => {
         </span>
       </div>
       <div className="px-3 pb-2">
-        <input
+        <KeywordSearch
+          live
+          allowClear
+          size="small"
+          className="w-full"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
-          placeholder={t('chat.searchGeneratedFiles', '搜索文件…')}
-          className="w-full rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)] px-2 py-1.5 text-xs text-[var(--color-text-1)] outline-none"
+          placeholder={t('chat.searchGeneratedFiles', '搜索文件')}
         />
       </div>
       <div className="max-h-52 overflow-y-auto px-2 pb-2">

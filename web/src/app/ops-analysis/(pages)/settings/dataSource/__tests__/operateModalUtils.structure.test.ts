@@ -17,6 +17,7 @@ import {
   getPreviewFieldNames,
   sourceShowsDeclaredParamTable,
   normalizeTabularChartTypes,
+  resolveDatasourceFormChartTypes,
   resolvePreviewParams,
   validateParams,
 } from '../operateModalUtils';
@@ -154,7 +155,7 @@ describe('buildHydratedDatasourceFormState', () => {
     assert.equal(state.excelPreview, null);
   });
 
-  it('masks prometheus secrets and defaults chart types', () => {
+  it('masks prometheus secrets and keeps an empty chart type list', () => {
     const state = buildHydratedDatasourceFormState(
       {
         id: 3,
@@ -183,8 +184,7 @@ describe('buildHydratedDatasourceFormState', () => {
     const connectionConfig = state.formValues.connection_config as Record<string, unknown>;
     assert.equal(connectionConfig.password, '******');
     assert.equal(connectionConfig.token, '******');
-    assert.ok(Array.isArray(state.formValues.chart_type));
-    assert.ok((state.formValues.chart_type as string[]).includes('line'));
+    assert.deepEqual(state.formValues.chart_type, []);
     assert.ok(state.params.length > 0);
   });
 
@@ -283,12 +283,47 @@ describe('tabular datasource chart selection', () => {
     });
   }
 
-  it('keeps the table default and excludes unsupported visualizations', () => {
-    assert.deepEqual(normalizeTabularChartTypes(), ['table']);
-    assert.deepEqual(normalizeTabularChartTypes([]), ['table']);
+  it('keeps an empty chart type list and excludes unsupported visualizations', () => {
+    assert.deepEqual(normalizeTabularChartTypes(), []);
+    assert.deepEqual(normalizeTabularChartTypes([]), []);
     assert.deepEqual(normalizeTabularChartTypes(['topologyMap', 'room3D']), ['table']);
     assert.deepEqual(normalizeTabularChartTypes(['topologyMap', 'cardList']), ['cardList']);
   });
+});
+
+describe('empty chart types stay option-only through save and edit', () => {
+  const sourceTypes = [
+    SOURCE_TYPE_NATS,
+    SOURCE_TYPE_REST_API,
+    SOURCE_TYPE_MYSQL,
+    SOURCE_TYPE_POSTGRESQL,
+    SOURCE_TYPE_EXCEL,
+    SOURCE_TYPE_ELASTICSEARCH,
+    SOURCE_TYPE_PROMETHEUS,
+  ] as const;
+
+  for (const sourceType of sourceTypes) {
+    it(`keeps empty chart types for ${sourceType}`, () => {
+      const savedChartTypes = resolveDatasourceFormChartTypes(sourceType, []);
+      assert.deepEqual(savedChartTypes, []);
+      const state = buildHydratedDatasourceFormState({
+        source_type: sourceType,
+        chart_type: savedChartTypes,
+      } as DatasourceItem);
+      assert.deepEqual(state.formValues.chart_type, []);
+    });
+
+    it(`keeps selected chart types for ${sourceType}`, () => {
+      const selected = sourceType === SOURCE_TYPE_PROMETHEUS ? ['line', 'table'] : ['pie', 'table'];
+      const savedChartTypes = resolveDatasourceFormChartTypes(sourceType, selected);
+      assert.deepEqual(savedChartTypes, selected);
+      const state = buildHydratedDatasourceFormState({
+        source_type: sourceType,
+        chart_type: savedChartTypes,
+      } as DatasourceItem);
+      assert.deepEqual(state.formValues.chart_type, selected);
+    });
+  }
 });
 
 describe('canSaveExcelWithoutNewFile', () => {
