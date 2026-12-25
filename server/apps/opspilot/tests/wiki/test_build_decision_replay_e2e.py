@@ -12,13 +12,13 @@ import pytest
 
 
 @pytest.mark.django_db
-def test_second_build_with_same_content_replays_rule_and_does_not_create_check():
+def test_second_build_with_same_content_replays_rule_and_does_not_create_check(wiki_factory):
     """4.1 + 4.2: 相同资料内容再次构建,命中规则 → unchanged,CheckItem 不增。"""
-    from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, PageEvidence, PageVersion, WikiDecisionRule, WikiKnowledgeBase
+    from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, PageEvidence, PageVersion, WikiDecisionRule
     from apps.opspilot.services.wiki.check_service import accept_candidate, create_candidate
     from apps.opspilot.services.wiki.decision_service import create_rule_if_eligible
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
+    kb = wiki_factory.bootstrapped_knowledge_base(name="kb", team=[1])
     page = KnowledgePage.objects.create(knowledge_base=kb, title="p", page_type="concept")
     page.current_version = PageVersion.objects.create(page=page, no=1, body="current", is_current=True, change_type="ai_create")
     page.save()
@@ -107,9 +107,9 @@ def test_second_build_with_same_content_replays_rule_and_does_not_create_check()
 
 
 @pytest.mark.django_db
-def test_build_replay_fails_when_page_current_version_changed():
+def test_build_replay_fails_when_page_current_version_changed(wiki_factory):
     """4.4 衍生:页面在 accept 后被人工编辑,旧规则不适用,build 走 pending 分支。"""
-    from apps.opspilot.models import CheckItem, KnowledgePage, Material, PageEvidence, PageVersion, WikiKnowledgeBase
+    from apps.opspilot.models import CheckItem, KnowledgePage, Material, PageEvidence, PageVersion
     from apps.opspilot.services.wiki.check_service import accept_candidate, create_candidate
     from apps.opspilot.services.wiki.decision_service import (
         build_participants_from_materials,
@@ -120,7 +120,7 @@ def test_build_replay_fails_when_page_current_version_changed():
     )
     from apps.opspilot.services.wiki.title_service import compact_title_key
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
+    kb = wiki_factory.bootstrapped_knowledge_base(name="kb", team=[1])
     page = KnowledgePage.objects.create(knowledge_base=kb, title="p", page_type="concept")
     page.current_version = PageVersion.objects.create(page=page, no=1, body="v1", is_current=True, change_type="ai_create")
     page.save()

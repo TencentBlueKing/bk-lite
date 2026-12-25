@@ -824,6 +824,8 @@ def create_candidate(
     meta_snapshot=None,
     incoming_material=None,
     incoming_material_version=None,
+    *,
+    frozen_decision_key="",
 ):
     """为风险变更冻结决策上下文并创建候选版本，不改动当前版本。"""
     if check_type not in DECISION_CHECK_TYPES:
@@ -854,7 +856,8 @@ def create_candidate(
 
     incoming_snapshot = material_participant(incoming_material, incoming_material_version) if incoming_material is not None else None
     participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot) if decision_type == "knowledge_conflict" else []
-    if decision_type == "knowledge_conflict":
+    # 发布适配器已按冻结冲突键去重，不再把不同来源追加到同页的上一条检查。
+    if decision_type == "knowledge_conflict" and not frozen_decision_key:
         existing = _find_open_knowledge_conflict_check(
             knowledge_base=page.knowledge_base,
             subject_key=subject_key,
@@ -879,8 +882,8 @@ def create_candidate(
                 schema_fingerprint=schema_fingerprint,
             )
 
-    decision_key = ""
-    if subject_key and is_participant_complete(participants):
+    decision_key = frozen_decision_key
+    if not decision_key and subject_key and is_participant_complete(participants):
         decision_key = compute_decision_signature(
             knowledge_base_id=page.knowledge_base_id,
             decision_type=decision_type,

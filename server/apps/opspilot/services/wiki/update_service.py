@@ -580,6 +580,7 @@ def _handle_material_deletion_generation(
         finalize_build_generation,
         material_fingerprint,
     )
+    from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
     from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, remove_generation_member
 
     knowledge_base_id = material.knowledge_base_id
@@ -712,7 +713,10 @@ def _handle_material_deletion_generation(
                 build_record=build,
                 page_actions=page_actions,
                 directory_trace=[],
+                run_embedding_index=False,
             )
+            # 删除只使失去全部来源的页面退出检索，无需调用外部模型重建索引。
+            clear_page_vectors(invalidated_page_ids)
             build.refresh_from_db()
             build.inputs = {
                 **(build.inputs or {}),

@@ -376,7 +376,6 @@ class DjangoKnowledgeCandidateAdapter:
             KnowledgePage,
             Material,
             MaterialVersion,
-            PageVersion,
             WikiGeneration,
             WikiKnowledgeBase,
         )
@@ -463,13 +462,6 @@ class DjangoKnowledgeCandidateAdapter:
                     if current_hash != incoming_participant.content_hash:
                         incoming_material = None
 
-            open_ids_before = set(
-                CheckItem.objects.filter(
-                    knowledge_base=knowledge_base,
-                    check_type__in=("cannot_merge", "material_update"),
-                    status="open",
-                ).values_list("id", flat=True)
-            )
             related = {
                 "pages": [page.pk],
                 "build_record_id": build_record_id,
@@ -494,37 +486,9 @@ class DjangoKnowledgeCandidateAdapter:
                 },
                 incoming_material=incoming_material,
                 incoming_material_version=incoming_version,
+                frozen_decision_key=conflict_key.digest,
             )
-            if check.pk in open_ids_before:
-                last = page.page_versions.order_by("-no").first()
-                candidate = PageVersion.objects.create(
-                    page=page,
-                    no=(last.no + 1) if last else 1,
-                    body=candidate_body,
-                    change_type="candidate",
-                    build_record=build_record,
-                    created_in_generation=generation,
-                    is_current=False,
-                    created_by=created_by or "",
-                    meta_snapshot={
-                        "candidate_adapter": "body_conflict_v1",
-                        "conflict_key": conflict_key.digest,
-                        "generation_id": generation.pk,
-                    },
-                )
-                check = CheckItem.objects.create(
-                    knowledge_base=knowledge_base,
-                    check_type="cannot_merge",
-                    status="open",
-                    related=related,
-                    candidate_version=candidate,
-                    suggested_actions=["edit_accept", "keep_current", "use_new"],
-                    decision_key=conflict_key.digest,
-                    created_by=created_by or "",
-                    updated_by=created_by or "",
-                )
-            else:
-                candidate = check.candidate_version
+            candidate = check.candidate_version
             if candidate is None:
                 raise InvalidCandidateHandle("create_candidate returned no body candidate version")
             if candidate.created_in_generation_id not in {None, generation.pk}:
@@ -572,13 +536,11 @@ class DjangoKnowledgeCandidateAdapter:
                     },
                 }
             )
-            check.decision_key = conflict_key.digest
             check.decision_context = context
             check.related = related
             check.candidate_version = candidate
             check.save(
                 update_fields=[
-                    "decision_key",
                     "decision_context",
                     "related",
                     "candidate_version",

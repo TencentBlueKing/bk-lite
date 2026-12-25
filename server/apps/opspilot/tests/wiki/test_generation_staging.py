@@ -127,3 +127,84 @@ def test_rebuild_links_new_pages_sharing_evidence_before_activation(wiki_factory
     assert (link.via_material_id, link.weight) == (material.pk, 1.0)
     evidence = PageEvidence.objects.filter(material=material, material_version=material.current_version)
     assert set(evidence.values_list("page_id", flat=True)) == set(result.affected_pages)
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("selected", [0, 1])
+def test_rebuild_keeps_each_conflict_card_bound_to_its_material(wiki_factory, selected):
+    from apps.opspilot.models import CheckItem
+    from apps.opspilot.serializers.wiki_serializers import CheckItemSerializer
+    from apps.opspilot.services.wiki.active_generation_query_service import page_queryset, page_snapshot
+    from apps.opspilot.services.wiki.check_service import decide_check
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.rebuild_service import rebuild_knowledge_base
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = create_manual_page(kb, "concept", "告警阈值", body="原值")
+    materials = [
+        wiki_factory.ready_material(knowledge_base=kb, name="阈值 60", content_hash="a" * 64),
+        wiki_factory.ready_material(knowledge_base=kb, name="阈值 80", content_hash="b" * 64),
+    ]
+
+    def generate(material):
+        return [{"title": page.title, "page_type": "concept", "body": material.name}]
+
+    build = rebuild_knowledge_base(kb, generator=generate)
+    checks = list(CheckItem.objects.filter(knowledge_base=kb, status="open").order_by("id"))
+    assert len(checks) == build.counts["pending_review"] == 2
+    cards = [CheckItemSerializer(check).data["new_knowledge"] for check in checks]
+    assert [(card["body"], card["material_id"], card["material_version_id"]) for card in cards] == [
+        (material.name, material.pk, material.current_version_id) for material in materials
+    ]
+    assert page_snapshot(page_queryset(kb).get(pk=page.pk)).body == "原值"
+
+    rebuild_knowledge_base(kb, generator=generate)
+    assert list(CheckItem.objects.filter(knowledge_base=kb, status="open").order_by("id")) == checks
+    chosen = materials[selected]
+    assert decide_check(checks[selected], "use_new", material=chosen, operator="reviewer")
+    assert page_snapshot(page_queryset(kb).get(pk=page.pk)).body == chosen.name
+    assert page.evidences.get().material_version_id == chosen.current_version_id
+    stale = checks[1 - selected]
+    decide_check(stale, "use_new", material=materials[1 - selected], operator="reviewer")
+    stale.refresh_from_db()
+    assert stale.status == "auto_resolved"
+    assert page_snapshot(page_queryset(kb).get(pk=page.pk)).body == chosen.name
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("rollback", [False, True])
+def test_material_deletion_clears_only_invalidated_vectors_atomically(wiki_factory, mocker, rollback):
+    from django.db import transaction
+
+    from apps.opspilot.models import Material, PageChunk, PageEvidence
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.update_service import handle_material_deletion
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    primary = wiki_factory.ready_material(knowledge_base=kb, name="first")
+    other = wiki_factory.ready_material(knowledge_base=kb, name="second")
+    pages = []
+    for title, sources in [("sole", [primary]), ("shared", [primary, other])]:
+        page = create_manual_page(kb, "concept", title, body="original")
+        for source in sources:
+            PageEvidence.objects.create(page=page, material=source, material_version=source.current_version)
+        version = page.current_version
+        version.embedding = [0.3, 0.4]
+        version.save(update_fields=["embedding"])
+        chunk = PageChunk.objects.create(page=page, version=version, idx=0, text="index", embedding=[0.2, 0.5])
+        pages.append((version, chunk))
+
+    index = mocker.spy(staging, "cascade")
+    material_id = primary.pk
+    with transaction.atomic():
+        handle_material_deletion(primary)
+        if rollback:
+            transaction.set_rollback(True)
+
+    index.assert_not_called()
+    assert Material.objects.filter(pk=material_id).exists() is rollback
+    for (version, chunk), retained in zip(pages, [rollback, True], strict=True):
+        version.refresh_from_db()
+        chunk.refresh_from_db()
+        assert version.embedding == ([0.3, 0.4] if retained else [])
+        assert chunk.embedding == ([0.2, 0.5] if retained else [])
