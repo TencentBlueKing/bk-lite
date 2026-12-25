@@ -73,6 +73,8 @@ export const DEVICE_TYPE_COLOR: Record<string, string> = {
 export const DEVICE_TYPE_NAME: Record<string, string> = {
   switch: '交换机', router: '路由器', firewall: '防火墙',
   loadbalance: '负载均衡', physcial_server: '物理服务器',
+  security_device: '安全设备',
 };
 export const deviceColor = (m: string): string => DEVICE_TYPE_COLOR[m] || '#6b7280';
-export const deviceTypeName = (m: string): string => DEVICE_TYPE_NAME[m] || m;
+export const deviceTypeName = (m: string, modelName?: string | null): string =>
+  DEVICE_TYPE_NAME[m] || (modelName && String(modelName).trim()) || m;

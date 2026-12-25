@@ -288,6 +288,9 @@ export const useInstanceApi = () => {
     search?: string;
   }) => get('/cmdb/api/instance/rack_room_layout_candidates/', { params });
 
+  const getRackPlaceableModels = () =>
+    get('/cmdb/api/instance/rack_placeable_models/');
+
   const getRacksGroupedByRoom = (params: {
     search?: string;
     page?: number;
@@ -350,6 +353,7 @@ export const useInstanceApi = () => {
     saveIpamIp,
     saveRackRoomLayout,
     getRackRoomLayoutCandidates,
+    getRackPlaceableModels,
     getRacksGroupedByRoom,
   };
 };
