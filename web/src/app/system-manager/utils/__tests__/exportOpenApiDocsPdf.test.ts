@@ -29,6 +29,11 @@ const labels = {
   yes: '是',
   no: '否',
   noParams: '该接口无需在请求体传递参数',
+  requestSchema: '请求字段',
+  responseSchema: '响应结构',
+  responseExample: '响应 JSON 示例',
+  noResponseSchema: '该接口尚未声明响应结构',
+  noResponseFields: '响应结构未声明字段',
   entryPrefix: '入口前缀',
   docUrl: '文档链接',
   noDocUrl: '无文档链接',
@@ -54,9 +59,14 @@ const internalRow: OpenAPIDocRow = {
   inject: 'team_list',
   permission: 'cmdb-View',
   requestSchema: {
-    node_id: { type: 'integer', required: true },
-    page: { type: 'integer', required: false, default: 1 },
+    type: 'object',
+    required: ['node_id'],
+    properties: {
+      node_id: { type: 'integer' },
+      page: { type: 'integer', default: 1 },
+    },
   },
+  responseSchema: null,
   searchText: '',
 };
 
@@ -68,7 +78,9 @@ const choiceRow: OpenAPIDocRow = {
   service: 'patch-mgmt',
   summary: '模块数据',
   requestSchema: {
-    module: { type: 'choice', required: true, choices: ['patch_target'] },
+    type: 'object',
+    required: ['module'],
+    properties: { module: { type: 'string', enum: ['patch_target'] } },
   },
 };
 
@@ -82,7 +94,8 @@ const externalRow: OpenAPIDocRow = {
   docUrl: 'https://itsm.example.com/docs/swagger.json',
   inject: '',
   permission: '',
-  requestSchema: {},
+  requestSchema: { type: 'object', properties: {} },
+  responseSchema: null,
   searchText: '',
 };
 
@@ -123,14 +136,12 @@ describe('buildOpenApiDocsExportHtml', () => {
         {
           ...internalRow,
           requestSchema: {
-            timeout: {
-              type: 'integer',
-              required: false,
-              default: 30,
-              min_value: 1,
-              max_value: 86400,
+            type: 'object',
+            required: ['group_id'],
+            properties: {
+              timeout: { type: 'integer', default: 30, minimum: 1, maximum: 86400 },
+              group_id: { type: 'integer', minimum: 1 },
             },
-            group_id: { type: 'integer', required: true, min_value: 1 },
           },
         },
       ],

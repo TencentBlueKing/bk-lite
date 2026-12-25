@@ -406,7 +406,10 @@ describe('批量选择全选搜索结果', () => {
     expect(
       within(dialog).queryByText('monitor.search.batchSelectOverLimit')
     ).toBeNull();
-    expect(selectedCount(dialog)).toBe(0);
+    expect(within(dialog).queryByText(/common\.checked/)).toBeNull();
+    expect(within(dialog).getByText('common.total 21 common.items')).toBeTruthy();
+    expectChecked(headerCheckbox(dialog), false);
+    expect(dialog.querySelectorAll('input[type="checkbox"]:checked')).toHaveLength(0);
 
     await selectCurrentPage(user, dialog);
     expectChecked(rowCheckbox(dialog, 'name-0'), true);

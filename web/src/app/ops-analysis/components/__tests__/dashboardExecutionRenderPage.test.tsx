@@ -26,6 +26,7 @@ vi.mock(
 
 const renderInput = {
   execution_id: 42,
+  authorized_app_names: ['monitor'],
   input_snapshot: {
     dashboard_id: 8,
     creator_id: 'test',
@@ -71,6 +72,7 @@ describe('DashboardExecutionRenderPageContent', () => {
 
     const props = dashboardSpy.mock.calls.at(-1)?.[0];
     expect(props.renderMode).toBe(true);
+    expect(props.renderAuthorizedAppNames).toEqual(['monitor']);
     expect(props.renderFilterValues).toEqual({
       environment: 'production',
     });

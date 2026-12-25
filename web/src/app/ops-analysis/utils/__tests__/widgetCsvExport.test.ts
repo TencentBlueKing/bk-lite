@@ -133,11 +133,18 @@ describe('widget csv rows', () => {
     expect(presented.categories).toEqual(['high', 'mid', '其他']);
   });
 
-  it('exports pie slices with the dimension and value headers', () => {
+  it('keeps the inferred field keys for pie data without a schema', () => {
+    const table = buildPieCsvTable([{ name: '华东', value: 2 }], { unitId: 'short' }, labels);
+    expect(table.headers).toEqual(['name', 'value']);
+    expect(table.rows).toEqual([['华东', '2']]);
+  });
+
+  it('exports pie slices with the dimension and value headers from the schema', () => {
     const table = buildPieCsvTable(
       [{ name: '华东', value: 2 }, { name: '华南', value: 3 }],
       { unitId: 'short' },
       labels,
+      [{ key: 'name', title: '维度' }, { key: 'value', title: '数值' }],
     );
     expect(table.headers).toEqual(['维度', '数值']);
     expect(table.rows).toEqual([

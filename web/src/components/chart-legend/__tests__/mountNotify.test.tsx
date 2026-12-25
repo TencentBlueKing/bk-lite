@@ -58,7 +58,7 @@ describe('ChartLegend mount notification', () => {
     );
 
     expect(container.querySelector('button')?.className).toContain(
-      'hover:bg-(--color-fill-2)',
+      'hover:bg-[var(--color-fill-2)]',
     );
   });
 });

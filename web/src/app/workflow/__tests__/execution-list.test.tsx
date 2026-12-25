@@ -132,7 +132,7 @@ describe('执行记录统一详情入口', () => {
     expect(screen.getByTestId('workflow-table-scroll-region').className).toContain('overflow-hidden');
     expect(container.querySelector('main')?.className).toContain('flex-1');
     expect(container.querySelector('main')?.className).toContain('h-full');
-    expect(container.querySelector('main')?.className).toContain('p-4');
+    expect(container.querySelector('main')?.className).toContain('p-3');
     expect(container.querySelector('main')?.className).not.toContain('h-[calc(100vh-64px)]');
     expect(screen.getByPlaceholderText('搜索流程名称').closest('.ant-input-search')?.className).toContain('w-[220px]');
     expect(screen.queryByPlaceholderText('状态')).toBeNull();

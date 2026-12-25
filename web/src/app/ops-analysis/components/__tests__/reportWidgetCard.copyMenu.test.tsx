@@ -346,8 +346,11 @@ describe('Report title link', () => {
 
     expect(link.querySelector('.anticon-export')).toBeTruthy();
     expect(link.querySelector('.anticon-share-alt')).toBeNull();
-    expect(link.className).toContain('w-0');
-    expect(link.className).toContain('group-hover:w-5');
+    expect(Array.from(link.classList)).toEqual(expect.arrayContaining([
+      'w-5', 'pointer-events-none', 'opacity-0',
+      'group-hover:pointer-events-auto', 'group-hover:opacity-100',
+      'group-focus-within:pointer-events-auto', 'group-focus-within:opacity-100',
+    ]));
     expect(link.getAttribute('data-export-hidden')).toBe('true');
     expect(link.className).toContain('no-drag');
     expect(title.className).toContain('truncate');
@@ -364,7 +367,8 @@ describe('Report title link', () => {
 
     const header = screen.getByRole('heading', { name: 'CMDB 模型实例明细' }).closest('.mb-2') as HTMLElement;
     expect(link.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(link.className).toContain('-mr-2');
+    expect(link.classList.contains('w-5')).toBe(true);
+    expect(link.classList.contains('absolute')).toBe(false);
     expect(isLastIn(more, header)).toBe(true);
   });
 
