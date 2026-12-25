@@ -254,7 +254,7 @@ const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, 
                   fill={isDark ? '#e5edf8' : TECH.text} dominantBaseline="middle">{clip(d.inst_name)}</text>
                 {twoLine && (
                   <text x={tx} y={cy + 9} fontSize={9.5} fill={isDark ? '#90a0b5' : TECH.textDim}>
-                    {clip(`${deviceTypeName(d.model_id)} · U${d.rack_u_start}-${d.u_end}`)}
+                    {clip(`${deviceTypeName(d.model_id, d.model_name)} · U${d.rack_u_start}-${d.u_end}`)}
                   </text>
                 )}
               </g>

@@ -12,6 +12,7 @@ from apps.cmdb.constants.constants import INSTANCE_ASSOCIATION
 from apps.cmdb.graph.drivers.graph_client import GraphClient
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import optional_inst_uuid
+from apps.cmdb.services.rack_placeable import filter_rack_placeable_devices
 
 ROOM_MODEL_ID = "server_room"
 RACK_MODEL_ID = "rack"
@@ -113,7 +114,11 @@ def resolve_room_rack_devices(room_uuid: str, permission_map=None, user=None) ->
         if device_uuid not in seen_devices:
             seen_devices.add(device_uuid)
             device_uuids.append(device_uuid)
-    visible_devices = {item["inst_uuid"]: item for item in _visible_instances(device_uuids, permission_map, user) if item.get("inst_uuid")}
+    visible_devices = {
+        item["inst_uuid"]: item
+        for item in filter_rack_placeable_devices(_visible_instances(device_uuids, permission_map, user))
+        if item.get("inst_uuid")
+    }
     for rack_uuid, device_uuid in pairs:
         device = visible_devices.get(device_uuid)
         if device:

@@ -6,6 +6,7 @@
 
 import re
 
+from apps.cmdb.services import rack_placeable
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import optional_inst_uuid
 from apps.core.logger import cmdb_logger as logger
@@ -170,7 +171,7 @@ def _scalar(value):
     return value
 
 
-def _rack_device_instances(rack_id, permission_map=None, user=None) -> list:
+def _rack_device_instances(rack_id, permission_map=None, user=None, allowed_model_ids=None) -> list:
     """机柜直接 contains 的设备实例（已按权限过滤）。"""
     assocs = InstanceManage.instance_association_instance_list("rack", int(rack_id))
     ids = [item["_id"] for a in assocs if a["src_model_id"] == "rack" for item in a["inst_list"]]
@@ -185,7 +186,9 @@ def _rack_device_instances(rack_id, permission_map=None, user=None) -> list:
         if permission_map and not InstanceManage._has_topology_view_permission(inst, permission_map, user=user):
             continue
         devices.append(inst)
-    return devices
+    if allowed_model_ids is None:
+        return rack_placeable.filter_rack_placeable_devices(devices)
+    return [device for device in devices if device.get("model_id") in allowed_model_ids]
 
 
 def _normalize_int_ids(values) -> list[int]:
@@ -253,6 +256,9 @@ def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None)
     normalized_rack_ids = list(rack_uuid_by_id)
 
     relation_map, device_map = _rack_device_relations(normalized_rack_ids)
+    allowed_ids = {
+        int(item["_id"]) for item in rack_placeable.filter_rack_placeable_devices(list(device_map.values())) if item.get("_id") is not None
+    }
     summaries = {rack_uuid: {"devices": [], "device_count": 0, "unplaced_device_count": 0} for rack_uuid in normalized_rack_uuids}
 
     for rack_id in normalized_rack_ids:
@@ -260,6 +266,8 @@ def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None)
         for device_id in relation_map.get(rack_id, []):
             inst = device_map.get(int(device_id))
             if not inst:
+                continue
+            if int(device_id) not in allowed_ids:
                 continue
             if permission_map and not InstanceManage._has_topology_view_permission(inst, permission_map, user=user):
                 continue
@@ -293,18 +301,22 @@ def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None)
 def get_rack_layout(rack_id, permission_map=None, user=None) -> dict:
     rack = InstanceManage.query_entity_by_id(int(rack_id)) or {}
     u_count = _safe_int(rack.get("u_count")) or 0
+    placeable_models = rack_placeable.list_rack_placeable_models()
+    allowed_model_ids = {item["model_id"] for item in placeable_models}
+    model_names = {item["model_id"]: item["model_name"] for item in placeable_models}
     devices = [
         {
             "inst_uuid": d["inst_uuid"],
             "inst_name": d.get("inst_name"),
             "model_id": d.get("model_id"),
+            "model_name": model_names.get(d.get("model_id")) or d.get("model_id"),
             "rack_u_start": _safe_int(d.get("rack_u_start")),
             "u_size": _safe_int(d.get("u_size")),
             "status": _scalar(d.get("status") or d.get("datacenter_state")),
             "organization": d.get("organization") or [],
             "_creator": d.get("_creator"),
         }
-        for d in _rack_device_instances(rack_id, permission_map, user)
+        for d in _rack_device_instances(rack_id, permission_map, user, allowed_model_ids)
         if d.get("inst_uuid")
     ]
     layout = build_rack_layout(u_count, devices)

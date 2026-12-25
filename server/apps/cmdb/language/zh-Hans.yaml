@@ -4027,6 +4027,8 @@ ATTR:
     model: 型号
     serial_number: 序列号
     description: 描述
+    rack_u_start: 起始U位
+    u_size: 占用U数
   tongrds:
     inst_name: 实例名
     organization: 组织

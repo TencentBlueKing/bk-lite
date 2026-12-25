@@ -6,6 +6,24 @@ import pytest
 from apps.cmdb.services.instance_scope import resolve_room_rack_devices
 from apps.cmdb.services.room_screen_stats import MONITOR_ID_BATCH_SIZE, room_active_alarms, room_device_type_distribution, room_rack_capacity
 
+_DEFAULT_PLACEABLE = [
+    {"model_id": "switch", "model_name": "交换机"},
+    {"model_id": "router", "model_name": "路由器"},
+    {"model_id": "firewall", "model_name": "防火墙"},
+    {"model_id": "loadbalance", "model_name": "负载均衡"},
+    {"model_id": "physcial_server", "model_name": "物理服务器"},
+    {"model_id": "security_device", "model_name": "安全设备"},
+]
+
+
+@pytest.fixture(autouse=True)
+def _default_placeable_models(monkeypatch):
+    monkeypatch.setattr(
+        "apps.cmdb.services.rack_placeable.list_rack_placeable_models",
+        lambda: list(_DEFAULT_PLACEABLE),
+    )
+
+
 ROOM = "11111111-1111-4111-8111-111111111111"
 OTHER = "22222222-2222-4222-8222-222222222222"
 RACK_A = "33333333-3333-4333-8333-333333333333"
@@ -56,7 +74,7 @@ def test_room_scope_batches_edges_and_skips_devices_not_in_racks():
     instances = {
         RACK_A: {"inst_uuid": RACK_A, "model_id": "rack", "inst_name": "A01", "u_count": 10},
         RACK_B: {"inst_uuid": RACK_B, "model_id": "rack", "inst_name": "A02", "u_count": 10, "_id": 2},
-        DEV_A: {"inst_uuid": DEV_A, "model_id": "host", "inst_name": "srv", "rack_u_start": 1, "u_size": 2},
+        DEV_A: {"inst_uuid": DEV_A, "model_id": "switch", "inst_name": "srv", "rack_u_start": 1, "u_size": 2},
         DEV_B: {"inst_uuid": DEV_B, "model_id": "switch", "inst_name": "sw", "rack_u_start": None, "u_size": 1},
         DEV_DIRECT: {"inst_uuid": DEV_DIRECT, "model_id": "host", "inst_name": "loose"},
     }

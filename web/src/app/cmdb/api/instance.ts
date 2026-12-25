@@ -256,6 +256,9 @@ export const useInstanceApi = () => {
       search?: string;
     }) => get('/cmdb/api/instance/rack_room_layout_candidates/', { params }),
 
+    getRackPlaceableModels: () =>
+      get('/cmdb/api/instance/rack_placeable_models/'),
+
     getRacksGroupedByRoom: (params: {
       search?: string;
       page?: number;

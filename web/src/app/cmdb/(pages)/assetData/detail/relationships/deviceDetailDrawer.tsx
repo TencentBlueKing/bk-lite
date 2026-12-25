@@ -176,7 +176,7 @@ const DeviceDetailDrawer: React.FC<Props> = ({
                     margin: 0,
                   }}
                 >
-                  {deviceTypeName(device.model_id)}
+                  {deviceTypeName(device.model_id, device.model_name)}
                 </Tag>
                 <span className="dd-u">
                   U{device.rack_u_start}-{device.u_end} · {device.u_size}U

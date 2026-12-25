@@ -122,7 +122,11 @@ def validate_config(config, teams, *, lock_connection=False):
             from apps.alerts.notification_templates.events import EVENT_JSON_ROOTS, EVENT_SCALAR_FIELDS
 
             path = binding["value"]
-            scalar_fields = set(TOP_FIELDS) | {"source_names", "source_id"} | {f"event.{field}" for field in EVENT_SCALAR_FIELDS}
+            scalar_fields = (
+                set(TOP_FIELDS)
+                | {"source_names", "source_id", "level_name", "first_event_time", "closed_at"}
+                | {f"event.{field}" for field in EVENT_SCALAR_FIELDS}
+            )
             prefixes = ("labels.", "enrichment.") + tuple(f"event.{root}." for root in EVENT_JSON_ROOTS)
             if not isinstance(path, str) or len(path) > 256 or not (path in scalar_fields or path.startswith(prefixes)):
                 raise ItsmError("请选择允许传递的告警字段")

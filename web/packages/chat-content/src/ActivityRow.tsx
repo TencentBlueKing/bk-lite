@@ -38,7 +38,7 @@ function ToolDetail({ tool, index, count }: { tool: ActivityTool; index: number;
   );
 }
 
-function action(tool: ActivityTool, running: boolean, t: Translate, count: number) {
+function action(tool: ActivityTool, running: boolean, t: Translate, count: number, outerLabel?: string) {
   const key = running ? 'running' : 'done';
   switch (tool.name) {
     case 'search_tools': {
@@ -57,7 +57,7 @@ function action(tool: ActivityTool, running: boolean, t: Translate, count: numbe
     case 'execute':
     case 'execute_command':
     case 'shell': return t('activity.command.' + key);
-    default: return t('activity.call.' + key, undefined, { name: tool.name || '' });
+    default: return t('activity.call.' + key, undefined, { name: outerLabel || tool.name || '' });
   }
 }
 
@@ -75,9 +75,10 @@ function toolIcon(name?: string) {
   }
 }
 
-export default function ActivityRow({ tools, objective, status, statusLabel, children, hasDetails, reveal }: {
+export default function ActivityRow({ tools, objective, outerLabel, status, statusLabel, children, hasDetails, reveal }: {
   tools: ActivityTool[];
   objective?: string;
+  outerLabel?: string;
   status: PlannedStepStatus;
   statusLabel: string;
   children?: ReactNode;
@@ -93,7 +94,9 @@ export default function ActivityRow({ tools, objective, status, statusLabel, chi
   const Icon = toolIcon(first?.name);
   const running = status === 'running';
   const useAction = first?.name && (!objective || first.name === objective) && (running || status === 'done');
-  const label = useAction ? action(first, running, t, tools.length) : objective || first?.name;
+  const label = useAction
+    ? action(first, running, t, tools.length, outerLabel)
+    : (outerLabel && (!objective || objective === first?.name) ? outerLabel : objective || first?.name);
   const expandable = Boolean(hasDetails || tools.length);
   const body = <>
     <Icon aria-hidden className="shrink-0 text-sm" />

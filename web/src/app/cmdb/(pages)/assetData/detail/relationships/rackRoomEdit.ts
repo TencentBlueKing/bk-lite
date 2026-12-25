@@ -1,15 +1,5 @@
 export const RACK_ROOM_ASSET_PERMISSION_PATH = '/cmdb/assetData';
 
-export const PLACEABLE_DEVICE_MODELS = [
-  'switch',
-  'router',
-  'firewall',
-  'loadbalance',
-  'physcial_server',
-] as const;
-
-export type PlaceableDeviceModel = (typeof PLACEABLE_DEVICE_MODELS)[number];
-
 export const LAYOUT_ACTION_PLACE_CREATE = 'place_create';
 export const LAYOUT_ACTION_PLACE_EXISTING = 'place_existing';
 export const LAYOUT_ACTION_UNPLACE = 'unplace';
@@ -46,10 +36,6 @@ export interface DeviceDrawerRow {
   key: string;
   label: string;
   value: string;
-}
-
-export function isPlaceableDeviceModel(modelId: string): modelId is PlaceableDeviceModel {
-  return (PLACEABLE_DEVICE_MODELS as readonly string[]).includes(modelId);
 }
 
 export function formatRackLocationLabel(row: number, col: number): string {

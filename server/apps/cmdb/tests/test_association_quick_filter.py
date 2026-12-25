@@ -33,6 +33,7 @@ def test_blank_and_unknown_cells_stay_off():
 def test_seed_turns_on_the_first_batch_only():
     assert seed_quick_filter("rack", "contains", "switch") is True
     assert seed_quick_filter("rack", "contains", "physcial_server") is True
+    assert seed_quick_filter("rack", "contains", "security_device") is True
     assert seed_quick_filter("server_room", "run", "rack") is True
     assert seed_quick_filter("application", "run", "host") is True
     assert seed_quick_filter("qcloud_cvm", "belong", "qcloud") is True
@@ -70,6 +71,7 @@ def test_model_config_quick_filter_matches_seed():
 
     assert seen > 0
     assert ("rack", "contains", "switch") in enabled
+    assert ("rack", "contains", "security_device") in enabled
     assert ("server_room", "run", "rack") in enabled
     assert ("application", "run", "host") in enabled
     assert ("qcloud_cvm", "belong", "qcloud") in enabled
