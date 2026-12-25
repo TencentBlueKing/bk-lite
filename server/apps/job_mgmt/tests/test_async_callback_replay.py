@@ -3,7 +3,6 @@
 from unittest.mock import MagicMock, patch
 
 import pytest
-from django.db import IntegrityError
 
 from apps.job_mgmt.models import JobExecution, Target
 from apps.job_mgmt.nats_api import _run_script_execute
@@ -80,26 +79,27 @@ def test_async_script_execute_other_tenant_cannot_replay_callback_token(teams):
 
 @pytest.mark.parametrize("by_request_id", [True, False])
 @pytest.mark.parametrize("same_team", [True, False])
-def test_script_create_conflict_rechecks_team_before_replay(teams, mocker, by_request_id, same_team):
-    own, other, target, _ = teams
-    create = JobExecution.objects.create
-
-    def concurrent_insert(**fields):
-        # 首次查询为空，写入时另一请求已抢先占用幂等键。
-        fields["team"] = [own.id if same_team else other.id]
-        create(**fields)
-        raise IntegrityError("concurrent insert")
-
-    mocker.patch.object(JobExecution.objects, "create", side_effect=concurrent_insert)
+def test_script_create_conflict_rechecks_team_before_replay(teams, mocker, by_request_id, same_team, miss_first_job_replay):
+    own, other, target, other_target = teams
     mocker.patch("apps.job_mgmt.nats_api.SSRFValidator.validate_callback")
     mocker.patch("apps.job_mgmt.nats_api.DangerousChecker.check_command").return_value.can_execute = True
     dispatch = mocker.patch("apps.job_mgmt.nats_api.dispatch_celery_task")
 
+    # 先写入胜出的请求，使它不受重试事务回滚的影响。每次只让一个唯一键冲突。
+    first = _payload(own.id, target) if same_team else _payload(other.id, other_target)
     payload = _payload(own.id, target)
     if by_request_id:
-        payload["idempotency_key"] = "concurrent-request"
+        first["idempotency_key"] = payload["idempotency_key"] = "concurrent-request"
+        payload["async_callback_context"]["callback_token"] = "retry-callback"
+    assert _run_script_execute(first)["result"] is True
+    dispatch.assert_called_once()
+    dispatch.reset_mock()
+    miss_first_job_replay("_api_idempotent_response" if by_request_id else "_async_callback_replay")
+    create = mocker.spy(JobExecution.objects, "create")
     result = _run_script_execute(payload)
 
+    create.assert_called_once()
+    assert JobExecution.objects.count() == 1
     dispatch.assert_not_called()
     assert result["result"] is same_team
     if same_team:

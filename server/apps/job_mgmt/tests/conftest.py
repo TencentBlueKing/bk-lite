@@ -33,13 +33,13 @@ def miss_first_job_replay(monkeypatch):
     """模拟并发提交预查时尚未看到首个请求，实际插入仍由数据库唯一约束裁决。"""
     from apps.job_mgmt import nats_api
 
-    def install():
-        original = nats_api._api_idempotent_response
+    def install(lookup="_api_idempotent_response"):
+        original = getattr(nats_api, lookup)
 
         def miss_once(*args, **kwargs):
-            monkeypatch.setattr(nats_api, "_api_idempotent_response", original)
+            monkeypatch.setattr(nats_api, lookup, original)
             return None
 
-        monkeypatch.setattr(nats_api, "_api_idempotent_response", miss_once)
+        monkeypatch.setattr(nats_api, lookup, miss_once)
 
     return install
