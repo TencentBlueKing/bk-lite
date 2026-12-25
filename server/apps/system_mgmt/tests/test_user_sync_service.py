@@ -88,74 +88,30 @@ def test_user_sync_source_model_keeps_provider_business_params_in_business_confi
     assert "root_department_id" not in field_names
 
 
-def test_reconcile_deletes_stale_users_instead_of_disabling_them():
-    class StaleUsers:
-        def __init__(self):
-            self.deleted = False
-            self.user = SimpleNamespace(id=99, username="missing-user", disabled=False, group_list=[1], save=lambda **kwargs: None)
-
-        def __iter__(self):
-            return iter([self.user])
-
-        def values_list(self, field_name, flat=False):
-            assert flat is True
-            if field_name == "id":
-                return [99]
-            assert field_name == "username"
-            return ["missing-user"]
-
-        def delete(self):
-            self.deleted = True
-            return 1, {"system_mgmt.User": 1}
-
-        def filter(self, **kwargs):
-            # 锁后按 id 再取 username / delete
-            return self
-
-    class UserManager:
-        def __init__(self, stale_users):
-            self.stale_users = stale_users
-
-        def filter(self, **kwargs):
-            if "id__in" in kwargs:
-                return self.stale_users
-            assert kwargs == {"sync_source": source, "domain": "domain.com"}
-            return self
-
-        def exclude(self, **kwargs):
-            assert kwargs == {"username__in": ["current-user"]}
-            return self.stale_users
-
-        def select_for_update(self):
-            raise AssertionError("unit test should not take row locks")
-
-    class EmptyGroups:
-        def exclude(self, **kwargs):
-            return self
-
-        def values_list(self, *args, **kwargs):
-            return []
-
-    source = SimpleNamespace()
-    stale_users = StaleUsers()
-    with patch("apps.system_mgmt.services.user_sync_service.User.objects", UserManager(stale_users)), patch(
-        "apps.system_mgmt.services.user_sync_service.Group.objects.filter", return_value=EmptyGroups()
-    ), patch("apps.system_mgmt.services.user_sync_service.clear_users_permission_cache"), patch(
-        "apps.system_mgmt.services.sync_run_lease.supports_row_locks", return_value=False
-    ), patch(
-        "apps.system_mgmt.services.user_sync_service.transaction.atomic"
-    ) as atomic:
-        atomic.return_value.__enter__.return_value = None
-        atomic.return_value.__exit__.return_value = False
-        result = user_sync_service_module._reconcile_synced_directory(
-            source=source,
-            synced_usernames=["current-user"],
-            active_group_ids=[10],
-            root_group_id=10,
+@pytest.mark.django_db
+def test_reconcile_deletes_stale_users_instead_of_disabling_them(password_init_source_factory):
+    source = password_init_source_factory()
+    current, stale, local = [
+        User.objects.create(
+            username=name,
+            display_name=name,
+            email=f"{name}@example.com",
+            domain="domain.com",
+            sync_source=bound_source,
         )
+        for name, bound_source in (("current-user", source), ("missing-user", source), ("local-user", None))
+    ]
 
-    assert stale_users.deleted is True
+    result = user_sync_service_module._reconcile_synced_directory(
+        source=source,
+        synced_usernames=[current.username],
+        active_group_ids=[],
+        root_group_id=10,
+    )
+
     assert result["deleted_user_count"] == 1
+    assert not User.objects.filter(pk=stale.pk).exists()
+    assert User.objects.filter(pk__in=[current.pk, local.pk]).count() == 2
 
 
 @pytest.mark.django_db

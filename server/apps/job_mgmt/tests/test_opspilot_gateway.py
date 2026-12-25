@@ -20,10 +20,17 @@ from apps.job_mgmt.services.opspilot_gateway import (
     run_opspilot_action,
     run_opspilot_distribute,
 )
+from apps.system_mgmt.models import Group, GroupDataRule, Menu, Role, User, UserRule
 
 pytestmark = pytest.mark.django_db
 
 ACTOR = {"user": "alice", "domain": "domain.com", "team": 1, "include_children": False}
+
+
+@pytest.fixture(autouse=True)
+def actor_user():
+    Group.objects.get_or_create(pk=ACTOR["team"], defaults={"name": "作业组织"})
+    return User.objects.create(username=ACTOR["user"], domain=ACTOR["domain"], group_list=[ACTOR["team"]])
 
 
 @pytest.fixture(autouse=True)
@@ -158,8 +165,6 @@ def test_target_discovery_returns_the_recorded_type_only_for_authorized_nodes(mo
     from apps.node_mgmt.models.cloud_region import CloudRegion
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     region = CloudRegion.objects.create(name="discovery-region")
     for node_id, node_type, team in [("alpha", "container", 1), ("beta", "host", 1), ("other", "host", 2)]:
         node = Node.objects.create(
@@ -190,8 +195,6 @@ def test_target_list_filters_by_os_before_pagination_for_both_sources(mocker):
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
     mocker.patch("apps.job_mgmt.services.opspilot_gateway.MAX_PAGE_SIZE", 1)
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     region = CloudRegion.objects.create(name="os-scope")
     records = [("a", OSType.WINDOWS, 1), ("b", OSType.LINUX, 1), ("c", OSType.LINUX, 2), ("d", OSType.LINUX, 1)]
     for name, os_type, team in records:
@@ -219,8 +222,6 @@ def test_target_list_filters_by_node_type_before_pagination(mocker):
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
     mocker.patch("apps.job_mgmt.services.opspilot_gateway.MAX_PAGE_SIZE", 1)
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     region = CloudRegion.objects.create(name="type-scope")
     for name, node_type, team in [("a", "host", 1), ("b", "container", 1), ("c", "container", 2), ("d", "container", 1)]:
         node = Node.objects.create(id=name, name=name, ip="10.0.0.12", operating_system="linux", node_type=node_type, cloud_region=region)
@@ -239,13 +240,11 @@ def test_target_list_filters_by_node_type_before_pagination(mocker):
         assert run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, body)["result"] is False
 
 
-def test_exact_target_search_returns_only_matching_authorized_candidates(mocker):
+def test_exact_target_search_returns_only_matching_authorized_candidates():
     from apps.node_mgmt.models import Node
     from apps.node_mgmt.models.cloud_region import CloudRegion
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     region = CloudRegion.objects.create(name="exact-search")
     for node_id, name, address, node_type, team in [
         ("n1", "worker", "10.0.0.1", "container", 1),
@@ -290,13 +289,11 @@ def test_exact_target_search_failure_does_not_report_a_unique_or_empty_match(moc
     assert not logs[0].exc_info and "private-connection-details" not in caplog.text
 
 
-def test_exact_references_require_distinct_authorized_same_source_targets(mocker):
+def test_exact_references_require_distinct_authorized_same_source_targets():
     from apps.node_mgmt.models import Node
     from apps.node_mgmt.models.cloud_region import CloudRegion
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     token = sign_opspilot_job_request(ACTION_SEARCH_TARGETS, ACTOR)
 
     def lookup(source, *refs, primary_only=False):
@@ -372,13 +369,11 @@ def test_exact_references_require_distinct_authorized_same_source_targets(mocker
         assert "data" not in result
 
 
-def test_exact_reference_report_resolves_one_hundred_authorized_nodes_in_request_order(mocker):
+def test_exact_reference_report_resolves_one_hundred_authorized_nodes_in_request_order():
     from apps.node_mgmt.models import Node
     from apps.node_mgmt.models.cloud_region import CloudRegion
     from apps.node_mgmt.models.sidecar import NodeOrganization
 
-    mocker.patch("apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped", return_value={"result": True, "data": [1]})
-    mocker.patch("apps.node_mgmt.services.node.get_permission_rules", return_value={"team": [1]})
     region = CloudRegion.objects.create(name="batch-reference-region")
     nodes = [
         Node(
@@ -490,6 +485,51 @@ def test_library_target_preflight_grants_no_execution_access():
     target.save(update_fields=["team"])
     assert _execute(body)["result"] is False
     assert not JobExecution.objects.exists()
+
+
+def test_signed_manual_execution_rejects_unknown_and_view_only_users(actor_user, mocker):
+    target = _target([1])
+    script = _script([1])
+    rule = GroupDataRule.objects.create(
+        name="只读目标", app="job", group_id=1, group_name="作业组织", rules={"target": [{"id": target.pk, "permission": ["View"]}]}
+    )
+    UserRule.objects.create(username=actor_user.username, domain=actor_user.domain, group_rule=rule)
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task")
+    token = sign_opspilot_job_request(ACTION_LIST_TARGETS, ACTOR)
+    listed = run_opspilot_action(ACTION_LIST_TARGETS, token, ACTOR, {"source": "manual"})
+    assert [item["id"] for item in listed["data"]["items"]] == [str(target.pk)]
+    for actor in (ACTOR, {**ACTOR, "user": "missing"}):
+        assert _execute(_library_body(script, target), actor)["result"] is False
+    assert not JobExecution.objects.exists()
+    dispatch.assert_not_called()
+
+
+def test_node_execution_intersects_instance_grants_with_the_signed_team(actor_user, mocker):
+    from apps.node_mgmt.models import Node
+    from apps.node_mgmt.models.cloud_region import CloudRegion
+    from apps.node_mgmt.models.sidecar import NodeOrganization
+
+    region = CloudRegion.objects.create(name="execution-region")
+    for node_id, team in [("allowed", 1), ("hidden", 1), ("foreign", 2)]:
+        node = Node.objects.create(id=node_id, name=node_id, ip="192.0.2.1", operating_system="linux", cloud_region=region)
+        NodeOrganization.objects.create(node=node, organization=team)
+    grants = [{"id": node_id, "permission": ["View", "Operate"]} for node_id in ("allowed", "foreign")]
+    rule = GroupDataRule.objects.create(
+        name="指定节点", app="node", group_id=1, group_name="作业组织", rules={"instance": {str(region.pk): grants}}
+    )
+    UserRule.objects.create(username=actor_user.username, domain=actor_user.domain, group_rule=rule)
+    dispatch = mocker.patch("apps.job_mgmt.services.celery_dispatch.dispatch_celery_task", return_value="queued")
+    body = {"mode": "custom", "script_type": "shell", "script_content": "echo ok", "target_source": "node_mgmt"}
+    for denied in ("hidden", "foreign"):
+        assert _execute({**body, "target_ids": ["allowed", denied]})["result"] is False
+    assert not JobExecution.objects.exists()
+    dispatch.assert_not_called()
+
+    assert _execute({**body, "target_ids": ["allowed"]})["result"] is True
+    execution = JobExecution.objects.get()
+    assert execution.team == [1]
+    assert [item["node_id"] for item in execution.target_list] == ["allowed"]
+    dispatch.assert_called_once()
 
 
 def test_unsigned_request_creates_nothing():
@@ -831,12 +871,9 @@ def test_execution_history_rejects_invalid_filters(filters):
     assert next(iter(filters)) in result["message"]
 
 
-def test_execution_history_requires_signed_actor_menu_and_instance_scope(mocker):
+def test_execution_history_requires_signed_actor_menu_and_instance_scope(actor_user, mocker):
     from apps.rpc.job_opspilot import ACTION_LIST_EXECUTIONS
-    from apps.system_mgmt.models import Group, Menu, Role, User
 
-    Group.objects.get_or_create(pk=1, defaults={"name": "历史查询组织"})
-    user = User.objects.create(username="alice", domain="domain.com", group_list=[1])
     own, _, foreign = [JobExecution.objects.create(team=[team], name="任务", job_type="script") for team in (1, 1, 2)]
     body = {"is_superuser": True, "team": 2, "user": "admin"}
     token = sign_opspilot_job_request(ACTION_LIST_EXECUTIONS, ACTOR)
@@ -845,19 +882,19 @@ def test_execution_history_requires_signed_actor_menu_and_instance_scope(mocker)
 
     menu, _ = Menu.objects.get_or_create(app="job", name="job_record-View")
     role = Role.objects.create(app="job", name="查询指定作业", menu_list=[menu.pk])
-    user.role_list = [role.pk]
-    user.save(update_fields=["role_list"])
+    actor_user.role_list = [role.pk]
+    actor_user.save(update_fields=["role_list"])
     rules = mocker.patch(
         "apps.job_mgmt.services.opspilot_execution_history.get_permission_rules",
         return_value={"team": [], "instance": [{"id": own.id}, {"id": foreign.id}]},
     )
     result = run_opspilot_action(ACTION_LIST_EXECUTIONS, token, ACTOR, body)
     assert [item["task_id"] for item in result["data"]["items"]] == [own.id]
-    assert rules.call_args.args[1:] == (1, "job_mgmt", "job")
+    assert rules.call_args.args[1:] == (1, "job_mgmt", "job_execution")
     rules.return_value = {}
     assert run_opspilot_action(ACTION_LIST_EXECUTIONS, token, ACTOR, {})["data"]["items"] == []
-    user.disabled = True
-    user.save(update_fields=["disabled"])
+    actor_user.disabled = True
+    actor_user.save(update_fields=["disabled"])
     assert run_opspilot_action(ACTION_LIST_EXECUTIONS, token, ACTOR, body)["result"] is False
 
 

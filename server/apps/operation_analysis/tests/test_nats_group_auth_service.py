@@ -459,6 +459,7 @@ def test_versioned_handler_rejects_unsigned_request(monkeypatch):
         nats_module.get_operation_analysis_module_data_v2(**_request_params(group_id=999))
 
 
+@pytest.mark.django_db(transaction=True)
 @pytest.mark.asyncio
 async def test_versioned_request_crosses_real_dispatcher(monkeypatch):
     from apps.rpc.operation_analysis import OperationAnalysisRPC

@@ -118,7 +118,7 @@ class TestKeywordAlertDetection:
         persisted = scan.create_events(events)[0]
         snapshot = AlertSnapshot.objects.get(alert=persisted.alert)
         event_snapshot = next(item for item in snapshot.snapshots if item.get("event_id") == persisted.id)
-        assert events[0]["jump_query"]["query"] == "error"
+        assert events[0]["jump_query"]["query"] == "(level:ERROR OR error)"
         assert events[0]["jump_query"]["window_start"] == 100
         assert events[0]["jump_query"]["window_end"] == 400
         assert event_snapshot["jump_query"] == events[0]["jump_query"]

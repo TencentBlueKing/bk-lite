@@ -1114,6 +1114,7 @@ def test_region_and_parent_terminal_cas_rejects_reverse_worker_result(config):
 
 @pytest.mark.live_collect_source
 def test_collect_refresh_writes_claimed_hosts_and_skips_missing_inventory(config, mocker):
+    mocker.patch.object(NodeMgmtSyncService, "_cloud_region_zone_map", return_value={7: "华东"})
     sidecar_id = "a" * 32
     existing = {
         ("10.0.0.7", 7): {

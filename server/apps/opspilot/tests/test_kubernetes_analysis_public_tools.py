@@ -443,8 +443,9 @@ def test_analysis_list_scope_and_api_error(kubernetes_analysis_runtime, tool_nam
 
 
 def test_deployment_configuration_analysis_reports_operational_risks(
-    kubernetes_analysis_runtime,
+    kubernetes_analysis_runtime, settings,
 ):
+    settings.CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
     config = {"configurable": {"execution_id": "exec-analysis-1"}}
     result = json.loads(
         analysis.analyze_deployment_configurations.invoke(

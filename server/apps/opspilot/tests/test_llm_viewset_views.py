@@ -444,7 +444,9 @@ class _FakeSkill:
         self.domain = "domain.com"
         # 可更新字段
         self.name = "old-name"
+        self.instance_id = "existing-skill"
         self.skill_prompt = "old-prompt"
+        self.tools = []
         self.team = [1]
         self.usage_team = [1]
         self.skill_params = []
@@ -463,6 +465,7 @@ def test_update_ignores_protected_fields_via_mass_assignment(mocker):
     viewset = LLMViewSet()
     viewset.loader = None
     instance = _FakeSkill()
+    sync_teams = mocker.patch("apps.opspilot.viewsets.llm_view.sync_skill_channel_usage_teams")
 
     mocker.patch.object(LLMViewSet, "get_object", return_value=instance)
     mocker.patch.object(LLMViewSet, "_validate_name", return_value="")
@@ -499,6 +502,7 @@ def test_update_ignores_protected_fields_via_mass_assignment(mocker):
     # 未知键不应被 setattr 到模型
     assert not hasattr(instance, "totally_unknown_field")
     assert instance.saved is True
+    sync_teams.assert_called_once_with(instance)
 
 
 def test_create_passes_only_validated_payload_to_serializer(mocker):

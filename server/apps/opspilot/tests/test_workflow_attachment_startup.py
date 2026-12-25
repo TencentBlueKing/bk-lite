@@ -146,6 +146,9 @@ def test_refresh_attachment_download_urls_resigns_expired_history_link(monkeypat
     from apps.opspilot.models import WorkflowAttachmentAsset
     from apps.opspilot.services import workflow_attachment_service as attachment_service
 
+    from django.core.files.storage import InMemoryStorage
+
+    monkeypatch.setattr(WorkflowAttachmentAsset._meta.get_field("file"), "storage", InMemoryStorage())
     asset = WorkflowAttachmentAsset.objects.create(
         execution_id="exec-history",
         attachment_id="att-history",
