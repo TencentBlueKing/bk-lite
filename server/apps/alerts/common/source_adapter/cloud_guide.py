@@ -153,7 +153,7 @@ def _aliyun_mapping():
         _row("labels", "aliyunaccountid", '写成 {"account": "账号"}。没有账号就不写 labels。'),
         _row("rule_id", "不取", "阿里云这条链路没有策略名。"),
         _row("external_id", 'aliyunaccountid + ":" + data.eventId', "产生和恢复必须相同。没有 eventId 时退回 resource_id:事件名。不要用外层 id。"),
-        _row("push_source_id", "不改", "保持平台默认值。云账号不写在这个字段。"),
+        _row("push_source_id", "不改", "监控源保持平台默认值 default。云账号不写在这个字段。"),
         _row("resource_id", "实例用 data.instanceId，没有则用 data.resourceId；磁盘用 data.diskId", "标题里的资源 ID 和这个字段是同一个值。"),
         _row("resource_name", "实例用 data.instanceName 或 data.ecsInstanceName；磁盘用 data.diskName", "报文没带名称就留空。私网 IP、公网 IP 只留在 original。"),
         _row("resource_type", "由事件种类决定", "实例是 aliyun_ecs。磁盘是 aliyun_disk。这是资源种类，不是 CMDB 模型 ID。"),
@@ -221,7 +221,7 @@ def _tencent_mapping():
         _row("labels", "appId、ownerUin 或 uin", '写成 {"account": "账号"}。监控模板公开示例经常没有，这时不写 labels。'),
         _row("rule_id", "监控模板 alarmPolicyInfo.policyName；CloudEvent 的 ruleName 或 data.ruleName", "没有策略名就留空。"),
         _row("external_id", '账号 + ":" + sessionId', "监控模板的 sessionId 在最外层。CloudEvent 在最外层或 data.sessionId。没有账号时以冒号开头。不要用 CloudEvent 的 id。"),
-        _row("push_source_id", "不改", "保持平台默认值。"),
+        _row("push_source_id", "不改", "监控源保持平台默认值 default。"),
         _row("resource_id", "监控模板 dimensions.unInstanceId；CloudEvent 先用 subject，没有再用 data.instanceId", "subject 是官方定义的事件对象。监控模板不读 subject。"),
         _row("resource_name", "实例名称加资源 ID", "名称来自 instanceName、resourceName、name 或 deviceName。有名称时写成「名称 空格 ID」，没有名称时名称就是 ID。"),
         _row("resource_type", "产品缩写，前面加 qcloud_", "CloudEvent 取 type 第一段。监控模板取 productName。cvm 写成 qcloud_cvm，cdb 写成 qcloud_cdb。"),
@@ -503,6 +503,7 @@ def _lands(vendor, body, notes):
         "item",
         "action",
         "external_id",
+        "push_source_id",
         "resource_id",
         "resource_name",
         "resource_type",
@@ -511,7 +512,7 @@ def _lands(vendor, body, notes):
         "labels",
         "rule_id",
     ):
-        value = event.get(key)
+        value = (event.get("push_source_id") or "default") if key == "push_source_id" else event.get(key)
         if value in (None, "", [], {}):
             continue
         if isinstance(value, (dict, list)):

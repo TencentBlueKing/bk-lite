@@ -126,7 +126,7 @@ def build_k8s_source_config():
     config["examples"]["Python"] = config["examples"]["Python"].replace('"source_id": "restful"', '"source_id": "k8s"')
     config["examples"]["CURL"] = config["examples"]["CURL"].replace('"push_source_id": "zabbix"', '"push_source_id": "k8s"')
     config["examples"]["Python"] = config["examples"]["Python"].replace('"push_source_id": "zabbix"', '"push_source_id": "k8s"')
-    config["event_fields_desc_mapping"]["push_source_id"] = "事件来源 | 类型: string | 必填: 否(默认k8s) | 说明: 标记具体由哪个K8s推送链路或上游模块推送, 默认为k8s, 支持用户在YAML中修改"
+    config["event_fields_desc_mapping"]["push_source_id"] = "监控源 | 类型: string | 必填: 否(默认k8s) | 说明: 在接入指南中填写，写入 YAML 的 BK_LITE_PUSH_SOURCE_ID，默认 k8s"
     return config
 
 
@@ -233,7 +233,7 @@ def build_snmp_trap_source_config():
         }
     )
     # 这里单独覆写 push_source_id 的说明，强调该字段来自 bridge，而不是直接来自设备本身。
-    config["event_fields_desc_mapping"]["push_source_id"] = "事件来源 | 类型: string | 必填: 否(默认snmp_trap_bridge) | 说明: 标记由哪个 SNMP Trap bridge 推送"
+    config["event_fields_desc_mapping"]["push_source_id"] = "监控源 | 类型: string | 必填: 否(默认snmp_trap_bridge) | 说明: 由 SNMP Trap bridge 写入，示例值为 snmp_trap_bridge"
     return config
 
 

@@ -76,6 +76,7 @@ const zabbixParameterDefaults = {
   URL: 'guide.webhook_url',
   SECRET: 'guide.headers.SECRET',
   SOURCE_ID: 'guide.source_id',
+  PUSH_SOURCE_ID: 'zabbix',
   Subject: '{ALERT.SUBJECT}',
   Message: '{ALERT.MESSAGE}',
   Severity: '{EVENT.NSEVERITY}',
