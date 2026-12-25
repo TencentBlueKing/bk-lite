@@ -30,8 +30,10 @@ const apis = vi.hoisted(() => ({
   })),
 }));
 
+const translate = (key: string) => key;
+
 vi.mock('@/utils/i18n', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
+  useTranslation: () => ({ t: translate }),
 }));
 
 vi.mock('@/app/monitor/api', () => ({
@@ -57,8 +59,13 @@ vi.mock('@/app/monitor/(pages)/view/monitorAlarm', () => ({
   ),
 }));
 
+vi.mock('@/app/monitor/(pages)/view/monitorPolicy', () => ({
+  default: () => <div data-testid="monitor-policy" />,
+}));
+
 import MonitorViewWidget from '../MonitorViewWidget';
 import AlertListWidget from '../AlertListWidget';
+import MonitorPolicyWidget from '../MonitorPolicyWidget';
 import { resetMonitorPublicContextCache } from '../resolveMonitorPublicContext';
 
 beforeAll(() => {
@@ -151,25 +158,51 @@ describe('monitor public widgets fetch once', () => {
   });
 
   it('keeps the monitor entry visible but disabled when lookup cannot locate the instance', async () => {
-    apis.lookupInstance.mockRejectedValueOnce(new Error('not_found'));
+    apis.lookupInstance.mockResolvedValueOnce(null);
     render(<MonitorViewWidget monitorId="missing-1" />);
     const pending = await screen.findByRole('button', { name: 'monitor.views.openInMonitor' });
     await waitFor(() => {
-      expect(screen.getByText('common.loadFailed')).toBeTruthy();
+      expect(screen.getByText('monitor.views.publicWidgetNotFound')).toBeTruthy();
     });
+    expect(screen.queryByText('common.loadFailed')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
     expect(pending.hasAttribute('disabled')).toBe(true);
     expect(pending.getAttribute('href')).toBeNull();
     expect(screen.queryByRole('link', { name: 'monitor.views.openInMonitor' })).toBeNull();
   });
 
-  it('keeps a new-tab alert link when instance lookup fails', async () => {
-    apis.lookupInstance.mockRejectedValueOnce(new Error('not_found'));
+  it('keeps retry when monitor view lookup fails for a reason other than a missing instance', async () => {
+    apis.lookupInstance.mockRejectedValueOnce(new Error('network'));
+    render(<MonitorViewWidget monitorId="broken-1" />);
+    await waitFor(() => {
+      expect(screen.getByText('common.loadFailed')).toBeTruthy();
+    });
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeTruthy();
+    expect(screen.queryByText('monitor.views.publicWidgetNotFound')).toBeNull();
+  });
+
+  it('keeps a new-tab alert link when instance lookup finds no instance', async () => {
+    apis.lookupInstance.mockResolvedValueOnce(null);
     render(<AlertListWidget monitorId="missing-2" />);
     const link = await screen.findByRole('link', { name: 'monitor.views.openInAlerts' });
+    await waitFor(() => {
+      expect(screen.getByText('monitor.views.publicWidgetNotFound')).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
     expect(link.getAttribute('href')).toBe('/monitor/event/alert?instanceId=missing-2');
     expect(link.getAttribute('target')).toBe('_blank');
     expect(link.getAttribute('rel')).toBe('noopener noreferrer');
     expect(link.getAttribute('href')).not.toContain('/alarm/');
+  });
+
+  it('shows missing-instance copy without retry on the policy widget', async () => {
+    apis.lookupInstance.mockResolvedValueOnce(null);
+    render(<MonitorPolicyWidget monitorId="missing-3" />);
+    await waitFor(() => {
+      expect(screen.getByText('monitor.views.publicWidgetNotFound')).toBeTruthy();
+    });
+    expect(screen.queryByRole('button', { name: 'common.retry' })).toBeNull();
+    expect(screen.queryByTestId('monitor-policy')).toBeNull();
   });
 
   it('does not render an open link when the host already owns one', async () => {

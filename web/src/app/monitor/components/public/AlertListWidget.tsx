@@ -10,7 +10,8 @@ import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MetricItem } from '@/app/monitor/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { publicWidgetFailure } from './publicWidgetError';
+import type { PublicWidgetFailure } from './publicWidgetError';
 import { useEmbeddedOpenAction } from './useEmbeddedOpenLink';
 
 export interface AlertListWidgetProps {
@@ -45,7 +46,7 @@ const AlertListWidget = ({
   };
   const [context, setContext] = useState<MonitorPublicContext | null>(null);
   const [metrics, setMetrics] = useState<MetricItem[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<PublicWidgetFailure | null>(null);
   const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const hostProcessScope = String(processHostId || '').trim();
@@ -53,13 +54,13 @@ const AlertListWidget = ({
   useEffect(() => {
     if (hostProcessScope) {
       setLoading(false);
-      setError(null);
+      setFailure(null);
       setContext(null);
       return;
     }
     let cancelled = false;
     setLoading(true);
-    setError(null);
+    setFailure(null);
     setContext(null);
     const { getMonitorMetrics: fetchMetrics } = apisRef.current;
     resolveMonitorPublicContext(monitorId, apisRef.current, {
@@ -76,8 +77,8 @@ const AlertListWidget = ({
       })
       .catch((requestError) => {
         if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
+          setFailure(
+            publicWidgetFailure(
               requestError,
               t,
               'monitor.views.publicWidgetNotFound',
@@ -134,13 +135,15 @@ const AlertListWidget = ({
       </div>,
     );
   }
-  if (error || !context) {
+  if (failure || !context) {
     return frame(
       <div className="flex min-h-[280px] flex-1 flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
+        <CompactEmptyState description={failure?.message || t('common.loadFailed')} />
+        {failure == null || failure.retryable ? (
+          <Button onClick={() => setReloadKey((current) => current + 1)}>
+            {t('common.retry')}
+          </Button>
+        ) : null}
       </div>,
     );
   }

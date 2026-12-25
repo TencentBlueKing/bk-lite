@@ -193,7 +193,7 @@ describe('NodeStatusWidget success state', () => {
     });
   });
 
-  it('renders empty state and retry button on load failure', async () => {
+  it('shows missing-node copy without retry when search returns no node', async () => {
     apis.getNodeList.mockResolvedValueOnce({
       items: [],
     });
@@ -204,7 +204,21 @@ describe('NodeStatusWidget success state', () => {
       expect(
         screen.getByText('node-manager.cloudregion.node.publicWidgetNotFound'),
       ).toBeTruthy();
-      expect(screen.getByText('common.retry')).toBeTruthy();
     });
+    expect(screen.queryByText('common.retry')).toBeNull();
+  });
+
+  it('keeps retry when node search fails', async () => {
+    apis.getNodeList.mockRejectedValueOnce(new Error('network'));
+
+    render(<NodeStatusWidget nodeId="node-test-broken" />);
+
+    await waitFor(() => {
+      expect(screen.getByText('common.loadFailed')).toBeTruthy();
+    });
+    expect(screen.getByText('common.retry')).toBeTruthy();
+    expect(
+      screen.queryByText('node-manager.cloudregion.node.publicWidgetNotFound'),
+    ).toBeNull();
   });
 });
