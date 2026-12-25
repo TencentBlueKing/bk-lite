@@ -46,11 +46,16 @@ def _access_point_item(task) -> dict:
 
 def _stargazer_namespace(task) -> str:
     item = _access_point_item(task)
+    cloud_id = item.get("cloud") or item.get("cloud_id") or item.get("cloud_region")
     cloud_name = str(item.get("cloud_name") or item.get("cloud_region_name") or "").strip()
-    if not cloud_name:
-        try:
-            from apps.cmdb.services.collect_service import CollectModelService
+    try:
+        from apps.cmdb.services.collect_service import CollectModelService
 
+        if cloud_id not in (None, ""):
+            resolved = CollectModelService._get_cloud_region_name(cloud_id)
+            if resolved:
+                cloud_name = resolved
+        if not cloud_name:
             _cloud, resolved = CollectModelService._resolve_host_cloud_meta(
                 params=getattr(task, "params", None) or {},
                 access_point=getattr(task, "access_point", None),
@@ -58,12 +63,13 @@ def _stargazer_namespace(task) -> str:
                 prefer_access_point=True,
             )
             cloud_name = str(resolved or "").strip()
-        except Exception as exc:  # noqa: BLE001 - 解析失败时退回部署配置的实例名
-            logger.error(
-                "event=access_check_namespace_failed task_id=%s failed_stage=namespace error_type=%s",
-                getattr(task, "pk", "-"),
-                type(exc).__name__,
-            )
+    except Exception as exc:  # noqa: BLE001 - 解析失败时退回部署配置的实例名
+        logger.error(
+            "event=access_check_namespace_failed task_id=%s failed_stage=namespace error_type=%s",
+            getattr(task, "pk", "-"),
+            type(exc).__name__,
+        )
+        if not cloud_name:
             cloud_name = ""
     instance = cloud_name or os.getenv("STARGAZER_NATS_INSTANCE_ID", "default")
     return f"{instance}_stargazer"

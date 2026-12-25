@@ -1,11 +1,25 @@
 from django.db import models
+
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
 from apps.node_mgmt.constants.database import CloudRegionConstants
 
 
+def cloud_region_routing_name(source) -> str:
+    """返回云区域运行身份。RPC 行优先 zone_name，缺失时回退 name。"""
+    if source is None:
+        return ""
+    if isinstance(source, dict):
+        return str(source.get("zone_name") or source.get("name") or "").strip()
+    routing_name = getattr(source, "routing_name", None)
+    if routing_name:
+        return str(routing_name).strip()
+    return str(getattr(source, "zone_name", "") or getattr(source, "name", "") or "").strip()
+
+
 class CloudRegion(TimeInfo, MaintainerInfo):
     name = models.CharField(unique=True, max_length=100, verbose_name="云区域名称")
+    zone_name = models.CharField(unique=True, max_length=100, verbose_name="云区域运行身份")
     introduction = models.TextField(blank=True, verbose_name="云区域介绍")
     proxy_address = models.CharField(max_length=255, blank=True, default="", verbose_name="代理地址")
     pending_proxy_address = models.CharField(
@@ -23,10 +37,19 @@ class CloudRegion(TimeInfo, MaintainerInfo):
 
     @property
     def is_default(self) -> bool:
-        return (
-            self.id == CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
-            or self.name == CloudRegionConstants.DEFAULT_CLOUD_REGION_NAME
-        )
+        return self.id == CloudRegionConstants.DEFAULT_CLOUD_REGION_ID
+
+    @property
+    def routing_name(self) -> str:
+        return (self.zone_name or self.name or "").strip()
+
+    def save(self, *args, **kwargs):
+        if not (self.zone_name or "").strip():
+            self.zone_name = self.name
+            update_fields = kwargs.get("update_fields")
+            if update_fields is not None:
+                kwargs["update_fields"] = list(set(update_fields) | {"zone_name"})
+        super().save(*args, **kwargs)
 
     class Meta:
         verbose_name = "云区域"
@@ -44,7 +67,7 @@ class SidecarEnv(models.Model):
     class Meta:
         verbose_name = "Sidecar环境变量"
         verbose_name_plural = "Sidecar环境变量"
-        unique_together = ('key', 'cloud_region')
+        unique_together = ("key", "cloud_region")
 
 
 class CloudRegionService(models.Model):
@@ -59,4 +82,4 @@ class CloudRegionService(models.Model):
     class Meta:
         verbose_name = "云区域服务"
         verbose_name_plural = "云区域服务"
-        unique_together = ('cloud_region', 'name')
+        unique_together = ("cloud_region", "name")

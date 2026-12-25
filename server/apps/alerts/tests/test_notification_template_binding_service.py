@@ -269,14 +269,25 @@ def test_generic_body_uses_generic_text_and_email_does_not(monkeypatch):
     template = NotificationTemplate.objects.create(name="通用", team=[1])
     NotificationTemplateContent.objects.create(
         template=template,
-        channel_type="generic_text",
+        channel_type="acme_hook",
+        channel_id=11,
         subject_template="",
-        body_template="{{ alert.title }}",
+        body_template="正文甲 {{ alert.title }}",
     )
-    hook = SimpleNamespace(channel_type="acme_hook", config={})
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="acme_hook",
+        channel_id=12,
+        subject_template="",
+        body_template="正文乙 {{ alert.title }}",
+    )
+    hook = SimpleNamespace(pk=11, id=11, channel_type="acme_hook", config={})
     rendered = render_bound_template(template.id, "acme_hook", _alert(), ["admin"], "assignment", channel=hook)
-    assert rendered.content == "CPU 高"
+    assert rendered.content == "正文甲 CPU 高"
     assert rendered.template_params is None
+
+    other = SimpleNamespace(pk=12, id=12, channel_type="acme_hook", config={})
+    assert render_bound_template(template.id, "acme_hook", _alert(), ["admin"], "assignment", channel=other).content == "正文乙 CPU 高"
 
     with pytest.raises(TemplateBindingError):
         render_bound_template(template.id, "email", _alert(), ["admin"], "assignment")
@@ -291,15 +302,163 @@ def test_sms_parameter_table_renders_and_rejects_mismatch():
     NotificationTemplateContent.objects.create(
         template=template,
         channel_type="sms",
+        channel_id=21,
         subject_template="",
         body_template="",
         parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
     )
-    matched = SimpleNamespace(channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}]})
+    matched = SimpleNamespace(pk=21, id=21, channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}]})
     rendered = render_bound_template(template.id, "sms", _alert(), ["admin"], "assignment", channel=matched)
     assert rendered.template_params == {"title": "CPU 高"}
     assert rendered.content == ""
 
-    mismatched = SimpleNamespace(channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}]})
+    mismatched = SimpleNamespace(pk=21, id=21, channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}, {"name": "level"}]})
     with pytest.raises(TemplateBindingError):
         render_bound_template(template.id, "sms", _alert(), ["admin"], "assignment", channel=mismatched)
+
+
+@pytest.mark.django_db
+def test_voice_parameter_table_renders_and_folds_newlines():
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.alerts.notification_templates.binding import TemplateBindingError, render_bound_template
+
+    template = NotificationTemplate.objects.create(name="语音", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="voice",
+        channel_id=31,
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}\n{{ alert.level }}"}},
+    )
+    voice = SimpleNamespace(pk=31, id=31, channel_type="voice", config={"provider": "aliyun", "parameters": [{"name": "title"}]})
+    rendered = render_bound_template(template.id, "voice", _alert(), ["admin"], "assignment", channel=voice)
+    assert rendered.template_params == {"title": "CPU 高 2"}
+    assert rendered.content == ""
+
+    empty = NotificationTemplate.objects.create(name="空语音", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=empty,
+        channel_type="voice",
+        channel_id=31,
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "   "}},
+    )
+    with pytest.raises(TemplateBindingError, match="不能为空"):
+        render_bound_template(empty.id, "voice", _alert(), ["admin"], "assignment", channel=voice)
+
+
+@pytest.mark.django_db
+def test_legacy_type_level_sms_and_generic_text_are_not_applied(monkeypatch):
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.alerts.notification_templates.binding import TemplateBindingError, render_bound_template
+
+    capability = SimpleNamespace(delivery="body", parameter_mode=None)
+
+    class Manifest:
+        def get_capability(self, key):
+            return capability if key == "notification_channel" else None
+
+    monkeypatch.setattr(
+        "apps.alerts.notification_templates.channel_format.notification_manifest",
+        lambda channel_type: Manifest() if channel_type == "acme_hook" else None,
+    )
+    template = NotificationTemplate.objects.create(name="旧模板", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="sms",
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
+    )
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="generic_text",
+        subject_template="",
+        body_template="{{ alert.title }}",
+    )
+    sms = SimpleNamespace(pk=21, id=21, channel_type="sms", config={"provider": "aliyun", "parameters": [{"name": "title"}]})
+    hook = SimpleNamespace(pk=11, id=11, channel_type="acme_hook", config={})
+    with pytest.raises(TemplateBindingError):
+        render_bound_template(template.id, "sms", _alert(), ["admin"], "assignment", channel=sms)
+    with pytest.raises(TemplateBindingError):
+        render_bound_template(template.id, "acme_hook", _alert(), ["admin"], "assignment", channel=hook)
+
+
+@pytest.mark.django_db
+def test_assignment_requires_matching_sms_instance_rows(authenticated_user):
+    from apps.alerts.models.notification_template import NotificationTemplate, NotificationTemplateContent
+    from apps.alerts.serializers.assignment_shield import AlertAssignmentModelSerializer
+    from apps.system_mgmt.models import User
+    from apps.system_mgmt.models.channel import Channel
+
+    authenticated_user.is_superuser = True
+    User.objects.create(username="testuser", display_name="Test", email="test@example.com", password="x", group_list=[1])
+    first = Channel.objects.create(
+        name="短信甲",
+        channel_type="sms",
+        config={"provider": "aliyun", "parameters": [{"name": "title"}]},
+        description="test",
+        team=[1],
+    )
+    second = Channel.objects.create(
+        name="短信乙",
+        channel_type="sms",
+        config={"provider": "tencent", "parameters": [{}, {}, {}]},
+        description="test",
+        team=[1],
+    )
+    template = NotificationTemplate.objects.create(name="仅甲", team=[1])
+    NotificationTemplateContent.objects.create(
+        template=template,
+        channel_type="sms",
+        channel_id=first.id,
+        subject_template="",
+        body_template="",
+        parameter_templates={"mode": "named", "values": {"title": "{{ alert.title }}"}},
+    )
+    request = APIRequestFactory().post("/")
+    force_authenticate(request, authenticated_user)
+    request.user = authenticated_user
+    request.COOKIES["current_team"] = "1"
+
+    unbound = AlertAssignmentModelSerializer(
+        data={
+            **_assignment_payload(template.id, "sms"),
+            "notify_channels": [{"id": first.id, "name": "短信甲", "channel_type": "sms"}],
+        },
+        context={"request": request},
+    )
+    mismatch = AlertAssignmentModelSerializer(
+        data={
+            **_assignment_payload(template.id, "sms"),
+            "notify_channels": [
+                {
+                    "id": second.id,
+                    "name": "短信乙",
+                    "channel_type": "sms",
+                    "notification_templates": {"default": template.id},
+                }
+            ],
+        },
+        context={"request": request},
+    )
+    matched = AlertAssignmentModelSerializer(
+        data={
+            **_assignment_payload(template.id, "sms"),
+            "notify_channels": [
+                {
+                    "id": first.id,
+                    "name": "短信甲",
+                    "channel_type": "sms",
+                    "notification_templates": {"default": template.id},
+                }
+            ],
+        },
+        context={"request": request},
+    )
+
+    assert not unbound.is_valid()
+    assert not mismatch.is_valid()
+    assert matched.is_valid(), matched.errors

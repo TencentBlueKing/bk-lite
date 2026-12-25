@@ -11,7 +11,7 @@ from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus
 from apps.job_mgmt.filters.execution import JobExecutionFilter
-from apps.job_mgmt.models import JobExecution
+from apps.job_mgmt.models import JobExecution, Playbook, Script, Target
 from apps.job_mgmt.serializers.execution import (
     FileDistributionSerializer,
     JobExecutionDetailSerializer,
@@ -32,8 +32,10 @@ from apps.job_mgmt.services.execution_stream_service import (
     snapshot_sse_from_results,
     stream_execution_events,
 )
+from apps.job_mgmt.services.instance_permission import denied_manual_target_ids, filter_manual_execution_results, job_instance_allowed
 from apps.job_mgmt.services.target_vault import request_credential_actor
 from apps.job_mgmt.utils.team_authz import normalize_authorized_team_ids
+from apps.job_mgmt.views.instance_access import authorize_job_instance
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
 from nats_client.clients import ensure_stream_sync
@@ -47,7 +49,7 @@ class JobExecutionViewSet(AuthViewSet):
     filterset_class = JobExecutionFilter
     search_fields = ["name"]
     ORGANIZATION_FIELD = "team"
-    permission_key = "job"
+    permission_key = "job_execution"
     http_method_names = ["get", "post"]  # 只允许查看和创建，不允许修改删除
 
     def get_serializer_class(self):
@@ -84,13 +86,117 @@ class JobExecutionViewSet(AuthViewSet):
             return requested_team
         return [current_team]
 
+    def _permission_scope(self, request):
+        return {
+            "permission_user": getattr(request, "user", None),
+            "permission_team": self._parse_current_team_cookie(request),
+            "include_children": request.COOKIES.get("include_children", "0") == "1",
+        }
+
+    def _deny_related_operate(self, request, instance, permission_key):
+        _, denied = authorize_job_instance(self, request, view_only=False, instance=instance, permission_key=permission_key)
+        return denied
+
+    def _deny_manual_target_operate(self, request, data):
+        if data.get("target_source") != "manual":
+            source_ids = []
+        else:
+            source_ids = [item.get("target_id") for item in data.get("target_list") or [] if item.get("target_id")]
+        extra_ids = list(data.get("source_target_ids") or [])
+        if data.get("source_target_id"):
+            extra_ids.append(data["source_target_id"])
+        target_ids = [item_id for item_id in [*source_ids, *extra_ids] if item_id]
+        if not target_ids:
+            return None
+        for target in Target.objects.filter(id__in=target_ids):
+            denied = self._deny_related_operate(request, target, "target")
+            if denied is not None:
+                return denied
+        return None
+
+    def _deny_quick_execute_instances(self, request, data):
+        if data.get("script_id"):
+            script = Script.objects.filter(id=data["script_id"]).first()
+            if script is not None:
+                denied = self._deny_related_operate(request, script, "script")
+                if denied is not None:
+                    return denied
+        if data.get("playbook_id"):
+            playbook = Playbook.objects.filter(id=data["playbook_id"]).first()
+            if playbook is not None:
+                denied = self._deny_related_operate(request, playbook, "playbook")
+                if denied is not None:
+                    return denied
+        return self._deny_manual_target_operate(request, data)
+
     @HasPermission("job_record-View")
     def list(self, request, *args, **kwargs):
         return super().list(request, *args, **kwargs)
 
+    def _redact_unauthorized_related_detail(self, request, instance, data):
+        """执行详情不得带出当前用户无权查看的脚本、Playbook 或目标。"""
+        if not isinstance(data, dict) or data.get("result") is False:
+            return data
+        user = getattr(request, "user", None)
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if instance.script_id and not job_instance_allowed(
+            user, current_team, "script", instance.script, operate=False, include_children=include_children
+        ):
+            data["script"] = None
+            data["script_content"] = ""
+            data["params"] = []
+        if instance.playbook_id and not job_instance_allowed(
+            user, current_team, "playbook", instance.playbook, operate=False, include_children=include_children
+        ):
+            data["playbook"] = None
+        if instance.target_source == "manual":
+            related_targets = instance.target_list or data.get("target_list") or []
+            data["target_list"] = self._visible_manual_targets(request, related_targets)
+            data["execution_results"] = filter_manual_execution_results(
+                data.get("execution_results"),
+                self._denied_manual_target_ids(request, related_targets),
+            )
+        return data
+
+    def _manual_target_access(self, request, target_list):
+        user = getattr(request, "user", None)
+        current_team = self._parse_current_team_cookie(request)
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        target_ids = [item.get("target_id") for item in target_list or [] if isinstance(item, dict) and item.get("target_id")]
+        targets = {target.id: target for target in Target.objects.filter(id__in=target_ids)}
+        visible_targets = []
+        for item in target_list or []:
+            target_id = item.get("target_id") if isinstance(item, dict) else None
+            target = targets.get(target_id)
+            if target is None:
+                continue
+            if job_instance_allowed(user, current_team, "target", target, operate=False, include_children=include_children):
+                visible_targets.append(item)
+        return visible_targets, denied_manual_target_ids(user, current_team, target_list, include_children=include_children)
+
+    def _visible_manual_targets(self, request, target_list):
+        visible_targets, _denied_ids = self._manual_target_access(request, target_list)
+        return visible_targets
+
+    def _denied_manual_target_ids(self, request, target_list):
+        _visible_targets, denied_ids = self._manual_target_access(request, target_list)
+        return denied_ids
+
+    def _visible_execution_results(self, request, execution):
+        results = execution.execution_results or []
+        if execution.target_source != "manual":
+            return results
+        return filter_manual_execution_results(results, self._denied_manual_target_ids(request, execution.target_list))
+
     @HasPermission("job_record-View")
     def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
+        response = super().retrieve(request, *args, **kwargs)
+        if getattr(response, "data", None) is None:
+            return response
+        instance = self.get_object()
+        response.data = self._redact_unauthorized_related_detail(request, instance, response.data)
+        return response
 
     @action(detail=False, methods=["post"])
     @HasPermission("quick_exec-Add")
@@ -111,6 +217,9 @@ class JobExecutionViewSet(AuthViewSet):
         authorized_team_ids = self._get_authorized_team_ids(request)
         team = self._resolve_execution_team(request, data)
         username = request.user.username if request.user else ""
+        denied = self._deny_quick_execute_instances(request, data)
+        if denied is not None:
+            return denied
 
         try:
             execution = ExecutionService.create_quick_execution(
@@ -120,6 +229,7 @@ class JobExecutionViewSet(AuthViewSet):
                 username=username,
                 credential_actor=request_credential_actor(request),
                 timeout_explicit="timeout" in request.data,
+                **self._permission_scope(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
             return Response({"error": e.message, "message": e.message}, status=e.status_code)
@@ -160,6 +270,9 @@ class JobExecutionViewSet(AuthViewSet):
         authorized_team_ids = self._get_authorized_team_ids(request)
         team = self._resolve_execution_team(request, data)
         username = request.user.username if request.user else ""
+        denied = self._deny_manual_target_operate(request, data)
+        if denied is not None:
+            return denied
 
         try:
             execution = ExecutionService.create_file_distribution(
@@ -168,6 +281,7 @@ class JobExecutionViewSet(AuthViewSet):
                 authorized_team_ids=authorized_team_ids,
                 username=username,
                 credential_actor=request_credential_actor(request),
+                **self._permission_scope(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
             return Response({"error": e.message, "message": e.message}, status=e.status_code)
@@ -185,8 +299,10 @@ class JobExecutionViewSet(AuthViewSet):
         """
         获取执行目标明细列表
         """
-        execution = self.get_object()
-        return Response(execution.execution_results or [])
+        execution, denied = authorize_job_instance(self, request, view_only=True)
+        if denied is not None:
+            return denied
+        return Response(self._visible_execution_results(request, execution))
 
     @action(
         detail=True,
@@ -196,8 +312,14 @@ class JobExecutionViewSet(AuthViewSet):
     @HasPermission("job_record-View")
     def stream(self, request, pk=None):
         """SSE 实时流式输出：非终态走 JetStream 实时回放+tail，终态走结果快照。"""
-        execution = self.get_object()
-        target_keys = [(t.get("node_id") or str(t.get("target_id", ""))) for t in (execution.target_list or [])]
+        execution, denied = authorize_job_instance(self, request, view_only=True)
+        if denied is not None:
+            return denied
+        visible_targets = execution.target_list or []
+        if execution.target_source == "manual":
+            visible_targets = self._visible_manual_targets(request, visible_targets)
+        target_keys = [(t.get("node_id") or str(t.get("target_id", ""))) for t in visible_targets]
+        visible_results = self._visible_execution_results(request, execution)
 
         if execution.status in ExecutionStatus.TERMINAL_STATES:
             logger.info(
@@ -206,7 +328,7 @@ class JobExecutionViewSet(AuthViewSet):
                 execution.status,
                 target_keys,
             )
-            generator = snapshot_sse_from_results(execution.execution_results or [])
+            generator = snapshot_sse_from_results(visible_results)
         else:
             logger.info(
                 "[stream] SSE 连接(实时): execution_id=%s status=%s targets=%s",
@@ -240,7 +362,9 @@ class JobExecutionViewSet(AuthViewSet):
 
         L0: 无论 PENDING/RUNNING，都尽力 revoke 队列中尚未取走的 Celery 任务（失败不阻断）。
         """
-        execution = self.get_object()
+        execution, denied = authorize_job_instance(self, request, view_only=False)
+        if denied is not None:
+            return denied
         try:
             execution, message = request_execution_cancel(
                 execution.id,
@@ -261,14 +385,20 @@ class JobExecutionViewSet(AuthViewSet):
 
         基于现有执行记录创建一个新的执行任务，使用相同的参数重新执行。
         """
-        original = self.get_object()
+        original, denied = authorize_job_instance(self, request, view_only=False)
+        if denied is not None:
+            return denied
         username = request.user.username if request.user else ""
         # BL-NEW-002 / #3403：与 quick_execute 一致，按服务端授权 team 校验原作业归属
         authorized_team_ids = self._get_authorized_team_ids(request)
 
         try:
             execution = ExecutionService.create_re_execution(
-                original=original, username=username, authorized_team_ids=authorized_team_ids, credential_actor=request_credential_actor(request)
+                original=original,
+                username=username,
+                authorized_team_ids=authorized_team_ids,
+                credential_actor=request_credential_actor(request),
+                **self._permission_scope(request),
             )
         except (ExecutionAuthorizationError, ExecutionDispatchError) as e:
             return Response({"error": e.message, "message": e.message}, status=e.status_code)

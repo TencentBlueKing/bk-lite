@@ -1063,6 +1063,15 @@ def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
     return {"result": True, "data": rows, "message": ""}
 
 
+_MONITOR_METRICS_COMPACT_FIELDS = ("id", "option_label", "name", "display_name", "unit")
+
+
+def _monitor_metrics_compact_enabled(value):
+    if value is True or value == 1:
+        return True
+    return isinstance(value, str) and value.strip().lower() in {"true", "1", "yes"}
+
+
 @nats_client.register
 def monitor_metrics(monitor_obj_id: str, *args, **kwargs):
     """查询指标信息"""
@@ -1091,6 +1100,8 @@ def monitor_metrics(monitor_obj_id: str, *args, **kwargs):
                 result.get("unit") or "",
                 enum_translations=lan.get(f"{lan_key}.enum"),
             )
+    if _monitor_metrics_compact_enabled(kwargs.get("compact")):
+        results = [{field: result.get(field) for field in _MONITOR_METRICS_COMPACT_FIELDS} for result in results]
     return {"result": True, "data": results, "message": ""}
 
 

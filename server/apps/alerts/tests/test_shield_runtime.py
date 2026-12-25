@@ -74,6 +74,54 @@ def test_malformed_one_time_is_outside(monkeypatch):
     assert _classify(True, {"type": "one", "start_time": "not-a-time", "end_time": "2026-11-21 23:59:59"}) == RUNTIME_OUTSIDE
 
 
+def test_multi_window_runtime_uses_any_hit_and_one_time_bounds(monkeypatch):
+    monkeypatch.setattr("apps.alerts.utils.shield_runtime.resolve_display_timezone", lambda usernames: "Asia/Shanghai")
+    mixed = {
+        "windows": [
+            {"type": "week", "week_month": [6, 7], "start_time": "00:00:00", "end_time": "23:59:59"},
+            {"type": "one", "start_time": "2026-10-01 00:00:00", "end_time": "2026-10-07 23:59:59"},
+        ]
+    }
+    ones = {
+        "windows": [
+            {"type": "one", "start_time": "2026-10-01 00:00:00", "end_time": "2026-10-03 23:59:59"},
+            {"type": "one", "start_time": "2026-10-06 00:00:00", "end_time": "2026-10-07 23:59:59"},
+        ]
+    }
+
+    saturday = datetime.datetime(2026, 10, 3, 10, 0, 0, tzinfo=SHANGHAI)
+    holiday_monday = datetime.datetime(2026, 10, 5, 10, 0, 0, tzinfo=SHANGHAI)
+    work_monday = datetime.datetime(2026, 10, 12, 10, 0, 0, tzinfo=SHANGHAI)
+    before = datetime.datetime(2026, 9, 30, 23, 59, 59, tzinfo=SHANGHAI)
+    gap = datetime.datetime(2026, 10, 4, 12, 0, 0, tzinfo=SHANGHAI)
+    after = datetime.datetime(2026, 10, 8, 0, 0, 0, tzinfo=SHANGHAI)
+
+    assert classify_shield_runtime(True, mixed, "alice", saturday) == RUNTIME_SHIELDING
+    assert classify_shield_runtime(True, mixed, "alice", holiday_monday) == RUNTIME_SHIELDING
+    assert classify_shield_runtime(True, mixed, "alice", work_monday) == RUNTIME_OUTSIDE
+    assert classify_shield_runtime(True, ones, "alice", before) == RUNTIME_NOT_STARTED
+    assert classify_shield_runtime(True, ones, "alice", gap) == RUNTIME_OUTSIDE
+    assert classify_shield_runtime(True, ones, "alice", after) == RUNTIME_EXPIRED
+    assert classify_shield_runtime(False, mixed, "alice", saturday) == RUNTIME_DISABLED
+
+
+def test_multi_window_follows_creator_timezone(monkeypatch):
+    mixed = {
+        "windows": [
+            {"type": "day", "start_time": "09:00:00", "end_time": "17:00:00"},
+            {"type": "one", "start_time": "2026-10-01 00:00:00", "end_time": "2026-10-01 01:00:00"},
+        ]
+    }
+    # 02:00 UTC == 10:00 Asia/Shanghai
+    moment = datetime.datetime(2026, 10, 22, 2, 0, 0, tzinfo=datetime.timezone.utc)
+
+    monkeypatch.setattr("apps.alerts.utils.shield_runtime.resolve_display_timezone", lambda usernames: "Asia/Shanghai")
+    assert classify_shield_runtime(True, mixed, "alice", moment) == RUNTIME_SHIELDING
+
+    monkeypatch.setattr("apps.alerts.utils.shield_runtime.resolve_display_timezone", lambda usernames: "UTC")
+    assert classify_shield_runtime(True, mixed, "alice", moment) == RUNTIME_OUTSIDE
+
+
 def test_serializer_includes_creator_and_runtime_status(monkeypatch):
     monkeypatch.setattr("apps.alerts.utils.shield_runtime.timezone.now", lambda: NOW)
     monkeypatch.setattr("apps.alerts.utils.shield_runtime.resolve_display_timezone", lambda usernames: "Asia/Shanghai")

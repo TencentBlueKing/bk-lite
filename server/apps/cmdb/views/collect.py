@@ -614,7 +614,7 @@ class CollectModelViewSet(AuthViewSet):
         params = dict(requests.data)
         cloud_id = requests.data["cloud_id"]
         cloud_list = NodeMgmt().cloud_region_list()
-        cloud_id_map = {i["id"]: i["name"] for i in cloud_list}
+        cloud_id_map = {i["id"]: (i.get("zone_name") or i.get("name")) for i in cloud_list}
         cloud_name = cloud_id_map.get(cloud_id)
         if not cloud_name:
             return WebUtils.response_error(error_message="cloud_id 不存在", status_code=400)

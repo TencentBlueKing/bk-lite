@@ -46,7 +46,7 @@ def test_cloudregion_tls_env_overlays_sidecar_values():
 def test_cloud_region_list_includes_created_region():
     region = _region("list-region-881")
     rows = n.cloud_region_list()
-    assert {"id": region.id, "name": "list-region-881"} in rows
+    assert {"id": region.id, "name": "list-region-881", "zone_name": "list-region-881"} in rows
 
 
 def test_get_cloud_region_envconfig_plain_and_secret_decode_fallback():

@@ -3773,6 +3773,13 @@
         "alias_name": "监控对象",
         "filterType": "params",
         "required": true
+      },
+      {
+        "name": "compact",
+        "type": "string",
+        "value": "true",
+        "alias_name": "精简结果",
+        "filterType": "fixed"
       }
     ],
     "field_schema": [
@@ -3794,6 +3801,11 @@
       {
         "key": "unit",
         "title": "单位",
+        "value_type": "string"
+      },
+      {
+        "key": "option_label",
+        "title": "选项名",
         "value_type": "string"
       }
     ]

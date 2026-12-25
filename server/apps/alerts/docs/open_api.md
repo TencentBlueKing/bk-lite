@@ -8,6 +8,8 @@
 
 屏蔽策略按业务名称 `name` 定位，不接受数据库主键；只能操作当前认证用户创建的记录，跨组织与不可见按不存在处理。创建请求含 `name`、`match_type`（`all`/`filter`）、可选 `match_rules` / `suppression_time` / `is_active`。启停请求含 `name`、`is_active`。修改请求含 `name`、`match_type` 以及对应的 `match_rules` / `suppression_time`。
 
+`suppression_time` 保持对象类型。旧调用方继续传单窗口对象：`type`、`start_time`、`end_time`，每周或每月再加 `week_month`。新调用方在同一对象里传 `windows` 数组，每段结构与单窗口对象相同。单窗口策略的回包保持单对象。多窗口策略的回包带 `windows`。直接传数组会被拒绝。省略该字段仍写成空对象，表示始终生效。
+
 | 方法 | path | 锚点 |
 |---|---|---|
 | GET | `alerts/list` | 筛选字段 |
