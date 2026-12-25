@@ -103,7 +103,7 @@ def seed_quick_filter(src_model_id: str, asst_id: str, dst_model_id: str) -> boo
         return True
     if src == "server_room" and asst == "run" and dst == "rack":
         return True
-    if src == "application" and asst == "run" and dst == "host":
+    if src == "application" and asst == "run" and dst in {"host", "k8s_workload"}:
         return True
     if dst in CLOUD_PLATFORM_MODELS and asst in {"belong", "group"} and src and src != dst:
         return True
