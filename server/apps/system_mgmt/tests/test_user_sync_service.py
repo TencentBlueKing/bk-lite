@@ -1,12 +1,13 @@
 import time
 import uuid
 from datetime import timedelta
+from threading import Barrier, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
 from django.contrib.auth.hashers import make_password
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, close_old_connections, connection, transaction
 from django.utils import timezone
 
 from apps.system_mgmt.models import (
@@ -1840,51 +1841,124 @@ def test_user_sync_run_allows_only_one_running_run_per_source(ready_integration_
         field_mapping={},
         schedule_config={},
     )
-    UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
+    running = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
 
+    assert running.running_guard == 0
     with pytest.raises(IntegrityError):
         UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
 
 
 @pytest.mark.django_db
-def test_mysql_guard_migration_rejects_duplicate_running_run_without_changing_status(ready_integration_instance):
-    from importlib import import_module
-
-    from django.apps import apps
-    from django.db import connection, models
-
-    if connection.vendor != "mysql":
-        pytest.skip("MySQL 5.7 legacy data migration contract")
-
+def test_two_finished_user_sync_runs_on_same_source_keep_id_guards(ready_integration_instance):
     source = UserSyncSource.objects.create(
-        name="source-duplicate-running-guard",
+        name="source-two-finished-guards",
         integration_instance=ready_integration_instance,
         enabled=True,
-        root_group_name="Duplicate Running Guard Root",
+        root_group_name="Two Finished Guard Root",
         business_config={"root_department_id": "0"},
         field_mapping={},
         schedule_config={},
     )
-    older = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
-    with pytest.raises(IntegrityError), transaction.atomic():
-        UserSyncRun.objects.bulk_create([UserSyncRun(source=source, status=UserSyncRunStatusChoices.RUNNING)])
-    newer = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.FAILED)
-    models.QuerySet(model=UserSyncRun, using="default").filter(pk=newer.pk).update(
-        status=UserSyncRunStatusChoices.RUNNING,
-        running_guard=None,
+
+    first = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.SUCCESS)
+    second = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.FAILED)
+    first.refresh_from_db()
+    second.refresh_from_db()
+
+    assert first.running_guard == first.id
+    assert second.running_guard == second.id
+    assert first.running_guard != second.running_guard
+
+
+@pytest.mark.django_db
+def test_user_sync_queryset_failed_update_sets_id_guard_and_allows_running_again(ready_integration_instance):
+    source = UserSyncSource.objects.create(
+        name="source-queryset-failed-guard",
+        integration_instance=ready_integration_instance,
+        enabled=True,
+        root_group_name="QuerySet Failed Guard Root",
+        business_config={"root_department_id": "0"},
+        field_mapping={},
+        schedule_config={},
+    )
+    run = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
+
+    UserSyncRun.objects.filter(pk=run.pk).update(status=UserSyncRunStatusChoices.FAILED)
+    run.refresh_from_db()
+
+    assert run.status == UserSyncRunStatusChoices.FAILED
+    assert run.running_guard == run.id
+    replacement = UserSyncRun.objects.create(source=source, status=UserSyncRunStatusChoices.RUNNING)
+    assert replacement.running_guard == 0
+
+
+@pytest.mark.django_db
+def test_disabled_source_can_record_two_create_as_terminal_failed_runs(ready_integration_instance):
+    source = UserSyncSource.objects.create(
+        name="source-two-disabled-failed",
+        integration_instance=ready_integration_instance,
+        enabled=False,
+        root_group_name="Two Disabled Failed Root",
+        business_config={"root_department_id": "0"},
+        field_mapping={},
+        schedule_config={},
     )
 
-    migration = import_module("apps.system_mgmt.migrations.0045_cross_database_running_guards")
-    schema_editor = SimpleNamespace(connection=connection)
-    with pytest.raises(RuntimeError, match="重复运行记录"):
-        migration.ensure_running_runs_unique(apps, schema_editor)
+    first = execute_user_sync(source.id)
+    second = execute_user_sync(source.id)
+    runs = list(UserSyncRun.objects.filter(source=source).order_by("id"))
 
-    older.refresh_from_db()
-    newer.refresh_from_db()
-    assert older.status == UserSyncRunStatusChoices.RUNNING
-    assert older.running_guard is True
-    assert newer.status == UserSyncRunStatusChoices.RUNNING
-    assert newer.running_guard is None
+    assert first["result"] is False
+    assert second["result"] is False
+    assert len(runs) == 2
+    assert all(run.status == UserSyncRunStatusChoices.FAILED for run in runs)
+    assert runs[0].running_guard == runs[0].id
+    assert runs[1].running_guard == runs[1].id
+
+
+@pytest.mark.django_db(transaction=True)
+def test_disabled_source_concurrent_failed_runs_both_record(ready_integration_instance):
+    if connection.vendor == "sqlite":
+        pytest.skip("sqlite locks UserSyncRun writers and cannot exercise this race")
+    for round_index in range(20):
+        source = UserSyncSource.objects.create(
+            name=f"source-concurrent-disabled-failed-{round_index}",
+            integration_instance=ready_integration_instance,
+            enabled=False,
+            root_group_name=f"Concurrent Disabled Failed Root {round_index}",
+            business_config={"root_department_id": "0"},
+            field_mapping={},
+            schedule_config={},
+        )
+        barrier = Barrier(2)
+        results = []
+        errors = []
+        source_id = source.id
+
+        def run_disabled_sync():
+            close_old_connections()
+            try:
+                barrier.wait(5)
+                results.append(execute_user_sync(source_id))
+            except Exception as error:
+                errors.append(error)
+            finally:
+                close_old_connections()
+
+        threads = [Thread(target=run_disabled_sync) for _ in range(2)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(10)
+            assert not thread.is_alive()
+
+        runs = list(UserSyncRun.objects.filter(source=source).order_by("id"))
+        assert errors == []
+        assert len(results) == 2
+        assert all(item["result"] is False for item in results)
+        assert len(runs) == 2
+        assert all(run.status == UserSyncRunStatusChoices.FAILED for run in runs)
+        assert {run.running_guard for run in runs} == {run.id for run in runs}
 
 
 @pytest.mark.django_db

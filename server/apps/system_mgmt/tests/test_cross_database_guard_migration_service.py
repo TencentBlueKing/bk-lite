@@ -195,3 +195,111 @@ def test_mysql_duplicate_running_run_preflight_can_be_fixed_and_retried(run_kind
         MigratedRun = migrated_apps.get_model("system_mgmt", model_name)
         guards = list(MigratedRun.objects.order_by("id").values_list("status", "running_guard"))
         assert guards == [("running", True), ("failed", None)]
+
+
+BOOLEAN_GUARD_TARGET = [("system_mgmt", "0063_channel_teams_bot_type")]
+INTEGER_GUARD_TARGET = [("system_mgmt", "0064_integer_sync_running_guards")]
+
+
+def _concrete_field_names(model):
+    return {field.name for field in model._meta.fields}
+
+
+def _create_boolean_guard_runs(*, run_model, owner_field, owner, statuses):
+    created = []
+    for status in statuses:
+        created.append(
+            run_model.objects.create(
+                **{
+                    owner_field: owner,
+                    "status": status,
+                    "running_guard": True if status == "running" else None,
+                    "payload": {},
+                }
+            )
+        )
+    return created
+
+
+@pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_integer_running_guard_backfill_maps_status_to_slot_and_keeps_multiple_terminals():
+    with migrated_from(connection, BOOLEAN_GUARD_TARGET, INTEGER_GUARD_TARGET) as old_apps:
+        IntegrationInstance = old_apps.get_model("system_mgmt", "IntegrationInstance")
+        UserSyncSource = old_apps.get_model("system_mgmt", "UserSyncSource")
+        UserSyncRun = old_apps.get_model("system_mgmt", "UserSyncRun")
+        IMAccountAssociation = old_apps.get_model("system_mgmt", "IMAccountAssociation")
+        IMRun = old_apps.get_model("system_mgmt", "IMNotificationSyncRun")
+
+        user_fields = _concrete_field_names(UserSyncRun)
+        im_fields = _concrete_field_names(IMRun)
+        association_fields = _concrete_field_names(IMAccountAssociation)
+        assert "source" in user_fields
+        assert "running_guard" in user_fields
+        assert "account_association" in im_fields
+        assert "channel" not in im_fields
+        assert "running_guard" in im_fields
+        assert "integration_instance" in association_fields
+
+        instance = IntegrationInstance.objects.create(
+            name="integer-guard-integration",
+            provider_key="migration-provider",
+            config={},
+            capability_status={"user_sync": "ready", "im_notification": "ready"},
+            capability_enabled={"user_sync": True, "im_notification": True},
+            team=[71],
+        )
+        source = UserSyncSource.objects.create(
+            name="integer-guard-source",
+            integration_instance=instance,
+            root_group_name="integer-guard-root",
+            field_mapping={},
+            business_config={},
+        )
+        association = IMAccountAssociation.objects.create(
+            name="integer-guard-association",
+            integration_instance=instance,
+        )
+
+        running_user, finished_user_a, finished_user_b = _create_boolean_guard_runs(
+            run_model=UserSyncRun,
+            owner_field="source",
+            owner=source,
+            statuses=("running", "success", "failed"),
+        )
+        running_im, finished_im_a, finished_im_b = _create_boolean_guard_runs(
+            run_model=IMRun,
+            owner_field="account_association",
+            owner=association,
+            statuses=("running", "success", "failed"),
+        )
+
+        new_apps = migrate_to(connection, INTEGER_GUARD_TARGET)
+        MigratedUserRun = new_apps.get_model("system_mgmt", "UserSyncRun")
+        MigratedIMRun = new_apps.get_model("system_mgmt", "IMNotificationSyncRun")
+
+        migrated_running_user = MigratedUserRun.objects.get(pk=running_user.pk)
+        migrated_finished_user_a = MigratedUserRun.objects.get(pk=finished_user_a.pk)
+        migrated_finished_user_b = MigratedUserRun.objects.get(pk=finished_user_b.pk)
+        assert migrated_running_user.running_guard == 0
+        assert migrated_finished_user_a.running_guard == finished_user_a.pk
+        assert migrated_finished_user_b.running_guard == finished_user_b.pk
+        user_terminal_guards = list(
+            MigratedUserRun.objects.filter(source_id=source.pk).exclude(status="running").values_list("running_guard", flat=True)
+        )
+        assert len(user_terminal_guards) == 2
+        assert len(set(user_terminal_guards)) == 2
+
+        migrated_running_im = MigratedIMRun.objects.get(pk=running_im.pk)
+        migrated_finished_im_a = MigratedIMRun.objects.get(pk=finished_im_a.pk)
+        migrated_finished_im_b = MigratedIMRun.objects.get(pk=finished_im_b.pk)
+        assert migrated_running_im.running_guard == 0
+        assert migrated_finished_im_a.running_guard == finished_im_a.pk
+        assert migrated_finished_im_b.running_guard == finished_im_b.pk
+        im_terminal_guards = list(
+            MigratedIMRun.objects.filter(account_association_id=association.pk)
+            .exclude(status="running")
+            .values_list("running_guard", flat=True)
+        )
+        assert len(im_terminal_guards) == 2
+        assert len(set(im_terminal_guards)) == 2
