@@ -428,6 +428,7 @@ const buildFromEvents = (events: any[], finalize = true) => {
         step_index: step.step_index,
         total_steps: step.total_steps,
         objective: step.objective,
+        openapi: step.openapi,
         status: step.status,
         toolCallIds: [...step.toolCallIds],
         reusedPriorResult: step.reusedPriorResult,

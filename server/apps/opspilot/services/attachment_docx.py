@@ -386,6 +386,11 @@ def _set_docx_table_borders(table) -> None:
 
 
 def _write_docx_row(row, cells, *, header: bool) -> None:
+    # 长表跨页时重复列名，并尽量保留每行的完整内容。
+    properties = row._tr.get_or_add_trPr()
+    properties.append(OxmlElement("w:cantSplit"))
+    if header:
+        properties.append(OxmlElement("w:tblHeader"))
     for index, cell in enumerate(row.cells):
         runs = cells[index] if index < len(cells) else []
         paragraph = cell.paragraphs[0]

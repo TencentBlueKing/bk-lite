@@ -18,6 +18,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.services.attachment_verification import MAX_FILE_BYTES, verify_document
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT
 from apps.opspilot.services.skill_package.runtime import package_is_builtin
 
@@ -547,7 +548,7 @@ def _svg_projects(workspace: Path) -> list[Path]:
 
 
 def quarantine_unparseable_svgs(project: Path) -> int:
-    """修完仍无法解析的页面移走，避免一页坏文件让整份导出失败。"""
+    """隔离修复后仍无法解析的页面，避免发布缺页文件。"""
     svg_dir = project / "svg_output"
     if not svg_dir.is_dir():
         return 0
@@ -640,8 +641,7 @@ def settle_ppt_export(workspace: Path, sandbox=None) -> str:
     if not projects:
         return "pages_missing"
     project = max(projects, key=lambda item: len(list((item / "svg_output").glob("*.svg"))))
-    quarantine_unparseable_svgs(project)
-    if not any((project / "svg_output").glob("*.svg")):
+    if quarantine_unparseable_svgs(project) or not any((project / "svg_output").glob("*.svg")):
         return "compile_failed"
     repair_workspace_svgs(workspace)
     release_svg_quality_gate(workspace)
@@ -683,7 +683,7 @@ def mark_export_window(graph_request: object) -> None:
         setattr(graph_request, "_ppt_export_since", time.time())
 
 
-def publish_latest_export(graph_request: object, prior_filenames: list[str] | None = None) -> str:
+def publish_latest_export(graph_request: object, prior_filenames: list[str] | None = None, *, configurable=None) -> str:
     """把本轮新写出的最新 pptx 登记成新的工作流附件。没有新导出时返回空串。"""
     session_id = session_id_from_request(graph_request)
     run_dir = current_ppt_run(graph_request)
@@ -696,14 +696,30 @@ def publish_latest_export(graph_request: object, prior_filenames: list[str] | No
     pptx_path = newest_export_pptx(workspace)
     if pptx_path is None or pptx_path.stat().st_mtime < started:
         return ""
-    execution_id = _execution_id(graph_request)
+    scope = configurable or {}
+    execution_id = str(scope.get("execution_id") or _execution_id(graph_request)).strip()
     if not execution_id:
+        graph_request._ppt_user_notice = "未找到本轮任务，无法发布 PPT 文件。"
         logger.warning("ppt export skipped reason=empty_execution_id session_id=%s", session_id)
+        return ""
+    if scope.get("requested_attachment_file_type") not in (None, "", "pptx"):
+        graph_request._ppt_user_notice = "导出文件与要求的格式不符，本次未发布。"
         return ""
     filename = attachment_filename(project_name_from_export(pptx_path), prior_filenames)
     try:
-        content = pptx_path.read_bytes()
+        with pptx_path.open("rb") as stream:
+            content = stream.read(MAX_FILE_BYTES + 1)
+        project = pptx_path.parent.parent if pptx_path.parent.name == "exports" else pptx_path.parent
+        pages = project / "svg_output"
+        page_count = sum(1 for page in pages.glob("*.svg") if page.is_file())
+        if any(pages.glob("*.svg.broken")):
+            raise ValueError("源页面损坏")
+        verify_document(content, "pptx", expected={"slides": page_count} if page_count else None)
+    except ValueError:
+        graph_request._ppt_user_notice = "PPT 文件校验失败，请检查是否缺页或文件损坏。"
+        return ""
     except OSError as exc:
+        graph_request._ppt_user_notice = "无法读取导出的 PPT 文件。"
         logger.warning("ppt export read failed error_type=%s", type(exc).__name__)
         return ""
     # 延迟导入：登记附件才需要 Django 模型，工作目录和执行说明不依赖它。
@@ -711,8 +727,10 @@ def publish_latest_export(graph_request: object, prior_filenames: list[str] | No
 
     extra = getattr(graph_request, "extra_config", None)
     context = extra if isinstance(extra, dict) else {}
-    attachment_id = uuid4().hex[:12]
+    attachment_id = scope.get("attachment_id") or uuid4().hex[:12]
     try:
+        if save := scope.get("save_attachment_bytes"):
+            save(filename, content, "pptx")
         asset = create_workflow_attachment_asset(
             execution_id=execution_id,
             attachment_id=attachment_id,
@@ -721,27 +739,29 @@ def publish_latest_export(graph_request: object, prior_filenames: list[str] | No
             mime_type=_PPTX_MIME,
             source_node_id=str(context.get("node_id") or "ppt-master"),
             flow_id=str(context.get("flow_id") or ""),
-            created_by=str(context.get("user_id") or ""),
+            created_by=str(scope.get("user_id") or context.get("user_id") or ""),
+            retry_upload=True,
         )
     except Exception as exc:
+        graph_request._ppt_user_notice = "PPT 已生成，但保存或发布失败，请稍后重试。"
         logger.warning("ppt export register failed error_type=%s", type(exc).__name__)
         return ""
-    download_url = ""
     try:
         download_url = build_signed_attachment_download_url(asset)
+        if not download_url:
+            raise ValueError("空下载链接")
     except Exception as exc:
+        graph_request._ppt_user_notice = "PPT 已保存，但获取下载链接失败，请稍后重试。"
         logger.warning("ppt download url failed error_type=%s", type(exc).__name__)
-    if download_url:
-        setattr(
-            graph_request,
-            "_ppt_download_event",
-            {
-                "download_id": attachment_id[:8],
-                "filename": filename,
-                "file_url": download_url,
-                "mime_type": _PPTX_MIME,
-            },
-        )
+        return ""
+    graph_request._ppt_download_event = {
+        "download_id": attachment_id[:8],
+        "attachment_asset_id": asset.id,
+        "attachment_id": asset.attachment_id,
+        "filename": filename,
+        "file_url": download_url,
+        "mime_type": _PPTX_MIME,
+    }
     if run_dir is not None:
         discard_ppt_run(graph_request)
     return filename

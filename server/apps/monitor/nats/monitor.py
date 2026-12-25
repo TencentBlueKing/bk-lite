@@ -1,4 +1,5 @@
 import ipaddress
+import math
 import re
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -723,7 +724,7 @@ def create_monitor_policy(data: dict, *args, **kwargs):
 def search_monitor_policies(*args, **kwargs):
     """按名称查询调用方组织范围内的告警策略。
 
-    策略 name 允许重名：可能返回多条（上限 200）。调用方不得假定唯一；
+    策略 name 允许重名：旧请求不带分页参数时返回前 200 条。调用方不得假定唯一；
     删除/更新等写操作必须使用返回结果中的 policy id（见 delete_monitor_policy）。
     """
     user_info = kwargs.get("user_info")
@@ -736,16 +737,24 @@ def search_monitor_policies(*args, **kwargs):
     org_ids = _nats_caller_org_ids(user_info)
     if not org_ids:
         return {"result": False, "data": [], "message": "缺少用户或组织信息", "count": 0}
-    queryset = MonitorPolicy.objects.filter(name=name, policyorganization__organization__in=list(org_ids)).distinct().order_by("id")[:200]
-    serializer = MonitorPolicySerializer(queryset, many=True)
+    legacy = kwargs.get("page") is None and kwargs.get("page_size") is None
+    try:
+        page = _normalize_positive_int(kwargs.get("page"), "page", default=1)
+        size = _normalize_positive_int(kwargs.get("page_size"), "page_size", default=200 if legacy else 20)
+    except ValueError as exc:
+        return {"result": False, "data": [], "message": str(exc), "count": 0}
+    size = min(size, 500)
+    queryset = MonitorPolicy.objects.filter(name=name, policyorganization__organization__in=list(org_ids)).distinct().order_by("id")
+    count = queryset.count()
+    start = min(count, (page - 1) * size)
+    serializer = MonitorPolicySerializer(queryset[start : start + size], many=True, context={"filter_organizations": True, "data_team_ids": org_ids})
     data = serializer.data
-    count = len(data)
     message_parts = []
     if count > 1:
         message_parts.append(f"同名策略共 {count} 条，请使用 policy_id 操作，勿假定唯一")
-    if count >= 200:
-        message_parts.append("结果已截断至上限 200 条，请缩小范围或改用 policy_id")
-    return {"result": True, "data": data, "message": "；".join(message_parts), "count": count}
+    if legacy and count > size:
+        message_parts.append("仅返回前 200 条，请传 page 和 page_size 分页查询")
+    return {"result": True, "data": data, "message": "；".join(message_parts), "count": count, "page": page, "page_size": size}
 
 
 @nats_client.register
@@ -1282,7 +1291,7 @@ def _trend_span_number(value, name: str, default: float, minimum: float, maximum
         number = float(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(f"{name} 必须是数字") from exc
-    if number < minimum or number > maximum:
+    if not math.isfinite(number) or number < minimum or number > maximum:
         raise ValueError(f"{name} 必须在 {minimum:g} 到 {maximum:g} 之间")
     return number
 
@@ -1295,6 +1304,7 @@ def _query_trend_series(
     step: str,
     *,
     monitor_obj_id="",
+    report=False,
 ) -> list[dict]:
     """按与范围查询相同的预算拉取趋势序列。
 
@@ -1327,12 +1337,40 @@ def _query_trend_series(
                 raise MetricTrendQueryError(_TREND_SUMMARY_FAILURE)
             for series in ((result or {}).get("data") or {}).get("result") or []:
                 if isinstance(series, dict):
+                    if report:
+                        labels = series.get("metric") if isinstance(series.get("metric"), dict) else {}
+                        matching = _build_metric_instance_id_candidates(labels, instance_id_keys).intersection(chunk)
+                        # 复合标签过滤可能返回不同实例的交叉组合，仅接受可唯一映射到本批授权实例的结果。
+                        series = {**series, "metric": {**labels, "instance_id": next(iter(matching)) if len(matching) == 1 else ""}}
                     merged.append(series)
             Metrics._enforce_range_response_budget(
                 {"status": "success", "data": {"result": merged}},
                 budget,
             )
     return merged
+
+
+def metric_history_scope(monitor_obj_id, metric_name, user_info):
+    permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
+    if error:
+        return None, None, error
+    try:
+        monitor_obj = MonitorObject.objects.get(id=monitor_obj_id)
+    except MonitorObject.DoesNotExist:
+        return None, None, {"result": False, "data": {}, "message": "监控对象或指标不存在"}
+    metrics = list(Metric.objects.filter(monitor_object=monitor_obj, name=metric_name).select_related("monitor_plugin").order_by("id"))
+    if not metrics:
+        return None, None, {"result": False, "data": {}, "message": "监控对象或指标不存在"}
+
+    metric_queries = []
+    for metric in metrics:
+        if not metric.query:
+            return None, None, {"result": False, "data": {}, "message": "指标查询语句为空"}
+        metric_queries.append((metric, _normalize_metric_instance_id_keys(metric, monitor_obj), metric.query))
+
+    authorized_qs = _get_authorized_instance_queryset(permission)
+    authorized = authorized_qs.filter(monitor_object=monitor_obj, is_deleted=False)
+    return metric_queries, authorized, None
 
 
 @nats_client.register
@@ -1349,6 +1387,7 @@ def summarize_metric_trend(query_data: dict, *args, **kwargs):
     if not metric_name:
         return {"result": False, "data": {}, "message": "缺少必要参数: metric"}
     try:
+        report = normalize_bool(query_data.get("report"), "report")
         lookback_days = _trend_span_number(query_data.get("lookback_days"), "lookback_days", 14, 1, 30)
         horizon_days = _trend_span_number(query_data.get("horizon_days"), "horizon_days", 7, 1, 90)
         threshold = _trend_span_number(query_data.get("threshold"), "threshold", 100, 0, 1_000_000)
@@ -1359,26 +1398,19 @@ def summarize_metric_trend(query_data: dict, *args, **kwargs):
     if not isinstance(raw_instance_ids, list):
         return {"result": False, "data": {}, "message": "instance_ids 必须是列表"}
 
-    user_info = kwargs.get("user_info", {})
-    permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
+    metric_queries, authorized, error = metric_history_scope(monitor_obj_id, metric_name, kwargs.get("user_info", {}))
     if error:
         return error
-    try:
-        monitor_obj = MonitorObject.objects.get(id=monitor_obj_id)
-    except MonitorObject.DoesNotExist:
-        return {"result": False, "data": {}, "message": "监控对象或指标不存在"}
-    metrics = list(Metric.objects.filter(monitor_object=monitor_obj, name=metric_name).select_related("monitor_plugin").order_by("id"))
-    if not metrics:
-        return {"result": False, "data": {}, "message": "监控对象或指标不存在"}
-
-    metric_queries = []
-    for metric in metrics:
-        if not metric.query:
-            return {"result": False, "data": {}, "message": "指标查询语句为空"}
-        metric_queries.append((metric, _normalize_metric_instance_id_keys(metric, monitor_obj), metric.query))
-
-    authorized_qs = _get_authorized_instance_queryset(permission)
-    authorized_map = {str(instance.id): instance for instance in authorized_qs.filter(monitor_object=monitor_obj, is_deleted=False)}
+    if report:
+        # 即便没有一条序列，授权清单和缺数清单也必须有上界。
+        if raw_instance_ids:
+            if len(raw_instance_ids) > Metrics.RANGE_QUERY_MAX_SERIES:
+                return {"result": False, "data": {}, "message": "请求实例数超过查询预算，请缩小查询范围"}
+            authorized = _limit_queryset_to_requested_instances(authorized, raw_instance_ids)
+        authorized = authorized.distinct()[: Metrics.RANGE_QUERY_MAX_SERIES + 1]
+        if len(authorized) > Metrics.RANGE_QUERY_MAX_SERIES:
+            return {"result": False, "data": {}, "message": "报告覆盖实例数超过查询预算，请缩小查询范围"}
+    authorized_map = {str(instance.id): instance for instance in authorized}
     if raw_instance_ids:
         instance_ids, unresolved = resolve_instance_storage_ids(authorized_map, raw_instance_ids)
         if not instance_ids:
@@ -1389,13 +1421,18 @@ def summarize_metric_trend(query_data: dict, *args, **kwargs):
     if not instance_ids:
         return {
             "result": True,
-            "data": summarize_trend_rows([], threshold=threshold, horizon_days=horizon_days),
+            "data": summarize_trend_rows([], threshold=threshold, horizon_days=horizon_days, report_ids=[] if report else None),
             "message": "",
         }
 
     end = time.time()
     start = end - lookback_days * 86400
-    step = "1h" if lookback_days >= 1 else "5m"
+    step = "1h"
+    if report:
+        # 先为每条允许的序列分配采样点，时间窗和截止时刻不随主机分批改变。
+        points = min(Metrics.RANGE_QUERY_MAX_POINTS_PER_SERIES, Metrics.RANGE_QUERY_MAX_TOTAL_POINTS // Metrics.RANGE_QUERY_MAX_SERIES)
+        if points >= 2:
+            step = f"{max(1, math.ceil(lookback_days * 24 / (points - 1)))}h"
     try:
         series = _query_trend_series(
             metric_queries,
@@ -1404,6 +1441,7 @@ def summarize_metric_trend(query_data: dict, *args, **kwargs):
             end,
             step,
             monitor_obj_id=monitor_obj_id,
+            report=report,
         )
     except MetricsQueryBudgetExceeded as exc:
         return _build_query_budget_failure(exc)
@@ -1412,7 +1450,11 @@ def summarize_metric_trend(query_data: dict, *args, **kwargs):
     except Exception:
         logger.exception("metric trend summary failed monitor_obj_id=%s", monitor_obj_id)
         return {"result": False, "data": {}, "message": _TREND_SUMMARY_FAILURE}
-    data = summarize_trend_rows(series, threshold=threshold, horizon_days=horizon_days)
+    data = summarize_trend_rows(series, threshold=threshold, horizon_days=horizon_days, report_ids=instance_ids if report else None)
+    if report:
+        data["partial"] = data["partial"] or bool(unresolved)
+        data["as_of"] = int(end)
+        data["sample_step"] = step
     data["lookback_days"] = lookback_days
     data["instance_count"] = len(instance_ids)
     if unresolved:
@@ -1467,13 +1509,11 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
     metrics = (
         Metric.objects.filter(monitor_object=monitor_obj)
         .select_related("metric_group", "monitor_plugin")
-        .order_by("metric_group__sort_order", "sort_order")
+        .order_by("metric_group__sort_order", "sort_order", "id")
     )
-    if only_with_data:
-        total_count = metrics.count()
-        start = (page - 1) * page_size
-        end = start + page_size
-        metrics = metrics[start:end]
+    total_count = metrics.count()
+    start = min(total_count, (page - 1) * page_size)
+    metrics = metrics[start : start + page_size]
 
     query_by_metric_id = {}
     query_has_data = {}
@@ -1546,16 +1586,10 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
         "data": {
             "monitor_obj_id": str(monitor_obj.id),
             "instance_id": instance_id,
-            **(
-                {
-                    "count": total_count,
-                    "page": page,
-                    "page_size": page_size,
-                    "items": result_metrics,
-                }
-                if only_with_data
-                else _paginate_items(result_metrics, page, page_size)
-            ),
+            "count": total_count,
+            "page": page,
+            "page_size": page_size,
+            "items": result_metrics,
         },
         "message": "",
     }
@@ -1643,9 +1677,9 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     if alert_type_values:
         queryset = queryset.filter(alert_type__in=alert_type_values)
 
-    ordered_queryset = queryset.order_by("-start_event_time", "-created_at")
+    ordered_queryset = queryset.order_by("-start_event_time", "-created_at", "-id")
     total_count = ordered_queryset.count()
-    start = (page - 1) * page_size
+    start = min(total_count, (page - 1) * page_size)
     end = start + page_size
     items = [_build_monitor_alert_segment(alert) for alert in ordered_queryset[start:end]]
     return {
@@ -1821,12 +1855,12 @@ def _attach_active_alert_metric_names(items):
         item["metric_name"] = resolve_alert_metric_name(policies.get(policy_id) or {}, metrics_by_id)
 
 
-def _build_active_alert_items(queryset, authorized_instances, limit, order):
+def _build_active_alert_items(queryset, authorized_instances, limit, order, *, offset=0):
     severity_order = order == "severity"
     reference_now = timezone.now() if severity_order else None
-    alerts = order_severity_queryset(queryset) if severity_order else queryset.order_by("-start_event_time", "-created_at")
+    alerts = order_severity_queryset(queryset) if severity_order else queryset.order_by("-start_event_time", "-created_at", "-id")
     items = []
-    for alert in alerts[:limit]:
+    for alert in alerts[offset : offset + limit]:
         item = _build_monitor_alert_segment(alert)
         instance = authorized_instances.get(str(alert.monitor_instance_id))
         item["monitor_obj_id"] = str(instance.monitor_object_id) if instance else None
@@ -1873,6 +1907,9 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
 
     try:
         limit, instance_ids, level_values, alert_type_values, order = _parse_latest_active_alerts_query(query_data)
+        page = _normalize_positive_int(query_data.get("page"), "page", default=1)
+        page_size = _normalize_positive_int(query_data.get("page_size"), "page_size", default=limit)
+        page_size = min(page_size, limit if "limit" in query_data else 500)
     except ValueError as exc:
         return {"result": False, "data": [], "message": str(exc)}
 
@@ -1894,6 +1931,8 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
         instance_ids,
     )
     if filter_error:
+        if filter_error.get("result") is True:
+            filter_error["data"].update(page=page, page_size=page_size)
         return filter_error
 
     accessible_policy_qs, policy_error = _get_nats_accessible_policy_queryset(user_info)
@@ -1914,11 +1953,14 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
         queryset = queryset.filter(alert_type__in=alert_type_values)
 
     total_count = queryset.count()
-    items = _build_active_alert_items(queryset, authorized_instances, limit, order)
+    offset = min(total_count, (page - 1) * page_size)
+    items = _build_active_alert_items(queryset, authorized_instances, page_size, order, offset=offset)
     return {
         "result": True,
         "data": {
             "count": total_count,
+            "page": page,
+            "page_size": page_size,
             "max_level": _max_monitor_alert_level(queryset.values_list("level", flat=True)) if total_count else None,
             "items": items,
             "instance_summaries": _build_active_alert_instance_summaries(queryset, filtered_instance_ids),

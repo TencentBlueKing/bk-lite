@@ -179,6 +179,20 @@ def test_explicit_latest_alerts_stay_newest_ten_and_omit_duration_text(monkeypat
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("order", ["severity", "latest"])
+def test_active_alert_pages_follow_the_full_authorized_order(monkeypatch, order):
+    policy, instance, _ = _seed()
+    _patch_scope(monkeypatch, policy, instance)
+    actor = {"user": "overview-user", "team": 1}
+    expected = monitor_nats.query_latest_active_alerts({"order": order, "limit": 100}, user_info=actor)["data"]["items"]
+    pages = [monitor_nats.query_latest_active_alerts({"order": order, "page": p, "page_size": 10}, user_info=actor)["data"] for p in (1, 2, 3)]
+    assert [len(page["items"]) for page in pages] == [10, 9, 0]
+    assert [item["id"] for page in pages for item in page["items"]] == [item["id"] for item in expected]
+    assert [page["page"] for page in pages] == [1, 2, 3]
+    assert all(page["count"] == 19 and page["page_size"] == 10 for page in pages)
+
+
+@pytest.mark.django_db
 def test_severity_order_formats_local_start_time(monkeypatch):
     from django.test import override_settings
 

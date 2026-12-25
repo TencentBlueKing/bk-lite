@@ -5,7 +5,7 @@ import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {Dropdown, Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
 import {HistoryOutlined, DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
-import { ChatMarkdownBody, ConversationActions, ConversationEdit, ConversationComposer, ConversationReceipt, ConversationFollow, ConversationEmpty, timelineAnswer, ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
+import { FileDeliveryStatus, ChatMarkdownBody, ConversationActions, ConversationEdit, ConversationComposer, ConversationReceipt, ConversationFollow, ConversationEmpty, timelineAnswer, ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
 import '@bk-lite/chat-content/style.css';
 import useApiClient from '@/utils/request';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
@@ -339,7 +339,17 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     card?.scrollIntoView?.({ block: 'nearest' });
   };
 
-  const displayMessages = useMemo(() => applyAnsweredUserChoices(messages), [messages]);
+  const { turnFor } = run;
+  const displayMessages = useMemo(() => applyAnsweredUserChoices(messages).map(msg => {
+    const turn = runEnabled && msg.role === 'bot' ? turnFor(msg.id) : undefined;
+    const file = turn?.file_delivery;
+    if (!turn || !file) return msg;
+    const downloads = file.status === 'ready' && file.filename && file.file_url ? [{
+      download_id: String(file.attachment_asset_id), filename: file.filename, file_url: file.file_url,
+      mime_type: 'application/octet-stream', received_at: turn.created_at,
+    }] : [];
+    return { ...msg, reportFileDownloads: downloads };
+  }), [messages, runEnabled, turnFor]);
 
   // Parse links with proper HTML escaping
   const parseReferenceLinks = useCallback((content: string) => {
@@ -1390,13 +1400,15 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
                 <div key={msg.id} data-conversation-message={runEnabled || undefined} data-chat-turn-message={msg.id} className="group flex flex-col items-start w-full text-[13px] leading-relaxed text-[var(--color-text-1)]">
                   <div className="w-full">
                     {(!isEmptyMessage || !isCurrentBotLoading) && renderContent(msg)}
+                    {turn?.file_delivery && <FileDeliveryStatus file={turn.file_delivery}
+                      disabled={actionsBusy} onRetry={mode === 'chat' ? () => run.retryFile(turn) : undefined} />}
                   </div>
                   {runEnabled && mode === 'chat' && (completed || turn?.status === 'stopped' || turn?.status === 'failed') && (
                     <ConversationActions role="assistant" disabled={actionsBusy} latest={lastMessage?.id === msg.id}
                       text={timelineAnswer(msg.content, msg.timeline).replace(/<!--(CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):[^>]+-->/g, '').trim()}
                       feedback={turn?.feedback} onFeedback={completed ? value => run.feedback(msg.id, value) : undefined}
                       onFork={completed ? () => void branchFrom(msg) : undefined}
-                      onRetry={turn?.status === 'failed' && canEdit && turn.can_replay && lastQuestion?.id === turn.client_id
+                      onRetry={turn?.status === 'failed' && !turn.file_delivery && canEdit && turn.can_replay && lastQuestion?.id === turn.client_id
                         ? () => void sendEdited(turn.client_id, turn.message) : undefined} />
                   )}
                   {!runEnabled && !isCurrentBotLoading && mode === 'chat' && (
@@ -1421,7 +1433,7 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
         {mode === 'chat' && (
           <div className={`flex-shrink-0 pt-2 ${runEnabled ? 'relative bk-conversation-footer' : ''}`}>
             {runEnabled && <ConversationFollow key={run.sessionId} scroller={chatContentRef} revision={messages} />}
-            <SessionFileBar files={collectSessionFiles(messages)} />
+            <SessionFileBar files={collectSessionFiles(displayMessages)} />
             <ChatTurnStatus
               state={showInlineStatus ? null : turnStatus}
               onViewProcess={hasTurnProcess ? viewTurnProcess : undefined}

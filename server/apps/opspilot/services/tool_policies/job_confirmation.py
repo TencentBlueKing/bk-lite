@@ -737,27 +737,45 @@ async def resolve_job_reply(text, options, arguments, model, *, allow_model_conf
     return classified.intent
 
 
-def saved_http_arguments(pending):
-    """恢复确认卡上保存的方法、路径和正文。正文变化后不能沿用这张卡。"""
-    marker = pending.get("job_confirmation") if isinstance(pending, dict) else None
-    if not isinstance(marker, dict):
+def saved_http_arguments(pending, config):
+    """只接受当前调用者在本会话提交的卡片。请求正文仅从服务端缓存恢复。"""
+    from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
+    from apps.opspilot.services.job_tool_service import JobToolError, job_confirmation_decision, session_context
+    from apps.opspilot.services.openapi_confirm import claim_confirmation, load_pending, needs_confirm, request_fingerprint
+    from apps.opspilot.services.openapi_job_session import same_scope
+    from apps.opspilot.utils.pending_question import job_confirmation_owner
+
+    marker = pending["job_confirmation"]
+    scope = config["configurable"]
+    owner = job_confirmation_owner(scope.get("caller_identity"))
+    invalid = "确认已失效，请重新生成确认卡。"
+    if not owner or marker.get("owner") != owner or not marker.get("id") or marker.get("choice_id") != pending.get("choice_id"):
+        raise ValueError(invalid)
+    try:
+        user, key, _ = session_context(config)
+    except JobToolError as exc:
+        raise ValueError(invalid) from exc
+    saved = load_pending(user["user"], user["domain"], key)
+    if saved.get("id") != marker["id"] or not same_scope(saved, resolve_rpc_user_info(config, "OpenAPI")):
+        raise ValueError(invalid)
+    method, path, body = saved["method"], saved["path"], saved["body"]
+    if not needs_confirm(method, path) or request_fingerprint(method, path, body) != saved["fingerprint"]:
+        raise ValueError(invalid)
+    options = pending.get("options") or []
+    text = (scope.get("choice_reply_text") or "").strip()
+    if saved["options"] != [opt["label"] for opt in options]:
+        raise ValueError(invalid)
+    if scope.get("choice_id"):
+        if scope["choice_id"] != marker["choice_id"] or not any(o["key"] == scope.get("choice_option") and o["label"] == text for o in options):
+            raise ValueError(invalid)
+    decision = job_confirmation_decision(text, options)
+    if decision == "cancel":
+        if not claim_confirmation(marker["id"]):
+            raise ValueError(invalid)
         return None
-    if marker.get("method") and marker.get("path") and isinstance(marker.get("body"), dict):
-        return {"method": marker["method"], "path": marker["path"], "body": marker["body"]}
-    proposal_id = marker.get("id")
-    if not proposal_id:
-        return None
-    call_id = None
-    for message in reversed(deserialize_evidence(pending.get("evidence_messages"))):
-        if isinstance(message, ToolMessage) and message.name == "openapi_http" and isinstance(message.artifact, dict):
-            confirmation = message.artifact.get("job_confirmation") or {}
-            if confirmation.get("id") == proposal_id:
-                call_id = message.tool_call_id
-        elif call_id and isinstance(message, AIMessage):
-            for call in message.tool_calls:
-                if call["id"] == call_id and call["name"] == "openapi_http":
-                    return dict(call.get("args") or {})
-    return None
+    if decision != "confirm" or (saved["stage"] == "danger" and text not in {options[0]["label"], "1", "一"}):
+        raise ValueError("没有收到明确确认，未提交请求。请重新发起并核对确认卡。")
+    return {"method": method, "path": path, "body": {k: v for k, v in body.items() if k != "confirm_token"}}
 
 
 def saved_job_arguments(pending):

@@ -58,12 +58,33 @@ def _job_targets(configurable, evidence):
     return list(configurable.get("_unselected_job_targets") or [])
 
 
+def _is_confirmation(args: AskUserInput) -> bool:
+    if args.question_type == "confirm":
+        return True
+    if args.question_type not in {"single_select", "multi_select"} or not args.options:
+        return False
+
+    options = {option.strip() for option in args.options if option.strip()}
+    values = {option.casefold() for option in options}
+    if len(values) != 2:
+        return False
+    binary, _ = choice_options("confirm", None)
+    if values in ({item["label"] for item in binary}, {item["key"] for item in binary}):
+        return True
+
+    from apps.opspilot.services.job_tool_service import is_job_confirmation_options
+
+    return is_job_confirmation_options(options)
+
+
 def guard_rejection(call: Any, configurable: dict[str, Any], messages=None) -> str:
     try:
         args = AskUserInput.model_validate(_tool_call_args(call))
     except ValidationError:
         return "请提供完整的问句和有效的提问类型。"
     question, question_type, options = args.question, args.question_type, args.options
+    if configurable.get("_http_confirmation_available") and _is_confirmation(args):
+        return "执行确认由平台生成。请按授权接口的字段提交草稿，缺少必要参数时只询问缺失的信息。"
     if not question.strip():
         return "请提供完整的问句。"
     selected_target = configurable.get("_selected_job_target")
@@ -156,6 +177,8 @@ def _apply_job_target_display(request, target_options):
 def _approval_metadata(request_payload, confirmation_id, owner, result):
     marker = {"id": confirmation_id, "choice_id": request_payload["choice_id"], "owner": owner}
     artifact = result.artifact if result is not None and isinstance(result.artifact, dict) else {}
+    if result is not None and result.name == "openapi_http":
+        marker["tool_name"] = result.name
     tool_marker = artifact.get("job_confirmation") or {}
     timeout = tool_marker.get("timeout")
     if type(timeout) is int and timeout > 0:
@@ -203,7 +226,7 @@ def finalize_user_choice(
     targets = _job_targets(configurable, evidence) if target_candidates is None else target_candidates
     requested_targets = (existing_result.artifact or {}).get("job_target_options") if existing_result else None
     node_type = job_target_node_type(configurable)
-    if requested_targets and node_type:
+    if requested_targets and (node_type or existing_result.name == "openapi_http"):
         # 脚本工具可以根据清单再次提出目标选择，候选范围仍以当前原始任务与授权清单的类型为准。
         inventory = {(target["source"], target["id"]): target for target in targets}
         requested_targets = targets_of_node_type((inventory.get((target["source"], target["id"]), target) for target in requested_targets), node_type)
@@ -322,7 +345,7 @@ def finalize_tool_question(*, messages: list, config: Any) -> AIMessage | None:
         request = tool_input_request(result)
         if request is None:
             continue
-        if result.name == "job_mgmt_run_custom" and "job_confirmation" in result.artifact:
+        if result.name in {"job_mgmt_run_custom", "openapi_http"} and "job_confirmation" in (result.artifact or {}):
             job_confirmation_id = request["id"]
             selected = (result, request)
             break

@@ -11,6 +11,7 @@ import {
   type ConversationEndpoint,
   type ConversationObserver,
   type ConversationPage,
+  type ConversationRun,
   type RunCommand,
 } from './conversationRun';
 
@@ -43,16 +44,32 @@ export function useConversationRun(options: RunOptions) {
   const waiting = page.runs.find(run => run.status === 'waiting');
   const requestedSession = endpoint?.entry === 'platform' ? endpoint.sessionId : selectedSession;
   const scope = endpoint && [endpoint.entry, endpoint.targetId, requestedSession].join(':');
+  const [expiryTick, setExpiryTick] = useState(0);
   const turns = useMemo(() => {
     const result = new Map<string, ConversationPage['runs'][number]>();
-    for (const turn of page.runs) {
+    const now = Math.max(expiryTick, Date.now());
+    for (const row of page.runs) {
+      const file = row.file_delivery;
+      const turn: ConversationRun = file && file.expires_at <= now
+        ? { ...row, file_delivery: { ...file, status: 'expired', can_retry: false, file_url: undefined } }
+        : row;
       result.set(turn.id, turn);
       result.set(turn.client_id, turn);
       if (turn.user_message_id != null) result.set(String(turn.user_message_id), turn);
       if (turn.assistant_message_id != null) result.set(String(turn.assistant_message_id), turn);
     }
     return result;
-  }, [page.runs]);
+  }, [page.runs, expiryTick]);
+  const turnFor = useCallback((id: string) => turns.get(id), [turns]);
+  useEffect(() => {
+    const now = Date.now();
+    const deadline = page.runs.reduce((earliest, { file_delivery: file }) =>
+      file && file.status !== 'expired' && file.expires_at > expiryTick
+        ? Math.min(earliest, file.expires_at) : earliest, Infinity);
+    if (!Number.isFinite(deadline)) return;
+    const timer = setTimeout(() => setExpiryTick(Date.now()), Math.max(0, deadline - now));
+    return () => clearTimeout(timer);
+  }, [page.runs, expiryTick]);
 
   useEffect(() => {
     const first = latest.current.endpoint;
@@ -73,11 +90,11 @@ export function useConversationRun(options: RunOptions) {
     let pending: SubmitCommand | undefined;
     let pendingFork: ForkCommand | undefined;
 
-    const schedule = (delay: number) => {
+    const schedule = (delay: number, refreshLinks = false) => {
       clearTimeout(timer);
-      if (!disposed) timer = setTimeout(() => void request({ action: 'state' }), delay);
+      if (!disposed) timer = setTimeout(() => void request({ action: 'state' }, refreshLinks), delay);
     };
-    const request = async (command: RunCommand): Promise<RequestResult> => {
+    const request = async (command: RunCommand, refreshLinks = false): Promise<RequestResult> => {
       const writing = command.action !== 'state';
       if (disposed || changing || (writing && !initialized)) return false;
       clearTimeout(timer);
@@ -133,7 +150,20 @@ export function useConversationRun(options: RunOptions) {
         readFailed = false;
         retryDelay = 1000;
         if (next.has_more) schedule(0);
-        else if (next.runs.some(activeRun) || (!next.paused && next.runs.some(run => run.status === 'queued'))) schedule(500);
+        else if (next.runs.some(item => activeRun(item) || (item.file_delivery?.status === 'retrying' && item.file_delivery.expires_at > Date.now()))
+          || (!next.paused && next.runs.some(run => run.status === 'queued'))) schedule(500);
+        else {
+          // Refresh a short-lived signature once, one minute before it expires.
+          // A stale response must not turn an idle conversation into a polling loop.
+          const now = Date.now();
+          let refreshAt = Infinity;
+          for (const { file_delivery: file } of next.runs) {
+            if (file?.status !== 'ready' || !file.url_expires_at || file.url_expires_at >= file.expires_at) continue;
+            const at = file.url_expires_at - 60000;
+            if (at > now) refreshAt = Math.min(refreshAt, at);
+          }
+          if (Number.isFinite(refreshAt)) schedule(refreshAt - now, true);
+        }
         return next;
       } catch (reason) {
         if (disposed || reader !== controller) return false;
@@ -142,7 +172,7 @@ export function useConversationRun(options: RunOptions) {
         if (rejected && command.action === 'fork') pendingFork = undefined;
         if (rejected && (command.action === 'steer' || command.action === 'submit')) pending = undefined;
         setError(rejected ? reason.message : latest.current.unavailable);
-        if (!rejected || writing) {
+        if (!refreshLinks && (!rejected || writing)) {
           schedule(rejected ? 0 : retryDelay);
           if (!rejected) retryDelay = Math.min(15000, retryDelay * 2);
         }
@@ -194,6 +224,11 @@ export function useConversationRun(options: RunOptions) {
     });
     return result || undefined;
   }, []);
+  const retryFile = useCallback((turn: ConversationRun) => {
+    const file = turn.file_delivery;
+    if (file?.status !== 'failed' || !file.can_retry || file.expires_at <= Date.now()) return;
+    void control.current({ action: 'retry_file', run_id: turn.id, version: turn.version });
+  }, []);
   const feedback = useCallback(async (id: string, value: 'like' | 'dislike' | null) => {
     if (!await control.current({ action: 'feedback', run_id: id, feedback: value })) {
       throw new Error('Feedback was not saved');
@@ -239,7 +274,7 @@ export function useConversationRun(options: RunOptions) {
   return {
     ready, busy, error, active, waiting, submit, steer, stop, queue, receipts: turnReceipts(page),
     fork, feedback, openSession, sessions: page.sessions || [], sessionId: page.session_id,
-    turnFor: (messageId: string) => turns.get(messageId),
+    turnFor, retryFile,
     clear: () => control.current({ action: 'clear' }).then(Boolean),
   };
 }

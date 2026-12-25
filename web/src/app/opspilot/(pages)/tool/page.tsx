@@ -21,6 +21,7 @@ import type { SkillPackage } from '@/app/opspilot/types/skill';
 import VariableList from '@/app/opspilot/components/tool/variableList';
 import UrlInputWithButton from '@/app/opspilot/components/tool/urlInputWithButton';
 import SkillPackageDetailDrawer from '@/app/opspilot/components/tool/SkillPackageDetailDrawer';
+import PlatformActionHelp from '@/app/opspilot/components/tool/PlatformActionHelp';
 import AssetTagFilterBar from '@/app/opspilot/components/tool/assetTagFilterBar';
 import Icon from '@/components/icon';
 import UnifiedOpsCard from '@/app/opspilot/components/unified-ops-card';
@@ -28,6 +29,8 @@ import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { collectTagChips, filterTaggedAssets, normalizeUserTags } from '@/app/opspilot/utils/assetTagFilter';
 import { McpAuthTokenField } from '@/app/opspilot/components/skill/toolCredentialPicker';
+
+const isPlatformAction = (tool: Tool | null) => tool?.is_build_in && tool.name === 'openapi_http';
 
 const ToolListPage: React.FC = () => {
   const { useForm } = Form;
@@ -469,6 +472,7 @@ const ToolListPage: React.FC = () => {
         : 'streamable_http';
       form.setFieldsValue({
         ...tool,
+        name: tool?.is_build_in ? tool.display_name || tool.name : tool?.name,
         url: tool?.params?.url,
         transport: transportValue,
         team: tool ? tool.team : [selectedGroup?.id],
@@ -791,14 +795,16 @@ const ToolListPage: React.FC = () => {
           <div className="w-96 border-l border-[var(--color-border)] pl-4 flex flex-col h-full">
             <div className="mb-3 flex items-center justify-between">
               <span className="font-semibold text-base">{t('tool.availableTools')}</span>
-              {availableTools.length > 0 && (
+              {!isPlatformAction(selectedTool) && availableTools.length > 0 && (
                 <span className="text-xs text-gray-500 bg-[var(--color-fill-1)] px-2 py-1 rounded">
                   {t('common.total')} {availableTools.length} {t('tool.items')}
                 </span>
               )}
             </div>
             <div className="flex-1 max-h-full overflow-y-auto space-y-3">
-              {fetchingTools ? (
+              {isPlatformAction(selectedTool) ? (
+                <PlatformActionHelp />
+              ) : fetchingTools ? (
                 <>
                   {[1, 2, 3].map((i) => (
                     <div key={i} className="p-3 bg-[var(--color-fill-1)] border border-[var(--color-border)] rounded-lg animate-neutral-pulse">
@@ -922,7 +928,7 @@ const ToolListPage: React.FC = () => {
         onClose={() => setSelectedSkillAssetForDetail(null)}
       />
       <Drawer
-        title={selectedToolForDetail ? `${t('tool.title')} - ${selectedToolForDetail.name}` : t('common.viewDetails')}
+        title={selectedToolForDetail ? `${t('tool.title')} - ${selectedToolForDetail.display_name || selectedToolForDetail.name}` : t('common.viewDetails')}
         placement="right"
         onClose={() => setSelectedToolForDetail(null)}
         open={!!selectedToolForDetail}
@@ -942,7 +948,9 @@ const ToolListPage: React.FC = () => {
               </div>
             </div>
 
-            {selectedToolForDetail.tools && selectedToolForDetail.tools.length > 0 && (
+            {isPlatformAction(selectedToolForDetail) ? (
+              <PlatformActionHelp />
+            ) : selectedToolForDetail.tools && selectedToolForDetail.tools.length > 0 && (
               <div>
                 <div className="mb-3 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-[var(--text-color-1)]">{t('tool.availableTools')}</h3>

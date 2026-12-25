@@ -535,3 +535,60 @@ def test_rejected_script_only_logs_bounded_identifiers(tenant, endpoint, caplog,
         f"target_count=25 target_ids={ids[:20]} reason={result['message']}"
     )
     assert sentinel not in caplog.text
+
+
+@pytest.mark.parametrize("collision", [False, True])
+def test_retrying_script_keeps_the_original_execution(tenant, miss_first_job_replay, collision):
+    body = _execute_body(tenant, idempotency_key="first-request")
+    with (
+        patch("apps.job_mgmt.nats_api.DangerousChecker.check_command", return_value=MagicMock(can_execute=True, forbidden=[])),
+        patch("apps.job_mgmt.nats_api.execute_script_task.delay") as delay,
+    ):
+        delay.return_value.id = "celery-replay"
+        first = APIClient().post(EXECUTE_URL, body, format="json", **_auth(tenant))
+        if collision:
+            miss_first_job_replay()
+        repeated = APIClient().post(EXECUTE_URL, body, format="json", **_auth(tenant))
+        changed = APIClient().post(EXECUTE_URL, {**body, "script_content": "echo changed"}, format="json", **_auth(tenant))
+        denied = APIClient().post(EXECUTE_URL, body, format="json", **_other_auth(tenant))
+    assert denied.status_code == 403
+    assert changed.json()["data"] == repeated.json()["data"]
+    assert JobExecution.objects.get().script_content == body["script_content"]
+    assert first.status_code == repeated.status_code == 200
+    assert first.json()["data"]["task_id"] == repeated.json()["data"]["task_id"]
+    assert repeated.json()["data"]["idempotent_replay"] is True
+    delay.assert_called_once()
+
+
+def test_async_script_replays_submission_key_without_replacing_callback(tenant):
+    body = _async_body(tenant, idempotency_key="async-request")
+    with (
+        patch("apps.job_mgmt.nats_api.DangerousChecker.check_command", return_value=MagicMock(can_execute=True, forbidden=[])),
+        patch("apps.job_mgmt.nats_api.execute_script_task.delay") as delay,
+        patch("apps.job_mgmt.nats_api.SSRFValidator.validate_callback"),
+    ):
+        delay.return_value.id = "celery-async-replay"
+        first = APIClient().post(ASYNC_EXECUTE_URL, body, format="json", **_auth(tenant))
+        body["callback_context"]["callback_token"] = "different-callback"
+        replay = APIClient().post(ASYNC_EXECUTE_URL, body, format="json", **_auth(tenant))
+    assert first.status_code == replay.status_code == 200
+    assert first.json()["data"] == replay.json()["data"]
+    execution = JobExecution.objects.get(pk=first.json()["data"]["execution_id"])
+    assert execution.async_callback_context["callback_token"] == "tok-async-1"
+    delay.assert_called_once()
+
+
+def test_same_submission_key_is_independent_in_different_teams(tenant):
+    body = _execute_body(tenant, idempotency_key="same")
+    other = {**body, "target_list": [{"target_id": tenant.other_target.pk}]}
+    with (
+        patch("apps.job_mgmt.nats_api.DangerousChecker.check_command", return_value=MagicMock(can_execute=True, forbidden=[])),
+        patch("apps.job_mgmt.nats_api.execute_script_task.delay") as delay,
+    ):
+        delay.return_value.id = "celery-test"
+        first = APIClient().post(EXECUTE_URL, body, format="json", **_auth(tenant))
+        second = APIClient().post(EXECUTE_URL, other, format="json", **_other_auth(tenant))
+    assert first.status_code == second.status_code == 200
+    assert JobExecution.objects.get(pk=first.json()["data"]["task_id"]).team == [tenant.team.pk]
+    assert JobExecution.objects.get(pk=second.json()["data"]["task_id"]).team == [tenant.other_team.pk]
+    assert delay.call_count == 2

@@ -1,4 +1,4 @@
-import { AgentStepProgress, BrowserStepProgress, ChatMarkdown, ConversationActions, ConversationEdit, ContentCards, ExecutionPlanPanel, type ContentCardsProps } from '@bk-lite/chat-content/ui';
+import { FileDeliveryStatus, type FileDelivery, AgentStepProgress, BrowserStepProgress, ChatMarkdown, ConversationActions, ConversationEdit, ContentCards, ExecutionPlanPanel, type ContentCardsProps } from '@bk-lite/chat-content/ui';
 import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
 import { stripChoicePromptFromContent } from '@bk-lite/chat-content/userChoiceOptions';
 import '@bk-lite/chat-content/style.css';
@@ -13,7 +13,7 @@ import { getContentChunks, splitMessageContent } from '../contentChunks';
 import { ToolCallGroup } from './ToolCallGroup';
 import { AttachmentDownloadCards } from './AttachmentDownloadCard';
 import type { PlannedExecutionActivity, PlannedExecutionStepData } from '../plannedExecution';
-import { attachmentDownloadsFromToolCalls } from '../sessionFiles';
+import { collectSessionAttachmentFiles } from '../sessionFiles';
 import { stripWebchatChoiceDump, type WebchatChoiceValue } from '../choiceDisplay';
 import { WikiMaterialWriteCards } from './WikiMaterialWriteCards';
 import { WC } from '../chrome';
@@ -128,6 +128,8 @@ function StoredAttachmentCards({
 
 interface MessageBubbleProps {
   inline?: boolean;
+  fileDelivery?: FileDelivery;
+  onRetryFile?: () => void;
   receipt?: React.ReactNode;
   inlineActions?: {
     latest: boolean;
@@ -205,7 +207,7 @@ function AnsweredChoice({ value }: { value: WebchatChoiceValue }) {
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
-  ({ message, inline, inlineActions, receipt, isStreaming, isAnalyzingToolResult, executionActivity, planRevealRequest, onFeedback, contentReadOnly, awaitingChoice, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
+  ({ message, inline, fileDelivery, onRetryFile, inlineActions, receipt, isStreaming, isAnalyzingToolResult, executionActivity, planRevealRequest, onFeedback, contentReadOnly, awaitingChoice, activeChoiceId, onApproval, onChoice, onSendMessage, isLastBotMessage, fillWidth, onRegenerate, onCopy, onDelete, loadAttachment, showWikiMaterialWrites }) => {
     const t = useTranslator();
     const isBot = message.sender === 'bot';
     const persistedId = message.persistedMessageId;
@@ -283,7 +285,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       );
     };
 
-    const { agentStepProgress, browserStepsHistory, plannedExecutionStatus, ...contentState }: ContentCardsProps['state'] = message.metadata || {};
+    const { agentStepProgress, browserStepsHistory, plannedExecutionStatus, reportFileDownloads, ...contentState }: ContentCardsProps['state'] = message.metadata || {};
     const choiceValue = message.metadata?.userChoice as WebchatChoiceValue | undefined;
     const wikiWrites = Array.isArray(message.metadata?.wikiMaterialWrites)
       ? message.metadata.wikiMaterialWrites.filter((item): item is { material_id: number; phase: string; summary: string } => {
@@ -323,7 +325,8 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
       : [];
     const plannedToolIds = new Set(plannedSteps.flatMap((step) => step.toolCallIds));
     const visibleTools = allToolCalls.filter(tool => tool.name !== 'generate_attachment_file' || plannedToolIds.has(tool.id));
-    const downloads = attachmentDownloadsFromToolCalls(allToolCalls);
+    const downloads = collectSessionAttachmentFiles([{ ...message, fileDelivery }]);
+    const embeddedReports = !fileDelivery && reportFileDownloads?.filter(file => file.content_base64 && !file.file_url);
     const waitingForConfirmation = Boolean(awaitingChoice || (!contentReadOnly && contentState.approvalRequests?.some(request => request.status === 'pending')));
     const phase = plannedExecutionStatus?.phase;
     const planning = isStreaming && (phase === 'planning' || phase === 'replanning') ? phase : undefined;
@@ -360,10 +363,11 @@ export const MessageBubble: React.FC<MessageBubbleProps> = React.memo(
         </ExecutionPlanPanel>
         {answerChunks.map((chunk, index) => renderBotAnswer(chunk, `text-${index}`))}
         <div className={waitingForConfirmation ? undefined : 'contents'} data-chat-confirmation={waitingForConfirmation || undefined} tabIndex={waitingForConfirmation ? -1 : undefined}>
-          <ContentCards state={contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
+          <ContentCards state={embeddedReports ? { ...contentState, reportFileDownloads: embeddedReports } : contentState} content={typeof message.content === 'string' ? message.content : ''} readOnly={contentReadOnly} activeChoiceId={activeChoiceId} onApproval={onApproval} onChoice={onChoice} onSendMessage={onSendMessage} />
         </div>
         {showWikiMaterialWrites ? <WikiMaterialWriteCards writes={wikiWrites} /> : null}
         <AttachmentDownloadCards files={downloads} />
+        {fileDelivery && <FileDeliveryStatus file={fileDelivery} onRetry={onRetryFile} disabled={inlineActions?.disabled} />}
         {choiceValue?.answered ? <AnsweredChoice value={choiceValue} /> : null}
       </div>
     );

@@ -1,11 +1,12 @@
 """Job Management NATS API - 用于数据权限规则"""
 
 import hashlib
+import json
 import os
 from datetime import timedelta
 
 from django.apps import apps
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import ValidationError
@@ -20,6 +21,7 @@ from apps.core.utils.time_util import parse_rfc3339_range_utc
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.job_mgmt.constants import CallbackType, ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
+from apps.job_mgmt.openapi_responses import TaskAcceptedResponseSerializer
 from apps.job_mgmt.openapi_serializers import FileDistributeRequestSerializer
 from apps.job_mgmt.services.ansible_callback_service import handle_ansible_task_callback
 from apps.job_mgmt.services.celery_dispatch import dispatch_celery_task
@@ -252,6 +254,14 @@ def _reject_if_workflow_execution_terminated(workflow_execution_id: str) -> str 
     return None
 
 
+def openapi_submit_key(operation, team_id, user_info, key):
+    if not key:
+        return ""
+    actor = user_info or {}
+    scope = [operation, team_id, actor.get("domain"), actor.get("user"), key]
+    return "openapi:" + hashlib.sha256(json.dumps(scope).encode()).hexdigest()
+
+
 def _api_idempotent_response(idempotency_key: str, team: list, async_fields: dict) -> dict | None:
     """同幂等键已存在时返回回放响应；键无效或不存在返回 None。"""
     if not idempotency_key:
@@ -319,23 +329,24 @@ def _submit_api_execution(
     if idempotency_key:
         job_fields["client_request_id"] = idempotency_key
     try:
-        execution = JobExecution.objects.create(
-            job_type=job_type,
-            trigger_source=TriggerSource.API,
-            status=ExecutionStatus.PENDING,
-            team=team,
-            target_list=target_list,
-            total_count=len(target_list),
-            executor_user=actor_name,
-            credential_actor=credential_actor,
-            # 维护人列最多 32 字符，完整可信身份保留在 executor_user 和 domain。
-            created_by=actor_name[:32],
-            updated_by=actor_name[:32],
-            domain=actor_domain,
-            updated_by_domain=actor_domain,
-            **job_fields,
-            **async_fields,
-        )
+        with transaction.atomic():
+            execution = JobExecution.objects.create(
+                job_type=job_type,
+                trigger_source=TriggerSource.API,
+                status=ExecutionStatus.PENDING,
+                team=team,
+                target_list=target_list,
+                total_count=len(target_list),
+                executor_user=actor_name,
+                credential_actor=credential_actor,
+                # 维护人列最多 32 字符，完整可信身份保留在 executor_user 和 domain。
+                created_by=actor_name[:32],
+                updated_by=actor_name[:32],
+                domain=actor_domain,
+                updated_by_domain=actor_domain,
+                **job_fields,
+                **async_fields,
+            )
     except IntegrityError:
         replay = _api_idempotent_response(idempotency_key, team, async_fields)
         if replay is None and async_fields:
@@ -709,6 +720,7 @@ def _run_openapi_source_file_distribute(
     authorized_team_id,
     user_info,
     authorized_team_ids=None,
+    idempotency_key="",
 ):
     """从授权范围内的源主机拉取文件，再按网关作业口径落库并派发。"""
     team = [authorized_team_id]
@@ -737,6 +749,7 @@ def _run_openapi_source_file_distribute(
         return {"result": False, "message": exc.message}
 
     return _submit_api_execution(
+        idempotency_key=idempotency_key,
         job_type=JobType.FILE_DISTRIBUTION,
         name=name,
         files=files,
@@ -759,6 +772,7 @@ def _run_openapi_source_file_distribute(
     path="job-mgmt/file-distribute",
     method="POST",
     schema=FileDistributeRequestSerializer,
+    response_schema=TaskAcceptedResponseSerializer,
     inject="team_list_with_user",
     permission="file_dist-Add",
     permission_app="job",
@@ -783,6 +797,7 @@ def openapi_file_distribute(
     source_target_ids=None,
     source_file_path="",
     group_by_source=None,
+    idempotency_key="",
     *,
     team=None,
     user_info=None,
@@ -801,6 +816,7 @@ def openapi_file_distribute(
     if authorized_team_id is None or authorized_team_id not in authorized_team_ids:
         return {"result": False, "message": job_message(None, "error.user_no_active_team", "User is not associated with an active team")}
 
+    submit_key = openapi_submit_key("file", authorized_team_id, user_info, idempotency_key)
     file_keys = list(file_keys or [])
     file_team_ids = {authorized_team_id}
     if source_node_ids or source_target_ids:
@@ -827,6 +843,7 @@ def openapi_file_distribute(
             source_target_ids=source_target_ids,
             source_file_path=source_file_path,
             group_by_source=group_by_source,
+            idempotency_key=submit_key,
             authorized_team_id=authorized_team_id,
             authorized_team_ids=authorized_team_ids,
             user_info=user_info,
@@ -852,6 +869,7 @@ def openapi_file_distribute(
             return {"result": False, "message": exc.message}
         result = _run_file_distribute(
             {
+                "idempotency_key": submit_key,
                 "name": name,
                 "file_keys": file_keys,
                 "target_source": target_source,

@@ -789,7 +789,7 @@ def test_query_entity_with_pagination_and_permission():
     )
     assert count == 5
     assert res[0]["inst_name"] == "h1"
-    assert "SKIP" in c._graph.last_query and "LIMIT" in c._graph.last_query
+    assert ", ID(n) ASC SKIP 0 LIMIT 10" in c._graph.last_query
 
 
 def test_query_entity_by_inst_names():
@@ -1360,3 +1360,20 @@ def test_fulltext_scope_and_case_sensitive_match_mode(patch_exclude, method):
     assert expected in client._graph.last_query
     assert client._graph.last_params["created_by"] == "reader"
     assert bindings == {"allowed": [8], "label": "host-a"}
+
+
+def test_full_text_pages_count_and_fetch_use_same_scope(patch_exclude):
+    calls = []
+
+    def result(query, params):
+        calls.append((query, params))
+        if "COUNT(n)" in query:
+            return FakeResultSet([("total", "total")], [[2]])
+        return _entity_result([FakeNode(1, ["instance"], {"inst_name": "h1", "model_id": "host"})])
+
+    out = _client(result).full_text("h", permission_params="n.team = $team", permission_params_dict={"team": 7}, page=2, page_size=1)
+    assert out["count"] == 2 and out["items"][0]["inst_name"] == "h1"
+    assert len(calls) == 2
+    assert calls[0][0].split(" RETURN ")[0] == calls[1][0].split(" RETURN ")[0]
+    assert calls[0][1] == calls[1][1] and calls[0][1]["team"] == 7
+    assert "ORDER BY ID(n) SKIP 1 LIMIT 1" in calls[1][0]

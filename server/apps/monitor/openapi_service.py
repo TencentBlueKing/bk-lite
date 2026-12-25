@@ -1,11 +1,13 @@
 """监控 OpenAPI。组织集合只接受网关注入，不读请求里的组织字段。"""
 
 from datetime import timedelta
+from ipaddress import ip_address
 
 from django.apps import apps
 from django.db.models import Count, Q
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.openapi.envelope import ErrorCode
 from apps.core.openapi.serializers import aware_display_datetime
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET
 from apps.core.utils.projection import pick_attrs
@@ -47,7 +49,7 @@ def team_ids(team):
 
 def page_result(queryset, page, page_size, serialize):
     total = queryset.count()
-    start = (page - 1) * page_size
+    start = min(total, (page - 1) * page_size)
     rows = list(queryset[start : start + page_size])
     return {
         "count": total,
@@ -175,21 +177,7 @@ def query_metric_instant(*, team, instance_id, metric_id):
 def query_metric_range(*, team, metric_id, start, end, instance_id=None, step="5m", instance_ids=None):
     if instance_id and instance_ids:
         return {"result": False, "message": "instance_id 和 instance_ids 不能同时出现"}
-    if instance_ids:
-        return {
-            "items": [
-                query_metric_range(
-                    team=team,
-                    instance_id=item_id,
-                    metric_id=metric_id,
-                    start=start,
-                    end=end,
-                    step=step,
-                )
-                for item_id in instance_ids
-            ]
-        }
-    if not instance_id:
+    if not instance_id and not instance_ids:
         return {"result": False, "message": "instance_id 或 instance_ids 至少提供一个"}
     start, end = _aware(start), _aware(end)
     if end <= start:
@@ -200,11 +188,27 @@ def query_metric_range(*, team, metric_id, start, end, instance_id=None, step="5
         Metrics.parse_step_to_seconds(step)
     except ValueError:
         return {"result": False, "message": "查询步长无效"}
+    window = {"metric_id": metric_id, "start": start.isoformat(), "end": end.isoformat()}
+    start_ms = int(start.timestamp() * 1000)
+    end_ms = int(end.timestamp() * 1000)
+    if instance_ids:
+        items = []
+        for item_id in instance_ids:
+            row = _query_metric_series(team, item_id, metric_id, start_ms, end_ms, step)
+            if row.get("result") is False:
+                row["code"] = ErrorCode.BUSINESS_REJECTED
+            items.append({"instance_id": item_id, "result": True, **row})
+        return {**window, "items": items}
+    result = _query_metric_series(team, instance_id, metric_id, start_ms, end_ms, step)
+    if result.get("result") is False:
+        return result
+    return {**window, "instance_id": instance_id, **result}
+
+
+def _query_metric_series(team, instance_id, metric_id, start_ms, end_ms, step):
     prepared = _prepare_metric_query(team, instance_id, metric_id)
     if prepared.get("result") is False:
         return prepared
-    start_ms = int(start.timestamp() * 1000)
-    end_ms = int(end.timestamp() * 1000)
     try:
         payload = Metrics.get_metrics_range(
             prepared["query"],
@@ -220,14 +224,7 @@ def query_metric_range(*, team, metric_id, start, end, instance_id=None, step="5
     projected = _project_metric_payload(payload, ranged=True)
     if projected.get("result") is False:
         return projected
-    return {
-        "metric_id": prepared["metric"].id,
-        "instance_id": prepared["instance"].id,
-        "unit": prepared["metric"].unit,
-        "start": start.isoformat(),
-        "end": end.isoformat(),
-        **projected,
-    }
+    return {"unit": prepared["metric"].unit, "step": (payload.get("data") or {}).get("step", step), **projected}
 
 
 def _attach_name_fields(result, prepared):
@@ -727,7 +724,12 @@ def _host_instances(team_id, host):
         .select_related("monitor_object")
         .distinct()
     )
-    exact = list(base.filter(ip=host))
+    try:
+        ip_address(host)
+    except ValueError:
+        exact = []
+    else:
+        exact = list(base.filter(ip=host))
     if exact:
         return exact
     return list(base.filter(Q(ip__icontains=host) | Q(name__icontains=host)))
@@ -914,22 +916,26 @@ def get_standalone_policy(*, team, user_info, policy_id, organization_id=None):
     return _unwrap_nats(get_standalone_monitor_policy(policy_id=policy_id, user_info=nats_user))
 
 
-def search_policies(*, team, user_info, name, organization_id=None):
+def search_policies(*, team, user_info, name, organization_id=None, page=None, page_size=None):
     nats_user, error = _nats_user_info(team, user_info, organization_id)
     if error:
         return error
     from apps.monitor.nats.monitor import search_monitor_policies
 
-    return _unwrap_nats(search_monitor_policies(name=name, user_info=nats_user))
+    result = search_monitor_policies(name=name, user_info=nats_user, page=page, page_size=page_size)
+    data = _unwrap_nats(result)
+    if data.get("result") is not False:
+        data.update(page=result["page"], page_size=result["page_size"])
+    return data
 
 
-def list_condition_metrics(*, team, user_info, monitor_object_id, organization_id=None):
+def list_condition_metrics(*, team, user_info, monitor_object_id, organization_id=None, page=None, page_size=None):
     nats_user, error = _nats_user_info(team, user_info, organization_id)
     if error:
         return error
     from apps.monitor.nats.policy_admin import list_monitor_condition_metrics
 
-    return _unwrap_nats(list_monitor_condition_metrics(monitor_object_id=monitor_object_id, user_info=nats_user))
+    return _unwrap_nats(list_monitor_condition_metrics(monitor_object_id=monitor_object_id, user_info=nats_user, page=page, page_size=page_size))
 
 
 def preview_standalone_policy_change(*, team, user_info, action, payload, organization_id=None):

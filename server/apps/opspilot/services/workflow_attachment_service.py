@@ -59,7 +59,9 @@ def resolve_signed_attachment_token(download_token: str) -> WorkflowAttachmentAs
         raise signing.BadSignature("Malformed download token payload")
     asset = WorkflowAttachmentAsset.objects.filter(id=payload.get("aid")).first()
     # 校验签名内绑定的 execution_id，防止令牌被篡改后指向其它附件
-    if not asset or asset.execution_id != payload.get("eid"):
+    from apps.opspilot.services.report_recovery import asset_available
+
+    if not asset or asset.execution_id != payload.get("eid") or not asset_available(asset):
         return None
     return asset
 
@@ -84,7 +86,9 @@ def refresh_attachment_download_urls(text: str) -> str:
         if not isinstance(payload, dict):
             return match.group(0)
         asset = WorkflowAttachmentAsset.objects.filter(id=payload.get("aid")).first()
-        if not asset or asset.execution_id != payload.get("eid"):
+        from apps.opspilot.services.report_recovery import asset_available
+
+        if not asset or asset.execution_id != payload.get("eid") or not asset_available(asset):
             return match.group(0)
         return build_signed_attachment_download_url(asset)
 
@@ -287,6 +291,53 @@ def normalize_attachment_file_type(file_type: str, filename: str = "") -> tuple[
     return normalized_type, normalized_filename, config["mime_type"]
 
 
+def attachment_expectations(content: str, kind: str, title: str, genre: str, header_rows: int, merges: list[str] | None) -> dict:
+    """从排版前的源数据计算期望值，避免把截断或丢失汇总的文档当成完整报告。"""
+    from apps.opspilot.services.attachment_verification import text_counts, worksheet_digest
+
+    if kind in ("docx", "pdf"):
+        from apps.opspilot.services.attachment_document import document_front, document_genre, inline_text
+
+        cover, body = document_front(content, title, document_genre(genre))
+        parts, tables = [], []
+        for block in cover + body:
+            if block[0] == "table":
+                tables.append(1 + len(block[2]))
+                parts.extend(inline_text(cell) for row in [block[1], *block[2]] for cell in row)
+            elif block[0] in ("ul", "ol"):
+                parts.extend(inline_text(item) for item in block[1])
+            elif block[0] in ("heading", "paragraph"):
+                parts.append(inline_text(block[-1]))
+            elif block[0] == "code":
+                parts.append(block[1])
+        return {"tables": tables, "text": text_counts("\n".join(parts))}
+    if kind == "pptx":
+        from apps.opspilot.services.attachment_slides import plan_slides
+
+        return {"slides": len(plan_slides(content, title))}
+    if kind == "xlsx":
+        from openpyxl.utils import range_boundaries
+
+        from apps.opspilot.services.attachment_theme import _csv_rows, _excel_value, header_row_count, merge_ranges
+
+        rows = _csv_rows(content)
+        width = max(map(len, rows))
+        if width * len(rows) > 2_000_000:
+            raise ValueError("表格超出可生成的单元格上限。")
+        if header_row_count(header_rows) > len(rows):
+            raise ValueError("表头行数无效")
+        for ref in merge_ranges(merges):
+            x1, y1, x2, y2 = range_boundaries(ref)
+            if None in (x1, y1, x2, y2) or not (1 <= x1 <= x2 <= width and 1 <= y1 <= y2 <= len(rows)):
+                raise ValueError("合并范围无效")
+            # 合并单元格只保留左上角的值。
+            for i in range(y1 - 1, y2):
+                for j in range(x1 if i == y1 - 1 else x1 - 1, min(x2, len(rows[i]))):
+                    rows[i][j] = ""
+        return {"sheet": "Sheet", "digest": worksheet_digest(map(_excel_value, row) for row in rows)}
+    return {}
+
+
 def build_attachment_bytes(
     content: str,
     file_type: str,
@@ -378,6 +429,7 @@ def create_workflow_attachment_asset(
     source_node_id: str = "",
     flow_id: str = "",
     created_by: str = "",
+    retry_upload: bool = False,
 ) -> WorkflowAttachmentAsset:
     if not execution_id:
         raise ValueError("execution_id 不能为空")
@@ -387,7 +439,17 @@ def create_workflow_attachment_asset(
     existing_asset = WorkflowAttachmentAsset.objects.filter(execution_id=execution_id, attachment_id=attachment_id).first()
     previous_file_name = existing_asset.file.name if (existing_asset and existing_asset.file) else None
     try:
-        saved_name = _upload_workflow_attachment_bytes(filename=filename, content_bytes=content_bytes, mime_type=mime_type)
+        try:
+            saved_name = _upload_workflow_attachment_bytes(filename=filename, content_bytes=content_bytes, mime_type=mime_type)
+        except Exception as exc:
+            if not retry_upload or not _is_minio_connection_error(exc):
+                raise
+            current = WorkflowAttachmentAsset.objects.filter(execution_id=execution_id, attachment_id=attachment_id).first()
+            if current and current.file and current.file.name != previous_file_name:
+                if current.filename == filename and current.mime_type == mime_type:
+                    return current
+                raise ValueError("附件已由其他请求更新。") from exc
+            saved_name = _upload_workflow_attachment_bytes(filename=filename, content_bytes=content_bytes, mime_type=mime_type)
         asset, _ = WorkflowAttachmentAsset.objects.update_or_create(
             execution_id=execution_id,
             attachment_id=attachment_id,
@@ -434,17 +496,35 @@ def build_workflow_attachment_id(*, execution_id: str, source_node_id: str = "",
 
 
 def cleanup_expired_workflow_attachments(*, retention_days: int = 3) -> int:
-    expire_before = timezone.now() - timedelta(days=retention_days)
-    expired_assets = WorkflowAttachmentAsset.objects.filter(created_at__lt=expire_before)
-    deleted_count = 0
+    from django.db.models import Q
+    from minio.error import MinioException
 
-    for asset in expired_assets.iterator():
-        # 先删 MinIO 上的文件对象，再删数据库记录，避免遗留孤儿文件
-        if asset.file:
-            asset.file.delete(save=False)
+    from apps.opspilot.models.conversation_run import ReportDelivery
+    from apps.opspilot.services.report_recovery import REPORT_ATTACHMENT_ID
+
+    now = timezone.now()
+    expired = ReportDelivery.objects.filter(expires_at__lte=now, draft__isnull=False)
+    while batch := list(expired.values_list("pk", flat=True)[:100]):
+        expired.filter(pk__in=batch).update(draft=None)
+    live = ReportDelivery.objects.filter(expires_at__gt=now).values("run__execution_id")
+    interactive = Q(attachment_id=REPORT_ATTACHMENT_ID)
+    expired_assets = WorkflowAttachmentAsset.objects.filter(
+        (~interactive & Q(created_at__lt=now - timedelta(days=retention_days))) | (interactive & ~Q(execution_id__in=live))
+    )
+    deleted_count = 0
+    failure = None
+    for asset in expired_assets.iterator(chunk_size=100):
+        # 留下失败记录供下一轮重试，不阻断其他附件清理。
+        try:
+            if asset.file:
+                asset.file.delete(save=False)
+        except (OSError, MinioException, urllib3.exceptions.HTTPError) as exc:
+            failure = failure or exc
+            continue
         asset.delete()
         deleted_count += 1
-
+    if failure:
+        raise failure
     return deleted_count
 
 

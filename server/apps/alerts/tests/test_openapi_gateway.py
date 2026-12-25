@@ -852,3 +852,17 @@ def test_shield_delete_forged_team_is_rejected(tenants):
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
     assert AlertShield.objects.filter(name=name).exists()
+
+
+def test_equal_timestamps_keep_authorized_pages_stable(tenants):
+    first = _create_alert(tenant=tenants.a, suffix="tie-a")
+    _create_alert(tenant=tenants.b, suffix="tie-foreign")
+    second = _create_alert(tenant=tenants.a, suffix="tie-b")
+    Alert.objects.filter(pk=second.pk).update(created_at=first.created_at)
+    client = APIClient()
+    for page, expected in enumerate(([first.alert_id], [second.alert_id], []), 1):
+        response = client.get(LIST_URL, {"page": page, "page_size": 1}, **_auth(tenants.a.token))
+        assert response.status_code == 200
+        data = response.json()["data"]
+        assert data["count"] == 2
+        assert [row["alert_id"] for row in data["items"]] == expected

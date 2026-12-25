@@ -3,8 +3,11 @@
 from functools import partial
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
-from apps.core.operation_log import OperationAction
 from apps.node_mgmt.openapi_serializers import (
+    BoundNodesResponseSerializer,
+    CloudRegionPageResponseSerializer,
+    InstallCommandResponseSerializer,
+    InstallProgressResponseSerializer,
     NodeCloudRegionQuerySerializer,
     NodeCollectorInstallSerializer,
     NodeCollectorOperateSerializer,
@@ -16,6 +19,10 @@ from apps.node_mgmt.openapi_serializers import (
     NodeInstallTaskQuerySerializer,
     NodeListQuerySerializer,
     NodePackageQuerySerializer,
+    NodePageResponseSerializer,
+    NodeResponseSerializer,
+    NodeTaskResponseSerializer,
+    PackagePageResponseSerializer,
 )
 from apps.node_mgmt.openapi_service import (
     bind_configuration,
@@ -38,6 +45,7 @@ from apps.node_mgmt.operation_log import (
     describe_operate_collector,
     describe_uninstall_collector,
 )
+from apps.core.operation_log import OperationAction
 
 expose_node_mgmt_api = partial(openapi_expose, inject="team_list_with_user", permission_app="node")
 
@@ -50,6 +58,7 @@ _STATUS_SCOPE = "在线状态与节点列表一致，按 60 秒内心跳判断�
     path="node/cloud-regions",
     method="GET",
     schema=NodeCloudRegionQuerySerializer,
+    response_schema=CloudRegionPageResponseSerializer,
     permission="cloud_region_list-View",
     summary=f"分页查询云区域（{_CATALOG_SCOPE}）",
 )
@@ -62,6 +71,7 @@ def openapi_list_cloud_regions(page=1, page_size=20, keyword="", *, team=None, u
     path="node/nodes",
     method="GET",
     schema=NodeListQuerySerializer,
+    response_schema=NodePageResponseSerializer,
     permission="cloud_region_node-View",
     summary=f"分页查询节点及采集器、控制器状态（{_ORG_SCOPE}；{_STATUS_SCOPE}）",
 )
@@ -88,6 +98,7 @@ def openapi_list_nodes(
     path="node/nodes/detail",
     method="GET",
     schema=NodeDetailQuerySerializer,
+    response_schema=NodeResponseSerializer,
     permission="cloud_region_node-View",
     summary=f"查询单个节点（跨组织按不存在处理，{_ORG_SCOPE}；{_STATUS_SCOPE}）",
 )
@@ -100,6 +111,7 @@ def openapi_get_node(node_id, *, team=None, user_info=None):
     path="node/packages",
     method="GET",
     schema=NodePackageQuerySerializer,
+    response_schema=PackagePageResponseSerializer,
     permission="cloud_region_node-Edit",
     summary=f"分页查询可安装的控制器或采集器安装包，不能上传或删除（{_ORG_SCOPE}）",
 )
@@ -112,6 +124,7 @@ def openapi_list_packages(page=1, page_size=20, keyword="", package_type=None, o
     path="node/controllers/install",
     method="POST",
     schema=NodeControllerInstallSerializer,
+    response_schema=NodeTaskResponseSerializer,
     permission="cloud_region_node-Edit",
     summary=f"远程安装控制器并返回任务号；目标组织强制为令牌绑定组织（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "远程安装控制器", describe=describe_controller_install),
@@ -132,6 +145,7 @@ def openapi_install_controller(cloud_region_id, work_node, package_id, cpu_archi
     path="node/controllers/install-command",
     method="POST",
     schema=NodeInstallCommandSerializer,
+    response_schema=InstallCommandResponseSerializer,
     permission="cloud_region_node-Edit",
     summary=f"生成在目标主机上手动安装控制器的命令（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(
@@ -169,6 +183,7 @@ def openapi_controller_install_command(
     path="node/install-tasks",
     method="GET",
     schema=NodeInstallTaskQuerySerializer,
+    response_schema=InstallProgressResponseSerializer,
     permission="cloud_region_node-Edit",
     summary=f"查询控制器或采集器安装进度，只返回本组织节点（{_ORG_SCOPE}）",
 )
@@ -181,6 +196,7 @@ def openapi_install_task(task_type, task_id, *, team=None, user_info=None):
     path="node/collectors/install",
     method="POST",
     schema=NodeCollectorInstallSerializer,
+    response_schema=NodeTaskResponseSerializer,
     permission="cloud_region_node-OperateCollector",
     summary=f"在已有节点上安装采集器并返回任务号（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "安装采集器", describe=describe_install_collector),
@@ -194,6 +210,7 @@ def openapi_install_collector(package_id, node_ids, *, team=None, user_info=None
     path="node/collectors/operate",
     method="POST",
     schema=NodeCollectorOperateSerializer,
+    response_schema=NodeTaskResponseSerializer,
     permission="cloud_region_node-OperateCollector",
     summary=f"操作本组织节点上的采集器。start/stop/restart 只动进程；start_component 恢复下发，stop_component 留下暂不下发（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "操作采集器", describe=describe_operate_collector),
@@ -212,6 +229,7 @@ def openapi_operate_collector(node_ids, collector_id, operation, *, team=None, u
     path="node/collectors/uninstall",
     method="POST",
     schema=NodeCollectorUninstallSerializer,
+    response_schema=NodeTaskResponseSerializer,
     permission="cloud_region_node-OperateCollector",
     summary=f"卸载本组织节点上的采集器并返回任务号（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "卸载采集器", describe=describe_uninstall_collector),
@@ -229,6 +247,7 @@ def openapi_uninstall_collector(node_ids, collector_id, *, team=None, user_info=
     path="node/configurations/bind",
     method="POST",
     schema=NodeConfigurationBindSerializer,
+    response_schema=BoundNodesResponseSerializer,
     permission="cloud_region_node-EditMainConfiguration",
     summary=f"把采集配置绑定到本组织节点并下发（{_ORG_SCOPE}）",
     operation_log=OperationLogSpec(OperationAction.EXECUTE, "绑定采集配置", describe=describe_bind_configuration),

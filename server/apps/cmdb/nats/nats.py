@@ -42,7 +42,6 @@ from apps.cmdb.graph.drivers.graph_client import GraphClient
 from apps.cmdb.models.change_record import CREATE_INST, DELETE_INST, OPERATE_TYPE_CHOICES, UPDATE_INST, ChangeRecord
 from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.models.config_file_version import ConfigFileVersion, ConfigFileVersionStatus
-from apps.cmdb.openapi_serializers import CmdbModuleDataQuerySerializer
 from apps.cmdb.services import rack_room
 from apps.cmdb.services.application_system import build_application_system_row
 from apps.cmdb.services.asset_overview_query import (
@@ -71,7 +70,6 @@ from apps.cmdb.utils.config_file_path import validate_absolute_path
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
 from apps.core.module_push_contract import EVENT_LIFECYCLE
-from apps.core.openapi.decorators import openapi_expose
 from apps.core.utils.projection import pick_attrs, pick_items
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
@@ -502,13 +500,6 @@ def _search_instances(model_id, group_id, page, page_size, permission_map, query
 
 
 @nats_client.register
-@openapi_expose(
-    path="cmdb/module-data",
-    method="GET",
-    schema=CmdbModuleDataQuerySerializer,
-    inject="user_info",
-    summary="cmdb 实例模块数据（组织口径：以锚点做子树级联展开，锚点须为直属组织）",
-)
 def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query="", ids=""):
     """
     获取cmdb模块实例数据

@@ -120,7 +120,7 @@ def test_search_naive_clock_uses_display_timezone(tenants, monkeypatch):
     group = _group("own-logs", tenants.a.team.id)
     captured = {}
 
-    def _search(query, start, end, limit, log_groups=None, resolved_groups=None):
+    def _search(query, start, end, limit, log_groups=None, resolved_groups=None, *, page_offset=None):
         captured["start"] = start
         captured["end"] = end
         return []
@@ -454,3 +454,111 @@ def test_k8s_install_command_logs_action_without_command_body(tenants, monkeypat
     assert COMMAND_SENTINEL not in row.summary
     assert COMMAND_SENTINEL not in rendered
     assert "install_command" not in row.detail
+
+
+def test_search_pages_bound_to_query_and_organization(tenants, monkeypatch):
+    from apps.log.utils.query_log import VictoriaMetricsAPI
+
+    group = _group("shared", tenants.a.team.id)
+    LogGroupOrganization.objects.create(log_group=group, organization=tenants.b.team.id)
+    params = {"log_group_id": group.id, "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:30:00Z", "limit": 2}
+    calls = []
+    rows = [{"_time": "2026-01-01T00:10:00Z", "_msg": message} for message in ("A", "B", "C")]
+
+    def read(_self, query, start, end, limit):
+        calls.append((query, limit))
+        return rows[2:] if "offset 2" in query else rows[:limit]
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "query", read)
+    client = APIClient()
+    auth = _auth(tenants.a.token)
+    first = client.get(SEARCH_URL, params, **auth)
+    assert first.status_code == 200, first.json()
+    data = first.json()["data"]
+    cursor = data["next_cursor"]
+    assert cursor and data["has_more"] and [item["message"] for item in data["items"]] == ["A", "B"]
+    assert calls[0][1] == 3 and "sort by (_time desc, _stream_id, _msg" in calls[0][0]
+    second_params = {**params, "cursor": cursor}
+    for overrides in ({"cursor": cursor + "x"}, {"query": "ERROR"}, {"end": "2026-01-01T00:25:00Z"}):
+        assert client.get(SEARCH_URL, {**second_params, **overrides}, **auth).status_code == 400
+    assert client.get(SEARCH_URL, second_params, **_auth(tenants.b.token)).status_code == 400
+    assert len(calls) == 1
+    second = client.get(SEARCH_URL, second_params, **auth).json()["data"]
+    assert not second["has_more"] and second["next_cursor"] is None
+    assert [item["message"] for item in second["items"]] == ["C"]
+    rows.insert(0, {"_msg": "newer"})
+    assert client.get(SEARCH_URL, second_params, **auth).status_code == 400
+    LogGroupOrganization.objects.filter(log_group=group, organization=tenants.a.team.id).delete()
+    assert client.get(SEARCH_URL, second_params, **auth).status_code == 400
+    assert len(calls) == 3
+
+
+def test_k8s_setting_status_and_config_responses(tenants, monkeypatch):
+    collect_type = _collect_type("kubernetes")
+    instance = CollectInstance.objects.create(id="kube-1", name="cluster", collect_type=collect_type)
+    CollectInstanceOrganization.objects.create(collect_instance=instance, organization=tenants.a.team.id)
+    auth = _auth(tenants.a.token)
+    client = APIClient()
+    saved = client.put(
+        K8S_URL + "/setting",
+        {"instance_id": instance.id, "runtime_profile": "standard", "namespace_patterns": "prod-*"},
+        format="json",
+        **auth,
+    )
+    assert saved.status_code == 200, saved.json()
+    assert saved.json()["data"]["namespace_patterns"] == ["prod-*"]
+    monkeypatch.setattr(K8sLogCollectService, "check_collect_status", staticmethod(lambda instance_id: False))
+    assert client.get(K8S_STATUS_URL, {"instance_id": instance.id}, **auth).json()["data"] == {"status": "pending"}
+    monkeypatch.setattr(CollectTypeService, "update_instance_config_v2", staticmethod(lambda *args: None))
+    updated = client.put(
+        CONFIG_URL, {"instance_id": instance.id, "collect_type_id": collect_type.id, "child": {"content": {}}}, format="json", **auth
+    )
+    assert updated.json()["data"] == {"instance_id": instance.id}
+
+
+def test_all_log_gateway_contracts_publish_descriptions_and_examples():
+    from jsonschema import Draft7Validator
+
+    from apps.core.openapi.registry import default_registry
+    from scripts.check_openapi import contract
+
+    for method, url in (
+        ("GET", GROUPS_URL),
+        ("GET", SEARCH_URL),
+        ("GET", TYPES_URL),
+        ("POST", INSTANCES_URL),
+        ("PUT", CONFIG_URL),
+        ("DELETE", INSTANCES_URL),
+        ("POST", K8S_URL),
+        ("PUT", K8S_URL + "/setting"),
+        ("POST", K8S_COMMAND_URL),
+        ("GET", K8S_STATUS_URL),
+    ):
+        endpoint = default_registry.find("log", url.removeprefix("/openapi/v1/log/"), method)
+        definition = contract(endpoint)
+        assert not definition["issues"], (method, url, definition["issues"])
+        for schema in (definition["request"], definition["response"]["properties"]["data"]):
+            Draft7Validator(schema).validate(schema["examples"][0])
+
+
+def test_log_cursor_expires_and_never_promises_a_page_over_budget(tenants, monkeypatch):
+    from apps.log import openapi_service
+
+    group = _group("log-orders", tenants.a.team.id)
+    params = {"log_group_id": group.id, "start": "2026-01-01T00:00:00Z", "end": "2026-01-01T00:30:00Z", "limit": 1}
+    auth = _auth(tenants.a.token)
+    client = APIClient()
+    seen = []
+
+    def page(*args, **kwargs):
+        seen.append(kwargs["page_offset"])
+        return [{"message": "A"}, {"message": "B"}]
+
+    monkeypatch.setattr(SearchService, "search_logs", staticmethod(page))
+    cursor = client.get(SEARCH_URL, params, **auth).json()["data"]["next_cursor"]
+    monkeypatch.setattr(openapi_service, "CURSOR_TTL_SECONDS", -1)
+    assert client.get(SEARCH_URL, {**params, "cursor": cursor}, **auth).status_code == 400
+    assert seen == [0]
+    monkeypatch.setattr(openapi_service, "MAX_SEARCH_ROWS", 1)
+    response = client.get(SEARCH_URL, params, **auth)
+    assert response.status_code == 400 and "缩短" in response.json()["message"]

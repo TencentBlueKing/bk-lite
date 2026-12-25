@@ -7,6 +7,7 @@ from types import SimpleNamespace
 import pytest
 from django.core.cache import cache
 from django.test import override_settings
+from jsonschema import Draft7Validator
 from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
@@ -365,6 +366,62 @@ def test_metric_query_rejects_raw_query(tenants):
 
     assert response.status_code == 400
     assert response.json()["code"] == "SCHEMA_INVALID"
+
+
+def test_metric_range_batch_is_scoped_bounded_and_matches_documentation(tenants, monkeypatch):
+    monkeypatch.setattr("apps.core.openapi.renderer.get_external_catalog", list)
+    obj = _object("host-range")
+    metric = _metric(obj)
+    for tenant, name in [(tenants.a, "nodeA"), (tenants.b, "nodeB")]:
+        instance = MonitorInstance.objects.create(id=name, name=name, monitor_object=obj)
+        MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenant.team.id)
+    calls = []
+
+    def read_range(query, start, end, step, card_budget):
+        calls.append((query, start, end, step, card_budget))
+        return {
+            "status": "success",
+            "data": {"result": [{"metric": {"device": "sda", "__name__": "cpu"}, "values": [[start / 1000, "2"], [end / 1000, None]]}]},
+        }
+
+    monkeypatch.setattr(Metrics, "get_metrics_range", read_range)
+    client = APIClient()
+    auth = _auth(tenants.a.token)
+    catalog = client.get("/openapi/v1/_docs", **auth).json()["data"]["services"]
+    schemas = {"/openapi/v1/" + e["path"]: e["response_schema"] for module in catalog if module["name"] == "monitor" for e in module["endpoints"]}
+    window = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T01:00:00Z"}
+    query = {**window, "metric_id": metric.id}
+    for tenant, index in [(tenants.a, 0), (tenants.b, 1)]:
+        response = client.get(RANGE_URL, {**query, "instance_ids": "nodeA,nodeB"}, **_auth(tenant.token))
+        assert response.status_code == 200, response.json()
+        items = response.json()["data"]["items"]
+        assert [row["instance_id"] for row in items] == ["nodeA", "nodeB"]
+        assert items[1 - index]["result"] is False and items[1 - index]["message"] == "监控实例不存在"
+        assert "series" not in items[1 - index]
+        assert items[index]["series"][0]["labels"] == {"device": "sda"}
+        assert items[index]["series"][0]["points"][1]["value"] is None
+        Draft7Validator(schemas[RANGE_URL]).validate(response.json())
+    assert len(calls) == 2
+    assert "nodeA" in calls[0][0] and "nodeB" in calls[1][0]
+    assert calls[0][3:] == ("5m", True)
+    for url, params in [
+        (RANGE_URL, {**query, "instance_id": "nodeA"}),
+        (RANGE_BY_NAME_URL, {**window, "instance_name": "nodeA", "metric_name": metric.name}),
+    ]:
+        response = client.get(url, params, **auth)
+        assert response.status_code == 200
+        assert response.json()["data"]["instance_id"] == "nodeA"
+        Draft7Validator(schemas[url]).validate(response.json())
+    for params in [
+        {"instance_ids": "nodeA,nodeB", "instance_id": "nodeA"},
+        {"instance_ids": ",".join(["nodeA"] * 6)},
+        {"instance_ids": "nodeA", "step": "invalid"},
+        {"instance_ids": "nodeA", "end": "2026-01-01T07:00:00Z"},
+        {},
+    ]:
+        response = client.get(RANGE_URL, {**query, **params}, **auth)
+        assert response.status_code == 400, response.json()
+    assert len(calls) == 4
 
 
 def test_api_tenant_cannot_query_other_org_metric_range(tenants, monkeypatch):
@@ -1028,6 +1085,17 @@ def test_standalone_detail_forged_team_is_rejected(tenants):
     assert response.json()["code"] == "SCHEMA_INVALID"
 
 
+def test_policy_search_pages_same_name_policies_inside_the_caller_org(tenants):
+    _policy_world(tenants.a, "repeated")
+    _policy_world(tenants.b, "repeated")
+    last = _policy_world(tenants.a, "repeated")
+    response = APIClient().get(POLICY_SEARCH_URL, {"name": "repeated", "page": 2, "page_size": 1}, **_auth(tenants.a.token))
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert (data["count"], data["page"], data["page_size"]) == (2, 2, 1)
+    assert [row["id"] for row in data["items"]] == [last.policy.id]
+
+
 def test_api_tenant_can_search_own_policy_by_exact_name(tenants):
     own = _policy_world(tenants.a, "exact-policy-name")
     _policy_world(tenants.b, "exact-policy-name")
@@ -1272,3 +1340,204 @@ def test_preview_create_rejects_raw_query(tenants):
     assert preview.status_code == 400
     assert QUERY_SENTINEL not in json.dumps(preview.json())
     assert not MonitorPolicy.objects.filter(name="raw-policy").exists()
+
+
+def test_history_keeps_authorized_instances_per_tenant(tenants, monkeypatch):
+    from apps.monitor.nats import monitor
+
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    metric = _metric(obj)
+    instances = []
+    for tenant in (tenants.a, tenants.b):
+        host = MonitorInstance.objects.create(id=f"host-{tenant.team.id}", name="host", monitor_object=obj)
+        MonitorInstanceOrganization.objects.create(monitor_instance=host, organization=tenant.team.id)
+        instances.append(host.id)
+    monkeypatch.setattr(monitor, "get_permission_rules", lambda user, team, *a, **kw: {"team": [{"id": team, "permission": ["View"]}]})
+    records = [{"metric": {"instance_id": host}, "values": [[1, "98"], [86401, "99"]]} for host in instances]
+    monkeypatch.setattr(monitor.VictoriaMetricsAPI, "query_range", lambda *a: {"status": "success", "data": {"result": records}})
+
+    window = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-15T00:00:00Z", "step": "2h"}
+    for tenant, expected in zip((tenants.a, tenants.b), instances):
+        response = APIClient().get(
+            "/openapi/v1/monitor/metrics/history",
+            {"monitor_obj_id": obj.id, "metric": metric.name, **window},
+            HTTP_X_BKLITE_ACTING_TEAM=str(tenants.b.team.id),
+            **_auth(tenant.token),
+        )
+        assert response.status_code == 200, response.json()
+        detail = response.json()["data"]
+        assert detail["count"] == 1
+        assert [item["instance_id"] for item in detail["items"]] == [expected]
+        assert len(detail["items"][0]["series"]) == 1
+
+    monkeypatch.setattr(Metrics, "RANGE_QUERY_MAX_SERIES", 1)
+    # 缩小目标范围后，仅计算请求内的授权实例，不因组织内的其他实例拒绝查询。
+    extra = MonitorInstance.objects.create(id="another-host", name="extra", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=extra, organization=tenants.a.team.id)
+    monkeypatch.setattr(monitor.VictoriaMetricsAPI, "query_range", lambda *a: {"status": "success", "data": {"result": records[:1]}})
+    narrowed = APIClient().get(
+        "/openapi/v1/monitor/metrics/history",
+        {"monitor_obj_id": obj.id, "metric": metric.name, **window, "instance_ids": instances[0]},
+        **_auth(tenants.a.token),
+    )
+    assert narrowed.status_code == 200, narrowed.json()
+    assert [item["instance_id"] for item in narrowed.json()["data"]["items"]] == instances[:1]
+
+
+def test_host_policy_creation_rejects_other_organization(tenants):
+    response = APIClient().post(
+        STANDALONE_LIST_URL,
+        {"name": "cpu-policy", "host": "node-a", "threshold": 90, "organization_id": tenants.b.team.id},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert response.status_code == 400
+    assert response.json()["code"] == "BUSINESS_REJECTED"
+    _assert_no_log()
+
+
+def test_gateway_cluster_reports_status_for_own_instance(tenants, monkeypatch):
+    world = _policy_world(tenants.a)
+    monkeypatch.setattr(ManualCollectService, "check_collect_status", staticmethod(lambda obj, instance: instance == world.instance.id))
+    response = APIClient().get(
+        CLUSTER_STATUS_URL,
+        {"collector_type": "kubernetes", "instance_id": world.instance.id, "monitor_object_id": world.obj.id},
+        **_auth(tenants.a.token),
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"] == {"status": "success"}
+
+
+def test_gateway_standalone_policy_created_only_in_current_organization(tenants):
+    world = _policy_world(tenants.a)
+    _policy_world(tenants.b)
+    payload = {"name": "host-cpu", "host": world.instance.name, "threshold": 93}
+    response = APIClient().post(STANDALONE_LIST_URL, payload, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["created"] is True
+    assert data["instance_id"] == world.instance.id
+    assert list(PolicyOrganization.objects.filter(policy_id=data["id"]).values_list("organization", flat=True)) == [tenants.a.team.id]
+
+
+@pytest.mark.parametrize("host", ["own-host", "10.0.0"])
+def test_gateway_standalone_policy_resolves_name_or_partial_ip_in_current_organization(tenants, host):
+    own = _policy_world(tenants.a)
+    own.instance.ip = "10.0.0.8"
+    own.instance.save(update_fields=["ip"])
+    foreign = _policy_world(tenants.b)
+    foreign.instance.ip = "10.0.0.8"
+    foreign.instance.save(update_fields=["ip"])
+
+    response = APIClient().post(
+        STANDALONE_LIST_URL,
+        {"name": f"host-cpu-{host}", "host": host, "threshold": 93},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_id"] == own.instance.id
+    assert list(PolicyOrganization.objects.filter(policy_id=response.json()["data"]["id"]).values_list("organization", flat=True)) == [
+        tenants.a.team.id
+    ]
+
+
+def test_gateway_standalone_policy_prefers_exact_ip_over_matching_name(tenants):
+    world = _policy_world(tenants.a)
+    world.instance.ip = "10.0.0.8"
+    world.instance.save(update_fields=["ip"])
+    other = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:8]}", name="10.0.0.8", monitor_object=world.obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=other, organization=tenants.a.team.id)
+
+    response = APIClient().post(
+        STANDALONE_LIST_URL,
+        {"name": "host-cpu-exact-ip", "host": "10.0.0.8", "threshold": 93},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_id"] == world.instance.id
+
+
+@pytest.fixture
+def query_worlds(tenants, monkeypatch):
+    from apps.monitor.nats import monitor
+
+    worlds = [_policy_world(tenant) for tenant in (tenants.a, tenants.b)]
+    monkeypatch.setattr(monitor, "get_permission_rules", lambda user, team, *a, **kw: {"team": [{"id": team, "permission": ["View"]}]})
+    monkeypatch.setattr(monitor, "get_permissions_rules", lambda *a, **kw: {"data": {}})
+    return worlds
+
+
+def test_gateway_instance_metrics_paginate_before_filtering(tenants, query_worlds):
+    first, second = query_worlds
+    for tenant, world, other in [(tenants.a, first, second), (tenants.b, second, first)]:
+        metric = Metric.objects.create(monitor_object=world.obj, metric_group=world.metric.metric_group, name="second")
+        params = {"monitor_obj_id": world.obj.id, "instance_id": world.instance.id, "page": 2, "page_size": 1}
+        url = "/openapi/v1/monitor/instances/metrics"
+        response = APIClient().get(url, params, **_auth(tenant.token))
+        assert response.status_code == 200, response.json()
+        data = response.json()["data"]["data"]
+        assert (data["count"], data["page"], data["page_size"]) == (2, 2, 1)
+        assert [row["metric"] for row in data["items"]] == [metric.name]
+        empty = APIClient().get(url, {**params, "only_with_data": "true"}, **_auth(tenant.token))
+        assert empty.status_code == 200, empty.json()
+        assert empty.json()["data"]["data"]["items"] == []
+        assert empty.json()["data"]["data"]["count"] == 2
+        assert (
+            APIClient().get(url, {**params, "monitor_obj_id": other.obj.id, "instance_id": other.instance.id}, **_auth(tenant.token)).status_code
+            == 400
+        )
+
+
+@pytest.mark.parametrize("path", ["active", "segments"])
+def test_gateway_alerts_paginate_only_authorized_rows(tenants, query_worlds, path):
+    from datetime import datetime, timezone
+
+    from apps.monitor.models.monitor_policy import MonitorAlert
+
+    url = f"/openapi/v1/monitor/policy-alerts/{path}"
+    for tenant, world in zip((tenants.a, tenants.b), query_worlds):
+        for _ in range(2):
+            MonitorAlert.objects.create(
+                policy_id=world.policy.id,
+                monitor_instance_id=world.instance.id,
+                organizations=[tenant.team.id],
+                level="warning",
+                start_event_time=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+            )
+    for tenant, world in zip((tenants.a, tenants.b), query_worlds):
+        params = {}
+        if path == "segments":
+            params = {"monitor_obj_id": world.obj.id, "start": "2026-01-01T20:00:00+08:00", "end": "2026-01-01T12:01:00Z"}
+        else:
+            legacy = APIClient().get(url, {}, **_auth(tenant.token))
+            assert legacy.json()["data"]["data"]["page_size"] == 10
+            limited = APIClient().get(url, {"limit": 1}, **_auth(tenant.token))
+            assert limited.json()["data"]["data"]["page_size"] == 1
+        ids = []
+        for page in (1, 2, 3):
+            response = APIClient().get(url, {**params, "page": page, "page_size": 1}, **_auth(tenant.token))
+            assert response.status_code == 200, response.json()
+            data = response.json()["data"]["data"]
+            assert (data["count"], data["page"], data["page_size"]) == (2, page, 1)
+            ids.extend(row["id"] for row in data["items"])
+        assert ids == list(MonitorAlert.objects.filter(policy_id=world.policy.id).order_by("-id").values_list("id", flat=True))
+
+
+def test_gateway_host_summaries_ignore_foreign_series(tenants, query_worlds, monkeypatch):
+    from apps.monitor.nats import monitor
+
+    window = {"start": "2026-01-01T00:00:00Z", "end": "2026-01-01T01:00:00Z"}
+    rows = [{"metric": {"instance_id": world.instance.id}, "values": [[1767225600, "50"]]} for world in query_worlds]
+    monkeypatch.setattr(monitor.VictoriaMetricsAPI, "query_range", lambda *a, **kw: {"status": "success", "data": {"result": rows}})
+    for tenant, world in zip((tenants.a, tenants.b), query_worlds):
+        top = APIClient().get("/openapi/v1/monitor/hosts/top", {**window, "metric_type": "cpu"}, **_auth(tenant.token))
+        assert top.status_code == 200, top.json()
+        assert [row["instance_id"] for row in top.json()["data"]["data"]] == [world.instance.id]
+        params = {**window, "instance_ids": ",".join(item.instance.id for item in query_worlds)}
+        snapshot = APIClient().get("/openapi/v1/monitor/hosts/snapshot", params, **_auth(tenant.token))
+        assert snapshot.status_code == 200, snapshot.json()
+        assert snapshot.json()["data"]["data"]["host_count"] == 1

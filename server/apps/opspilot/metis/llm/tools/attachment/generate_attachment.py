@@ -10,9 +10,11 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import WorkflowAttachmentAsset
+from apps.opspilot.services.attachment_verification import DOCUMENT_TYPES, InvalidDocument, verify_document
 from apps.opspilot.services.attachment_web import render_web_attachment
 from apps.opspilot.services.workflow_attachment_service import (
     ATTACHMENT_FILE_TYPE_CONFIG,
+    attachment_expectations,
     build_attachment_bytes,
     build_signed_attachment_download_url,
     build_workflow_attachment_id,
@@ -103,6 +105,47 @@ def release_attachment_run(token: str) -> None:
 
 CONSTRUCTOR_PARAMS = []
 
+# XML 1.0 禁止的控制字符。仅修复待排版的正文，保留源分析和沙箱原始字节。
+_ILLEGAL_XML_CHAR = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]")
+
+
+def publish_saved_bytes(*, execution_id, attachment_id, filename, content, file_type, created_by) -> WorkflowAttachmentAsset:
+    kind, name, mime_type = normalize_attachment_file_type(file_type, filename)
+    if kind not in DOCUMENT_TYPES or name != filename:
+        raise ValueError("保存的文件与请求格式不匹配")
+    verify_document(content, kind)
+    return create_workflow_attachment_asset(
+        execution_id=execution_id,
+        attachment_id=attachment_id,
+        filename=name,
+        content_bytes=content,
+        mime_type=mime_type,
+        created_by=created_by,
+        retry_upload=True,
+    )
+
+
+def _render_attachment(*, content, file_type, title, genre, header_rows, merges) -> bytes:
+    kind = ATTACHMENT_FILE_TYPE_CONFIG[file_type]["extension"]
+    if kind not in DOCUMENT_TYPES:
+        return build_attachment_bytes(content=content, file_type=file_type, title=title, genre=genre, header_rows=header_rows, merges=merges)
+    if not content.strip():
+        raise ValueError("文件正文不能为空。")
+    content = _ILLEGAL_XML_CHAR.sub("�", content)
+    title = _ILLEGAL_XML_CHAR.sub("�", title)
+    expected = attachment_expectations(content, kind, title, genre, header_rows, merges)
+    for attempt in range(2):
+        try:
+            data = build_attachment_bytes(content=content, file_type=file_type, title=title, genre=genre, header_rows=header_rows, merges=merges)
+            verify_document(data, kind, expected=expected)
+            return data
+        except (ValueError, TimeoutError, ConnectionError) as exc:
+            transient = isinstance(exc, (InvalidDocument, TimeoutError, ConnectionError)) or isinstance(
+                exc.__cause__, (TimeoutError, ConnectionError)
+            )
+            if attempt or not transient:
+                raise
+
 
 @tool()
 def generate_attachment_file(
@@ -145,7 +188,7 @@ def generate_attachment_file(
       The server renders the HTML. Use "native" for literal HTML or an existing file. Publish only the final document.
     - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", "csv",
                  "gif", "png", "jpg", "jpeg", "webp", "svg", or "zip".
-                 If omitted for a sandbox file, the filename extension sets the format.
+                 If omitted for a sandbox file or DOCX/XLSX/PPTX/PDF, the filename extension sets the format.
                  Otherwise the default is "md". Use "txt" for a text file; do not substitute md.
                  Use "pptx" when the user asks for PPT/PowerPoint. Never downgrade pptx to docx.
                  gif, png, jpg, jpeg, webp, svg, and zip must use sandbox_path and leave content empty.
@@ -168,17 +211,24 @@ def generate_attachment_file(
     source_node_id = str(configurable.get("node_id", "") or "")
     flow_id = str(configurable.get("flow_id", "") or "")
     created_by = str(configurable.get("user_id", "") or "")
-    attachment_id = build_workflow_attachment_id(
-        execution_id=execution_id,
-        source_node_id=source_node_id,
-        requested_attachment_id=str(configurable.get("attachment_id", "") or "").strip(),
-    )
-
     history_priors = [str(name) for name in (configurable.get("prior_attachment_filenames") or []) if str(name).strip()]
-    if file_type is None:
-        file_type = "" if sandbox_path and "." in filename else "md"
-    file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
+    requested = configurable.get("requested_attachment_file_type")
+    if requested:
+        file_type = requested
+    else:
+        if file_type is None:
+            extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            file_type = "" if (sandbox_path and extension) or extension in DOCUMENT_TYPES else "md"
+        file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
     normalized_type, normalized_filename, mime_type = normalize_attachment_file_type(file_type, filename)
+    kind = ATTACHMENT_FILE_TYPE_CONFIG[normalized_type]["extension"]
+    requested_id = str(configurable.get("attachment_id") or "").strip()
+    if requested_id and kind not in DOCUMENT_TYPES:
+        from apps.opspilot.services.report_recovery import REPORT_ATTACHMENT_ID
+
+        if requested_id == REPORT_ATTACHMENT_ID:
+            requested_id = ""
+    attachment_id = build_workflow_attachment_id(execution_id=execution_id, source_node_id=source_node_id, requested_attachment_id=requested_id)
     if ATTACHMENT_FILE_TYPE_CONFIG[normalized_type].get("passthrough") and (str(content or "").strip() or not str(sandbox_path or "").strip()):
         raise ValueError("gif、图片和 zip 只能从沙箱原文件交付。请传 sandbox_path，content 留空。")
     if configurable.get("attachment_versioning"):
@@ -187,9 +237,10 @@ def generate_attachment_file(
             db_names = WorkflowAttachmentAsset.objects.filter(execution_id=execution_id).order_by("id").values_list("filename", flat=True)
             priors.extend(db_names)
         normalized_filename = version_attachment_filename(normalized_filename, priors)
-    if content_format == "markdown":
-        if normalized_type != "html" or sandbox_path or not content.strip():
-            raise ValueError("HTML 报告需要在 content 中提供完整 Markdown 正文")
+    if content_format == "markdown" and (kind not in {"html", "docx", "pptx", "pdf"} or sandbox_path or not content.strip()):
+        raise ValueError("请在 content 中提供完整 Markdown 正文，输出类型须为 HTML、Word、PPT 或 PDF。")
+    if sandbox_path and sandbox_path.rpartition(".")[2].lower() != kind:
+        raise ValueError("沙箱文件扩展名与附件类型不匹配")
     run_token = str(configurable.get("attachment_run_token") or "").strip()
     if not run_token:
         # 没有轮次 token 时无法做跨进程去重，仍生成文件，避免无 token 的直接调用被静默跳过。
@@ -209,13 +260,27 @@ def generate_attachment_file(
             sandbox = configurable.get("python_sandbox")
             if sandbox is None:
                 raise ValueError("当前任务没有可用的沙箱")
-            requested_extension = sandbox_path.rsplit(".", 1)[-1].lower() if "." in sandbox_path else ""
-            output_extension = normalized_filename.rsplit(".", 1)[-1].lower()
-            if requested_extension != output_extension:
-                raise ValueError("沙箱文件扩展名与附件类型不匹配")
             attachment_bytes = sandbox.read_workspace_file(sandbox_path)
+            verify_document(attachment_bytes, kind)
+            save = configurable.get("save_attachment_bytes")
+            if kind in DOCUMENT_TYPES and save:
+                save(normalized_filename, attachment_bytes, kind)
         else:
-            attachment_bytes = build_attachment_bytes(
+            save = configurable.get("save_report_source")
+            if kind in DOCUMENT_TYPES and save and content.strip():
+                save(
+                    kind,
+                    {
+                        "filename": normalized_filename,
+                        "file_type": kind,
+                        "content": content,
+                        "title": title,
+                        "genre": genre,
+                        "header_rows": header_rows,
+                        "merges": merges,
+                    },
+                )
+            attachment_bytes = _render_attachment(
                 content=content,
                 file_type=normalized_type,
                 title=title or normalized_filename,
@@ -243,6 +308,7 @@ def generate_attachment_file(
             source_node_id=source_node_id,
             flow_id=flow_id,
             created_by=created_by,
+            retry_upload=kind in DOCUMENT_TYPES,
         )
     except Exception:
         release_attachment_run(run_token)

@@ -37,7 +37,7 @@ OPSPILOT_BUILTIN_ENDPOINTS = (
     "GET cmdb/fulltext-search/by-model",
     "GET cmdb/topo/lite",
     "GET cmdb/topo/expand",
-    "GET monitor/metrics/trend",
+    "GET monitor/metrics/history",
     "GET monitor/hosts/snapshot",
     "GET monitor/hosts/top",
     "GET monitor/instances/metrics",

@@ -10,7 +10,24 @@ from apps.core.openapi.decorators import openapi_expose
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.job_mgmt.constants import CallbackType
 from apps.job_mgmt.models import JobExecution, Playbook, Script
-from apps.job_mgmt.nats_api import _run_script_execute, _validate_openapi_target_scope, job_detail_query, job_list, job_status_batch_query
+from apps.job_mgmt.nats_api import (
+    _run_script_execute,
+    _validate_openapi_target_scope,
+    job_detail_query,
+    job_list,
+    job_status_batch_query,
+    openapi_submit_key,
+)
+from apps.job_mgmt.openapi_responses import (
+    ExecutionHistoryResponseSerializer,
+    JobDetailResponseSerializer,
+    JobStatusResponseSerializer,
+    PlaybookPageResponseSerializer,
+    ScriptDescribeResponseSerializer,
+    TargetCursorResponseSerializer,
+    TargetSearchResponseSerializer,
+    TaskAcceptedResponseSerializer,
+)
 from apps.job_mgmt.openapi_serializers import (
     AsyncAcceptedSerializer,
     AsyncScriptExecuteRequestSerializer,
@@ -30,7 +47,7 @@ from apps.job_mgmt.services.execution_service import ExecutionAuthorizationError
 from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.opspilot_gateway import _public_param, _script_paths
 from apps.job_mgmt.services.param_crypto import ParamCrypto
-from apps.job_mgmt.services.target_list_v2 import query_target_list_v2
+from apps.job_mgmt.services.target_list_v2 import query_target_list_v2, target_page_size_max, visible_targets
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
 from apps.system_mgmt.utils.group_utils import GroupUtils
@@ -122,13 +139,14 @@ def openapi_script_list(name="", page=1, page_size=20, *, team=None):
                 ],
             }
         )
-    return {"count": scripts.get("count") or 0, "items": items}
+    return {"count": scripts.get("count") or 0, "items": items, "page": page, "page_size": page_size}
 
 
 @openapi_expose(
     path="job-mgmt/targets-v2",
     method="POST",
     schema=TargetListV2RequestSerializer,
+    response_schema=TargetCursorResponseSerializer,
     inject="team_list",
     permission="target-View",
     permission_app="job",
@@ -161,6 +179,7 @@ def openapi_target_list_v2(name="", ip="", os_type="", page_size=20, cursor=None
     path="job-mgmt/script-execute",
     method="POST",
     schema=ScriptExecuteRequestSerializer,
+    response_schema=TaskAcceptedResponseSerializer,
     inject="team_list_with_user",
     permission="quick_exec-Add",
     permission_app="job",
@@ -175,6 +194,7 @@ def openapi_script_execute(
     params=None,
     timeout=600,
     script_id=None,
+    idempotency_key="",
     *,
     team=None,
     user_info=None,
@@ -228,6 +248,7 @@ def openapi_script_execute(
             "team": [authorized_team_id],
             "callback_type": CallbackType.WEB,
             "callback_url": "",
+            "idempotency_key": openapi_submit_key("script", authorized_team_id, user_info, idempotency_key),
         },
         trusted_actor=user_info,
     )
@@ -256,6 +277,7 @@ def openapi_script_execute_async(
     timeout=600,
     callback_context=None,
     script_id=None,
+    idempotency_key="",
     *,
     team=None,
     user_info=None,
@@ -310,6 +332,7 @@ def openapi_script_execute_async(
             "callback_type": CallbackType.WEB,
             "callback_url": "",
             "async_callback_context": callback_context,
+            "idempotency_key": openapi_submit_key("script-async", authorized_team_id, user_info, idempotency_key),
         },
         trusted_actor=user_info,
     )
@@ -325,6 +348,7 @@ def openapi_script_execute_async(
     path="job-mgmt/job-status",
     method="POST",
     schema=JobStatusRequestSerializer,
+    response_schema=JobStatusResponseSerializer,
     inject="team_list",
     permission="job_record-View",
     permission_app="job",
@@ -357,6 +381,7 @@ def openapi_job_status(task_ids, *, team=None):
     path="job-mgmt/job-detail",
     method="GET",
     schema=JobDetailRequestSerializer,
+    response_schema=JobDetailResponseSerializer,
     inject="team_list",
     permission="job_record-View",
     permission_app="job",
@@ -388,6 +413,7 @@ def _playbook_queryset(team_id):
     path="job-mgmt/script",
     method="POST",
     schema=ScriptDescribeRequestSerializer,
+    response_schema=ScriptDescribeResponseSerializer,
     inject="team_list",
     permission="script_library-View",
     permission_app="job",
@@ -411,39 +437,26 @@ def openapi_script_describe(script_id, *, team=None):
 
 
 def _manual_hits(visible, keyword, os_type, page_size, cursor):
-    query = {"page_size": page_size, "cursor": int(cursor) if str(cursor).isdigit() else None, "os_type": os_type}
-    if keyword:
-        query["name"] = keyword
-    result = query_target_list_v2(query, visible)
-    items = []
-    if result.get("result"):
-        for item in (result.get("data") or {}).get("items") or []:
-            items.append(
-                {
-                    "source": "manual",
-                    "id": str(item["target_id"]),
-                    "name": item["name"],
-                    "ip": item["ip"],
-                    "os": item.get("os_type") or "",
-                }
-            )
-    if keyword:
-        ip_query = {"page_size": page_size, "ip": keyword, "os_type": os_type}
-        ip_result = query_target_list_v2(ip_query, visible)
-        seen = {item["id"] for item in items}
-        if ip_result.get("result"):
-            for item in (ip_result.get("data") or {}).get("items") or []:
-                if str(item["target_id"]) not in seen:
-                    items.append(
-                        {
-                            "source": "manual",
-                            "id": str(item["target_id"]),
-                            "name": item["name"],
-                            "ip": item["ip"],
-                            "os": item.get("os_type") or "",
-                        }
-                    )
-    return items
+    queryset = visible_targets(visible)
+    if os_type:
+        queryset = queryset.filter(os_type=os_type)
+    if cursor:
+        queryset = queryset.filter(pk__lt=int(cursor))
+    queryset = queryset.order_by("-id").values("id", "name", "ip", "os_type")
+    # 保留名称和 IP 各取一页后去重的候选数。额外的一条只用于判尾，不计入 count。
+    searches = [queryset.filter(name__icontains=keyword), queryset.filter(ip__icontains=keyword)] if keyword else [queryset]
+    candidates = set()
+    rows = {}
+    for search in searches:
+        for index, row in enumerate(search[: page_size + 1]):
+            if index < page_size:
+                candidates.add(row["id"])
+            rows[row["id"]] = row
+    hits = [
+        {"source": "manual", "id": str(pk), "name": rows[pk]["name"], "ip": str(rows[pk]["ip"]), "os": rows[pk]["os_type"] or ""}
+        for pk in sorted(rows, reverse=True)
+    ]
+    return hits, len(candidates)
 
 
 def _node_hits(visible, keyword, os_type, page_size, cursor):
@@ -456,8 +469,8 @@ def _node_hits(visible, keyword, os_type, page_size, cursor):
         queryset = queryset.filter(Q(name__icontains=keyword) | Q(ip__icontains=keyword))
     if os_type:
         queryset = queryset.filter(operating_system=os_type)
-    if str(cursor).isdigit():
-        queryset = queryset.filter(id__gt=int(cursor))
+    if cursor:
+        queryset = queryset.filter(id__gt=cursor)
     rows = list(queryset.order_by("id").values("id", "name", "ip", "operating_system")[:page_size])
     return [
         {
@@ -475,6 +488,7 @@ def _node_hits(visible, keyword, os_type, page_size, cursor):
     path="job-mgmt/target-search",
     method="POST",
     schema=TargetSearchRequestSerializer,
+    response_schema=TargetSearchResponseSerializer,
     inject="team_list",
     permission="target-View",
     permission_app="job",
@@ -485,18 +499,35 @@ def openapi_target_search(keyword="", source="", os_type="", page_size=20, curso
     if error:
         return error
     visible = _visible_team_ids(team)
+    node_page = source == "node_mgmt" or cursor.startswith("n:")
+    if source == "manual" and node_page:
+        return {"result": False, "message": "游标与目标来源不匹配"}
     hits = []
-    if source in ("", "manual"):
-        hits.extend(_manual_hits(visible, keyword, os_type, page_size, cursor))
-    if source in ("", "node_mgmt"):
-        hits.extend(_node_hits(visible, keyword, os_type, page_size, cursor))
-    return {"count": len(hits), "hits": hits[:page_size]}
+    count = 0
+    if not node_page:
+        if cursor and (not cursor.isdecimal() or not 0 < int(cursor) <= 2**63 - 1):
+            return {"result": False, "message": "目标游标无效"}
+        page_size = min(page_size, target_page_size_max())
+        hits, count = _manual_hits(visible, keyword, os_type, page_size, cursor)
+    if source != "manual":
+        node_cursor = cursor.removeprefix("n:") if node_page else ""
+        nodes = _node_hits(visible, keyword, os_type, page_size + 1, node_cursor)
+        count += min(len(nodes), page_size)
+        hits.extend(nodes)
+    has_more = len(hits) > page_size
+    hits = hits[:page_size]
+    next_cursor = None
+    if has_more:
+        last = hits[-1]
+        next_cursor = ("n:" if last["source"] == "node_mgmt" else "") + last["id"]
+    return {"count": count, "hits": hits, "has_more": has_more, "next_cursor": next_cursor}
 
 
 @openapi_expose(
     path="job-mgmt/targets",
     method="POST",
     schema=TargetSearchRequestSerializer,
+    response_schema=TargetSearchResponseSerializer,
     inject="team_list",
     permission="target-View",
     permission_app="job",
@@ -512,6 +543,7 @@ def openapi_target_list(keyword="", source="", os_type="", page_size=20, cursor=
     path="job-mgmt/playbooks",
     method="POST",
     schema=PlaybookListRequestSerializer,
+    response_schema=PlaybookPageResponseSerializer,
     inject="team_list",
     permission="playbook_library-View",
     permission_app="job",
@@ -524,14 +556,23 @@ def openapi_playbook_list(name="", path="", page=1, page_size=20, *, team=None):
     queryset = _playbook_queryset(authorized_team_id)
     if name:
         queryset = queryset.filter(name__icontains=name)
+    page = max(int(page or 1), 1)
+    page_size = min(max(int(page_size or 20), 1), 100)
+    start = (page - 1) * page_size
+    queryset = queryset.order_by("-updated_at", "-id")
     matched = []
     wanted = str(path or "").replace("\\", "/").strip().lstrip("/")
-    for playbook in queryset.order_by("-updated_at", "-id"):
+    count = 0 if wanted else queryset.count()
+    candidates = queryset.iterator() if wanted else queryset[start : start + page_size]
+    for playbook in candidates:
         paths = _script_paths(playbook.file_list)
         if wanted:
             paths = [item for item in paths if wanted in item]
-        if wanted and not paths:
-            continue
+            if not paths:
+                continue
+            count += 1
+            if count <= start or count > start + page_size:
+                continue
         masked = ParamCrypto.mask_encrypted_defaults(list(playbook.params or []))
         matched.append(
             {
@@ -543,16 +584,14 @@ def openapi_playbook_list(name="", path="", page=1, page_size=20, *, team=None):
                 "params": [_public_param(item) for item in masked if isinstance(item, dict)],
             }
         )
-    page = max(int(page or 1), 1)
-    page_size = min(max(int(page_size or 20), 1), 100)
-    start = (page - 1) * page_size
-    return {"count": len(matched), "items": matched[start : start + page_size]}
+    return {"count": count, "items": matched, "page": page, "page_size": page_size}
 
 
 @openapi_expose(
     path="job-mgmt/playbook-execute",
     method="POST",
     schema=PlaybookExecuteRequestSerializer,
+    response_schema=TaskAcceptedResponseSerializer,
     inject="team_list_with_user",
     permission="quick_exec-Add",
     permission_app="job",
@@ -616,6 +655,7 @@ def openapi_playbook_execute(
     path="job-mgmt/executions",
     method="POST",
     schema=ExecutionHistoryRequestSerializer,
+    response_schema=ExecutionHistoryResponseSerializer,
     inject="team_list_with_user",
     permission="job_record-View",
     permission_app="job",

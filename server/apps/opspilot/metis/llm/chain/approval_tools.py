@@ -8,12 +8,12 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskUserInput
+from apps.opspilot.metis.llm.tools.common.user_choice_guard import AskParameterInput, AskUserInput
 from apps.opspilot.services.tool_policies.terminal_user_choice import finalize_user_choice, guard_rejection
 
 
 class ApprovalToolsMixin:
-    def _build_choice_tool(self):
+    def _build_choice_tool(self, *, platform_confirmation=False):
         """构建 request_user_choice 工具，供 LLM 需要向用户提问时调用"""
 
         async def _ask_user(
@@ -46,6 +46,7 @@ class ApprovalToolsMixin:
             )
             return question_text, tool_message.artifact
 
+        confirmation = "需要执行时直接提交草稿，平台会展示确认卡。不要用提问或选项向用户索取执行授权。" if platform_confirmation else "- confirm: 是/否（options 设为 None）"
         choice_tool = StructuredTool.from_function(
             coroutine=_ask_user,
             name="request_user_choice",
@@ -73,11 +74,11 @@ class ApprovalToolsMixin:
                 "能让用户点按钮就别让用户打字。\n"
                 "- single_select: N选1，options 必须来自查询结果；类型很多时也全部放入，不要截成 2~4 项\n"
                 "- multi_select: N选若干\n"
-                "- confirm: 是/否（options 设为 None）\n"
+                f"{confirmation}\n"
                 "- text: 开放式输入（options 设为 None）\n\n"
                 "question 必须是完整问句，脱离上下文也能看懂。选项必须来自实际查询结果，不得编造。\n"
                 "调用后本轮对话结束，用户回答后你会在新一轮带着已有结果继续。不要在同一轮等待结果。"
             ),
-            args_schema=AskUserInput,
+            args_schema=AskParameterInput if platform_confirmation else AskUserInput,
         )
         return choice_tool

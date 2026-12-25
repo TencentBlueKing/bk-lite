@@ -2,6 +2,7 @@
 
 from functools import partial
 
+from apps.alerts import openapi_responses as responses
 from apps.alerts.open_api.auth import AlertsOpenAPIContext
 from apps.alerts.open_api.errors import AlertsOpenAPIError
 from apps.alerts.open_api.services import GATEWAY_MAX_PAGE_SIZE, AlertsOpenAPIService
@@ -44,6 +45,7 @@ def _omit_blank(params):
     path="alerts/list",
     method="GET",
     schema=AlertListRequestSerializer,
+    response_schema=responses.AlertPage,
     permission="Alarms-View",
     summary=f"分页查询告警列表，筛选与告警中心页面一致（{_ORG_SCOPE}）",
 )
@@ -103,6 +105,7 @@ def openapi_list_alerts(
     path="alerts/detail",
     method="GET",
     schema=AlertIdRequestSerializer,
+    response_schema=responses.AlertDetail,
     permission="Alarms-View",
     summary=f"按业务告警 ID 查询告警详情（{_ORG_SCOPE}）",
 )
@@ -114,6 +117,7 @@ def openapi_get_alert(alert_id, *, team=None, user_info=None):
     path="alerts/events",
     method="GET",
     schema=AlertEventsRequestSerializer,
+    response_schema=responses.EventPage,
     permission="Alarms-View",
     summary=f"按业务告警 ID 分页查询关联事件（{_ORG_SCOPE}）",
 )
@@ -130,6 +134,7 @@ def _operate(team, user_info, alert_id, action, data):
     path="alerts/assign",
     method="POST",
     schema=AlertAssignRequestSerializer,
+    response_schema=responses.Assigned,
     permission="Alarms-Edit",
     summary=f"按业务告警 ID 分派告警（{_ORG_SCOPE}）",
 )
@@ -144,6 +149,7 @@ def openapi_assign_alert(alert_id, assignee, assignment_id=None, *, team=None, u
     path="alerts/acknowledge",
     method="POST",
     schema=AlertAcknowledgeRequestSerializer,
+    response_schema=responses.Operation,
     permission="Alarms-Edit",
     summary=f"按业务告警 ID 认领告警（{_ORG_SCOPE}）",
 )
@@ -155,6 +161,7 @@ def openapi_acknowledge_alert(alert_id, *, team=None, user_info=None):
     path="alerts/reassign",
     method="POST",
     schema=AlertAssignRequestSerializer,
+    response_schema=responses.Reassigned,
     permission="Alarms-Edit",
     summary=f"按业务告警 ID 转派告警（{_ORG_SCOPE}）",
 )
@@ -169,6 +176,7 @@ def openapi_reassign_alert(alert_id, assignee, assignment_id=None, *, team=None,
     path="alerts/close",
     method="POST",
     schema=AlertCloseRequestSerializer,
+    response_schema=responses.Closed,
     permission="Alarms-Edit",
     summary=f"按业务告警 ID 关闭告警；待响应/处理中可关，不校验是否处理人（{_ORG_SCOPE}）",
 )
@@ -181,6 +189,7 @@ def openapi_close_alert(alert_id, reason="", *, team=None, user_info=None):
     path="alerts/batch-action",
     method="POST",
     schema=AlertBatchActionRequestSerializer,
+    response_schema=responses.BatchResult,
     permission="Alarms-Edit",
     summary=f"按业务告警 ID 批量操作告警（{_ORG_SCOPE}）",
 )
@@ -199,6 +208,7 @@ def openapi_batch_alert_action(action, alert_ids, assignee=None, assignment_id=N
     path="alerts/shield-create",
     method="POST",
     schema=AlertShieldCreateRequestSerializer,
+    response_schema=responses.Shield,
     permission="shield_strategy-Add",
     summary=f"创建告警屏蔽策略，归属当前认证用户（{_ORG_SCOPE}）",
 )
@@ -226,6 +236,7 @@ def openapi_create_shield(
     path="alerts/shield-operate",
     method="POST",
     schema=AlertShieldOperateRequestSerializer,
+    response_schema=responses.Shield,
     permission="shield_strategy-Edit",
     summary=f"启用或停用本人创建的告警屏蔽策略（{_ORG_SCOPE}）",
 )
@@ -237,6 +248,7 @@ def openapi_operate_shield(name, is_active, *, team=None, user_info=None):
     path="alerts/shield",
     method="PUT",
     schema=AlertShieldUpdateRequestSerializer,
+    response_schema=responses.Shield,
     permission="shield_strategy-Edit",
     summary=f"按名称修改本人创建的告警屏蔽策略（{_ORG_SCOPE}）",
 )
@@ -254,6 +266,7 @@ def openapi_update_shield(name, match_type, match_rules=None, suppression_time=N
     path="alerts/shield",
     method="DELETE",
     schema=AlertShieldDeleteRequestSerializer,
+    response_schema=responses.Shield,
     permission="shield_strategy-Delete",
     summary=f"按名称删除本人创建的告警屏蔽策略；跨组织与不可见按不存在处理（{_ORG_SCOPE}）",
 )
