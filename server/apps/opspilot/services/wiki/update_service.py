@@ -249,6 +249,7 @@ def _propose_update_generation(
         fail_build_generation,
         finalize_build_generation,
         material_fingerprint,
+        replay_body_conflict,
         stage_ai_page,
         stage_body_candidate,
     )
@@ -380,6 +381,9 @@ def _propose_update_generation(
                     "material_id": material.pk,
                     "contribution": contribution,
                 }
+            elif action_item := replay_body_conflict(page, member, material, new_body):
+                action = "unchanged"
+                evidence_page_id = None
             else:
                 handle = stage_body_candidate(
                     page,
@@ -472,7 +476,9 @@ def _propose_update_generation(
             pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
         )
-        return published_build or build
+        result = published_build or build
+        result.refresh_from_db()
+        return result
     except Exception as exc:
         logger.exception("wiki generation 资料更新失败 material=%s", material.pk)
         if context is not None:
@@ -647,6 +653,12 @@ def _handle_material_deletion_generation(
 
         with transaction.atomic():
             locked_kb = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base_id)
+            archived_recoverable_page_ids = list(
+                KnowledgePage.objects.filter(pk__in=frozen_evidence_page_ids, status="archived")
+                .exclude(pk__in=member_page_ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
             # 可空 FK（current_version）不可与 FOR UPDATE 联表，否则 PG/部分信创库会报错。
             # 先锁资料行，版本再单独读取（通用写法，避免 of=("self",) 等方言参数）。
             locked_material = Material.objects.select_for_update().get(pk=material_id, knowledge_base=locked_kb)
@@ -698,6 +710,14 @@ def _handle_material_deletion_generation(
                 "shared_page_ids": shared_page_ids,
                 "rules_revoked": rules_revoked,
                 "source_loss": "被删除的资料来源不可恢复",
+                **(
+                    {
+                        "archived_recoverable_page_ids": archived_recoverable_page_ids,
+                        "archived_source_loss": "页面可恢复，但被删除的资料来源不可恢复",
+                    }
+                    if archived_recoverable_page_ids
+                    else {}
+                ),
             }
             build.save(update_fields=["maintenance", "inputs", "updated_at"])
 
@@ -727,6 +747,7 @@ def _handle_material_deletion_generation(
                 "updated": len(invalidated_page_ids),
                 "unchanged": len(shared_page_ids),
                 "pending_review": 0,
+                **({"archived_recoverable": len(archived_recoverable_page_ids)} if archived_recoverable_page_ids else {}),
             }
             build.affected_pages = frozen_evidence_page_ids
             build.maintenance = {

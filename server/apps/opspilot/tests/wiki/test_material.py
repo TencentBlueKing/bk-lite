@@ -22,85 +22,14 @@ def _use_fake_storage(monkeypatch, material, objects, *, open_error=None):
     return storage
 
 
-def test_llm_summarize_uses_entire_long_markdown(monkeypatch):
-    from types import SimpleNamespace
+@pytest.mark.parametrize("text", ["", " single chunk ", "长资料" * 900])
+def test_ingest_summary_is_bounded_and_independent_of_model(text, mocker):
+    from apps.opspilot.services.wiki.material_service import _llm_summarize
 
-    from apps.opspilot.services.wiki import material_service
-
-    tail_marker = "TAIL_SUMMARY_FACT"
-    long_markdown = ("head content\n" * 900) + f"\n{tail_marker} 是长文件尾部的重要事实。"
-    prompts = []
-
-    monkeypatch.setattr(
-        material_service.LLMModel.objects,
-        "get",
-        lambda id: SimpleNamespace(openai_api_base="", openai_api_key="", model_name="fake"),
-    )
-
-    def fake_invoke(request, messages):
-        prompt = messages[0]["content"]
-        prompts.append(prompt)
-        if "资料片段" in prompt:
-            return "尾部摘要事实" if tail_marker in prompt else "头部摘要事实"
-        if "分片摘要" in prompt:
-            return "最终摘要包含尾部摘要事实"
-        return "旧摘要没有尾部"
-
-    monkeypatch.setattr(material_service.LLMClientFactory, "invoke_isolated", fake_invoke)
-
-    summary = material_service._llm_summarize(long_markdown, llm_model_id=1)
-
-    assert "尾部摘要事实" in summary
-    assert any(tail_marker in prompt for prompt in prompts)
-
-
-def test_invoke_summary_llm_passes_isolated_request(monkeypatch):
-    from types import SimpleNamespace
-
-    from apps.opspilot.services.wiki import material_service
-
-    seen = {}
-
-    def fake_invoke(request, messages):
-        seen["request"] = request
-        seen["messages"] = messages
-        return "summary"
-
-    monkeypatch.setattr(material_service.LLMClientFactory, "invoke_isolated", fake_invoke)
-    llm = SimpleNamespace(openai_api_base="http://llm", openai_api_key="secret", model_name="model-a")
-
-    assert material_service._invoke_summary_llm(llm, "prompt body") == "summary"
-    assert seen["request"].openai_api_base == "http://llm"
-    assert seen["request"].openai_api_key == "secret"
-    assert seen["request"].model == "model-a"
-    assert seen["request"].temperature == 0.3
-    assert seen["request"].user_message == "prompt body"
-    assert seen["messages"] == [{"role": "user", "content": "prompt body"}]
-
-
-def test_llm_summarize_handles_empty_single_chunk_and_llm_failure(monkeypatch):
-    from types import SimpleNamespace
-
-    from apps.opspilot.services.wiki import material_service
-
-    assert material_service._llm_summarize("  ", llm_model_id=1) == ""
-
-    monkeypatch.setattr(
-        material_service.LLMModel.objects,
-        "get",
-        lambda id: SimpleNamespace(openai_api_base="", openai_api_key="", model_name="fake"),
-    )
-    monkeypatch.setattr(material_service, "split_text_for_llm", lambda text: ["single chunk"])
-    monkeypatch.setattr(material_service, "_invoke_summary_llm", lambda llm, prompt: "single summary")
-
-    assert material_service._llm_summarize("single chunk", llm_model_id=1) == "single summary"
-
-    def raise_invoke(llm, prompt):
-        raise RuntimeError("llm down")
-
-    monkeypatch.setattr(material_service, "_invoke_summary_llm", raise_invoke)
-
-    assert material_service._llm_summarize("fallback text", llm_model_id=1) == "fallback text"
+    invoke = mocker.patch("apps.opspilot.services.wiki.build_service.LLMClientFactory.invoke_isolated")
+    assert _llm_summarize(text, llm_model_id=1) == text.strip()[:2000]
+    assert _llm_summarize(text) == text.strip()[:2000]
+    invoke.assert_not_called()
 
 
 @pytest.mark.django_db

@@ -312,6 +312,7 @@ class KnowledgeCandidateAdapter(Protocol):
         self,
         *,
         conflict_key: BodyConflictKey,
+        incoming: Mapping,
         candidate_body: str,
         build_record_id: int | None,
         generation_id: int,
@@ -360,6 +361,7 @@ class DjangoKnowledgeCandidateAdapter:
         self,
         *,
         conflict_key: BodyConflictKey,
+        incoming: Mapping,
         candidate_body: str,
         build_record_id: int | None,
         generation_id: int,
@@ -437,30 +439,11 @@ class DjangoKnowledgeCandidateAdapter:
                 }
                 for participant in conflict_key.participants
             ]
-            evidence_material_ids = set(page.evidences.values_list("material_id", flat=True))
-            incoming_participant = next(
-                (participant for participant in conflict_key.participants if participant.material_id not in evidence_material_ids),
-                conflict_key.participants[0],
-            )
-            incoming_material = Material.objects.filter(
-                pk=incoming_participant.material_id,
-                knowledge_base=knowledge_base,
-            ).first()
+            # 冲突键对参与者排序，不能从其顺序推断同一资料的哪一版触发了本次更新。
+            incoming_material = Material.objects.get(pk=incoming["material_id"], knowledge_base=knowledge_base)
             incoming_version = None
-            if incoming_material is not None:
-                incoming_version = (
-                    MaterialVersion.objects.filter(
-                        material=incoming_material,
-                        content_hash=incoming_participant.content_hash,
-                    )
-                    .order_by("-id")
-                    .first()
-                )
-                if incoming_version is None:
-                    current = getattr(incoming_material, "current_version", None)
-                    current_hash = getattr(current, "content_hash", "") or incoming_material.content_hash or ""
-                    if current_hash != incoming_participant.content_hash:
-                        incoming_material = None
+            if incoming["material_version_id"] is not None:
+                incoming_version = MaterialVersion.objects.get(pk=incoming["material_version_id"], material=incoming_material)
 
             related = {
                 "pages": [page.pk],
@@ -498,11 +481,6 @@ class DjangoKnowledgeCandidateAdapter:
             candidate.is_current = False
             candidate.save(update_fields=["created_in_generation", "build_record", "is_current", "updated_at"])
 
-            incoming = {
-                "material_id": incoming_participant.material_id,
-                "material_version_id": getattr(incoming_version, "pk", None),
-                "content_hash": incoming_participant.content_hash,
-            }
             context = dict(check.decision_context or {})
             context.update(
                 {

@@ -168,8 +168,8 @@ def test_scan_health_flags_alias_title_conflicts_when_types_differ():
 @pytest.mark.django_db
 def test_merge_duplicate_check_archives_source_and_moves_evidence_relations_chunks(django_capture_on_commit_callbacks):
     from apps.opspilot.models import Material, PageChunk, PageEvidence, PageRelation, WikiKnowledgeBase
-    from apps.opspilot.services.wiki.check_service import ensure_check, merge_duplicate_check
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
+    from apps.opspilot.services.wiki.active_generation_query_service import relation_queryset
+    from apps.opspilot.services.wiki.check_service import ensure_check, merge_duplicate_check, scan_health
 
     kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
     material = Material.objects.create(knowledge_base=kb, name="source", material_type="text", status="done")
@@ -178,8 +178,7 @@ def test_merge_duplicate_check_archives_source_and_moves_evidence_relations_chun
     consumer = _page_with_current(kb, title="业务系统", body="依赖 [[CMDB]] 提供配置数据。", page_type="entity")
     PageEvidence.objects.create(page=duplicate, material=material)
     PageChunk.objects.create(page=duplicate, version=duplicate.current_version, idx=0, text="old chunk", embedding=[0.5])
-    rebuild_relations(kb)
-    assert PageRelation.objects.filter(from_page=consumer, to_page=duplicate, relation_type="reference").exists()
+    initial = relation_queryset(kb).get(from_page=consumer, to_page=duplicate, relation_type="reference")
     check = ensure_check(
         kb,
         "duplicate",
@@ -201,8 +200,10 @@ def test_merge_duplicate_check_archives_source_and_moves_evidence_relations_chun
     assert "CMDB stores configuration data." in canonical.current_version.body
     assert PageEvidence.objects.filter(page=canonical, material=material).exists()
     assert not PageEvidence.objects.filter(page=duplicate).exists()
-    assert PageRelation.objects.filter(from_page=consumer, to_page=canonical, relation_type="reference").exists()
-    assert not PageRelation.objects.filter(to_page=duplicate).exists()
+    assert relation_queryset(kb).filter(from_page=consumer, to_page=canonical, relation_type="reference").exists()
+    assert not relation_queryset(kb).filter(to_page=duplicate).exists()
+    assert not any(item.check_type == "broken_relation" for item in scan_health(kb))
+    assert PageRelation.objects.filter(pk=initial.pk, to_page=duplicate).exists()
     assert list(PageChunk.objects.filter(page=duplicate).values_list("embedding", flat=True)) == [[]]
     assert check.status == "resolved"
 
@@ -300,19 +301,20 @@ def test_scan_health_flags_source_stale_confidence_same_title_and_broken_relatio
     invalid_source = _page_with_current(kb, title="Invalid Source", body="body long enough")
     stale = _page_with_current(kb, title="Stale", body="body long enough")
     low_confidence = _page_with_current(kb, title="Low", body="short")
-    duplicate_a = _page_with_current(kb, title="Same", body="same a")
-    duplicate_b = _page_with_current(kb, title="Same", body="same b")
+    duplicate_a = _page_with_current(kb, title="CMDB", body="same a")
+    duplicate_b = _page_with_current(kb, title="配置平台", body="same b")
     archived_target = _page_with_current(kb, title="Archived", body="archived")
     for page in [no_source, low_confidence, duplicate_a, duplicate_b]:
         page.contribution = "ai"
         page.save(update_fields=["contribution"])
     archived_target.status = "archived"
     archived_target.save(update_fields=["status"])
-    PageRelation.objects.create(from_page=no_source, to_page=anchor, relation_type="reference")
+    kb.refresh_from_db()
+    PageRelation.objects.create(generation_id=kb.active_generation_id, from_page=no_source, to_page=anchor, relation_type="reference")
     PageEvidence.objects.create(page=invalid_source, material=failed)
     PageEvidence.objects.create(page=stale, material=updated)
     PageEvidence.objects.create(page=low_confidence, material=done)
-    PageRelation.objects.create(from_page=anchor, to_page=archived_target, relation_type="reference")
+    PageRelation.objects.create(generation_id=kb.active_generation_id, from_page=anchor, to_page=archived_target, relation_type="reference")
 
     created = scan_health(kb)
 
@@ -323,26 +325,26 @@ def test_scan_health_flags_source_stale_confidence_same_title_and_broken_relatio
     assert "low_confidence" in created_types
     assert "duplicate" in created_types
     assert "broken_relation" in created_types
-    assert CheckItem.objects.filter(knowledge_base=kb, check_type="duplicate", related__pages__contains=[duplicate_a.id]).exists()
+    duplicate = CheckItem.objects.get(knowledge_base=kb, check_type="duplicate")
+    assert set(duplicate.related["pages"]) == {duplicate_a.id, duplicate_b.id}
 
 
 @pytest.mark.django_db
 def test_scan_health_converts_graph_bridge_nodes_to_checks():
     from apps.opspilot.models import CheckItem, WikiKnowledgeBase
     from apps.opspilot.services.wiki.check_service import scan_health
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
 
     kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    _page_with_current(kb, title="入口A", body="依赖 [[桥接页]] 进入后续体系。", page_type="entry")
-    _page_with_current(kb, title="入口B", body="依赖 [[桥接页]] 进入后续体系。", page_type="channel")
-    bridge = _page_with_current(kb, title="桥接页", body="桥接 [[核心C]] 与入口侧知识。", page_type="bridge")
-    _page_with_current(kb, title="核心C", body="连接 [[核心D]] 并承接桥接页。", page_type="core")
-    _page_with_current(kb, title="核心D", body="核心D提供稳定能力说明。", page_type="leaf")
-    rebuild_relations(kb)
+    _page_with_current(kb, title="入口A", body="依赖 [[桥接页]] 进入后续体系。", page_type="concept")
+    _page_with_current(kb, title="入口B", body="依赖 [[桥接页]] 进入后续体系。", page_type="concept")
+    bridge = _page_with_current(kb, title="桥接页", body="桥接 [[核心C]] 与入口侧知识。", page_type="concept")
+    _page_with_current(kb, title="核心C", body="连接 [[核心D]] 并承接桥接页。", page_type="concept")
+    _page_with_current(kb, title="核心D", body="核心D提供稳定能力说明。", page_type="concept")
 
     created = scan_health(kb)
 
-    bridge_check = CheckItem.objects.get(knowledge_base=kb, check_type="bridge_node", related__pages__contains=[bridge.id])
+    checks = CheckItem.objects.filter(knowledge_base=kb, check_type="bridge_node")
+    [bridge_check] = [item for item in checks if bridge.id in item.related["pages"]]
     assert bridge_check in created
     assert bridge_check.related["graph_insight"] == "bridge_node"
     assert bridge_check.related["degree"] >= 2
@@ -350,21 +352,19 @@ def test_scan_health_converts_graph_bridge_nodes_to_checks():
     assert bridge_check.suggested_actions == []
     assert bridge_check.related["resolution"]["action"] == "automatic_maintenance"
     assert scan_health(kb) == []
-    assert CheckItem.objects.filter(knowledge_base=kb, check_type="bridge_node", related__pages__contains=[bridge.id]).count() == 1
+    assert [item.id for item in checks.all() if bridge.id in item.related["pages"]] == [bridge_check.id]
 
 
 @pytest.mark.django_db
 def test_scan_health_converts_sparse_graph_communities_to_checks():
     from apps.opspilot.models import CheckItem, WikiKnowledgeBase
     from apps.opspilot.services.wiki.check_service import scan_health
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
 
     kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    page_a = _page_with_current(kb, title="社区A", body="关联 [[社区B]]。", page_type="type-a")
-    page_b = _page_with_current(kb, title="社区B", body="关联 [[社区C]]。", page_type="type-b")
-    page_c = _page_with_current(kb, title="社区C", body="关联 [[社区D]]。", page_type="type-c")
-    page_d = _page_with_current(kb, title="社区D", body="社区D是链路末端。", page_type="type-d")
-    rebuild_relations(kb)
+    page_a = _page_with_current(kb, title="社区A", body="关联 [[社区B]]。", page_type="concept")
+    page_b = _page_with_current(kb, title="社区B", body="关联 [[社区C]]。", page_type="concept")
+    page_c = _page_with_current(kb, title="社区C", body="关联 [[社区D]]。", page_type="concept")
+    page_d = _page_with_current(kb, title="社区D", body="社区D是链路末端。", page_type="concept")
 
     created = scan_health(kb)
 
@@ -372,7 +372,6 @@ def test_scan_health_converts_sparse_graph_communities_to_checks():
     sparse_check = CheckItem.objects.get(
         knowledge_base=kb,
         check_type="sparse_community",
-        related__pages__contains=[page_a.id],
     )
     assert sparse_check in created
     assert set(sparse_check.related["pages"]) == page_ids
@@ -389,28 +388,25 @@ def test_scan_health_converts_sparse_graph_communities_to_checks():
 def test_scan_health_converts_cross_community_edges_to_checks():
     from apps.opspilot.models import CheckItem, Material, PageEvidence, WikiKnowledgeBase
     from apps.opspilot.services.wiki.check_service import scan_health
+    from apps.opspilot.services.wiki.page_service import create_manual_page
 
     kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
     material_a = Material.objects.create(knowledge_base=kb, name="source-a", material_type="text", status="done")
     material_b = Material.objects.create(knowledge_base=kb, name="source-b", material_type="text", status="done")
-    a1 = _page_with_current(kb, title="A1", body="A1 内容足够长。", page_type="group-a")
-    a2 = _page_with_current(kb, title="A2", body="A2 内容足够长。", page_type="group-a")
-    a3 = _page_with_current(kb, title="A3", body="A3 跨域依赖 [[B1]]。", page_type="group-a")
-    b1 = _page_with_current(kb, title="B1", body="B1 内容足够长。", page_type="group-b")
-    b2 = _page_with_current(kb, title="B2", body="B2 内容足够长。", page_type="group-b")
-    b3 = _page_with_current(kb, title="B3", body="B3 内容足够长。", page_type="group-b")
-    a3.tags = ["group-a", "handoff"]
-    b1.tags = ["group-b", "handoff"]
-    a3.save(update_fields=["tags"])
-    b1.save(update_fields=["tags"])
-    for page in [a1, a2, a3]:
-        page.tags = list(dict.fromkeys([*(page.tags or []), "group-a"]))
-        page.save(update_fields=["tags"])
-        PageEvidence.objects.create(page=page, material=material_a)
-    for page in [b1, b2, b3]:
-        page.tags = list(dict.fromkeys([*(page.tags or []), "group-b"]))
-        page.save(update_fields=["tags"])
-        PageEvidence.objects.create(page=page, material=material_b)
+
+    def add_page(title, group, material, body, *, handoff=False):
+        tags = [group, "handoff"] if handoff else [group]
+        page_type = "concept" if group == "group-a" else "entity"
+        page = create_manual_page(kb, page_type, title, body=body, tags=tags)
+        PageEvidence.objects.create(page=page, material=material)
+        return page
+
+    add_page("A1", "group-a", material_a, "A1 内容足够长。")
+    add_page("A2", "group-a", material_a, "A2 内容足够长。")
+    a3 = add_page("A3", "group-a", material_a, "A3 跨域依赖 [[B1]]。", handoff=True)
+    b1 = add_page("B1", "group-b", material_b, "B1 内容足够长。", handoff=True)
+    add_page("B2", "group-b", material_b, "B2 内容足够长。")
+    add_page("B3", "group-b", material_b, "B3 内容足够长。")
 
     created = scan_health(kb)
 
@@ -1076,7 +1072,8 @@ def test_scan_health_distinguishes_incoming_links_and_mixed_source_states(wiki_f
     updated, invalid, incoming = [
         wiki_factory.page(knowledge_base=kb, title=title, contribution="ai", body="x" * 30) for title in ("updated", "invalid", "incoming")
     ]
-    PageRelation.objects.create(from_page=updated, to_page=incoming, relation_type="reference")
+    kb.refresh_from_db()
+    PageRelation.objects.create(generation_id=kb.active_generation_id, from_page=updated, to_page=incoming, relation_type="reference")
     failed = wiki_factory.material(knowledge_base=kb, status="failed")
     for page, status in [(updated, "updated"), (invalid, "invalid")]:
         PageEvidence.objects.create(page=page, material=failed)

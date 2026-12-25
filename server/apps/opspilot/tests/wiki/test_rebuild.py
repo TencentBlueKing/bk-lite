@@ -43,7 +43,7 @@ def test_rebuild_archives_ai_keeps_human_and_regenerates(wiki_factory):
 
     new_pages = KnowledgePage.objects.filter(knowledge_base=kb, update_method="rebuild", status="active")
     assert new_pages.count() == 1 and new_pages.first().title == f"New-{mat.name}"
-    assert build.counts == {"new": 1, "archived": 1, "unchanged": 0, "pending_review": 0}
+    assert build.counts == {"new": 1, "archived": 1, "updated": 0, "restored": 0, "unchanged": 0, "pending_review": 0}
 
 
 @pytest.mark.django_db
@@ -60,17 +60,12 @@ def test_rebuild_with_no_generated_pages(wiki_factory):
 
 
 @pytest.mark.django_db
-def test_rebuild_default_generator_extracts_facts_before_generating_pages(wiki_factory, monkeypatch):
+def test_rebuild_default_generator_uses_full_parsed_markdown_with_budget(wiki_factory, monkeypatch):
     from apps.opspilot.services.wiki import rebuild_service
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb)
     seen = {}
-
-    def fake_extract(text, llm_model_id):
-        seen["extract_text"] = text
-        seen["extract_model"] = llm_model_id
-        return "EXTRACTED_FACTS"
 
     def fake_generate(kb_arg, source_text, llm_model_id, **kwargs):
         seen["generate_text"] = source_text
@@ -78,16 +73,13 @@ def test_rebuild_default_generator_extracts_facts_before_generating_pages(wiki_f
         return [{"page_type": "concept", "title": "FromFacts", "tags": [], "body": "body"}]
 
     monkeypatch.setattr(rebuild_service, "load_parsed_markdown", lambda material: "FULL_MARKDOWN")
-    monkeypatch.setattr(rebuild_service, "_llm_extract_facts", fake_extract, raising=False)
-    monkeypatch.setattr(rebuild_service, "_llm_generate_pages", fake_generate)
+    monkeypatch.setattr(rebuild_service, "generate_material_pages_with_budget", fake_generate)
 
     build = rebuild_service.rebuild_knowledge_base(kb, llm_model_id=123)
 
     assert build.counts["new"] == 1
     assert seen == {
-        "extract_text": "FULL_MARKDOWN",
-        "extract_model": 123,
-        "generate_text": "EXTRACTED_FACTS",
+        "generate_text": "FULL_MARKDOWN",
         "generate_model": 123,
     }
 
@@ -202,7 +194,7 @@ def test_rebuild_traces_pending_review_and_skips_titleless_page_data(wiki_factor
     )
 
     actions = [action["action"] for material_trace in build.inputs["source_trace"]["materials"] for action in material_trace["page_actions"]]
-    assert actions == ["pending_review", "pending_review"]
+    assert actions == ["candidate", "candidate"]
     assert KnowledgePage.objects.filter(knowledge_base=kb, title="", status="active").count() == 0
     checks = CheckItem.objects.filter(
         knowledge_base=kb,
@@ -272,7 +264,7 @@ class TestRebuildView:
 
         r = api_client.post(f"/api/v1/opspilot/wiki_mgmt/knowledge_base/{kb.id}/rebuild/", {}, format="json")
         assert r.status_code == 400
-        assert "运行中" in r.json()["message"]
+        assert r.json()["code"] == "knowledge_base_build_in_progress"
         assert BuildRecord.objects.filter(knowledge_base=kb, status="running").count() == 1
 
     def test_rebuild_endpoint_rejects_when_material_running(self, wiki_factory, api_client, monkeypatch):
@@ -375,7 +367,7 @@ class TestRebuildView:
 
         r = api_client.delete(f"/api/v1/opspilot/wiki_mgmt/knowledge_base/{kb.id}/")
         assert r.status_code == 400
-        assert "运行中" in r.json()["message"]
+        assert "still running" in r.json()["message"]
         assert WikiKnowledgeBase.objects.filter(id=kb.id).exists()
 
     def test_build_record_list_can_filter_running_status(self, wiki_factory, api_client):
@@ -457,7 +449,7 @@ def test_rebuild_conflict_has_real_candidate_and_full_context_without_schema_che
 @pytest.mark.django_db
 def test_rebuild_replays_prior_conflict_and_preserves_decision_trace(wiki_factory, monkeypatch):
     from apps.opspilot.models import CheckItem, PageEvidence, PageVersion
-    from apps.opspilot.services.wiki import build_service
+    from apps.opspilot.services.wiki import build_service, generation_material_build_service
     from apps.opspilot.services.wiki.check_service import decide_check
     from apps.opspilot.services.wiki.rebuild_service import rebuild_knowledge_base
 
@@ -479,8 +471,8 @@ def test_rebuild_replays_prior_conflict_and_preserves_decision_trace(wiki_factor
         lambda text, llm_model_id: text,
     )
     monkeypatch.setattr(
-        build_service,
-        "_llm_generate_pages",
+        generation_material_build_service,
+        "generate_material_pages_with_budget",
         lambda kb, source_text, llm_model_id, **kwargs: [
             {
                 "page_type": "concept",
@@ -498,7 +490,6 @@ def test_rebuild_replays_prior_conflict_and_preserves_decision_trace(wiki_factor
     )
     rule = decide_check(check, "use_new", operator="admin")
     version_count = PageVersion.objects.filter(page=page).count()
-
     rebuild = rebuild_knowledge_base(
         kb,
         generator=lambda material: [
@@ -524,10 +515,12 @@ def test_rebuild_replays_prior_conflict_and_preserves_decision_trace(wiki_factor
     assert len(reused) == 1
     assert reused[0]["rule_id"] == rule.id
     assert reused[0]["action"] == "use_new"
+    page.refresh_from_db()
+    assert page.current_version.body == "knowledge-b"
 
 
 @pytest.mark.django_db
-def test_rebuild_archived_pages_clear_relations_and_vectors(wiki_factory):
+def test_rebuild_archived_pages_keep_historical_relations_and_clear_vectors(wiki_factory):
     from django.db.models import Q
 
     from apps.opspilot.models import PageChunk, PageRelation
@@ -551,7 +544,9 @@ def test_rebuild_archived_pages_clear_relations_and_vectors(wiki_factory):
         from_page=archived_page,
         to_page=active_page,
         relation_type="reference",
+        generation=kb.active_generation,
     )
+    previous_generation_id = kb.active_generation_id
 
     build = rebuild_knowledge_base(
         kb,
@@ -569,11 +564,47 @@ def test_rebuild_archived_pages_clear_relations_and_vectors(wiki_factory):
     archived_version.refresh_from_db()
     chunk.refresh_from_db()
     assert archived_page.status == "archived"
-    assert not PageRelation.objects.filter(Q(from_page=archived_page) | Q(to_page=archived_page)).exists()
+    kb.refresh_from_db()
+    assert not PageRelation.objects.filter(generation_id=kb.active_generation_id).filter(
+        Q(from_page=archived_page) | Q(to_page=archived_page)
+    ).exists()
+    assert PageRelation.objects.filter(generation_id=previous_generation_id, from_page=archived_page, to_page=active_page).exists()
     assert archived_version.embedding == []
     assert chunk.embedding == []
-    assert build.maintenance["archive"]["event"] == "page_delete"
-    assert build.maintenance["archive"]["affected_page_ids"] == [archived_page.id]
+    assert build.maintenance["generation_page_actions"][0]["page_id"] == archived_page.id
+
+
+@pytest.mark.django_db
+def test_rebuild_vector_clear_failure_rolls_back_activation(wiki_factory, monkeypatch):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import generation_rebuild_service, rebuild_service
+    from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
+
+    kb = _kb(wiki_factory)
+    _material(wiki_factory, kb, "source")
+    old_page = _page(kb, "OldAI", "ai")
+    version = old_page.current_version
+    version.embedding = [0.1, 0.2]
+    version.save(update_fields=["embedding", "updated_at"])
+    kb.refresh_from_db()
+    active_id = kb.active_generation_id
+
+    def fail_after_clear(page_ids):
+        clear_page_vectors(page_ids)
+        raise RuntimeError("vector clear failed")
+
+    monkeypatch.setattr(generation_rebuild_service, "clear_page_vectors", fail_after_clear)
+    with pytest.raises(RuntimeError, match="vector clear failed"):
+        rebuild_service.rebuild_knowledge_base(kb, generator=lambda material: [])
+
+    kb.refresh_from_db()
+    old_page.refresh_from_db()
+    version.refresh_from_db()
+    build = BuildRecord.objects.get(knowledge_base=kb, trigger="rebuild")
+    assert kb.active_generation_id == active_id
+    assert old_page.status == "active"
+    assert version.embedding == [0.1, 0.2]
+    assert build.status == "failed"
 
 
 @pytest.mark.django_db
@@ -728,7 +759,7 @@ def test_rebuild_generator_failure_keeps_old_pages_and_persists_failed_record(wi
     ).exists()
     assert build.status == "failed"
     assert build.stage == "failed"
-    assert build.errors == ["generation exploded"]
+    assert build.errors == ["generation_rebuild_failed: generation exploded"]
 
 
 @pytest.mark.parametrize(
@@ -909,16 +940,15 @@ def test_rebuild_cascade_exception_keeps_core_commit_and_records_retryable_parti
     assert build.status == "partial"
     assert build.stage == "done"
     assert set(build.affected_pages) == {old_page.id, generated.id}
-    assert build.maintenance["archive"]["affected_page_ids"] == [old_page.id]
-    assert build.maintenance["generated"]["affected_page_ids"] == [generated.id]
-    assert build.maintenance["archive"]["stages"]["cascade"]["status"] == "failed"
-    assert build.maintenance["generated"]["stages"]["cascade"]["status"] == "failed"
-    assert build.errors == ["cascade exploded"]
+    assert build.maintenance["affected_page_ids"] == [generated.id]
+    assert build.maintenance["stages"]["page_embedding"]["status"] == "failed"
+    assert build.maintenance["stages"]["chunk_embedding"]["status"] == "failed"
+    assert build.errors == ["维护阶段执行失败"]
 
 
 @pytest.mark.django_db
-def test_rebuild_enrichment_exception_is_partial_after_core_commit(wiki_factory, monkeypatch):
-    from apps.opspilot.models import KnowledgePage
+def test_rebuild_enrichment_exception_keeps_active_generation(wiki_factory, monkeypatch):
+    from apps.opspilot.models import BuildRecord, KnowledgePage
     from apps.opspilot.services.wiki import rebuild_service
 
     kb = _kb(wiki_factory)
@@ -937,29 +967,23 @@ def test_rebuild_enrichment_exception_is_partial_after_core_commit(wiki_factory,
         },
     )
 
-    build = rebuild_service.rebuild_knowledge_base(
-        kb,
-        generator=lambda material: [
-            {
-                "page_type": "concept",
-                "title": "Committed",
-                "tags": [],
-                "body": "fresh",
-            }
-        ],
-    )
+    kb.refresh_from_db()
+    active_id = kb.active_generation_id
+    with pytest.raises(RuntimeError, match="enrichment exploded"):
+        rebuild_service.rebuild_knowledge_base(
+            kb,
+            generator=lambda material: [
+                {"page_type": "concept", "title": "Committed", "tags": [], "body": "fresh"}
+            ],
+        )
 
-    generated = KnowledgePage.objects.get(knowledge_base=kb, title="Committed")
-    build.refresh_from_db()
-    assert generated.status == "active"
-    assert build.status == "partial"
-    assert build.stage == "done"
-    assert build.maintenance["affected_page_ids"] == [generated.id]
-    assert build.maintenance["stages"]["wikilink_enrichment"] == {
-        "status": "failed",
-        "error": "enrichment exploded",
-    }
-    assert build.errors == ["enrichment exploded"]
+    kb.refresh_from_db()
+    build = BuildRecord.objects.get(knowledge_base=kb, trigger="rebuild")
+    assert kb.active_generation_id == active_id
+    assert not KnowledgePage.objects.filter(knowledge_base=kb, title="Committed", status="active").exists()
+    assert build.status == "failed"
+    assert build.stage == "failed"
+    assert "enrichment exploded" in build.errors[0]
 
 
 def test_wikilink_enrichment_updates_each_source_trace(mocker):

@@ -369,6 +369,31 @@ def page_identity_context_stale_reason(
     return None
 
 
+def _matches_reviewed_conflict(rule, page, incoming, candidate_body):
+    """仅重放同一页面版本上已明确舍弃的正文。签名本身不区分来源方向或生成正文。"""
+    from apps.opspilot.services.wiki.check_service import _body_hash
+
+    result = rule.result_snapshot or {}
+    if result.get("result_page_id") != page.pk or result.get("result_version_id") != page.current_version_id:
+        return False
+    match = rule.match_snapshot or {}
+    selected = match.get("incoming") or {}
+    if rule.action == "keep_current":
+        discarded = selected
+        expected = match.get("candidate_body_hash")
+    elif rule.action == "use_new":
+        others = [item for item in match.get("participants", []) if item != selected]
+        if len(others) != 1:
+            return False
+        discarded = others[0]
+        expected = match.get("current_body_hash")
+    else:
+        return False
+    return expected == _body_hash(candidate_body) and all(
+        discarded.get(key) == incoming.get(key) for key in ("material_id", "material_version_id", "content_hash")
+    )
+
+
 def replay_decision(
     *,
     knowledge_base,
@@ -378,6 +403,7 @@ def replay_decision(
     participants,
     page,
     candidate_body=None,
+    incoming_snapshot=None,
 ):
     """phase 4 核心入口:build / update / rebuild 流程在创建候选前调。
 
@@ -414,6 +440,8 @@ def replay_decision(
         return "pending", None
 
     if decision_type == "knowledge_conflict":
+        if incoming_snapshot is not None and not _matches_reviewed_conflict(rule, page, incoming_snapshot, candidate_body):
+            return "pending", None
         expected_body_hash = (rule.result_snapshot or {}).get("body_hash") or ""
         if not expected_body_hash or _body_hash(current_body) != expected_body_hash:
             # 审批后正文发生变化时旧规则不再适用。
@@ -568,11 +596,14 @@ def revoke_rules_for_pages(
     """撤销结果页或冻结页面身份对任一成员引用指定页面的规则。"""
     from apps.opspilot.models import WikiDecisionRule
 
+    pages = list(pages)
     page_ids = {page.id for page in pages if getattr(page, "id", None)}
     if not page_ids:
         return 0
     affected = 0
-    rules = WikiDecisionRule.objects.filter(status=WikiDecisionRule.STATUS_ACTIVE)
+    rules = WikiDecisionRule.objects.filter(
+        knowledge_base_id__in={page.knowledge_base_id for page in pages}, status=WikiDecisionRule.STATUS_ACTIVE
+    )
     if decision_type:
         rules = rules.filter(decision_type=decision_type)
     if actions:

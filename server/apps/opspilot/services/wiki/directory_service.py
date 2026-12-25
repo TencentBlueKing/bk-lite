@@ -22,6 +22,7 @@ from apps.opspilot.services.wiki.directory_routing_contract import (
     DirectoryStatus,
     route_directory,
 )
+from apps.opspilot.services.wiki.generation_relation_service import rebuild_generation_relations
 from apps.opspilot.services.wiki.generation_service import (
     GENERATION_PAGE_ACTIONS_KEY,
     GenerationServiceError,
@@ -453,6 +454,17 @@ def _activate_with_audit(
             )
             if activation.outcome != "active":
                 raise _ActivationRejected(activation)
+            restored = [a.member.page for a in assignments if a.source in {"archive_restore", "archive_restore_routed"}]
+            if restored:
+                from apps.opspilot.services.wiki.decision_service import revoke_rules_for_pages
+
+                revoke_rules_for_pages(
+                    restored,
+                    decision_type="page_identity",
+                    actions=["merge"],
+                    reason="merged source restored",
+                    operator=operator,
+                )
     except _ActivationRejected as error:
         WikiGeneration.objects.filter(pk=candidate.pk).update(status="superseded")
         raise DirectoryServiceError(
@@ -748,6 +760,8 @@ def _publish_page_lifecycle(knowledge_base, revision, base_generation, record, o
         for member in archived_members:
             remove_generation_member(candidate.pk, page_id=member.page_id)
         _put_assignments(candidate, assignments)
+        # 成员变化后，别名可重新指向合并目标，恢复页也需要重建双向引用。
+        rebuild_generation_relations(candidate.pk)
         mark_generation_ready(candidate.pk)
         activation = _activate_with_audit(
             candidate,

@@ -115,13 +115,11 @@ def test_decide_use_new_restores_page_missing_from_active_generation():
 @pytest.mark.django_db
 def test_decide_check_edit_accept_uses_edited_body_and_records_evidence():
     """3.1: edit_accept 用编辑后正文创建新当前版本,并补证据。"""
-    from apps.opspilot.models import KnowledgePage, Material, PageEvidence, PageVersion, WikiKnowledgeBase
+    from apps.opspilot.models import Material, PageEvidence
     from apps.opspilot.services.wiki.check_service import create_candidate, decide_check
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    page = KnowledgePage.objects.create(knowledge_base=kb, title="p", page_type="concept")
-    page.current_version = PageVersion.objects.create(page=page, no=1, body="current", is_current=True, change_type="ai_create")
-    page.save()
+    kb = _bootstrap_kb()
+    page = _create_page_with_body(kb, title="p", body="current")
     mat = Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="new", content_hash="h1")
     check = create_candidate(
         page,
@@ -197,13 +195,11 @@ def test_decide_check_rejects_page_merge_action_for_knowledge_conflict():
 @pytest.mark.django_db
 def test_decide_check_writes_decision_rule():
     """3.2: 决策结果必须写 WikiDecisionRule,签名含 material_id + content_hash,subject_key 稳定。"""
-    from apps.opspilot.models import KnowledgePage, Material, PageVersion, WikiDecisionRule, WikiKnowledgeBase
+    from apps.opspilot.models import Material, WikiDecisionRule
     from apps.opspilot.services.wiki.check_service import create_candidate, decide_check
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    page = KnowledgePage.objects.create(knowledge_base=kb, title="服务操作手册", page_type="concept")
-    page.current_version = PageVersion.objects.create(page=page, no=1, body="current", is_current=True, change_type="ai_create")
-    page.save()
+    kb = _bootstrap_kb()
+    page = _create_page_with_body(kb, title="服务操作手册", body="current")
     mat = Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="new", content_hash="h1")
     check = create_candidate(page, body="candidate", reason="conflict", check_type="cannot_merge", incoming_material=mat)
 
@@ -407,7 +403,8 @@ def test_check_serializer_exposes_decision_fields():
 
     data = CheckItemSerializer(check).data
     assert data.get("decision_key") == "a" * 64
-    assert data.get("decision_context") == {}
+    assert data["decision_context"] == {"alternatives": []}
+    assert "snap" not in data["decision_context"]
 
 
 def _bootstrap_kb(name="kb-frozen-conflict"):
@@ -495,6 +492,7 @@ def test_incomplete_frozen_incoming_auto_resolves_without_creating_rule(invalid_
     kb, page, current, source, source_version, incoming, incoming_version, check = _create_frozen_conflict()
     context = dict(check.decision_context)
     if invalid_context == "missing_hash":
+        context["alternatives"][0]["content_hash"] = ""
         context["incoming"] = {
             **context["incoming"],
             "content_hash": "",
@@ -1849,3 +1847,43 @@ def test_decision_audit_failure_rolls_back_pages_versions_evidence_and_rules(mon
     assert KnowledgePage.objects.filter(knowledge_base=kb).count() == 1
     assert not PageEvidence.objects.filter(page=page, material=incoming).exists()
     assert not WikiDecisionRule.objects.filter(source_check=check).exists()
+
+
+@pytest.mark.django_db(transaction=True)
+@pytest.mark.parametrize("mode", ["transient", "persistent", "nested", "unrelated"])
+def test_candidate_write_retries_only_independent_sqlite_lock_conflicts(monkeypatch, mode):
+    import sqlite3
+    from contextlib import nullcontext
+
+    from django.db import OperationalError, connection, transaction
+
+    from apps.opspilot.models import CheckItem, PageVersion
+    from apps.opspilot.services.wiki.check_service import create_candidate
+
+    kb = _bootstrap_kb()
+    page = _create_page_with_body(kb, title="事务测试", body="original")
+    original = CheckItem.objects.create
+    attempts = []
+
+    def insert(**kwargs):
+        attempts.append(kwargs["candidate_version"].pk)
+        if mode == "transient" and len(attempts) > 1:
+            return original(**kwargs)
+        cause = sqlite3.OperationalError("test failure")
+        cause.sqlite_errorcode = sqlite3.SQLITE_IOERR if mode == "unrelated" else sqlite3.SQLITE_LOCKED_SHAREDCACHE
+        raise OperationalError("test failure") from cause
+
+    monkeypatch.setattr(CheckItem.objects, "create", insert)
+    sqlite = connection.vendor == "sqlite"
+    if sqlite and mode == "transient":
+        check = create_candidate(page, "new", "test")
+        assert len(attempts) == 2
+        assert PageVersion.objects.filter(page=page, change_type="candidate").get() == check.candidate_version
+    else:
+        with transaction.atomic() if mode == "nested" else nullcontext():
+            with pytest.raises(OperationalError, match="test failure"):
+                create_candidate(page, "new", "test")
+        assert len(attempts) == (4 if sqlite and mode == "persistent" else 1)
+        assert not PageVersion.objects.filter(page=page, change_type="candidate").exists()
+    page.refresh_from_db()
+    assert page.current_version.body == "original"

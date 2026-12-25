@@ -61,9 +61,9 @@ def test_human_page_goes_to_review_without_polluting_current():
 
 
 @pytest.mark.django_db
-def test_propose_update_all_go_to_review():
-    """全部人工审批:受影响页面(含纯 AI)统一进审核,当前有效版本都不被覆盖。"""
-    from apps.opspilot.models import PageEvidence
+def test_propose_update_ai_publishes_and_human_goes_to_review():
+    """AI 页面自动发布新代次；人工页面保持原文并生成待决候选。"""
+    from apps.opspilot.models import CheckItem, PageEvidence
     from apps.opspilot.services.wiki.update_service import propose_update
 
     kb = _kb()
@@ -75,11 +75,14 @@ def test_propose_update_all_go_to_review():
 
     build = propose_update(mat, generator=lambda p, m: f"NEW {p.title}")
 
-    assert build.counts == {"new": 0, "updated": 0, "unchanged": 0, "pending_review": 2}
+    assert build.counts == {"new": 0, "updated": 1, "unchanged": 0, "pending_review": 1}
     ai_page.refresh_from_db()
     human_page.refresh_from_db()
-    assert ai_page.current_version.body == "ai-kept"  # 一律进审核,当前版本不变
+    assert ai_page.current_version.body == "NEW AI"
     assert human_page.current_version.body == "kept"
+    assert CheckItem.objects.filter(
+        knowledge_base=kb, check_type="cannot_merge", status="open", candidate_version__page=human_page
+    ).exists()
 
 
 @pytest.fixture
@@ -267,7 +270,7 @@ def test_propose_update_freezes_material_versions_and_replays_without_duplicate(
     )
     check = CheckItem.objects.get(
         knowledge_base=kb,
-        check_type="material_update",
+        check_type="cannot_merge",
         status="open",
     )
 
@@ -293,6 +296,15 @@ def test_propose_update_freezes_material_versions_and_replays_without_duplicate(
     assert trace["decision_reused"] is True
     assert trace["rule_id"] == rule.id
     assert trace["action"] == "keep_current"
+    page.refresh_from_db()
+    assert page.current_version.body == "kept body"
+
+    for _ in range(2):
+        changed = propose_update(material, operator="admin", generator=lambda page, material: "another body")
+        assert changed.counts["pending_review"] == 1
+    next_check = CheckItem.objects.get(knowledge_base=kb, check_type="cannot_merge", status="open")
+    assert next_check.candidate_version.body == "another body"
+    assert next_check.decision_context["incoming"]["material_version_id"] == new_material_version.id
 
 
 @pytest.mark.django_db
@@ -365,7 +377,7 @@ def test_propose_update_unchanged_refreshes_frozen_evidence_idempotently():
 
 
 @pytest.mark.django_db
-def test_propose_update_after_use_new_reuses_exact_evidence_version():
+def test_propose_update_after_use_new_attaches_exact_evidence_version():
     from apps.opspilot.models import CheckItem, MaterialVersion, PageEvidence
     from apps.opspilot.services.wiki.check_service import decide_check
     from apps.opspilot.services.wiki.update_service import propose_update
@@ -384,10 +396,11 @@ def test_propose_update_after_use_new_reuses_exact_evidence_version():
     assert first.counts["pending_review"] == 1
     check = CheckItem.objects.get(
         knowledge_base=kb,
-        check_type="material_update",
+        check_type="cannot_merge",
         status="open",
     )
     decide_check(check, "use_new", operator="admin")
+    assert PageEvidence.objects.filter(page=page, material=material, material_version=new_version).count() == 1
 
     second = propose_update(material, generator=lambda page, material: "version two")
 

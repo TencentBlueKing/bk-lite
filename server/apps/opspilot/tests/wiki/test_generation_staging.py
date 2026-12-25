@@ -26,7 +26,8 @@ def test_generated_confidence_keeps_explicit_zero_and_defaults_invalid_threshold
 
 @pytest.mark.parametrize(("rebuild", "frozen_id", "expected"), [(False, 5, 5), (True, 5, 5), (True, None, 7)])
 def test_body_candidate_uses_base_snapshot_before_live_page(mocker, rebuild, frozen_id, expected):
-    mocker.patch.object(staging, "material_fingerprint", return_value={"material_id": 3})
+    incoming = {"material_id": 3, "material_version_id": 4, "content_hash": "a"}
+    mocker.patch.object(staging, "material_fingerprint", return_value=incoming)
     mocker.patch.object(decision_service, "build_participants_from_page_evidence", return_value=[{"material_id": 3, "content_hash": "a"}])
     create = mocker.patch.object(candidate_adapter_contract.DjangoKnowledgeCandidateAdapter, "create_body_conflict")
     page = SimpleNamespace(pk=1, knowledge_base_id=2, current_version_id=7)
@@ -34,6 +35,7 @@ def test_body_candidate_uses_base_snapshot_before_live_page(mocker, rebuild, fro
     context = SimpleNamespace(structure_fingerprint="fingerprint", candidate_generation_id=12)
     staging.stage_body_candidate(page, member, object(), SimpleNamespace(pk=8), context, "draft", "user", full_rebuild=rebuild)
 
+    assert create.call_args.kwargs["incoming"] == incoming
     assert create.call_args.kwargs["conflict_key"].locked_current_version_id == expected
     assert create.call_args.kwargs["generation_id"] == 12
     assert page.current_version_id == 7

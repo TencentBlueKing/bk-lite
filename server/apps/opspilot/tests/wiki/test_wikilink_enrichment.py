@@ -69,34 +69,20 @@ def test_enrichment_links_existing_title_without_llm():
 
 
 @pytest.mark.django_db
-def test_build_enriches_generated_page_wikilinks_and_rebuilds_reference_relation(monkeypatch):
-    from apps.opspilot.models import KnowledgePage, Material, PageRelation, PageVersion, WikiKnowledgeBase
-    from apps.opspilot.services.wiki import build_service
+def test_build_enriches_generated_page_wikilinks_and_rebuilds_reference_relation(monkeypatch, wiki_factory):
+    from apps.opspilot.models import KnowledgePage, PageRelation, PageVersion
+    from apps.opspilot.services.wiki import build_service, generation_material_build_service
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1], purpose_md="# P", schema_md="# S")
-    target = KnowledgePage.objects.create(
-        knowledge_base=kb,
-        page_type="entity",
-        title="配置平台",
-        contribution="human",
-    )
-    target_version = PageVersion.objects.create(
-        page=target,
-        no=1,
-        body="配置平台说明",
-        change_type="human_edit",
-        is_current=True,
-    )
-    target.current_version = target_version
-    target.save(update_fields=["current_version"])
-    material = Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="raw")
+    kb = wiki_factory.bootstrapped_knowledge_base(name="kb", team=[1])
+    target = wiki_factory.page(knowledge_base=kb, page_type="entity", title="配置平台", body="配置平台说明", contribution="human")
+    material = wiki_factory.ready_material(knowledge_base=kb, name="m", text_content="raw")
     prompts = []
 
     monkeypatch.setattr(build_service, "_llm_extract_facts", lambda text, llm_model_id: "facts")
     monkeypatch.setattr(
-        build_service,
-        "_llm_generate_pages",
-        lambda kb, source_text, llm_model_id: [
+        generation_material_build_service,
+        "generate_material_pages_with_budget",
+        lambda kb, source_text, llm_model_id, **kwargs: [
             {
                 "page_type": "entity",
                 "title": "蓝鲸平台",
@@ -117,32 +103,19 @@ def test_build_enriches_generated_page_wikilinks_and_rebuilds_reference_relation
     source = KnowledgePage.objects.get(knowledge_base=kb, title="蓝鲸平台")
     assert source.current_version.body == "蓝鲸平台依赖[[配置平台]]提供配置能力。"
     assert PageVersion.objects.filter(page=source).count() == 2
-    assert PageRelation.objects.filter(from_page=source, to_page=target, relation_type="reference").exists()
+    kb.refresh_from_db()
+    assert PageRelation.objects.filter(generation=kb.active_generation, from_page=source, to_page=target, relation_type="reference").exists()
     assert prompts == []
 
 
 @pytest.mark.django_db
-def test_rebuild_enriches_generated_page_wikilinks(monkeypatch):
-    from apps.opspilot.models import KnowledgePage, Material, PageRelation, PageVersion, WikiKnowledgeBase
+def test_rebuild_enriches_generated_page_wikilinks(monkeypatch, wiki_factory):
+    from apps.opspilot.models import KnowledgePage, PageRelation
     from apps.opspilot.services.wiki import rebuild_service
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1], purpose_md="# P", schema_md="# S")
-    target = KnowledgePage.objects.create(
-        knowledge_base=kb,
-        page_type="entity",
-        title="配置平台",
-        contribution="human",
-    )
-    target_version = PageVersion.objects.create(
-        page=target,
-        no=1,
-        body="配置平台说明",
-        change_type="human_edit",
-        is_current=True,
-    )
-    target.current_version = target_version
-    target.save(update_fields=["current_version"])
-    Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="raw")
+    kb = wiki_factory.bootstrapped_knowledge_base(name="kb", team=[1])
+    target = wiki_factory.page(knowledge_base=kb, page_type="entity", title="配置平台", body="配置平台说明", contribution="human")
+    wiki_factory.ready_material(knowledge_base=kb, name="m", text_content="raw")
 
     monkeypatch.setattr(
         rebuild_service,
@@ -165,7 +138,8 @@ def test_rebuild_enriches_generated_page_wikilinks(monkeypatch):
 
     source = KnowledgePage.objects.get(knowledge_base=kb, title="蓝鲸平台")
     assert source.current_version.body == "蓝鲸平台依赖[[配置平台]]。"
-    assert PageRelation.objects.filter(from_page=source, to_page=target, relation_type="reference").exists()
+    kb.refresh_from_db()
+    assert PageRelation.objects.filter(generation=kb.active_generation, from_page=source, to_page=target, relation_type="reference").exists()
 
 
 def _candidate_with_owned_version(kb, source):

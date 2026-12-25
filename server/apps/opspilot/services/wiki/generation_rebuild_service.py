@@ -13,6 +13,7 @@ from apps.opspilot.services.wiki.build_generation_service import (
     finalize_build_generation,
     freeze_source_fingerprints,
     generation_identity,
+    replay_body_conflict,
     stage_ai_page,
     stage_body_candidate,
     validate_frozen_generation_identity,
@@ -27,6 +28,7 @@ from apps.opspilot.services.wiki.candidate_adapter_contract import (
 )
 from apps.opspilot.services.wiki.decision_service import compute_schema_fingerprint
 from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_generated_page_directory
+from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
 from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, put_generation_member, remove_generation_member
 from apps.opspilot.services.wiki.title_service import title_identity_key
@@ -418,6 +420,8 @@ def _stage_rebuild_candidate(
                         "contribution": contribution,
                         "material_id": material.pk,
                     }
+                elif action_item := replay_body_conflict(page, member, material, incoming_body):
+                    counts["updated" if directory_changed else "unchanged"] += 1
                 else:
                     handle = stage_body_candidate(
                         page,
@@ -579,6 +583,8 @@ def _finalize_staged_rebuild(
     evidence_records = _materialize_evidence_records(staged, materials)
 
     def activation_hook(_candidate, locked_kb, relation_result):
+        archived_ids = [action["page_id"] for action in staged.removal_actions]
+        clear_page_vectors(archived_ids)
         locked_build = BuildRecord.objects.select_for_update().get(
             pk=build.pk,
             knowledge_base=locked_kb,

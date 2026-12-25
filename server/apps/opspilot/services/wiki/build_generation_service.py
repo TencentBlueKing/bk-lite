@@ -9,6 +9,7 @@ from django.utils import timezone
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, KnowledgePage, PageEvidence, PageVersion, WikiDirectory, WikiGeneration, WikiKnowledgeBase
+from apps.opspilot.services.wiki.maintenance_errors import stage_failed
 from apps.opspilot.services.wiki.okf_export_service import posix_safe_segment
 from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY, StructureServiceError, bootstrap_knowledge_base
 from apps.opspilot.services.wiki.cascade_service import cascade
@@ -482,15 +483,50 @@ def stage_ai_page(
     )
 
 
+def replay_body_conflict(page, member, material, body):
+    """仅复用已发布版本的决策，既不新建候选，也不把舍弃的来源写成证据。"""
+    from apps.opspilot.services.wiki.decision_service import (
+        build_participants_from_page_evidence,
+        compute_schema_fingerprint,
+        replay_decision,
+        subject_key_for_page,
+    )
+    from apps.opspilot.services.wiki.title_service import canonical_title
+
+    if member is None or member.page_version_id != page.current_version_id:
+        return None
+    kb = page.knowledge_base
+    incoming = material_fingerprint(material)
+    _, rule = replay_decision(
+        knowledge_base=kb,
+        decision_type="knowledge_conflict",
+        subject_key=subject_key_for_page(page_type=page.page_type or "concept", canonical_title=canonical_title(kb, page.title)),
+        schema_fingerprint=compute_schema_fingerprint(kb),
+        participants=build_participants_from_page_evidence(page, incoming_snapshot=incoming),
+        page=page,
+        candidate_body=body,
+        incoming_snapshot=incoming,
+    )
+    if rule is None:
+        return None
+    return {
+        "page_id": page.pk,
+        "page_version_id": member.page_version_id,
+        "title": page.title,
+        "material_id": material.pk,
+        "decision_reused": True,
+        "rule_id": rule.pk,
+        "action": rule.action,
+    }
+
+
 def stage_body_candidate(page, member, material, build, context, body, operator, *, full_rebuild):
     """人工和混合页面保留原正文，以冻结来源和版本创建待决候选。"""
     from apps.opspilot.services.wiki.candidate_adapter_contract import CandidateParticipant, DjangoKnowledgeCandidateAdapter, body_conflict_key
     from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence
 
-    sources = build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=material_fingerprint(material),
-    )
+    incoming = material_fingerprint(material)
+    sources = build_participants_from_page_evidence(page, incoming_snapshot=incoming)
     participants = []
     for item in sources:
         material_id = item.get("material_id")
@@ -524,6 +560,7 @@ def stage_body_candidate(page, member, material, build, context, body, operator,
     )
     return DjangoKnowledgeCandidateAdapter().create_body_conflict(
         conflict_key=conflict,
+        incoming={key: incoming[key] for key in ("material_id", "material_version_id", "content_hash")},
         candidate_body=body,
         build_record_id=build.pk,
         generation_id=context.candidate_generation_id,
@@ -609,19 +646,38 @@ def finalize_build_generation(
         return result, relation_result
     page_ids = [item.get("page_id") for item in page_actions or [] if item.get("page_id")]
     if page_ids:
+        active_ids = list(KnowledgePage.objects.filter(id__in=page_ids, status="active").values_list("id", flat=True))
+    else:
+        active_ids = []
+    if active_ids:
         try:
             candidate = WikiGeneration.objects.select_related("knowledge_base").get(pk=context.candidate_generation_id)
-            cascade(
+            maintenance_result = cascade(
                 candidate.knowledge_base,
-                page_ids,
+                active_ids,
                 "build",
                 stages=["page_embedding", "chunk_embedding"],
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "wiki embedding index after generation activate failed generation_id=%s",
                 context.candidate_generation_id,
             )
+            failure = stage_failed(exc)
+            maintenance_result = {
+                "status": "partial",
+                "event": "build",
+                "affected_page_ids": active_ids,
+                "stages": {"page_embedding": failure, "chunk_embedding": failure},
+            }
+        with transaction.atomic():
+            locked_build = BuildRecord.objects.select_for_update().get(pk=build_record.pk)
+            locked_build.maintenance = {**(locked_build.maintenance or {}), **maintenance_result}
+            if maintenance_result.get("status") == "partial":
+                errors = [stage["error"] for stage in maintenance_result.get("stages", {}).values() if stage.get("error")]
+                locked_build.errors = [*(locked_build.errors or []), *dict.fromkeys(errors)]
+                locked_build.status = "partial"
+            locked_build.save(update_fields=["maintenance", "errors", "status", "updated_at"])
     return result, relation_result
 
 
@@ -659,6 +715,7 @@ __all__ = [
     "generation_identity",
     "material_fingerprint",
     "stage_ai_page",
+    "replay_body_conflict",
     "stage_body_candidate",
     "validate_frozen_generation_identity",
 ]

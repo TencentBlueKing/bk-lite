@@ -10,10 +10,11 @@ phase 3: 决策中心 API `decide_check` 取代通用 accept/reject,
 import hashlib
 from collections import defaultdict
 from dataclasses import dataclass
+from functools import wraps
 from itertools import combinations
 from typing import Literal
 
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
@@ -27,10 +28,10 @@ from apps.opspilot.models import (
     Material,
     MaterialVersion,
     PageEvidence,
-    PageRelation,
     PageVersion,
     WikiKnowledgeBase,
 )
+from apps.opspilot.services.wiki.active_generation_query_service import relation_queryset
 from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.decision_service import (
     POLICY_VERSION,
@@ -48,6 +49,7 @@ from apps.opspilot.services.wiki.decision_service import (
     subject_key_for_page,
 )
 from apps.opspilot.services.wiki.directory_service import archive_pages
+from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
 from apps.opspilot.services.wiki.graph_service import analyze_graph
 from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
 from apps.opspilot.services.wiki.page_service import PageServiceError, create_manual_page, edit_page
@@ -810,6 +812,30 @@ def _schedule_rule_replay_maintenance(rule, affected_page_ids, event, *, operato
     return record
 
 
+def _retry_sqlite_candidate_lock(create):
+    """SQLite 不提供行锁。只在独立候选事务完整回滚后重读决策，不重试外层事务。"""
+    @wraps(create)
+    def retry(*args, **kwargs):
+        if connection.vendor != "sqlite" or not connection.get_autocommit():
+            return create(*args, **kwargs)
+
+        import sqlite3
+        from time import sleep
+
+        for delay in (0.01, 0.03, 0.09):
+            try:
+                return create(*args, **kwargs)
+            except OperationalError as exc:
+                code = getattr(exc.__cause__, "sqlite_errorcode", 0)
+                if (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                sleep(delay)
+        return create(*args, **kwargs)
+
+    return retry
+
+
+@_retry_sqlite_candidate_lock
 @transaction.atomic
 def create_candidate(
     page,
@@ -1640,6 +1666,7 @@ def _merge_page_identity_pages(pages, target, canonical, operator):
         structure_version=knowledge_base.active_structure_revision.revision_no,
         operator=operator,
     )
+    clear_page_vectors(source_ids)
     target.refresh_from_db()
     return {
         "target_page_id": target.id,
@@ -1740,7 +1767,18 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
     }
     rule.updated_by = "decision_replay"
     rule.save(update_fields=["result_page", "result_version", "result_snapshot", "updated_by", "updated_at"])
-    if not generation_published:
+    if generation_published:
+        # 代际归档已经创建治理记录，直接在原记录保留回放审计，避免重复调度维护。
+        record = BuildRecord.objects.get(pk=merge_result["governance_build_record_id"], knowledge_base=knowledge_base)
+        record.inputs = {
+            **record.inputs,
+            "decision_rule_id": rule.pk,
+            "decision_reused": True,
+            "decision_action": rule.action,
+            "target_page_id": target.pk,
+        }
+        record.save(update_fields=["inputs", "updated_at"])
+    else:
         _schedule_rule_replay_maintenance(
             rule,
             [target.id, *merge_result["archived_page_ids"]],
@@ -1873,7 +1911,7 @@ def _identity_groups(by_title, by_canonical_title, canonical_titles):
             yield group, canonical_titles[key]
 
 
-def _health_pages(knowledge_base):
+def _health_pages(knowledge_base, relations):
     """按页面取当前正文和诊断所需的存在性标记，避免为每页单独加载关系和资料。"""
     page_id = OuterRef("pk")
     evidence = PageEvidence.objects.filter(page_id=page_id)
@@ -1881,7 +1919,7 @@ def _health_pages(knowledge_base):
         KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active")
         .select_related("current_version")
         .annotate(
-            has_relation=Exists(PageRelation.objects.filter(Q(from_page_id=page_id) | Q(to_page_id=page_id))),
+            has_relation=Exists(relations.filter(Q(from_page_id=page_id) | Q(to_page_id=page_id))),
             has_evidence=Exists(evidence),
             has_valid_source=Exists(evidence.exclude(material__status__in=("failed", "invalid"))),
             has_update=Exists(evidence.filter(material__status="updated")),
@@ -1898,7 +1936,8 @@ def scan_health(knowledge_base):
     """
     created = []
     kb = knowledge_base
-    pages = list(_health_pages(kb))
+    relations = relation_queryset(kb)
+    pages = list(_health_pages(kb, relations))
     by_title = defaultdict(list)
     by_canonical_title = defaultdict(list)
     canonical_titles = {}
@@ -1944,7 +1983,7 @@ def scan_health(knowledge_base):
             created += ensure_check(kb, check_type, left, related=related)
 
     # 失效关系:关系指向非 active 页面
-    broken = PageRelation.objects.filter(from_page__knowledge_base=kb).exclude(to_page__status="active").select_related("from_page")
+    broken = relations.exclude(to_page__status="active").select_related("from_page")
     for rel in broken:
         created += ensure_check(kb, "broken_relation", rel.from_page)
 
@@ -1953,8 +1992,8 @@ def scan_health(knowledge_base):
     return created
 
 
-def _close_existing_graph_diagnostic(knowledge_base, check_type, **lookup):
-    existing = CheckItem.objects.filter(knowledge_base=knowledge_base, check_type=check_type, **lookup).order_by("id").first()
+def _close_existing_graph_diagnostic(knowledge_base, check_type, *conditions, **lookup):
+    existing = CheckItem.objects.filter(*conditions, knowledge_base=knowledge_base, check_type=check_type, **lookup).order_by("id").first()
     if existing is None:
         return False
     if existing.status == "open":
@@ -2067,7 +2106,9 @@ def _edge_diagnostics(knowledge_base, pages, edges, check_type):
         page_ids = sorted(page_id for page_id in (item.get("from"), item.get("to")) if page_id in pages)
         if len(page_ids) != 2:
             continue
-        if _close_existing_graph_diagnostic(knowledge_base, check_type, related__pages__contains=page_ids):
+        left, right = page_ids
+        pair = Q(related__pages__0=left, related__pages__1=right) | Q(related__pages__0=right, related__pages__1=left)
+        if _close_existing_graph_diagnostic(knowledge_base, check_type, pair):
             continue
         related = {
             "pages": page_ids,

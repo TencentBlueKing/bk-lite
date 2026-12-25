@@ -399,7 +399,9 @@ def build_material_with_generation(
             status=generation_publish_status(skipped),
             llm_model_id=llm_model_id,
         )
-        return published_build or build
+        result = published_build or build
+        result.refresh_from_db()
+        return result
     except MaterialBuildCancelled:
         if context is not None:
             fail_build_generation(

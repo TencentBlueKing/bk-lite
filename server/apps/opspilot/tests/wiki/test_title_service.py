@@ -11,7 +11,8 @@ def test_canonical_title_uses_common_aliases_and_parenthetical_variants():
     kb = _kb()
 
     assert compact_title_key(" CMDB（配置平台） ") == "cmdb配置平台"
-    assert title_variants("CMDB（配置平台）") == ["CMDB（配置平台）", "CMDB", "配置平台"]
+    assert title_variants("CMDB（配置平台）") == ["CMDB(配置平台)", "CMDB", "配置平台"]
+    assert title_variants("CMDB(配置平台)") == title_variants("CMDB（配置平台）")
     assert canonical_title(kb, "CMDB") == "配置平台"
     assert canonical_title(kb, "CMDB（配置平台）") == "配置平台"
     assert canonical_title(kb, "") == ""
