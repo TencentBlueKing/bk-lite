@@ -178,6 +178,24 @@ def test_format_type_params_map_complete():
     assert set(ft.FORMAT_TYPE_PARAMS.keys()) == set(ft.FORMAT_TYPE.keys())
 
 
+def test_compile_search_param_group_is_and_inside():
+    collector = ft.ParameterCollector()
+    out = ft.compile_search_param(
+        {
+            "type": "group",
+            "op": "AND",
+            "query_list": [
+                {"field": "os_type", "type": "str=", "value": "Linux"},
+                {"field": "env", "type": "str=", "value": "prod"},
+            ],
+        },
+        collector=collector,
+    )
+    assert " AND " in out
+    assert " OR " not in out
+    assert "os_type" in out and "env" in out
+
+
 def test_cloud_id_eq_matches_int_and_legacy_string():
     assert ft.format_int_eq({"field": "cloud", "value": 1}) == "(n.cloud = 1 OR n.cloud = '1')"
     assert ft.format_str_eq({"field": "cloud", "value": "2"}) == "(n.cloud = 2 OR n.cloud = '2')"

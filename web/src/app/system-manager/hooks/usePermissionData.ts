@@ -461,6 +461,9 @@ function createFlatModulePermission(
         operate: item.operate === true
       }))
       : [],
+    conditionData: hasValue && moduleValue?.conditionData
+      ? moduleValue.conditionData
+      : [],
   };
 }
 
@@ -482,5 +485,6 @@ function createLeafPermission(valueConfig: PermissionConfig | undefined): Permis
         operate: item.operate === true
       }))
       : [],
+    conditionData: valueConfig?.conditionData || [],
   };
 }

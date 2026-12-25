@@ -10,6 +10,7 @@ import type {
   DataPermission,
   PermissionRuleItem
 } from '@/app/system-manager/types/permission';
+import { isConditionRuleId, validQueryList } from '@/app/system-manager/utils/grantEditor';
 import type { ModuleItem } from '@/app/system-manager/constants/application';
 
 /**
@@ -519,6 +520,24 @@ export function convertPermissionsForApi(
     });
   });
 
+  (moduleConfig.conditionData || []).forEach((item) => {
+    const query_list = validQueryList(item.query_list);
+    if (!query_list.length || (!item.view && !item.operate)) {
+      return;
+    }
+    const permissions = ['View'];
+    if (item.operate) {
+      permissions.push('Operate');
+    }
+    permissionArray.push({
+      id: item.id,
+      name: item.name || '按条件',
+      permission: permissions,
+      scope: 'condition',
+      query_list,
+    });
+  });
+
   if (permissionArray.length === 0) {
     permissionArray.push({
       id: '-1',
@@ -542,21 +561,36 @@ export function convertApiDataToFormData(
     ? permissionFlags(allItem.permission, true)
     : { view: true, operate: false };
 
+  const named = list.filter((item) => !['0', '-1'].includes(String(item.id)) && item.scope !== 'condition' && !isConditionRuleId(item.id));
+  const conditions = list.filter((item) => item.scope === 'condition' || isConditionRuleId(item.id));
+
   return {
     type: 'specific',
     allEnabled: Boolean(allItem),
     allPermissions: allFlags,
-    specificData: list
-      .filter((item) => !['0', '-1'].includes(String(item.id)))
-      .map((item) => {
-        const flags = permissionFlags(item.permission, true);
-        return {
-          id: item.id,
-          name: item.name,
-          view: flags.view,
-          operate: flags.operate,
-        };
-      }),
+    specificData: named.map((item) => {
+      const flags = permissionFlags(item.permission, true);
+      return {
+        id: item.id,
+        name: item.name,
+        view: flags.view,
+        operate: flags.operate,
+      };
+    }),
+    conditionData: conditions.flatMap((item) => {
+      const query_list = validQueryList(item.query_list);
+      if (!query_list.length) {
+        return [];
+      }
+      const flags = permissionFlags(item.permission, true);
+      return [{
+        id: String(item.id),
+        name: item.name || '按条件',
+        view: flags.view,
+        operate: flags.operate,
+        query_list,
+      }];
+    }),
   };
 }
 

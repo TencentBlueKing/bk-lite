@@ -1,4 +1,6 @@
-import type { PermissionConfig } from '../types/permission';
+import type { FilterQueryItem, PermissionConfig } from '../types/permission';
+
+export type GrantScope = 'all' | 'specific' | 'condition';
 
 export type GrantPermission = 'view' | 'operate';
 
@@ -35,9 +37,34 @@ export function newSpecificSelection<T extends PickerRow>(row: T): T & GrantFlag
 
 export interface ResourceGrant {
   key: string;
-  scope: 'all' | 'specific';
+  scope: GrantScope;
   permission: GrantPermission;
   instances: PickerRow[];
+  query_list?: FilterQueryItem[];
+}
+
+export const CONDITION_ID_PREFIX = 'condition:';
+
+export function isConditionRuleId(id: unknown): boolean {
+  return String(id || '').startsWith(CONDITION_ID_PREFIX);
+}
+
+export function validQueryList(items: FilterQueryItem[] | undefined): FilterQueryItem[] {
+  return (items || []).filter((item) => {
+    if (!item?.field || !item?.type) {
+      return false;
+    }
+    if (item.type === 'empty' || item.type === 'not_empty') {
+      return true;
+    }
+    if (item.type === 'time') {
+      return Boolean(item.start && item.end);
+    }
+    if (Array.isArray(item.value)) {
+      return item.value.length > 0;
+    }
+    return item.value !== undefined && item.value !== null && String(item.value) !== '';
+  });
 }
 
 export function instancePermission(row: { permission?: GrantPermission }, fallback: GrantPermission): GrantPermission {
@@ -68,6 +95,13 @@ export function grantsFromConfig(config: {
   allEnabled?: boolean;
   allPermissions?: GrantFlags;
   specificData?: Array<PickerRow & Partial<GrantFlags>>;
+  conditionData?: Array<{
+    id: string;
+    name?: string;
+    view?: boolean;
+    operate?: boolean;
+    query_list?: FilterQueryItem[];
+  }>;
 } | undefined): ResourceGrant[] {
   if (!config) {
     return [];
@@ -104,6 +138,19 @@ export function grantsFromConfig(config: {
       instances: grouped[permission],
     });
   });
+  (config.conditionData || []).forEach((row) => {
+    const query_list = validQueryList(row.query_list);
+    if (!query_list.length) {
+      return;
+    }
+    grants.push({
+      key: String(row.id),
+      scope: 'condition',
+      permission: row.operate ? 'operate' : 'view',
+      instances: [],
+      query_list,
+    });
+  });
   return grants;
 }
 
@@ -111,12 +158,41 @@ export function flattenGrants(grants: ResourceGrant[]): {
   allEnabled: boolean;
   allPermissions: GrantFlags;
   specificData: Array<PickerRow & GrantFlags>;
+  conditionData: Array<{
+    id: string;
+    name: string;
+    view: boolean;
+    operate: boolean;
+    query_list: FilterQueryItem[];
+  }>;
 } {
   let all: GrantPermission | null = null;
   const instances = new Map<string, PickerRow & GrantFlags>();
+  const conditions: Array<{
+    id: string;
+    name: string;
+    view: boolean;
+    operate: boolean;
+    query_list: FilterQueryItem[];
+  }> = [];
   grants.forEach((grant) => {
     if (grant.scope === 'all') {
       all = higherGrantPermission(all, grant.permission);
+      return;
+    }
+    if (grant.scope === 'condition') {
+      const query_list = validQueryList(grant.query_list);
+      if (!query_list.length) {
+        return;
+      }
+      const id = isConditionRuleId(grant.key) ? grant.key : `${CONDITION_ID_PREFIX}${grant.key}`;
+      conditions.push({
+        id,
+        name: '按条件',
+        view: true,
+        operate: grant.permission === 'operate',
+        query_list,
+      });
       return;
     }
     grant.instances.forEach((row) => {
@@ -142,6 +218,7 @@ export function flattenGrants(grants: ResourceGrant[]): {
       operate: all === 'operate',
     },
     specificData: Array.from(instances.values()),
+    conditionData: conditions,
   };
 }
 
@@ -205,6 +282,17 @@ export function grantAddsPermission(grants: ResourceGrant[], incoming: ResourceG
       return true;
     }
     return current.permission !== 'operate' && incoming.permission === 'operate';
+  }
+  if (incoming.scope === 'condition') {
+    const query_list = validQueryList(incoming.query_list);
+    if (!query_list.length) {
+      return false;
+    }
+    const signature = JSON.stringify(query_list);
+    const current = others
+      .filter((grant) => grant.scope === 'condition' && JSON.stringify(validQueryList(grant.query_list)) === signature)
+      .reduce<GrantPermission | null>((permission, grant) => higherGrantPermission(permission, grant.permission), findAllGrant(others)?.permission ?? null);
+    return higherGrantPermission(current, incoming.permission) !== current;
   }
   if (incoming.instances.length === 0) {
     return false;
@@ -287,7 +375,8 @@ export function specificInstancesFromGrants(grants: ResourceGrant[]): PickerRow[
 export function grantSignature(grants: ResourceGrant[]): string {
   return grants.map((grant) => {
     const ids = grant.instances.map((row) => `${row.id}:${instancePermission(row, grant.permission)}`).sort();
-    return `${grant.key}:${grant.scope}:${grant.permission}:${ids.join(',')}`;
+    const query = grant.scope === 'condition' ? JSON.stringify(validQueryList(grant.query_list)) : '';
+    return `${grant.key}:${grant.scope}:${grant.permission}:${ids.join(',')}:${query}`;
   }).join('|');
 }
 
@@ -302,6 +391,7 @@ export function formatCollapsedGrantSummary(
   }
   const allGrant = findAllGrant(grants);
   const merged = new Map<string, GrantPermission>();
+  const conditionCount = grants.filter((grant) => grant.scope === 'condition' && validQueryList(grant.query_list).length > 0).length;
   grants.forEach((grant) => {
     if (grant.scope !== 'specific') {
       return;
@@ -338,6 +428,9 @@ export function formatCollapsedGrantSummary(
   if (operateCount > 0) {
     parts.push(t('system.user.form.ruleRangeOperate', '{count} 个可操作', { count: String(operateCount) }));
   }
+  if (conditionCount > 0) {
+    parts.push(t('system.permission.conditionGrantCount', '{count} 条按条件', { count: String(conditionCount) }));
+  }
   return parts.join(t('system.permission.grantSummaryJoin', '，'))
     || t('system.permission.noGrantConfigured', '暂未配置授权');
 }
@@ -346,12 +439,14 @@ export function typeGrantSummary(config: {
   allEnabled?: boolean;
   allPermissions?: GrantFlags;
   specificData?: GrantFlags[];
+  conditionData?: GrantFlags[];
 } | undefined): { all: boolean; count: number; view: boolean; operate: boolean } {
   const specifics = (config?.specificData || []).filter((row) => row.view || row.operate);
+  const conditions = (config?.conditionData || []).filter((row) => row.view || row.operate);
   const all = Boolean(config?.allEnabled && config?.allPermissions?.view);
-  const operate = Boolean(all && config?.allPermissions?.operate) || specifics.some((row) => row.operate);
-  const view = all || specifics.some((row) => row.view) || operate;
-  return { all, count: specifics.length, view, operate };
+  const operate = Boolean(all && config?.allPermissions?.operate) || specifics.some((row) => row.operate) || conditions.some((row) => row.operate);
+  const view = all || specifics.some((row) => row.view) || conditions.some((row) => row.view) || operate;
+  return { all, count: specifics.length + conditions.length, view, operate };
 }
 
 export function effectiveFlags(

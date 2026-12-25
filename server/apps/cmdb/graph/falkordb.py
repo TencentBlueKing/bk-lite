@@ -21,14 +21,7 @@ from apps.cmdb.constants.field_constraints import (
 )
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.falkordb_format import FormatDBResult
-from apps.cmdb.graph.format_type import (
-    FORMAT_TYPE,
-    FORMAT_TYPE_PARAMS,
-    ParameterCollector,
-    apply_node_alias,
-    attr_values_equal,
-    coerce_cloud_id_properties,
-)
+from apps.cmdb.graph.format_type import ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties, compile_search_param
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.services.instance_identity import (
     EDGE_DST_UUID_FIELD,
@@ -708,23 +701,14 @@ class FalkorDBClient:
 
         params_conditions = []
         for param in params:
-            param_format_type = param.get("type")
-            if not param_format_type:
+            if not isinstance(param, dict) or not param.get("type"):
                 continue
-
             if self.ENABLE_PARAMETERIZATION:
-                method = FORMAT_TYPE_PARAMS.get(param_format_type)
-                if method:
-                    param_with_context = {**param, "case_sensitive": case_sensitive}
-                    condition = method(param_with_context, collector)
-                    if condition:
-                        params_conditions.append(condition)
+                condition = compile_search_param(param, collector=collector, case_sensitive=case_sensitive)
             else:
-                method = FORMAT_TYPE.get(param_format_type)
-                if method:
-                    condition = method(param)
-                    if condition:
-                        params_conditions.append(condition)
+                condition = compile_search_param(param, collector=None, case_sensitive=case_sensitive)
+            if condition:
+                params_conditions.append(condition)
 
         if not params_conditions:
             return "", {}

@@ -1,5 +1,5 @@
 # flake8: noqa
-from apps.system_mgmt.services.data_rule_grants import remove_instance_from_rule_list
+from apps.system_mgmt.services.data_rule_grants import is_condition_rule_row, remove_instance_from_rule_list
 
 from .common import *  # noqa: F401,F403
 
@@ -216,19 +216,20 @@ def _all_row_permission(all_row):
 
 
 def process_rule_data(rule_data):
-    """Return (team_permission or None, specific_rows).
+    """Return (team_permission or None, named_rows, condition_rows).
 
     An empty value is unstated and still grants the org full permission.
     The no-instances marker does not. An all-instances row keeps its own
-    permission and keeps sibling rows.
+    permission and keeps sibling rows. Condition rows are not instance UUIDs.
     """
     if not rule_data:
-        return list(_FULL_TEAM_PERMISSION), []
+        return list(_FULL_TEAM_PERMISSION), [], []
     if not isinstance(rule_data, list):
-        return list(_FULL_TEAM_PERMISSION), []
+        return list(_FULL_TEAM_PERMISSION), [], []
 
     all_row = None
     specifics = []
+    conditions = []
     saw_dict = False
     for item in rule_data:
         if not isinstance(item, dict):
@@ -240,13 +241,16 @@ def process_rule_data(rule_data):
         if item_id in (0, "0"):
             all_row = item
             continue
+        if is_condition_rule_row(item):
+            conditions.append(item)
+            continue
         specifics.append(item)
 
     if not saw_dict:
-        return None, []
+        return None, [], []
     if all_row is None:
-        return None, specifics
-    return _all_row_permission(all_row), specifics
+        return None, specifics, conditions
+    return _all_row_permission(all_row), specifics, conditions
 
 
 def _merge_team_grant(bucket, group_id, permission):
@@ -262,11 +266,13 @@ def _merge_team_grant(bucket, group_id, permission):
 
 
 def _apply_processed_rule(bucket, group_id, rule_data):
-    team_permission, instance_rows = process_rule_data(rule_data)
+    team_permission, instance_rows, condition_rows = process_rule_data(rule_data)
     if team_permission:
         _merge_team_grant(bucket, group_id, team_permission)
     if instance_rows:
         bucket["instance"].extend(instance_rows)
+    if condition_rows:
+        bucket.setdefault("condition", []).extend(condition_rows)
 
 
 def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_team):
@@ -279,7 +285,7 @@ def _accumulate_rule_result(result, key, rule_data, group_id, all_permission_tea
     :param all_permission_team: 全权限团队列表
     """
     if key not in result:
-        result[key] = {"instance": [], "team": full_team_grants(all_permission_team)}
+        result[key] = {"instance": [], "team": full_team_grants(all_permission_team), "condition": []}
 
     _apply_processed_rule(result[key], group_id, rule_data)
 

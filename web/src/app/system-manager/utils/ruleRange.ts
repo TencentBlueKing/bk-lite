@@ -1,5 +1,6 @@
 import type { ModuleItem } from '@/app/system-manager/constants/application';
-import type { DataItem } from '@/app/system-manager/types/permission';
+import type { DataItem, FilterQueryItem } from '@/app/system-manager/types/permission';
+import { validQueryList } from '@/app/system-manager/utils/grantEditor';
 
 type Translate = (key: string, fallback?: string, values?: Record<string, string>) => string;
 
@@ -616,8 +617,31 @@ export function grantObjectCopy(module: string | undefined, t: Translate): Grant
   };
 }
 
+function formatConditionSummary(queryList: FilterQueryItem[] | undefined, t: Translate): string {
+  const items = validQueryList(queryList);
+  if (!items.length) {
+    return t('system.permission.conditionGrant', '按条件');
+  }
+  const labels = items.map((item) => {
+    const op = item.type.includes('*')
+      ? t('FilterBar.fuzzy', '包含')
+      : item.type.includes('<>') || item.type.includes('none')
+        ? t('FilterBar.notEqual', '不等于')
+        : t('FilterBar.exact', '等于');
+    const value = item.start && item.end
+      ? `${item.start} ~ ${item.end}`
+      : Array.isArray(item.value)
+        ? item.value.join(',')
+        : item.value === undefined || item.value === null
+          ? ''
+          : String(item.value);
+    return value ? `${item.field} ${op} ${value}` : `${item.field} ${op}`;
+  });
+  return `${t('system.permission.conditionGrant', '按条件')}：${labels.join(t('system.permission.grantSummaryJoin', '，'))}`;
+}
+
 export function formatGrantScopeCell(
-  grant: { scope: 'all' | 'specific'; instances: GrantScopeInstance[] },
+  grant: { scope: 'all' | 'specific' | 'condition'; instances: GrantScopeInstance[]; query_list?: FilterQueryItem[] },
   module: string | undefined,
   t: Translate,
 ): GrantScopeCell {
@@ -627,6 +651,14 @@ export function formatGrantScopeCell(
       label: allScopeLabel(kind, t),
       names: [],
       count: 0,
+      specific: false,
+    };
+  }
+  if (grant.scope === 'condition') {
+    return {
+      label: formatConditionSummary(grant.query_list, t),
+      names: [],
+      count: validQueryList(grant.query_list).length,
       specific: false,
     };
   }

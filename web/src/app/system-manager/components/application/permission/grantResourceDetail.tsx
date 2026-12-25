@@ -7,8 +7,9 @@ import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { useTranslation } from '@/utils/i18n';
+import type { FilterQueryItem } from '@/app/system-manager/types/permission';
 import { grantObjectCopy, uniqueGrantInstances, type GrantScopeInstance } from '@/app/system-manager/utils/ruleRange';
-import { instancePermission, scanResourceRows, withLiveResource, type GrantPermission, type PickerRow } from '@/app/system-manager/utils/grantEditor';
+import { instancePermission, scanResourceRows, validQueryList, withLiveResource, type GrantPermission, type PickerRow } from '@/app/system-manager/utils/grantEditor';
 
 interface GrantResourceDetailProps {
   open: boolean;
@@ -18,8 +19,9 @@ interface GrantResourceDetailProps {
   subModule?: string;
   clientId?: string | null;
   formGroupId?: string;
-  scope?: 'all' | 'specific';
+  scope?: 'all' | 'specific' | 'condition';
   instances: Array<GrantScopeInstance & { permission?: GrantPermission }>;
+  queryList?: FilterQueryItem[];
   permission: GrantPermission;
   onClose: () => void;
 }
@@ -132,6 +134,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
   formGroupId,
   scope = 'specific',
   instances,
+  queryList,
   permission,
   onClose,
 }) => {
@@ -140,7 +143,8 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
   const getAppDataRef = useRef(getAppData);
   getAppDataRef.current = getAppData;
   const copy = grantObjectCopy(module, t);
-  const isAll = scope === 'all';
+  const isAll = scope === 'all' || scope === 'condition';
+  const conditionQuery = JSON.stringify(validQueryList(queryList));
   const serverSearch = Boolean(clientId && SERVER_SEARCH_APPS.has(clientId));
   const [query, setQuery] = useState('');
   const [appliedQuery, setAppliedQuery] = useState('');
@@ -257,6 +261,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         page_size: DETAIL_PAGE_SIZE,
         group_id: formGroupId,
         ...(serverSearch && appliedQuery.trim() ? { query: appliedQuery.trim() } : {}),
+        ...(scope === 'condition' ? { query_list: conditionQuery } : {}),
       },
     }).then((data: { items?: Array<{ id?: string; name?: string; ip?: string }>; count?: number }) => {
       if (cancelled || requestSeq.current !== seq) {
@@ -289,7 +294,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [clientId, formGroupId, isAll, module, open, page, appliedQuery, reloadKey, serverSearch, subModule]);
+  }, [appliedQuery, clientId, conditionQuery, formGroupId, isAll, module, open, page, reloadKey, scope, serverSearch, subModule]);
 
   return (
     <Modal
