@@ -250,6 +250,55 @@ def test_install_new_node_remembers_deferred_push_and_does_not_push_now(mocker, 
     assert intent["operator"] == "alice"
 
 
+def test_install_new_node_stamps_deferred_push_before_delay(mocker, monkeypatch):
+    region = CloudRegion.objects.create(name="push-api-stamp-before-delay")
+    order = []
+    monkeypatch.setattr(current_team_scope, "SystemMgmt", _ScopedSystemMgmt)
+    monkeypatch.setattr(
+        installer_view,
+        "_validate_install_target_organizations",
+        lambda request, nodes: None,
+    )
+    monkeypatch.setattr(
+        installer_view.InstallerService,
+        "install_controller",
+        lambda *args, **kwargs: 202,
+    )
+    monkeypatch.setattr(
+        installer_view,
+        "install_controller",
+        SimpleNamespace(delay=lambda *a, **k: order.append("delay")),
+    )
+    mocker.patch(
+        "apps.node_mgmt.services.module_push.ModulePushService.remember_deferred_push",
+        side_effect=lambda **kwargs: order.append("stamp") or 1,
+    )
+
+    payload = {
+        "cloud_region_id": region.id,
+        "work_node": "worker-1",
+        "package_id": 1,
+        "cpu_architecture": "x86_64",
+        "push_targets": ["cmdb", "monitor"],
+        "nodes": [
+            {
+                "ip": "10.0.0.92",
+                "node_name": "stamp-before-delay",
+                "os": "linux",
+                "organizations": [1],
+                "port": 22,
+                "username": "root",
+                "password": "secret",
+            }
+        ],
+    }
+
+    response = installer_view.InstallerViewSet.as_view({"post": "controller_install"})(_auth_request("post", INSTALL_URL, payload))
+
+    assert response.status_code == 200
+    assert order == ["stamp", "delay"]
+
+
 def test_manual_install_remembers_deferred_push(monkeypatch):
     region = CloudRegion.objects.create(name="push-api-manual")
     monkeypatch.setattr(current_team_scope, "SystemMgmt", _ScopedSystemMgmt)

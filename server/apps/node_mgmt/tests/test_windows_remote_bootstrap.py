@@ -297,6 +297,88 @@ def test_retry_controller_preserves_generated_install_node_id(monkeypatch):
 
 
 @pytest.mark.django_db
+def test_retry_controller_preserves_unconsumed_module_push_intent(monkeypatch):
+    region = CloudRegion.objects.create(name="retry-preserve-module-push-region")
+    package = PackageVersion.objects.create(
+        type="controller",
+        os=NodeConstants.LINUX_OS,
+        cpu_architecture=NodeConstants.X86_64_ARCH,
+        object="Controller",
+        version="retry-preserve-module-push",
+        name="controller-linux",
+    )
+    task = ControllerTask.objects.create(
+        cloud_region=region,
+        type="install",
+        status="finished",
+        package_version_id=package.id,
+    )
+    task_node = ControllerTaskNode.objects.create(
+        task=task,
+        ip="10.0.0.58",
+        node_name="linux-node",
+        os=NodeConstants.LINUX_OS,
+        organizations=[1],
+        port=22,
+        username="root",
+        status="error",
+        result={
+            InstallerConstants.EXECUTION_ATTEMPT_KEY: 1,
+            InstallerConstants.INSTALL_NODE_ID_KEY: "retry-install-node-id",
+            InstallerConstants.MODULE_PUSH_TARGETS_KEY: ["cmdb", "monitor"],
+            InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY: {"allowed_org_ids": [1], "operator": "alice"},
+        },
+    )
+    monkeypatch.setattr(installer_tasks, "_dispatch_or_finalize_controller_task", lambda task_id: None)
+
+    installer_tasks.retry_controller(task.id, [task_node.id])
+
+    task_node.refresh_from_db()
+    assert task_node.status == InstallerConstants.STEP_STATUS_WAITING
+    assert task_node.result[InstallerConstants.EXECUTION_ATTEMPT_KEY] == 2
+    assert task_node.result[InstallerConstants.INSTALL_NODE_ID_KEY] == "retry-install-node-id"
+    assert task_node.result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] == ["cmdb", "monitor"]
+    assert task_node.result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY]["operator"] == "alice"
+
+
+@pytest.mark.django_db
+def test_add_step_preserves_module_push_fields_from_latest_row():
+    region = CloudRegion.objects.create(name="add-step-preserve-module-push-region")
+    task = ControllerTask.objects.create(
+        cloud_region=region,
+        type="install",
+        status="running",
+        package_version_id=1,
+    )
+    task_node = ControllerTaskNode.objects.create(
+        task=task,
+        ip="10.0.0.59",
+        node_name="linux-node",
+        os=NodeConstants.LINUX_OS,
+        organizations=[1],
+        port=22,
+        username="root",
+        status="running",
+        result={
+            InstallerConstants.EXECUTION_PHASE_KEY: InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING,
+            InstallerConstants.MODULE_PUSH_TARGETS_KEY: ["monitor"],
+            InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY: {"allowed_org_ids": [1], "operator": "bob"},
+        },
+    )
+    stale = ControllerTaskNode.objects.get(id=task_node.id)
+    stale.result = {
+        InstallerConstants.EXECUTION_PHASE_KEY: InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING,
+    }
+
+    installer_tasks._add_step(stale, "credential_check", "success", "ok")
+
+    task_node.refresh_from_db()
+    assert task_node.result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] == ["monitor"]
+    assert task_node.result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY]["operator"] == "bob"
+    assert task_node.result["steps"][0]["action"] == "credential_check"
+
+
+@pytest.mark.django_db
 def test_retry_controller_updates_explicit_winrm_configuration(monkeypatch):
     region = CloudRegion.objects.create(name="retry-winrm-config-region")
     package = PackageVersion.objects.create(
