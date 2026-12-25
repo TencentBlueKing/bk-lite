@@ -1,3 +1,4 @@
+import { parseOpenApiMetadata, type OpenApiMetadata } from './openApiCallLabel';
 import { getOpspilotTranslate } from './translation';
 
 export interface PlannedExecutionStepEvent {
@@ -5,6 +6,7 @@ export interface PlannedExecutionStepEvent {
   step_index: number;
   total_steps?: number;
   objective: string;
+  openapi?: OpenApiMetadata;
   tools?: string[];
   tools_invoked?: string[];
   /** 后端收口状态：failed_auth / failed_config / failed_permission / failed_internal 等 */
@@ -43,6 +45,7 @@ export interface PlannedExecutionStepData {
   step_index: number;
   total_steps: number;
   objective: string;
+  openapi?: OpenApiMetadata;
   status: PlannedStepStatus;
   toolCallIds: string[];
   reusedPriorResult?: boolean;
@@ -84,6 +87,7 @@ export const applyPlannedExecutionStep = (
   if (stepIndex == null) return state;
   const totalSteps = normalizeStepIndex(event.total_steps) ?? 0;
   const objective = typeof event.objective === 'string' ? event.objective.trim() : '';
+  const openapi = objective === 'openapi_http' ? parseOpenApiMetadata(event.openapi) : undefined;
   const phase = typeof event.phase === 'string' ? event.phase : '';
   let endStatus: PlannedStepStatus = 'done';
   if (isFailedPlannedStepStatus(event.status)) endStatus = 'failed';
@@ -95,9 +99,13 @@ export const applyPlannedExecutionStep = (
   const steps = state.steps.map((step) => ({ ...step, toolCallIds: [...step.toolCallIds] }));
   const pendingTools = [...(state.pendingTools || [])];
   const existingIdx = steps.findIndex((step) => step.step_index === stepIndex);
-  const syncTotal = (next: PlannedExecutionStepData[]) => {
+  const snapshot = (next: PlannedExecutionStepData[]) => {
     const latest = totalSteps ? Math.max(totalSteps, next.length) : 0;
-    return next.map((step) => ({ ...step, total_steps: latest }));
+    return next.map((step) => ({
+      ...step,
+      total_steps: latest,
+      ...(step.step_index === stepIndex && openapi && { openapi }),
+    }));
   };
 
   if (phase === 'end') {
@@ -135,7 +143,7 @@ export const applyPlannedExecutionStep = (
       }
     }
     return {
-      steps: syncTotal(steps),
+      steps: snapshot(steps),
       currentStepIndex: state.currentStepIndex === stepIndex ? null : state.currentStepIndex,
       pendingTools: keptAfterEnd,
     };
@@ -165,7 +173,7 @@ export const applyPlannedExecutionStep = (
       target.reusedPriorResult = false;
     }
   }
-  return { steps: syncTotal(steps), currentStepIndex: stepIndex, pendingTools: keptPending };
+  return { steps: snapshot(steps), currentStepIndex: stepIndex, pendingTools: keptPending };
 };
 
 export const attachToolCallToCurrentStep = (

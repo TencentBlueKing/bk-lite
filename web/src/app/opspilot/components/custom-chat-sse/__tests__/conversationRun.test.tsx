@@ -453,3 +453,68 @@ it('上下键浏览已发送问题和引导，保留原草稿，不覆盖跨会�
   expect(input.value).toBe('第一行\n第二行');
   expect(submit).not.toHaveBeenCalled();
 });
+
+it('历史报告只重试原任务的文件，更新下载卡和文件栏，不重复发起分析', async () => {
+  const requests: Record<string, unknown>[] = [];
+  const item = turn('a', 'completed');
+  const base = { file_type: 'docx' as const, expires_at: Date.now() + 86400000, partial: true };
+  const file = { filename: '磁盘报告.docx', file_url: '/api/proxy/report/download/', attachment_asset_id: 42 };
+  vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    requests.push(body);
+    return ok(state({
+      runs: [{ ...item, file_delivery: body.action === 'retry_file'
+        ? { ...base, ...file, status: 'ready', can_retry: false }
+        : { ...base, status: 'failed', can_retry: true } }],
+      events: body.after ? [] : [
+        { seq: 1, run_id: 'a', event: { type: 'RUN_STARTED' } },
+        { seq: 2, run_id: 'a', event: { type: 'TEXT_MESSAGE_START', messageId: 'answer' } },
+        { seq: 3, run_id: 'a', event: { type: 'TEXT_MESSAGE_CONTENT', delta: '范围已核对', messageId: 'answer' } },
+        { seq: 4, run_id: 'a', event: { type: 'RUN_FINISHED' } },
+      ],
+    }));
+  }));
+  const view = render(<CustomChatSSE
+    testConversation={{ skillId: 6, sessionId: 'thread', onSession: vi.fn() }}
+    showHeader={false} requirePermission={false} conversationHistoryEnabled={false}
+    handleSendMessage={vi.fn()}
+  />);
+  fireEvent.click(await view.findByRole('button', { name: /重新生成 Word/ }));
+  await waitFor(() => expect(view.getAllByText(file.filename)).toHaveLength(2));
+  expect(requests.map(item => item.action)).toEqual(['state', 'retry_file']);
+  expect(requests[1]).toMatchObject({ run_id: 'a', version: 2, after: 4 });
+  expect(view.queryByRole('button', { name: /重新生成 Word/ })).toBeNull();
+  expect(view.getByText(/部分完成/)).toBeTruthy();
+});
+
+it('常驻页面只更新临期的文件链接，旧签名不会触发连续轮询，保留期结束后隐藏下载', async () => {
+  vi.useFakeTimers();
+  try {
+    const day = 86400000;
+    const now = Date.now();
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (_url: string, init: RequestInit) => {
+      requests.push(JSON.parse(String(init.body)).action);
+      return ok(state({ runs: [{ ...turn('a', 'completed'), assistant_message_id: 17, file_delivery: {
+        status: 'ready', file_type: 'docx', filename: '报告.docx', attachment_asset_id: 11, can_retry: false,
+        expires_at: now + 3 * day, url_expires_at: now + day,
+        file_url: requests.length === 1 ? '/api/proxy/initial/' : '/api/proxy/refreshed/',
+      } }] }));
+    }));
+    const view = renderHook(() => useConversationRun({
+      endpoint: { url: '/runs', entry: 'platform', sessionId: 'thread', targetId: 9 },
+      unavailable: '未连接', onStart: vi.fn(), onEnd: vi.fn(), onEvent: vi.fn(),
+    }));
+    const delivery = () => view.result.current.turnFor('17')?.file_delivery;
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    expect(delivery()?.file_url).toBe('/api/proxy/initial/');
+    await act(async () => { await vi.advanceTimersByTimeAsync(day); });
+    expect(delivery()?.file_url).toBe('/api/proxy/refreshed/');
+    await act(async () => { await vi.advanceTimersByTimeAsync(2 * day); });
+    expect(delivery()?.file_url).toBeUndefined();
+    expect(delivery()?.status).toBe('expired');
+    expect(requests).toEqual(['state', 'state']);
+  } finally {
+    vi.useRealTimers();
+  }
+});

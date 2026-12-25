@@ -1,6 +1,16 @@
 """日志统一 OpenAPI 网关端点。"""
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
+from apps.log.openapi_responses import (
+    LogCollectTypeResponseSerializer,
+    LogGroupResponseSerializer,
+    LogInstanceBatchResponseSerializer,
+    LogInstanceResponseSerializer,
+    LogK8sInstallCommandResponseSerializer,
+    LogK8sSettingResponseSerializer,
+    LogK8sStatusResponseSerializer,
+    LogSearchResponseSerializer,
+)
 from apps.log.openapi_serializers import (
     LogCollectConfigUpdateSerializer,
     LogCollectInstanceCreateSerializer,
@@ -42,6 +52,7 @@ _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子�
     path="log/groups",
     method="GET",
     schema=LogGroupQuerySerializer,
+    response_schema=LogGroupResponseSerializer,
     inject="team_list_with_user",
     permission="grouping-View",
     permission_app="log",
@@ -56,13 +67,13 @@ def openapi_list_groups(page=1, page_size=20, keyword="", *, team=None, user_inf
     path="log/search",
     method="GET",
     schema=LogSearchQuerySerializer,
+    response_schema=LogSearchResponseSerializer,
     inject="team_list_with_user",
     permission="search-View",
     permission_app="log",
-    summary=f"检索日志，时间窗最长 1 小时，单次最多 100 条，正文截断（{_ORG_SCOPE}）",
+    summary=f"游标检索日志，窗口最长 1 小时，每页最多 100 条，单次窗口最多读取 10000 条，正文截断（{_ORG_SCOPE}）",
 )
-def openapi_search_logs(log_group_id, start, end, query="*", limit=20, *, team=None, user_info=None):
-    del user_info
+def openapi_search_logs(log_group_id, start, end, query="*", limit=20, cursor="", *, team=None, user_info=None):
     return search_logs(
         team=team,
         log_group_id=log_group_id,
@@ -70,6 +81,8 @@ def openapi_search_logs(log_group_id, start, end, query="*", limit=20, *, team=N
         end=end,
         query=query,
         limit=limit,
+        cursor=cursor,
+        user_info=user_info,
     )
 
 
@@ -77,6 +90,7 @@ def openapi_search_logs(log_group_id, start, end, query="*", limit=20, *, team=N
     path="log/collect-types",
     method="GET",
     schema=LogCollectTypeQuerySerializer,
+    response_schema=LogCollectTypeResponseSerializer,
     inject="team_list_with_user",
     permission="integration_list-View",
     permission_app="log",
@@ -91,6 +105,7 @@ def openapi_list_collect_types(page=1, page_size=20, keyword="", *, team=None, u
     path="log/collect-instances",
     method="POST",
     schema=LogCollectInstanceCreateSerializer,
+    response_schema=LogInstanceBatchResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -106,6 +121,7 @@ def openapi_create_collect_instances(collect_type_id, instances, configs=None, *
     path="log/collect-instances/config",
     method="PUT",
     schema=LogCollectConfigUpdateSerializer,
+    response_schema=LogInstanceResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -127,6 +143,7 @@ def openapi_update_collect_config(instance_id, collect_type_id, child=None, base
     path="log/collect-instances",
     method="DELETE",
     schema=LogCollectInstanceDeleteSerializer,
+    response_schema=LogInstanceBatchResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -142,6 +159,7 @@ def openapi_delete_collect_instances(instance_ids, *, team=None, user_info=None)
     path="log/k8s-collectors",
     method="POST",
     schema=LogK8sCollectorCreateSerializer,
+    response_schema=LogInstanceResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -157,6 +175,7 @@ def openapi_create_k8s_collector(collect_type_id, name, instance_id=None, *, tea
     path="log/k8s-collectors/setting",
     method="PUT",
     schema=LogK8sSettingSerializer,
+    response_schema=LogK8sSettingResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -192,6 +211,7 @@ def openapi_save_k8s_setting(
     path="log/k8s-collectors/install-command",
     method="POST",
     schema=LogK8sInstallCommandSerializer,
+    response_schema=LogK8sInstallCommandResponseSerializer,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="log",
@@ -221,6 +241,7 @@ def openapi_k8s_install_command(
     path="log/k8s-collectors/status",
     method="GET",
     schema=LogK8sStatusQuerySerializer,
+    response_schema=LogK8sStatusResponseSerializer,
     inject="team_list_with_user",
     permission="integration_list-View",
     permission_app="log",

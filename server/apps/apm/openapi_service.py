@@ -311,14 +311,24 @@ def create_application(*, team, user_info, application_id, name, description="")
     }
 
 
-def list_integration_regions(*, team):
+def list_integration_regions(*, team, page=None, page_size=None):
     from apps.apm.services.integration_configuration import CloudRegionConfigurationError, DjangoIntegrationConfigurationService
     from apps.rpc.node_mgmt import NodeMgmt
 
     if not team_ids(team):
         return _rejected("云区域暂不可用")
     try:
-        return {"items": DjangoIntegrationConfigurationService.list_regions(NodeMgmt())}
+        regions = DjangoIntegrationConfigurationService.list_regions(NodeMgmt())
+        if page is None and page_size is None:
+            return {"items": regions}
+        page, page_size = page or 1, page_size or 20
+        start = (page - 1) * page_size
+        return {
+            "count": len(regions),
+            "page": page,
+            "page_size": page_size,
+            "items": sorted(regions, key=lambda row: row["id"])[start : start + page_size],
+        }
     except CloudRegionConfigurationError:
         return _rejected("云区域暂不可用")
     except Exception:

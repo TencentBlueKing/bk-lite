@@ -1,15 +1,21 @@
 """日志只读查询。组织集合只接受网关注入。"""
 
+import json
 from datetime import timedelta
 
+from django.core import signing
 from django.db.models import Q
+from django.utils.crypto import salted_hmac
 
 from apps.core.openapi.serializers import aware_display_datetime
 from apps.core.utils.time_util import format_rfc3339_utc
+from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.models.log_group import LogGroup, LogGroupOrganization
 from apps.log.services.search import SearchService
 
 LOG_SEARCH_WINDOW = timedelta(hours=1)
+CURSOR_TTL_SECONDS = 900
+MAX_SEARCH_ROWS = 10000
 MESSAGE_LIMIT = 2048
 FIELD_LIMIT = 512
 MAX_FIELDS = 32
@@ -39,7 +45,12 @@ def list_groups(*, team, page, page_size, keyword):
     return _page(queryset, page, page_size)
 
 
-def search_logs(*, team, log_group_id, start, end, query="*", limit=20):
+def _event_marker(row):
+    # 仅在游标中保存下一条记录的校验值，以发现迟到日志造成的翻页偏移。
+    return salted_hmac("log.search.boundary", json.dumps(row, sort_keys=True), algorithm="sha256").hexdigest()
+
+
+def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="", user_info=None):
     start, end = _aware(start), _aware(end)
     if end <= start:
         return {"result": False, "message": "开始时间必须早于结束时间"}
@@ -48,20 +59,41 @@ def search_logs(*, team, log_group_id, start, end, query="*", limit=20):
     group = _owned_group(team, log_group_id)
     if group is None:
         return {"result": False, "message": "日志分组不存在"}
+    start, end = format_rfc3339_utc(start), format_rfc3339_utc(end)
+    # 绑定完整查询和当前授权，游标本身不含查询、分组规则或日志内容。
+    scope = json.dumps([user_info, sorted(team_ids(team)), group.id, group.rule, start, end, query, limit], sort_keys=True)
+    salt = "log.search.page." + scope
+    offset, marker = 0, None
+    if cursor:
+        try:
+            offset, marker = signing.loads(cursor, salt=salt, max_age=CURSOR_TTL_SECONDS)
+        except (signing.BadSignature, ValueError):
+            return _rejected("游标已过期或与当前查询不匹配，请从首页重试")
+    limit = min(limit, VictoriaLogsConstants.QUERY_LIMIT_MAX - 1, MAX_SEARCH_ROWS - offset)
+    if limit < 1:
+        return _rejected("日志存储单次查询上限不足以支持翻页")
     try:
         rows = SearchService.search_logs(
             query or "*",
-            format_rfc3339_utc(start),
-            format_rfc3339_utc(end),
-            limit,
+            start,
+            end,
+            limit + 1,
             [group.id],
             resolved_groups=[group],
+            page_offset=offset,
         )
     except Exception:
         return {"result": False, "message": "日志查询失败"}
     if not isinstance(rows, list):
         return {"result": False, "message": "日志查询失败"}
-    return {"items": [_public_event(row) for row in rows[:limit]], "limit": limit}
+    if marker and (not rows or _event_marker(rows[0]) != marker):
+        return _rejected("日志结果已变化，请从首页重试")
+    next_cursor = None
+    if len(rows) > limit:
+        if offset + limit >= MAX_SEARCH_ROWS:
+            return _rejected(f"单个查询窗口最多读取 {MAX_SEARCH_ROWS} 条，请缩短窗口或增加过滤条件")
+        next_cursor = signing.dumps([offset + limit, _event_marker(rows[limit])], salt=salt)
+    return {"items": [_public_event(row) for row in rows[:limit]], "limit": limit, "has_more": bool(next_cursor), "next_cursor": next_cursor}
 
 
 def _owned_group(team, log_group_id):

@@ -1,82 +1,149 @@
 import json
-import re
+from functools import cached_property
 
+from .tool_search import EndpointIndex, ToolIndex
 from .types import RunError
 
-SEARCH = "search_tools"
-LOAD = "load_tools"
-MAX_LOADED_TOOLS = 8
-DISCOVERY = [
-    {
-        "name": SEARCH,
-        "active": True,
-        "description": "搜索已授权业务工具，返回名称和用途。空查询列出工具，使用 offset 翻页。",
-        "parameters": {"type": "object", "properties": {"query": {"type": "string"}, "offset": {"type": "integer", "minimum": 0}}},
-    },
-    {
-        "name": LOAD,
-        "active": True,
-        "description": "按名称启用本次任务所需的业务工具，下一轮即可直接调用。每次替换之前按需启用的工具。",
-        "parameters": {
-            "type": "object",
-            "properties": {"names": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_LOADED_TOOLS}},
-            "required": ["names"],
+SEARCH = "tool_search"
+DEFAULT_SEARCH_LIMIT = 8
+DISCOVERY = {
+    "name": SEARCH,
+    "active": True,
+    "description": "按工具名、用途或参数搜索已授权工具。匹配的定义从下一轮起直接可用。空查询浏览目录，使用 offset 翻页。",
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "query": {"type": "string", "description": "简短关键词或准确工具名。省略或留空可浏览。"},
+            "limit": {"type": "integer", "minimum": 1, "default": DEFAULT_SEARCH_LIMIT, "description": "本次返回条数，可按需要调整。"},
+            "offset": {"type": "integer", "minimum": 0, "description": "从第几个匹配项开始，首项为 0。"},
         },
+        "additionalProperties": False,
     },
-]
+}
+
+
+def _tool_name(schema):
+    # OpenAI wraps functions, Anthropic puts the name on the schema itself.
+    return schema.get("function", schema)["name"]
 
 
 class ToolRegistry:
     def __init__(self, session):
         self.session = session
         self.specs = list(session.tools)
-        self.catalog = {t["name"]: t for t in self.specs if not t["active"]}
-        if any(t["name"] in (SEARCH, LOAD) for t in self.specs) or len({t["name"] for t in self.specs}) != len(self.specs):
+        names = {tool["name"] for tool in self.specs}
+        if names.intersection({SEARCH, "search_tools", "load_tools"}) or len(names) != len(self.specs):
             raise RunError("智能体工具名称冲突")
-        self.retainable = set()
+        self.catalog = {t["name"]: t for t in self.specs if not t["active"]}
+        self.load_endpoints = getattr(session, "discovery_endpoints", None) if "openapi_http" in self.catalog else None
         if self.catalog:
-            if not getattr(session, "evidence", ()):
-                self.retainable = set(getattr(session, "retainable_tools", ())) & self.catalog.keys()
-            search, load = DISCOVERY
-            if self.retainable:
-                load = {**load, "description": "按名称启用本次任务的工具，替换上批选择。名额允许时保留已加载的无参数基础查询，实际列表以回执为准。"}
-            self.specs.extend([search, load])
+            discovery = DISCOVERY.copy()
+            if self.load_endpoints:
+                discovery["description"] += (
+                    "按用途、参数或路径也可检索授权接口。endpoints 由 openapi_http 调用，request_schema 描述 body。"
+                    "schema_truncated 表示定义过大，请查完整目录。跨轮恢复的 HTTP 工具仅可查询，写入前请重新搜索。"
+                )
+            self.specs.append(discovery)
         self.resident = {t["name"] for t in self.specs if t["active"]}
-        self.active = set(self.resident)
+        self.recent = {}
+        self.query_only = getattr(session, "query_only_tools", {})
+        self.restricted = set()
         self.seen = set()
-        self.unavailable = set()
+        self.endpoint_index = None
+        # 只信任宿主恢复的工具回执。新任务、模型历史和当前已撤权的工具均不继承。
+        readonly = getattr(session, "is_read_only_tool", None)
+        for item in getattr(session, "evidence", ()):
+            name = item.get("tool")
+            if name in self.catalog and (name in self.query_only or (readonly and readonly(name))):
+                self._touch(name)
+        self.restored = set(self.recent)
+        if self.restored:
+            self.restricted = self.query_only.keys() & self.restored
+            self.specs = [{**tool, "active": True} if tool["name"] in self.restored else tool for tool in self.specs]
 
-    def _search(self, args):
-        words = re.findall(r"\w+", args.get("query", "").casefold())
-        hits = []
-        for name, spec in self.catalog.items():
-            desc = spec["description"]
-            if not words or any(word in (name + " " + desc).casefold() for word in words):
-                hits.append({"name": name, "description": desc[:160]})
-        offset = max(0, args.get("offset", 0))
-        return {"content": json.dumps({"total": len(hits), "tools": hits[offset : offset + 20]}, ensure_ascii=False)}
+    @cached_property
+    def index(self):
+        return ToolIndex(self.catalog)
+
+    @property
+    def active(self):
+        return self.resident | self.recent.keys()
+
+    def _touch(self, name):
+        self.recent.pop(name, None)
+        self.recent[name] = None
+
+    async def _search(self, args):
+        if not isinstance(args, dict) or args.keys() - DISCOVERY["parameters"]["properties"].keys():
+            return {"content": "请使用 query、limit 和 offset 搜索工具。", "error": True}
+        query = args.get("query", "")
+        limit, offset = args.get("limit", DEFAULT_SEARCH_LIMIT), args.get("offset", 0)
+        if not isinstance(query, str) or type(limit) is not int or limit <= 0 or type(offset) is not int or offset < 0:
+            return {"content": "query 应为文本，limit 应为正整数，offset 应为非负整数。", "error": True}
+        query = query.strip()
+        exact_tool = any(name.casefold() == query.casefold() for name in self.catalog)
+        endpoints = []
+        if self.load_endpoints and query and not exact_tool:
+            if self.endpoint_index is None:
+                self.endpoint_index = EndpointIndex(self.catalog, await self.load_endpoints())
+            matches = self.endpoint_index.search(query)
+            page, endpoints = self.endpoint_index.page(matches[offset : offset + limit])
+        else:
+            matches = self.index.search(query)
+            page = matches[offset : offset + limit]
+        if page:
+            # 最相关的定义最后移除。未命中及越界翻页不改变可用工具。
+            for name in reversed(page):
+                self._touch(name)
+            self.restored.difference_update(page)
+            self.restricted = (self.query_only.keys() & self.recent.keys()) - set(page)
+        result = {"total": len(matches), "tools": list(dict.fromkeys(page))}
+        if endpoints:
+            result["endpoints"] = endpoints
+        if offset + len(page) < len(matches):
+            result["next_offset"] = offset + len(page)
+        if self.restricted:
+            result["query_only"] = sorted(self.restricted)
+        return {"content": json.dumps(result, ensure_ascii=False, separators=(",", ":")), "active": sorted(self.active)}
+
+    def fit(self, schemas, tokens, budget):
+        """按当前协议的真实定义计费。Pi 可能仍携带上一轮已移出的工具。"""
+        active = self.active
+        schemas[:] = [schema for schema in schemas if _tool_name(schema) in active]
+        cost = tokens(schemas) if schemas else 0
+        keep = int(bool(self.recent.keys() - self.restored))
+        if cost <= budget or len(self.recent) <= keep:
+            return cost
+        # 整组编码可能合并相邻定义的边界。二分查找可容纳的最长近期序列，保留首选命中。
+        recent = list(self.recent)
+
+        def retained(drop):
+            removed = set(recent[:drop])
+            return [schema for schema in schemas if _tool_name(schema) not in removed]
+
+        low, high = 1, len(recent) - keep
+        while low < high:
+            mid = (low + high) // 2
+            if tokens(retained(mid)) > budget:
+                low = mid + 1
+            else:
+                high = mid
+        schemas[:] = retained(low)
+        for name in recent[:low]:
+            del self.recent[name]
+            self.restricted.discard(name)
+        return tokens(schemas) if schemas else 0
 
     async def call(self, name, args, call_id):
         if not call_id or call_id in self.seen or name not in self.active or self.session.terminal is not None:
             return {"content": "工具未授权、调用重复或本轮已结束", "stop": True, "error": True}
         self.seen.add(call_id)
         if name == SEARCH:
-            return self._search(args)
-        if name == LOAD:
-            if len(args["names"]) > MAX_LOADED_TOOLS:
-                return {"content": f"单次最多启用 {MAX_LOADED_TOOLS} 个工具。", "error": True}
-            names = set(args["names"])
-            if not names or not names <= self.catalog.keys():
-                missing = frozenset(names - self.catalog.keys())
-                if missing in self.unavailable:
-                    return {"content": "所选工具不可用，已停止重复加载。", "error": True, "stop": True}
-                self.unavailable.add(missing)
-                return {"content": "请先搜索可用工具并核对名称", "error": True}
-            remaining = MAX_LOADED_TOOLS - len(names)
-            retained = sorted((self.active & self.retainable) - names)[:remaining]
-            names.update(retained)
-            self.active = self.resident | names
-            return {"content": "已启用 " + ", ".join(sorted(names)), "active": sorted(self.active)}
+            return await self._search(args)
+        if name in self.restricted and not self.query_only[name](args):
+            return {"content": f"{name} 当前仅可查询。写入前请用 tool_search 搜索该工具名。", "error": True}
+        if name in self.catalog:
+            self._touch(name)
         result = await self.session.call(name, args, call_id)
         if isinstance(result, str):
             result = {"content": result}

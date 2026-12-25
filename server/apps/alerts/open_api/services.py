@@ -274,7 +274,7 @@ class AlertsOpenAPIService:
         queryset = self._base_alert_qs()
         request = SimpleNamespace(user=self.context.user)
         filterset = AlertModelFilter(data=query_params, queryset=queryset, request=request)
-        queryset = filterset.qs.order_by(parse_ordering(query_params))
+        queryset = filterset.qs.order_by(parse_ordering(query_params), "pk")
         count, page, page_size, page_items = self._paginate(queryset, query_params, max_page_size=max_page_size)
         rows = list(page_items)
         timezone_name = self._display_timezone() if rows else None
@@ -299,7 +299,7 @@ class AlertsOpenAPIService:
             alert = self._base_alert_qs().get(alert_id=alert_id)
         except Alert.DoesNotExist:
             self._not_found()
-        events_qs = Event.objects.select_related("source").filter(alert=alert).order_by("-received_at")
+        events_qs = Event.objects.select_related("source").filter(alert=alert).order_by("-received_at", "pk")
         count, page, page_size, page_items = self._paginate(events_qs, query_params, max_page_size=max_page_size)
         rows = list(page_items)
         timezone_name = self._display_timezone() if rows else None

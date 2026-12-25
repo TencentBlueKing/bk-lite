@@ -1342,7 +1342,12 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
 
   // Toggle fullscreen
   const panelFullscreen = fullscreen ?? isFullscreen;
-  const sessionFiles = useMemo(() => collectSessionAttachmentFiles(messages), [messages]);
+  const { turnFor } = run;
+  const sessionFiles = useMemo(() => collectSessionAttachmentFiles(messages.map(message => {
+    if (!runEnabled || message.sender !== 'bot') return message;
+    const fileDelivery = turnFor(messageActionId(message))?.file_delivery;
+    return fileDelivery ? { ...message, fileDelivery } : message;
+  })), [messages, runEnabled, turnFor]);
   useEffect(() => {
     onSessionFilesChange?.(sessionFiles);
   }, [onSessionFilesChange, sessionFiles]);
@@ -1565,8 +1570,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
                 const isBot = msg.sender === 'bot';
                 const isLastBotMessage = isBot && index === lastBotMessageIndex;
                 const isPartOfLastQA = isLastBotMessage || (!isBot && index === lastBotMessageIndex - 1);
-                const actionId = typeof msg.metadata?.runId === 'string' ? msg.metadata.runId
-                  : msg.persistedMessageId ? String(msg.persistedMessageId) : msg.id;
+                const actionId = messageActionId(msg);
                 const source = runEnabled ? run.turnFor(actionId) : undefined;
                 const current = msg.id === currentMessageIdRef.current && currentRunRef.current;
                 const complete = !source || source.status === 'completed';
@@ -1574,7 +1578,7 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
                 const canFork = onForkSession && (source || /^\d+$/.test(actionId)) && !pending;
                 const lastQuestion = messages[lastUserMessageIndex];
                 const canReplay = canFork && !isBot && source?.can_replay !== false && msg.metadata?.canReplay !== false;
-                const canRetry = canFork && canEdit && isLastBotMessage && source?.status === 'failed' && source.can_replay
+                const canRetry = canFork && canEdit && isLastBotMessage && source?.status === 'failed' && !source.file_delivery && source.can_replay
                   && lastQuestion && lastQuestion.metadata?.canReplay !== false && run.turnFor(lastQuestion.id)?.id === source.id;
                 const inlineActions = runEnabled && !(isBot && pending) ? {
                   latest: msg === lastMessage,
@@ -1596,6 +1600,8 @@ const ChatInner = React.forwardRef<HTMLDivElement, ChatProps>((props, ref) => {
                   <MessageBubble
                     inline={runEnabled}
                     inlineActions={inlineActions}
+                    fileDelivery={isBot ? source?.file_delivery : undefined}
+                    onRetryFile={isBot && source?.file_delivery ? () => run.retryFile(source) : undefined}
                     receipt={runEnabled && msg.sender === 'user' ? <ConversationReceipt receipt={run.receipts.get(msg.id)} /> : null}
                     key={msg.id}
                     message={msg}
@@ -1823,3 +1829,8 @@ export const Chat = React.memo(ChatWithLocale);
 Chat.displayName = 'Chat';
 
 export default Chat;
+
+function messageActionId(message: Message) {
+  return typeof message.metadata?.runId === 'string' ? message.metadata.runId
+    : message.persistedMessageId ? String(message.persistedMessageId) : message.id;
+}

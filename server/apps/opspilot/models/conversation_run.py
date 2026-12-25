@@ -116,3 +116,13 @@ class ConversationEvent(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=("run", "id"))]
+
+
+class ReportDelivery(models.Model):
+    """An interactive report can be republished without replaying its queries."""
+
+    run = models.OneToOneField(ConversationRun, on_delete=models.CASCADE, primary_key=True, related_name="report_delivery")
+    file_type = models.CharField(max_length=4)
+    partial = models.BooleanField(default=False)
+    expires_at = models.DateTimeField(db_index=True)
+    draft = models.BinaryField(null=True)

@@ -1,13 +1,14 @@
 """监控统一 OpenAPI 网关端点。"""
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
+from apps.monitor import openapi_policy_responses as policy_responses
+from apps.monitor import openapi_responses as responses
 from apps.monitor.nats.monitor import (
     get_host_resource_snapshot,
     get_host_resource_top_by_time,
     monitor_instance_metrics,
     query_latest_active_alerts,
     query_monitor_alert_segments,
-    summarize_metric_trend,
 )
 from apps.monitor.nats.policy_admin import (
     get_monitor_instance_policy,
@@ -18,6 +19,8 @@ from apps.monitor.nats.policy_admin import (
     list_standalone_monitor_policies,
 )
 from apps.monitor.nats.policy_admin_write import apply_monitor_policy_change, preview_monitor_policy_change
+from apps.monitor.openapi_history import MetricHistoryQuerySerializer, MetricHistoryResponseSerializer, query_metric_history
+from apps.monitor.openapi_metric_responses import ConditionMetricsResponseSerializer, MetricNameRangeResponseSerializer, MetricRangeResponseSerializer
 from apps.monitor.openapi_serializers import (
     MonitorClusterCollectorCreateSerializer,
     MonitorClusterInstallCommandSerializer,
@@ -33,7 +36,6 @@ from apps.monitor.openapi_serializers import (
     MonitorMetricNameRangeQuerySerializer,
     MonitorMetricQuerySerializer,
     MonitorMetricRangeQuerySerializer,
-    MonitorMetricTrendQuerySerializer,
     MonitorMetricValueQuerySerializer,
     MonitorObjectQuerySerializer,
     MonitorPluginFormQuerySerializer,
@@ -50,9 +52,13 @@ from apps.monitor.openapi_serializers import (
     MonitorPolicyAlertSegmentQuerySerializer,
     MonitorPolicyChangeApplySerializer,
     MonitorPolicyChangePreviewSerializer,
+    MonitorPolicyDeleteApplySerializer,
+    MonitorPolicyDeletePreviewSerializer,
     MonitorPolicyGroupQuerySerializer,
     MonitorPolicyQuerySerializer,
     MonitorPolicySearchSerializer,
+    MonitorPolicyUpdateApplySerializer,
+    MonitorPolicyUpdatePreviewSerializer,
     MonitorStandalonePolicyCreateSerializer,
     MonitorStandalonePolicyGetSerializer,
     MonitorStandalonePolicyListSerializer,
@@ -98,6 +104,7 @@ _CATALOG_SCOPE = "监控对象是平台目录，各组织看到同一份可见�
     path="monitor/objects",
     method="GET",
     schema=MonitorObjectQuerySerializer,
+    response_schema=responses.Objects,
     inject="team_list_with_user",
     permission="object-View",
     permission_app="monitor",
@@ -112,6 +119,7 @@ def openapi_list_objects(page=1, page_size=20, keyword="", *, team=None, user_in
     path="monitor/instances",
     method="GET",
     schema=MonitorInstanceQuerySerializer,
+    response_schema=responses.Instances,
     inject="team_list_with_user",
     permission="asset-View",
     permission_app="monitor",
@@ -140,6 +148,7 @@ def openapi_list_instances(
     path="monitor/policies",
     method="GET",
     schema=MonitorPolicyQuerySerializer,
+    response_schema=responses.Policies,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -168,6 +177,7 @@ def openapi_list_policies(
     path="monitor/metrics",
     method="GET",
     schema=MonitorMetricQuerySerializer,
+    response_schema=responses.Metrics,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -196,6 +206,7 @@ def openapi_list_metrics(
     path="monitor/metrics/instant",
     method="GET",
     schema=MonitorMetricValueQuerySerializer,
+    response_schema=responses.Instant,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -210,16 +221,18 @@ def openapi_query_metric_instant(instance_id, metric_id, *, team=None, user_info
     path="monitor/metrics/range",
     method="GET",
     schema=MonitorMetricRangeQuerySerializer,
+    response_schema=MetricRangeResponseSerializer,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
     summary=f"查询监控实例的指标曲线，时间窗最长 6 小时（{_ORG_SCOPE}）",
 )
 def openapi_query_metric_range(
-    instance_id,
     metric_id,
     start,
     end,
+    instance_id=None,
+    instance_ids=None,
     step="5m",
     *,
     team=None,
@@ -229,6 +242,7 @@ def openapi_query_metric_range(
     return query_metric_range(
         team=team,
         instance_id=instance_id,
+        instance_ids=instance_ids,
         metric_id=metric_id,
         start=start,
         end=end,
@@ -240,6 +254,7 @@ def openapi_query_metric_range(
     path="monitor/metrics/instant-by-name",
     method="GET",
     schema=MonitorMetricNameQuerySerializer,
+    response_schema=responses.NamedInstant,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -259,6 +274,7 @@ def openapi_query_metric_instant_by_name(instance_name, metric_name, object_name
     path="monitor/metrics/range-by-name",
     method="GET",
     schema=MonitorMetricNameRangeQuerySerializer,
+    response_schema=MetricNameRangeResponseSerializer,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -291,6 +307,7 @@ def openapi_query_metric_range_by_name(
     path="monitor/plugins",
     method="GET",
     schema=MonitorPluginQuerySerializer,
+    response_schema=responses.Plugins,
     inject="team_list_with_user",
     permission="integration_list-View",
     permission_app="monitor",
@@ -305,6 +322,7 @@ def openapi_list_plugins(page=1, page_size=20, keyword="", monitor_object_id=Non
     path="monitor/plugins/form",
     method="GET",
     schema=MonitorPluginFormQuerySerializer,
+    response_schema=responses.PluginForm,
     inject="team_list_with_user",
     permission="integration_configure-View",
     permission_app="monitor",
@@ -319,6 +337,7 @@ def openapi_get_plugin_form(plugin_id, *, team=None, user_info=None):
     path="monitor/policy-groups",
     method="GET",
     schema=MonitorPolicyGroupQuerySerializer,
+    response_schema=responses.PolicyGroups,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -349,6 +368,7 @@ def openapi_list_policy_groups(
     path="monitor/integrations",
     method="POST",
     schema=MonitorIntegrationCreateSerializer,
+    response_schema=responses.CreatedIntegrations,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="monitor",
@@ -384,6 +404,7 @@ def openapi_create_integration(
     path="monitor/integrations",
     method="DELETE",
     schema=MonitorIntegrationDeleteSerializer,
+    response_schema=responses.IntegrationResult,
     inject="team_list_with_user",
     permission="asset-Delete",
     permission_app="monitor",
@@ -398,6 +419,7 @@ def openapi_delete_integrations(instance_ids, *, team=None, user_info=None):
     path="monitor/cluster-collectors",
     method="POST",
     schema=MonitorClusterCollectorCreateSerializer,
+    response_schema=responses.Collector,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="monitor",
@@ -429,6 +451,7 @@ def openapi_create_cluster_collector(
     path="monitor/cluster-collectors/install-command",
     method="POST",
     schema=MonitorClusterInstallCommandSerializer,
+    response_schema=responses.InstallCommand,
     inject="team_list_with_user",
     permission="integration_configure-Add",
     permission_app="monitor",
@@ -460,6 +483,7 @@ def openapi_cluster_install_command(
     path="monitor/standalone-policies",
     method="POST",
     schema=MonitorStandalonePolicyCreateSerializer,
+    response_schema=responses.CreatedPolicy,
     inject="team_list_with_user",
     permission="strategy_list-Add",
     permission_app="monitor",
@@ -490,6 +514,7 @@ def openapi_create_standalone_policy(
     path="monitor/cluster-collectors/status",
     method="GET",
     schema=MonitorClusterStatusQuerySerializer,
+    response_schema=responses.CollectorStatus,
     inject="team_list_with_user",
     permission="integration_configure-View",
     permission_app="monitor",
@@ -509,6 +534,7 @@ def openapi_cluster_status(collector_type, instance_id, monitor_object_id=None, 
     path="monitor/standalone-policies",
     method="GET",
     schema=MonitorStandalonePolicyListSerializer,
+    response_schema=policy_responses.StandalonePage,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -541,6 +567,7 @@ def openapi_list_standalone_policies(
     path="monitor/standalone-policies/detail",
     method="GET",
     schema=MonitorStandalonePolicyGetSerializer,
+    response_schema=policy_responses.StandaloneDetail,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -559,30 +586,34 @@ def openapi_get_standalone_policy(policy_id, organization_id=None, *, team=None,
     path="monitor/policies/search",
     method="GET",
     schema=MonitorPolicySearchSerializer,
+    response_schema=policy_responses.PolicySearch,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
     summary=f"按精确名称查询监控策略，同名返回多条（{_ORG_SCOPE}）",
 )
-def openapi_search_policies(name, organization_id=None, *, team=None, user_info=None):
-    return search_policies(team=team, user_info=user_info, name=name, organization_id=organization_id)
+def openapi_search_policies(name, organization_id=None, *, page=None, page_size=None, team=None, user_info=None):
+    return search_policies(team=team, user_info=user_info, name=name, organization_id=organization_id, page=page, page_size=page_size)
 
 
 @openapi_expose(
     path="monitor/condition-metrics",
     method="GET",
     schema=MonitorConditionMetricQuerySerializer,
+    response_schema=ConditionMetricsResponseSerializer,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
     summary=f"查询监控对象上可用来编写告警条件的指标，不含查询语句（{_ORG_SCOPE}）",
 )
-def openapi_list_condition_metrics(monitor_object_id, organization_id=None, *, team=None, user_info=None):
+def openapi_list_condition_metrics(monitor_object_id, organization_id=None, *, page=None, page_size=None, team=None, user_info=None):
     return list_condition_metrics(
         team=team,
         user_info=user_info,
         monitor_object_id=monitor_object_id,
         organization_id=organization_id,
+        page=page,
+        page_size=page_size,
     )
 
 
@@ -611,6 +642,7 @@ def _apply_change(action, payload, confirm_token, organization_id, team, user_in
     path="monitor/standalone-policies/preview-create",
     method="POST",
     schema=MonitorPolicyChangePreviewSerializer,
+    response_schema=policy_responses.PreviewCreate,
     inject="team_list_with_user",
     permission="strategy_list-Add",
     permission_app="monitor",
@@ -624,6 +656,7 @@ def openapi_preview_create_standalone(payload, organization_id=None, *, team=Non
     path="monitor/standalone-policies/apply-create",
     method="POST",
     schema=MonitorPolicyChangeApplySerializer,
+    response_schema=policy_responses.Applied,
     inject="team_list_with_user",
     permission="strategy_list-Add",
     permission_app="monitor",
@@ -636,7 +669,8 @@ def openapi_apply_create_standalone(payload, confirm_token, organization_id=None
 @openapi_expose(
     path="monitor/standalone-policies/preview-update",
     method="POST",
-    schema=MonitorPolicyChangePreviewSerializer,
+    schema=MonitorPolicyUpdatePreviewSerializer,
+    response_schema=policy_responses.Preview,
     inject="team_list_with_user",
     permission="strategy_list-Edit",
     permission_app="monitor",
@@ -649,7 +683,8 @@ def openapi_preview_update_standalone(payload, organization_id=None, *, team=Non
 @openapi_expose(
     path="monitor/standalone-policies/apply-update",
     method="POST",
-    schema=MonitorPolicyChangeApplySerializer,
+    schema=MonitorPolicyUpdateApplySerializer,
+    response_schema=policy_responses.Applied,
     inject="team_list_with_user",
     permission="strategy_list-Edit",
     permission_app="monitor",
@@ -662,7 +697,8 @@ def openapi_apply_update_standalone(payload, confirm_token, organization_id=None
 @openapi_expose(
     path="monitor/standalone-policies/preview-delete",
     method="POST",
-    schema=MonitorPolicyChangePreviewSerializer,
+    schema=MonitorPolicyDeletePreviewSerializer,
+    response_schema=policy_responses.PreviewDelete,
     inject="team_list_with_user",
     permission="strategy_list-Delete",
     permission_app="monitor",
@@ -675,7 +711,8 @@ def openapi_preview_delete_standalone(payload, organization_id=None, *, team=Non
 @openapi_expose(
     path="monitor/standalone-policies/apply-delete",
     method="POST",
-    schema=MonitorPolicyChangeApplySerializer,
+    schema=MonitorPolicyDeleteApplySerializer,
+    response_schema=policy_responses.Applied,
     inject="team_list_with_user",
     permission="strategy_list-Delete",
     permission_app="monitor",
@@ -707,35 +744,27 @@ _QUERY_SCOPE = "组织口径：按调用人的活动组织和包含子组织标�
 
 
 @openapi_expose(
-    path="monitor/metrics/trend",
+    path="monitor/metrics/history",
     method="GET",
-    schema=MonitorMetricTrendQuerySerializer,
+    schema=MetricHistoryQuerySerializer,
+    response_schema=MetricHistoryResponseSerializer,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
-    summary=f"汇总指标趋势，不返回原始点（{_QUERY_SCOPE}）",
+    summary=f"按时间窗口和授权实例分页查询指标历史采样点（{_QUERY_SCOPE}）",
 )
-def openapi_metric_trend(
-    monitor_obj_id,
-    metric,
-    lookback_days=None,
-    horizon_days=None,
-    threshold=None,
-    instance_ids=None,
-    *,
-    team=None,
-    user_info=None,
-):
-    return summarize_metric_trend(
-        _present(
-            monitor_obj_id=monitor_obj_id,
-            metric=metric,
-            lookback_days=lookback_days,
-            horizon_days=horizon_days,
-            threshold=threshold,
-            instance_ids=instance_ids,
-        ),
-        user_info=_monitor_actor(user_info, team),
+def openapi_metric_history(monitor_obj_id, metric, start, end, step, instance_ids=None, page=1, page_size=20, *, team=None, user_info=None):
+    return query_metric_history(
+        monitor_obj_id=monitor_obj_id,
+        metric=metric,
+        start=start,
+        end=end,
+        step=step,
+        instance_ids=instance_ids,
+        page=page,
+        page_size=page_size,
+        team=team,
+        actor=_monitor_actor(user_info, team),
     )
 
 
@@ -743,6 +772,7 @@ def openapi_metric_trend(
     path="monitor/hosts/snapshot",
     method="GET",
     schema=MonitorHostSnapshotQuerySerializer,
+    response_schema=responses.HostSnapshot,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -762,6 +792,7 @@ def openapi_host_snapshot(scope="", instance_ids=None, start=None, end=None, *, 
     path="monitor/hosts/top",
     method="GET",
     schema=MonitorHostTopQuerySerializer,
+    response_schema=responses.HostTop,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -782,6 +813,7 @@ def openapi_host_top(metric_type, start, end, aggregation="", limit=None, *, tea
     path="monitor/instances/metrics",
     method="GET",
     schema=MonitorInstanceMetricsQuerySerializer,
+    response_schema=responses.InstanceMetrics,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -815,6 +847,7 @@ def openapi_instance_metrics(
     path="monitor/policy-alerts/active",
     method="GET",
     schema=MonitorPolicyAlertQuerySerializer,
+    response_schema=responses.ActiveAlerts,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -833,9 +866,10 @@ def openapi_active_policy_alerts(
     team=None,
     user_info=None,
 ):
-    del page, page_size
     return query_latest_active_alerts(
         _present(
+            page=page,
+            page_size=page_size,
             monitor_obj_id=monitor_obj_id,
             instance_ids=instance_ids,
             level=level,
@@ -851,6 +885,7 @@ def openapi_active_policy_alerts(
     path="monitor/policy-alerts/segments",
     method="GET",
     schema=MonitorPolicyAlertSegmentQuerySerializer,
+    response_schema=responses.AlertSegments,
     inject="team_list_with_user",
     permission="view_list-View",
     permission_app="monitor",
@@ -877,8 +912,8 @@ def openapi_policy_alert_segments(
     return query_monitor_alert_segments(
         _present(
             monitor_obj_id=monitor_obj_id,
-            start=_time_text(start),
-            end=_time_text(end),
+            start=start,
+            end=end,
             page=page,
             page_size=page_size,
             instance_ids=instance_ids,
@@ -909,6 +944,7 @@ def _unwrap_nats(result):
     path="monitor/policy-admin/groups",
     method="GET",
     schema=MonitorPolicyAdminGroupListSerializer,
+    response_schema=policy_responses.GroupPage,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -938,6 +974,7 @@ def openapi_list_policy_admin_groups(
     path="monitor/policy-admin/group",
     method="GET",
     schema=MonitorPolicyAdminGroupQuerySerializer,
+    response_schema=policy_responses.GroupDetail,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -951,6 +988,7 @@ def openapi_get_policy_admin_group(group_id, *, team=None, user_info=None):
     path="monitor/policy-admin/standalone-policies",
     method="GET",
     schema=MonitorPolicyAdminStandaloneListSerializer,
+    response_schema=policy_responses.StandalonePage,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -982,6 +1020,7 @@ def openapi_list_policy_admin_standalone(
     path="monitor/policy-admin/standalone-policy",
     method="GET",
     schema=MonitorPolicyAdminStandaloneQuerySerializer,
+    response_schema=policy_responses.StandaloneDetail,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -995,6 +1034,7 @@ def openapi_get_policy_admin_standalone(policy_id, *, team=None, user_info=None)
     path="monitor/policy-admin/instance-policy",
     method="GET",
     schema=MonitorPolicyAdminInstanceQuerySerializer,
+    response_schema=policy_responses.InstancePolicy,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
@@ -1008,19 +1048,23 @@ def openapi_get_policy_admin_instance(instance_id, *, team=None, user_info=None)
     path="monitor/policy-admin/condition-metrics",
     method="GET",
     schema=MonitorPolicyAdminConditionMetricsSerializer,
+    response_schema=ConditionMetricsResponseSerializer,
     inject="team_list_with_user",
     permission="strategy_list-View",
     permission_app="monitor",
     summary=f"列出某个监控对象上可以用来编写告警条件的指标，不含查询语句（{_POLICY_ADMIN_SCOPE}）",
 )
-def openapi_list_policy_admin_condition_metrics(monitor_object_id, *, team=None, user_info=None):
-    return _unwrap_nats(list_monitor_condition_metrics(monitor_object_id=monitor_object_id, user_info=_monitor_actor(user_info, team)))
+def openapi_list_policy_admin_condition_metrics(monitor_object_id, *, page=None, page_size=None, team=None, user_info=None):
+    return _unwrap_nats(
+        list_monitor_condition_metrics(monitor_object_id=monitor_object_id, page=page, page_size=page_size, user_info=_monitor_actor(user_info, team))
+    )
 
 
 @openapi_expose(
     path="monitor/policy-admin/preview",
     method="POST",
     schema=MonitorPolicyAdminPreviewSerializer,
+    response_schema=policy_responses.Preview,
     inject="team_list_with_user",
     permission=_POLICY_WRITE_PERMISSION,
     permission_app="monitor",
@@ -1034,6 +1078,7 @@ def openapi_preview_policy_admin_change(action, payload, *, team=None, user_info
     path="monitor/policy-admin/apply",
     method="POST",
     schema=MonitorPolicyAdminApplySerializer,
+    response_schema=policy_responses.Applied,
     inject="team_list_with_user",
     permission=_POLICY_WRITE_PERMISSION,
     permission_app="monitor",

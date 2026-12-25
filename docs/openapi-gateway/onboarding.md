@@ -503,11 +503,21 @@ docker exec "$(docker compose ps -q nats)" nats kv del openapi_registry <服务�
 
 ```python
 from rest_framework import serializers
-from apps.core.openapi.serializers import PaginatedRequestSerializer
+from apps.core.openapi.serializers import PaginatedRequestSerializer, PageResponseSerializer
 
 class ModuleDataQuerySerializer(PaginatedRequestSerializer):
-    module = serializers.ChoiceField(choices=["patch_target"])
-    group_id = serializers.IntegerField(min_value=1)
+    published_examples = [{"module": "patch_target", "group_id": 1, "page": 1, "page_size": 20}]
+    module = serializers.ChoiceField(choices=["patch_target"], help_text="资源类型，patch_target 表示补丁目标")
+    child_module = serializers.CharField(required=False, allow_blank=True, default="", help_text="兼容参数，可省略")
+    group_id = serializers.IntegerField(min_value=1, help_text="授权范围内的组织 ID")
+
+class PatchTargetItemSerializer(serializers.Serializer):
+    id = serializers.IntegerField(help_text="目标 ID")
+    name = serializers.CharField(help_text="目标名称")
+
+class ModuleDataResponseSerializer(PageResponseSerializer):
+    published_examples = [{"count": 1, "page": 1, "page_size": 20, "items": [{"id": 7, "name": "host-a"}]}]
+    items = PatchTargetItemSerializer(many=True, help_text="当前页的补丁目标，按 ID 升序")
 ```
 
 - **禁止复用内部业务 serializer**：内部迭代改字段会静默破坏对外契约；
@@ -533,11 +543,10 @@ class ModuleDataQuerySerializer(PaginatedRequestSerializer):
 @openapi_expose(
     path="patch-mgmt/module-data",     # service/sub-path，发布后永久固定
     method="GET",                       # GET 走 query string；写方法走 JSON body
-    schema=ModuleDataQuerySerializer,   # 必填
+    schema=ModuleDataQuerySerializer,
+    response_schema=ModuleDataResponseSerializer,
     inject="team_list",                 # 或 "user_info"，见 8.3
-    permission="patch_target-View",     # 可选；须与 permission_app 配对，取值来源见 8.2 表下说明
-    permission_app="patch",
-    summary="…（须写明组织口径：是否级联子组织）",
+    summary="查询授权组织的补丁目标，精确匹配，不级联子组织",
 )
 def get_patch_mgmt_module_data(module, child_module, page, page_size, group_id, *, team=None):
     ...
@@ -568,13 +577,13 @@ def get_patch_mgmt_module_data(module, child_module, page, page_size, group_id, 
 
 ```python
 TENANT_ISOLATION_COVERAGE = {
-    "patch-mgmt/module-data": [
+    "GET patch-mgmt/module-data": [
         "apps.core.openapi.tests.test_gateway::test_tenant_cannot_read_other_org",
     ],
 }
 ```
 
-未登记或引用失效时 `test_governance.py` 失败，**CI 拒绝合并**。
+未登记或引用失效时 `test_governance.py` 失败。仓库须将 `openapi-contract` 设为必需检查才能阻止合并。
 
 当前测试基建的两点限制，写测试前先知悉：
 
@@ -642,7 +651,9 @@ TENANT_ISOLATION_COVERAGE = {
 - [ ] schema 字段命名与全平台一致（组织概念统一字段名，不把内部 NATS 字段名直接透传为对外契约）；
 - [ ] 每条查询经过组织过滤，写操作校验目标归属；
 - [ ] 已发布字段未被改名 / 收紧 / 删除——**破坏性变更必须以新 path（或新版本段）发布**；请求 schema 只能新增可选字段，响应只能新增字段；
-- [ ] 函数短耗时、强制分页；长任务已拆为「提交 + 查询」两个接口；
+- [ ] 说明模块职责、现有能力为何不足、通用性和已知调用方。遵守[分类型准入要求](../../specs/capabilities/openapi-gateway.md#8-各模块的开放边界与验收)。
+- [ ] 嵌套字段有说明，示例通过校验。列表可翻页，连续流支持游标，时序有窗口和预算。验证空页、超限和相同排序值。
+- [ ] 说明失败时的稳定错误码、重试条件和审计证据。副作用操作有重放测试，异步任务可查询终态及失败原因。
 - [ ] 双租户测试已登记；`team_free` 有豁免理由与断言测试；
 - [ ] `summary` 写明组织口径。
 
@@ -651,6 +662,18 @@ TENANT_ISOLATION_COVERAGE = {
 以下一经发布即冻结（详见设计文档第 8 章冻结清单）：`path` 字符串、serializer 字段名与类型、响应结构、`inject` 形状与组织口径、错误码语义。内部实现（函数名、形参名、内部 serializer、调用链）可自由重构——前提是经 `param_map` 与暴露专用 serializer 与契约解耦。
 
 ### 8.8 自检与排查
+
+依赖安装在 `server/.venv` 后，从仓库根目录运行。把 `tencent/master` 换成已获取的实际目标提交。脚本在临时目录读取目标版本，使用同一解释器和本地 SQLite 内存库。
+
+```bash
+bash server/scripts/check_openapi.sh tencent/master
+bash server/scripts/check_openapi.sh tencent/master --affected 'GET alerts/list'
+```
+
+第二种调用适用于处理函数之外的业务逻辑变动，可重复提供 `--affected`。在合并请求正文中也可单独写一行 `OpenAPI-Affects: GET alerts/list`，每行一个方法和路径，CI 读取后纳入检查。需要更新清单时追加 `--inventory ../specs/changes/openapi-governance/inventory.md`，输出路径按 `server/` 解析。实际差异以合并请求的目标提交为准。
+
+每个变更端点至少跑一次成功响应。优先在网关测试中通过 APIClient 发请求。直接测试业务返回的用例可用 `assert_response_contract("POST workflow/trigger", result)`，仍需保留网关鉴权和组织验证。外部服务须按同一分类附服务方验证记录。
+
 
 ```bash
 # 已暴露的内部端点清单（含 schema 内省）

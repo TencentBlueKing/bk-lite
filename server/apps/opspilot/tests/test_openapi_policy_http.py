@@ -8,8 +8,7 @@ import pytest
 from django.core.cache import cache
 
 from apps.core.openapi.opspilot_builtin_scope import OPSPILOT_BUILTIN_ENDPOINTS
-from apps.opspilot.metis.llm.agent.tool_execution_planner import _monitor_catalog_hint
-from apps.opspilot.metis.llm.tools.openapi_http import invoke_openapi_http
+from apps.opspilot.metis.llm.tools.openapi_http import invoke_openapi_http, openapi_http
 from apps.opspilot.services.builtin_openapi_token import derive_builtin_secret
 from apps.opspilot.services.job_tool_service import job_confirmation_decision
 from apps.opspilot.services.openapi_confirm import CONFIRM_ENDPOINTS
@@ -177,26 +176,28 @@ def test_confirm_save_label_does_not_send():
     assert job_confirmation_decision("确认保存", [{"label": "确认执行"}, {"label": "取消"}]) == "unclear"
 
 
-def test_planner_hints_name_policy_admin_paths_and_hide_writes_when_unattended():
-    interactive = _monitor_catalog_hint(False)
-    unattended = _monitor_catalog_hint(True)
+def test_http_tool_describes_policy_admin_paths_and_confirmation():
+    interactive = openapi_http.description
     assert "POST monitor/policy-admin/preview" in interactive
     assert "POST monitor/policy-admin/apply" in interactive
     assert "GET monitor/policy-admin/condition-metrics" in interactive
     assert "确认执行" in interactive
     assert "确认保存" not in interactive
-    assert "POST monitor/policy-admin/apply" not in unattended
-    assert "POST monitor/policy-admin/preview" not in unattended
 
 
 def test_unattended_tool_list_keeps_http_and_hides_choice():
-    from apps.opspilot.metis.llm.chain.node import ToolsNodes
+    from apps.opspilot.metis.llm.tools.monitor.policies import MONITOR_POLICY_WRITE_TOOLS
+    from apps.opspilot.services.pi_tools import BusinessTools
 
-    node = ToolsNodes()
-    http = SimpleNamespace(name="openapi_http")
+    node = BusinessTools()
+    http = openapi_http
     choice = SimpleNamespace(name="request_user_choice")
-    node.all_tools = [http, choice]
+    node.tools = [http, choice, *(SimpleNamespace(name=name) for name in MONITOR_POLICY_WRITE_TOOLS)]
     request = SimpleNamespace(extra_config={"unattended": True})
-    with patch.object(ToolsNodes, "_build_knowledge_retrieve_tool", return_value=None):
-        tools = node._collect_deepagent_tools(request)
+    with patch.object(BusinessTools, "_build_knowledge_retrieve_tool", return_value=None):
+        tools = node.collect(request)
     assert [tool.name for tool in tools] == ["openapi_http"]
+    assert "GET monitor/policy-admin/condition-metrics" in tools[0].description
+    assert "POST monitor/policy-admin/preview" not in tools[0].description
+    assert "POST monitor/policy-admin/apply" not in tools[0].description
+    assert "POST monitor/policy-admin/apply" in openapi_http.description

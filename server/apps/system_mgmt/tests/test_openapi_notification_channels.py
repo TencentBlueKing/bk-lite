@@ -13,7 +13,7 @@ from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 from apps.system_mgmt.models.channel import Channel, ChannelChoices
 
-pytestmark = [pytest.mark.integration, pytest.mark.django_db]
+pytestmark = [pytest.mark.integration, pytest.mark.django_db, pytest.mark.usefixtures("sqlite_openapi_contains")]
 
 LIST_URL = "/openapi/v1/system-mgmt/notification-channels"
 SEND_URL = "/openapi/v1/system-mgmt/notification-channels/send"
@@ -255,6 +255,7 @@ def test_list_page_is_limited_in_the_database(tenants):
     body = listed.json()["data"]
     assert body["count"] >= 2
     assert body["page_size"] == 1
+    assert body["results"] == body["items"]
     assert len(body["results"]) == 1
     assert any("LIMIT" in query["sql"].upper() for query in captured.captured_queries)
 

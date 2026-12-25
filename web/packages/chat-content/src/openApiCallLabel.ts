@@ -1,4 +1,11 @@
+export interface OpenApiMetadata {
+  method: string;
+  path: string;
+  summary: string;
+}
+
 export interface OpenApiCallTool {
+  openapi?: OpenApiMetadata;
   name?: string;
   args?: string;
   result?: string;
@@ -16,34 +23,25 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function normalizeMethod(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
   const method = value.trim().toUpperCase();
-  return method || undefined;
+  return /^(GET|POST|PUT|PATCH|DELETE|HEAD)$/.test(method) ? method : undefined;
 }
 
 function normalizePath(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined;
-  const path = value.trim().split('?')[0].replace(/^\/+/, '');
-  return path || undefined;
+  const path = value.trim().split(/[?#]/, 1)[0].replace(/^\/(?!\/)/, '').replace(/^openapi\/v1\//, '');
+  return path.length <= 128 && /^[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*\/?$/.test(path) ? path : undefined;
 }
 
 function catalogKey(method: string, path: string) {
   return `${method} ${path}`;
 }
 
-function indexCatalog(value: unknown, summaries: Map<string, string>) {
-  if (Array.isArray(value)) {
-    for (const item of value) {
-      if (isRecord(item) && typeof item.method === 'string' && typeof item.path === 'string' && typeof item.summary === 'string') {
-        const method = normalizeMethod(item.method);
-        const path = normalizePath(item.path);
-        const summary = item.summary.trim();
-        if (method && path && summary) summaries.set(catalogKey(method, path), summary);
-      }
-      indexCatalog(item, summaries);
-    }
-    return;
-  }
-  if (!isRecord(value)) return;
-  for (const nested of Object.values(value)) indexCatalog(nested, summaries);
+export function parseOpenApiMetadata(value: unknown): OpenApiMetadata | undefined {
+  if (!isRecord(value) || typeof value.summary !== 'string') return undefined;
+  const method = normalizeMethod(value.method);
+  const path = normalizePath(value.path);
+  const summary = value.summary.trim();
+  return method && path && summary ? { method, path, summary } : undefined;
 }
 
 function readCall(tool: OpenApiCallTool) {
@@ -56,15 +54,27 @@ export function catalogSummaries(tools: readonly OpenApiCallTool[]) {
   const summaries = new Map<string, string>();
   for (const tool of tools) {
     if (tool.name !== 'openapi_http') continue;
-    indexCatalog(parseJson(tool.result), summaries);
+    const { method, path } = readCall(tool);
+    if (method !== 'GET' || path !== 'system-mgmt/openapi-catalog') continue;
+    const result = parseJson(tool.result);
+    if (!isRecord(result) || result.success !== true || !isRecord(result.data) || result.data.status !== 200) continue;
+    const body = result.data.body;
+    if (!isRecord(body) || body.result !== true || !isRecord(body.data)) continue;
+    const rows = body.data.endpoints ?? body.data.items;
+    if (!Array.isArray(rows)) continue;
+    for (const item of rows) {
+      const row = parseOpenApiMetadata(item);
+      if (row) summaries.set(catalogKey(row.method, row.path), row.summary);
+    }
   }
   return summaries;
 }
 
-export function openApiOuterLabel(tool: OpenApiCallTool, summaries: Map<string, string>): string | null {
+export function openApiOuterLabel(tool: OpenApiCallTool, summaries?: Map<string, string>): string | null {
   if (tool.name !== 'openapi_http') return null;
   const { method, path } = readCall(tool);
   if (!method && !path) return null;
-  if (method && path) return summaries.get(catalogKey(method, path)) || `${method} ${path}`;
+  if (method && path && tool.openapi?.method === method && tool.openapi.path === path) return tool.openapi.summary;
+  if (method && path) return summaries?.get(catalogKey(method, path)) || `${method} ${path}`;
   return path || method || null;
 }

@@ -107,7 +107,7 @@ def _positive_int(value, name, *, required):
     return None, f"{name} 必须是正整数"
 
 
-def _page_params(page, page_size):
+def _page_params(page, page_size, *, maximum=_PAGE_SIZE_MAX):
     resolved_page, page_error = _positive_int(1 if page in (None, "") else page, "page", required=True)
     if page_error:
         return None, None, page_error
@@ -116,8 +116,8 @@ def _page_params(page, page_size):
     resolved_size, size_error = _positive_int(page_size, "page_size", required=True)
     if size_error:
         return None, None, size_error
-    if resolved_size > _PAGE_SIZE_MAX:
-        return None, None, f"page_size 必须是 1 到 {_PAGE_SIZE_MAX} 的整数"
+    if resolved_size > maximum:
+        return None, None, f"page_size 必须是 1 到 {maximum} 的整数"
     return resolved_page, resolved_size, None
 
 
@@ -379,7 +379,7 @@ def list_monitor_policy_groups(monitor_object_id=None, name=None, page=1, page_s
         queryset = queryset.filter(name__icontains=cleaned_name)
     queryset = queryset.order_by("-id")
     count = queryset.count()
-    start = (resolved_page - 1) * resolved_size
+    start = min(count, (resolved_page - 1) * resolved_size)
     groups = list(
         queryset.annotate(
             joined_member_count=Count(
@@ -609,7 +609,7 @@ def list_standalone_monitor_policies(
             queryset = queryset.filter(name__icontains=cleaned_name)
         queryset = queryset.prefetch_related("policyorganization_set").order_by("id")
         count = queryset.count()
-        start = (resolved_page - 1) * resolved_size
+        start = min(count, (resolved_page - 1) * resolved_size)
         page_items = list(queryset[start : start + resolved_size])
     items = [_standalone_summary(policy, actor) for policy in page_items]
     message = ""
@@ -658,7 +658,7 @@ def get_standalone_monitor_policy(policy_id=None, user_info=None, **kwargs):
 
 @nats_client.register
 @_query("list_monitor_condition_metrics")
-def list_monitor_condition_metrics(monitor_object_id=None, user_info=None, **kwargs):
+def list_monitor_condition_metrics(monitor_object_id=None, user_info=None, page=None, page_size=None, **kwargs):
     """这个监控对象上已有的指标，用来编写告警条件。不返回查询语句。"""
     del kwargs
     actor, error = _load_actor(user_info)
@@ -670,11 +670,16 @@ def list_monitor_condition_metrics(monitor_object_id=None, user_info=None, **kwa
     monitor_object = MonitorObject.objects.filter(id=object_id).only("id", "name").first()
     if monitor_object is None or not _object_visible(actor, monitor_object.id):
         return _fail("监控对象不存在或无权访问")
+    legacy = page is None and page_size is None
+    page, page_size, error = _page_params(page, _METRIC_LIMIT if legacy else page_size, maximum=_METRIC_LIMIT)
+    if error:
+        return _fail(error)
     queryset = Metric.objects.filter(monitor_object_id=monitor_object.id).select_related("monitor_plugin").order_by("id")
     count = queryset.count()
     lan = _language(actor.user_info)
-    items = [_metric_row(metric, monitor_object.name, lan) for metric in queryset[:_METRIC_LIMIT]]
+    start = min(count, (page - 1) * page_size)
+    items = [_metric_row(metric, monitor_object.name, lan) for metric in queryset[start : start + page_size]]
     message = ""
-    if count > _METRIC_LIMIT:
+    if legacy and count > _METRIC_LIMIT:
         message = f"结果已截断至 {_METRIC_LIMIT} 条"
-    return _ok({"count": count, "items": items}, message)
+    return _ok({"count": count, "page": page, "page_size": page_size, "items": items}, message)

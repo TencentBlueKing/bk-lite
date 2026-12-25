@@ -1,6 +1,7 @@
 import pytest
 from django.test import override_settings
 
+from apps.core.openapi.tests.contract_plugin import assert_response_contract
 from apps.system_mgmt.models import User
 from apps.workflow.management.commands.run_workflow_worker import _build_runtime_inputs
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
@@ -39,6 +40,7 @@ def test_openapi_trigger_uses_trusted_team_and_rejects_other_tenant(mocker):
         team=[7],
         user_info={"user": "alice", "domain": "example.com"},
     )
+    assert_response_contract("POST workflow/trigger", allowed)
     assert replay["execution_id"] == allowed["execution_id"]
     assert replay["created"] is False
     denied = openapi_workflow_trigger(
@@ -133,6 +135,7 @@ def test_openapi_wait_webhook_returns_selected_task_output(mocker):
         user_info={"user": "alice", "domain": "example.com"},
     )
 
+    assert_response_contract("POST workflow/trigger", result)
     assert result == {
         "execution_id": str(execution.id),
         "created": True,
@@ -190,5 +193,6 @@ def test_webhook_test_session_captures_body_only_for_its_tenant():
     )
 
     assert denied == {"result": False, "message": "Webhook 测试会话不属于调用方组织"}
+    assert_response_contract("POST workflow/webhook-test", allowed)
     assert allowed == {"captured": True}
     assert wait_for_webhook_test_event(session["token"], timeout_seconds=0.1) == {"body": {"host": "10.0.0.8", "severity": "critical"}}

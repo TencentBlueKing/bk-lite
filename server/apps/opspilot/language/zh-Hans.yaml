@@ -329,12 +329,11 @@ tools:
       job_mgmt_schedule_watch:
         description: 用户同意后按间隔查看同一个作业号，不重新执行。
   openapi_http:
-    name: OpenAPI
-    description: |
-      以当前用户的权限为基准，调用平台内部的 OpenAPI 接口。
+    name: 平台能力调用
+    description: 按当前用户权限查询资产、监控指标、告警和日志，也可更新资产、调整监控策略或执行作业。
     tools:
       openapi_http:
-        description: 先 GET system-mgmt/openapi-catalog，再按返回的方法和路径调用。
+        description: 根据当前组织和你的权限，自动选择可用的接口完成查询或操作。
   cmdb:
     name: CMDB
     description: |
