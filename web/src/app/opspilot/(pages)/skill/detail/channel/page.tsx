@@ -32,6 +32,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import { useSkillApi } from '@/app/opspilot/api/skill';
+import KeywordSearch from '@/components/keyword-search';
 import { notifyWebchatAppsChanged } from '@/app/(core)/components/global-webchat/apps-changed';
 import SummaryMetricCard from '@/components/summary-metric-card';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
@@ -764,6 +765,14 @@ const SkillChannelPage: React.FC = () => {
         }
         trailing={
           <>
+            <KeywordSearch
+              live
+              allowClear
+              value={nameQuery}
+              onChange={(e) => setNameQuery(e.target.value)}
+              placeholder={t('skill.channel.filterNamePlaceholder', '按名称筛选')}
+              className="w-60"
+            />
             <Select
               allowClear
               value={typeFilter}
@@ -774,13 +783,6 @@ const SkillChannelPage: React.FC = () => {
                 value: o.value,
                 label: channelTypeLabel(t, o.value),
               }))}
-            />
-            <Input.Search
-              allowClear
-              value={nameQuery}
-              onChange={(e) => setNameQuery(e.target.value)}
-              placeholder={t('skill.channel.filterNamePlaceholder', '按名称筛选')}
-              className="w-60"
             />
             <Tooltip title={t('common.refresh', '刷新')}>
               <Button icon={<ReloadOutlined />} onClick={() => void load(false)} loading={loading} />

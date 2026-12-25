@@ -343,7 +343,7 @@ const ReconcileDrawer: React.FC<{
   return (
     <Drawer title={t('Collection.reconcileTitle')} open={open} onClose={onClose} width={840}>
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h2 className="m-0 text-base font-medium">{screenTitle}</h2>
+        <h2 className="m-0 text-[14.5px] font-semibold leading-[22px]">{screenTitle}</h2>
         {mode === 'list' ? (
           <Button type="primary" onClick={openForm}>{t('Collection.reconcileCreate')}</Button>
         ) : (

@@ -176,7 +176,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         {/* 接入配置标题 */}
         <div className="flex items-center mb-6">
           <Icon type="settings-fill" className="text-lg mr-2" />
-          <h3 className="text-base font-semibold">
+          <h3 className="text-[14.5px] font-semibold">
             {t('monitor.integrations.k8s.accessConfig')}
           </h3>
         </div>

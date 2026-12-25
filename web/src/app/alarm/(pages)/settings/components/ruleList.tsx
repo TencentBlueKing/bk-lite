@@ -40,7 +40,6 @@ export default function RuleList<T extends { id: number }>({
     handleEdit,
     handleDelete,
     handleFilterChange,
-    handleFilterClear,
     handleTableChange,
     handleStatusToggle,
     refreshList,
@@ -98,9 +97,7 @@ export default function RuleList<T extends { id: number }>({
             allowClear: true,
             value: searchKey,
             onChange: (e) => setSearchKey(e.target.value),
-            onPressEnter: handleFilterChange,
             onSearch: handleFilterChange,
-            onClear: handleFilterClear,
           }}
           actions={(
             <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>

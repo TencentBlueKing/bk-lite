@@ -66,11 +66,11 @@ export default function AlertEventTimeline<T extends TimelineEvent>({
               <div style={props.style} className="relative">
                 {!isLast && (
                   <div
-                    className="absolute start-[7px] top-[16px] bottom-0 w-[2px] bg-[rgba(5,5,5,0.06)]"
+                    className="absolute start-[7px] top-[16px] bottom-0 w-[2px] bg-[var(--color-fill-2)]"
                   />
                 )}
                 <div
-                  className="absolute start-[3px] top-[6px] box-border size-[10px] rounded-full border-[3px] border-solid bg-white"
+                  className="absolute start-[3px] top-[6px] box-border size-[10px] rounded-full border-[3px] border-solid bg-[var(--color-bg)]"
                   style={{ borderColor: dotColor(index) }}
                 />
                 <div

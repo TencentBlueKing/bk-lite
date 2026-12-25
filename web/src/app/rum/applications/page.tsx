@@ -6,12 +6,10 @@ import { useRouter } from 'next/navigation';
 import {
   GlobalOutlined,
   PlusOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import {
   Button,
   Empty,
-  Input,
   Select,
   Tag,
   Tooltip,
@@ -33,6 +31,7 @@ import RumPageError from '@/app/rum/components/rum-page-error';
 import RumPermission from '@/app/rum/components/rum-permission';
 import RumRangeSegmented from '@/app/rum/components/rum-range-segmented';
 import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
+import KeywordSearch from '@/components/keyword-search';
 import { RumKpiSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
 import Sparkline from '@/components/sparkline';
@@ -335,6 +334,7 @@ export default function RumApplicationsPage() {
                 <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
                 <Select
                   value={sort}
+                  aria-label={t('rum.common.sort', '排序')}
                   onChange={(value) => setSort(value as SortKey)}
                   className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
                   options={[
@@ -343,13 +343,13 @@ export default function RumApplicationsPage() {
                     { value: 'errorRate', label: t('rum.applications.sortErrorRate', '按错误率') },
                   ]}
                 />
-                <Input
+                <KeywordSearch
+                  live
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用…')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
+                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用')}
                   allowClear
-                  className="!h-8 w-60 !items-center !py-0"
+                  className="w-60"
                 />
                 <RumRefreshButton loading={pending} onClick={() => void load()} />
                 <RumPermission resource="applications" action="Operate">

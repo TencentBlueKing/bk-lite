@@ -7,11 +7,13 @@ import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useAuth } from '@/context/auth';
 import { useSession } from 'next-auth/react';
 import ListPageHeader from '@/components/list-page-header';
+import KeywordSearch from '@/components/keyword-search';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import SourceOriginBadge from '@/components/source-origin-badge';
 import CustomReportingModeBadge from '@/app/cmdb/components/custom-reporting-mode-badge';
-import { Button, Input, Modal, message, Tooltip, Dropdown, Space, Switch } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import { Alert, Button, Modal, message, Tooltip, Dropdown, Switch } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { deepClone } from '@/app/cmdb/utils/common';
 import { GroupItem, ModelItem } from '@/app/cmdb/types/assetManage';
 import {
@@ -24,7 +26,7 @@ import {
   DownloadOutlined,
   UploadOutlined,
   DownOutlined,
-  RightOutlined,
+  CaretRightFilled,
   EyeOutlined,
   EyeInvisibleOutlined,
   HolderOutlined,
@@ -98,6 +100,7 @@ const AssetManage = () => {
   const tokenRef = useRef(token);
   const commonContext = useCommon();
   const modelListFromContext = commonContext?.modelList || [];
+  const commonLoading = Boolean(commonContext?.commonLoading);
   const { confirm } = Modal;
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
@@ -109,7 +112,8 @@ const AssetManage = () => {
   const exportModelConfigRef = useRef<ExportModelConfigModalRef>(null);
   const [modelGroup, setModelGroup] = useState<GroupItem[]>([]);
   const [groupList, setGroupList] = useState<GroupItem[]>([]);
-  const [loading, setLoading] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
+  const [loadError, setLoadError] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
   const [rawModelGroup, setRawModelGroup] = useState<GroupItem[]>([]);
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
@@ -129,10 +133,12 @@ const AssetManage = () => {
   }, [token]);
 
   useEffect(() => {
-    if (modelListFromContext.length > 0) {
-      getModelGroup();
+    if (commonLoading) {
+      setLoading(true);
+      return;
     }
-  }, [modelListFromContext]);
+    getModelGroup();
+  }, [commonLoading, modelListFromContext]);
 
   useEffect(() => {
     if (!searchText.trim()) {
@@ -156,10 +162,12 @@ const AssetManage = () => {
     setModelGroup(filtered);
   }, [searchText, rawModelGroup]);
 
+  const [layoutReloadKey, setLayoutReloadKey] = useState(0);
   useCurrentEffect(({ isCurrent }) => {
     if (!manageMode) return;
-    (async () => {
+    const loadManageLayout = async () => {
       setLoading(true);
+      setLoadError(false);
       try {
         const [groups, models] = await Promise.all([
           getClassificationList(true),
@@ -189,11 +197,18 @@ const AssetManage = () => {
         setSelectedClassificationId(grouped[0]?.classification_id || '');
         originalLayoutRef.current = JSON.parse(JSON.stringify(grouped));
         setLayoutDirty(false);
+        setLoadError(false);
+      } catch (error) {
+        if (isCurrent()) {
+          console.error(error);
+          setLoadError(true);
+        }
       } finally {
         if (isCurrent()) setLoading(false);
       }
-    })();
-  }, [manageMode]);
+    };
+    void loadManageLayout();
+  }, [manageMode, layoutReloadKey]);
 
   useEffect(() => {
     if (!manageMode) {
@@ -307,6 +322,7 @@ const AssetManage = () => {
 
   const getModelGroup = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const [groupData, instCount] = await Promise.all([
         getClassificationList(),
@@ -331,6 +347,9 @@ const AssetManage = () => {
       setRawModelGroup(groups);
       setModelGroup(groups);
       setGroupList(groupData);
+    } catch (error) {
+      console.error(error);
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -611,19 +630,27 @@ const AssetManage = () => {
       <ListPageHeader
         title={t('Model.title')}
         description={t('Model.message')}
+        filters={(
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t('Model.searchModelPlaceholder')}
+            aria-label={t('Model.searchModelPlaceholder')}
+            onSearch={onSearch}
+          />
+        )}
         actions={(
           <>
-            <Input.Search
-              allowClear
-              enterButton
-              className="w-60"
-              placeholder={t('common.search')}
-              onSearch={onSearch}
-              onClear={() => setSearchText('')}
-            />
-            <PermissionButton permission="Add Group" onClick={() => showGroupModal('add')}>
-              {t('Model.addGroup')}
-            </PermissionButton>
+            {showConfigButtons && (
+              <ManageToolbar
+                manageMode={manageMode}
+                dirty={layoutDirty}
+                saving={savingLayout}
+                onEnter={() => setManageMode(true)}
+                onCancel={handleCancelLayout}
+                onSave={handleSaveLayout}
+              />
+            )}
             {showConfigButtons ? (
               <Dropdown
                 menu={{
@@ -650,11 +677,8 @@ const AssetManage = () => {
                 }}
                 placement="bottomRight"
               >
-                <Button>
-                  <Space>
-                    {t('seeMore')}
-                    <DownOutlined />
-                  </Space>
+                <Button icon={<DownOutlined />} iconPosition="end">
+                  {t('seeMore')}
                 </Button>
               </Dropdown>
             ) : (
@@ -665,16 +689,9 @@ const AssetManage = () => {
                 {t('PublicEnumLibrary.manage')}
               </Button>
             )}
-            {showConfigButtons && (
-              <ManageToolbar
-                manageMode={manageMode}
-                dirty={layoutDirty}
-                saving={savingLayout}
-                onEnter={() => setManageMode(true)}
-                onCancel={handleCancelLayout}
-                onSave={handleSaveLayout}
-              />
-            )}
+            <PermissionButton permission="Add Group" onClick={() => showGroupModal('add')}>
+              {t('Model.addGroup')}
+            </PermissionButton>
             <PermissionButton permission="Add Model" type="primary" icon={<PlusOutlined />} onClick={() => showModelModal('add')}>
               {t('common.new')}
             </PermissionButton>
@@ -683,13 +700,37 @@ const AssetManage = () => {
       />
       <div className={assetManageStyle.modelSetting}>
         {manageMode ? (
-            <div className={`${assetManageStyle.managementLayout} mt-1.5`}>
+          loading ? (
+            <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5" />
+          ) : loadError ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => setLayoutReloadKey((key) => key + 1)}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : (
+            <div className={`${assetManageStyle.managementLayout} mt-3`}>
               {/* 左栏：分类（可拖拽 + 选中 + 可见性），独立滚动 */}
+              <ResizableSidebar
+                storageKey="cmdb.assetManage.classification.width"
+                collapseStorageKey="cmdb.assetManage.classification.collapsed"
+                defaultWidth={240}
+                minWidth={180}
+                maxWidth={480}
+              >
               <div className={assetManageStyle.managementSidebar}>
-                <div className="sticky top-0 z-[1] mb-1 flex items-center justify-end border-b border-solid border-[var(--color-border-1)] bg-[var(--color-bg)] px-2 pb-1">
-                  {renderVisibilityAction(t('Model.showAll'), <EyeOutlined />, showAllGroups)}
-                  {renderVisibilityAction(t('Model.hideAll'), <EyeInvisibleOutlined />, hideAllGroups)}
-                </div>
+                <SidebarToolbar className="mb-1 shrink-0 border-b border-solid border-[var(--color-border-1)] bg-[var(--color-bg)] pb-1">
+                  <div className="flex items-center justify-end">
+                    {renderVisibilityAction(t('Model.showAll'), <EyeOutlined />, showAllGroups)}
+                    {renderVisibilityAction(t('Model.hideAll'), <EyeInvisibleOutlined />, hideAllGroups)}
+                  </div>
+                </SidebarToolbar>
+                <div className="min-h-0 flex-1 overflow-y-auto pr-2">
                 <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleGroupDragEnd}>
                   <SortableContext items={draftLayout.map(g => g.classification_id)} strategy={verticalListSortingStrategy}>
                     <ul className="m-0 list-none p-0">
@@ -697,7 +738,7 @@ const AssetManage = () => {
                         <SortableItem key={group.classification_id} id={group.classification_id} index={gi}>
                           <div
                             onClick={() => setSelectedClassificationId(group.classification_id)}
-                            className={`${assetManageStyle.managementGroupRow} min-h-9 px-2 py-[5px] text-[13px] font-[400] leading-[20px]`}
+                            className={`${assetManageStyle.managementGroupRow} min-h-9 px-2 py-[5px] text-[14px] font-[400] leading-[20px]`}
                             style={{
                               opacity: group.is_visible ? 1 : 0.5,
                               ...(group.classification_id === selectedClassificationId
@@ -710,7 +751,7 @@ const AssetManage = () => {
                             }}
                           >
                             <span className="flex min-w-0 flex-1 items-center">
-                              <HolderOutlined className="mr-[8px] flex-shrink-0 cursor-move text-[12px] text-current opacity-50" />
+                              <HolderOutlined className="mr-1 flex-shrink-0 cursor-move text-[12px] text-current opacity-50" />
                               <span
                                 className={`min-w-0 truncate text-current ${
                                   group.classification_id === selectedClassificationId
@@ -720,7 +761,7 @@ const AssetManage = () => {
                               >
                                 {group.classification_name}
                               </span>
-                              <span className="flex-shrink-0 text-[12px] leading-[18px] text-current opacity-70 [font-variant-numeric:tabular-nums]">
+                              <span className="flex-shrink-0 text-[12px] font-[400] leading-[18px] text-current opacity-70 [font-variant-numeric:tabular-nums]">
                                 （{group.models.length}）
                               </span>
                             </span>
@@ -738,9 +779,11 @@ const AssetManage = () => {
                     </ul>
                   </SortableContext>
                 </DndContext>
+                </div>
               </div>
+              </ResizableSidebar>
               {/* 右栏：选中分类下的模型，表格自身独立滚动 */}
-              <div className="min-h-0 min-w-0 flex-1 overflow-x-hidden overflow-y-auto rounded-[8px] border border-solid border-[var(--color-border-1)] bg-[var(--color-bg)] text-[var(--color-text-3)]">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--color-bg)] p-4 text-[var(--color-text-3)] [&_.ant-table-tbody>tr>td]:!text-[14px] [&_.ant-table-tbody>tr>td]:!font-normal">
                 {activeDraftGroup ? (
                   <CustomTable
                     size="small"
@@ -752,12 +795,24 @@ const AssetManage = () => {
                     onRowDragEnd={(newData) => handleModelRowDragEnd(newData as DraftClassification['models'])}
                   />
                 ) : (
-                  <CompactEmptyState description={t('common.noData')} />
+                  <StandardEmptyState fill description={t('Model.selectClassification')} />
                 )}
               </div>
             </div>
+          )
         ) : loading ? (
           <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 2xl:grid-cols-5" />
+        ) : loadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => void getModelGroup()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
         ) : (
             <div className={assetManageStyle.modelCardsScroll}>
               {modelGroup.length ? (
@@ -781,7 +836,7 @@ const AssetManage = () => {
                             toggleModelGroup(item.classification_id)
                           }
                         >
-                          <RightOutlined
+                          <CaretRightFilled
                             aria-hidden="true"
                             className={`${assetManageStyle.groupChevron} ${
                               isCollapsed
@@ -909,7 +964,7 @@ const AssetManage = () => {
                   );
                 })
               ) : (
-                <CompactEmptyState description={t('common.noData')} />
+                <StandardEmptyState fill description={searchText.trim() ? t('Model.noMatchingModels') : t('common.noData')} />
               )}
             </div>
         )}

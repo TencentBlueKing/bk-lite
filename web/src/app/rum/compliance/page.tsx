@@ -4,7 +4,6 @@ import { useMemo, useState } from 'react';
 import {
   DeleteOutlined,
   PlusOutlined,
-  SearchOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import {
@@ -31,6 +30,7 @@ import { toneSemanticPalette } from '@/app/rum/lib/cwv';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import { useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 function formatWhen(iso: string): string {
   const d = new Date(iso);
@@ -190,6 +190,14 @@ export default function RumCompliancePage() {
             spacing="flush"
             trailing={
               <>
+                <KeywordSearch
+                  live
+                  value={searchUser}
+                  onChange={(e) => setSearchUser(e.target.value)}
+                  placeholder={t('rum.compliance.searchPlaceholder', '按终端用户 ID 搜索')}
+                  className="w-60"
+                  allowClear
+                />
                 <Select
                   value={selectedApp}
                   onChange={setSelectedApp}
@@ -198,14 +206,6 @@ export default function RumCompliancePage() {
                     { value: 'all', label: t('rum.filter.allApps', '全部应用') },
                     ...applications.map((app) => ({ value: app, label: app })),
                   ]}
-                />
-                <Input
-                  value={searchUser}
-                  onChange={(e) => setSearchUser(e.target.value)}
-                  placeholder={t('rum.compliance.searchPlaceholder', '按终端用户 ID 搜索')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  className="!h-8 w-60 !items-center !py-0"
-                  allowClear
                 />
                 <RumPermission resource="compliance" action="Operate">
                   <Button

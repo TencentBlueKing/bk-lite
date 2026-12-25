@@ -605,7 +605,7 @@ const MetricViews: React.FC<ViewDetailProps> = ({
       <MetricDirectoryFilters
         catalog={catalog.controls}
         className={hideTimeSelector
-          ? 'mb-[16px] flex w-full flex-wrap items-center gap-x-3 gap-y-2'
+          ? 'mb-[16px] flex w-full flex-wrap items-center gap-2'
           : 'mb-[16px] flex flex-col gap-2'}
         processFilterLoading={processFilterLoading}
         processFilterOptions={processFilterOptions}

@@ -25,7 +25,7 @@ describe('操作日志查询', () => {
     expect(query).toHaveBeenLastCalledWith({ ...initial, current: 1, pageSize: 10, total: 95, message: 'abc' });
     await act(async () => result.current.handleFilterChange('scenarios', []));
     expect(result.current.filters).toEqual({ ...initial, message: 'abc', scenarios: [] });
-    await act(async () => result.current.searchProps.onClear());
+    await act(async () => result.current.searchProps.onSearch(''));
     expect(result.current.searchProps.value).toBe('');
     expect(query).toHaveBeenLastCalledWith({ ...initial, current: 1, pageSize: 10, total: 95, scenarios: [] });
     expect(query).toHaveBeenCalledTimes(5);
@@ -37,9 +37,11 @@ describe('操作日志查询', () => {
     const { result } = renderHook(() => useOperationLogTable(initial, query));
     await act(async () => { await result.current.load(); });
     await act(async () => { await result.current.load(); });
+    expect(result.current.loadError).toBe(true);
     expect(message.error).toHaveBeenCalledWith('common.loadListFailed');
     expect(result.current.tableProps).toMatchObject({ loading: false, dataSource: [1], pagination: { total: 13 } });
     await act(async () => { await result.current.load(); });
+    expect(result.current.loadError).toBe(false);
     expect(result.current.tableProps).toMatchObject({ loading: false, dataSource: [], pagination: { total: 0 } });
   });
 });

@@ -71,3 +71,25 @@ it('从监控发起时排除旧数字 ID，仅在服务端要求并确认后才�
   );
   expect(props.onSuccess).toHaveBeenCalledOnce();
 });
+
+it.each(['cmdb', 'monitor'] as const)('从 %s 发起绑定时只在提交或清空后查询', async (source) => {
+  const fromAsset = source === 'cmdb';
+  const request = fromAsset ? client.get : client.post;
+  request.mockResolvedValue(fromAsset ? [] : { insts: [] });
+  const context = fromAsset
+    ? { source: 'cmdb' as const, instUuid, alreadyLinked: false }
+    : { source: 'monitor' as const, modelId: 'host', monitorId: '51' };
+  const { baseElement } = render(<MonitorCmdbBindModal {...props} {...context} />);
+  const input = screen.getByLabelText('Model.systemLinkageBindSearch');
+  await waitFor(() => expect(request).toHaveBeenCalledOnce());
+  fireEvent.change(input, { target: { value: '  host  ' } });
+  expect(request).toHaveBeenCalledOnce();
+  fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(2));
+  expect(request.mock.calls[1][1]).toMatchObject(fromAsset
+    ? { params: { q: 'host' } }
+    : { model_id: 'host', query_list: [{ field: 'inst_name', type: 'str*', value: 'host' }] });
+  fireEvent.click(baseElement.querySelector('.ant-input-clear-icon')!);
+  await waitFor(() => expect(request).toHaveBeenCalledTimes(3));
+  expect(request.mock.calls[2][1]).toMatchObject(fromAsset ? { params: { q: '' } } : { query_list: [] });
+});

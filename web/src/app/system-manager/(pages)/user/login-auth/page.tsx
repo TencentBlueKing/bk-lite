@@ -485,7 +485,7 @@ const LoginAuthPage: React.FC = () => {
       >
         <Form form={form} layout="vertical">
           <div className="mb-6">
-            <div className="mb-2 text-[16px] font-semibold text-[var(--color-text-1)]">
+            <div className="mb-2 text-[14.5px] font-semibold text-[var(--color-text-1)]">
               {t('system.user.loginAuthPage.basicInfoTitle')}
             </div>
             <div className="mb-5 text-[13px] text-[var(--color-text-3)]">
@@ -547,7 +547,7 @@ const LoginAuthPage: React.FC = () => {
 
           {!editingBuiltinBinding ? (
             <div className="border-t border-[var(--color-border-1)] pt-6">
-              <div className="mb-2 text-[16px] font-semibold text-[var(--color-text-1)]">
+              <div className="mb-2 text-[14.5px] font-semibold text-[var(--color-text-1)]">
                 {t('system.user.loginAuthPage.accountMatchingTitle')}
               </div>
               <div className="mb-5 text-[13px] text-[var(--color-text-3)]">

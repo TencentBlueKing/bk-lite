@@ -434,9 +434,10 @@ const ImNotificationPage: React.FC = () => {
               />
             </div>
             <SearchActionBar
+              layout="grouped"
               spacing="flush"
               className="min-w-0"
-              searchClassName="!w-[280px]"
+              searchClassName="!w-60"
               searchProps={{
                 placeholder: t('system.channel.imNotificationPage.search'),
                 allowClear: true,

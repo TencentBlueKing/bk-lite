@@ -3,7 +3,7 @@
 import React, { useEffect, useState, useCallback } from 'react';
 import { Spin, Tooltip, Button, message } from 'antd';
 import { ArrowLeftOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useInstanceApi } from '@/app/cmdb/api/instance';
 import usePermissions from '@/hooks/usePermissions';
@@ -260,9 +260,9 @@ const SquareGrid: React.FC<SquareGridProps> = ({
                 onClick={() => handleCellClick(hostNum, ip)}
                 style={{
                   height: CELL_H,
-                  background: dim ? 'var(--color-fill-2)' : isFree ? 'rgba(82,196,26,0.12)' : color,
-                  border: `1px solid ${dim ? 'var(--color-border-2)' : isFree ? 'rgba(82,196,26,0.35)' : color}`,
-                  color: dim ? 'var(--color-text-4)' : isFree ? '#389e0d' : undefined,
+                  background: dim ? 'var(--color-fill-2)' : isFree ? 'color-mix(in srgb, var(--color-success) 12%, transparent)' : color,
+                  border: `1px solid ${dim ? 'var(--color-border-2)' : isFree ? 'color-mix(in srgb, var(--color-success) 35%, transparent)' : color}`,
+                  color: dim ? 'var(--color-text-4)' : isFree ? 'var(--color-success)' : undefined,
                 }}
               >
                 {hostNum}
@@ -473,7 +473,7 @@ const IpamMatrix: React.FC<IpamMatrixProps> = ({ instUuid }) => {
   if (!data || !data.subnet_address || !data.subnet_mask) {
     return (
       <div className="p-10 text-center">
-        <CompactEmptyState description={t('Model.ipViewEmptyHint')} />
+        <StandardEmptyState fill description={t('Model.ipViewEmptyHint')} />
       </div>
     );
   }

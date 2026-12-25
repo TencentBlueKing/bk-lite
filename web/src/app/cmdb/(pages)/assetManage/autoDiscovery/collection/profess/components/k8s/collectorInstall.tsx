@@ -92,7 +92,7 @@ const CollectorInstall: React.FC<Props> = ({
   return (
     <div>
       <div className="mb-[20px]">
-        <h3 className="text-base font-semibold mb-2 inline-flex items-center gap-1">
+        <h3 className="text-[14.5px] font-semibold mb-2 inline-flex items-center gap-1">
           <span>{t('Collection.k8sTask.installCollector') || 'Install Collector'}</span>
           <Tooltip
             title={t('Collection.k8sTask.installCommandDesc') ||
@@ -125,7 +125,7 @@ const CollectorInstall: React.FC<Props> = ({
       </div>
 
       <div className="mb-[10px]">
-        <h3 className="text-base font-semibold mb-2 inline-flex items-center gap-1">
+        <h3 className="text-[14.5px] font-semibold mb-2 inline-flex items-center gap-1">
           <span>{t('Collection.k8sTask.verifyStatus') || 'Verify Reporting'}</span>
           <Tooltip
             title={t('Collection.k8sTask.verifyWaitingDesc') ||

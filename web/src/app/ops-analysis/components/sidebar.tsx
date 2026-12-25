@@ -28,6 +28,7 @@ import {
   Tree,
 } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import { useDirectoryApi } from '@/app/ops-analysis/api/index';
@@ -954,10 +955,11 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
           onChange={(value) => onPanelChange?.(value as 'directory' | 'carousel')}
         />
         <div className="flex items-center mb-4">
-          <Input.Search
+          <KeywordSearch
+            size="small"
             placeholder={t('common.search')}
             allowClear
-            className="flex-1"
+            className="w-full"
             onSearch={handleSearch}
           />
           {panel === 'carousel' ? (

@@ -80,7 +80,7 @@ const StackedBarChart: React.FC<StackedBarChartProps> = ({
             key={key}
             dataKey={key}
             stackId="a"
-            maxBarSize={120}
+            maxBarSize={40}
             fill={colors?.[key] || defaultColors[index % defaultColors.length]} // 使用自定义颜色或默认颜色
           />
         ))}

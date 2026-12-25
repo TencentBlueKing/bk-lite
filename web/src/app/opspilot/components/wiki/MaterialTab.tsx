@@ -31,6 +31,7 @@ import {
   buildWikiMaterialListPath,
 } from "@/app/opspilot/utils/wikiMaterialRoutes";
 import { useTranslation } from "@/utils/i18n";
+import KeywordSearch from "@/components/keyword-search";
 import { HandledRequestError } from "@/utils/request";
 import { useWikiApi } from "@/app/opspilot/api/wiki";
 import {
@@ -923,6 +924,19 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
       <div className="mb-3 flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <KeywordSearch
+          allowClear
+          className="w-60"
+          placeholder={t("wiki.filterNamePlaceholder")}
+          value={nameDraft}
+          onChange={(event) => setNameDraft(event.target.value)}
+          onSearch={(value) =>
+            applyMaterialFilters({
+              name: value,
+              status: statusDraft,
+            })
+          }
+        />
         <Select
           mode="multiple"
           allowClear
@@ -942,20 +956,6 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
               status: next,
             });
           }}
-        />
-        <Input.Search
-          allowClear
-          enterButton
-          className="w-60"
-          placeholder={t("wiki.filterNamePlaceholder")}
-          value={nameDraft}
-          onChange={(event) => setNameDraft(event.target.value)}
-          onSearch={(value) =>
-            applyMaterialFilters({
-              name: value,
-              status: statusDraft,
-            })
-          }
         />
         <Button
           disabled={!selectedRowKeys.length || deleteSubmitting}

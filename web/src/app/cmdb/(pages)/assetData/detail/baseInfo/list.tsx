@@ -661,75 +661,78 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
 
   return (
     <div>
-      {hasEditableField && !readOnly && (
-        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-          {isBatchEdit ? (
-            <>
-              <span className="text-[12px] text-[var(--color-text-3)]">
-                {t('OperationLog.scenario')}:
-              </span>
-              <Select
-                size="small"
-                className="w-[140px]"
-                value={editScenario}
-                onChange={(val) => setEditScenario(val)}
-                options={[
-                  {
-                    label: t('OperationLog.scenarioOpts.ordinary_attribute_change'),
-                    value: 'ordinary_attribute_change',
-                  },
-                  {
-                    label: t('OperationLog.scenarioOpts.device_lifecycle'),
-                    value: 'device_lifecycle',
-                  },
-                ]}
-              />
-              <Button
-                type="primary"
-                size="small"
-                loading={isBatchSaving}
-                onClick={handleBatchSave}
-              >
-                {t('common.save')}
-              </Button>
-              <Button size="small" onClick={handleBatchCancel}>
-                {t('common.cancel')}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                size="small"
-                icon={<BellOutlined />}
-                onClick={onSubscribe}
-              >
-                {t('subscription.subscribe')}
-              </Button>
-              <PermissionWrapper
-                requiredPermissions={['Edit']}
-                instPermissions={instDetail.permission}
-              >
-                <Button
-                  size="small"
-                  icon={<EditOutlined />}
-                  onClick={() => toggleBatchEdit(true)}
-                >
-                  {t('batchEdit')}
-                </Button>
-              </PermissionWrapper>
-            </>
+      {(instUuid || (hasEditableField && !readOnly)) && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {instUuid ? (
+            <InstUuidCopy
+              value={instUuid}
+              showLabel
+              wrap
+              className="font-mono text-xs leading-4"
+            />
+          ) : null}
+          {hasEditableField && !readOnly && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {isBatchEdit ? (
+                <>
+                  <span className="text-[12px] text-[var(--color-text-3)]">
+                    {t('OperationLog.scenario')}:
+                  </span>
+                  <Select
+                    size="small"
+                    className="w-[140px]"
+                    value={editScenario}
+                    onChange={(val) => setEditScenario(val)}
+                    options={[
+                      {
+                        label: t('OperationLog.scenarioOpts.ordinary_attribute_change'),
+                        value: 'ordinary_attribute_change',
+                      },
+                      {
+                        label: t('OperationLog.scenarioOpts.device_lifecycle'),
+                        value: 'device_lifecycle',
+                      },
+                    ]}
+                  />
+                  <Button
+                    type="primary"
+                    size="small"
+                    loading={isBatchSaving}
+                    onClick={handleBatchSave}
+                  >
+                    {t('common.save')}
+                  </Button>
+                  <Button size="small" onClick={handleBatchCancel}>
+                    {t('common.cancel')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    size="small"
+                    icon={<BellOutlined />}
+                    onClick={onSubscribe}
+                  >
+                    {t('subscription.subscribe')}
+                  </Button>
+                  <PermissionWrapper
+                    requiredPermissions={['Edit']}
+                    instPermissions={instDetail.permission}
+                  >
+                    <Button
+                      size="small"
+                      icon={<EditOutlined />}
+                      onClick={() => toggleBatchEdit(true)}
+                    >
+                      {t('batchEdit')}
+                    </Button>
+                  </PermissionWrapper>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
-      {instUuid ? (
-        <InstUuidCopy
-          value={instUuid}
-          showLabel
-          wrap
-          className="font-mono text-xs leading-4"
-          rowClassName="mb-3"
-        />
-      ) : null}
       {displayGroups && displayGroups.length > 0 && (
         <Collapse
           bordered={false}

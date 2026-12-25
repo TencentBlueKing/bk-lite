@@ -534,8 +534,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
 
   return (
     <div className="w-full h-[calc(100vh-216px)]">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-y-3">
-        <div className="flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex items-center gap-2">
           {isPod && (
             <>
               <span className="text-sm">
@@ -557,9 +557,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
               </Select>
             </>
           )}
-        </div>
-        <div className="ml-auto flex items-center gap-2">
           <CatalogScopeSegmented
+            appearance="checkbox"
             unassignedOnly={unassignedOnly}
             onChange={(checked) => {
               setUnassignedOnly(checked);
@@ -570,6 +569,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
               }));
             }}
           />
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-4">
           <div className="flex items-center">
             <span className="mr-2.5 text-sm">
               {t('monitor.views.displayIndicators')}
@@ -596,7 +597,7 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
             />
           </div>
           {showHiveGoToIntegration ? (
-            <GoToIntegrationButton objectId={objectId} />
+            <GoToIntegrationButton objectId={objectId} variant="link" />
           ) : null}
           <TimeSelector
             onlyRefresh

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { useScreenAwareRouter } from '@/console-layout';
-import { Button, Input, message } from 'antd';
+import { Button, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import { useProviderApi } from '@/app/opspilot/api/provider';
 import { isSilentRequestError } from '@/utils/request';
@@ -12,12 +12,11 @@ import ListPageHeader from '@/components/list-page-header';
 import { useTranslation } from '@/utils/i18n';
 import type { ModelVendor, ModelVendorPayload } from '@/app/opspilot/types/provider';
 import { VENDOR_LABEL_MAP } from '@/app/opspilot/constants/provider';
+import KeywordSearch from '@/components/keyword-search';
 
 interface VendorModalSubmitValues extends Omit<ModelVendorPayload, 'api_key'> {
   api_key?: string;
 }
-
-const { Search } = Input;
 
 const ProviderPage: React.FC = () => {
   const router = useScreenAwareRouter();
@@ -137,12 +136,11 @@ const ProviderPage: React.FC = () => {
         description={t('provider.vendor.pageDescription')}
         actions={
           <>
-            <Search
+            <KeywordSearch
               allowClear
-              enterButton
               value={searchValue}
               placeholder={t('provider.vendor.searchPlaceholder')}
-              className="w-full sm:w-72 lg:w-80"
+              className="w-60"
               onChange={(event) => setSearchValue(event.target.value)}
               onSearch={handleSearch}
             />

@@ -5,7 +5,7 @@ import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useAlgorithmConfigApi from '@/app/mlops/api/algorithmConfig';
-import { Button, Input, Popconfirm, message, Tag, Switch } from 'antd';
+import { Button, Popconfirm, message, Tag, Switch } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -16,8 +16,7 @@ import { useTranslation } from '@/utils/i18n';
 import type { ColumnItem } from '@/app/mlops/types';
 import type { AlgorithmConfigListItem, AlgorithmType } from '@/app/mlops/types/algorithmConfig';
 import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 export interface ModalRef {
   showModal: (params: { type: string; title: string; form: AlgorithmConfigListItem | null }) => void;
@@ -233,10 +232,9 @@ const AlgorithmConfigPage = () => {
         )}
         trailing={(
           <>
-            <Search
+            <KeywordSearch
               className="w-60"
               placeholder={t('algorithmConfig.searchPlaceholder')}
-              enterButton
               onSearch={onSearch}
             />
             <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />

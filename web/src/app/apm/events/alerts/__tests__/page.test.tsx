@@ -244,7 +244,7 @@ describe('APM 告警指标快照与事件原始数据', { timeout: 15000 }, () =
     expect(await screen.findByText('checkout 错误率升高')).not.toBeNull();
     expect(screen.queryByText('搜索条件')).toBeNull();
     const alertWorkspace = screen.getByRole('region', { name: '告警工作区' });
-    expect(alertWorkspace.contains(screen.getByLabelText('搜索告警'))).toBe(true);
+    expect(alertWorkspace.contains(screen.getByLabelText('搜索告警标题 / 服务 / 规则'))).toBe(true);
     expect(alertWorkspace.contains(screen.getByLabelText('告警分布'))).toBe(true);
     expect(alertWorkspace.contains(screen.getByLabelText('告警列表'))).toBe(true);
     expect(screen.getByText('分布图')).not.toBeNull();
@@ -273,7 +273,7 @@ describe('APM 告警指标快照与事件原始数据', { timeout: 15000 }, () =
     ]);
     const activeTab = screen.getByRole('tab', { name: '活跃告警' });
     const historyTab = screen.getByRole('tab', { name: '历史告警' });
-    expect(activeTab.compareDocumentPosition(screen.getByLabelText('搜索告警')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(activeTab.compareDocumentPosition(screen.getByLabelText('搜索告警标题 / 服务 / 规则')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getAllByRole('columnheader').map((cell) => cell.textContent?.trim())).toEqual([
       '级别',
       '触发时间',

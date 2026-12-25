@@ -30,14 +30,12 @@ describe('alert.pilot distribution chart', () => {
     captureRechartsFromDoms: async () => images,
   });
 
-  it('captures one image when the distribution collapse is open', async () => {
+  it('captures one image when the distribution chart is open', async () => {
     setAlertView('?objId=all');
     document.body.innerHTML = alertListShell(`
       <div class="chartWrapper_x">
-        <div class="collapse-title"><span class="title">告警级别分布</span></div>
-        <div class="collapse-content">
-          <div class="chart_x"><div class="recharts-wrapper"><svg></svg></div></div>
-        </div>
+        <div class="chartHeader_x"><span>告警分布</span></div>
+        <div class="chart_x"><div class="recharts-wrapper"><svg></svg></div></div>
       </div>
       <div class="table_table_x">
         <table>
@@ -60,7 +58,7 @@ describe('alert.pilot distribution chart', () => {
     setAlertView('?objId=all');
     document.body.innerHTML = alertListShell(`
       <div class="chartWrapper_x">
-        <div class="collapse-title"><span class="title">告警级别分布</span></div>
+        <div class="chartHeader_x"><span>告警分布</span></div>
       </div>
       <div class="table_table_x"><table></table></div>
     `);

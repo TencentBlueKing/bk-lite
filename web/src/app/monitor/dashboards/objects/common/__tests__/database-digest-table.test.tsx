@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
 import { describe, expect, it, vi } from 'vitest';
 import { DigestTabFill, DigestToolbar, compareNumber, readColumnSort, sortDigestRows } from '../database-digest-table';
 
@@ -21,16 +22,20 @@ describe('database digest shared UI', () => {
 
   it('keeps the search and CSV controls in the table toolbar', () => {
     const onQueryChange = vi.fn();
-    render(<DigestToolbar
-      query=""
-      onQueryChange={onQueryChange}
-      placeholder="搜索语句"
-      hostName="db"
-      slug="statements"
-      columns={[]}
-      rows={[]}
-    />);
-    fireEvent.change(screen.getByRole('searchbox', { name: '搜索语句' }), { target: { value: 'select' } });
+    render(
+      <IntlProvider locale="zh">
+        <DigestToolbar
+          query=""
+          onQueryChange={onQueryChange}
+          placeholder="搜索语句"
+          hostName="db"
+          slug="statements"
+          columns={[]}
+          rows={[]}
+        />
+      </IntlProvider>
+    );
+    fireEvent.change(screen.getByRole('textbox', { name: '搜索语句' }), { target: { value: 'select' } });
     expect(onQueryChange).toHaveBeenCalledWith('select');
     expect(screen.getByRole('button', { name: /导出 CSV/ })).toBeTruthy();
   });

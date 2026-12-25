@@ -10,7 +10,6 @@ import {
   Collapse,
   Empty,
   Card,
-  Input,
   Tag,
   Tooltip,
   Pagination,
@@ -27,6 +26,7 @@ import {
 import { useCollectApi, useModelApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import TopologyGraphModal from './topologyGraphModal';
 import UnknownSoidPanel from './unknownSoidPanel';
 import styles from '../index.module.scss';
@@ -176,10 +176,9 @@ const TaskTable: React.FC<TaskTableProps> = ({ columns, data }) => {
   return (
     <div className="flex flex-col h-full">
       <div className="mb-4">
-        <Input.Search
-          placeholder={
-            t('common.inputMsg') + t('Collection.taskDetail.instanceName')
-          }
+        <KeywordSearch
+          placeholder={t('Collection.taskDetail.searchInstance')}
+          aria-label={t('Collection.taskDetail.searchInstance')}
           className="w-60"
           allowClear
           value={pendingSearchText}

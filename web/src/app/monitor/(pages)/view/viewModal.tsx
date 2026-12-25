@@ -88,12 +88,11 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       ? viewConfig.instance_id_values[0]
       : '';
     const rightSlot = (
-      <span className="inline-flex items-center">
+      <span className="inline-flex items-center gap-4">
         {monitorName === 'Wireless' &&
         apObject &&
         apParentLabel &&
         wirelessApModelKind(String(viewConfig.instance_id || '')) !== 'other' ? (
-          <>
             <Button
               type="link"
               className="h-auto px-0"
@@ -107,11 +106,6 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             >
               {t('monitor.views.wirelessApList', 'AP 列表')}
             </Button>
-            <span
-              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
-              aria-hidden
-            />
-          </>
           ) : null}
         <Button
           type="link"

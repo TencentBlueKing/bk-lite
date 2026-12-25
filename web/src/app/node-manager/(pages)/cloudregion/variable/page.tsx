@@ -110,10 +110,8 @@ const Variable = () => {
         <div className="mb-4">
           <SearchActionBar
             spacing="flush"
-            searchClassName="!w-64"
             searchProps={{
               placeholder: t('common.search'),
-              enterButton: true,
               onSearch,
             }}
             actions={(

@@ -3,7 +3,7 @@
 import { useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useRouter } from 'next/navigation';
-import { Alert, Button, Input, message } from 'antd';
+import { Alert, Button, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import GridEntityCard from '@/components/grid-entity-card';
 import ListPageHeader from '@/components/list-page-header';
@@ -18,6 +18,7 @@ import { useSkillApi } from '@/app/opspilot/api/skill';
 import type { SkillTemplate } from '@/app/opspilot/types/skill';
 import { buildTemplateSkillPayload, collectSkillNames } from '@/app/opspilot/utils/templateSkill';
 import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
+import KeywordSearch from '@/components/keyword-search';
 
 type CatalogState =
   | { status: 'loading' }
@@ -81,8 +82,9 @@ export default function SkillTemplatesPage() {
         description={t('skill.templatesDescription')}
         actions={
           <>
-            <Input.Search
-              className="w-full sm:w-72"
+            <KeywordSearch
+              live
+              className="w-60"
               aria-label={t('skill.searchTemplates')}
               placeholder={t('skill.searchTemplates')}
               allowClear

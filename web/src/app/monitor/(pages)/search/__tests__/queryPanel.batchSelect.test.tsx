@@ -230,6 +230,7 @@ describe('搜索页资产批量选择', () => {
       name: 'monitor.search.batchSelectKeyword',
     }) as HTMLInputElement;
     await user.type(keyword, 'payments-app');
+    await submitKeyword(user, dialog);
     expect(within(dialog).queryByText('coredns-7db6d8ff4-abcde')).toBeNull();
     await user.click(rowCheckbox(dialog, 'nginx-7db6d8ff4-zzzzz'));
     expect(keyword.value).toBe('payments-app');
@@ -244,6 +245,7 @@ describe('搜索页资产批量选择', () => {
       name: 'monitor.search.batchSelectKeyword',
     }) as HTMLInputElement;
     await user.type(reopenedKeyword, 'payments-app');
+    await submitKeyword(user, reopened);
     await user.click(rowCheckbox(reopened, 'nginx-7db6d8ff4-zzzzz'));
     expect(reopenedKeyword.value).toBe('payments-app');
     await user.click(within(reopened).getByRole('button', { name: 'common.confirm' }));
@@ -273,6 +275,7 @@ describe('搜索页资产批量选择', () => {
       name: 'monitor.search.batchSelectKeyword',
     }) as HTMLInputElement;
     await user.type(keyword, 'shared-app');
+    await submitKeyword(user, dialog);
     await user.click(rowCheckbox(dialog, 'pod-0'));
     expect(keyword.value).toBe('shared-app');
     await user.click(rowCheckbox(dialog, 'pod-0'));
@@ -332,10 +335,15 @@ function selectedCount(dialog: HTMLElement) {
   const match = dialog.textContent?.match(
     /common\.checked\s+(\d+)\s+common\.items/
   );
-  if (!match) {
-    throw new Error('missing selected count');
-  }
-  return Number(match[1]);
+  return match ? Number(match[1]) : 0;
+}
+
+async function submitKeyword(
+  user: ReturnType<typeof userEvent.setup>,
+  dialog: HTMLElement,
+) {
+  await user.click(keywordInput(dialog));
+  await user.keyboard('{Enter}');
 }
 
 function keywordInput(dialog: HTMLElement) {
@@ -461,6 +469,7 @@ describe('批量选择全选搜索结果', () => {
 
       const keywordBox = keywordInput(dialog);
       await user.type(keywordBox, keyword);
+      await submitKeyword(user, dialog);
       expect(within(dialog).queryByText(keptLabel)).toBeNull();
       await selectCurrentPage(user, dialog);
       expect(
@@ -495,6 +504,7 @@ describe('批量选择全选搜索结果', () => {
       expect(selectedCount(dialog)).toBe(1);
       expectChecked(rowCheckbox(dialog, laterHit), false);
       await user.clear(keywordBox);
+      await submitKeyword(user, dialog);
       expectChecked(rowCheckbox(dialog, keptLabel), true);
       expectChecked(rowCheckbox(dialog, firstHit), false);
     }
@@ -512,6 +522,7 @@ describe('批量选择全选搜索结果', () => {
     const dialog = await openBatchDialog(user, container);
     const keywordBox = keywordInput(dialog);
     await user.type(keywordBox, 'batch');
+    await submitKeyword(user, dialog);
     await selectCurrentPage(user, dialog);
 
     expect(
@@ -549,6 +560,7 @@ describe('批量选择全选搜索结果', () => {
     await user.click(batchButtons()[0]);
     const cancelled = await screen.findByRole('dialog');
     await user.type(keywordInput(cancelled), 'checkout-app');
+    await submitKeyword(user, cancelled);
     await selectCurrentPage(user, cancelled);
     await user.click(
       within(cancelled).getByRole('button', {
@@ -565,6 +577,7 @@ describe('批量选择全选搜索结果', () => {
     expectChecked(rowCheckbox(reopened, 'redis-kept'), true);
     expectChecked(rowCheckbox(reopened, 'pod-0'), false);
     await user.type(keywordInput(reopened), 'checkout-app');
+    await submitKeyword(user, reopened);
     await selectCurrentPage(user, reopened);
     await user.click(
       within(reopened).getByRole('button', {
@@ -580,6 +593,7 @@ describe('批量选择全选搜索结果', () => {
     const confirmed = await screen.findByRole('dialog');
     expectChecked(rowCheckbox(confirmed, 'redis-kept'), true);
     await user.type(keywordInput(confirmed), 'checkout-app');
+    await submitKeyword(user, confirmed);
     await user.click(within(confirmed).getByTitle('2'));
     expectChecked(rowCheckbox(confirmed, 'pod-20'), true);
     await user.click(
@@ -622,6 +636,7 @@ describe('批量选择全选搜索结果', () => {
     const { container } = render(<QueryPanel onSearch={vi.fn()} />);
     const dialog = await openBatchDialog(user, container);
     await user.type(keywordInput(dialog), 'shared-app');
+    await submitKeyword(user, dialog);
     await selectCurrentPage(user, dialog);
     await user.click(
       within(dialog).getByRole('button', {

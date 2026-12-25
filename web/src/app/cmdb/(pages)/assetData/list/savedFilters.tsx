@@ -96,7 +96,7 @@ export function SavedFiltersMenu({ items }: { items: MenuProps['items'] }) {
       <Tooltip title={t('FilterBar.savedFilters')} trigger={['hover', 'focus']}>
         <Button
           type="text"
-          className="size-7! shrink-0 hover:bg-[var(--color-fill-1)]!"
+          className="size-8! shrink-0 hover:bg-[var(--color-fill-1)]!"
           aria-label={t('FilterBar.savedFilters')}
           icon={<StarFilled className={searchFilterStyle.starIcon} />}
         />

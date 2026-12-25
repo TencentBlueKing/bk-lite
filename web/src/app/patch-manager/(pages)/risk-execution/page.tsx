@@ -18,6 +18,7 @@ import { DownOutlined, ExportOutlined, ReloadOutlined } from '@ant-design/icons'
 import ExcelJS from 'exceljs';
 
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import PermissionWrapper from '@/components/permission';
 import OperateDrawer from '@/components/operate-drawer';
@@ -601,7 +602,7 @@ export default function RiskExecutionPage() {
   return <div className="flex min-h-0 flex-1 flex-col rounded-[10px] border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
     <FilterToolbar align="between">
       <Space>
-        <Input.Search placeholder={t('patchManager.execution.taskName')} value={taskSearch} onChange={(event) => setTaskSearch(event.target.value)} onSearch={(value) => {
+        <KeywordSearch placeholder={t('patchManager.execution.taskName')} value={taskSearch} onChange={(event) => setTaskSearch(event.target.value)} onSearch={(value) => {
           setAppliedTaskSearch(value);
           setPagination((current) => ({ ...current, current: 1 }));
           listPollingRef.current?.restart({
@@ -610,7 +611,7 @@ export default function RiskExecutionPage() {
             search: value,
             taskType: taskType as ExecutionListQuery['taskType'],
           });
-        }} className="w-[220px]" enterButton />
+        }} className="w-60" />
         <Select allowClear placeholder={t('patchManager.execution.taskType')} value={taskType} className="w-[130px]" options={[{ label: t('patchManager.risk.remediate'), value: 'install' }, { label: t('patchManager.risk.reboot'), value: 'reboot' }]} onChange={(value) => {
           setTaskType(value);
           setPagination((current) => ({ ...current, current: 1 }));
@@ -677,7 +678,7 @@ export default function RiskExecutionPage() {
     >
       {detailLoading && !detailTask ? <Spin className="m-auto" /> : <>
         <div className="w-[310px] overflow-auto border-r border-[var(--color-border-1)] p-3">
-          <Input.Search placeholder={t('patchManager.execution.riskSearch')} value={riskSearch} onChange={(event) => setRiskSearch(event.target.value)} className="mb-3" enterButton />
+          <KeywordSearch live size="small" placeholder={t('patchManager.execution.riskSearch')} value={riskSearch} onChange={(event) => setRiskSearch(event.target.value)} className="mb-3 w-full" />
           {filteredRiskItems.length ? filteredRiskItems.map((item) => {
             const selected = item.id === selectedRiskId;
             return <div

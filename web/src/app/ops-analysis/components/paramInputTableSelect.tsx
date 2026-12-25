@@ -1,8 +1,9 @@
 'use client';
 
 import React, { useMemo, useState } from 'react';
-import { Input, Modal, Select, Table } from 'antd';
+import { Modal, Select, Table } from 'antd';
 import type { InputOption } from '@/app/ops-analysis/types/dataSource';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 interface ParamInputTableSelectProps {
@@ -143,12 +144,13 @@ const ParamInputTableSelect: React.FC<ParamInputTableSelectProps> = ({
         centered
       >
         <div className="mb-3 flex items-center justify-between gap-3">
-          <Input.Search
+          <KeywordSearch
+            live
             allowClear
             value={keyword}
             onChange={(event) => setKeyword(event.target.value)}
             placeholder={t('paramInput.tableSelect.search')}
-            className="max-w-xs"
+            className="w-60"
           />
           <span className="shrink-0 text-xs text-[var(--color-text-3)]">
             {t('paramInput.tableSelect.selected', undefined, { count: draftKeys.length })}

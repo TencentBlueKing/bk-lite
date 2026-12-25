@@ -163,7 +163,7 @@ const CreateIntegrationInstanceModal: React.FC<CreateIntegrationInstanceModalPro
 
   const titleContent = (
     <div className='pr-7'>
-      <span className='block text-(--color-text-1) text-base font-semibold leading-5.5'>
+      <span className='block text-(--color-text-1) text-[14.5px] font-semibold leading-5.5'>
         {mode === 'edit' ? t('common.edit') : t('system.integrationCenter.createInstanceTitle')}
       </span>
       <Text className='block mt-1 text-(--color-text-3) text-xs font-normal leading-4.5'>{t('system.integrationCenter.createInstanceDesc')}</Text>
@@ -185,6 +185,7 @@ const CreateIntegrationInstanceModal: React.FC<CreateIntegrationInstanceModalPro
             data={providerCards}
             loading={providersLoading}
             filter
+            filterPlaceholder={t('system.integrationCenter.capabilityFilter', '全部能力')}
             filterOptions={capabilityFilterOptions}
             changeFilter={(keys) => setCapabilityFilters(keys || [])}
             showBuiltinTag={false}
@@ -208,7 +209,7 @@ const CreateIntegrationInstanceModal: React.FC<CreateIntegrationInstanceModalPro
                   <Icon type={selectedProvider.key} className="text-2xl" />
                 </div>
                 <div className="min-w-0 flex-1">
-                  <div className="text-base font-semibold text-[var(--color-text)]">{selectedProvider.name || selectedProvider.key}</div>
+                  <div className="text-[14.5px] font-semibold text-[var(--color-text)]">{selectedProvider.name || selectedProvider.key}</div>
                   <div className="mt-1 text-sm text-[var(--color-text-3)]">
                     {selectedProvider.description || '--'}
                   </div>

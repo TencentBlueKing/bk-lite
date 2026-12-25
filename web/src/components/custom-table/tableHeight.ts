@@ -33,10 +33,10 @@ const TABLE_HEADER_BOX: Record<TableSize, number> = {
   large: 63,
 };
 
-// small、middle 的页码和「条/页」高 28。large 保持 32。槽再加上面 8、下面 1。
+// small、middle 的页码和「条/页」高 26。large 保持 32。槽再加上面 8、下面 1。
 const PAGER_CONTROL_HEIGHT: Record<TableSize, number> = {
-  small: 28,
-  middle: 28,
+  small: 26,
+  middle: 26,
   large: 32,
 };
 const PAGER_GAP_ABOVE = 8;

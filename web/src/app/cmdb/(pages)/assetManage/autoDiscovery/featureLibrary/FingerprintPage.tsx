@@ -2,7 +2,7 @@ import { createPagination } from '@/utils/pagination';
 import { confirmDelete } from '@/utils/confirmCentered';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useEffectEvent, useRef, useState } from 'react';
-import { Button, Form, Modal, Select, Switch, message } from 'antd';
+import { Alert, Button, Form, Modal, Select, Switch, message } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'next/navigation';
@@ -55,9 +55,11 @@ export default function FingerprintPage({
   const modelOptions = useFingerprintModelOptions();
 
   const [tableLoading, setTableLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [dataList, setDataList] = useState<FingerprintItem[]>([]);
   const [selectedType, setSelectedType] = useState(typeFromUrl);
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [pagination, setPagination] = useState(createPagination(20));
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -74,10 +76,11 @@ export default function FingerprintPage({
     current = paginationRef.current.current,
     pageSize = paginationRef.current.pageSize,
     type = selectedType,
-    search = searchKeyword,
+    search = appliedSearch,
   } = {}) => {
     try {
       setTableLoading(true);
+      setLoadError(false);
       const query: Record<string, unknown> = { page: current, page_size: pageSize };
       if (type) query.target_type = type;
       if (search) query[isPort ? 'port' : 'search'] = search;
@@ -86,6 +89,7 @@ export default function FingerprintPage({
       setPagination({ current, pageSize, total: data.count || 0 });
     } catch (error) {
       console.error(error);
+      setLoadError(true);
       message.error(t('common.loadListFailed'));
     } finally {
       setTableLoading(false);
@@ -95,12 +99,13 @@ export default function FingerprintPage({
   const applyFilter = (type: string, search: string) => {
     setSelectedType(type);
     setSearchKeyword(search);
+    setAppliedSearch(search);
     setPagination((prev) => ({ ...prev, current: 1 }));
     fetchData({ current: 1, type, search });
   };
 
   // 输入时不刷新表格，只有路由参数变化或提交筛选时才重新加载。
-  const applyUrlType = useEffectEvent((type: string) => applyFilter(type, searchKeyword));
+  const applyUrlType = useEffectEvent((type: string) => applyFilter(type, appliedSearch));
   useEffect(() => {
     applyUrlType(typeFromUrl);
   }, [typeFromUrl]);
@@ -228,62 +233,78 @@ export default function FingerprintPage({
       </div>
 
       <SearchActionBar
+        layout="split"
         filters={(
-          <Select
-            allowClear
-            placeholder={t('OidLibrary.typePlaceholder')}
-            value={selectedType || undefined}
-            onChange={(val) => {
-              setSelectedType(val || '');
-            }}
-            style={{ width: 200 }}
-            options={modelOptions}
-          />
-        )}
-        searchProps={{
-          allowClear: true,
-          placeholder: t(isPort ? 'OidLibrary.portPlaceholder' : 'OidLibrary.processPlaceholder'),
-          value: searchKeyword,
-          onChange: (e) => setSearchKeyword(e.target.value),
-          onSearch: () => applyFilter(selectedType, searchKeyword),
-        }}
-        actions={(
           <>
+            <Select
+              allowClear
+              placeholder={t('OidLibrary.typePlaceholder')}
+              value={selectedType || undefined}
+              onChange={(val) => {
+                setSelectedType(val || '');
+              }}
+              style={{ width: 200 }}
+              options={modelOptions}
+            />
             {(selectedType || searchKeyword) && (
               <Button onClick={() => applyFilter('', '')}>{t('common.reset')}</Button>
             )}
-            <PermissionWrapper
-              requiredPermissions={['Add']}
-              permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
-            >
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
           </>
+        )}
+        searchProps={{
+          allowClear: true,
+          placeholder: t(isPort ? 'common.searchKeywordPlaceholder' : 'OidLibrary.processPlaceholder'),
+          value: searchKeyword,
+          onChange: (e) => setSearchKeyword(e.target.value),
+          onSearch: (value) => applyFilter(selectedType, value),
+        }}
+        actions={(
+          <PermissionWrapper
+            requiredPermissions={['Add']}
+            permissionPath={FEATURE_LIBRARY_PERMISSION_PATH}
+          >
+            <Button type="primary" icon={<PlusOutlined />} onClick={handleOpenAddModal}>
+              {t('common.new')}
+            </Button>
+          </PermissionWrapper>
         )}
       />
 
       <div className="min-h-0 h-full flex-1 overflow-hidden">
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          loading={tableLoading}
-          columns={tableColumns}
-          dataSource={dataList}
-          pagination={pagination}
-          onChange={(newPag) => {
-            setPagination((prev) => ({
-              ...prev,
-              current: newPag.current || 1,
-              pageSize: newPag.pageSize || 20,
-            }));
-            fetchData({
-              current: newPag.current,
-              pageSize: newPag.pageSize,
-            });
-          }}
-        />
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => fetchData()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && !dataList.length ? null : (
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            loading={tableLoading}
+            columns={tableColumns}
+            dataSource={dataList}
+            pagination={pagination}
+            onChange={(newPag) => {
+              setPagination((prev) => ({
+                ...prev,
+                current: newPag.current || 1,
+                pageSize: newPag.pageSize || 20,
+              }));
+              fetchData({
+                current: newPag.current,
+                pageSize: newPag.pageSize,
+              });
+            }}
+          />
+        )}
       </div>
 
       <Modal

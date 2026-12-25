@@ -18,9 +18,9 @@ describe('资产总览工作面层级', () => {
     );
   });
 
-  it('保留列表型页面靠右搜索和原有分类卡片结构', () => {
+  it('浏览型总览仅有辅助搜索时搜索靠右，并保留分类卡片结构', () => {
     expect(pageSource).toContain('className="mb-3 flex justify-end"');
-    expect(pageSource).toContain('<Input.Search');
+    expect(pageSource).toContain('<KeywordSearch');
     expect(pageSource).toContain('className={assetsOverviewStyle.card}');
   });
 });

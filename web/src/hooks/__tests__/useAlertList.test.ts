@@ -103,4 +103,25 @@ describe('useAlertList', () => {
     expect(result.current.tableData).toEqual([]);
     expect(result.current.tableLoading).toBe(true);
   });
+
+  it('keeps rows on failure and clears the error when retry succeeds', async () => {
+    const { result } = renderHook(() => useAlertList<string, string>());
+    const request = vi.fn<() => Promise<{ rows: string[]; total: number }>>()
+      .mockResolvedValueOnce({ rows: ['old'], total: 1 })
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockRejectedValueOnce({ code: 'ERR_CANCELED' })
+      .mockResolvedValueOnce({ rows: ['new'], total: 2 });
+    const refresh = () => result.current.runTable('refresh', () => null, request, (data) => data);
+
+    await act(refresh);
+    await act(refresh);
+    expect(result.current.tableData).toEqual(['old']);
+    expect(result.current.listLoadError).toBe(true);
+    expect(result.current.tableLoading).toBe(false);
+    await act(refresh);
+    expect(result.current.listLoadError).toBe(false);
+    await act(refresh);
+    expect(result.current.tableData).toEqual(['new']);
+    expect(result.current.listLoadError).toBe(false);
+  });
 });

@@ -119,6 +119,7 @@ export interface EntityListProps<T> {
   singleActionType?: 'button' | 'icon';
   filterOptions?: Option[];
   filter?: boolean;
+  filterPlaceholder?: string;
   filterLoading?: boolean;
   search?: boolean;
   toolbarPrefix?: React.ReactNode;

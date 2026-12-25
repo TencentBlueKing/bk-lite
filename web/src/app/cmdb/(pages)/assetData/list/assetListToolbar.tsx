@@ -4,7 +4,7 @@ import { RefreshAction } from '@/components/refresh-icon-button';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Badge, Button, Dropdown, Tag, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
-import { DownOutlined, FileSyncOutlined, FilterOutlined, ReloadOutlined } from '@ant-design/icons';
+import { DownOutlined, FileSyncOutlined, FilterOutlined, ReloadOutlined, StarFilled } from '@ant-design/icons';
 import GroupTreeSelector from '@/components/group-tree-select';
 import PermissionWrapper from '@/components/permission';
 import { organizationLabels, type FilterGroupNode } from './advancedFilter';
@@ -98,6 +98,8 @@ function useAssetToolbarFit(measureKey: string, includeExport: boolean) {
   const buttonsRef = useRef<HTMLDivElement>(null);
   const sizerRef = useRef<HTMLDivElement>(null);
   const [collapsed, setCollapsed] = useState<AssetToolbarActionId[]>([]);
+  const collapsedRef = useRef(collapsed);
+  collapsedRef.current = collapsed;
 
   useLayoutEffect(() => {
     const row = rowRef.current;
@@ -134,7 +136,16 @@ function useAssetToolbarFit(measureKey: string, includeExport: boolean) {
       try {
         clearManagedToolbarStyles(filters);
         const actionWidths = readSizerWidths(sizer);
-        const filterMinWidth = Math.ceil(readClusterMinWidth(filters));
+        const advancedCollapsed = collapsedRef.current.includes('advanced');
+        const advancedDelta = Math.max(0, actionWidths.advanced - actionWidths.advancedIcon);
+        const liveFilterMinWidth = Math.ceil(readClusterMinWidth(filters));
+        const liveFilterPreferredWidth = Math.ceil(readClusterMinWidth(filters, true));
+        const filterMinWidth = advancedCollapsed
+          ? liveFilterMinWidth
+          : Math.max(0, liveFilterMinWidth - advancedDelta);
+        const filterPreferredWidth = advancedCollapsed
+          ? liveFilterPreferredWidth + advancedDelta
+          : liveFilterPreferredWidth;
         const clusterGap = readFlexGap(getComputedStyle(row));
         const actionGaps = {
           icons: readFlexGap(getComputedStyle(icons)),
@@ -144,7 +155,7 @@ function useAssetToolbarFit(measureKey: string, includeExport: boolean) {
         const fit = fitAssetToolbar({
           containerWidth: row.clientWidth,
           filterMinWidth,
-          filterPreferredWidth: Math.ceil(readClusterMinWidth(filters, true)),
+          filterPreferredWidth,
           clusterGap,
           actionGaps,
           actionWidths,
@@ -291,7 +302,7 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
   const advancedLabel = t('AdvancedFilter.title');
   const renderAdvanced = (compact: boolean) => (
     <Button
-      className={`${compact ? 'shrink-0 size-7! p-0!' : actionButtonClass} ${
+      className={`${compact ? 'shrink-0 size-8! p-0!' : actionButtonClass} ${
         advancedActive
           ? 'border-[var(--color-primary-bg-active)]! bg-[color-mix(in_srgb,var(--color-primary-bg-active)_60%,var(--color-primary-bg))]! text-[var(--color-primary)]! hover:border-[var(--color-primary)]! hover:bg-[var(--color-primary-bg-active)]!'
           : ''
@@ -339,7 +350,7 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
 
   return (
     <div className={`@container/asset-toolbar relative ${flushBottom ? '' : 'mb-4'}`}>
-      <div ref={fit.rowRef} role="toolbar" aria-label={t('common.search')} className="flex w-full min-w-0 flex-nowrap items-center gap-x-3 overflow-x-auto">
+      <div ref={fit.rowRef} role="toolbar" aria-label={t('common.listToolbar')} className="flex w-full min-w-0 flex-nowrap items-center justify-between gap-x-4 overflow-x-auto">
         <div ref={fit.filtersRef} className="flex min-w-0 shrink items-center gap-2 @max-[1200px]/asset-toolbar:gap-x-1.5">
           <Tooltip title={organization.length ? organization.map((id) => (
             <div key={id}>{groupPaths.get(String(id)) ?? id}</div>
@@ -357,14 +368,19 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
             </div>
           </Tooltip>
           {showConflictFilter ? (
-            <Tag
-              className="me-0! shrink-0"
-              color={conflictFilterActive ? 'error' : 'default'}
-              style={{ cursor: 'pointer', userSelect: 'none' }}
+            <button
+              type="button"
+              className="shrink-0"
+              aria-pressed={conflictFilterActive}
               onClick={onConflictFilterToggle}
             >
-              {t('IPAM.conflictFilter')}
-            </Tag>
+              <Tag
+                className="me-0!"
+                color={conflictFilterActive ? 'error' : 'default'}
+              >
+                {t('IPAM.conflictFilter')}
+              </Tag>
+            </button>
           ) : null}
           <RelationQuickFilters
             key={`relation-quick-${modelId}`}
@@ -383,23 +399,26 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
             onChange={onFilterChange}
             onFilterChange={onFilterChange}
           />
+          <Tooltip trigger={['hover', 'focus']} title={collapsed.has('advanced') ? advancedLabel : undefined}>
+            {renderAdvanced(collapsed.has('advanced'))}
+          </Tooltip>
         </div>
-        <div ref={fit.actionsRef} className="flex shrink-0 items-center gap-3 @max-[1200px]/asset-toolbar:gap-2">
-          <div ref={fit.iconsRef} className="flex shrink-0 items-center gap-1 @max-[1200px]/asset-toolbar:gap-0.5">
-            <Tooltip trigger={['hover', 'focus']} title={collapsed.has('advanced') ? advancedLabel : undefined}>
-              {renderAdvanced(collapsed.has('advanced'))}
-            </Tooltip>
-            {!collapsed.has('saved') && <SavedFiltersMenu items={savedItems} />}
+        <div ref={fit.actionsRef} className="flex shrink-0 items-center gap-4">
+          <div
+            ref={fit.iconsRef}
+            className="flex shrink-0 items-center gap-2"
+          >
             <RefreshAction
               label={t('common.refresh')}
               trigger={['hover', 'focus']}
               type="text"
-              className="size-7! shrink-0"
+              className="size-8! shrink-0 [&_.anticon]:text-base"
               aria-label={t('common.refresh')}
               loading={loading}
               disabled={loading}
               onClick={onRefresh}
             />
+            {!collapsed.has('saved') && <SavedFiltersMenu items={savedItems} />}
           </div>
           <div ref={fit.buttonsRef} className="flex shrink-0 items-center gap-2 @max-[1200px]/asset-toolbar:gap-1.5">
             {!collapsed.has('transfer') && (
@@ -425,8 +444,8 @@ const AssetListToolbar: React.FC<AssetListToolbarProps> = ({
       <div ref={fit.sizerRef} className={`${assetDataStyle.actionSizer} inline-flex`} aria-hidden inert>
         <span data-toolbar-action="advanced" className="inline-flex">{renderAdvanced(false)}</span>
         <span data-toolbar-action="advancedIcon" className="inline-flex">{renderAdvanced(true)}</span>
-        <span data-toolbar-action="saved" className="inline-flex"><Button icon={<FilterOutlined />} /></span>
-        <span data-toolbar-action="refresh" className="inline-flex"><Button type="text" className="size-7!" icon={<ReloadOutlined />} /></span>
+        <span data-toolbar-action="saved" className="inline-flex"><Button type="text" className="size-8!" icon={<StarFilled />} /></span>
+        <span data-toolbar-action="refresh" className="inline-flex"><Button type="text" className="size-8!" icon={<ReloadOutlined className="text-base" />} /></span>
         <span data-toolbar-action="transfer" className="inline-flex">{renderTransferButton()}</span>
         <span data-toolbar-action="subscription" className="inline-flex">{renderSubscriptionButton()}</span>
         {canExport ? (

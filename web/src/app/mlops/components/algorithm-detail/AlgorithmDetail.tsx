@@ -10,7 +10,6 @@ import OperateModal from "@/components/operate-modal";
 import DatasetReleaseList from './DatasetReleaseList';
 import { DatasetType } from '@/app/mlops/types';
 import {
-  Input,
   Button,
   Popconfirm,
   Tag,
@@ -21,7 +20,7 @@ import {
 } from "antd";
 import { TYPE_CONTENT, TYPE_COLOR } from "@/app/mlops/constants";
 import { ColumnItem, ModalRef, Pagination, TableData } from '@/app/mlops/types';
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const DETAIL_CONFIG: Record<DatasetType, { pageSize: number; actionLabel: string }> = {
   [DatasetType.ANOMALY_DETECTION]: { pageSize: 10, actionLabel: 'datasets.annotate' },
@@ -259,12 +258,10 @@ const AlgorithmDetail = ({ datasetType }: AlgorithmDetailProps) => {
           ]}
         />
         <div className='flex gap-2'>
-          <Search
+          <KeywordSearch
             className="w-60"
             placeholder={t('common.search')}
-            enterButton
             onSearch={onSearch}
-            style={{ fontSize: 15 }}
           />
           <PermissionButton permission="Add" type="primary" className="rounded-md shadow" onClick={onUpload}>
             {t("datasets.upload")}

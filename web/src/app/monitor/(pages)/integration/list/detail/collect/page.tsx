@@ -6,7 +6,7 @@ import React, { useEffect, useState } from 'react';
 import { Button, Spin, message } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import CodeEditor from '@/components/code-editor';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import PermissionWrapper from '@/components/permission';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useTranslation } from '@/utils/i18n';
@@ -84,7 +84,7 @@ const CollectPage = () => {
 
   if (templateType !== 'snmp') {
     return (
-      <CompactEmptyState description={t('monitor.integrations.collectNotSupported')} />
+      <StandardEmptyState fill description={t('monitor.integrations.collectNotSupported')} />
     );
   }
 
@@ -92,7 +92,7 @@ const CollectPage = () => {
     <Spin spinning={loading}>
       <div className="px-[10px] h-[calc(100vh-270px)] overflow-y-auto">
         <div className="mb-4">
-          <div className="mb-2 text-[20px] font-semibold text-[var(--color-text-1)]">
+          <div className="mb-2 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
             {t('monitor.integrations.collect')}
           </div>
           <div className="text-[14px] text-[var(--color-text-2)]">

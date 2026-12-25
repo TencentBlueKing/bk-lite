@@ -2,7 +2,7 @@
 import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
-import { Button, message, Switch, Popconfirm, Modal } from 'antd';
+import { Alert, Button, message, Switch, Popconfirm, Modal } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
 import useLogEventApi from '@/app/log/api/event';
@@ -46,8 +46,11 @@ const Strategy: React.FC = () => {
   const tableRequestIdRef = useRef<number>(0);
   const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [enableLoading, setEnableLoading] = useState<boolean>(false);
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [policyTypeModalOpen, setPolicyTypeModalOpen] = useState(false);
@@ -157,7 +160,7 @@ const Strategy: React.FC = () => {
 
   const getParams = (text?: string) => {
     return {
-      name: text ? '' : searchText,
+      name: text ? '' : appliedSearchRef.current,
       page: pagination.current,
       page_size: pagination.pageSize
     };
@@ -188,16 +191,28 @@ const Strategy: React.FC = () => {
     const currentRequestId = ++tableRequestIdRef.current;
     try {
       setTableLoading(true);
+      setListLoadError(false);
       const params = getParams(text);
       const data = await getPolicy('', params, {
         signal: abortController.signal
       });
       if (currentRequestId !== tableRequestIdRef.current) return;
       setTableData(data.items || []);
+      setListLoadError(false);
       setPagination((pre) => ({
         ...pre,
         total: data.count
       }));
+    } catch (error: any) {
+      if (currentRequestId !== tableRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === tableRequestIdRef.current) {
         setTableLoading(false);
@@ -216,13 +231,18 @@ const Strategy: React.FC = () => {
     }
   };
 
-  const enterText = () => {
-    getAssetInsts();
-  };
-
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts('clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
+    getAssetInsts(value ? undefined : 'clear');
   };
 
   const linkToStrategyDetail = (
@@ -254,12 +274,10 @@ const Strategy: React.FC = () => {
         <SearchActionBar
           searchProps={{
             allowClear: true,
-            placeholder: t('common.searchPlaceHolder'),
+            placeholder: t('common.search'),
             value: searchText,
             onChange: (e) => setSearchText(e.target.value),
-            onPressEnter: enterText,
-            onSearch: enterText,
-            onClear: clearText,
+            onSearch: submitSearch,
           }}
           actions={(
             <Permission requiredPermissions={['Add']}>
@@ -273,6 +291,20 @@ const Strategy: React.FC = () => {
             </Permission>
           )}
         />
+        {listLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getAssetInsts()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {listLoadError && !tableData.length ? null : (
         <CustomTable
           scroll={{ y: 'calc(100vh - 317px)', x: 'max-content' }}
           columns={columns}
@@ -282,6 +314,7 @@ const Strategy: React.FC = () => {
           rowKey="id"
           onChange={handleTableChange}
         ></CustomTable>
+        )}
       </div>
       <Modal
         title={t('log.event.selectPolicyType')}

@@ -1,4 +1,5 @@
 import { useRef, useState } from 'react';
+import { isTransportCanceled } from '@/utils/requestCancellation';
 
 export type AlertRefresh = 'refresh' | 'timer';
 
@@ -9,7 +10,10 @@ export interface AlertRefreshOptions {
   text?: string;
 }
 
-function useAlertRequest<Result>(apply: (value: Result) => void) {
+function useAlertRequest<Result>(
+  apply: (value: Result) => void,
+  setLoadError?: (error: boolean) => void
+) {
   const activeRequest = useRef<AbortController | null>(null);
   const [loading, setLoading] = useState(false);
   const cancel = () => activeRequest.current?.abort();
@@ -26,8 +30,15 @@ function useAlertRequest<Result>(apply: (value: Result) => void) {
     const params = prepare();
     try {
       setLoading(type !== 'timer');
+      if (type !== 'timer') setLoadError?.(false);
       const response = await request(params, controller.signal);
-      if (controller === activeRequest.current) apply(read(response));
+      if (controller.signal.aborted) return;
+      apply(read(response));
+      setLoadError?.(false);
+    } catch (error) {
+      if (controller.signal.aborted || isTransportCanceled(error)) return;
+      if (!setLoadError) throw error;
+      setLoadError(true);
     } finally {
       if (controller === activeRequest.current) setLoading(false);
     }
@@ -37,13 +48,14 @@ function useAlertRequest<Result>(apply: (value: Result) => void) {
 }
 
 export function useAlertList<Row, ChartRow>() {
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<Row[]>([]);
   const [chartData, setChartData] = useState<ChartRow[]>([]);
   const [pagination, setPagination] = useState({ current: 1, total: 0, pageSize: 20 });
   const table = useAlertRequest<{ rows: Row[]; total: number }>(({ rows, total }) => {
     setTableData(rows);
     setPagination((previous) => ({ ...previous, total }));
-  });
+  }, setListLoadError);
   const chart = useAlertRequest<ChartRow[]>(setChartData);
 
   const cancelAllRequests = () => {
@@ -56,6 +68,7 @@ export function useAlertList<Row, ChartRow>() {
     runTable: table.run,
     runChart: chart.run,
     tableLoading: table.loading,
+    listLoadError,
     chartLoading: chart.loading,
     cancelAllRequests
   };

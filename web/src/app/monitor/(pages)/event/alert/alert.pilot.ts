@@ -178,7 +178,7 @@ const listTextSections = (stamp: AlertListStamp): AiContextSection[] => {
     ...(stamp.chartText
       ? [{
         id: 'alert-list-chart',
-        label: '分布图',
+        label: '告警分布',
         content: stamp.chartText,
         priority: 6,
       }]
@@ -220,7 +220,7 @@ export async function getContext(toolkit: PageContextToolkit): Promise<Partial<A
   }
   const base = getTextContext();
   const stamp = readAlertListStamp();
-  const chartRoot = listRoot()?.querySelector<HTMLElement>('[class*="chartWrapper"] .collapse-content .recharts-wrapper, [class*="chart"] .recharts-wrapper');
+  const chartRoot = listRoot()?.querySelector<HTMLElement>('[class*="chartWrapper"] .recharts-wrapper, [class*="chart"] .recharts-wrapper');
   const spinning = Boolean(listRoot()?.querySelector('[class*="chartWrapper"] .ant-spin-spinning'));
   let images = base.images || [];
   if (chartRoot && !spinning) {

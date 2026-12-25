@@ -13,6 +13,7 @@ import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import type { AtomConfigTemplateRecord, PaginatedResponse } from '../lib/types';
 import { WorkflowPermission } from './workflow-permission';
+import KeywordSearch from '@/components/keyword-search';
 
 const API = '/workflow/api/atom-config-templates';
 const PAGE_SIZE = 10;
@@ -237,9 +238,9 @@ export function AtomConfigTemplateActions({
         <p className="mb-0 shrink-0 text-[11px] leading-4 text-[var(--color-text-4)]">
           {t('workflowOrchestration.editor.sharedConfigTemplateHint', '当前组织成员共享这些模板；选用后会覆盖当前节点参数。')}
         </p>
-        <Input.Search
+        <KeywordSearch
           allowClear
-          className="w-full shrink-0"
+          className="w-60 shrink-0"
           placeholder={t('workflowOrchestration.editor.searchConfigTemplates', '搜索配置模板')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

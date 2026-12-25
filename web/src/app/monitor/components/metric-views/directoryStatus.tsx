@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Spin } from 'antd';
+import { Button, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { DirectoryEmptyKind } from './directoryQuery';
 
@@ -9,6 +9,7 @@ export function DirectoryRoundNotice(props: {
   kind: DirectoryEmptyKind;
   hiddenCount: number;
   showHidden: boolean;
+  onRetry?: () => void;
 }) {
   const { t } = useTranslation();
   const text = props.kind === 'noFavorites'
@@ -47,7 +48,16 @@ export function DirectoryRoundNotice(props: {
         </div>
       ) : null}
       {text ? (
-        <div className="py-[24px] text-center text-[var(--color-text-3)]">{text}</div>
+        <div className="py-[24px] text-center text-[var(--color-text-3)]">
+          {text}
+          {props.kind === 'loadFailed' && props.onRetry ? (
+            <div className="mt-2">
+              <Button size="small" onClick={props.onRetry}>
+                {t('common.retry')}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </>
   );

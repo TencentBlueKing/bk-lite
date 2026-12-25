@@ -47,6 +47,7 @@ export function useMetricDirectoryCards({
   post, getParams, fetchSingleMetricData, linkToSearch, linkToPolicy, onXRangeChange, xAxisDomain,
 }: MetricCardsOptions) {
   const {
+    catalogLoadFailed, retryCatalog,
     loading, metricIds, metricData, metricPage, metricCount, activeTab,
     processFilterNames, expandedIds, resetCounter, paintFiltered, requests,
     hideEmpty, visibleMetricIds, invalidateFilteredRef, refreshFilteredSilentlyRef,
@@ -166,7 +167,7 @@ export function useMetricDirectoryCards({
   const outcomeCounts = countDirectoryOutcomes(filteredRound.outcomes);
   const emptyKind = directoryEmptyKind({
     favoritesReady: queriesReady,
-    loadFailed: false,
+    loadFailed: catalogLoadFailed,
     catalogLoading: catalogBusy,
     favoritesOn: queriesReady && favoritesOn,
     favoriteCount: favoriteKeys.length,
@@ -184,7 +185,7 @@ export function useMetricDirectoryCards({
   const holdFilteredPage = hideEmpty && (
     emptyKind === 'loading' || !filteredRound.painted || filteredRound.pageLoading
   );
-  const showLoadingNotice = holdFilteredPage || !queriesReady;
+  const showLoadingNotice = emptyKind !== 'loadFailed' && (holdFilteredPage || !queriesReady);
   const showDirectoryCards = !showLoadingNotice && (
     emptyKind === 'none' || (!hideEmpty && emptyKind === 'loading')
   );
@@ -204,6 +205,7 @@ export function useMetricDirectoryCards({
               kind={showLoadingNotice ? 'loading' : emptyKind}
               hiddenCount={filteredRound.hiddenCount}
               showHidden={showHidden}
+              onRetry={retryCatalog}
             />
           ) : null}
           {showDirectoryCards ? displayedMetricData.map((metricItem) => (

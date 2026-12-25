@@ -95,15 +95,14 @@
 - **统一尺寸常量勿拆**：若多处表单控件共用 `FORM_CONTROL_WIDTH`（或同类常量）以
   `style={{ width: CONST }}` 对齐，**保留该常量**；禁止为了「改成 Tailwind」拆成
   多处散落的 `w-[300px]` 等任意值，否则失去单点改宽能力。
-- **颜色**：语义 token（`var(--color-*)` / `globals.css`）；禁止硬编码主题色。
+- **颜色**：语义 token（`var(--color-*)` / `globals.css`）；禁止硬编码主题色。浅色控制台画布是纯色，运行时取 `surfacePage`，不得再铺全局装饰底图。业务插图、空态图形和品牌图形不按这条删除，见 `web/DESIGN.md`「背景、插图与页面类型」。
+- **间距**：页面外部和独立工作区默认 12px，由控制台 `main.main-content` 负责。主内容内部 16px，树和目录内部 12px，同组控件 8px，不同功能组 16px，强关联 4px。独立标题区上下 12px、左右 16px，与下方内容 12px。树决定右侧列表时，树栏和内容区贴齐，中间用分割线，不留 12px 缝。不要在透明页面外壳上再叠一层外边距。改间距必须同时核对高度公式和滚动容器。
 - **组件**：Ant Design → `src/components` → app-local；升 shared 须 ≥2 真实 app，
   并遵守 `web/COMPONENT_GOVERNANCE.md`。
-- **按需深读**（只读相关章节）：新建视觉组件、改 token/设计语义、组件治理大迁移、
-  设计走查，或短规则不够用时 → `web/DESIGN.md` 的 Layout & Styling + Do/Don't；
-  实体网格列表页（统一卡 / 页头 / 骨架 / 「新建」）→ `web/DESIGN.md` Components → Entity List Cards；
-  详情页 / 概览页（KPI 格 / 分区卡栏头 / 属性面板 / 计数胶囊）→ `web/DESIGN.md` Components → Detail / Overview Workbench；
-  归属争议 → `COMPONENT_GOVERNANCE.md`；改色值 → `globals.css`。
-- 纯文案 / 接 API / 改 props 且不动布局与主题时，不必深读 DESIGN。
+- **按需阅读**：新增页面、改交互、调主题或评审 UI 时，查 `web/DESIGN.md` §0「任务路由」，
+ 只读命中章节和组件示例。纯文案、接 API 或改 props 不影响表现与行为时跳过。
+ 归属争议查 `web/COMPONENT_GOVERNANCE.md`。不要把历史页面或待评审方案当作全局标准。
+- **状态**：新增页面或改交互时，按任务路由核对该页的加载、空态、失败、权限和操作反馈。
 
 ## Server 启动硬约束
 

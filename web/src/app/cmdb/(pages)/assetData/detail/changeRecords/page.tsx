@@ -4,12 +4,12 @@ import { triggerBlobDownload } from '@/utils/downloadBlob';
 
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { DatePicker, Input, Select, Button, message } from 'antd';
+import { Alert, DatePicker, Select, Button, message } from 'antd';
 import {
-  SearchOutlined,
   DownloadOutlined,
   InfoCircleOutlined,
 } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
 import { useCommon } from '@/app/cmdb/context/common';
@@ -18,7 +18,7 @@ import {
   useModelApi,
   useInstanceApi,
 } from '@/app/cmdb/api';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import styles from './index.module.scss';
 import { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { buildChangeRecordDiffRows } from './changeRecordDiff';
@@ -48,6 +48,7 @@ const ChangeRecords: React.FC = () => {
   const instUuid: string = searchParams.get('inst_uuid') || '';
 
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [records, setRecords] = useState<ChangeRecord[]>([]);
   const [typeEnum, setTypeEnum] = useState<Record<string, string>>({});
@@ -61,6 +62,7 @@ const ChangeRecords: React.FC = () => {
     DEFAULT_SCENARIOS,
   );
   const [searchText, setSearchText] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [dateRange, setDateRange] = useState<[string, string] | null>(null);
   const [operatorFilter, setOperatorFilter] = useState<string | undefined>(
     undefined,
@@ -71,6 +73,7 @@ const ChangeRecords: React.FC = () => {
   const fetchRecords = useCallback(
     async (params: any = {}) => {
       setLoading(true);
+      setLoadError(false);
       try {
         const query: any = {
           model_id: modelId,
@@ -83,6 +86,8 @@ const ChangeRecords: React.FC = () => {
         if (list.length && !selectedId) {
           setSelectedId(list[0].id);
         }
+      } catch {
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -133,11 +138,11 @@ const ChangeRecords: React.FC = () => {
     if (scenarioFilters.length > 0) {
       list = list.filter((item) => scenarioFilters.includes(item.scenario));
     }
-    if (searchText) {
+    if (appliedSearch) {
       list = list.filter(
         (item) =>
-          (item.message || '').includes(searchText) ||
-          (item.operator || '').includes(searchText),
+          (item.message || '').includes(appliedSearch) ||
+          (item.operator || '').includes(appliedSearch),
       );
     }
     if (operatorFilter) {
@@ -152,7 +157,7 @@ const ChangeRecords: React.FC = () => {
       });
     }
     return list;
-  }, [records, scenarioFilters, searchText, operatorFilter, dateRange]);
+  }, [records, scenarioFilters, appliedSearch, operatorFilter, dateRange]);
 
   const stats = useMemo(() => {
     const map: Record<string, number> = { all: records.length };
@@ -202,7 +207,7 @@ const ChangeRecords: React.FC = () => {
       if (dateRange && dateRange[0]) params.created_at_after = dateRange[0];
       if (dateRange && dateRange[1]) params.created_at_before = dateRange[1];
       if (operatorFilter) params.operator = operatorFilter;
-      if (searchText) params.message = searchText;
+      if (appliedSearch) params.message = appliedSearch;
       const blob = await changeRecordApi.exportChangeRecords(params);
       triggerBlobDownload(blob, () => `change_record_${instUuid}_${dayjs().format(
         'YYYYMMDD_HHmmss',
@@ -313,35 +318,40 @@ const ChangeRecords: React.FC = () => {
           </div>
 
           <div className={styles.filterRow}>
-            <Input
-              size="small"
-              prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-              placeholder={t('Model.changeRecord.searchPlaceholder')}
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
-              allowClear
-              className="min-w-[140px] flex-1"
-            />
-            <RangePicker
-              size="small"
-              className="w-60"
-              onChange={(_, dates) => {
-                const range: [string, string] | null =
-                  dates && (dates[0] || dates[1])
-                    ? [dates[0] || '', dates[1] || '']
-                    : null;
-                setDateRange(range);
-              }}
-            />
-            <Select
-              size="small"
-              allowClear
-              placeholder={t('Model.changeRecord.operatorPlaceholder')}
-              className="w-[110px]"
-              options={operatorOptions}
-              value={operatorFilter}
-              onChange={(value) => setOperatorFilter(value)}
-            />
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+              <KeywordSearch
+                placeholder={t('Model.changeRecord.searchPlaceholder')}
+                aria-label={t('Model.changeRecord.searchPlaceholder')}
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                onSearch={(value) => {
+                  setSearchText(value);
+                  setAppliedSearch(value);
+                }}
+                allowClear
+                className="w-60 shrink-0"
+              />
+              <RangePicker
+                size="small"
+                className="w-60"
+                onChange={(_, dates) => {
+                  const range: [string, string] | null =
+                    dates && (dates[0] || dates[1])
+                      ? [dates[0] || '', dates[1] || '']
+                      : null;
+                  setDateRange(range);
+                }}
+              />
+              <Select
+                size="small"
+                allowClear
+                placeholder={t('Model.changeRecord.operatorPlaceholder')}
+                className="w-[110px]"
+                options={operatorOptions}
+                value={operatorFilter}
+                onChange={(value) => setOperatorFilter(value)}
+              />
+            </div>
             <Button
               size="small"
               icon={<DownloadOutlined />}
@@ -350,6 +360,19 @@ const ChangeRecords: React.FC = () => {
             />
           </div>
 
+          {loadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadListFailed')}
+              action={(
+                <Button size="small" onClick={() => void fetchRecords()}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
           {loading && records.length === 0 ? (
             <div className="space-y-2 px-1 py-3" aria-busy="true" aria-label="loading">
               {Array.from({ length: 8 }).map((_, index) => (
@@ -359,10 +382,10 @@ const ChangeRecords: React.FC = () => {
                 />
               ))}
             </div>
-          ) : filtered.length === 0 ? (
-            <CompactEmptyState
-              className="mt-[60px]"
-              description={t('common.noData')}
+          ) : loadError && records.length === 0 ? null : filtered.length === 0 ? (
+            <StandardEmptyState
+              fill
+              description={records.length === 0 ? t('common.noData') : t('common.noResult')}
             />
           ) : (
             <ChangeRecordTimeline

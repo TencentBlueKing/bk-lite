@@ -27,13 +27,17 @@ const UniqueRulesPage: React.FC = () => {
   } = useModelApi()
 
   const [loading, setLoading] = useState(false)
+  const [loadError, setLoadError] = useState(false)
   const [rules, setRules] = useState<ModelUniqueRuleItem[]>([])
   const loadData = async (editingRuleId?: string) => {
     if (!modelId) return
     setLoading(true)
+    setLoadError(false)
     try {
       const data = await getModelUniqueRules(modelId, editingRuleId) as UniqueRuleListResponse
       setRules(data.rules || [])
+    } catch {
+      setLoadError(true)
     } finally {
       setLoading(false)
     }
@@ -136,6 +140,20 @@ const UniqueRulesPage: React.FC = () => {
           </Button>
         </PermissionWrapper>
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => loadData()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {loadError && !rules.length ? null : (
       <CustomTable
         size="middle"
         columns={columns}
@@ -145,6 +163,7 @@ const UniqueRulesPage: React.FC = () => {
         pagination={false}
         scroll={{ y: 'calc(100vh - 450px)' }}
       />
+      )}
       <RuleFieldsModal
         ref={modalRef}
         searchMode="label"

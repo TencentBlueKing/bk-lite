@@ -4,7 +4,7 @@ import '../register-dashboard-pilot';
 import { useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useParams } from 'next/navigation';
 import type { ComponentType } from 'react';
 import { loadDashboardComponent } from '@/app/monitor/dashboards/component-loaders';
@@ -55,9 +55,9 @@ export default function ProfessionalDashboardPage() {
   }
 
   return (
-    <CompactEmptyState
+    <StandardEmptyState
+      fill
       description="未找到对应的专业仪表盘"
-      className="mx-auto my-[120px]"
     />
   );
 }

@@ -143,17 +143,17 @@ const SideMenu: React.FC<SideMenuProps> = ({
 
   return (
     <aside
-      className={`w-[216px] pr-4 flex flex-shrink-0 flex-col h-full ${sideMenuStyle.sideMenu}`}
+      className={`w-[216px] pr-3 flex flex-shrink-0 flex-col h-full ${sideMenuStyle.sideMenu}`}
     >
       {children && (
         <div
-          className={`p-4 rounded-md mb-3 h-[80px] ${sideMenuStyle.introduction}`}
+          className={`p-3 rounded-lg mb-3 min-h-[80px] ${sideMenuStyle.introduction}`}
         >
           {children}
         </div>
       )}
       <nav
-        className={`flex flex-1 overflow-hidden relative rounded-md ${sideMenuStyle.nav}`}
+        className={`flex flex-1 overflow-hidden relative rounded-lg ${sideMenuStyle.nav}`}
       >
         <ul className="p-3 flex-1">
           {orderedMenuItems.map((item) => (
@@ -165,15 +165,18 @@ const SideMenu: React.FC<SideMenuProps> = ({
                     key={`sc-${s.tab}`}
                     className={`rounded-md mb-1 ${active ? sideMenuStyle.active : ''}`}
                   >
-                    <a
-                      className="group flex h-8 cursor-pointer items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5"
+                    <button
+                      type="button"
+                      className={`group flex h-8 w-full cursor-pointer items-center rounded-md border-0 bg-transparent px-3 py-1.5 text-left text-[14.5px] leading-[22px] ${
+                        active ? 'font-medium' : 'font-normal'
+                      }`}
                       onClick={() => goShortcut(s.tab)}
                     >
                       <span className="inline-flex items-center pr-1.5 text-base leading-none">
                         {s.icon}
                       </span>
                       {s.title}
-                    </a>
+                    </button>
                   </li>
                 );
               })}
@@ -188,7 +191,9 @@ const SideMenu: React.FC<SideMenuProps> = ({
                       DEFAULT_RELATIONSHIP_TAB
                     )
                     : buildUrlWithParams(item.url)}
-                  className="group flex h-8 items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5"
+                  className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-[14.5px] leading-[22px] ${
+                    isMenuItemActive(item) ? 'font-medium' : 'font-normal'
+                  }`}
                 >
                   {item.icon && (
                     <Icon type={item.icon} className="pr-1.5 text-base leading-none" />
@@ -238,7 +243,9 @@ const SideMenu: React.FC<SideMenuProps> = ({
             >
               <Link
                 href={buildUrlWithParams(item.url)}
-                className="group flex h-8 items-center rounded-md px-3 py-1.5 text-sm font-normal leading-5"
+                className={`group flex h-8 items-center rounded-md px-3 py-1.5 text-[14.5px] leading-[22px] ${
+                  isActive(item.url) ? 'font-medium' : 'font-normal'
+                }`}
               >
                 <ApartmentOutlined className="pr-1.5 text-base leading-none" />
                 {t(item.titleKey)}
@@ -249,8 +256,10 @@ const SideMenu: React.FC<SideMenuProps> = ({
         {showProgress && <>{taskProgressComponent}</>}
         {showBackButton && (
           <button
+            type="button"
             className="absolute bottom-4 left-4 flex items-center py-2 rounded-md text-sm"
             onClick={onBackButtonClick}
+            aria-label={t('common.back')}
           >
             <ArrowLeftOutlined className="mr-2" />
           </button>

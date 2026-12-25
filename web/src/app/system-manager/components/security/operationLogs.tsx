@@ -255,6 +255,7 @@ const OperationLogs: React.FC = () => {
       <FilterToolbar className="w-full" contentClassName="w-full">
         <Input
           placeholder={t('system.security.operatorPlaceholder')}
+          aria-label={t('system.security.operatorPlaceholder')}
           value={filters.username}
           onChange={(e) => setFilters({ ...filters, username: e.target.value })}
           allowClear
@@ -262,6 +263,7 @@ const OperationLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.targetPlaceholder')}
+          aria-label={t('system.security.targetPlaceholder')}
           value={filters.target}
           onChange={(e) => setFilters({ ...filters, target: e.target.value })}
           allowClear
@@ -316,7 +318,7 @@ const OperationLogs: React.FC = () => {
           }}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+          <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>

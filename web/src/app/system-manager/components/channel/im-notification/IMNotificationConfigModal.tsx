@@ -105,7 +105,7 @@ const IMNotificationConfigModal: React.FC<IMNotificationConfigModalProps> = ({
   >
     <Form form={form} layout="vertical">
       <div className="mb-6">
-        <div className="mb-2 text-[16px] font-semibold text-[var(--color-text-1)]">
+        <div className="mb-2 text-[14.5px] font-semibold text-[var(--color-text-1)]">
           {t('system.channel.imNotificationPage.basicInfoTitle')}
         </div>
         <div className="mb-5 text-[13px] text-[var(--color-text-3)]">

@@ -10,7 +10,6 @@ import {
   Button,
   Spin,
   App,
-  Input,
   Drawer,
   DatePicker,
   Tabs,
@@ -26,7 +25,6 @@ import {
   FileTextOutlined,
   EditOutlined,
   ReloadOutlined,
-  SearchOutlined,
   DownloadOutlined,
   ArrowDownOutlined,
   CheckCircleFilled,
@@ -37,6 +35,7 @@ import {
   StopOutlined,
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import Permission from '@/components/permission';
 import MarkdownRenderer from '@/components/markdown';
 import ExecutionStatusBadge from '@/components/execution-status-badge';
@@ -1044,12 +1043,12 @@ const JobRecordPage = () => {
                 )}
               </div>
               <div className="flex items-center gap-2">
-                <Input
+                <KeywordSearch
+                  live
                   placeholder={t('job.searchLog')}
-                  suffix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   value={logSearch}
                   onChange={(e) => setLogSearch(e.target.value)}
-                  className="w-48"
+                  className="w-60"
                   allowClear
                 />
                 <Button

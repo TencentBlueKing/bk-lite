@@ -3,7 +3,7 @@ import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
-import { Button, Checkbox, message, Switch, Popconfirm } from 'antd';
+import { Alert, Button, Checkbox, message, Switch, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
@@ -30,7 +30,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { useCommon } from '@/app/monitor/context/common';
@@ -73,10 +73,14 @@ const Strategy: React.FC = () => {
   const policyRequestIdRef = useRef<number>(0);
   const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [enableLoading, setEnableLoading] = useState<boolean>(false);
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [objectId, setObjectId] = useState<React.Key>('');
@@ -243,7 +247,7 @@ const Strategy: React.FC = () => {
               okButtonProps={{ loading: confirmLoading }}
               onConfirm={() => deleteConfirm(record.id as React.Key)}
             >
-              <Button type="link">{t('common.delete')}</Button>
+              <Button type="link" danger>{t('common.delete')}</Button>
             </Popconfirm>
           </Permission>
         </>
@@ -307,7 +311,7 @@ const Strategy: React.FC = () => {
 
   const getParams = (text?: string, problems = problemOnly) => {
     return {
-      name: text ? '' : searchText,
+      name: text ? '' : appliedSearchRef.current,
       page: pagination.current,
       page_size: pagination.pageSize,
       monitor_object_id: objectId || '',
@@ -339,6 +343,7 @@ const Strategy: React.FC = () => {
     const currentRequestId = ++policyRequestIdRef.current;
     try {
       setTableLoading(true);
+      setListLoadError(false);
       const params = {
         ...getParams(text, problems),
         monitor_object_id: String(objectId)
@@ -348,10 +353,21 @@ const Strategy: React.FC = () => {
       });
       if (currentRequestId !== policyRequestIdRef.current) return;
       setTableData(data.items || []);
+      setListLoadError(false);
       setPagination((pre) => ({
         ...pre,
         total: data.count
       }));
+    } catch (error: any) {
+      if (currentRequestId !== policyRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === policyRequestIdRef.current) {
         setTableLoading(false);
@@ -362,6 +378,7 @@ const Strategy: React.FC = () => {
   const getObjects = async () => {
     try {
       setTreeLoading(true);
+      setTreeLoadError(false);
       const data: ObjectItem[] = await getMonitorObject({
         add_policy_count: true
       });
@@ -379,6 +396,10 @@ const Strategy: React.FC = () => {
         )
       );
       setTreeData(_treeData);
+    } catch {
+      setTreeLoadError(true);
+      setObjects([]);
+      setTreeData([]);
     } finally {
       setTreeLoading(false);
     }
@@ -432,13 +453,15 @@ const Strategy: React.FC = () => {
     }
   };
 
-  const enterText = () => {
-    getAssetInsts(objectId);
-  };
-
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts(objectId, 'clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts(objectId, value ? '' : 'clear');
   };
 
   const rowSelection = {
@@ -483,26 +506,27 @@ const Strategy: React.FC = () => {
         </ResizableSidebar>
         <div className={assetStyle.table}>
           <SearchActionBar
+            layout="split"
             searchProps={{
-              placeholder: t('common.searchPlaceHolder'),
+              placeholder: t('monitor.events.searchStrategyName'),
               allowClear: true,
               value: searchText,
-              onPressEnter: enterText,
-              onSearch: enterText,
-              onClear: clearText,
+              onSearch: submitSearch,
               onChange: (e) => setSearchText(e.target.value),
             }}
+            filters={(
+              <Checkbox
+                checked={problemOnly}
+                onChange={(event) => {
+                  setProblemOnly(event.target.checked);
+                  getAssetInsts(objectId, '', event.target.checked);
+                }}
+              >
+                {t('monitor.events.scanProblemsOnly')}
+              </Checkbox>
+            )}
             actions={(
-              <div className="flex items-center gap-3">
-                <Checkbox
-                  checked={problemOnly}
-                  onChange={(event) => {
-                    setProblemOnly(event.target.checked);
-                    getAssetInsts(objectId, '', event.target.checked);
-                  }}
-                >
-                  {t('monitor.events.scanProblemsOnly')}
-                </Checkbox>
+              <div className="flex items-center gap-2">
                 <Permission requiredPermissions={['Delete']}>
                   <Popconfirm
                     title={t('monitor.events.batchDeleteConfirm', undefined, {
@@ -528,6 +552,33 @@ const Strategy: React.FC = () => {
             )}
           />
           <div className="min-h-0 min-w-0 flex-1">
+            {treeLoadError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
+            <>
+            {listLoadError ? (
+              <Alert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => objectId && getAssetInsts(objectId)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               scroll={{ x: 'max-content' }}
               columns={columns}
@@ -538,6 +589,9 @@ const Strategy: React.FC = () => {
               onChange={handleTableChange}
               rowSelection={rowSelection}
             ></CustomTable>
+            )}
+            </>
+            )}
           </div>
         </div>
         <SelectAssets

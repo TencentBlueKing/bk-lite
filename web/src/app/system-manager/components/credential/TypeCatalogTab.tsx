@@ -230,6 +230,7 @@ const TypeCatalogTab: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <SearchActionBar
+        layout="split"
         searchProps={{
           placeholder: t('system.credential.typeSearchPlaceholder'),
           onSearch: (value) => {
@@ -297,7 +298,7 @@ const TypeCatalogTab: React.FC = () => {
       <ContentDrawer
         title={(
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-base font-semibold text-[var(--color-text-1)]">
+            <span className="text-[14.5px] font-semibold text-[var(--color-text-1)]">
               {designerReadOnly
                 ? t('system.credential.viewTypePrefix')
                 : t('system.credential.editTypePrefix')}

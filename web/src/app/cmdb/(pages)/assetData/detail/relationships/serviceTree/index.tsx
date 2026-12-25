@@ -21,7 +21,9 @@ import type { DataNode } from 'antd/es/tree';
 import { useTranslation } from '@/utils/i18n';
 import { useInstanceApi } from '@/app/cmdb/api';
 import PermissionWrapper from '@/components/permission';
+import KeywordSearch from '@/components/keyword-search';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 import usePermissions from '@/hooks/usePermissions';
 import { RACK_ROOM_ASSET_PERMISSION_PATH } from '../rackRoomEdit';
 import {
@@ -71,6 +73,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
   const [assignOpen, setAssignOpen] = useState(false);
   const [transferOpen, setTransferOpen] = useState(false);
   const [hostKeyword, setHostKeyword] = useState('');
+  const [appliedHostKeyword, setAppliedHostKeyword] = useState('');
   const [hostCandidates, setHostCandidates] = useState<HostRow[]>([]);
   const [assignPage, setAssignPage] = useState(1);
   const [assignTotal, setAssignTotal] = useState(0);
@@ -198,7 +201,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
     [hosts, selectedHosts],
   );
 
-  const searchHosts = async (page = 1, keyword = hostKeyword) => {
+  const searchHosts = async (page = 1, keyword = appliedHostKeyword) => {
     setAssignLoading(true);
     try {
       const data = await api.searchInstances({
@@ -306,6 +309,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
   const openAssign = () => {
     setAssignHostKeys([]);
     setHostKeyword('');
+    setAppliedHostKeyword('');
     setAssignPage(1);
     setAssignOpen(true);
     void searchHosts(1, '');
@@ -361,21 +365,28 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
   const treeData: DataNode[] = tree ? [toAntdTree(tree)] : [];
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden rounded border border-[var(--color-border)]">
-      <aside className="flex w-[280px] shrink-0 flex-col border-r border-[var(--color-border)] bg-[var(--color-fill-1)]">
-        <div className="border-b border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-3">
-          <div className="text-lg font-semibold leading-7">{t('Model.serviceTree')}</div>
-        </div>
+    <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
+      <ResizableSidebar
+        storageKey="cmdb.serviceTree.sidebar.width"
+        collapseStorageKey="cmdb.serviceTree.sidebar.collapsed"
+        defaultWidth={280}
+        minWidth={180}
+        maxWidth={480}
+      >
+      <aside className="flex h-full w-full flex-col border-r border-[var(--color-border)] bg-[var(--color-bg)]">
+        <SidebarToolbar className="border-b border-[var(--color-border)] bg-[var(--color-bg)] py-3 pl-3">
+          <div className="text-[14.5px] font-semibold leading-[22px]">{t('Model.serviceTree')}</div>
+        </SidebarToolbar>
         <div className="min-h-0 flex-1 overflow-auto py-2">
           <Tree
             blockNode
-            className="text-[15px] [&_.ant-tree-treenode]:w-full [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:min-w-0 [&_.ant-tree-title]:overflow-hidden"
+            className="text-[14px] [&_.ant-tree-treenode]:w-full [&_.ant-tree-node-content-wrapper]:min-w-0 [&_.ant-tree-node-content-wrapper]:flex-1 [&_.ant-tree-node-content-wrapper]:overflow-hidden [&_.ant-tree-title]:block [&_.ant-tree-title]:min-w-0 [&_.ant-tree-title]:overflow-hidden [&_.ant-tree-node-selected_.ant-tree-title]:font-medium"
             selectedKeys={[selectedKey]}
             expandedKeys={expandedKeys}
             onExpand={(keys) => setExpandedKeys(keys.map(String))}
             treeData={treeData}
             titleRender={(node: any) => (
-              <span className="flex w-full min-w-0 items-center gap-2 text-[15px] leading-5">
+              <span className={`flex w-full min-w-0 items-center gap-2 text-[14px] leading-5 ${String(node.key) === selectedKey ? 'font-medium' : 'font-normal'}`}>
                 <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${
                     node.kind === 'system'
                       ? 'bg-[var(--color-primary)]'
@@ -384,11 +395,11 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
                         : 'bg-[var(--color-success)]'
                   }`} />
                 <EllipsisWithTooltip
-                  className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[15px] leading-5"
+                  className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[14px] leading-5"
                   text={String(node.title || '')}
                   getPopupContainer={() => document.body}
                 />
-                <span className="ml-auto shrink-0 text-xs text-[var(--color-text-3)]">{node.host_count}</span>
+                <span className="ml-auto shrink-0 text-xs font-normal text-[var(--color-text-3)]">{node.host_count}</span>
               </span>
             )}
             onSelect={(keys) => {
@@ -401,10 +412,11 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
           />
         </div>
       </aside>
+      </ResizableSidebar>
       <section className="flex min-w-0 flex-1 flex-col bg-[var(--color-bg)]">
         <div className="flex items-start justify-between gap-3 border-b border-[var(--color-border)] px-4 py-3">
           <div>
-            <h2 className="m-0 text-base font-semibold">{selected?.inst_name || '-'}</h2>
+            <h2 className="m-0 text-[14.5px] font-semibold">{selected?.inst_name || '-'}</h2>
             <div className="text-xs text-[var(--color-text-3)]">
               {kindLabel(currentKind, selected?.model_name)}
             </div>
@@ -545,14 +557,16 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
         width={720}
         classNames={{ body: 'flex h-[520px] flex-col overflow-hidden' }}
       >
-        <Input.Search
-          className="mb-3"
+        <KeywordSearch
+          className="mb-3 w-60"
           value={hostKeyword}
           allowClear
           placeholder={t('Model.serviceTreeSearchHost')}
+          aria-label={t('Model.serviceTreeSearchHost')}
           onChange={(event) => setHostKeyword(event.target.value)}
           onSearch={(value) => {
             setHostKeyword(value);
+            setAppliedHostKeyword(value);
             void searchHosts(1, value);
           }}
         />

@@ -69,10 +69,11 @@ describe('监控对象树空模型显隐', () => {
     const user = userEvent.setup();
     render(<TreeSelector data={countedTree} />);
 
-    const toggle = await screen.findByRole('switch', { name: 'common.showEmptyModel' });
+    const toggle = await screen.findByRole('switch', { name: 'common.showEmptyItems' });
     expect(toggle.getAttribute('aria-checked')).toBe('true');
     expect(screen.getByText('进程')).toBeTruthy();
     expect(screen.getByText('数据库')).toBeTruthy();
+    expect(screen.getByText('common.showEmptyItems')).toBeTruthy();
 
     await user.click(toggle);
 
@@ -81,9 +82,10 @@ describe('监控对象树空模型显隐', () => {
     expect(screen.queryByText('数据库')).toBeNull();
     expect(screen.queryByText('MySQL')).toBeNull();
     expect(screen.getByText('主机')).toBeTruthy();
-    expect(screen.getByRole('switch', { name: 'common.hideEmptyModel' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByRole('switch', { name: 'common.showEmptyItems' }).getAttribute('aria-checked')).toBe('false');
+    expect(screen.getByText('common.showEmptyItems')).toBeTruthy();
 
-    await user.click(screen.getByText('common.hideEmptyModel'));
+    await user.click(screen.getByText('common.showEmptyItems'));
 
     expect(localStorage.getItem(MONITOR_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY)).toBe('false');
     expect(screen.getByText('进程')).toBeTruthy();
@@ -94,7 +96,7 @@ describe('监控对象树空模型显隐', () => {
     localStorage.setItem(MONITOR_OBJECT_TREE_HIDE_EMPTY_MODEL_KEY, 'true');
     render(<TreeSelector data={countedTree} />);
 
-    expect(await screen.findByRole('switch', { name: 'common.hideEmptyModel' })).toBeTruthy();
+    expect(await screen.findByRole('switch', { name: 'common.showEmptyItems' })).toBeTruthy();
     expect(screen.getByText('主机')).toBeTruthy();
     expect(screen.queryByText('进程')).toBeNull();
     expect(screen.queryByText('MySQL')).toBeNull();
@@ -104,9 +106,9 @@ describe('监控对象树空模型显隐', () => {
     const user = userEvent.setup();
     render(<TreeSelector data={countedTree} />);
 
-    const toggle = await screen.findByRole('switch', { name: 'common.showEmptyModel' });
+    const toggle = await screen.findByRole('switch', { name: 'common.showEmptyItems' });
     await user.click(toggle);
-    const input = screen.getByPlaceholderText('common.searchPlaceHolder');
+    const input = screen.getByPlaceholderText('monitor.object.searchObject');
     await user.type(input, 'MySQL{Enter}');
 
     expect(screen.queryByText('MySQL')).toBeNull();

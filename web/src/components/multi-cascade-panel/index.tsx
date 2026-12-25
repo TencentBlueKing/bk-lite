@@ -4,8 +4,9 @@
  */
 
 import React, { useState, useMemo, useCallback, useEffect } from 'react';
-import { Checkbox, Input } from 'antd';
-import { RightOutlined, SearchOutlined } from '@ant-design/icons';
+import { Checkbox } from 'antd';
+import { RightOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import type { CheckboxChangeEvent } from 'antd/lib/checkbox';
 
 export interface CascadeNode {
@@ -331,13 +332,14 @@ const MultiCascadePanel: React.FC<MultiCascadePanelProps> = ({
     <div className="multi-cascade-panel bg-[var(--color-bg)]">
       {searchable && (
         <div className="border-b border-[var(--color-border)] px-2 py-1">
-          <Input
+          <KeywordSearch
             size="small"
             variant="borderless"
-            prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
             placeholder={searchPlaceholder}
+            aria-label={searchPlaceholder}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
+            onSearch={setSearchText}
             allowClear
           />
         </div>

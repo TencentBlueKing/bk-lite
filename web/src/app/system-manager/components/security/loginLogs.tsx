@@ -193,6 +193,7 @@ const UserLoginLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.loginAccountPlaceholder')}
+          aria-label={t('system.security.loginAccountPlaceholder')}
           className="w-48"
           allowClear
           value={filters.username}
@@ -200,6 +201,7 @@ const UserLoginLogs: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.sourceIpPlaceholder')}
+          aria-label={t('system.security.sourceIpPlaceholder')}
           className="w-48"
           allowClear
           value={filters.source_ip}
@@ -217,7 +219,7 @@ const UserLoginLogs: React.FC = () => {
           }}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+          <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>

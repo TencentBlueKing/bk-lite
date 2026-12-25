@@ -22,6 +22,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import OperateDrawer from '@/components/operate-drawer';
 import PatchDeletePopconfirm from '@/app/patch-manager/components/delete-popconfirm';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import {
@@ -854,14 +855,13 @@ export default function TargetPage() {
     <div className="flex min-h-0 flex-1 flex-col rounded-[10px] border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
       <FilterToolbar align="between">
         <Space>
-          <Input.Search
+          <KeywordSearch
             placeholder="IP"
-            className="w-[200px]"
+            className="w-60"
             value={ipQuery}
             onChange={(e) => setIpQuery(e.target.value)}
             onSearch={(v) => loadData(1, pagination.pageSize, { ip: v || null })}
             allowClear
-            enterButton
           />
           <Select
             placeholder={t('patchManager.targetPage.baseline')}
@@ -1170,14 +1170,13 @@ export default function TargetPage() {
           <LinkOutlined className="shrink-0 text-[var(--color-primary)]" />
           {t('patchManager.targetPage.nodeImportHelp')}
         </div>
-        <Input.Search
+        <KeywordSearch
           placeholder={t('patchManager.targetPage.searchHost')}
           value={nodeSearch}
           onSearch={(v) => { setNodePagination((p) => ({ ...p, current: 1 })); loadNodeList(1, nodePagination.pageSize, v); }}
           onChange={(e) => setNodeSearch(e.target.value)}
-          className="mb-3 w-[360px] max-w-full"
+          className="mb-3 w-60"
           allowClear
-          enterButton
         />
         <DualSelector
           rowKey="id"

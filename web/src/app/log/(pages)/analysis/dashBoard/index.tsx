@@ -472,7 +472,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           <div className="w-full overflow-x-auto rounded-2xl border border-[var(--color-border-2)] bg-[var(--color-bg-1)]/95 px-4 py-3">
             <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
               {selectedDashboard && (
-                <h2 className="whitespace-nowrap text-xl font-semibold text-[var(--color-text-1)]">
+                <h2 className="whitespace-nowrap text-base font-semibold leading-[22px] text-[var(--color-text-1)]">
                   {getDashboardTitle(
                     selectedDashboardTitle || selectedDashboard.name
                   )}
@@ -513,12 +513,12 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
 
             <div className="mt-4 flex min-w-0 flex-wrap items-end justify-between gap-3">
               <div className="flex min-w-0 flex-wrap gap-2">
-                <div className="w-[200px] max-w-full">
-                  <div className="mb-1 text-xs font-medium text-[var(--color-text-3)]">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="shrink-0 text-xs font-medium text-[var(--color-text-3)]">
                     {t('log.integration.logGroup')}
-                  </div>
+                  </span>
                   <Select
-                    className="w-full"
+                    className="w-[200px] max-w-full"
                     loading={pageLoading}
                     showSearch
                     mode="multiple"
@@ -536,12 +536,12 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
                 </div>
 
                 {showInstanceFilter && (
-                  <div className="w-[200px] max-w-full">
-                    <div className="mb-1 text-xs font-medium text-[var(--color-text-3)]">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="shrink-0 text-xs font-medium text-[var(--color-text-3)]">
                       {t('log.instance')}
-                    </div>
+                    </span>
                     <Select
-                      className="w-full"
+                      className="w-[200px] max-w-full"
                       loading={instanceLoading}
                       showSearch
                       mode="multiple"

@@ -10,9 +10,10 @@ import dayjs from 'dayjs';
 import type { Pagination } from '@/types';
 import CustomTable from '@/components/custom-table';
 import TopSection from '@/components/top-section';
-import SearchActionBar from '@/components/search-action-bar';
+import KeywordSearch from '@/components/keyword-search';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import { Select, DatePicker, message, Button } from 'antd';
+import { Select, DatePicker, message, Button, Alert } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useCmdbUserList } from '@/app/cmdb/context/common';
@@ -61,7 +62,7 @@ const OperationLog: React.FC = () => {
   const [exporting, setExporting] = useState<boolean>(false);
   const [columns, setColumns] = useState<any[]>([]);
   const [scenarioEnum, setScenarioEnum] = useState<Record<string, string>>({});
-  const { filters, handleFilterChange, load, tableProps, searchProps } =
+  const { filters, handleFilterChange, load, loadError, tableProps, searchProps } =
     useOperationLogTable<ListItem, Filters>(
       {
         operator: undefined,
@@ -184,13 +185,22 @@ const OperationLog: React.FC = () => {
   return (
     <div className={styles.container}>
       <TopSection
+        className="mb-3"
         title={t('OperationLog.title')}
         content={t('OperationLog.description')}
       />
       <div className={styles.content}>
-        <SearchActionBar
-          filters={(
+        <ToolbarSplitShell
+          leadingClassName="gap-2"
+          leading={(
             <>
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('OperationLog.searchPlaceholder')}
+                aria-label={t('OperationLog.searchPlaceholder')}
+                {...searchProps}
+              />
               <Select
                 allowClear
                 showSearch
@@ -229,19 +239,14 @@ const OperationLog: React.FC = () => {
                 maxTagCount="responsive"
               />
               <DatePicker.RangePicker
-                style={{ width: 380 }}
+                style={{ width: 280 }}
                 showTime
                 value={filters.dateRange}
                 onChange={(dates) => handleFilterChange('dateRange', dates)}
               />
             </>
           )}
-          searchProps={{
-            allowClear: true,
-            placeholder: t('OperationLog.summary'),
-            ...searchProps,
-          }}
-          actions={(
+          trailing={(
             <Button
               icon={<DownloadOutlined />}
               loading={exporting}
@@ -251,13 +256,28 @@ const OperationLog: React.FC = () => {
             </Button>
           )}
         />
-        <CustomTable
-          size="middle"
-          rowKey="id"
-          columns={columns}
-          {...tableProps}
-          scroll={{ y: 'calc(100vh - 471px)' }}
-        />
+        {loadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => void load()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {loadError && tableProps.dataSource.length === 0 ? null : (
+          <CustomTable
+            size="middle"
+            rowKey="id"
+            columns={columns}
+            {...tableProps}
+            scroll={{ y: 'calc(100vh - 471px)' }}
+          />
+        )}
       </div>
     </div>
   );

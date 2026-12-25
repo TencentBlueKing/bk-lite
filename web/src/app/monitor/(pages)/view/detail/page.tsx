@@ -16,6 +16,7 @@ import {
 } from '@/app/monitor/dashboards/shared/utils/content-i18n';
 import { resolveDashboardInstanceIdentity } from '@/app/monitor/dashboards/shared/utils/instance';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 
 const ViewDetail = () => {
   const { t } = useTranslation();
@@ -52,30 +53,41 @@ const ViewDetail = () => {
 
   return (
     <div className={detailStyle.detail}>
+      <ResizableSidebar
+        storageKey="monitor.view.detail.sidebar.width"
+        collapseStorageKey="monitor.view.detail.sidebarCollapsed"
+        defaultWidth={200}
+        minWidth={180}
+        maxWidth={360}
+      >
       <div className={detailStyle.leftSide}>
         <div className={detailStyle.topIntro}>
-          <div className="w-[40px] h-[40px] mr-[10px] min-w-[40px] rounded flex items-center justify-center bg-[var(--color-fill-2)]">
-            <img
-              src={`/assets/icons/${icon || 'cc-default_默认'}.svg`}
-              alt={monitorObjDisplayName || monitorObjectName || 'icon'}
-              className="w-7 h-7"
-              onError={(e) => {
-                (e.target as HTMLImageElement).src =
-                  '/assets/icons/cc-default_默认.svg';
-              }}
-            />
-          </div>
-          <span className="flex items-center">
-            <span
-              className="w-[140px] hide-text"
-              title={`${monitorObjDisplayName} - ${desc}`}
-            >
-              {monitorObjDisplayName} -
-              <span className="text-[12px] text-[var(--color-text-3)] ml-[4px]">
-                {desc}
+          <SidebarToolbar className="w-full">
+            <div className="flex min-w-0 items-center">
+              <div className="w-[40px] h-[40px] mr-[10px] min-w-[40px] rounded flex items-center justify-center bg-[var(--color-fill-2)]">
+                <img
+                  src={`/assets/icons/${icon || 'cc-default_默认'}.svg`}
+                  alt={monitorObjDisplayName || monitorObjectName || 'icon'}
+                  className="w-7 h-7"
+                  onError={(e) => {
+                    (e.target as HTMLImageElement).src =
+                      '/assets/icons/cc-default_默认.svg';
+                  }}
+                />
+              </div>
+              <span className="flex min-w-0 flex-1 items-center">
+                <span
+                  className="min-w-0 flex-1 hide-text"
+                  title={`${monitorObjDisplayName} - ${desc}`}
+                >
+                  {monitorObjDisplayName} -
+                  <span className="text-[12px] text-[var(--color-text-3)] ml-[4px]">
+                    {desc}
+                  </span>
+                </span>
               </span>
-            </span>
-          </span>
+            </div>
+          </SidebarToolbar>
         </div>
         <div className={detailStyle.menu}>
           <Segmented
@@ -90,6 +102,7 @@ const ViewDetail = () => {
           />
         </div>
       </div>
+      </ResizableSidebar>
       <div className={detailStyle.rightSide}>
         <div className={detailStyle.rightHeader}>
           <Breadcrumb items={breadcrumbItems} />

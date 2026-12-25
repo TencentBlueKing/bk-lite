@@ -120,10 +120,12 @@ const Information: React.FC<InformationProps> = ({
         <Descriptions.Item label={t('monitor.events.level')}>
           <div
             className={informationStyle.level}
-            style={{
-              borderLeft: `4px solid ${LEVEL_MAP[formData.level]}`
-            }}
           >
+            <span
+              aria-hidden="true"
+              className="inline-block h-2 w-2 shrink-0 rounded-full"
+              style={{ background: LEVEL_MAP[formData.level] as string }}
+            />
             <span
               style={{
                 color: LEVEL_MAP[formData.level] as string
@@ -177,7 +179,7 @@ const Information: React.FC<InformationProps> = ({
             </span>
             <a
               href="#"
-              className="text-blue-500 ml-2"
+              className="ml-2 text-[var(--color-link)]"
               onClick={() => checkDetail(formData)}
             >
               {t('common.more')}
@@ -298,7 +300,7 @@ const Information: React.FC<InformationProps> = ({
       <div className="mt-4">
         {formData.policy?.query_condition?.type === 'pmq' ? (
           <div>
-            <h3 className="font-[600] text-[16px] mb-[15px]">
+            <h3 className="font-[600] text-[14.5px] mb-[15px]">
               {t('monitor.events.message')}
             </h3>
             <div className="leading-[24px]">
@@ -320,7 +322,7 @@ const Information: React.FC<InformationProps> = ({
           </div>
         ) : (
           <div>
-            <h3 className="font-[600] text-[16px] mb-[15px]">
+            <h3 className="font-[600] text-[14.5px] mb-[15px]">
               {t('monitor.views.indexView')}
             </h3>
             {conditionCharts.length ? null : (

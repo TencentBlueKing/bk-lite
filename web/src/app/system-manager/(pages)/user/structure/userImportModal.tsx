@@ -242,7 +242,7 @@ const UserImportModal = forwardRef<UserImportModalRef, UserImportModalProps>(({ 
                 <ExclamationCircleFilled aria-hidden className="text-[16px] text-[var(--color-warning)]" />
               )}
               <div className="min-w-0">
-                <div className="text-[14px] font-semibold leading-normal text-[var(--color-text-1)]">
+                <div className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                   {noneImported ? t('system.user.import.noneImported') : t('system.user.import.partialTitle')}
                 </div>
                 <div className="mt-1 min-w-0 break-all text-[12px] font-medium tabular-nums leading-normal text-[var(--color-text-3)]">
@@ -266,7 +266,7 @@ const UserImportModal = forwardRef<UserImportModalRef, UserImportModalProps>(({ 
             <div className="divide-y divide-[var(--color-border)]">
               {failureGroups.map((group) => (
                 <section key={group.message} className="py-4 first:pt-0 last:pb-0">
-                  <h3 className="mb-2 mt-0 text-[14px] font-semibold leading-normal text-[var(--color-text-1)]">
+                  <h3 className="mb-2 mt-0 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
                     {group.message}
                   </h3>
                   <ul className="m-0 list-none space-y-1 p-0">

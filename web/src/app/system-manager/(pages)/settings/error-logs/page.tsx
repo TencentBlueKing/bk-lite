@@ -183,10 +183,11 @@ const ErrorLogsPage: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col h-full w-full bg-[var(--color-bg)] p-4 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full flex-col overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
       <FilterToolbar className="w-full" contentClassName="w-full">
         <Input
-          placeholder={t('system.security.errorKeywordPlaceholder')}
+          placeholder={t('common.searchKeywordPlaceholder')}
+          aria-label={t('common.searchKeywordPlaceholder')}
           value={filters.keyword}
           onChange={(e) => setFilters({ ...filters, keyword: e.target.value })}
           allowClear
@@ -194,6 +195,7 @@ const ErrorLogsPage: React.FC = () => {
         />
         <Input
           placeholder={t('system.security.relatedUserPlaceholder')}
+          aria-label={t('system.security.relatedUserPlaceholder')}
           value={filters.username}
           onChange={(e) => setFilters({ ...filters, username: e.target.value })}
           allowClear
@@ -224,7 +226,7 @@ const ErrorLogsPage: React.FC = () => {
           }}
         />
         <div className="flex shrink-0 items-center gap-2">
-          <Button type="primary" icon={<SearchOutlined />} onClick={handleSearch}>
+          <Button icon={<SearchOutlined />} onClick={handleSearch}>
             {t('common.search')}
           </Button>
           <Button icon={<ReloadOutlined />} onClick={handleReset}>

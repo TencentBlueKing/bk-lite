@@ -4,12 +4,14 @@ import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  Alert as AntAlert,
   Button,
   Select,
   Tabs,
   Spin,
   Tooltip,
-  Checkbox
+  Checkbox,
+  Switch
 } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
 import { StatusToneBadge, type StatusTone } from '@/app/monitor/utils/statusTone';
@@ -34,7 +36,6 @@ import {
 import { FiltersConfig } from '@/app/monitor/types/event';
 import CustomTable from '@/components/custom-table';
 import TimeSelector from '@/components/time-selector';
-import Collapse from '@/components/collapse';
 import StackedBarChart from '@/app/monitor/components/charts/stackedBarChart';
 import AlertDetail from './alertDetail';
 import AlertHandlerActions from './alertHandlerActions';
@@ -52,7 +53,7 @@ import alertStyle from './index.module.scss';
 import { LEVEL_MAP } from '@/app/monitor/constants';
 import useMonitorApi from '@/app/monitor/api/index';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { cloneDeep } from 'lodash';
 import UserAvatar from '@/components/user-avatar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -98,9 +99,10 @@ const Alert: React.FC = () => {
   const detailRef = useRef<ModalRef>(null);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const {
     tableData, chartData, tableLoading, chartLoading,
-    pagination, setPagination, runTable, runChart, cancelAllRequests
+    pagination, setPagination, runTable, runChart, listLoadError, cancelAllRequests
   } = useAlertList<TableDataItem, Record<string, any>>();
   const [frequence, setFrequence] = useState<number>(0);
   const router = useRouter();
@@ -141,6 +143,7 @@ const Alert: React.FC = () => {
     save: saveChartHabit
   });
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
@@ -322,7 +325,10 @@ const Alert: React.FC = () => {
     frequence,
     timeValues,
     objectId,
-    searchText,
+    activeTab,
+    filters,
+    myAlert,
+    appliedSearch,
     pagination.current,
     pagination.pageSize,
     instanceIdFilter,
@@ -362,12 +368,14 @@ const Alert: React.FC = () => {
     };
     setFilters(filtersConfig);
     setSearchText('');
-    getAssetInsts('refresh', { tab: val, filtersConfig, text: 'clear' });
+    setAppliedSearch('');
+    getAssetInsts('refresh', { tab: val, filtersConfig, text: '' });
     getChartData('refresh', { tab: val, filtersConfig });
   };
 
   const getObjects = async () => {
     setTreeLoading(true);
+    setTreeLoadError(false);
     try {
       const data: ObjectItem[] = await getMonitorObject({
         add_policy_count: true
@@ -387,6 +395,10 @@ const Alert: React.FC = () => {
           'all'
         )
       );
+    } catch {
+      setTreeLoadError(true);
+      setObjects([]);
+      setTreeData([]);
     } finally {
       setTreeLoading(false);
     }
@@ -417,7 +429,7 @@ const Alert: React.FC = () => {
       mine: extra?.myAlert ?? myAlert,
       recentTimeRange: getRecentTimeRange(timeValues),
       objectId,
-      searchText,
+      searchText: extra?.text ?? appliedSearch,
       page: pagination.current,
       pageSize: pagination.pageSize,
       instanceId: instanceIdFilter,
@@ -435,11 +447,7 @@ const Alert: React.FC = () => {
 
   const getAssetInsts = (type: AlertRefresh, extra?: AlertRefreshOptions) => runTable(
     type,
-    () => {
-      const params = getParams(extra);
-      if (extra?.text === 'clear') params.content = '';
-      return params;
-    },
+    () => getParams(extra),
     (params, signal) => getMonitorAlert(params, { signal }),
     (data) => ({ rows: data.results || [], total: data.count || 0 })
   );
@@ -577,7 +585,12 @@ const Alert: React.FC = () => {
 
   const handleSearch = (text: string) => {
     setSearchText(text);
-    getAssetInsts('refresh', { text: text || 'clear' });
+    setAppliedSearch(text);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts('refresh', { text });
   };
 
   const handleObjectChange = async (id: string) => {
@@ -601,14 +614,15 @@ const Alert: React.FC = () => {
           </div>
         </ResizableSidebar>
         <div className={alertStyle.alarmList}>
+          <div className={alertStyle.searchPanel}>
           <Tabs className="shrink-0" activeKey={activeTab} items={tabs} onChange={changeTab} />
           <div className={alertStyle.searchCondition}>
-            <div className="mb-[10px]">
-              {t('monitor.search.searchCriteria')}
-            </div>
             <div className={alertStyle.condition}>
-              <ul className="flex">
-                <li className="mr-[8px]">
+              <ul className="flex min-w-0 flex-1 items-center">
+                <li className="mr-3 shrink-0 font-medium">
+                  {t('monitor.search.searchCriteria')}
+                </li>
+                <li className="mr-[8px] flex items-center">
                   <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
                     {t('monitor.events.level')}
                   </span>
@@ -640,7 +654,7 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li className="mr-[8px]">
+                <li className="mr-[8px] flex items-center">
                   <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
                     {t('monitor.events.state')}
                   </span>
@@ -691,39 +705,51 @@ const Alert: React.FC = () => {
               />
             </div>
           </div>
-          <Spin spinning={chartLoading}>
+          </div>
+          <Spin spinning={chartLoading} wrapperClassName="shrink-0">
             <div className={alertStyle.chartWrapper}>
-              <Collapse
-                title={t('monitor.events.distributionMap')}
-                icon={
+              <div className={alertStyle.chartHeader}>
+                <span className="inline-flex items-center gap-1 text-[14px] text-[var(--color-text-1)]">
+                  <span className="font-semibold">{t('monitor.events.distributionMap')}</span>
                   <Tooltip
                     placement="top"
                     title={t(`monitor.events.${activeTab}MapTips`)}
                   >
-                    <span className="cursor-pointer">
+                    <button
+                      type="button"
+                      className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 leading-none text-[var(--color-text-3)]"
+                      aria-label={t(`monitor.events.${activeTab}MapTips`)}
+                    >
                       <Icon
                         type="a-shuoming2"
-                        className="text-[14px] text-[var(--color-text-3)]"
+                        className="text-[14px]"
                       />
-                    </span>
+                    </button>
                   </Tooltip>
-                }
-                isOpen={chartExpanded}
-                onToggle={onChartToggle}
-              >
+                </span>
+                <Switch
+                  size="small"
+                  aria-label={t('monitor.events.distributionMap')}
+                  checked={chartExpanded}
+                  onChange={onChartToggle}
+                />
+              </div>
+              {chartExpanded ? (
                 <div className={alertStyle.chart}>
                   <StackedBarChart data={chartData} colors={LEVEL_MAP as any} />
                 </div>
-              </Collapse>
+              ) : null}
             </div>
           </Spin>
+          <div className={alertStyle.tablePanel}>
           <div className={alertStyle.table}>
             <SearchActionBar
+              layout="split"
               spacing="flush"
-              className="mb-[10px]"
+              className="mb-4"
               searchProps={{
                 allowClear: true,
-                placeholder: t('common.searchPlaceHolder'),
+                placeholder: t('monitor.events.searchAlertContent'),
                 value: searchText,
                 onChange: (e) => setSearchText(e.target.value),
                 onSearch: handleSearch,
@@ -743,6 +769,33 @@ const Alert: React.FC = () => {
               )}
             />
             <div className="min-h-0 flex-1 overflow-hidden">
+            {treeLoadError ? (
+              <AntAlert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
+            <>
+            {listLoadError ? (
+              <AntAlert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts('refresh')}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               className="w-full"
               columns={columns}
@@ -752,7 +805,11 @@ const Alert: React.FC = () => {
               rowKey="id"
               onChange={(next: typeof pagination) => setPagination(next)}
             />
+            )}
+            </>
+            )}
             </div>
+          </div>
           </div>
         </div>
       </div>

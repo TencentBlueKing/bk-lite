@@ -2,8 +2,7 @@
 import PermissionButton from '@/components/permission/PermissionButton';
 import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
-import { Input, Button, Popconfirm, message, TablePaginationConfig } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Popconfirm, message, TablePaginationConfig } from 'antd';
 import TopSection from '@/components/top-section';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
@@ -12,8 +11,7 @@ import QuotaModal from './quotaModal';
 import { useQuotaApi } from '@/app/opspilot/api/settings';
 import { QuotaFormValues } from '@/app/opspilot/types/settings';
 import { ColumnsType } from 'antd/es/table';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface QuotaRecord {
   id: number;
@@ -163,10 +161,9 @@ const QuotaManagementPage: React.FC = () => {
         </div>
         <div className="p-4 rounded-md bg-[var(--color-bg)]">
           <div className="flex justify-end mb-4">
-            <Search
-              placeholder={`${t('common.search')}...`}
+            <KeywordSearch
+              placeholder={t('common.search')}
               onSearch={handleSearch}
-              enterButton={<SearchOutlined />}
               className="mr-2 w-60"
               onChange={(e) => setSearchKey(e.target.value)}
             />

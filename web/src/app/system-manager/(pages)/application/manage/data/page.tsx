@@ -251,12 +251,8 @@ const DataManagement: React.FC = () => {
     <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
       <SearchActionBar
         key={clientId || 'none'}
-        searchProps={{
-          placeholder: t('system.data.searchRuleName', '搜索规则名称'),
-          defaultValue: search,
-          onSearch: handleSearch,
-        }}
-        filters={(
+        layout="split"
+        scope={(
           <TreeSelect
             allowClear
             className="w-44"
@@ -269,6 +265,11 @@ const DataManagement: React.FC = () => {
             onChange={(value) => handleGroupFilter(value || '')}
           />
         )}
+        searchProps={{
+          placeholder: t('system.data.searchRuleName', '搜索规则名称'),
+          defaultValue: search,
+          onSearch: handleSearch,
+        }}
         actions={(
           <PermissionWrapper requiredPermissions={['Add']}>
             <Button

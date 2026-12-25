@@ -30,6 +30,7 @@ import { PlusOutlined, MinusOutlined, CloseOutlined } from '@ant-design/icons';
 import { required } from '@/utils/formRules';
 import { useCommon } from '@/app/monitor/context/common';
 import OperateModal from '@/components/operate-modal';
+import KeywordSearch from '@/components/keyword-search';
 import type { FormInstance } from 'antd';
 import useApiClient, { HandledRequestError } from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
@@ -832,12 +833,14 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
 
     const metricPickerContent = (
       <div className="w-[min(520px,80vw)] min-w-[280px]">
-        <Input
+        <KeywordSearch
           allowClear
           value={metricSearch}
           placeholder={t('monitor.integrations.searchMetricNamePlaceholder')}
+          aria-label={t('monitor.integrations.searchMetricNamePlaceholder')}
           onChange={(e) => handleMetricSearch(e.target.value)}
-          className="mb-2"
+          onSearch={(value) => handleMetricSearch(value)}
+          className="mb-2 w-60"
         />
         <p className="mb-2 text-xs leading-5 text-[var(--color-text-3)]">
           {t('monitor.integrations.selectMetricRawOnlyHint')}

@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Popconfirm, Select, Switch, type TableColumnsType } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { Button, Empty, Popconfirm, Select, Switch, type TableColumnsType } from 'antd';
 
 import { useRumQueries, type RumMonitorItem } from '@/app/rum/api';
+import KeywordSearch from '@/components/keyword-search';
 import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
@@ -327,6 +328,14 @@ export default function RumMonitorsPage() {
             spacing="flush"
             trailing={
               <>
+                <KeywordSearch
+                  live
+                  allowClear
+                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略')}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="w-60"
+                />
                 <Select
                   allowClear
                   placeholder={t('rum.filter.allApps', '全部应用')}
@@ -334,14 +343,6 @@ export default function RumMonitorsPage() {
                   onChange={(val) => setSelectedApp(val || '')}
                   className="min-w-40 w-44"
                   options={appOptions}
-                />
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略…')}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  className="!h-8 w-60 !items-center !py-0"
                 />
                 <RumPermission resource="monitors" action="Operate">
                   <Button

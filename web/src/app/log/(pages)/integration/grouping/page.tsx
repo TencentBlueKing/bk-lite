@@ -2,7 +2,7 @@
 import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
-import { Button, message, Popconfirm } from 'antd';
+import { Alert, Button, message, Popconfirm } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
@@ -41,9 +41,11 @@ const Grouping = () => {
   const instanceRef = useRef<ModalRef>(null);
   const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [pageLoading, setPageLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [confirmLoading, setConfirmLoading] = useState(false);
   const [fields, setFields] = useState<string[]>([]);
   const [fieldSource, setFieldSource] =
@@ -125,7 +127,7 @@ const Grouping = () => {
 
   useEffect(() => {
     if (!isLoading) {
-      getLogGroups(searchText);
+      getLogGroups(appliedSearch);
     }
   }, [pagination.current, pagination.pageSize]);
 
@@ -139,7 +141,7 @@ const Grouping = () => {
     setPageLoading(true);
     Promise.all([
       getCollectTypeList(),
-      getLogGroups(searchText, 'init')
+      getLogGroups(appliedSearch, 'init')
     ]).finally(() => {
       setPageLoading(false);
     });
@@ -181,6 +183,7 @@ const Grouping = () => {
   const getLogGroups = async (val: string, type?: string) => {
     try {
       setTableLoading(type !== 'init');
+      setListLoadError(false);
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
@@ -188,10 +191,13 @@ const Grouping = () => {
       };
       const data = await getLogStreams(params);
       setTableData(data?.items || []);
+      setListLoadError(false);
       setPagination((prev: Pagination) => ({
         ...prev,
         total: data?.count || 0
       }));
+    } catch {
+      setListLoadError(true);
     } finally {
       setTableLoading(false);
     }
@@ -209,11 +215,16 @@ const Grouping = () => {
   };
 
   const onRefresh = () => {
-    getLogGroups(searchText);
+    getLogGroups(appliedSearch);
   };
 
   const handleSearch = (val: string) => {
     setSearchText(val);
+    setAppliedSearch(val);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
     getLogGroups(val);
   };
 
@@ -222,8 +233,7 @@ const Grouping = () => {
       <SearchActionBar
         searchProps={{
           allowClear: true,
-          enterButton: true,
-          placeholder: t('common.searchPlaceHolder'),
+          placeholder: t('common.search'),
           value: searchText,
           onChange: (e) => setSearchText(e.target.value),
           onSearch: handleSearch,
@@ -243,6 +253,20 @@ const Grouping = () => {
           </>
         )}
       />
+      {listLoadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => getLogGroups(appliedSearch)}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {listLoadError && !tableData.length ? null : (
       <CustomTable
         scroll={{ y: 'calc(100vh - 301px)', x: 'max-content' }}
         columns={columns}
@@ -252,6 +276,7 @@ const Grouping = () => {
         rowKey="id"
         onChange={handleTableChange}
       ></CustomTable>
+      )}
       <EditInstance
         ref={instanceRef}
         fields={fields}

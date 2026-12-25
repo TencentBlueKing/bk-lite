@@ -2,8 +2,8 @@
 
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
-import { Input, Button, Table, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Table, Tag } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 const fullData = [
@@ -64,19 +64,20 @@ const FullCollection: React.FC = () => {
     },
   ];
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
         <div className="mb-4 flex justify-between items-center flex-shrink-0">
-          <Input
+          <KeywordSearch
             placeholder={t('Collection.inputTaskPlaceholder')}
-            prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-            className="max-w-md"
+            aria-label={t('Collection.inputTaskPlaceholder')}
+            className="w-60"
+            allowClear
           />
           <Button type="primary" className="!rounded-button whitespace-nowrap">
             {t('Collection.addTaskTitle')}
           </Button>
         </div>
-        <div className="rounded-lg shadow-sm flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto">
           <Table
             columns={fullColumns}
             dataSource={fullData}

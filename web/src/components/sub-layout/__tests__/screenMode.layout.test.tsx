@@ -21,15 +21,17 @@ vi.mock('next/link', () => ({
     href,
     children,
     legacyBehavior,
+    className,
   }: {
     href: string;
     children: React.ReactNode;
     legacyBehavior?: boolean;
+    className?: string;
   }) => {
     if (legacyBehavior && React.isValidElement(children)) {
       return React.cloneElement(children as React.ReactElement<{ href?: string }>, { href });
     }
-    return <a href={href}>{children}</a>;
+    return <a href={href} className={className}>{children}</a>;
   },
 }));
 
@@ -39,6 +41,10 @@ vi.mock('@/context/permissions', () => ({
 
 vi.mock('@/components/icon', () => ({
   default: ({ type }: { type: string }) => <span data-testid={`icon-${type}`} />,
+}));
+
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({ t: (key: string) => key }),
 }));
 
 const MENU_ITEMS: MenuItem[] = [
@@ -100,7 +106,14 @@ describe.each(layouts)('%s screen mode', (_label, Layout) => {
     );
 
     expect(await screen.findByRole('link', { name: /配置/ })).not.toBeNull();
+    expect(screen.getByRole('link', { name: /配置/ }).className).toContain('text-[14.5px]');
     expect(screen.getByRole('link', { name: /指标/ })).not.toBeNull();
+    expect(screen.getByRole('link', { name: /指标/ }).className).toContain('text-[14.5px]');
+    expect(screen.getByRole('link', { name: /指标/ }).className).toContain('font-normal');
+    if (_label === 'sub-layout') {
+      expect(screen.getByRole('link', { name: /配置/ }).className).toContain('font-medium');
+      expect(screen.getByRole('link', { name: /指标/ }).className).not.toContain('font-medium');
+    }
     expect(screen.getByText('对象简介')).not.toBeNull();
     expect(screen.getByText('页头标题')).not.toBeNull();
     expect(screen.getByText('页面正文')).not.toBeNull();

@@ -381,7 +381,7 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
         }
       >
         <div className="flex flex-col">
-          <div className="flex items-center justify-between mb-[16px]">
+          <div className="mb-4 flex flex-wrap items-center gap-2">
             <Select
               showSearch
               optionFilterProp="label"

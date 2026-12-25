@@ -1,12 +1,22 @@
 .filters {
+  display: flex;
+  flex-direction: column;
   width: 210px;
   min-width: 210px;
+  min-height: 0;
   background-color: var(--color-bg-1);
-  padding: 20px 16px;
+  padding: 12px 0 12px 12px;
   margin-right: 12px;
   height: 100%;
-  overflow-y: auto;
+  overflow: hidden;
   border-radius: 4px;
+}
+
+.filterBody {
+  min-height: 0;
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 12px;
 }
 
 .fill {

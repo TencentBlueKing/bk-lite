@@ -52,7 +52,7 @@ const InstUuidCopy: React.FC<InstUuidCopyProps> = ({
 
   if (wrap) {
     return (
-      <div className={`flex justify-end ${rowClassName}`}>
+      <div className={`inline-flex items-center ${rowClassName}`}>
         <span className={`inline-flex items-center gap-1 text-[var(--color-text-3)] ${className}`}>
           {showLabel ? `${t('Model.instanceUuid')} ${text}` : text}
           {copyButton}

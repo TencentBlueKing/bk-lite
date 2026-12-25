@@ -219,7 +219,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
       >
         <div className="flex items-center mb-6">
           <InfoCircleOutlined className="text-lg mr-2" />
-          <h3 className="text-base font-semibold">
+          <h3 className="text-[14.5px] font-semibold">
             {t('monitor.integrations.flow.accessAsset')}
           </h3>
         </div>

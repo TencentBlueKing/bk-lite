@@ -26,6 +26,7 @@ import { ChannelItem } from '@/app/monitor/types/event';
 import { UserItem } from '@/app/monitor/types';
 import { useCommon } from '@/app/monitor/context/common';
 import ChannelSelect from '../channelSelect';
+import KeywordSearch from '@/components/keyword-search';
 import {
   ALERT_CENTER_NATS_METHOD,
   applyPushAlertCenterToNotice,
@@ -564,10 +565,11 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
               )}
             </div>
             <div className="mb-3 flex items-center justify-between gap-4">
-              <Input.Search
+              <KeywordSearch
                 allowClear
-                className="w-[320px]"
-                placeholder={t('monitor.events.searchAssetName', '请输入资产名称')}
+                className="w-60"
+                placeholder={t('monitor.events.searchAssetName', '搜索资产名称')}
+                aria-label={t('monitor.events.searchAssetName', '搜索资产名称')}
                 value={assetSearchInput}
                 onChange={handleAssetSearchInputChange}
                 onSearch={handleAssetSearch}
@@ -648,10 +650,7 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                       name="enable"
                       valuePropName="checked"
                     >
-                      <Switch
-                        checkedChildren={t('common.enable')}
-                        unCheckedChildren={t('monitor.events.inactive', '停用')}
-                      />
+                      <Switch />
                     </Form.Item>
                     <Form.Item label={t('monitor.events.testingFrequency', '检测频率')} required>
                       <Space.Compact block>
@@ -712,10 +711,7 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                       )}
                     </span>
                     <Form.Item name="no_data_enabled" valuePropName="checked" noStyle>
-                      <Switch
-                        checkedChildren={t('monitor.events.turnedOn', '开启')}
-                        unCheckedChildren={t('monitor.events.turnedOff', '关闭')}
-                      />
+                      <Switch />
                     </Form.Item>
                   </div>
                   {isPodMonitorObject(monitorName) ? (
@@ -772,10 +768,7 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                       )}
                     </span>
                     <Form.Item name="notice" valuePropName="checked" noStyle>
-                      <Switch
-                        checkedChildren={t('monitor.events.turnedOn', '开启')}
-                        unCheckedChildren={t('monitor.events.turnedOff', '关闭')}
-                      />
+                      <Switch />
                     </Form.Item>
                   </div>
                   <div className={`${templateStyle.configModuleBody} ${templateStyle.configModuleBodyNotice}`}>

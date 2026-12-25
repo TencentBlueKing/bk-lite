@@ -140,7 +140,6 @@ const OperationLog: React.FC = () => {
             placeholder: t('OperationLog.summary'),
             allowClear: true,
             ...searchProps,
-            onPressEnter: searchProps.onSearch,
           }}
         />
         <div className="min-h-0 flex-1 overflow-hidden">

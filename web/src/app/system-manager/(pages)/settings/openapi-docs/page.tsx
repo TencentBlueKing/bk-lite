@@ -51,6 +51,7 @@ const OpenApiDocsPage: React.FC = () => {
   const { fetchOpenApiDocs } = useSettingsApi();
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [serviceFilter, setServiceFilter] = useState<string>('all');
   const [methodFilter, setMethodFilter] = useState<string>('ALL');
   const [kindFilter, setKindFilter] = useState<string>('all');
@@ -112,18 +113,18 @@ const OpenApiDocsPage: React.FC = () => {
   const filteredRows = useMemo(
     () =>
       filterOpenApiRows(rows, {
-        query,
+        query: appliedQuery,
         service: serviceFilter,
         method: methodFilter,
         kind: kindFilter,
         serviceLabel,
       }),
-    [rows, query, serviceFilter, methodFilter, kindFilter, t]
+    [rows, appliedQuery, serviceFilter, methodFilter, kindFilter, t]
   );
 
   useEffect(() => {
     setPagination((prev) => ({ ...prev, current: 1, total: filteredRows.length }));
-  }, [filteredRows.length, query, serviceFilter, methodFilter, kindFilter]);
+  }, [filteredRows.length, appliedQuery, serviceFilter, methodFilter, kindFilter]);
 
   const pagedRows = useMemo(() => {
     const start = (pagination.current - 1) * pagination.pageSize;
@@ -147,6 +148,7 @@ const OpenApiDocsPage: React.FC = () => {
 
   const handleResetFilters = () => {
     setQuery('');
+    setAppliedQuery('');
     setServiceFilter('all');
     setMethodFilter('ALL');
     setKindFilter('all');
@@ -222,7 +224,7 @@ const OpenApiDocsPage: React.FC = () => {
   };
 
   const hasActiveFilters =
-    Boolean(query) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
+    Boolean(appliedQuery) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
 
   const columns: ColumnsType<OpenAPIDocRow> = [
     tableColumn('method', t('system.settings.openapiDocs.method'), {
@@ -315,6 +317,10 @@ const OpenApiDocsPage: React.FC = () => {
         <OpenApiDocsToolbar
           query={query}
           onQueryChange={setQuery}
+          onSearch={(value) => {
+            setQuery(value);
+            setAppliedQuery(value);
+          }}
           serviceFilter={serviceFilter}
           onServiceFilterChange={setServiceFilter}
           methodFilter={methodFilter}

@@ -4,7 +4,7 @@ import { createPagination } from '@/utils/pagination';
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { Tag } from 'antd';
+import { Alert, Button, Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
@@ -34,12 +34,15 @@ const SourceDevice = () => {
   const [applied, setApplied] = useState<SourceDeviceQuery>(EMPTY_QUERY);
   const [tableData, setTableData] = useState<SyslogSourceDeviceRow[]>([]);
   const [tableLoading, setTableLoading] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [pagination, setPagination] = useState(createPagination(20));
 
   useCurrentEffect(({ isCurrent }) => {
     if (isLoading) return;
     const load = async () => {
       setTableLoading(true);
+      setListLoadError(false);
       try {
         const data = await getSyslogSourceDevices({
           page: pagination.current,
@@ -49,13 +52,16 @@ const SourceDevice = () => {
         });
         if (!isCurrent()) return;
         setTableData(data?.items || []);
+        setListLoadError(false);
         setPagination((prev) => ({ ...prev, total: data?.count || 0 }));
+      } catch {
+        if (isCurrent()) setListLoadError(true);
       } finally {
         if (isCurrent()) setTableLoading(false);
       }
     };
     void load();
-  }, [applied, isLoading, pagination.current, pagination.pageSize]);
+  }, [applied, isLoading, pagination.current, pagination.pageSize, reloadKey]);
 
   const resetPage = () => {
     setPagination((prev) => ({ ...prev, current: 1 }));
@@ -146,6 +152,20 @@ const SourceDevice = () => {
           onSearch: applyKeyword
         }}
       />
+      {listLoadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => setReloadKey((value) => value + 1)}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {listLoadError && !tableData.length ? null : (
       <CustomTable
         rowKey={(record: SyslogSourceDeviceRow) =>
           `${record.cloud_region_id}\u0000${record.source_ip}\u0000${record.hostname}`
@@ -184,6 +204,7 @@ const SourceDevice = () => {
         })}
         rowClassName="cursor-pointer"
       />
+      )}
     </div>
   );
 };

@@ -2,7 +2,6 @@
 
 import { useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
-import { SearchOutlined } from '@ant-design/icons';
 import { Alert, Button, Input, message, Radio, Select, Tag, Typography, type TableColumnsType } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import dayjs from 'dayjs';
@@ -23,6 +22,7 @@ import FilterToolbar from '@/components/filter-toolbar';
 import { useUserInfoContext } from '@/context/userInfo';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 type PageState = CatalogStateKind | 'ready';
 type TimeRange = '15m' | '1h' | '4h' | '1d' | '7d' | '30d' | 'all';
@@ -223,11 +223,9 @@ export default function ApmIntegrationInstancesPage() {
       <ApmSurface>
         <div className="flex flex-col gap-4">
           <FilterToolbar align="start" spacing="flush" className="w-full" contentClassName="w-full">
-            <Input.Search
+            <KeywordSearch
               allowClear
-              aria-label={t('apm.instances.searchAria', '按服务、应用或实例 ID 搜索')}
-              className="min-w-0 flex-1 md:max-w-sm"
-              prefix={<SearchOutlined className="text-[var(--color-text-4)]" aria-hidden="true" />}
+              className="w-60"
               placeholder={t('apm.instances.searchPlaceholder', '搜索服务名 / 应用 / 实例 ID')}
               value={keyword}
               onChange={(event) => {
@@ -278,16 +276,6 @@ export default function ApmIntegrationInstancesPage() {
                 { value: 'silent', label: t('apm.status.silent', '静默') },
               ]}
             />
-            <Typography.Text type="secondary" className="ml-auto text-xs tabular-nums">
-              {t('apm.instances.connectedCount', '已接入 {count} 个实例', { count: total })}
-            </Typography.Text>
-            <CatalogScopeSegmented
-              unassignedOnly={unassignedOnly}
-              onChange={(checked) => {
-                setUnassignedOnly(checked);
-                setPage(1);
-              }}
-            />
             <Radio.Group
               aria-label={t('apm.instances.reportRange', '接入上报时间范围')}
               buttonStyle="solid"
@@ -302,6 +290,16 @@ export default function ApmIntegrationInstancesPage() {
                 <Radio.Button key={value} value={value}>{value === 'all' ? t('apm.instances.all', '全部') : value}</Radio.Button>
               ))}
             </Radio.Group>
+            <CatalogScopeSegmented
+              unassignedOnly={unassignedOnly}
+              onChange={(checked) => {
+                setUnassignedOnly(checked);
+                setPage(1);
+              }}
+            />
+            <Typography.Text type="secondary" className="ml-auto text-xs tabular-nums">
+              {t('apm.instances.connectedCount', '已接入 {count} 个实例', { count: total })}
+            </Typography.Text>
           </FilterToolbar>
           {state === 'ready' ? (
             <ApmDataTable

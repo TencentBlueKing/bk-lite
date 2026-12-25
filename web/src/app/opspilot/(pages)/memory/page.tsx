@@ -3,7 +3,7 @@
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, {useCallback, useEffect, useState} from 'react';
 import { useScreenAwareRouter } from '@/console-layout';
-import {Form, Input, Menu, message, Modal} from 'antd';
+import {Form, Menu, message, Modal} from 'antd';
 import {PlusOutlined} from '@ant-design/icons';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -16,8 +16,7 @@ import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { formatRelativeTime, pickEntityTimestamp } from '@/utils/relativeTime';
 import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const MEMORY_ICON_POOL = ['jiyi1', 'icon_chaojijiyi'];
 
@@ -213,10 +212,9 @@ const MemoryPage = () => {
         description={t('memory.pageDescription')}
         actions={
           <>
-            <Search
+            <KeywordSearch
               allowClear
-              enterButton
-              placeholder={`${t('common.search')}...`}
+              placeholder={t('common.search')}
               onSearch={(value) => setSearchTerm(value)}
               onChange={(e) => !e.target.value && setSearchTerm('')}
               className="w-60"

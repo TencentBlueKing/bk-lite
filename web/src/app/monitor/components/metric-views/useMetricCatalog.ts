@@ -41,6 +41,7 @@ export function useMetricCatalog({
   const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
   const metricSearchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
+  const [catalogLoadFailed, setCatalogLoadFailed] = useState(false);
   const [metricIds, setMetricIds] = useState<number[]>([]);
   const [metricData, setMetricData] = useState<IndexViewItem[]>([]);
   const [originMetricData, setOriginMetricData] = useState<IndexViewItem[]>([]);
@@ -143,6 +144,7 @@ export function useMetricCatalog({
     page = 1,
     keyword = ''
   ) => {
+    setCatalogLoadFailed(false);
     const processOid = processTarget?.processObjectId || processObjectId;
     const processPid = processTarget?.processPluginId || processPluginId;
     const processTab = isHostProcessMetricsTab(tab);
@@ -207,6 +209,7 @@ export function useMetricCatalog({
       if (!abortController.signal.aborted) {
         setMetricData([]);
         setOriginMetricData([]);
+        setCatalogLoadFailed(true);
       }
     } finally {
       if (metricCatalogAbortRef.current === abortController) {
@@ -386,6 +389,7 @@ export function useMetricCatalog({
   }
 
   function emptyCatalog() {
+    setCatalogLoadFailed(false);
     setMetricData([]);
     setOriginMetricData([]);
   }
@@ -459,6 +463,8 @@ export function useMetricCatalog({
       handleMetricIdChange, handleMetricKeywordChange, handleProcessFilterChange,
     },
     cards: {
+      catalogLoadFailed,
+      retryCatalog: () => getInitData(activeTab, undefined, metricPage, metricKeyword),
       loading, metricIds, metricData, metricPage, metricCount, activeTab, processFilterNames,
       expandedIds, resetCounter, hideEmpty, visibleMetricIds, isProcessMetricsView,
       favoritePluginId, viewInstanceId, catalogBusy, favoriteKeys, favoriteKeySet, favoritesOn,

@@ -46,7 +46,9 @@ it.each([
   await waitFor(() => expect(api.get).toHaveBeenLastCalledWith(path, {
     params: { ...page, target_type: 'mysql' },
   }));
-  const input = screen.getByPlaceholderText('OidLibrary.' + kind + 'Placeholder');
+  const input = screen.getByPlaceholderText(
+    kind === 'port' ? 'common.searchKeywordPlaceholder' : 'OidLibrary.processPlaceholder',
+  );
   fireEvent.change(input, { target: { value: text } });
   expect(api.get).toHaveBeenCalledTimes(2);
   fireEvent.keyDown(input, { key: 'Enter', keyCode: 13 });

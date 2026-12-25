@@ -2,7 +2,6 @@
 
 import { createPagination } from '@/utils/pagination';
 import { TooltipIconButton } from '@/components/tooltip-icon-button';
-import PermissionButton from '@/components/permission/PermissionButton';
 import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
 import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
@@ -13,18 +12,21 @@ import { KeepAlive, useActivate, useUnactivate } from 'react-activation';
 import {
   Alert,
   Button,
+  Dropdown,
   Modal,
   message,
   TablePaginationConfig,
   Tree,
-  Input,
   Tooltip,
   Skeleton,
 } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
+import KeywordSearch from '@/components/keyword-search';
 import type { MenuProps } from 'antd';
 import {
+  CaretDownFilled,
   MinusSquareOutlined,
+  MoreOutlined,
   PlusSquareOutlined,
   StarFilled,
   StarOutlined,
@@ -33,6 +35,7 @@ import InstUuidCopy from './instUuidCopy';
 import { useSearchParams, usePathname } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import CustomTable from '@/components/custom-table';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 import PermissionWrapper from '@/components/permission';
 import useBtnPermissions from '@/hooks/usePermissions';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -120,13 +123,13 @@ import { resolveDefaultAssetSelection } from './defaultAssetSelection';
 const { confirm } = Modal;
 
 const AssetDataWorkspaceSkeleton = () => (
-  <div className="flex h-full min-h-0 gap-3 p-3" aria-busy="true" aria-label="loading">
-    <div className="w-60 shrink-0 rounded-lg bg-[var(--color-bg)] p-3">
+  <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]" aria-busy="true" aria-label="loading">
+    <div className="w-60 shrink-0 border-r border-[var(--color-border)] bg-[var(--color-bg)] p-3 pt-4">
       <Skeleton.Input active className="!h-8 !w-full !min-w-0" />
       <Skeleton active title={false} paragraph={{ rows: 8 }} className="mt-4" />
     </div>
-    <div className="min-w-0 flex-1 rounded-lg bg-[var(--color-bg)] p-4">
-      <div className="mb-4 flex justify-end gap-2">
+    <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-4">
+      <div className="mb-4 flex justify-between gap-2">
         <Skeleton.Input active className="!h-8 !w-64 !min-w-0" />
         <Skeleton.Button active className="!h-8 !w-20" />
       </div>
@@ -289,6 +292,7 @@ const AssetDataContent = () => {
   const [loading, setLoading] = useState<boolean>(false);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [loadError, setLoadError] = useState(false);
+  const [tableLoadError, setTableLoadError] = useState(false);
   const [modelGroup, setModelGroup] = useState<GroupItem[]>([]);
   const [originModels, setOriginModels] = useState<ModelItem[]>([]);
   const [groupId, setGroupId] = useState<string>('');
@@ -353,6 +357,7 @@ const AssetDataContent = () => {
   const urlQueryInitialized = useRef(false);
   const suppressListFetchRef = useRef(false);
   const initialDataLoaded = useRef(false);
+  const listRequestIdRef = useRef(0);
   const treeWrapperRef = useRef<HTMLDivElement | null>(null);
   const firstVisitTreeScrollAttemptedRef = useRef(false);
 
@@ -601,20 +606,23 @@ const AssetDataContent = () => {
   }, [modelGroup, userId]);
 
   const fetchData = async (page?: number) => {
+    const requestId = ++listRequestIdRef.current;
     setTableLoading(true);
     try {
       const data = await searchInstances(getTableParams(undefined, page));
+      if (requestId !== listRequestIdRef.current) return;
       setTableData(data.insts);
       setPagination(prev => ({ ...prev, total: data.count }));
+      setTableLoadError(false);
     } catch (error) {
+      if (requestId !== listRequestIdRef.current) return;
       if ((error as { name?: string })?.name === 'CanceledError') return;
-      if (useAssetDataStore.getState().advanced_filter || relationFiltersRef.current.length) {
-        const failed = error as { message?: string; response?: { data?: { message?: string } } };
-        message.error(failed.response?.data?.message || failed.message || t('AdvancedFilter.queryFailed'));
-        if (useAssetDataStore.getState().advanced_filter) setAdvancedOpen(true);
-      }
+      setTableLoadError(true);
+      const failed = error as { message?: string; response?: { data?: { message?: string } } };
+      message.error(failed.response?.data?.message || failed.message || t('common.loadListFailed'));
+      if (useAssetDataStore.getState().advanced_filter) setAdvancedOpen(true);
     } finally {
-      setTableLoading(false);
+      if (requestId === listRequestIdRef.current) setTableLoading(false);
     }
   };
 
@@ -718,6 +726,7 @@ const AssetDataContent = () => {
     overrideOrder?: string,
   ) => {
     const tableParams = getTableParams(overrideQueryList, overridePage, overrideOrder);
+    const requestId = ++listRequestIdRef.current;
 
     getModelAttrGroupsFullInfo(id)
       .then((res) => setPropertyListGroups(res.groups))
@@ -725,20 +734,26 @@ const AssetDataContent = () => {
 
     setLoading(true);
     setLoadError(false);
+    setTableLoadError(false);
+    setTableData([]);
     Promise.all([
       getModelAttrList(id),
       searchInstances({ ...tableParams, model_id: id }),
       getInstanceShowFieldDetail(id),
     ])
       .then(([attrList, instData, displayFields]) => {
+        if (requestId !== listRequestIdRef.current) return;
         const fieldKeys = resolveListDisplayFieldKeys(displayFields?.show_fields, attrList);
         setDisplayFieldKeys(fieldKeys);
         setPropertyList(attrList);
         setTableData(instData.insts);
         setPagination(prev => ({ ...prev, total: instData.count }));
       })
-      .catch(() => setLoadError(true))
+      .catch(() => {
+        if (requestId === listRequestIdRef.current) setLoadError(true);
+      })
       .finally(() => {
+        if (requestId !== listRequestIdRef.current) return;
         setLoading(false);
         requestAnimationFrame(() => {
           initialDataLoaded.current = true;
@@ -1033,6 +1048,8 @@ const AssetDataContent = () => {
   const selectOrganization = (value: number | number[] | undefined) => {
     const orgArray = Array.isArray(value) ? value : (value ? [value] : []);
     setOrganization(orgArray);
+    setTableData([]);
+    setTableLoadError(false);
     setPagination((prev) => resetListPaginationToFirstPage(prev));
   };
 
@@ -1047,9 +1064,9 @@ const AssetDataContent = () => {
 
   const renderModelTitle = useCallback(
     (modelName: string, modelId: string) => (
-      <div className="flex items-center" data-asset-model-id={modelId}>
+        <div className={assetDataStyle.treeNodeTitle} data-asset-model-id={modelId}>
         <EllipsisWithTooltip text={modelName} className={assetDataStyle.treeLabel} />
-        <span className="ml-1 text-[var(--color-text-4)]">({modelInstCount[modelId] || 0})</span>
+        <span className={assetDataStyle.treeCount}>({modelInstCount[modelId] || 0})</span>
       </div>
     ),
     [modelInstCount]
@@ -1221,14 +1238,36 @@ const AssetDataContent = () => {
       userList,
       t,
       sortable: true,
+      fieldHintVariant: 'table',
     });
+    const attrById = new Map(propertyList.map((item) => [item.attr_id, item]));
     const columnsWithFollow = attrList.map((column) => {
-      if (column.key !== 'inst_name') return column;
+      const attr = attrById.get(String(column.key));
+      const typedWidth = column.key === 'inst_name'
+        ? 280
+        : attr?.attr_type === 'int' || attr?.attr_type === 'float' || attr?.attr_type === 'bool'
+          ? 120
+          : attr?.attr_type === 'time'
+            ? 176
+            : attr?.attr_type === 'user'
+              ? 140
+              : attr?.attr_type === 'organization'
+                ? 168
+                : attr?.attr_type === 'enum'
+                  ? 148
+                  : attr?.attr_type === 'pwd'
+                    ? 100
+                    : String(column.key).includes('ip')
+                      ? 160
+                      : 180;
+      if (column.key !== 'inst_name') {
+        return { ...column, width: typedWidth };
+      }
 
       const originRender = column.render;
       return {
         ...column,
-        width: Math.max(Number(column.width) || 180, 220),
+        width: typedWidth,
         render: (value: unknown, record: any) => {
           const followed = isFollowed(modelId, record.inst_uuid);
           const pendingKey = `${modelId}:${record.inst_uuid}`;
@@ -1303,7 +1342,7 @@ const AssetDataContent = () => {
       title: t('common.actions'),
       key: 'action',
       dataIndex: 'action',
-      width: 280,
+      width: 188,
       fixed: 'right',
       render: (_: unknown, record: any) => (
         <div className="flex items-center gap-2">
@@ -1315,19 +1354,47 @@ const AssetDataContent = () => {
               {t('Model.association')}
             </Button>
           </PermissionWrapper>
-          <PermissionButton permission="Add" type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showCopyModal(record)}>
-            {t('common.copy')}
-          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Edit']} instPermissions={record.permission}>
             <Button type="link" size="small" disabled={!propertyListGroups.length} onClick={() => showAttrModal('edit', record)}>
               {t('common.edit')}
             </Button>
           </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']} instPermissions={record.permission}>
-            <Button type="link" size="small" danger onClick={() => showDeleteConfirm(record)}>
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <Dropdown
+            trigger={['click']}
+            menu={{
+              items: [
+                {
+                  key: 'copy',
+                  disabled: !propertyListGroups.length || !hasPermission(['Add']),
+                  label: (
+                    <PermissionWrapper requiredPermissions={['Add']}>
+                      {t('common.copy')}
+                    </PermissionWrapper>
+                  ),
+                  onClick: () => {
+                    if (!propertyListGroups.length || !hasPermission(['Add'])) return;
+                    showCopyModal(record);
+                  },
+                },
+                {
+                  key: 'delete',
+                  danger: true,
+                  disabled: !hasPermission(['Delete']) || !(record.permission || ['Operate']).includes('Operate'),
+                  label: (
+                    <PermissionWrapper requiredPermissions={['Delete']} instPermissions={record.permission}>
+                      {t('common.delete')}
+                    </PermissionWrapper>
+                  ),
+                  onClick: () => {
+                    if (!hasPermission(['Delete']) || !(record.permission || ['Operate']).includes('Operate')) return;
+                    showDeleteConfirm(record);
+                  },
+                },
+              ],
+            }}
+          >
+            <Button type="link" size="small" icon={<MoreOutlined />} aria-label={t('more')} />
+          </Dropdown>
         </div>
       ),
     };
@@ -1358,7 +1425,7 @@ const AssetDataContent = () => {
           : col
       ));
     setCurrentColumns([...orderedColumns, actionColumn]);
-  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder]);
+  }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder, hasPermission]);
 
   const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
   const transfers = useTransferTasks(transferOpen, (task) => {
@@ -1394,7 +1461,7 @@ const AssetDataContent = () => {
       {loading && modelGroup.length === 0 ? (
         <AssetDataWorkspaceSkeleton />
       ) : loadError && modelGroup.length === 0 ? (
-        <div className="h-full p-3">
+        <div className="h-full">
           <Alert
             type="error"
             showIcon
@@ -1409,17 +1476,27 @@ const AssetDataContent = () => {
       ) : (
       <div className={assetDataStyle.assetData}>
         {/* 左侧树形选择器 */}
+        <ResizableSidebar
+          storageKey="cmdb.assetData.modelTree.width"
+          collapseStorageKey="cmdb.assetData.modelTree.collapsed"
+          defaultWidth={240}
+          minWidth={180}
+          maxWidth={480}
+        >
         <div className={`${assetDataStyle.groupSelector}`}>
           <div className={assetDataStyle.treeSearchWrapper}>
-            <Input.Search
-              className={assetDataStyle.treeSearchInput}
-              placeholder={t('common.search')}
-              value={treeSearchText}
-              allowClear
-              enterButton
-              onSearch={handleTreeSearch}
-              onChange={(e) => setTreeSearchText(e.target.value)}
-            />
+            <SidebarToolbar>
+              <KeywordSearch
+                size="small"
+                className={`${assetDataStyle.treeSearchInput} w-full`}
+                placeholder={t('Model.searchModelPlaceholder')}
+                aria-label={t('Model.searchModelPlaceholder')}
+                value={treeSearchText}
+                allowClear
+                onSearch={handleTreeSearch}
+                onChange={(e) => setTreeSearchText(e.target.value)}
+              />
+            </SidebarToolbar>
             <div className={assetDataStyle.treeSearchActions}>
               {preferenceReady ? (
                 <EmptyModelVisibilityToggle
@@ -1446,7 +1523,8 @@ const AssetDataContent = () => {
           <div ref={treeWrapperRef} className={assetDataStyle.treeWrapper}>
             {filteredTreeData.length > 0 ? (
               <Tree
-                showLine
+                showLine={{ showLeafIcon: false }}
+                switcherIcon={<CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" />}
                 selectedKeys={selectedTreeKeys}
                 expandedKeys={expandedTreeKeys}
                 onExpand={handleTreeExpand}
@@ -1455,11 +1533,12 @@ const AssetDataContent = () => {
               />
             ) : (
               <div className="flex justify-center items-center h-full">
-                <CompactEmptyState description={t('common.noData')} />
+                <CompactEmptyState description={appliedTreeSearchRef.current ? t('Model.noMatchingModels') : t('common.noData')} />
               </div>
             )}
           </div>
         </div>
+        </ResizableSidebar>
         {/* 右侧资产列表 */}
         <div className={assetDataStyle.assetList}>
           <AssetListToolbar
@@ -1540,6 +1619,20 @@ const AssetDataContent = () => {
                 )}
               />
             ) : (
+              <>
+              {tableLoadError ? (
+                <Alert
+                  className="mb-3"
+                  type="error"
+                  showIcon
+                  message={t('common.loadListFailed')}
+                  action={(
+                    <Button size="small" onClick={() => fetchData()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                />
+              ) : null}
               <CustomTable
                 style={{ marginTop: '-1px' }}
                 rowSelection={rowSelection}
@@ -1557,6 +1650,7 @@ const AssetDataContent = () => {
                 rowKey="inst_uuid"
                 onChange={handleTableChange}
               />
+              </>
             )}
           </div>
           <SelectionActionBar
@@ -1637,12 +1731,8 @@ const AssetDataContent = () => {
             onCancel={() => setQuickSubscribeModalOpen(false)}
             footer={(
               <div className="flex justify-end gap-2">
-                <Button
-                  type="primary"
-                  loading={quickSubscribeSubmitting}
-                  onClick={() => void quickSubscribeFormRef.current?.submit(true)}
-                >
-                  {t('subscription.saveAndEnable')}
+                <Button onClick={() => setQuickSubscribeModalOpen(false)}>
+                  {t('subscription.cancel')}
                 </Button>
                 <Button
                   loading={quickSubscribeSubmitting}
@@ -1650,8 +1740,12 @@ const AssetDataContent = () => {
                 >
                   {t('subscription.saveOnly')}
                 </Button>
-                <Button onClick={() => setQuickSubscribeModalOpen(false)}>
-                  {t('subscription.cancel')}
+                <Button
+                  type="primary"
+                  loading={quickSubscribeSubmitting}
+                  onClick={() => void quickSubscribeFormRef.current?.submit(true)}
+                >
+                  {t('subscription.saveAndEnable')}
                 </Button>
               </div>
             )}

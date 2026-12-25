@@ -7,6 +7,7 @@ import utc from 'dayjs/plugin/utc';
 import timezone from 'dayjs/plugin/timezone';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 import { useSkillApi } from '@/app/opspilot/api/skill';
 import type { AnalysisScope, ChannelOption, ChannelQuery, HistoryAnalysisApi, Objective, Preview } from '@/app/opspilot/api/historyAnalysis';
 
@@ -160,7 +161,7 @@ export default function AnalysisConfig({ api, skillId, channel, channelName, per
       {mode === 'range'
         ? <DatePicker.RangePicker className="w-full" value={dates} disabledDate={d => d.format('YYYY-MM-DD') > dayjs().tz(timeZone).format('YYYY-MM-DD')}
             onChange={value => setDates(value?.[0] && value[1] ? [value[0], value[1]] : null)} />
-        : <Input.Search allowClear defaultValue={title} placeholder={t('skill.analysis.search')} onSearch={setTitle} />}
+        : <KeywordSearch allowClear defaultValue={title} placeholder={t('skill.analysis.search')} onSearch={setTitle} className="w-60" />}
       {channelQuery && <Form.Item className="mt-3" label={t('skill.history.channel', '渠道')}>
         {options?.length ? <div role="group" aria-label={t('skill.history.channel', '渠道')} className="flex flex-wrap gap-x-4 gap-y-2">
           {options.map(({ channel_type, conversation_count }) => <Checkbox key={channel_type}

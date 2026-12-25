@@ -18,6 +18,7 @@ import SeverityTag from '@/app/patch-manager/components/severity-tag';
 import CustomTable from '@/components/custom-table';
 import OperateDrawer from '@/components/operate-drawer';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
@@ -684,7 +685,7 @@ export default function RiskPendingPage() {
           <Segmented options={(['host', 'patch', 'baseline'] as const).map((value) => ({ label: t(`patchManager.risk.view.${value}`), value }))} value={view} onChange={(v) => { setView(v as typeof view); setSelected([]); setFilters({}); setSearchInputs({}); }} />
           {view === 'host' && (
             <>
-              <Input.Search
+              <KeywordSearch
                 placeholder={t('patchManager.risk.hostName')}
                 allowClear
                 value={searchInputs.host_name}
@@ -700,8 +701,7 @@ export default function RiskPendingPage() {
                   setHostIdFilter(undefined);
                   setFilters((f) => ({ ...f, host_name: v || undefined }));
                 }}
-                className="w-[200px]"
-                enterButton
+                className="w-60"
               />
               <Select
                 placeholder={t('patchManager.osType')}
@@ -715,7 +715,7 @@ export default function RiskPendingPage() {
           )}
           {view === 'patch' && (
             <>
-              <Input.Search
+              <KeywordSearch
                 placeholder={t('patchManager.risk.patchSearch')}
                 allowClear
                 value={searchInputs.patch_name}
@@ -727,8 +727,7 @@ export default function RiskPendingPage() {
                   }
                 }}
                 onSearch={(v) => { setFilters((f) => ({ ...f, patch_name: v || undefined })); }}
-                className="w-[200px]"
-                enterButton
+                className="w-60"
               />
               <Select
                 placeholder={t('patchManager.severity')}
@@ -741,7 +740,7 @@ export default function RiskPendingPage() {
             </>
           )}
           {view === 'baseline' && (
-            <Input.Search
+            <KeywordSearch
               placeholder={t('patchManager.baseline.name')}
               allowClear
               value={searchInputs.baseline_name}
@@ -753,8 +752,7 @@ export default function RiskPendingPage() {
                 }
               }}
               onSearch={(v) => { setFilters((f) => ({ ...f, baseline_name: v || undefined })); }}
-              className="w-[200px]"
-              enterButton
+              className="w-60"
             />
           )}
           <Select

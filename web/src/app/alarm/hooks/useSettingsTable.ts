@@ -28,7 +28,8 @@ export function useSettingsTable<T>({
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [loadingIds, setLoadingIds] = useState<Record<number, boolean>>({});
   const [operateVisible, setOperateVisible] = useState<boolean>(false);
-  const [searchKey, setSearchKey] = useState<string>('');
+  const [searchKey, setSearchKey] = useState('');
+  const [appliedSearchKey, setAppliedSearchKey] = useState('');
   const [dataList, setDataList] = useState<T[]>([]);
   const [currentRow, setCurrentRow] = useState<T | null>(null);
   const [pagination, setPagination] = useState<Pagination>(createPagination(20));
@@ -37,7 +38,7 @@ export function useSettingsTable<T>({
     const requestId = requestGuard.begin();
     setTableLoading(true);
     try {
-      const searchVal = params.searchKey !== undefined ? params.searchKey : searchKey;
+      const searchVal = params.searchKey ?? appliedSearchKey;
       const queryParams = {
         page: params.current || pagination.current,
         page_size: params.pageSize || pagination.pageSize,
@@ -61,7 +62,7 @@ export function useSettingsTable<T>({
         setTableLoading(false);
       });
     }
-  }, [fetchList, pagination.current, pagination.pageSize, requestGuard, searchKey, t]);
+  }, [fetchList, pagination.current, pagination.pageSize, requestGuard, appliedSearchKey, t]);
 
   useEffect(() => {
     getTableList();
@@ -99,15 +100,11 @@ export function useSettingsTable<T>({
     });
   }, [deleteItem, getTableList, pagination.current, pagination.pageSize, t]);
 
-  const handleFilterChange = useCallback(() => {
+  const handleFilterChange = useCallback((value: string) => {
+    setSearchKey(value);
+    setAppliedSearchKey(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({ current: 1 });
-  }, [getTableList]);
-
-  const handleFilterClear = useCallback(() => {
-    setSearchKey('');
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({ current: 1, searchKey: '' });
+    getTableList({ current: 1, searchKey: value });
   }, [getTableList]);
 
   const handleTableChange = useCallback((newPagination: Pagination) => {
@@ -160,7 +157,6 @@ export function useSettingsTable<T>({
     handleEdit,
     handleDelete,
     handleFilterChange,
-    handleFilterClear,
     handleTableChange,
     handleStatusToggle,
     refreshList,

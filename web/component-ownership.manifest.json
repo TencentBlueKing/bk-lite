@@ -931,6 +931,46 @@
     "reason": "consumed transitively by 3 apps"
   },
   {
+    "component": "keyword-search",
+    "directApps": [
+      "(core)",
+      "cmdb",
+      "log",
+      "module-link",
+      "monitor",
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "(core)",
+      "alarm",
+      "apm",
+      "cmdb",
+      "job",
+      "log",
+      "mlops",
+      "module-link",
+      "monitor",
+      "node-manager",
+      "ops-analysis",
+      "opspilot",
+      "patch-manager",
+      "rum",
+      "system-manager",
+      "workflow"
+    ],
+    "stories": [
+      "keyword-search.stories.tsx",
+      "toolbar-family.stories.tsx"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 16 apps",
+    "activeStories": [
+      "keyword-search.stories.tsx",
+      "toolbar-family.stories.tsx"
+    ]
+  },
+  {
     "component": "layout",
     "directApps": [
       "patch-manager"
@@ -1603,6 +1643,26 @@
     "reverseAppImports": [],
     "classification": "shared-primitive",
     "reason": "primitive allowlist: 根壳全屏加载反馈原语，无业务域语义"
+  },
+  {
+    "component": "standard-empty-state",
+    "directApps": [
+      "cmdb",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "cmdb",
+      "monitor"
+    ],
+    "stories": [
+      "feedback-family.stories.tsx"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps",
+    "activeStories": [
+      "feedback-family.stories.tsx"
+    ]
   },
   {
     "component": "status-badge-shell",

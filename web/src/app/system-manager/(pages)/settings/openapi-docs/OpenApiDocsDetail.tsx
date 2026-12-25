@@ -227,7 +227,7 @@ const OpenApiDocsDetail: React.FC<OpenApiDocsDetailProps> = ({
   );
 
   return (
-    <aside className="flex w-[min(32rem,44%)] shrink-0 flex-col overflow-hidden rounded-md border border-[var(--color-border-1)] bg-[var(--color-bg)]">
+    <aside className="flex w-[min(32rem,44%)] shrink-0 flex-col overflow-hidden bg-[var(--color-bg)]">
       {!selectedRow ? (
         <div className="flex h-full items-center justify-center p-8">
           <CompactEmptyState description={t('system.settings.openapiDocs.selectRow')} />

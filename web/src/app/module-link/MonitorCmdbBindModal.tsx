@@ -2,7 +2,8 @@
 
 import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Input, Modal, Table, message } from 'antd';
+import { Modal, Table, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient, { HandledRequestError } from '@/utils/request';
@@ -32,7 +33,6 @@ interface Asset {
   ip_addr?: string;
 }
 
-const SEARCH_DEBOUNCE_MS = 300;
 const display = (value: string) => value || '--';
 
 export default function MonitorCmdbBindModal(props: Props) {
@@ -42,6 +42,7 @@ export default function MonitorCmdbBindModal(props: Props) {
   const { get, post } = useApiClient();
   const { searchInstances } = useCmdbInstanceQueries(get, post);
   const [search, setSearch] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [items, setItems] = useState<Candidate[]>([]);
   const [loading, setLoading] = useState(false);
   const [binding, setBinding] = useState(false);
@@ -50,6 +51,7 @@ export default function MonitorCmdbBindModal(props: Props) {
   useEffect(() => {
     if (!open) {
       setSearch('');
+      setAppliedSearch('');
       setItems([]);
       setSelectedId(undefined);
       setBinding(false);
@@ -60,7 +62,7 @@ export default function MonitorCmdbBindModal(props: Props) {
     if (!open || !searchId) return;
     let cancelled = false;
     const loadCandidates = async (): Promise<Candidate[]> => {
-      const q = search.trim();
+      const q = appliedSearch.trim();
       if (source === 'cmdb') {
         const data = await get<Candidate[]>(`/cmdb/api/instance/${searchId}/monitor_bind_candidates/`, {
           params: { q },
@@ -82,7 +84,7 @@ export default function MonitorCmdbBindModal(props: Props) {
         return id ? [{ id, name: asset.inst_name, ip: asset.ip_addr }] : [];
       });
     };
-    const timer = window.setTimeout(async () => {
+    const load = async () => {
       setLoading(true);
       try {
         const candidates = await loadCandidates();
@@ -92,12 +94,12 @@ export default function MonitorCmdbBindModal(props: Props) {
       } finally {
         if (!cancelled) setLoading(false);
       }
-    }, search ? SEARCH_DEBOUNCE_MS : 0);
+    };
+    void load();
     return () => {
       cancelled = true;
-      window.clearTimeout(timer);
     };
-  }, [open, source, searchId, search, get, searchInstances]);
+  }, [open, source, searchId, appliedSearch, get, searchInstances]);
 
   const columns = useMemo<ColumnsType<Candidate>>(() => {
     const fromAsset = source === 'cmdb';
@@ -206,12 +208,17 @@ export default function MonitorCmdbBindModal(props: Props) {
       destroyOnClose
       centered
     >
-      <Input
+      <KeywordSearch
         allowClear
         value={search}
         placeholder={t('Model.systemLinkageBindSearch')}
-        className="mb-3"
+        aria-label={t('Model.systemLinkageBindSearch')}
+        className="mb-3 w-full"
         onChange={(event) => setSearch(event.target.value)}
+        onSearch={(value) => {
+          setSearch(value);
+          setAppliedSearch(value);
+        }}
       />
       <Table<Candidate>
         size="small"

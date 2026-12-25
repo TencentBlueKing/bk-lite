@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Input } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { mergeChartSeries } from '../../shared/utils/chart-data';
 import type { EntityTableRow } from '../host/entity-series';
 import type { LayeredColumn } from '../host/layered/entity-table';
@@ -63,10 +63,10 @@ export function DigestSearch({ value, onChange, placeholder }: {
   placeholder: string;
 }) {
   return (
-    <Input.Search
+    <KeywordSearch
+      live
       allowClear
       size="small"
-      enterButton
       value={value}
       placeholder={placeholder}
       aria-label={placeholder}

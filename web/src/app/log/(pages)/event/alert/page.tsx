@@ -2,7 +2,7 @@
 import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
-  Input,
+  Alert as AntAlert,
   Button,
   Select,
   Tag,
@@ -14,6 +14,7 @@ import {
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
+import KeywordSearch from '@/components/keyword-search';
 import { getRecentTimeRange } from '@/app/log/utils/common';
 import {
   ColumnItem,
@@ -57,7 +58,6 @@ import useLogUserHabitApi, {
   LOG_ALERT_CHART_HABIT_KEY
 } from '@/app/log/api/userHabit';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
-const { Search } = Input;
 const { Option } = Select;
 
 const Alert: React.FC = () => {
@@ -74,9 +74,10 @@ const Alert: React.FC = () => {
   const detailRef = useRef<ModalRef>(null);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const {
     tableData, setTableData, chartData, setChartData,
-    tableLoading, chartLoading, pagination, setPagination, runTable, runChart, cancelAllRequests
+    tableLoading, chartLoading, pagination, setPagination, runTable, runChart, listLoadError, cancelAllRequests
   } = useAlertList<TableDataItem, Record<string, any>>();
   const [frequence, setFrequence] = useState<number>(0);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
@@ -226,7 +227,7 @@ const Alert: React.FC = () => {
   }, [
     frequence,
     timeValues,
-    searchText,
+    appliedSearch,
     pagination.current,
     pagination.pageSize
   ]);
@@ -257,12 +258,13 @@ const Alert: React.FC = () => {
     };
     setFilters(filtersConfig);
     setSearchText('');
+    setAppliedSearch('');
     updateAlertRefreshQuerySnapshot(querySnapshotRef, {
       activeTab: val,
       filters: filtersConfig,
       myAlert
     });
-    getAssetInsts('refresh', { tab: val, filtersConfig, text: 'clear' });
+    getAssetInsts('refresh', { tab: val, filtersConfig, text: '' });
     getChartData('refresh', { tab: val, filtersConfig });
   };
 
@@ -283,7 +285,7 @@ const Alert: React.FC = () => {
     const params = {
       status: isActive ? 'new' : 'closed,recovered',
       levels: filtersMap.level.join(','),
-      content: searchText || '',
+      content: extra?.text ?? appliedSearch,
       page: pagination.current,
       page_size: pagination.pageSize,
       end_event_time: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
@@ -295,11 +297,7 @@ const Alert: React.FC = () => {
 
   const getAssetInsts = (type: AlertRefresh, extra?: AlertRefreshOptions) => runTable(
     type,
-    () => {
-      const params = getParams(extra);
-      if (extra?.text === 'clear') params.content = '';
-      return params;
-    },
+    () => getParams(extra),
     (params, signal) => getLogAlert(params, { signal }),
     (data) => ({ rows: data.items || [], total: data.count })
   );
@@ -361,7 +359,15 @@ const Alert: React.FC = () => {
 
   const handleSearch = (text: string) => {
     setSearchText(text);
-    getAssetInsts('refresh', { text: text || 'clear' });
+    setAppliedSearch(text);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
+    getAssetInsts('refresh', { text });
   };
 
   const clearData = () => {
@@ -465,18 +471,31 @@ const Alert: React.FC = () => {
                   >
                     {t('log.event.myAlert')}
                   </Checkbox>
-                  <Search
+                  <KeywordSearch
                     allowClear
                     className="w-60"
-                    placeholder={t('common.searchPlaceHolder')}
+                    placeholder={t('common.search')}
                     value={searchText}
-                    enterButton
                     onChange={(e) => setSearchText(e.target.value)}
                     onSearch={handleSearch}
                   />
                 </>
               )}
             />
+            {listLoadError ? (
+              <AntAlert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts('refresh')}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               className="w-full"
               scroll={{
@@ -492,6 +511,7 @@ const Alert: React.FC = () => {
               rowKey="id"
               onChange={(next: typeof pagination) => setPagination(next)}
             />
+            )}
           </div>
         </div>
       </div>

@@ -6,7 +6,6 @@ import {
   Button,
   Descriptions,
   Drawer,
-  Input,
   Popconfirm,
   Select,
   Space,
@@ -15,6 +14,7 @@ import {
 } from "antd";
 import type { ColumnsType } from "antd/es/table";
 import CustomTable from "@/components/custom-table";
+import KeywordSearch from "@/components/keyword-search";
 import { useTranslation } from "@/utils/i18n";
 import { useWikiApi } from "@/app/opspilot/api/wiki";
 import type {
@@ -724,6 +724,14 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     // h-full + flex:给表格一个确定高度的父级,使 CustomTable 开启分页时自动算出的 scroll.y 稳定(否则只显示 1 行)
     <div className="h-full flex flex-col">
       <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+        <KeywordSearch
+          allowClear
+          value={materialNameInput}
+          placeholder={t("wiki.filterMaterialNamePlaceholder")}
+          className="w-60"
+          onChange={(event) => setMaterialNameInput(event.target.value)}
+          onSearch={applyMaterialNameFilter}
+        />
         <Select
           value={statusFilter || undefined}
           options={buildStatusOptions.filter((item) => item.value !== "")}
@@ -731,15 +739,6 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
           placeholder={t("wiki.buildRecordStatusAll")}
           className="w-[140px]"
           onChange={(value) => handleStatusFilterChange(value || "")}
-        />
-        <Input.Search
-          allowClear
-          enterButton
-          value={materialNameInput}
-          placeholder={t("wiki.filterMaterialNamePlaceholder")}
-          className="w-60"
-          onChange={(event) => setMaterialNameInput(event.target.value)}
-          onSearch={applyMaterialNameFilter}
         />
       </div>
       <div className="flex-1 min-h-0">

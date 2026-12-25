@@ -8,8 +8,9 @@ import { GroupItem, ModelItem } from '@/app/cmdb/types/assetManage';
 import { deepClone } from '@/app/cmdb/utils/common';
 import { useScreenAwareRouter } from '@/console-layout';
 import ModelIcon from '@/app/cmdb/components/model-icon';
-import { Alert, Button, Input, Skeleton } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import { Alert, Button, Skeleton } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
+import StandardEmptyState from '@/components/standard-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useClassificationApi, useInstanceApi } from '@/app/cmdb/api';
 import { useCommon } from '@/app/cmdb/context/common';
@@ -24,6 +25,7 @@ const AssetsOverview: React.FC = () => {
   const [overViewList, setOverViewList] = useState<GroupItem[]>([]);
   const [allOverViewList, setAllOverViewList] = useState<GroupItem[]>([]);
   const [loadError, setLoadError] = useState(false);
+  const [searchActive, setSearchActive] = useState(false);
 
   const { getClassificationList } = useClassificationApi();
   const { getModelInstanceCount } = useInstanceApi();
@@ -45,9 +47,11 @@ const AssetsOverview: React.FC = () => {
   const handleSearch = (value: string) => {
     const keyword = value.trim().toLowerCase();
     if (!keyword) {
+      setSearchActive(false);
       setOverViewList(allOverViewList);
       return;
     }
+    setSearchActive(true);
 
     const list = allOverViewList.filter((item) =>
       item.list.find((tex) =>
@@ -104,14 +108,12 @@ const AssetsOverview: React.FC = () => {
     <div className={assetsOverviewStyle.assetsOverview}>
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
         <div className="mb-3 flex justify-end">
-          <Input.Search
+          <KeywordSearch
             allowClear
-            enterButton
-            className="w-80 max-w-full"
-            placeholder={t('common.search')}
-            aria-label={t('common.search')}
+            className="w-60 max-w-full"
+            placeholder={t('Model.searchModelPlaceholder')}
+            aria-label={t('Model.searchModelPlaceholder')}
             onSearch={handleSearch}
-            onClear={() => setOverViewList(allOverViewList)}
           />
         </div>
         {loadError ? (
@@ -193,7 +195,7 @@ const AssetsOverview: React.FC = () => {
             ))}
           </Masonry>
         ) : (
-          <CompactEmptyState description={t('common.noData')} />
+          <StandardEmptyState fill description={searchActive ? t('Model.noMatchingModels') : t('common.noData')} />
         )}
       </div>
     </div>

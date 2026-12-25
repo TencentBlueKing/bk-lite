@@ -44,7 +44,7 @@ export function MetricDirectoryFilters({
     />
   ) : null;
   const favoriteChecks = (
-    <div className="ml-auto shrink-0">
+    <div className="shrink-0">
       <DirectoryFilterChecks
         favoritesOn={favoritesOn}
         favoritesDisabled={!queriesReady || favoritesLoadFailed || !favoriteObjectId}
@@ -73,7 +73,7 @@ export function MetricDirectoryFilters({
         : 'min-w-[250px] max-w-[360px] shrink-0'}
       mode="multiple"
       maxTagCount="responsive"
-      placeholder={t('common.searchPlaceHolder')}
+      placeholder={t('monitor.views.selectMetric')}
       value={metricIds}
       allowClear
       {...metricSelect.selectSearchProps}
@@ -97,7 +97,7 @@ export function MetricDirectoryFilters({
         {metricPicker}
         <div className="shrink-0">{timeSelector}</div>
       </div>
-      <div className="flex w-full flex-wrap items-center gap-x-3 gap-y-2">
+      <div className="flex w-full flex-wrap items-center gap-2">
         {processFilter}
         {favoriteChecks}
       </div>

@@ -126,6 +126,7 @@ import {
   message,
   Tabs,
 } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 
 export type CollectionTargetSource = 'ip' | 'asset' | 'host';
 const MAX_HOST_DISCOVERY_TARGETS = 2048;
@@ -1448,33 +1449,29 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
           ) : null}
           {showHostPickerFilters ? (
             <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
-              <Input
+              <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.instanceName')}
+                className="w-60"
+                placeholder={t('Collection.searchInstanceName')}
+                aria-label={t('Collection.searchInstanceName')}
                 value={hostNameKeyword}
-                onChange={(event) => {
-                  const value = event.target.value;
+                onChange={(event) => setHostNameKeyword(event.target.value)}
+                onSearch={(value) => {
                   setHostNameKeyword(value);
-                  if (!value) {
-                    searchHostPicker({ instName: '' });
-                  }
+                  searchHostPicker({ instName: value });
                 }}
-                onPressEnter={() => searchHostPicker()}
               />
-              <Input
+              <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.manageIp')}
+                className="w-60"
+                placeholder={t('Collection.searchManageIp')}
+                aria-label={t('Collection.searchManageIp')}
                 value={hostIpKeyword}
-                onChange={(event) => {
-                  const value = event.target.value;
+                onChange={(event) => setHostIpKeyword(event.target.value)}
+                onSearch={(value) => {
                   setHostIpKeyword(value);
-                  if (!value) {
-                    searchHostPicker({ ip: '' });
-                  }
+                  searchHostPicker({ ip: value });
                 }}
-                onPressEnter={() => searchHostPicker()}
               />
               <Select
                 allowClear
@@ -1488,7 +1485,6 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                   searchHostPicker({ osType: value });
                 }}
               />
-              <Button onClick={() => searchHostPicker()}>{t('common.search')}</Button>
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">

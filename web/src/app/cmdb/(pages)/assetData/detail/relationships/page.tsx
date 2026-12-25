@@ -6,7 +6,7 @@ import {
   UserItem,
   AssoListRef,
 } from '@/app/cmdb/types/assetManage';
-import { Segmented, Button, Spin } from 'antd';
+import { Alert, Segmented, Button, Spin } from 'antd';
 import { GatewayOutlined } from '@ant-design/icons';
 import relationshipsStyle from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
@@ -56,6 +56,8 @@ const Ralationships = () => {
   const { getTopoThemes } = useInstanceApi();
   const [themes, setThemes] = useState<string[]>([]);
   const [themesReady, setThemesReady] = useState(false);
+  const [themesLoadError, setThemesLoadError] = useState(false);
+  const [themesReloadKey, setThemesReloadKey] = useState(0);
   // 机柜视图点设备：右侧抽屉展示详情（再从抽屉下钻到实例详情），与机房视图一致
   const [device, setDevice] = useState<RackDevice | null>(null);
   const [devOpen, setDevOpen] = useState<boolean>(false);
@@ -67,20 +69,22 @@ const Ralationships = () => {
     if (!modelId) {
       setThemes([]);
       setThemesReady(true);
+      setThemesLoadError(false);
       return;
     }
     setThemes([]);
     setThemesReady(false);
+    setThemesLoadError(false);
     getTopoThemes(modelId)
       .then(guard((res: { themes: string[] }) => {
         setThemes(res?.themes || []);
         setThemesReady(true);
       }))
       .catch(guard(() => {
-        setThemes([]);
+        setThemesLoadError(true);
         setThemesReady(true);
       }));
-  }, [modelId]);
+  }, [modelId, themesReloadKey]);
 
   const segmentedOptions = [
     { label: t('list'), value: 'list' },
@@ -153,6 +157,19 @@ const Ralationships = () => {
       <header
         className={`${relationshipsStyle.header}${isCanvasTab ? ` ${relationshipsStyle.headerCanvas}` : ''}`}
       >
+        {themesLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => setThemesReloadKey((key) => key + 1)}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
         <Segmented
           className="mb-0"
           value={activeTab}

@@ -4,7 +4,7 @@ import React, { useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Alert, message } from 'antd';
 import { useScreenAwareRouter } from '@/console-layout';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useThemeMode } from '@/theme';
 import { useInstanceApi } from '@/app/cmdb/api/instance';
@@ -85,7 +85,7 @@ const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, 
     );
   }
   if (!data || !data.u_count) {
-    return <CompactEmptyState description={t('Model.noRackLayout')} />;
+    return <StandardEmptyState fill description={t('Model.noRackLayout')} />;
   }
 
   const u = data.u_count;

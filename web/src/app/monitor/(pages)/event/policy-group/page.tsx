@@ -4,7 +4,8 @@ import { createPagination } from '@/utils/pagination';
 import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import Cookies from 'js-cookie';
-import { Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Pagination as AntPagination, Popconfirm, Popover, Segmented, Select, Spin, Switch, Tag, Tooltip, message } from 'antd';
+import { Alert, Button, Checkbox, Drawer, Dropdown, Input, InputNumber, Modal, Pagination as AntPagination, Popconfirm, Popover, Segmented, Select, Spin, Switch, Tag, Tooltip, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { PlusOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
@@ -21,7 +22,7 @@ import { ColumnItem, ObjectItem, Pagination, TreeItem, UserItem } from '@/app/mo
 import { findLabelById } from '@/app/monitor/utils/common';
 import CustomTable from '@/components/custom-table';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import Permission from '@/components/permission';
 import { CURRENT_TEAM_COOKIE } from '@/utils/userTeamPreference';
 import {
@@ -184,6 +185,9 @@ const PolicyGroupPage: React.FC = () => {
   const [selectedKey, setSelectedKey] = useState('');
   const [objectId, setObjectId] = useState<React.Key>('');
   const [groups, setGroups] = useState<PolicyGroupRow[]>([]);
+  const [listLoadError, setListLoadError] = useState(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
+  const [treeReloadKey, setTreeReloadKey] = useState(0);
   const [switchGroups, setSwitchGroups] = useState<PolicyGroupRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [pagination, setPagination] = useState<Pagination>(createPagination(20));
@@ -203,9 +207,11 @@ const PolicyGroupPage: React.FC = () => {
   const [memberTemplateFilter, setMemberTemplateFilter] = useState<string | null>(null);
   const [memberLoading, setMemberLoading] = useState(false);
   const [memberKeyword, setMemberKeyword] = useState('');
+  const [appliedMemberKeyword, setAppliedMemberKeyword] = useState('');
   const [memberPagination, setMemberPagination] = useState<Pagination>(createPagination(10));
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinKeyword, setJoinKeyword] = useState('');
+  const [appliedJoinKeyword, setAppliedJoinKeyword] = useState('');
   const [joinRows, setJoinRows] = useState<InstanceCandidate[]>([]);
   const [joinLoading, setJoinLoading] = useState(false);
   const [joinSelected, setJoinSelected] = useState<string[]>([]);
@@ -214,6 +220,7 @@ const PolicyGroupPage: React.FC = () => {
   const [viewMode, setViewMode] = useState<'rules' | 'groups'>('rules');
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(null);
   const [ruleKeyword, setRuleKeyword] = useState('');
+  const [appliedRuleKeyword, setAppliedRuleKeyword] = useState('');
   const [rulePluginFilter, setRulePluginFilter] = useState('all');
   const [ruleNoData, setRuleNoData] = useState<'on' | 'off' | null>(null);
   const [rulePagination, setRulePagination] = useState<Pagination>(createPagination(15));
@@ -243,6 +250,7 @@ const PolicyGroupPage: React.FC = () => {
     const pageSize = options?.pageSize ?? pagination.pageSize;
     const name = options?.name ?? appliedSearch;
     setLoading(true);
+    setListLoadError(false);
     try {
       const data = await getPolicyGroups({
         monitor_object_id: id,
@@ -261,6 +269,9 @@ const PolicyGroupPage: React.FC = () => {
       setGroups(items);
       setPagination((prev) => ({ ...prev, current: page, pageSize, total }));
       return items as PolicyGroupRow[];
+    } catch {
+      setListLoadError(true);
+      return [];
     } finally {
       setLoading(false);
     }
@@ -269,6 +280,7 @@ const PolicyGroupPage: React.FC = () => {
   useEffect(() => {
     if (isLoading) return;
     setTreeLoading(true);
+    setTreeLoadError(false);
     getMonitorObject({ add_instance_count: true })
       .then((data: ObjectItem[]) => {
         const tree = buildMonitorObjectSidebarTree(data, (item) => ({
@@ -286,8 +298,9 @@ const PolicyGroupPage: React.FC = () => {
         setTreeData(tree);
         setSelectedKey(String(key || ''));
       })
+      .catch(() => setTreeLoadError(true))
       .finally(() => setTreeLoading(false));
-  }, [isLoading]);
+  }, [isLoading, treeReloadKey]);
 
   useEffect(() => {
     if (!objectId) return;
@@ -298,6 +311,7 @@ const PolicyGroupPage: React.FC = () => {
     setSelectedGroupId(group.id);
     setViewMode('rules');
     setRuleKeyword('');
+    setAppliedRuleKeyword('');
     setRuleNoData(null);
     setRulePluginFilter('all');
     setRulePagination((prev) => ({ ...prev, current: 1 }));
@@ -357,6 +371,7 @@ const PolicyGroupPage: React.FC = () => {
   const openMembers = async (group: PolicyGroupRow) => {
     setMemberGroup(group);
     setMemberKeyword('');
+    setAppliedMemberKeyword('');
     setMemberTemplateFilter(null);
     setMemberPagination((prev) => ({ ...prev, current: 1 }));
     setMemberLoading(true);
@@ -417,6 +432,7 @@ const PolicyGroupPage: React.FC = () => {
     setJoinOpen(true);
     setJoinSelected([]);
     setJoinKeyword('');
+    setAppliedJoinKeyword('');
     setJoinLabels({});
     void loadJoinInstances(1, '', 10);
   };
@@ -889,7 +905,7 @@ const PolicyGroupPage: React.FC = () => {
                 await loadGroups(objectId);
               }}
             >
-              <Button type="link" size="small" className="h-auto px-0">{t('common.delete')}</Button>
+              <Button type="link" size="small" danger className="h-auto px-0">{t('common.delete')}</Button>
             </Popconfirm>
           </div>
         </Permission>
@@ -898,7 +914,7 @@ const PolicyGroupPage: React.FC = () => {
   ];
 
   const filteredMembers = filterPolicyGroupMembers(members, {
-    keyword: memberKeyword,
+    keyword: appliedMemberKeyword,
     filter: memberTemplateFilter,
   });
   const visibleMembers = filteredMembers.slice(
@@ -916,9 +932,9 @@ const PolicyGroupPage: React.FC = () => {
       filterAndSortRules(currentGroupRules, {
         pluginFilter: rulePluginFilter,
         noData: ruleNoData,
-        keyword: ruleKeyword,
+        keyword: appliedRuleKeyword,
       }),
-    [currentGroupRules, ruleKeyword, rulePluginFilter, ruleNoData]
+    [currentGroupRules, appliedRuleKeyword, rulePluginFilter, ruleNoData]
   );
   const visibleRules = React.useMemo(() => {
     const start = (rulePagination.current - 1) * rulePagination.pageSize;
@@ -1000,6 +1016,7 @@ const PolicyGroupPage: React.FC = () => {
                 syncObjectId(key);
                 setPagination((prev) => (prev.current === 1 ? prev : { ...prev, current: 1 }));
                 setRuleKeyword('');
+                setAppliedRuleKeyword('');
                 setRulePluginFilter('all');
                 setRuleNoData(null);
                 setRulePagination((prev) => ({ ...prev, current: 1 }));
@@ -1011,6 +1028,8 @@ const PolicyGroupPage: React.FC = () => {
           {viewMode === 'rules' && currentGroup ? (
             <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
               <ToolbarSplitShell
+                leadingClassName="gap-2"
+                trailingClassName="gap-4"
                 leading={(
                   <>
                     {viewSwitch}
@@ -1050,13 +1069,16 @@ const PolicyGroupPage: React.FC = () => {
                 )}
                 trailing={(
                   <>
-                    <Input
+                    <KeywordSearch
                       allowClear
-                      placeholder="搜索规则名称或模板"
+                      placeholder={t('monitor.events.searchRuleNameOrTemplate')}
+                      aria-label={t('monitor.events.searchRuleNameOrTemplate')}
                       value={ruleKeyword}
                       className="w-60"
-                      onChange={(event) => {
-                        setRuleKeyword(event.target.value);
+                      onChange={(event) => setRuleKeyword(event.target.value)}
+                      onSearch={(value) => {
+                        setRuleKeyword(value);
+                        setAppliedRuleKeyword(value);
                         setRulePagination((prev) => ({ ...prev, current: 1 }));
                       }}
                     />
@@ -1078,6 +1100,7 @@ const PolicyGroupPage: React.FC = () => {
                     dataSource={visibleRules}
                     loading={loading}
                     pagination={false}
+                    scroll={{ x: 'max-content' }}
                     onChange={(_pagination, filters) => {
                       const next = readRuleTableFilters(filters);
                       setRuleNoData(next.noData);
@@ -1115,13 +1138,15 @@ const PolicyGroupPage: React.FC = () => {
           ) : (
             <div className="flex h-full min-h-0 w-full flex-col overflow-hidden">
               <ToolbarSplitShell
+                leadingClassName="gap-2"
+                trailingClassName="gap-4"
                 leading={viewSwitch}
                 trailing={(
                   <>
-                    <Input.Search
-                      placeholder="搜索策略组名称"
+                    <KeywordSearch
+                      placeholder={t('monitor.events.searchPolicyGroupName')}
+                      aria-label={t('monitor.events.searchPolicyGroupName')}
                       allowClear
-                      enterButton
                       className="w-60"
                       value={searchText}
                       onSearch={(value) => {
@@ -1141,6 +1166,33 @@ const PolicyGroupPage: React.FC = () => {
                 )}
               />
               <div className="min-h-0 min-w-0 flex-1">
+                {treeLoadError && treeData.length === 0 ? (
+                  <Alert
+                    className="mb-3"
+                    type="error"
+                    showIcon
+                    message={t('common.loadFailed')}
+                    action={(
+                      <Button size="small" onClick={() => setTreeReloadKey((key) => key + 1)}>
+                        {t('common.retry')}
+                      </Button>
+                    )}
+                  />
+                ) : null}
+                {listLoadError ? (
+                  <Alert
+                    className={groups.length ? 'mb-3' : undefined}
+                    type="error"
+                    showIcon
+                    message={t('common.loadListFailed')}
+                    action={(
+                      <Button size="small" onClick={() => objectId && void loadGroups(objectId)}>
+                        {t('common.retry')}
+                      </Button>
+                    )}
+                  />
+                ) : null}
+                {listLoadError && !groups.length ? null : (
                 <CustomTable
                   rowKey="id"
                   columns={columns}
@@ -1157,6 +1209,7 @@ const PolicyGroupPage: React.FC = () => {
                     }));
                   }}
                 />
+                )}
               </div>
             </div>
           )}
@@ -1193,16 +1246,17 @@ const PolicyGroupPage: React.FC = () => {
       >
         {joinOpen ? (
           <>
-            <Input
+            <KeywordSearch
               allowClear
-              className="mb-3 w-80"
-              placeholder="搜索实例名称"
+              className="mb-3 w-60"
+              placeholder={t('monitor.events.searchInstanceName')}
+              aria-label={t('monitor.events.searchInstanceName')}
               value={joinKeyword}
               onChange={(event) => setJoinKeyword(event.target.value)}
-              onPressEnter={() => void loadJoinInstances(1, joinKeyword)}
-              onClear={() => {
-                setJoinKeyword('');
-                void loadJoinInstances(1, '');
+              onSearch={(value) => {
+                setJoinKeyword(value);
+                setAppliedJoinKeyword(value);
+                void loadJoinInstances(1, value);
               }}
             />
             {joinSelected.length > 0 ? (
@@ -1229,7 +1283,7 @@ const PolicyGroupPage: React.FC = () => {
               loading={joinLoading}
               dataSource={joinRows}
               pagination={joinPagination}
-              scroll={{ y: 'auto' }}
+              scroll={{ x: 'max-content', y: 'auto' }}
               rowSelection={{
                 selectedRowKeys: joinSelected,
                 onChange: (keys) => {
@@ -1247,7 +1301,7 @@ const PolicyGroupPage: React.FC = () => {
               onChange={(next: Pagination) => {
                 void loadJoinInstances(
                   next.pageSize !== joinPagination.pageSize ? 1 : next.current,
-                  joinKeyword,
+                  appliedJoinKeyword,
                   next.pageSize || joinPagination.pageSize
                 );
               }}
@@ -1278,11 +1332,14 @@ const PolicyGroupPage: React.FC = () => {
         ) : (
           <>
         <SearchActionBar
+          layout="split"
           searchProps={{
-            placeholder: '搜索实例名称',
+            placeholder: t('monitor.events.searchInstanceName'),
             value: memberKeyword,
-            onChange: (event) => {
-              setMemberKeyword(event.target.value);
+            onChange: (event) => setMemberKeyword(event.target.value),
+            onSearch: (value) => {
+              setMemberKeyword(value);
+              setAppliedMemberKeyword(value);
               setMemberPagination((prev) => ({ ...prev, current: 1 }));
             },
           }}
@@ -1290,7 +1347,7 @@ const PolicyGroupPage: React.FC = () => {
             <Select
               allowClear
               showSearch
-              placeholder="按策略模板筛选对象"
+              placeholder={t('monitor.events.filterByPolicyTemplate')}
               optionFilterProp="label"
               className="w-56"
               value={memberTemplateFilter || undefined}

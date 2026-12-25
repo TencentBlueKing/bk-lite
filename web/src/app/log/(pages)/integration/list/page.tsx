@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useMemo } from 'react';
-import { Button } from 'antd';
+import { Alert, Button } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import SearchActionBar from '@/components/search-action-bar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
@@ -24,6 +24,7 @@ const Integration = () => {
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const [pageLoading, setPageLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
   const [collectTypeList, setCollectTypeList] = useState<CollectTypeItem[]>([]);
   const [activeGroup, setActiveGroup] = useState<React.Key>('all');
@@ -77,6 +78,7 @@ const Integration = () => {
     const isInit = type === 'init';
     setPageLoading(true);
     setTreeLoading(isInit);
+    setListLoadError(false);
     try {
       const [data, categoryEnum] = await Promise.all([
         getCollectTypes(rest),
@@ -97,6 +99,12 @@ const Integration = () => {
         setCategoryOrder(categoryEnum.map((item: { id: string }) => item.id));
         setTreeData(getTreeData(data || [], categoryEnum));
         setDefaultSelectObj('all');
+      }
+    } catch {
+      setListLoadError(true);
+      setCollectTypeList([]);
+      if (isInit) {
+        setTreeData([]);
       }
     } finally {
       setPageLoading(false);
@@ -171,13 +179,23 @@ const Integration = () => {
         <SearchActionBar
           searchProps={{
             allowClear: true,
-            enterButton: true,
             placeholder: t('log.integration.searchCollectType'),
             onSearch: onTxtPressEnter,
           }}
         />
         {pageLoading ? (
           <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />
+        ) : listLoadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => getCollectTypeList({ type: 'init' })}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
         ) : collectTypes.length ? (
           <div className="grid h-[calc(100vh-236px)] w-full auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {collectTypes.map((app) => {

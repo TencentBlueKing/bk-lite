@@ -276,8 +276,8 @@ const ObjectModal = forwardRef<ModalRef, ModalProps>(
             className={`w-10 h-10 flex items-center justify-center rounded cursor-pointer border-2 transition-all
             ${
               selectedIcon === icon
-                ? 'border-[#1890ff] bg-[#e6f4ff]'
-                : 'border-transparent bg-[var(--color-bg-1)] hover:border-[#1890ff] hover:bg-[#e6f4ff]'
+                ? 'border-[var(--color-primary)] bg-[var(--color-primary-bg-active)]'
+                : 'border-transparent bg-[var(--color-bg-1)] hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-bg-active)]'
             }`}
             onClick={() => handleIconSelect(icon)}
             title={icon.split('_')[1] || icon}
