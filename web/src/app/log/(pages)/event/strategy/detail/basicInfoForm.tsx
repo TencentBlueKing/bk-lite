@@ -1,5 +1,6 @@
 import React from 'react';
 import { Form, Input } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { StrategyFields } from '@/app/log/types/event';
@@ -17,7 +18,7 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({ policyType }) => {
       <Form.Item<StrategyFields>
         label={<span className="w-[100px]">{t('log.event.strategyName')}</span>}
         name="name"
-        rules={[{ required: true, message: t('common.required') }]}
+        rules={required(t('common.required'))}
       >
         <Input placeholder={t('log.event.strategyName')} className="w-full" />
       </Form.Item>
@@ -25,16 +26,7 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({ policyType }) => {
         required
         label={<span className="w-[100px]">{t('log.event.alertName')}</span>}
       >
-        <Form.Item
-          name="alert_name"
-          noStyle
-          rules={[
-            {
-              required: true,
-              message: t('common.required')
-            }
-          ]}
-        >
+        <Form.Item name="alert_name" noStyle rules={required(t('common.required'))}>
           <Input placeholder={t('log.event.alertName')} className="w-full" />
         </Form.Item>
         <div className="text-[var(--color-text-3)] mt-[10px]">
@@ -46,7 +38,7 @@ const BasicInfoForm: React.FC<BasicInfoFormProps> = ({ policyType }) => {
       <Form.Item<StrategyFields>
         label={<span className="w-[100px]">{t('common.organizations')}</span>}
         name="organizations"
-        rules={[{ required: true, message: t('common.required') }]}
+        rules={required(t('common.required'))}
       >
         <GroupTreeSelector
           style={{

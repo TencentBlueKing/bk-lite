@@ -1,3 +1,4 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, { useState, forwardRef, useImperativeHandle } from 'react';
 import {
   Form,
@@ -287,12 +288,7 @@ const BatchEditModal = forwardRef<ModalRef, BatchEditModalProps>(
         onClose={handleCancel}
         width={600}
         footer={
-          <div>
-            <Button className="mr-[10px]" type="primary" onClick={handleSubmit}>
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(t, handleSubmit, handleCancel)
         }
       >
         <Form form={form} layout="vertical">

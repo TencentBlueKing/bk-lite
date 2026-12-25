@@ -120,6 +120,8 @@ vi.mock('@/components/group-tree-select', () => ({
 vi.mock('@/components/custom-table', () => ({ default: () => null }));
 vi.mock('../list/searchFilter', () => ({
   default: () => <div data-toolbar-cluster="true"><span data-testid="search-width" /></div>,
+}));
+vi.mock('../list/savedFilters', () => ({
   SavedFiltersMenu: () => null,
   useSavedFilterItems: () => [],
 }));

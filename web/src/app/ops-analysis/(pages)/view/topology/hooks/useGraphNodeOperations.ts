@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { Node, Graph as X6Graph } from '@antv/x6';
 import { v4 as uuidv4 } from 'uuid';
 import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
@@ -11,6 +11,7 @@ import type {
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type {
+  DropPosition,
   NodeStyleConfig,
   NodeConfigFormValues,
   TopologyNodeData,
@@ -40,18 +41,14 @@ import {
 } from '../utils/topologyUtils';
 import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
 import { isTransportCanceled } from '@/utils/requestCancellation';
-import {
-  beginMappedOwnerRequest,
-  finishMappedOwnerRequest,
-  isStartedOwnerRequest,
-} from '@/app/ops-analysis/utils/canvasRefreshTimer';
+import { useNodeRequests } from './useNodeRequests';
 import {
   clearSingleValueFetchError,
   resetSingleValueFetchErrorVisual,
   showSingleValueFetchError,
   SINGLE_VALUE_ERROR_PLACEHOLDER,
 } from '../utils/singleValueNodeError';
-import { useGraphData } from './useGraphData';
+import { useGraphData, type TopologyNodeRefresh } from './useGraphData';
 import type { useTopologyState } from './useTopologyState';
 
 const LOADING_ANIMATION_INTERVAL = 300;
@@ -129,29 +126,10 @@ export const useGraphNodeOperations = ({
     () => withRuntimeSourceDataErrorSuppression(getSourceDataByApiId),
     [getSourceDataByApiId],
   );
-  const singleValueFetchGenerationRef = useRef<Map<string, number>>(new Map());
-  const singleValueInflightCountRef = useRef<Map<string, number>>(new Map());
-  const singleValueAbortRef = useRef<Map<string, AbortController>>(new Map());
-  const singleValueAbortLifecycleRef = useRef(0);
-
-  const abortInflightSingleValueRequests = useCallback(() => {
-    singleValueAbortRef.current.forEach((controller) => controller.abort());
-    singleValueAbortRef.current.clear();
-    singleValueFetchGenerationRef.current.forEach((generation, nodeId) => {
-      singleValueFetchGenerationRef.current.set(nodeId, generation + 1);
-    });
-  }, []);
-
-  useEffect(() => {
-    const lifecycle = ++singleValueAbortLifecycleRef.current;
-    return () => {
-      const controllers = Array.from(singleValueAbortRef.current.values());
-      queueMicrotask(() => {
-        if (singleValueAbortLifecycleRef.current !== lifecycle) return;
-        controllers.forEach((controller) => controller.abort());
-      });
-    };
-  }, []);
+  const {
+    beginNodeRequest,
+    abortInflightRequests: abortInflightSingleValueRequests,
+  } = useNodeRequests();
 
   const startLoadingAnimation = useCallback((node: Node) => {
     const loadingStates = ['○ ○ ○', '● ○ ○', '○ ● ○', '○ ○ ●', '○ ○ ○'];
@@ -197,21 +175,8 @@ export const useGraphNodeOperations = ({
 
       const nodeId = nodeConfig.id;
       const silent = options?.silent === true;
-      const gate = beginMappedOwnerRequest(
-        singleValueFetchGenerationRef.current,
-        singleValueInflightCountRef.current,
-        nodeId,
-        silent,
-      );
-      if (!isStartedOwnerRequest(gate)) {
-        return;
-      }
-      const generation = gate.generation;
-      const isCurrent = () =>
-        singleValueFetchGenerationRef.current.get(nodeId) === generation;
-      singleValueAbortRef.current.get(nodeId)?.abort();
-      const controller = new AbortController();
-      singleValueAbortRef.current.set(nodeId, controller);
+      const pending = beginNodeRequest(nodeId, silent);
+      if (!pending) return;
       const previousData = node.getData();
 
       if (!silent) {
@@ -261,9 +226,9 @@ export const useGraphNodeOperations = ({
           ...request,
           dataSourceId: Number(valueConfig.dataSource),
           getSourceDataByApiId: (sourceId, params) =>
-            getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
+            getRuntimeSourceDataByApiId(sourceId, params, pending.signal),
         });
-        if (!isCurrent()) return;
+        if (!pending.isCurrent()) return;
 
         const dataToExtract = compareResult.currentData;
         const scalarCalc = readScalarCalc(valueConfig.scalarCalc);
@@ -400,7 +365,7 @@ export const useGraphNodeOperations = ({
           adjustSingleValueNodeSize(node as Node, nodeText);
         }
       } catch (error) {
-        if (isTransportCanceled(error) || !isCurrent()) return;
+        if (isTransportCanceled(error) || !pending.isCurrent()) return;
         console.error('更新单值节点数据失败:', error);
         if (silent) {
           node.setData(
@@ -442,54 +407,32 @@ export const useGraphNodeOperations = ({
           adjustSingleValueNodeSize(node as Node, SINGLE_VALUE_ERROR_PLACEHOLDER);
         }
       } finally {
-        if (singleValueAbortRef.current.get(nodeId) === controller) {
-          singleValueAbortRef.current.delete(nodeId);
-        }
-        finishMappedOwnerRequest(
-          singleValueFetchGenerationRef.current,
-          singleValueInflightCountRef.current,
-          nodeId,
-          generation,
-        );
+        pending.finish();
       }
     },
-    [graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
+    [beginNodeRequest, graphInstance, getRuntimeSourceDataByApiId, startLoadingAnimation, t],
   );
 
-  const dataOperations = useGraphData(
+  const { refreshAllChartNodes, ...dataOperations } = useGraphData(
     graphInstance,
     startLoadingAnimation,
     handleSave,
   );
 
   const addNewNode = useCallback(
-    (nodeConfig: TopologyNodeData, skipInitialFetch?: boolean) => {
-      if (!graphInstance) {
-        return null;
-      }
-      const nodeData = createNodeByType(nodeConfig);
-      const { valueConfig } = nodeConfig || {};
-      const addedNode = graphInstance.addNode(nodeData);
+    (nodeConfig: TopologyNodeData) => {
+      if (!graphInstance) return null;
+      const addedNode = graphInstance.addNode(createNodeByType(nodeConfig));
       if (nodeConfig.type === 'single-value') {
         adjustSingleValueNodeSize(addedNode, nodeConfig.name || '');
-      }
-      if (
-        !skipInitialFetch &&
-        nodeConfig.type === 'single-value' &&
-        singleValueSourceReady(valueConfig)
-      ) {
-        startLoadingAnimation(addedNode);
-        updateSingleNodeData({ ...nodeConfig, id: addedNode.id });
-      } else if (
-        skipInitialFetch &&
-        nodeConfig.type === 'single-value' &&
-        singleValueSourceReady(valueConfig)
-      ) {
-        startLoadingAnimation(addedNode);
+        // 新增节点的第一次取数由筛选和画布资源同步完成后的回调触发。
+        if (singleValueSourceReady(nodeConfig.valueConfig)) {
+          startLoadingAnimation(addedNode);
+        }
       }
       return addedNode.id;
     },
-    [graphInstance, updateSingleNodeData, startLoadingAnimation],
+    [graphInstance, startLoadingAnimation],
   );
 
   function getUpdatedNodeConfig(
@@ -660,7 +603,7 @@ export const useGraphNodeOperations = ({
   );
 
   const handleAddChartNode = useCallback(
-    async (values: WidgetConfig, skipInitialFetch?: boolean) => {
+    async (values: WidgetConfig, position: DropPosition) => {
       if (!graphInstance) {
         return null;
       }
@@ -670,74 +613,41 @@ export const useGraphNodeOperations = ({
         type: 'chart',
         name: values.name,
         description: values.description || '',
-        position: state.editingNodeData.position,
+        position,
         styleConfig: {},
         valueConfig,
       };
       const nodeId = addNewNode(nodeConfig);
-      if (!skipInitialFetch && nodeConfig.valueConfig?.dataSource && nodeId) {
-        dataOperations.loadChartNodeData(nodeId, nodeConfig.valueConfig);
-      }
       return { nodeId, valueConfig: nodeConfig.valueConfig };
     },
-    [graphInstance, addNewNode, dataOperations],
+    [graphInstance, addNewNode],
   );
 
-  const handleNodeEditClose = useCallback(() => {
-    state.setNodeEditVisible(false);
-    state.setEditingNodeData(null);
-  }, [state]);
-
-  const refreshAllSingleValueNodes = useCallback(
-    (
-      unifiedFilterValues?: Record<string, FilterValue>,
-      filterDefinitions?: UnifiedFilterDefinition[],
-      namespaceId?: number,
-      dataSources?: DatasourceItem[],
-      shouldRefreshNode?: (
-        nodeData: TopologyNodeData,
-        dataSource?: DatasourceItem,
-      ) => boolean,
-      options?: { silent?: boolean },
-    ) => {
+  const refreshDataNodes = useCallback(
+    (request: TopologyNodeRefresh) => {
       if (!graphInstance) return;
-
-      const nodes = graphInstance.getNodes();
-      nodes.forEach((node: Node) => {
-        const nodeData = node.getData();
-        if (
-          nodeData.type === 'single-value' &&
-          singleValueSourceReady(nodeData.valueConfig)
-        ) {
-          const dataSource = dataSources?.find(
-            (source) => source.id === nodeData.valueConfig.dataSource,
-          );
-          if (shouldRefreshNode && !shouldRefreshNode(nodeData, dataSource)) {
-            return;
-          }
-          updateSingleNodeData(
-            nodeData,
-            unifiedFilterValues,
-            filterDefinitions,
-            namespaceId,
-            options,
-            dataSource,
-          );
-        }
+      const { appliedValues, definitions, namespaceId, options, shouldRefreshNode } = request;
+      // 首次加载时，单值节点只读取自身参数快照。后续刷新才附带目录数据源。
+      const sources = request.phase === 'initial' ? undefined : request.dataSources;
+      graphInstance.getNodes().forEach((node: Node) => {
+        const data = node.getData();
+        if (data.type !== 'single-value' || !singleValueSourceReady(data.valueConfig)) return;
+        const source = sources?.find((item) => item.id === data.valueConfig.dataSource);
+        if (shouldRefreshNode && !shouldRefreshNode(data, source)) return;
+        updateSingleNodeData(data, appliedValues, definitions, namespaceId, options, source);
       });
+      refreshAllChartNodes(request);
     },
-    [graphInstance, updateSingleNodeData],
+    [graphInstance, refreshAllChartNodes, updateSingleNodeData],
   );
 
   return {
     addNewNode,
     handleAddChartNode,
-    handleNodeEditClose,
     handleNodeUpdate,
     handleViewConfigConfirm,
-    refreshAllSingleValueNodes,
+    refreshDataNodes,
     abortInflightSingleValueRequests,
-    startLoadingAnimation,
     updateSingleNodeData,
     ...dataOperations,
   };

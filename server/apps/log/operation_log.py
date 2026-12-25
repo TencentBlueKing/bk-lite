@@ -1,23 +1,9 @@
 """日志操作日志。页面和网关同一动作用同一句摘要。"""
 
-from apps.system_mgmt.models.operation_log import OperationLog
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+from apps.core.operation_log import success_logger_for
 
 APP = "log"
-
-
-def log_log(request, action_type, summary, *, target_type="", target_id="", target_name="", detail=None):
-    log_operation(
-        request,
-        action_type,
-        APP,
-        summary,
-        target_type=target_type,
-        target_id="" if target_id is None else target_id,
-        target_name=target_name or "",
-        detail=detail,
-        outcome=OperationLog.OUTCOME_SUCCESS,
-    )
+log_log = success_logger_for(APP)
 
 
 def _ids(values):

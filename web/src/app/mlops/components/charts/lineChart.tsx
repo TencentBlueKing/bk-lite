@@ -1,3 +1,4 @@
+import { getChartAreaKeys, getDetails } from '@/utils/chartSeries';
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import ChartEmptyState from '@/components/chart-empty-state';
 import {
@@ -41,24 +42,6 @@ interface LineChartProps {
   onAnnotationClick?: (value: any) => void;
   onTimeLineChange?: (value: any) => void;
 }
-
-const getChartAreaKeys = (arr: ChartData[]): string[] => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
-
-const getDetails = (arr: ChartData[]): Record<string, any> => {
-  return arr.reduce((pre, cur) => {
-    return Object.assign(pre, cur.details);
-  }, {});
-};
 
 const LineChart: React.FC<LineChartProps> = ({
   data = [],

@@ -76,3 +76,14 @@ def test_yolo_model_guidance_matches_ignored_build_context(service: str) -> None
 
     assert "构建 Docker 镜像前将模型文件放入 yolo_models/" not in source
     assert "自定义权重请在运行时通过绝对路径提供" in source
+
+
+@pytest.mark.parametrize("service", SERVICES)
+def test_training_runtime_is_available_in_checkout_and_release(service: str) -> None:
+    root = ALGORITHMS_DIR / service
+    scripts = root / "support-files/scripts"
+    shared = ALGORITHMS_DIR / "training_runtime"
+    assert (scripts / "download_dataset.py").samefile(shared / "download_dataset.py")
+    assert "--build-context training_runtime=../training_runtime" in (root / "Makefile").read_text()
+    dockerfile = (root / "support-files/release/Dockerfile").read_text()
+    assert "COPY --from=training_runtime /train.sh /download_dataset.py /training_runtime/" in dockerfile

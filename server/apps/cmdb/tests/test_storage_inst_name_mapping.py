@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """主对象 storage 必须带 inst_name：映射契约 + format_metrics 产出 + 缺映射兜底。
 
 日本节点曾热补 CollectionPlugin.field_mappings 未生效（registry / 双导入路径）。
@@ -114,3 +113,55 @@ def test_format_metrics_backfills_storage_inst_name_when_mapping_omits_it(monkey
         runner.format_data(_storage_only_vector())
         runner.format_metrics()
         assert runner.result["storage"][0]["inst_name"] == inst_name
+
+
+def test_storage_fields_are_local_to_each_plugin():
+    expected = {
+        "storage": ("LOCATION", "LOCATION", "PARENTNAME", True),
+        "netapp_ontap": ("name", "node_name", "parent_pool", True),
+        "dell_unity": ("slotNumber", "storageProcessor", "parent_pool", False),
+    }
+    for model_id, (slot, location, pool, has_ip) in expected.items():
+        mapping = _plugin_cls(model_id).field_mappings
+        assert mapping["storage_disk"]["slot"] == slot
+        assert mapping["storage_eth_port"]["location"] == mapping["storage_fc_port"]["location"] == location
+        assert mapping["storage_volume"]["parent_pool"] == pool
+        assert ("ip_addr" in mapping["storage_eth_port"]) == has_ip
+
+
+def test_incomplete_storage_snapshot_omits_bad_field_and_never_logs_payload(monkeypatch):
+    from unittest.mock import patch
+
+    from apps.cmdb.collection.collect_plugin.storage import logger
+
+    for model_id, _, _, inst_name in STORAGE_CASES:
+        runner = _make_runner(monkeypatch, model_id, inst_name)
+        vector = _storage_only_vector()
+        vector["result"][0]["metric"]["total_capacity"] = "private-value"
+        runner.format_data(vector)
+        runner.collection_metrics_dict["storage_disk_info_gauge"].extend([{}, {"cmdb_collect_error": "private-error"}])
+        with patch.object(logger, "error") as error, patch.object(logger, "warning") as warning:
+            runner.format_metrics()
+        assert runner.snapshot_complete is False
+        assert runner.result["storage_disk"] == []
+        storage = runner.result["storage"][0]
+        assert storage["inst_name"] == inst_name
+        assert "total_capacity" not in storage
+        vendor = "oceanstor" if model_id == "storage" else model_id
+        error.assert_called_once_with(
+            "%s convert failed field=%s task_id=%s failed_stage=convert error_type=%s", vendor, "total_capacity", 9901, "ValueError"
+        )
+        assert warning.call_count == 2
+        for record, expected in zip(
+            [error.call_args, *warning.call_args_list],
+            [
+                f"{vendor} convert failed field=total_capacity task_id=9901 failed_stage=convert error_type=ValueError",
+                f"skip {vendor} model=storage_disk: incomplete identity",
+                f"skip {vendor} model=storage_disk due to cmdb_collect_error",
+            ],
+            strict=True,
+        ):
+            template, *args = record.args
+            assert template % tuple(args) == expected
+            assert "private-" not in str(record)
+            assert not record.kwargs

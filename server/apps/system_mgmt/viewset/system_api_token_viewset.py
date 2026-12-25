@@ -1,11 +1,11 @@
 from django.db import IntegrityError, transaction
-from django.http import JsonResponse
 from rest_framework import status, viewsets
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import SystemAPIToken
 from apps.system_mgmt.serializers.system_api_token_serializer import SystemAPITokenSerializer
 from apps.system_mgmt.utils.operation_log_utils import log_operation
@@ -68,12 +68,7 @@ class SystemAPITokenViewSet(viewsets.ModelViewSet):
     def update(self, request, *args, **kwargs):
         if not kwargs.get("partial"):
             loader = _get_loader(request)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": loader.get("error.system_token_full_update_not_supported", "System tokens cannot be fully replaced"),
-                }
-            )
+            return json_failure(loader.get("error.system_token_full_update_not_supported", "System tokens cannot be fully replaced"))
         instance = self.get_object()
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)

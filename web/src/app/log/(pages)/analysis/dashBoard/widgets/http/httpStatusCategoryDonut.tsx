@@ -1,14 +1,10 @@
+import { toChartNumber } from '../chartData';
 import React, { useMemo } from 'react';
 import DockerDonutChart from '../docker/dockerDonutChart';
 import {
   getHttpStatusCategory,
   HTTP_STATUS_CATEGORY_KEYS
 } from './statusCodeCategory';
-
-const toNumber = (value: unknown) => {
-  const num = parseFloat(String(value ?? 0));
-  return Number.isNaN(num) ? 0 : num;
-};
 
 const HttpStatusCategoryDonut: React.FC<any> = (props) => {
   const normalizedRawData = useMemo(() => {
@@ -23,7 +19,7 @@ const HttpStatusCategoryDonut: React.FC<any> = (props) => {
           item['http.response.status_code']
         );
         acc[category] =
-          (acc[category] || 0) + Math.max(toNumber(item.reqcount), 0);
+          (acc[category] || 0) + Math.max(toChartNumber(item.reqcount), 0);
         return acc;
       },
       {}

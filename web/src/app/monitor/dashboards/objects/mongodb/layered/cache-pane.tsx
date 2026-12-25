@@ -3,7 +3,7 @@
 import { ProDashLoading, ProSection } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
 import classic from '../../host/index.module.scss';
-import { MongoHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MONGODB_PALETTE } from './metrics';
 import { MongoTrend } from './trend';
 import {
@@ -89,7 +89,7 @@ function UsageCard({
         <div className={host.chartTitle}>
           <span className="inline-flex items-center gap-1">
             缓存使用率
-            <MongoHint kind="mongo-cache-usage" title="缓存使用率" body={USAGE_BODY} />
+            <DatabaseInfoHint kind="mongo-cache-usage" title="缓存使用率" body={USAGE_BODY} />
           </span>
         </div>
       </div>

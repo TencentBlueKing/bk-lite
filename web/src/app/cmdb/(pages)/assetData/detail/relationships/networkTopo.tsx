@@ -1,6 +1,8 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, message, Modal } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { Graph } from '@antv/x6';
@@ -42,7 +44,7 @@ import {
   NETWORK_TOPO_VISUAL,
   buildNetworkTopoPortLabel,
 } from './networkTopo/visualStyles';
-import { NetworkTopologyX6Canvas } from '@/app/cmdb/components/networkTopology';
+import { NetworkTopologyX6Canvas } from '@/components/network-topology';
 import topoStyle from './index.module.scss';
 
 const NODE_WIDTH = NETWORK_TOPO_VISUAL.node.width;
@@ -421,10 +423,8 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
   } = useInstanceApi();
   const closedSetKey = (closedSetDevices ?? []).map((item) => item.instUuid).join(',');
   const isClosedSet = (closedSetDevices?.length ?? 0) > 1;
-  const closedSetDevicesRef = useRef(closedSetDevices);
-  closedSetDevicesRef.current = closedSetDevices;
-  const getNetworkTopoAmongRef = useRef(getNetworkTopoAmong);
-  getNetworkTopoAmongRef.current = getNetworkTopoAmong;
+  const closedSetDevicesRef = useLatestRef(closedSetDevices);
+  const getNetworkTopoAmongRef = useLatestRef(getNetworkTopoAmong);
   const layoutModeRef = useRef<LayoutMode>('hierarchical');
   const { getModelAssociations } = useModelApi();
   const { modelList } = useRelationships();
@@ -588,9 +588,8 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
      
   }, [isClosedSet, closedSetKey]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (isClosedSet || !modelId || !instUuid) return;
-    let cancelled = false;
     const load = async () => {
       setLoading(true);
       try {
@@ -599,7 +598,7 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
           instUuid,
           centerHop
         );
-        if (cancelled) return;
+        if (!isCurrent()) return;
         // 接口异常或空响应可能没有 center，按空拓扑处理，避免崩溃
         const center = data?.center;
         if (!center?.id) return;
@@ -615,13 +614,10 @@ const NetworkTopo: React.FC<NetworkTopoProps> = ({
       } catch {
         // 首屏拉取失败：保持空态，不抛未捕获异常
       } finally {
-        if (!cancelled && mountedRef.current) setLoading(false);
+        if (isCurrent() && mountedRef.current) setLoading(false);
       }
     };
     load();
-    return () => {
-      cancelled = true;
-    };
      
   }, [isClosedSet, modelId, instUuid, centerHop]);
 

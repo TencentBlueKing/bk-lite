@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-group-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { Alert, Button, Popconfirm, Space } from 'antd';
@@ -47,11 +49,7 @@ const GroupPage = () => {
   const deleteModalRef = useRef<ModalRef>(null);
   const ruleAbortControllerRef = useRef<AbortController | null>(null);
   const ruleRequestIdRef = useRef<number>(0);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [ruleLoading, setRuleLoading] = useState<boolean>(false);
   const [listLoadError, setListLoadError] = useState(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
@@ -68,15 +66,9 @@ const GroupPage = () => {
 
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
+      tableColumn('name', t('monitor.integrations.ruleName')),
       {
-        title: t('monitor.integrations.ruleName'),
-        dataIndex: 'name',
-        key: 'name'
-      },
-      {
-        title: t('monitor.integrations.objectType'),
-        dataIndex: 'monitor_object',
-        key: 'monitor_object',
+        ...tableColumn('monitor_object', t('monitor.integrations.objectType')),
         width: 180,
         render: (_, { monitor_object }) => (
           <EllipsisWithTooltip
@@ -86,9 +78,7 @@ const GroupPage = () => {
         )
       },
       {
-        title: t('monitor.integrations.ruleDescription'),
-        dataIndex: 'rule',
-        key: 'rule',
+        ...tableColumn('rule', t('monitor.integrations.ruleDescription')),
         render: (_, record: any) => {
           const count = record.rule?.filter?.length || 0;
           return (
@@ -101,9 +91,7 @@ const GroupPage = () => {
         }
       },
       {
-        title: t('monitor.group'),
-        dataIndex: 'organizations',
-        key: 'organizations',
+        ...tableColumn('organizations', t('monitor.group')),
         render: (_, { organizations }) => (
           <EllipsisWithTooltip
             className="w-full overflow-hidden text-ellipsis whitespace-nowrap"

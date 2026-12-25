@@ -1377,3 +1377,29 @@ test('详情返回时按账号与团队恢复列表数据与滚动位置；独�
   assert.match(todo, /useAlertFeed\(initialSnapshot\.current\?\.data\.feed\)/);
   assert.match(auth, /clearMobileViewCache\(\)/);
 });
+
+test('a superseded mobile response cannot overwrite the active result or cancel another list', async () => {
+  const { createLatestRequest } = await loadModel('src/utils/latestRequest.ts');
+  const catalog = createLatestRequest();
+  const list = createLatestRequest();
+  const activeCatalog = catalog.start();
+  const applied = [];
+  const load = async (pending) => {
+    const signal = list.start();
+    const value = await pending;
+    if (!signal.aborted) applied.push(value);
+    return signal;
+  };
+  let resolve;
+  const old = load(new Promise(done => { resolve = done; }));
+  const current = await load('new');
+  resolve('old');
+  assert.equal((await old).aborted, true);
+  assert.deepEqual(applied, ['new']);
+  assert.equal(current.aborted, false);
+  list.cancel();
+  list.cancel();
+  assert.equal(current.aborted, true);
+  assert.equal(activeCatalog.aborted, false);
+  assert.equal(list.start().aborted, false);
+});

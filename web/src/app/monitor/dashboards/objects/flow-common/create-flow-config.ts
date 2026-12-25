@@ -102,7 +102,6 @@ export const createFlowDashboardConfig = ({
     charts: [],
     ringPanels: [],
     barPanels: [],
-    statusPanels: [],
     details: [],
   };
 };

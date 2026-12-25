@@ -26,6 +26,7 @@ from apps.monitor.models import (
     PolicyOrganization,
     PolicyTemplate,
 )
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.services.policy import PolicyService
 from apps.monitor.services.policy_methods import USER_PERIOD_SEC_MAX, USER_PERIOD_SEC_MIN, period_to_seconds, source_has_dispatch_targets
 from apps.monitor.services.policy_multi import query_metric_items
@@ -303,16 +304,11 @@ def _is_multi_policy(policy):
     return query.get("type") == "multi"
 
 
-def _mirror_multi_anchor(policy, query, update_fields):
-    """多条件保存时，策略行跟随第一条条件，与单策略保存一致。
-
-    返回这些字段相对当前策略行是否有变化。调用方据此结束尚未恢复的告警。
-    """
+def _validate_multi_query(query):
     from apps.monitor.expression.errors import FormulaError
     from apps.monitor.expression.validators import validate_multi_condition
     from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 
-    query = copy.deepcopy(query)
     try:
         validate_multi_condition(query)
     except FormulaError as exc:
@@ -321,6 +317,17 @@ def _mirror_multi_anchor(policy, query, update_fields):
     MonitorPolicySerializer()._validate_multi_condition_metrics(query, errors)
     if errors:
         raise ValidationAppException(str(errors.get("query_condition") or "多指标条件不合法"))
+
+
+def _mirror_multi_anchor(policy, query, update_fields):
+    """多条件保存时，策略行跟随第一条条件，与单策略保存一致。
+
+    返回这些字段相对当前策略行是否有变化。调用方据此结束尚未恢复的告警。
+    """
+    from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
+
+    query = copy.deepcopy(query)
+    _validate_multi_query(query)
     attrs = {}
     MonitorPolicySerializer(instance=policy)._mirror_multi_anchor_fields(attrs, query)
     changed = False
@@ -725,34 +732,16 @@ class PolicyGroupService:
             return
         from django_celery_beat.models import PeriodicTask, PeriodicTasks
 
-        from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
-
-        view = MonitorPolicyViewSet()
-        crontabs = {}
-        intervals = {}
+        schedules = {}
         tasks = []
         for policy in policies:
-            schedule = PolicyService._default_duration(policy.schedule)
-            schedule_key = (schedule.get("type"), schedule.get("value"))
-            task_fields = {
-                "name": f"scan_policy_task_{policy.id}",
-                "task": "apps.monitor.tasks.monitor_policy.scan_policy_task",
-                "args": json.dumps([policy.id]),
-                "enabled": bool(policy.enable) and source_has_dispatch_targets(policy.source),
-            }
-            if schedule.get("type") == "sec":
-                interval = intervals.get(schedule_key)
-                if interval is None:
-                    interval = view.format_interval(schedule)
-                    intervals[schedule_key] = interval
-                task_fields["interval"] = interval
-            else:
-                crontab = crontabs.get(schedule_key)
-                if crontab is None:
-                    crontab = view.format_crontab(schedule)
-                    crontabs[schedule_key] = crontab
-                task_fields["crontab"] = crontab
-            tasks.append(PeriodicTask(**task_fields))
+            fields = policy_lifecycle.scan_task_fields(
+                policy.id,
+                PolicyService._default_duration(policy.schedule),
+                enabled=bool(policy.enable) and source_has_dispatch_targets(policy.source),
+                cache=schedules,
+            )
+            tasks.append(PeriodicTask(**fields))
         PeriodicTask.objects.bulk_create(tasks, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
         PeriodicTasks.update_changed()
 
@@ -1313,8 +1302,6 @@ class PolicyGroupService:
     def _apply_group_schedule(rules, schedule, operator):
         from django_celery_beat.models import PeriodicTask
 
-        from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
-
         now = timezone.now()
         for rule in rules:
             policy = rule.policy
@@ -1322,7 +1309,7 @@ class PolicyGroupService:
             policy.updated_by = operator
             policy.updated_at = now
             policy.save(update_fields=["schedule", "updated_by", "updated_at"])
-            MonitorPolicyViewSet().update_or_create_task(policy.id, policy.schedule)
+            policy_lifecycle.update_or_create_task(policy.id, policy.schedule)
             if not policy.enable or not source_has_dispatch_targets(policy.source):
                 PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=False)
                 PolicyGroupService._notify_beat_schedule_changed()
@@ -1363,10 +1350,6 @@ class PolicyGroupService:
 
     @staticmethod
     def _replace_condition_thresholds(policy, condition_thresholds):
-        from apps.monitor.expression.errors import FormulaError
-        from apps.monitor.expression.validators import validate_multi_condition
-        from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
-
         query = policy.query_condition if isinstance(policy.query_condition, dict) else {}
         if query.get("type") != "multi":
             raise ValidationAppException("只有多指标条件可以按条件改阈值")
@@ -1379,14 +1362,7 @@ class PolicyGroupService:
         replaced = copy.deepcopy(query)
         for item in replaced.get("queries") or []:
             item["threshold"] = condition_thresholds[item.get("ref")]
-        try:
-            validate_multi_condition(replaced)
-        except FormulaError as exc:
-            raise ValidationAppException(str(exc)) from exc
-        errors = {}
-        MonitorPolicySerializer()._validate_multi_condition_metrics(replaced, errors)
-        if errors:
-            raise ValidationAppException(str(errors.get("query_condition") or "多指标条件不合法"))
+        _validate_multi_query(replaced)
         policy.query_condition = replaced
 
     @staticmethod
@@ -1637,8 +1613,6 @@ class PolicyGroupService:
     @staticmethod
     def ensure_scan_task(policy):
         """组内规则和单独规则都是真实策略，没有扫描任务就不会告警。"""
-        from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
-
         schedule = PolicyService._default_duration(policy.schedule)
         if policy.schedule != schedule:
             policy.schedule = schedule
@@ -1647,7 +1621,7 @@ class PolicyGroupService:
 
         if PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").exists():
             return
-        MonitorPolicyViewSet().update_or_create_task(policy.id, schedule)
+        policy_lifecycle.update_or_create_task(policy.id, schedule)
         if not source_has_dispatch_targets(policy.source):
             PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=False)
             PolicyGroupService._notify_beat_schedule_changed()
@@ -1712,7 +1686,7 @@ class PolicyGroupService:
     def _publish_closed_alerts(alerts, policies, operator, reason):
         if not alerts:
             return
-        PolicyService._mark_new_alerts_closed(alerts, operator, reason)
+        policy_lifecycle.mark_new_alerts_closed(alerts, operator, reason, now=timezone.now())
         from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
 
         notifier = AlertLifecycleNotifier(policies_by_id={policy.id: policy for policy in policies if policy is not None})

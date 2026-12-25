@@ -295,19 +295,19 @@ def _viewer(user_info: dict[str, Any]) -> CanView:
         permission_map = cache[model_id]
         if not permission_map:
             return False
-        from apps.cmdb.nats.nats import _normalize_permission_user
+        from apps.cmdb.services.context_permission import normalize_permission_user
         from apps.cmdb.services.instance import InstanceManage
 
-        user = _normalize_permission_user(user_info.get("user"), domain=user_info.get("domain"))
+        user = normalize_permission_user(user_info.get("user"), domain=user_info.get("domain"))
         return InstanceManage._has_topology_view_permission(entity, permission_map, user=user)
 
     return can_view
 
 
 def _permission_map(user_info: dict[str, Any], model_id: str):
-    from apps.cmdb.nats.nats import _build_nats_permission_map
+    from apps.cmdb.services.context_permission import build_permission_map
 
-    return _build_nats_permission_map(user_info, model_id=model_id)
+    return build_permission_map(user_info, model_id=model_id)
 
 
 def _load_instances(graph, inst_uuids: list[str]) -> list[dict[str, Any]]:
@@ -684,23 +684,12 @@ def _organization_ids(user_info: dict[str, Any]) -> list[int]:
         current_team = int(team)
     except (TypeError, ValueError):
         return []
-    from apps.cmdb.nats.nats import _get_authorized_team_ids, _normalize_permission_user
-    from apps.system_mgmt.models import User
+    from apps.cmdb.services.context_permission import authorized_teams_for_identity, normalize_permission_user
 
-    user_obj = _normalize_permission_user(user, domain=user_info.get("domain"))
-    filters = {"username": getattr(user_obj, "username", "") or ""}
-    if getattr(user_obj, "domain", None):
-        filters["domain"] = user_obj.domain
-    if not filters["username"]:
+    user_obj = normalize_permission_user(user, domain=user_info.get("domain"))
+    if not getattr(user_obj, "username", None):
         return []
-    real_user = User.objects.filter(**filters).first()
-    if real_user is None:
-        return []
-    raw = _get_authorized_team_ids(
-        real_user,
-        current_team,
-        include_children=bool(user_info.get("include_children")),
-    )
+    raw = authorized_teams_for_identity(user_obj, current_team, bool(user_info.get("include_children")))
     found = []
     for item in raw or []:
         try:

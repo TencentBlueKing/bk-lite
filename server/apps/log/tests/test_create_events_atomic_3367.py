@@ -78,7 +78,7 @@ def _load_policy_scan_module(monkeypatch, transaction_mock):
         "apps.log.utils.log_group",
         LogGroupQueryBuilder=types.SimpleNamespace(build_query_with_groups=lambda query, groups: (query, [])),
     )
-    _install_module(monkeypatch, "apps.monitor.utils.system_mgmt_api", SystemMgmtUtils=object)
+    _install_module(monkeypatch, "apps.rpc.system_mgmt", SystemMgmt=object)
     fake_logger = types.SimpleNamespace(
         warning=lambda *a, **kw: None,
         error=lambda *a, **kw: None,

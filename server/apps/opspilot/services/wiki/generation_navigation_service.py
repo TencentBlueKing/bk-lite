@@ -11,7 +11,7 @@ from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import WikiDirectory, WikiGeneration, WikiGenerationIndexEntry, WikiGenerationOverview
-from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment, title_identity_key
+from apps.opspilot.services.wiki.title_service import TitleResolver, title_identity_key
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, estimate_tokens
 
 _ROOT_SCOPE_KEY = "__root__"
@@ -125,7 +125,8 @@ def _keywords(title, tags, headings, meta):
     return _bounded_strings(candidates, limit=_MAX_KEYWORDS, max_chars=64)
 
 
-def _index_payload(member):
+def _index_payload(member, titles=None):
+    titles = titles or TitleResolver(member.generation.knowledge_base)
     page = member.page
     version = member.page_version
     display = dict(member.page_display_snapshot or {})
@@ -137,7 +138,7 @@ def _index_payload(member):
         [
             *(display.get("aliases") or []),
             *(meta.get("aliases") or []),
-            *title_alias_terms_for_enrichment(member.generation.knowledge_base, title),
+            *titles.terms(title),
         ],
         limit=_MAX_KEYWORDS,
     )
@@ -185,34 +186,27 @@ def _index_payload(member):
     }
 
 
-def _directory_descendants(directories):
-    children = {}
-    for directory in directories:
-        children.setdefault(directory.parent_id, []).append(directory.pk)
-    result = {}
-    for directory in directories:
-        collected = {directory.pk}
-        pending = [directory.pk]
-        while pending:
-            for child_id in children.get(pending.pop(), []):
-                if child_id in collected:
-                    continue
-                collected.add(child_id)
-                pending.append(child_id)
-        result[directory.pk] = collected
-    return result
+def _entries_by_directory(directories, entries):
+    """沿有效目录的父链分发已排序的条目，重复经过同一目录时停止。"""
+    parents = {directory.pk: directory.parent_id for directory in directories}
+    grouped = {directory_id: [] for directory_id in parents}
+    for entry in entries:
+        directory_id = entry.directory_id
+        seen = set()
+        while directory_id in parents and directory_id not in seen:
+            grouped[directory_id].append(entry)
+            seen.add(directory_id)
+            directory_id = parents[directory_id]
+    return grouped
 
 
 def _overview_text(generation, *, directory, entries):
     kb = generation.knowledge_base
     title = kb.name if directory is None else directory.name
     description = kb.introduction if directory is None else directory.description
-    introduction = (kb.introduction or "").strip()
     lines = [f"# {title}"]
     if description:
         lines.append(description.strip())
-    if introduction and directory is None and introduction != (description or "").strip():
-        lines.extend(["", "## 简介", introduction[:2000]])
     lines.extend(["", "## 内容索引"])
     if not entries:
         lines.append("当前范围暂无知识页面。")
@@ -408,15 +402,9 @@ def rebuild_generation_navigation(generation_id):
             "只有 preparing/ready generation 可以重建导航产物",
             details={"generation_id": generation.pk, "status": generation.status},
         )
-    members = list(
-        generation.page_members.select_related(
-            "generation__knowledge_base",
-            "page",
-            "page_version",
-            "directory",
-        ).order_by("page_id")
-    )
-    index_rows = [WikiGenerationIndexEntry(**_index_payload(member)) for member in members]
+    members = generation.page_members.select_related("page", "page_version", "directory").order_by("page_id")
+    titles = TitleResolver(generation.knowledge_base)
+    index_rows = [WikiGenerationIndexEntry(**_index_payload(member, titles)) for member in members]
     generation.index_entries.all().delete()
     if index_rows:
         WikiGenerationIndexEntry.objects.bulk_create(index_rows, batch_size=500)
@@ -428,32 +416,21 @@ def rebuild_generation_navigation(generation_id):
             status="active",
         ).order_by("sort_order", "id")
     )
-    descendants = _directory_descendants(directories)
+    grouped = _entries_by_directory(directories, entries)
     overview_rows = []
-    root_text = _overview_text(generation, directory=None, entries=entries)
-    overview_rows.append(
-        WikiGenerationOverview(
-            generation=generation,
-            directory=None,
-            scope_key=_ROOT_SCOPE_KEY,
-            deterministic_text=root_text,
-            semantic_status="skipped",
-            referenced_page_ids=[entry.page_id for entry in entries],
-            content_fingerprint=_stable_hash({"scope": _ROOT_SCOPE_KEY, "text": root_text}),
-        )
-    )
-    for directory in directories:
-        scoped = [entry for entry in entries if entry.directory_id in descendants[directory.pk]]
+    for directory in [None, *directories]:
+        scope = directory.pk if directory is not None else _ROOT_SCOPE_KEY
+        scoped = grouped[scope] if directory is not None else entries
         text = _overview_text(generation, directory=directory, entries=scoped)
         overview_rows.append(
             WikiGenerationOverview(
                 generation=generation,
                 directory=directory,
-                scope_key=str(directory.pk),
+                scope_key=str(scope),
                 deterministic_text=text,
                 semantic_status="skipped",
                 referenced_page_ids=[entry.page_id for entry in scoped],
-                content_fingerprint=_stable_hash({"scope": directory.pk, "text": text}),
+                content_fingerprint=_stable_hash({"scope": scope, "text": text}),
             )
         )
     generation.overviews.all().delete()

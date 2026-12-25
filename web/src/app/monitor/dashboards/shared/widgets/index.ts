@@ -1,5 +1,5 @@
-export { GuideTooltipContent, TitleWithGuide } from './guide-tooltip';
-export type { GuideTooltipStyles } from './guide-tooltip';
+export { GuideTooltipContent, TitleWithGuide } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
+export type { GuideTooltipStyles } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 
 export { MiniTrendChart } from './mini-trend-chart';
 export type { MiniTrendChartStyles } from './mini-trend-chart';
@@ -52,8 +52,8 @@ export type { CollectProtocolBarProps, FlowViewSwitchProps } from './flow-view-s
 export { DashboardInstanceCard } from './dashboard-instance-card';
 export type { DashboardInstanceCardProps, DashboardInstanceCardStyles } from './dashboard-instance-card';
 
-export { DashboardPanel } from './dashboard-panel';
-export type { DashboardPanelProps, DashboardPanelStyles } from './dashboard-panel';
+export { DashboardPanel } from '@/app/monitor/components/monitor-dashboard-widgets/dashboard-panel';
+export type { DashboardPanelProps, DashboardPanelStyles } from '@/app/monitor/components/monitor-dashboard-widgets/dashboard-panel';
 
 export { DetailPanel } from './detail-panel';
 export type { DetailPanelProps, DetailPanelStyles } from './detail-panel';

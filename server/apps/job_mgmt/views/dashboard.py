@@ -10,6 +10,7 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_error
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus, JobType
 from apps.job_mgmt.models import JobExecution, Playbook, ScheduledTask, Script, Target
@@ -105,7 +106,7 @@ class DashboardViewSet(AuthViewSet):
         """获取执行趋势数据（按 days 或自定义 start_date/end_date 闭区间）"""
         start_date, end_date, error = _resolve_date_range(request)
         if error:
-            return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(error, status=status.HTTP_400_BAD_REQUEST)
 
         executions_qs, error_response = self._visible_or_error(request, JobExecution, "job_execution")
         if error_response is not None:
@@ -155,7 +156,7 @@ class DashboardViewSet(AuthViewSet):
         """获取当前周期成功率及与上一等长周期对比（支持 days 或自定义区间）"""
         start_date, end_date, error = _resolve_date_range(request)
         if error:
-            return Response({"error": error}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(error, status=status.HTTP_400_BAD_REQUEST)
 
         days = (end_date - start_date).days + 1
         previous_end = start_date - timedelta(days=1)

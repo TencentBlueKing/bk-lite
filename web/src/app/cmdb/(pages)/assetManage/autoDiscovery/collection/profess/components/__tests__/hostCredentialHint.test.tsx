@@ -37,7 +37,8 @@ it.each(['redis', 'mongodb'])('%s 的 Agent 提示不覆盖服务口令', (model
 it('主机 JOB 展示有前提的 Agent 提示', () => {
   renderTask('host', 'job');
   expect(screen.getByRole('alert').textContent).toBe('Collection.hostCredentialOptionalTip');
-  expect(zh.Collection.hostCredentialOptionalTip).toContain('已接入可用 Agent');
+  expect(zh.Collection.hostCredentialOptionalTip).toContain('同一云区域里 NATS-Executor 在线的节点不用填写登录凭据');
+  expect(zh.Collection.hostCredentialOptionalTip).toContain('其他目标仍需要远程登录账号和密码');
   expect(zh.Collection.hostCredentialOptionalTip).not.toContain('留空时将走');
 });
 it('协议插件即使复用表单也不能出现 Agent 提示', () => {

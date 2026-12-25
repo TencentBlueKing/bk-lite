@@ -6,12 +6,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.operation_log import log_rum
 from apps.rum.services.applications import ApplicationsService
 from apps.rum.services.control import ControlError, get_control_plane
 from apps.rum.services.validation import ValidationError
 from apps.rum.views.http import actor_from_request, control_error_response, with_revision
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 def _service() -> ApplicationsService:
@@ -39,7 +40,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             application = data.get("application") if isinstance(data, dict) else ""
             log_rum(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "新增 RUM 应用",
                 target_type="rum_application",
                 target_id=application,
@@ -48,7 +49,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             )
             return with_revision(Response(data), revision)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -57,7 +58,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
         try:
             return Response(_service().get_application(actor_from_request(request), pk))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -67,7 +68,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().update_application(actor_from_request(request), pk, request.data)
             log_rum(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "编辑 RUM 应用",
                 target_type="rum_application",
                 target_id=pk,
@@ -76,7 +77,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             )
             return with_revision(Response(data), revision)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -87,7 +88,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().reissue_key(actor_from_request(request), pk)
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "重新签发 RUM 应用密钥",
                 target_type="rum_application",
                 target_id=pk,
@@ -96,7 +97,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             )
             return with_revision(Response(data), revision)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -107,7 +108,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             revision, data = _service().disable_application(actor_from_request(request), pk)
             log_rum(
                 request,
-                OperationLog.ACTION_EXECUTE,
+                OperationAction.EXECUTE,
                 "停用 RUM 应用",
                 target_type="rum_application",
                 target_id=pk,
@@ -116,7 +117,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
             )
             return with_revision(Response(data), revision)
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -126,7 +127,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
         try:
             return Response(_service().status(actor_from_request(request), pk))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -136,7 +137,7 @@ class RumApplicationViewSet(viewsets.ViewSet):
         try:
             return Response(_service().overview(actor_from_request(request), pk, request.query_params.get("range")))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -159,7 +160,7 @@ class RumSnippetsView(APIView):
         try:
             return Response(_service().snippets(request.data))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
 
 
 class RumAnalyticsApplicationsView(APIView):
@@ -168,6 +169,6 @@ class RumAnalyticsApplicationsView(APIView):
         try:
             return Response(_service().analytics_catalog(actor_from_request(request), request.query_params.get("range")))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)

@@ -6,6 +6,7 @@ import pytest
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.mysql import monitoring as mon
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 from apps.opspilot.metis.llm.tools.mysql.utils import format_size
 
 pytestmark = pytest.mark.unit
@@ -55,8 +56,8 @@ class FakeConn:
 
 def _run(tool, conn, **kwargs):
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
     ):
         return json.loads(tool.invoke({"config": {"configurable": {}}, **kwargs}))
 
@@ -64,8 +65,8 @@ def _run(tool, conn, **kwargs):
 def test_database_metrics_wraps_connector_error():
     conn = FakeConn(FakeCursor())
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(FakeCursor, "execute", side_effect=Error("gone")),
     ):
         out = json.loads(mon.get_database_metrics.invoke({"config": {"configurable": {}}}))
@@ -137,8 +138,8 @@ def test_database_size_growth_summarizes_and_details():
     details = [{"TABLE_NAME": "hosts", "DATA_LENGTH": 1024, "INDEX_LENGTH": 512, "total_size": 1536}]
     conn = FakeConn(FakeCursor())
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(mon, "execute_readonly_query", side_effect=[summary, details]),
     ):
         out = json.loads(mon.check_database_size_growth.invoke({"database": "app", "config": {"configurable": {}}}))
@@ -160,16 +161,16 @@ def test_remaining_tools_wrap_connector_error():
     ]
     for tool, extra in cases:
         with (
-            patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-            patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+            patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+            patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
             patch.object(FakeCursor, "execute", side_effect=err),
         ):
             out = json.loads(tool.invoke({"config": {"configurable": {}}, **extra}))
         assert out == {"error": "gone"}
 
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(mon, "execute_readonly_query", side_effect=err),
     ):
         out = json.loads(mon.check_database_size_growth.invoke({"config": {"configurable": {}}}))

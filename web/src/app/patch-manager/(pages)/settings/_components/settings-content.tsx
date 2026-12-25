@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { Tag, Button, Input, Select, Space, TimePicker, Alert, message, Form, Switch, Modal, InputNumber, Skeleton, Tooltip, Upload } from 'antd';
+import { required } from '@/utils/formRules';
 import PermissionWrapper from '@/components/permission';
 import PatchDeletePopconfirm from '@/app/patch-manager/components/delete-popconfirm';
 import Password from '@/components/password';
@@ -424,17 +425,17 @@ export function PatchSourcesSettings() {
         }
       >
         <Form form={form} layout="vertical" className="mt-2">
-          <Form.Item label={t('patchManager.pluginName')} name="name" rules={[{ required: true, message: t('patchManager.settingsPage.nameRequired') }]}>
+          <Form.Item label={t('patchManager.pluginName')} name="name" rules={required(t('patchManager.settingsPage.nameRequired'))}>
             <Input placeholder={t('patchManager.settingsPage.namePlaceholder')} />
           </Form.Item>
-          <Form.Item label={t('patchManager.settingsPage.type')} name="source_type" rules={[{ required: true, message: t('patchManager.settingsPage.typeRequired') }]}>
+          <Form.Item label={t('patchManager.settingsPage.type')} name="source_type" rules={required(t('patchManager.settingsPage.typeRequired'))}>
             <Select options={SOURCE_TYPE_OPTIONS} />
           </Form.Item>
           <Form.Item
             label={sourceUrlLabel}
             name="url"
             tooltip={sourceUrlHelp}
-            rules={[{ required: true, message: t('patchManager.settingsPage.urlRequired') }]}
+            rules={required(t('patchManager.settingsPage.urlRequired'))}
           >
             <Input placeholder={sourceUrlPlaceholder} />
           </Form.Item>
@@ -446,14 +447,14 @@ export function PatchSourcesSettings() {
               <Form.Item
                 label={t('patchManager.authUser')}
                 name="auth_user"
-                rules={[{ required: true, message: t('patchManager.settingsPage.authUserRequired') }]}
+                rules={required(t('patchManager.settingsPage.authUserRequired'))}
               >
                 <Input placeholder={t('patchManager.settingsPage.authUserPlaceholder')} />
               </Form.Item>
               <Form.Item
                 label={t('patchManager.authPassword')}
                 name="auth_password"
-                rules={[{ required: true, message: t('patchManager.settingsPage.authPasswordRequired') }]}
+                rules={required(t('patchManager.settingsPage.authPasswordRequired'))}
               >
                 <Password
                   placeholder={t('patchManager.settingsPage.authPasswordPlaceholder')}
@@ -464,7 +465,7 @@ export function PatchSourcesSettings() {
           )}
           {sourceType !== 'wsus' && (
             <>
-              <Form.Item label={t('patchManager.distro')} name="distro_name" rules={[{ required: true, message: t('patchManager.settingsPage.distroRequired') }]}>
+              <Form.Item label={t('patchManager.distro')} name="distro_name" rules={required(t('patchManager.settingsPage.distroRequired'))}>
                 <Input placeholder={t('patchManager.settingsPage.distroPlaceholder')} />
               </Form.Item>
               <Form.Item label={t('patchManager.osVersion')} name="os_version">
@@ -473,7 +474,7 @@ export function PatchSourcesSettings() {
               <Form.Item
                 label={t('patchManager.arch')}
                 name="arch"
-                rules={[{ required: true, message: t('patchManager.libraryPage.archRequired') }]}
+                rules={required(t('patchManager.libraryPage.archRequired'))}
               >
                 <Select
                   placeholder={t('patchManager.settingsPage.archPlaceholder')}
@@ -709,10 +710,7 @@ export function ScanSettings() {
                   time: dayjs('02:00', 'HH:mm'),
                 }}
               >
-                <Form.Item
-                  name="frequency"
-                  rules={[{ required: true, message: t('patchManager.settingsPage.frequencyRequired') }]}
-                >
+                <Form.Item name="frequency" rules={required(t('patchManager.settingsPage.frequencyRequired'))}>
                   <Select
                     className="!w-[120px]"
                     popupMatchSelectWidth={120}
@@ -740,10 +738,7 @@ export function ScanSettings() {
                 {(freq === 'daily' || freq === 'weekly') && (
                   <>
                     {freq === 'weekly' && (
-                      <Form.Item
-                        name="weekday"
-                        rules={[{ required: true, message: t('patchManager.settingsPage.weekdayRequired') }]}
-                      >
+                      <Form.Item name="weekday" rules={required(t('patchManager.settingsPage.weekdayRequired'))}>
                         <Select
                           className="!w-[120px]"
                           popupMatchSelectWidth={120}
@@ -754,10 +749,7 @@ export function ScanSettings() {
                         />
                       </Form.Item>
                     )}
-                    <Form.Item
-                      name="time"
-                      rules={[{ required: true, message: t('patchManager.settingsPage.assessmentTimeRequired') }]}
-                    >
+                    <Form.Item name="time" rules={required(t('patchManager.settingsPage.assessmentTimeRequired'))}>
                       <TimePicker className="!w-[120px]" format="HH:mm" placeholder="02:00" />
                     </Form.Item>
                   </>

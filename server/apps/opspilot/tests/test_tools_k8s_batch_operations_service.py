@@ -118,7 +118,8 @@ class TestBatchRestart:
         new_pod = _pod(name="w", owner=True, uid="new", cstatuses=[SimpleNamespace(ready=True)])
         new_pod.status.phase = "Running"
         core.read_namespaced_pod.return_value = new_pod
-        with patch.object(b.time, "sleep", return_value=None), patch.object(b.time, "time", side_effect=[0, 0, 1]):
+        with patch.object(b, "time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             out = json.loads(b.batch_restart_pods.invoke({"namespace": "prod", "label_selector": "a=b", "wait_for_ready": True, "config": {}}))
         assert out["all_ready"] is True
         assert out["ready_count"] == 1

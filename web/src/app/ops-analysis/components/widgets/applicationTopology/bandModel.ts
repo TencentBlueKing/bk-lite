@@ -3,18 +3,18 @@ import {
   resolveLayer,
   resolveRootNode,
   type LayerKey,
-} from '@/app/cmdb/utils/applicationResourceLayer';
+} from '@/components/network-topology/applicationResourceLayer';
 import {
   countSameRowPeerLanes,
   peerLaneExtra,
   peerLaneIndexByPair,
   peerLanePoints,
-} from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationTopologyPeerLane';
 import { ALERT_LEVEL_COLORS } from '@/constants/observabilityChart';
 import type {
   ApplicationResourceNode,
   ApplicationResourceTopologyData,
-} from '@/app/cmdb/types/applicationResourceOverview';
+} from '@/components/network-topology/applicationTypes';
 
 export const APPLICATION_TOPOLOGY_NODE = {
   width: 248,

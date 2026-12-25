@@ -1,7 +1,8 @@
 import zh from '@/app/system-manager/locales/zh.json';
 import en from '@/app/system-manager/locales/en.json';
 import { describe, expect, it } from 'vitest';
-import { hasModulePrivilege, moduleClientIdFromPath, moduleRoleDescription, canAssignModuleRoles, canAssignPlatformIdentities, extractModuleRoleIds, moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
+import { hasModulePrivilege, moduleClientIdFromPath } from '@/utils/moduleAccess';
+import { moduleRoleDescription, canAssignModuleRoles, canAssignPlatformIdentities, extractModuleRoleIds, moduleRoleLabel } from '@/app/system-manager/utils/moduleRoles';
 
 describe('module role path mapping', () => {
   it('maps route prefixes onto the role client id', () => {

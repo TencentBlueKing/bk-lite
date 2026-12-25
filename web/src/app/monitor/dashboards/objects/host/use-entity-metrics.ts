@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { useEffect, useRef, useState } from 'react';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
@@ -34,8 +35,7 @@ export function useHostEntityMetrics(options: {
   reloadKey?: number;
 }): EntityLoadState {
   const { getInstanceQuery } = useViewApi();
-  const queryRef = useRef(getInstanceQuery);
-  queryRef.current = getInstanceQuery;
+  const queryRef = useLatestRef(getInstanceQuery);
   const [state, setState] = useState<EntityLoadState>(EMPTY);
   const {
     enabled,
@@ -49,8 +49,7 @@ export function useHostEntityMetrics(options: {
     isDashboardMode,
     reloadKey = 0
   } = options;
-  const queriesRef = useRef(queries);
-  queriesRef.current = queries;
+  const queriesRef = useLatestRef(queries);
   const idKey = JSON.stringify(idValues);
   const timeKey = JSON.stringify(timeValues);
   const instanceIdKey = instanceIdKeys.join(',');

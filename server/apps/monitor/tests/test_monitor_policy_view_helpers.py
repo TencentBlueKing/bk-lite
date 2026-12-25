@@ -1,8 +1,4 @@
-"""MonitorPolicyViewSet 业务方法规格测试（直接实例化 ViewSet 调方法）。
-
-聚焦基准状态计算、配置变更原因、告警关闭、组织/定时任务维护。
-AlertLifecycleNotifier / PolicyBaselineService 等外部边界 mock。
-"""
+"""策略生命周期和批量创建的行为测试。"""
 
 from types import SimpleNamespace
 
@@ -12,6 +8,7 @@ from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.monitor.models import MonitorAlert, MonitorAlertMetricSnapshot, MonitorEvent
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
 
 pytestmark = pytest.mark.django_db
@@ -36,114 +33,105 @@ def _policy_obj(**kwargs):
 
 class TestIsNoDataAlertEnabled:
     def test_true(self):
-        assert _vs().is_no_data_alert_enabled(_policy_obj(enable_alerts=["no_data"])) is True
+        assert policy_lifecycle.is_no_data_alert_enabled(["no_data"]) is True
 
     def test_false(self):
-        assert _vs().is_no_data_alert_enabled(_policy_obj(enable_alerts=["threshold"])) is False
+        assert policy_lifecycle.is_no_data_alert_enabled(["threshold"]) is False
 
-    def test_none_policy(self):
-        assert _vs().is_no_data_alert_enabled(None) is False
+    def test_missing_alerts(self):
+        assert policy_lifecycle.is_no_data_alert_enabled(None) is False
 
 
 class TestNormalizeBaselineSource:
     def test_sorts_values(self):
-        out = _vs()._normalize_baseline_source({"type": "instance", "values": ["b", "a", "c"]})
+        out = policy_lifecycle._normalize_baseline_source({"type": "instance", "values": ["b", "a", "c"]})
         assert out["values"] == ["a", "b", "c"]
 
     def test_empty_source(self):
-        assert _vs()._normalize_baseline_source(None) == {}
+        assert policy_lifecycle._normalize_baseline_source(None) == {}
 
     def test_non_dict_passthrough(self):
-        assert _vs()._normalize_baseline_source("x") == "x"
+        assert policy_lifecycle._normalize_baseline_source("x") == "x"
 
 
 class TestBaselineState:
     def test_get_state_normalizes_source(self):
-        state = _vs().get_baseline_state(_policy_obj())
+        state = policy_lifecycle.get_baseline_state(_policy_obj())
         assert state["source"]["values"] == ["a", "b"]
         assert state["monitor_object"] == 1
 
-    def test_none_policy(self):
-        assert _vs().get_baseline_state(None) == {}
+    def test_missing_alerts(self):
+        assert policy_lifecycle.get_baseline_state(None) == {}
 
     def test_state_changed(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
         changed = _policy_obj(group_by=["instance_id", "device"])
-        assert vs.baseline_state_changed(old, changed) is True
-        assert vs.baseline_state_changed(old, _policy_obj()) is False
+        assert policy_lifecycle.baseline_state_changed(old, changed) is True
+        assert policy_lifecycle.baseline_state_changed(old, _policy_obj()) is False
 
     def test_state_changed_empty_inputs(self):
-        assert _vs().baseline_state_changed({}, _policy_obj()) is False
+        assert policy_lifecycle.baseline_state_changed({}, _policy_obj()) is False
 
 
 class TestShouldUpdateBaselines:
     def test_both_disabled_false(self):
-        vs = _vs()
         old = _policy_obj(enable_alerts=["threshold"])
         new = _policy_obj(enable_alerts=["threshold"])
-        assert vs.should_update_policy_baselines(old, vs.get_baseline_state(old), new) is False
+        assert policy_lifecycle.should_update_policy_baselines(old, policy_lifecycle.get_baseline_state(old), new) is False
 
     def test_toggle_enables_update(self):
-        vs = _vs()
         old = _policy_obj(enable_alerts=["threshold"])
         new = _policy_obj(enable_alerts=["no_data"])
-        assert vs.should_update_policy_baselines(old, vs.get_baseline_state(old), new) is True
+        assert policy_lifecycle.should_update_policy_baselines(old, policy_lifecycle.get_baseline_state(old), new) is True
 
     def test_state_change_when_both_enabled(self):
-        vs = _vs()
         old = _policy_obj(enable_alerts=["no_data"])
         new = _policy_obj(enable_alerts=["no_data"], group_by=["x"])
-        assert vs.should_update_policy_baselines(old, vs.get_baseline_state(old), new) is True
+        assert policy_lifecycle.should_update_policy_baselines(old, policy_lifecycle.get_baseline_state(old), new) is True
 
 
 class TestConfigChangeReason:
     def test_scope_changed(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
         new = _policy_obj(source={"type": "instance", "values": ["z"]})
-        assert vs.get_policy_config_change_reason(old, new) == "policy_scope_changed"
+        assert policy_lifecycle.get_policy_config_change_reason(old, new) == "policy_scope_changed"
 
     def test_group_by_changed(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
         new = _policy_obj(group_by=["x"])
-        assert vs.get_policy_config_change_reason(old, new) == "policy_group_by_changed"
+        assert policy_lifecycle.get_policy_config_change_reason(old, new) == "policy_group_by_changed"
 
     def test_query_condition_changed(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
         new = _policy_obj(query_condition={"type": "pmq", "query": "down"})
-        assert vs.get_policy_config_change_reason(old, new) == "policy_query_condition_changed"
+        assert policy_lifecycle.get_policy_config_change_reason(old, new) == "policy_query_condition_changed"
 
     def test_monitor_target_changed(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
         new = _policy_obj(collect_type="trap")
-        assert vs.get_policy_config_change_reason(old, new) == "policy_monitor_target_changed"
+        assert policy_lifecycle.get_policy_config_change_reason(old, new) == "policy_monitor_target_changed"
 
     def test_no_change(self):
-        vs = _vs()
-        old = vs.get_baseline_state(_policy_obj())
-        assert vs.get_policy_config_change_reason(old, _policy_obj()) == ""
+        old = policy_lifecycle.get_baseline_state(_policy_obj())
+        assert policy_lifecycle.get_policy_config_change_reason(old, _policy_obj()) == ""
 
 
 class TestFormatCrontab:
     def test_min(self):
-        cron = _vs().format_crontab({"type": "min", "value": 5})
+        cron = policy_lifecycle.format_crontab({"type": "min", "value": 5})
         assert cron.minute == "*/5"
 
     def test_hour(self):
-        cron = _vs().format_crontab({"type": "hour", "value": 2})
+        cron = policy_lifecycle.format_crontab({"type": "hour", "value": 2})
         assert cron.hour == "*/2"
 
     def test_day(self):
-        cron = _vs().format_crontab({"type": "day", "value": 1})
+        cron = policy_lifecycle.format_crontab({"type": "day", "value": 1})
         assert cron.day_of_month == "*/1"
 
     def test_invalid_raises(self):
         with pytest.raises(BaseAppException):
-            _vs().format_crontab({"type": "week", "value": 1})
+            policy_lifecycle.format_crontab({"type": "week", "value": 1})
 
     def test_reuses_oldest_when_duplicates_exist(self):
         from django.utils import timezone
@@ -160,7 +148,7 @@ class TestFormatCrontab:
         first = CrontabSchedule.objects.create(**fields)
         CrontabSchedule.objects.create(**fields)
 
-        cron = _vs().format_crontab({"type": "min", "value": 7})
+        cron = policy_lifecycle.format_crontab({"type": "min", "value": 7})
 
         assert cron.id == first.id
         assert CrontabSchedule.objects.filter(minute="*/7").count() == 2
@@ -168,7 +156,7 @@ class TestFormatCrontab:
     def test_creates_when_missing(self):
         from django_celery_beat.models import CrontabSchedule
 
-        cron = _vs().format_crontab({"type": "hour", "value": 3})
+        cron = policy_lifecycle.format_crontab({"type": "hour", "value": 3})
 
         assert (cron.minute, cron.hour) == ("0", "*/3")
         assert CrontabSchedule.objects.filter(hour="*/3").count() == 1
@@ -176,12 +164,12 @@ class TestFormatCrontab:
 
 class TestCloseAlerts:
     def test_no_alerts_noop(self, mocker):
-        notifier = mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
-        _vs().close_alerts(_policy_obj(), [], "system", "reason")
+        notifier = mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
+        policy_lifecycle.close_alerts(_policy_obj(), [], "system", "reason")
         notifier.assert_not_called()
 
     def test_closes_and_notifies(self, mocker, django_capture_on_commit_callbacks):
-        notifier = mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+        notifier = mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
         obj = MonitorObject.objects.create(name="CAObj", level="base")
         policy = MonitorPolicy.objects.create(
             monitor_object=obj,
@@ -197,7 +185,7 @@ class TestCloseAlerts:
             status="new",
         )
         with django_capture_on_commit_callbacks(execute=True):
-            _vs().close_alerts(policy, [alert], "admin", "manual")
+            policy_lifecycle.close_alerts(policy, [alert], "admin", "manual")
         alert.refresh_from_db()
         assert alert.status == "closed"
         assert alert.operator == "admin"
@@ -208,7 +196,7 @@ class TestCloseAlerts:
         assert MonitorAlertMetricSnapshot.objects.filter(alert_id=alert.id).count() == 0
 
     def test_skips_recovered_alert(self, mocker):
-        notifier = mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+        notifier = mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
         obj = MonitorObject.objects.create(name="CASkipObj", level="base")
         policy = MonitorPolicy.objects.create(
             monitor_object=obj,
@@ -223,7 +211,7 @@ class TestCloseAlerts:
             monitor_instance_id="h1",
             status="recovered",
         )
-        _vs().close_alerts(policy, [alert], "admin", "manual")
+        policy_lifecycle.close_alerts(policy, [alert], "admin", "manual")
         alert.refresh_from_db()
         assert alert.status == "recovered"
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).count() == 0
@@ -233,11 +221,11 @@ class TestCloseAlerts:
 class TestHandlePolicyEnableChange:
     def test_no_change_noop(self, mocker):
         spy = mocker.patch.object(MonitorPolicy.objects, "filter")
-        _vs().handle_policy_enable_change(1, True, True)
+        policy_lifecycle.handle_policy_enable_change(1, True, True)
         spy.assert_not_called()
 
     def test_disable_closes_alerts(self, mocker):
-        mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+        mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
         obj = MonitorObject.objects.create(name="HPECObj", level="base")
         policy = MonitorPolicy.objects.create(
             monitor_object=obj,
@@ -248,7 +236,7 @@ class TestHandlePolicyEnableChange:
             group_by=[],
         )
         alert = MonitorAlert.objects.create(policy_id=policy.id, monitor_instance_id="h1", status="new")
-        _vs().handle_policy_enable_change(policy.id, True, False)
+        policy_lifecycle.handle_policy_enable_change(policy.id, True, False)
         alert.refresh_from_db()
         assert alert.status == "closed"
         assert MonitorEvent.objects.filter(alert_id=alert.id, action=MonitorEvent.Action.CLOSED).count() == 1
@@ -264,7 +252,7 @@ class TestHandlePolicyEnableChange:
             group_by=[],
             last_run_time=None,
         )
-        _vs().handle_policy_enable_change(policy.id, False, True)
+        policy_lifecycle.handle_policy_enable_change(policy.id, False, True)
         policy.refresh_from_db()
         assert policy.last_run_time is not None
 
@@ -272,7 +260,7 @@ class TestHandlePolicyEnableChange:
         """停用策略必须同步停掉 Beat 派发，重新启用再恢复（issue #5777 P2）。"""
         from django_celery_beat.models import PeriodicTask
 
-        mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+        mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
         obj = MonitorObject.objects.create(name="HPECObj3", level="base")
         policy = MonitorPolicy.objects.create(
             monitor_object=obj,
@@ -283,29 +271,28 @@ class TestHandlePolicyEnableChange:
             group_by=[],
             enable=True,
         )
-        vs = _vs()
-        vs.update_or_create_task(policy.id, {"type": "min", "value": 5})
+        policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 5})
         task_name = f"scan_policy_task_{policy.id}"
         assert PeriodicTask.objects.get(name=task_name).enabled is True
 
         MonitorPolicy.objects.filter(id=policy.id).update(enable=False)
-        vs.handle_policy_enable_change(policy.id, True, False)
+        policy_lifecycle.handle_policy_enable_change(policy.id, True, False)
         assert PeriodicTask.objects.get(name=task_name).enabled is False
 
         # 停用状态下修改 schedule，不得把任务重新派发
-        vs.update_or_create_task(policy.id, {"type": "min", "value": 10})
+        policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 10})
         task = PeriodicTask.objects.get(name=task_name)
         assert task.enabled is False
         assert task.crontab.minute == "*/10"
 
         MonitorPolicy.objects.filter(id=policy.id).update(enable=True)
-        vs.handle_policy_enable_change(policy.id, False, True)
+        policy_lifecycle.handle_policy_enable_change(policy.id, False, True)
         assert PeriodicTask.objects.get(name=task_name).enabled is True
 
     def test_enable_without_instances_stays_undispatched(self, mocker):
         from django_celery_beat.models import PeriodicTask
 
-        mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+        mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
         obj = MonitorObject.objects.create(name="HPECObj4", level="base")
         policy = MonitorPolicy.objects.create(
             monitor_object=obj,
@@ -316,11 +303,10 @@ class TestHandlePolicyEnableChange:
             group_by=[],
             enable=False,
         )
-        vs = _vs()
-        vs.update_or_create_task(policy.id, {"type": "min", "value": 5})
+        policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 5})
         PeriodicTask.objects.filter(name=f"scan_policy_task_{policy.id}").update(enabled=False)
         MonitorPolicy.objects.filter(id=policy.id).update(enable=True)
-        vs.handle_policy_enable_change(policy.id, False, True)
+        policy_lifecycle.handle_policy_enable_change(policy.id, False, True)
         assert PeriodicTask.objects.get(name=f"scan_policy_task_{policy.id}").enabled is False
 
 
@@ -405,7 +391,7 @@ class TestUpdatePolicyOrganizations:
         )
         PolicyOrganization.objects.create(policy=policy, organization=1)
         PolicyOrganization.objects.create(policy=policy, organization=2)
-        _vs().update_policy_organizations(policy.id, [2, 3])
+        policy_lifecycle.update_policy_organizations(policy.id, [2, 3])
         orgs = set(PolicyOrganization.objects.filter(policy_id=policy.id).values_list("organization", flat=True))
         assert orgs == {2, 3}
 
@@ -417,7 +403,7 @@ class TestSecondSchedule:
         first = IntervalSchedule.objects.create(every=15, period=IntervalSchedule.SECONDS)
         IntervalSchedule.objects.create(every=15, period=IntervalSchedule.SECONDS)
 
-        interval = _vs().format_interval({"type": "sec", "value": 15})
+        interval = policy_lifecycle.format_interval({"type": "sec", "value": 15})
 
         assert interval.id == first.id
         assert IntervalSchedule.objects.filter(every=15, period=IntervalSchedule.SECONDS).count() == 2
@@ -435,15 +421,14 @@ class TestSecondSchedule:
             group_by=[],
             enable=False,
         )
-        vs = _vs()
-        vs.update_or_create_task(policy.id, {"type": "sec", "value": 15})
+        policy_lifecycle.update_or_create_task(policy.id, {"type": "sec", "value": 15})
         task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
         assert task.enabled is False
         assert task.interval.every == 15
         assert task.interval.period == IntervalSchedule.SECONDS
         assert task.crontab_id is None
 
-        vs.update_or_create_task(policy.id, {"type": "min", "value": 5})
+        policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 5})
         task = PeriodicTask.objects.select_related("interval", "crontab").get(name=f"scan_policy_task_{policy.id}")
         assert task.enabled is False
         assert task.interval_id is None

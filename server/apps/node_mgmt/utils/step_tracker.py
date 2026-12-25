@@ -42,62 +42,35 @@ def append_step(result, action, status, message, timestamp=None, details=None):
     return step
 
 
-def update_last_running_step(result, status, message, details=None, timestamp=None):
-    steps = result.get("steps", [])
-    if steps and steps[-1].get("status") == "running":
-        steps[-1]["status"] = status
-        steps[-1]["message"] = message
-        steps[-1]["timestamp"] = timestamp or now_iso()
+def _update_matching_step(steps, field, value, status, message, details, timestamp):
+    for step in steps:
+        if step.get(field) != value:
+            continue
+        step["status"] = status
+        step["message"] = message
+        step["timestamp"] = timestamp or now_iso()
         if details:
-            steps[-1]["details"] = details
-        result["steps"] = steps
+            step["details"] = details
         return True
     return False
+
+
+def update_last_running_step(result, status, message, details=None, timestamp=None):
+    # 仅最后一步仍在运行时更新，不回退到更早的运行步骤。
+    steps = result.get("steps", [])
+    return _update_matching_step((steps[-1],) if steps else (), "status", "running", status, message, details, timestamp)
 
 
 def update_first_running_step(result, status, message, details=None, timestamp=None):
-    steps = result.get("steps", [])
-    for step in steps:
-        if step.get("status") != "running":
-            continue
-        step["status"] = status
-        step["message"] = message
-        step["timestamp"] = timestamp or now_iso()
-        if details:
-            step["details"] = details
-        result["steps"] = steps
-        return True
-    return False
+    return _update_matching_step(result.get("steps", []), "status", "running", status, message, details, timestamp)
 
 
 def update_step_by_action(result, action, status, message, details=None, timestamp=None):
-    steps = result.get("steps", [])
-    for step in steps:
-        if step.get("action") != action:
-            continue
-        step["status"] = status
-        step["message"] = message
-        step["timestamp"] = timestamp or now_iso()
-        if details:
-            step["details"] = details
-        result["steps"] = steps
-        return True
-    return False
+    return _update_matching_step(result.get("steps", []), "action", action, status, message, details, timestamp)
 
 
 def update_latest_step_by_action(result, action, status, message, details=None, timestamp=None):
-    steps = result.get("steps", [])
-    for step in reversed(steps):
-        if step.get("action") != action:
-            continue
-        step["status"] = status
-        step["message"] = message
-        step["timestamp"] = timestamp or now_iso()
-        if details:
-            step["details"] = details
-        result["steps"] = steps
-        return True
-    return False
+    return _update_matching_step(reversed(result.get("steps", [])), "action", action, status, message, details, timestamp)
 
 
 def advance_step(result, status, message, details=None, next_steps=None, timestamp=None):

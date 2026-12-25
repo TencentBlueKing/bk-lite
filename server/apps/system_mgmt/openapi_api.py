@@ -1,5 +1,6 @@
 """ITSM 用户目录、组织目录与通知渠道统一 OpenAPI 网关端点。"""
 
+from functools import partial
 import base64
 import binascii
 import unicodedata
@@ -37,6 +38,8 @@ from apps.system_mgmt.services.im_notification_service import send_im_notificati
 from apps.system_mgmt.services.notification_tag import channel_tag_tokens
 from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.i18n import localized_channel_description, system_mgmt_message
+
+expose_system_mgmt_api = partial(openapi_expose, inject="team_list_with_user", permission_app="system-manager")
 
 _ORG_SCOPE = (
     "组织口径：系统令牌授权范围为单个 Acting-Team；不传 group_id 时从该组织查起；"
@@ -399,14 +402,12 @@ def _apply_user_selectors(queryset, *, user_id, username, usernames, search, dis
     return queryset
 
 
-@openapi_expose(
+@expose_system_mgmt_api(
     path="system-mgmt/users",
     method="GET",
     schema=SystemMgmtUsersQuerySerializer,
     response_schema=UserPageResponseSerializer,
-    inject="team_list_with_user",
     permission="user_group-View",
-    permission_app="system-manager",
     summary=f"分页查询用户目录（{_ORG_SCOPE}）",
 )
 def openapi_list_users(
@@ -475,14 +476,12 @@ def openapi_list_users(
     return _page_window(serialized, page, page_size, count)
 
 
-@openapi_expose(
+@expose_system_mgmt_api(
     path="system-mgmt/groups",
     method="GET",
     schema=SystemMgmtGroupsQuerySerializer,
     response_schema=GroupPageResponseSerializer,
-    inject="team_list_with_user",
     permission="user_group-View",
-    permission_app="system-manager",
     summary=f"分页查询组织目录（{_ORG_SCOPE}）",
 )
 def openapi_list_groups(
@@ -727,14 +726,12 @@ def _system_user_recipients_in_scope(receivers, query_ids):
     return None
 
 
-@openapi_expose(
+@expose_system_mgmt_api(
     path="system-mgmt/notification-channels",
     method="GET",
     schema=SystemMgmtNotificationChannelQuerySerializer,
     response_schema=NotificationChannelPageResponseSerializer,
-    inject="team_list_with_user",
     permission="channel_list-View",
-    permission_app="system-manager",
     summary=_CHANNEL_CATALOG_SUMMARY,
 )
 def openapi_list_notification_channels(
@@ -800,14 +797,12 @@ def _email_attachments_for_delivery(raw):
     return [{"filename": filename, "content": content}], None
 
 
-@openapi_expose(
+@expose_system_mgmt_api(
     path="system-mgmt/notification-channels/send",
     method="POST",
     schema=SystemMgmtNotificationSendSerializer,
     response_schema=NotificationSendResponseSerializer,
-    inject="team_list_with_user",
     permission="channel_list-Edit",
-    permission_app="system-manager",
     summary=_CHANNEL_SEND_SUMMARY,
 )
 def openapi_send_notification(

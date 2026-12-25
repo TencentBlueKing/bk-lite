@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 from apps.opspilot.metis.llm.tools.fetch import fetch as f
+from apps.opspilot.metis.llm.tools.fetch import formatter
 
 pytestmark = pytest.mark.unit
 
@@ -76,3 +77,24 @@ def test_fetch_batch_counts_success_and_failure():
     assert html_batch["failed"] == 1
     assert json_batch["succeeded"] == 1
     assert json_batch["results"][0]["data"] == {"ok": True}
+
+
+@pytest.mark.parametrize("kind", ["html", "txt", "markdown"])
+def test_page_and_batch_share_configured_limit_after_formatting(kind):
+    url = "https://example.com"
+    config = {"configurable": {"default_limit": 4}}
+    with patch.object(f, "_http_get_impl", return_value=_ok("<h1>服务状态</h1><p>正常</p>")):
+        tool = getattr(f, f"fetch_{kind}")
+        full = tool.invoke({"url": url, "max_length": 0}, config=config)
+        page = tool.invoke({"url": url, "start_index": 1}, config=config)
+        batch = f.fetch_batch.invoke({"urls": [url], "format": kind}, config=config)
+    assert page["content"] == full["content"][1:5]
+    assert page["remaining"] == len(full["content"]) - 5
+    assert batch["results"][0]["data"] == full["content"][:4]
+
+
+def test_parser_fallback_strips_scripts_and_decodes_entities():
+    with patch.object(formatter, "BeautifulSoup", side_effect=ValueError("parser unavailable")):
+        html = "<script>ignore()</script><style>hidden</style><p>A&amp;B</p>"
+        assert formatter.html_to_text(html) == "A&B"
+        assert formatter.html_to_markdown(html) == "A&B"

@@ -1,3 +1,5 @@
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table"
 import ExecutionStatusBadge from "@/components/execution-status-badge"
 import { ColumnItem } from "@/types";
@@ -36,23 +38,15 @@ const TrainTaskHistory = ({
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const columns: ColumnItem[] = [
+    tableColumn('run_name', t(`common.name`)),
     {
-      title: t(`common.name`),
-      dataIndex: 'run_name',
-      key: 'run_name'
-    },
-    {
-      title: t(`mlops-common.createdAt`),
-      dataIndex: 'start_time',
-      key: 'start_time',
+      ...tableColumn('start_time', t(`mlops-common.createdAt`)),
       render: (_, record) => {
         return (<p>{convertToLocalizedTime(record.start_time, 'YYYY-MM-DD HH:mm:ss')}</p>)
       }
     },
     {
-      title: t(`traintask.executionTime`),
-      dataIndex: 'duration_minutes',
-      key: 'duration_minutes',
+      ...tableColumn('duration_minutes', t(`traintask.executionTime`)),
       render: (_, record) => {
         const duration = record?.duration_minutes || 0;
         return (
@@ -77,17 +71,11 @@ const TrainTaskHistory = ({
       }
     },
     {
-      title: t(`common.actions`),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t(`common.actions`)),
       render: (_, record) => (
         <>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button type="link" onClick={() => openDetail(record)} className="mr-2">{t(`common.detail`)}</Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button type="link" disabled={record.status !== 'FINISHED'} onClick={() => downloadModel(record)} className="mr-2">{t(`common.download`)}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="View" type="link" onClick={() => openDetail(record)} className="mr-2">{t(`common.detail`)}</PermissionButton>
+          <PermissionButton permission="View" type="link" disabled={record.status !== 'FINISHED'} onClick={() => downloadModel(record)} className="mr-2">{t(`common.download`)}</PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('mlops-common.deleteRunConfirm')}

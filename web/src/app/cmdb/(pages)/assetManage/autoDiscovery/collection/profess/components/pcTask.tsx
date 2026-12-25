@@ -1,14 +1,11 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import React, { useEffect, useState } from 'react';
+import { formatRangeOrAssets, initializeRangeTask } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import { useTaskForm } from '../hooks/useTaskForm';
 import { getCleanupFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import { PC_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues } from '../hooks/formatTaskValues';
 import {
   buildPCFormValues,
   buildPCSubmitPayload,
@@ -18,92 +15,34 @@ import {
 } from '../utils/pcTask';
 import { Form, message, Select, Spin } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { useCollectApi } from '@/app/cmdb/api';
 import { buildPCCredentialHelp } from './credentialHelp';
 
-interface PCTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
-const PCTask: React.FC<PCTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const PCTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { model_id: modelId } = modelItem;
   const collectApi = useCollectApi();
   const [testLoading, setTestLoading] = useState(false);
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
-    initialValues: PC_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
+  const task = useCollectionTask(props, {
+    initialValues: { ...PC_FORM_INITIAL_VALUES, ...getPCDefaults('windows') },
+    formatValues: (values, baseData) => {
+      const targets = formatRangeOrAssets(baseRef.current, values);
+      const device = buildPCSubmitPayload({
+        osType: values.osType,
+        credentialPool: values.credentialPool,
       });
-
-      const collectType = baseRef.current?.collectionType;
-      const ipRange = values.ipRange?.length ? values.ipRange : undefined;
-      const selectedData = baseRef.current?.selectedData;
-
-      let instanceData;
-      if (collectType === 'ip') {
-        instanceData = {
-          ip_range: ipRange.join('-'),
-          instances: [],
-        };
-      } else {
-        instanceData = {
-          ip_range: '',
-          instances: selectedData || [],
-        };
-      }
-
       return {
         ...baseData,
-        ...instanceData,
-        ...(() => {
-          const pcPayload = buildPCSubmitPayload({
-            osType: values.osType,
-            credentialPool: values.credentialPool,
-          });
-          return {
-            ...pcPayload,
-            params: {
-              ...baseData.params,
-              ...pcPayload.params,
-            },
-          };
-        })(),
+        ...targets,
+        ...device,
+        params: { ...baseData.params, ...device.params },
       };
     },
   });
+  const { form, baseRef } = task;
 
   const osType: PCOSType = Form.useWatch('osType', form) || 'windows';
 
@@ -120,37 +59,7 @@ const PCTask: React.FC<PCTaskFormProps> = ({
   });
 
   useEffect(() => {
-    const initForm = async () => {
-      if (copyTaskData) {
-        const values = copyTaskData;
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, 'asset');
-        }
-
-        // 复制任务中回填表单数据（此时任务名称和所有秘密值为空，OS 可重新选择）
-        form.setFieldsValue(buildFormValues(values, true, ipRange));
-      } else if (editId) {
-        const values = await fetchTaskDetail(editId);
-        const ipRange = values.ip_range?.split('-');
-        if (values.ip_range?.length) {
-          baseRef.current?.initCollectionType(ipRange, 'ip');
-        } else {
-          baseRef.current?.initCollectionType(values.instances, 'asset');
-        }
-
-        // 编辑任务中回填表单数据（OS 创建后不可修改）
-        form.setFieldsValue(buildFormValues(values, false, ipRange));
-      } else {
-        form.setFieldsValue({
-          ...PC_FORM_INITIAL_VALUES,
-          ...getPCDefaults('windows'),
-        });
-      }
-    };
-    initForm();
+    initializeRangeTask(task, copyTaskData, task.initialValues, buildFormValues);
   }, [modelId, copyTaskData, setCopyTaskData]);
 
   // 新建时切换 OS：重置为该 OS 的默认凭据，清空另一种 OS 的秘密值
@@ -226,51 +135,38 @@ const PCTask: React.FC<PCTaskFormProps> = ({
   };
 
   return (
-    <Spin spinning={loading || testLoading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={{ ...PC_FORM_INITIAL_VALUES, ...getPCDefaults('windows') }}
+    <Spin spinning={task.loading || testLoading}>
+      <CollectionTaskForm
+        withLoading={false}
+        task={task}
+        onTest={handleTest}
+        instPlaceholder={`${t('Collection.chooseAsset')}`}
+        timeoutProps={{
+          min: 30,
+          addonAfter: t('Collection.k8sTask.second'),
+        }}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          onTest={handleTest}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('Collection.chooseAsset')}`}
-          timeoutProps={{
-            min: 30,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
+        <Form.Item
+          name="osType"
+          label={t('Collection.PCTask.osType')}
+          rules={[{ required: true, message: t('common.selectTip') }]}
         >
-          <Form.Item
-            name="osType"
-            label={t('Collection.PCTask.osType')}
-            rules={[{ required: true, message: t('common.selectTip') }]}
-          >
-            <Select
-              disabled={Boolean(editId)}
-              onChange={handleOSChange}
-              options={[
-                { label: 'Windows', value: 'windows' },
-                { label: 'macOS', value: 'macos' },
-              ]}
-            />
-          </Form.Item>
-          <Form.Item name="credentialPool">
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys?.filter((key) => osType === 'windows' ? key === 'winrm' : key === 'ssh')}
-              credentialShape={getPCCredentialShape(osType)}
-              editMode={Boolean(editId)}
-              credentialHelp={buildPCCredentialHelp(osType, t)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+          <Select
+            disabled={Boolean(editId)}
+            onChange={handleOSChange}
+            options={[
+              { label: 'Windows', value: 'windows' },
+              { label: 'macOS', value: 'macos' },
+            ]}
+          />
+        </Form.Item>
+        <CredentialPoolField
+          task={task}
+          vaultTypeKeys={modelItem.credential_type_keys?.filter((key) => osType === 'windows' ? key === 'winrm' : key === 'ssh')}
+          credentialShape={getPCCredentialShape(osType)}
+          credentialHelp={buildPCCredentialHelp(osType, t)}
+        />
+      </CollectionTaskForm>
     </Spin>
   );
 };

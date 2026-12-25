@@ -1,3 +1,5 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
+import { copyFields } from '@/utils/copyFields';
 import React, {
   forwardRef,
   useEffect,
@@ -5,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Form, Button, Input, message, FormInstance, Alert } from 'antd';
+import { Form, Input, message, FormInstance, Alert } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -55,11 +57,7 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
         await cloudRegionFormRef.current?.validateFields();
         const { cloudRegion } = cloudRegionFormRef.current?.getFieldsValue();
         if (type === 'edit') {
-          const params = {
-            name: cloudRegion.name,
-            introduction: cloudRegion.introduction,
-            proxy_address: cloudRegion.proxy_address,
-          };
+          const params = copyFields(cloudRegion, ['name', 'introduction', 'proxy_address']);
           await updateCloudIntro(cloudRegion.id, params);
           message.success(t('common.updateSuccess'));
         } else if (type === 'add') {
@@ -97,20 +95,10 @@ const CloudRegionModal = forwardRef<ModalRef, ModalSuccess>(
           okText={t('common.confirm')}
           cancelText={t('common.cancel')}
           onCancel={handleCancel}
-          footer={
-            <div>
-              <Button
-                type="primary"
-                className="mr-[10px]"
-                disabled={type === 'delete'}
-                loading={confirmLoading}
-                onClick={handleFormOkClick}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
-          }
+          footer={renderConfirmCancel(t, handleFormOkClick, handleCancel, {
+            disabled: type === 'delete',
+            loading: confirmLoading,
+          })}
         >
           <Form layout="vertical" ref={cloudRegionFormRef} name="nest-messages">
             <Form.Item name={['cloudRegion', 'id']} hidden>

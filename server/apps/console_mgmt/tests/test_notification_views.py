@@ -231,3 +231,28 @@ class TestMarkActions:
         client.delete(f"{BASE}{deleted.id}/")
         resp = client.get(f"{BASE}unread_count/")
         assert resp.json()["data"]["count"] == 1
+
+
+def test_mark_all_batches_visible_rows_only_and_selected_counts_distinct_ids(monkeypatch, make_client):
+    monkeypatch.setattr("apps.console_mgmt.viewsets.notification.MARK_ALL_READ_BATCH_SIZE", 2)
+    alice, client = make_client("alice")
+    bob, _ = make_client("bob")
+    visible = NotificationFactory.create_batch(5)
+    hidden = NotificationFactory(recipient_usernames=["bob"])
+    deleted = NotificationFactory()
+    deleted_read = NotificationRead.objects.create(notification=deleted, user=alice, is_deleted=True, is_read=False)
+    NotificationRead.objects.create(notification=visible[0], user=bob, is_read=False)
+
+    result = client.post(f"{BASE}mark_all_as_read/").json()
+    assert result["message"] == "Marked 5 notifications as read"
+    assert set(NotificationRead.objects.filter(user=alice, is_read=True).values_list("notification_id", flat=True)) == {n.pk for n in visible}
+    deleted_read.refresh_from_db()
+    assert deleted_read.is_deleted and not deleted_read.is_read
+    assert not NotificationRead.objects.get(user=bob, notification=visible[0]).is_read
+
+    selected = client.post(f"{BASE}mark_batch_as_read/", data={"ids": [visible[0].pk, hidden.pk, visible[0].pk]}, format="json").json()
+    assert selected["message"] == "Marked 1 notifications as read"
+    assert selected["data"] == {"skipped_ids": [hidden.pk]}
+    skipped = client.post(f"{BASE}mark_batch_as_read/", data={"ids": [hidden.pk]}, format="json").json()
+    assert skipped["message"] == "Marked 0 notifications as read"
+    assert skipped["data"] == {"skipped_ids": [hidden.pk]}

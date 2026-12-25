@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useMemo, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Form, Input, InputNumber, Switch } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 
@@ -16,16 +17,17 @@ import {
   normalizeMonitorToolConfig,
   normalizeMonitorToolConfigs,
 } from '@/app/opspilot/utils/monitorToolConfig';
-import RedisToolEditor, { RedisToolEditorHandle } from './redisToolEditor';
-import MysqlToolEditor, { MysqlToolEditorHandle } from './mysqlToolEditor';
-import OracleToolEditor, { OracleToolEditorHandle } from './oracleToolEditor';
-import MssqlToolEditor, { MssqlToolEditorHandle } from './mssqlToolEditor';
-import PostgresToolEditor, { PostgresToolEditorHandle } from './postgresToolEditor';
-import ElasticsearchToolEditor, { ElasticsearchToolEditorHandle } from './elasticsearchToolEditor';
-import JenkinsToolEditor, { JenkinsToolEditorHandle } from './jenkinsToolEditor';
-import KubernetesToolEditor, { KubernetesToolEditorHandle } from './kubernetesToolEditor';
-import ActiveDirectoryToolEditor, { ActiveDirectoryToolEditorHandle } from './activeDirectoryToolEditor';
-import MlopsToolEditor, { MlopsToolEditorHandle } from './mlopsToolEditor';
+import type { EditorHandle, EditorProps } from './tool-editor/InstanceEditor';
+import RedisToolEditor from './redisToolEditor';
+import MysqlToolEditor from './mysqlToolEditor';
+import OracleToolEditor from './oracleToolEditor';
+import MssqlToolEditor from './mssqlToolEditor';
+import PostgresToolEditor from './postgresToolEditor';
+import ElasticsearchToolEditor from './elasticsearchToolEditor';
+import JenkinsToolEditor from './jenkinsToolEditor';
+import KubernetesToolEditor from './kubernetesToolEditor';
+import ActiveDirectoryToolEditor from './activeDirectoryToolEditor';
+import MlopsToolEditor from './mlopsToolEditor';
 import { ToolCredentialPicker } from './toolCredentialPicker';
 import {
   accountPicker,
@@ -118,40 +120,29 @@ function KwargValueField({
 }
 
 // ── tool type guards ──────────────────────────────────────────────────────────
-const REDIS_TOOL_NAME = 'redis';
-const MYSQL_TOOL_NAME = 'mysql';
-const ORACLE_TOOL_NAME = 'oracle';
-const MSSQL_TOOL_NAME = 'mssql';
-const POSTGRES_TOOL_NAME = 'postgres';
-const ES_TOOL_NAME = 'elasticsearch';
-const JENKINS_TOOL_NAME = 'jenkins';
-const AD_TOOL_NAME = 'activedirectory';
-const MLOPS_TOOL_NAME = 'mlops';
-const KUBERNETES_TOOL_NAMES = new Set(['kubernetes']);
+type ToolEditor = React.ForwardRefExoticComponent<EditorProps & React.RefAttributes<EditorHandle>>;
 
-const isRedisTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === REDIS_TOOL_NAME;
-const isMysqlTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === MYSQL_TOOL_NAME;
-const isOracleTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === ORACLE_TOOL_NAME;
-const isMssqlTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === MSSQL_TOOL_NAME;
-const isPostgresTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === POSTGRES_TOOL_NAME;
-const isEsTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === ES_TOOL_NAME;
-const isJenkinsTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === JENKINS_TOOL_NAME;
-const isActiveDirectoryTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === AD_TOOL_NAME;
-const isMlopsTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === MLOPS_TOOL_NAME;
-const isKubernetesTool = (tool?: SelectTool | null) => {
-  const toolName = tool?.rawName || tool?.name;
-  return toolName ? KUBERNETES_TOOL_NAMES.has(toolName) : false;
-};
-const isSshTool = (tool?: SelectTool | null) => (tool?.rawName || tool?.name) === 'ssh';
-const isDbTool = (tool?: SelectTool | null) =>
-  isRedisTool(tool) || isMysqlTool(tool) || isOracleTool(tool) || isMssqlTool(tool) ||
-  isPostgresTool(tool) || isEsTool(tool) || isJenkinsTool(tool) || isKubernetesTool(tool) ||
-  isActiveDirectoryTool(tool);
+const connectionEditors = new Map<string, ToolEditor>([
+  ['redis', RedisToolEditor],
+  ['mysql', MysqlToolEditor],
+  ['oracle', OracleToolEditor],
+  ['mssql', MssqlToolEditor],
+  ['postgres', PostgresToolEditor],
+  ['elasticsearch', ElasticsearchToolEditor],
+  ['jenkins', JenkinsToolEditor],
+  ['kubernetes', KubernetesToolEditor],
+  ['activedirectory', ActiveDirectoryToolEditor],
+]);
+
+const toolName = (tool?: SelectTool | null) => tool?.rawName || tool?.name;
+const connectionEditor = (tool?: SelectTool | null) => connectionEditors.get(toolName(tool) ?? '');
+const isSshTool = (tool?: SelectTool | null) => toolName(tool) === 'ssh';
+const isMlopsTool = (tool?: SelectTool | null) => toolName(tool) === 'mlops';
 
 /** 连接类工具自带配置表单；其余工具只有声明了 kwargs 才需要打开配置。 */
 export const toolHasConfigurableFields = (tool?: SelectTool | null) => {
   if (!tool || isMonitorToolConfig(tool)) return false;
-  if (isSshTool(tool) || isMlopsTool(tool) || isDbTool(tool)) return true;
+  if (isSshTool(tool) || isMlopsTool(tool) || connectionEditor(tool)) return true;
   const kwargs = Array.isArray(tool.kwargs) ? tool.kwargs : [];
   return kwargs.some((item) => Boolean(String(item?.key || '').trim()));
 };
@@ -198,23 +189,14 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
   const [form] = Form.useForm();
   const [sshSlot, setSshSlot] = useState({ source: 'manual', credentialId: '', credentialName: '' });
 
-  // refs to each DB editor's imperative save handle
-  const redisRef = useRef<RedisToolEditorHandle>(null);
-  const mysqlRef = useRef<MysqlToolEditorHandle>(null);
-  const oracleRef = useRef<OracleToolEditorHandle>(null);
-  const mssqlRef = useRef<MssqlToolEditorHandle>(null);
-  const postgresRef = useRef<PostgresToolEditorHandle>(null);
-  const esRef = useRef<ElasticsearchToolEditorHandle>(null);
-  const jenkinsRef = useRef<JenkinsToolEditorHandle>(null);
-  const kubernetesRef = useRef<KubernetesToolEditorHandle>(null);
-  const adRef = useRef<ActiveDirectoryToolEditorHandle>(null);
-  const mlopsRef = useRef<MlopsToolEditorHandle>(null);
+  const ConnectionEditor = connectionEditor(editingTool);
+  const Editor = ConnectionEditor ?? (isMlopsTool(editingTool) ? MlopsToolEditor : undefined);
+  const editorRef = useRef<EditorHandle>(null);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setLoading(true);
-    fetchSkillTools().then(data => {
-      if (active) setTools(data.map(tool => ({
+    fetchSkillTools().then(guard(data => {
+      setTools(data.map(tool => ({
         id: tool.id,
         name: tool.display_name || tool.name,
         rawName: tool.name,
@@ -225,12 +207,9 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
         userTags: tool.user_tags || [],
         kwargs: (tool.params?.kwargs || []).filter(kwarg => kwarg.key),
       })));
-    }).catch(error => {
+    })).catch(error => {
       console.error(t('common.fetchFailed'), error);
-    }).finally(() => {
-      if (active) setLoading(false);
-    });
-    return () => { active = false; };
+    }).finally(guard(() => { setLoading(false); }));
   }, []);
 
   const commitSelectedTools = (next: SelectTool[]) => onChange(normalizeMonitorToolConfigs(next));
@@ -261,7 +240,7 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
     setEditingBinding(binding);
     if (isMonitorToolConfig(normalizedTool)) {
       form.setFieldsValue({ kwargs: [] });
-    } else if (!isDbTool(normalizedTool)) {
+    } else if (!connectionEditor(normalizedTool)) {
       form.setFieldsValue({
         kwargs: normalizedTool.kwargs?.map((item) => ({
           key: item.key,
@@ -312,17 +291,11 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
       return;
     }
 
-    // For DB tools, delegate to the editor's imperative save (validation + serialization inside)
-    if (isRedisTool(editingTool)) { redisRef.current?.save(); return; }
-    if (isMysqlTool(editingTool)) { mysqlRef.current?.save(); return; }
-    if (isOracleTool(editingTool)) { oracleRef.current?.save(); return; }
-    if (isMssqlTool(editingTool)) { mssqlRef.current?.save(); return; }
-    if (isPostgresTool(editingTool)) { postgresRef.current?.save(); return; }
-    if (isEsTool(editingTool)) { esRef.current?.save(); return; }
-    if (isJenkinsTool(editingTool)) { jenkinsRef.current?.save(); return; }
-    if (isKubernetesTool(editingTool)) { kubernetesRef.current?.save(); return; }
-    if (isActiveDirectoryTool(editingTool)) { adRef.current?.save(); return; }
-    if (isMlopsTool(editingTool)) { mlopsRef.current?.save(); return; }
+    if (Editor) {
+      editorRef.current?.save();
+      return;
+    }
+
 
     // Generic form-based tool
     form.validateFields().then(() => {
@@ -440,7 +413,7 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
         onCancel={handleEditModalCancel}
         okText={t('common.save')}
         cancelText={t('common.cancel')}
-        width={isDbTool(editingTool) ? 800 : undefined}
+        width={ConnectionEditor ? 800 : undefined}
       >
         <Form form={form} layout="vertical">
           {isMonitorToolConfig(editingTool) ? (
@@ -450,26 +423,8 @@ const ToolSelector: React.FC<ToolSelectorProps> = ({ defaultTools, onChange }) =
               message={t('tool.monitor.callerIdentityTitle')}
               description={t('tool.monitor.callerIdentityDescription')}
             />
-          ) : isRedisTool(editingTool) ? (
-            <RedisToolEditor ref={redisRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isMysqlTool(editingTool) ? (
-            <MysqlToolEditor ref={mysqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isOracleTool(editingTool) ? (
-            <OracleToolEditor ref={oracleRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isMssqlTool(editingTool) ? (
-            <MssqlToolEditor ref={mssqlRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isPostgresTool(editingTool) ? (
-            <PostgresToolEditor ref={postgresRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isEsTool(editingTool) ? (
-            <ElasticsearchToolEditor ref={esRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isJenkinsTool(editingTool) ? (
-            <JenkinsToolEditor ref={jenkinsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isKubernetesTool(editingTool) ? (
-            <KubernetesToolEditor ref={kubernetesRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isActiveDirectoryTool(editingTool) ? (
-            <ActiveDirectoryToolEditor ref={adRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
-          ) : isMlopsTool(editingTool) ? (
-            <MlopsToolEditor ref={mlopsRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
+          ) : Editor ? (
+            <Editor ref={editorRef} initialKwargs={editingTool?.kwargs ?? []} onSave={saveToolConfig} />
           ) : (
             <>
               {isSshTool(editingTool) ? (

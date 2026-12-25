@@ -1,4 +1,3 @@
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.plugins.base import BaseCollectionPlugin, bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
 from apps.core.logger import cmdb_logger as logger
@@ -20,20 +19,7 @@ class BaseDBCollectionPlugin(BaseCollectionPlugin):
         return {self.model_id: bind_collection_mapping(self, self.field_mapping)}
 
     def format_data(self, data):
-        for index_data in data.get("result", []):
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                self.timestamp_gt = True
-            index_dict = dict(
-                index_key=metric_name,
-                index_value=value,
-                **index_data["metric"],
-            )
-            self.collection_metrics_dict[metric_name].append(index_dict)
+        self._group_metric_samples(data.get("result", []), require_success=False)
 
     def get_inst_name(self, data):
         return f"{data['ip_addr']}-{self.model_id}-{data['port']}"

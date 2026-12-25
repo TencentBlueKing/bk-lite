@@ -203,8 +203,42 @@ class MLService:
         from .schemas import PredictConfig
 
         request_start = time.time()
+        decode_times: list[float] = []
+        decode_errors: list[str | None] = []
+        total_decode_time = predict_time = 0.0
 
-        # 快速失败：前置验证（在 try 块外）
+        def failed_response(
+            code: str, message: str, details: dict, *, predict_error: str | None = None
+        ) -> PredictResponse:
+            # 验证失败尚未解码。预测失败时，每张坏图仍保留自己的解码错误。
+            size = len(decode_errors)
+            return PredictResponse(
+                results=[
+                    ImageResult(
+                        predictions=[],
+                        success=False,
+                        error=error if error is not None else predict_error,
+                        decode_time_ms=elapsed,
+                    )
+                    for error, elapsed in zip(decode_errors, decode_times)
+                ],
+                metadata=PredictionMetadata(
+                    model_version=(self.config.model_path or "unknown") if size else "unknown",
+                    source=self.config.source,
+                    batch_size=size,
+                    total_time_ms=(time.time() - request_start) * 1000,
+                    decode_time_ms=total_decode_time * 1000,
+                    predict_time_ms=predict_time * 1000,
+                    postprocess_time_ms=0.0,
+                    avg_time_per_image_ms=0.0,
+                    success_count=0,
+                    failure_count=size,
+                    success_rate=0.0,
+                ),
+                success=False,
+                error=ErrorDetail(code=code, message=message, details=details),
+            )
+
         try:
             predict_config = PredictConfig(**config) if config else PredictConfig()
             request = PredictRequest(images=images, config=predict_config)
@@ -213,27 +247,10 @@ class MLService:
                 "event=image_classification_request_rejected reason=invalid_request error_type={}",
                 type(e).__name__,
             )
-            return PredictResponse(
-                results=[],
-                metadata=PredictionMetadata(
-                    model_version="unknown",
-                    source=self.config.source,
-                    batch_size=0,
-                    total_time_ms=(time.time() - request_start) * 1000,
-                    decode_time_ms=0.0,
-                    predict_time_ms=0.0,
-                    postprocess_time_ms=0.0,
-                    avg_time_per_image_ms=0.0,
-                    success_count=0,
-                    failure_count=0,
-                    success_rate=0.0,
-                ),
-                success=False,
-                error=ErrorDetail(
-                    code="E1000",
-                    message=f"请求格式验证失败: {str(e)}",
-                    details={"error_type": type(e).__name__},
-                ),
+            return failed_response(
+                "E1000",
+                f"请求格式验证失败: {str(e)}",
+                {"error_type": type(e).__name__},
             )
 
         batch_size = len(request.images)
@@ -246,9 +263,7 @@ class MLService:
 
         # ========== 阶段1：批量解码 ==========
         decode_start = time.time()
-        images = []
-        decode_times = []
-        decode_errors = []
+        valid_images = []
         decoded_pixels = 0
         max_batch_pixels = get_image_batch_pixel_limit()
 
@@ -260,7 +275,7 @@ class MLService:
                 )
                 image_pixels = image.width * image.height
                 decoded_pixels += image_pixels
-                images.append(image)
+                valid_images.append(image)
                 decode_times.append((time.time() - img_decode_start) * 1000)
                 decode_errors.append(None)
                 logger.debug(
@@ -276,7 +291,6 @@ class MLService:
                     idx,
                     type(e).__name__,
                 )
-                images.append(None)
                 decode_times.append((time.time() - img_decode_start) * 1000)
                 decode_errors.append(str(e))
 
@@ -285,8 +299,6 @@ class MLService:
         image_process_peak_rss.observe(_process_peak_rss_bytes())
 
         # 统计有效图片
-        valid_indices = [i for i, img in enumerate(images) if img is not None]
-        valid_images = [images[i] for i in valid_indices]
         valid_count = len(valid_images)
         failure_count = batch_size - valid_count
 
@@ -300,35 +312,10 @@ class MLService:
         # 全部解码失败，提前返回
         if not valid_images:
             logger.warning("event=image_batch_decode_failed reason=all_images_failed")
-            return PredictResponse(
-                results=[
-                    ImageResult(
-                        predictions=[],
-                        success=False,
-                        error=decode_errors[i],
-                        decode_time_ms=decode_times[i],
-                    )
-                    for i in range(batch_size)
-                ],
-                metadata=PredictionMetadata(
-                    model_version=self.config.model_path or "unknown",
-                    source=self.config.source,
-                    batch_size=batch_size,
-                    total_time_ms=(time.time() - request_start) * 1000,
-                    decode_time_ms=total_decode_time * 1000,
-                    predict_time_ms=0.0,
-                    postprocess_time_ms=0.0,
-                    avg_time_per_image_ms=0.0,
-                    success_count=0,
-                    failure_count=batch_size,
-                    success_rate=0.0,
-                ),
-                success=False,
-                error=ErrorDetail(
-                    code="E1001",
-                    message="所有图片解码失败",
-                    details={"errors": decode_errors},
-                ),
+            return failed_response(
+                "E1001",
+                "所有图片解码失败",
+                {"errors": decode_errors},
             )
 
         # ========== 阶段2：批量预测 ==========
@@ -339,8 +326,6 @@ class MLService:
         )
 
         predict_start = time.time()
-        predictions = None
-        predict_error = None
 
         try:
             # 直接传入PIL图片列表，YOLO自动批处理
@@ -372,35 +357,11 @@ class MLService:
             )
 
             # 预测失败，标记所有有效图片为失败
-            return PredictResponse(
-                results=[
-                    ImageResult(
-                        predictions=[],
-                        success=False,
-                        error=predict_error if i in valid_indices else decode_errors[i],
-                        decode_time_ms=decode_times[i],
-                    )
-                    for i in range(batch_size)
-                ],
-                metadata=PredictionMetadata(
-                    model_version=self.config.model_path or "unknown",
-                    source=self.config.source,
-                    batch_size=batch_size,
-                    total_time_ms=(time.time() - request_start) * 1000,
-                    decode_time_ms=total_decode_time * 1000,
-                    predict_time_ms=predict_time * 1000,
-                    postprocess_time_ms=0.0,
-                    avg_time_per_image_ms=0.0,
-                    success_count=0,
-                    failure_count=batch_size,
-                    success_rate=0.0,
-                ),
-                success=False,
-                error=ErrorDetail(
-                    code="E2001",
-                    message=f"模型预测失败: {predict_error}",
-                    details={"model_source": self.config.source},
-                ),
+            return failed_response(
+                "E2001",
+                f"模型预测失败: {predict_error}",
+                {"model_source": self.config.source},
+                predict_error=predict_error,
             )
 
         # ========== 阶段3：后处理和组装结果 ==========
@@ -457,9 +418,7 @@ class MLService:
             decode_time_ms=total_decode_time * 1000,
             predict_time_ms=predict_time * 1000,
             postprocess_time_ms=postprocess_time * 1000,
-            avg_time_per_image_ms=(predict_time * 1000) / valid_count
-            if valid_count > 0
-            else 0.0,
+            avg_time_per_image_ms=(predict_time * 1000) / valid_count,
             success_count=success_count,
             failure_count=failure_count,
             success_rate=success_count / batch_size,

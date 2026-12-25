@@ -600,6 +600,27 @@ class TestCheckRelationChange:
         assert f"新增关联: ['{new_switch}']" in events[0].change_summary
         assert f"删除关联: ['{old_switch}']" in events[0].change_summary
 
+    def test_uuid_snapshot_skips_failed_current_graph_id_and_keeps_removed_hosts(self, mocker, patch_model_info):
+        removed = "13e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        failed = "23e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        switch = "33e4a531-b6bb-43cc-9eae-8eb8a09f795e"
+        rule = make_rule(
+            trigger_config={"relation_change": {"related_model": "switch"}},
+            snapshot_data={
+                "instances": [1, 2],
+                "instance_uuids": [removed, failed],
+                "relations_by_uuid": {uid: {"switch": [switch, "invalid"]} for uid in [removed, failed]},
+            },
+        )
+        mocker.patch("apps.cmdb.services.subscription_trigger.InstanceManage.instance_list", return_value=([], 0))
+
+        events = SubscriptionTriggerService(rule)._check_relation_change(
+            {"relations_by_uuid": {}}, [{"_id": 22, "inst_uuid": failed}], timezone.now(), {"switch": {22}}
+        )
+
+        assert [(event.inst_id, event.inst_name) for event in events] == [(1, removed)]
+        assert events[0].change_summary == f"关联模型[switch]变化: 删除关联: ['{switch}']"
+
     def test_未配置关联模型_跳过(self, patch_model_info):
         rule = make_rule(name="rel_none", trigger_config={"relation_change": {}})
         svc = SubscriptionTriggerService(rule)

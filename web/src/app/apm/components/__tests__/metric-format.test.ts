@@ -15,9 +15,14 @@ import {
   formatTopologyEdgeMetrics,
   isErrorRateDanger,
   metricEmptyHint,
+  toSparklineData,
 } from '../metric-format';
 
 describe('APM metric-format', () => {
+  it('fills missing KPI trend samples with zero', () => {
+    expect(toSparklineData([0, null, 3, null])).toEqual([0, 0, 3, 0]);
+  });
+
   it('按错误率与目录状态推导健康等级', () => {
     expect(deriveHealth('active', 0)).toBe(5);
     expect(deriveHealth('active', 0.02)).toBe(2);

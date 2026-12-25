@@ -8,7 +8,7 @@ from django_celery_beat.models import CrontabSchedule, PeriodicTask
 
 from apps.monitor.models.monitor_object import MonitorObject
 from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
-from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
+from apps.monitor.services import policy_lifecycle
 
 pytestmark = [pytest.mark.integration, pytest.mark.django_db]
 
@@ -80,7 +80,7 @@ class TestMonitorPolicyCreateTransaction:
         before_task_ids = set(PeriodicTask.objects.values_list("id", flat=True))
         before_schedule_ids = set(CrontabSchedule.objects.values_list("id", flat=True))
         failing_write = mocker.patch.object(
-            MonitorPolicyViewSet,
+            policy_lifecycle,
             failing_method,
             side_effect=IntegrityError("simulated create side-effect failure"),
         )

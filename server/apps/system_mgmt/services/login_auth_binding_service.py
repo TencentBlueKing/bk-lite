@@ -7,6 +7,7 @@ from django.utils import timezone
 
 from apps.core.logger import safe_exception_info
 from apps.core.logger import system_mgmt_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.system_mgmt.models import BUILTIN_LOGIN_AUTH_PROVIDER_KEY, Group, LoginAuthBinding, LoginAuthBindingUnmatchedActionChoices, Role, User
 from apps.system_mgmt.providers import RuntimeApplicationService
 from apps.system_mgmt.providers.builtin.blueking.adapters.client import retrieve_user_profile
@@ -368,11 +369,7 @@ def describe_public_client_login(instance) -> dict:
 def serialize_public_login_auth_binding(binding: LoginAuthBinding):
     instance = binding.integration_instance
     return {
-        "id": binding.id,
-        "name": binding.name,
-        "icon": binding.icon,
-        "description": binding.description,
-        "order": binding.order,
+        **pick_attrs(binding, "id", "name", "icon", "description", "order"),
         "provider_key": instance.provider_key,
         "integration_instance_id": instance.id,
         "integration_instance_name": instance.name,

@@ -1,5 +1,7 @@
 """CMDB 统一 OpenAPI 网关端点。"""
 
+from functools import partial
+
 from rest_framework.exceptions import ValidationError
 
 from apps.cmdb import openapi_responses as responses
@@ -29,6 +31,8 @@ from apps.cmdb.openapi_serializers import (
 )
 from apps.cmdb.services.instance import InstanceManage
 from apps.core.openapi.decorators import openapi_expose
+
+expose_cmdb_api = partial(openapi_expose, inject="team_list_with_user", permission_app="cmdb")
 
 _ORG_SCOPE = "组织口径：API 令牌绑定组织精确匹配，不级联子组织"
 
@@ -73,84 +77,72 @@ def openapi_module_data(module, child_module, page, page_size, group_id, *, user
     return {**result, "page": page, "page_size": page_size}
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/classifications",
     method="GET",
     schema=CmdbCatalogSerializer,
     response_schema=responses.Classifications,
-    inject="team_list_with_user",
     permission="model_management-View",
-    permission_app="cmdb",
     summary=f"查询可见模型分类（{_ORG_SCOPE}）",
 )
 def openapi_list_classifications(page=None, page_size=None, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _catalog_page(_service(team, user_info).list_classifications(), page, page_size, "classification_id"))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/models",
     method="GET",
     schema=CmdbCatalogSerializer,
     response_schema=responses.Models,
-    inject="team_list_with_user",
     permission="model_management-View",
-    permission_app="cmdb",
     summary=f"查询可见模型列表（{_ORG_SCOPE}）",
 )
 def openapi_list_models(page=None, page_size=None, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _catalog_page(_service(team, user_info).list_models(), page, page_size, "model_id"))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/model",
     method="GET",
     schema=CmdbModelIdSerializer,
     response_schema=responses.Model,
-    inject="team_list_with_user",
     permission="model_management-View",
-    permission_app="cmdb",
     summary=f"查询模型详情（{_ORG_SCOPE}）",
 )
 def openapi_get_model(model_id, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _service(team, user_info).get_model(model_id))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/model-attributes",
     method="GET",
     schema=CmdbModelPageSerializer,
     response_schema=responses.Attributes,
-    inject="team_list_with_user",
     permission="model_management-View",
-    permission_app="cmdb",
     summary=f"查询模型属性定义（{_ORG_SCOPE}）",
 )
 def openapi_get_model_attributes(model_id, page=None, page_size=None, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _catalog_page(_service(team, user_info).get_model_attrs(model_id), page, page_size, "attr_id"))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/model-associations",
     method="GET",
     schema=CmdbModelPageSerializer,
     response_schema=responses.ModelAssociations,
-    inject="team_list_with_user",
     permission="model_management-View",
-    permission_app="cmdb",
     summary=f"查询模型关联定义（{_ORG_SCOPE}）",
 )
 def openapi_get_model_associations(model_id, page=None, page_size=None, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _catalog_page(_service(team, user_info).get_model_associations(model_id), page, page_size, "model_asst_id"))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instances",
     method="GET",
     schema=CmdbInstanceListSerializer,
     response_schema=responses.Instances,
-    inject="team_list_with_user",
     permission="asset_info-View",
-    permission_app="cmdb",
     summary=f"分页查询实例（{_ORG_SCOPE}）",
 )
 def openapi_list_instances(model_id, page=1, page_size=20, order="", filters="[]", *, team=None, user_info=None):
@@ -170,28 +162,24 @@ def openapi_list_instances(model_id, page=1, page_size=20, order="", filters="[]
     return _run_cmdb_openapi(_list)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-create",
     method="POST",
     schema=CmdbInstanceCreateSerializer,
     response_schema=responses.Instance,
-    inject="team_list_with_user",
     permission="asset_info-Add",
-    permission_app="cmdb",
     summary=f"创建实例，组织归属强制为令牌绑定组织（{_ORG_SCOPE}）",
 )
 def openapi_create_instance(model_id, attrs, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _service(team, user_info).create_instance(model_id, attrs))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance",
     method="GET",
     schema=CmdbInstanceKeySerializer,
     response_schema=responses.Instance,
-    inject="team_list_with_user",
     permission="asset_info-View",
-    permission_app="cmdb",
     summary=f"查询单个实例（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_get_instance(model_id, inst_uuid, *, team=None, user_info=None):
@@ -203,56 +191,48 @@ def openapi_get_instance(model_id, inst_uuid, *, team=None, user_info=None):
     return _run_cmdb_openapi(_get)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance",
     method="PUT",
     schema=CmdbInstanceUpdateSerializer,
     response_schema=responses.Instance,
-    inject="team_list_with_user",
     permission="asset_info-Edit",
-    permission_app="cmdb",
     summary=f"更新单个实例（原 REST PATCH；跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_update_instance(model_id, inst_uuid, attrs, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _service(team, user_info).update_instance(model_id, _uuid(inst_uuid), attrs))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance",
     method="DELETE",
     schema=CmdbInstanceKeySerializer,
     response_schema=responses.Deleted,
-    inject="team_list_with_user",
     permission="asset_info-Delete",
-    permission_app="cmdb",
     summary=f"删除单个实例（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_delete_instance(model_id, inst_uuid, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _service(team, user_info).delete_instance(model_id, _uuid(inst_uuid)))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-batch-create",
     method="POST",
     schema=CmdbInstanceBatchCreateSerializer,
     response_schema=responses.Created,
-    inject="team_list_with_user",
     permission="asset_info-Add",
-    permission_app="cmdb",
     summary=f"批量创建实例，组织归属强制为令牌绑定组织（{_ORG_SCOPE}）",
 )
 def openapi_batch_create_instances(model_id, items, *, team=None, user_info=None):
     return _run_cmdb_openapi(lambda: _service(team, user_info).batch_create_instances(model_id, {"items": items}))
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-batch-update",
     method="POST",
     schema=CmdbInstanceBatchUpdateSerializer,
     response_schema=responses.Updated,
-    inject="team_list_with_user",
     permission="asset_info-Edit",
-    permission_app="cmdb",
     summary=f"批量更新实例（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_batch_update_instances(model_id, inst_uuids, update_data, *, team=None, user_info=None):
@@ -264,14 +244,12 @@ def openapi_batch_update_instances(model_id, inst_uuids, update_data, *, team=No
     )
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-batch-delete",
     method="POST",
     schema=CmdbInstanceBatchDeleteSerializer,
     response_schema=responses.Deleted,
-    inject="team_list_with_user",
     permission="asset_info-Delete",
-    permission_app="cmdb",
     summary=f"批量删除实例（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_batch_delete_instances(model_id, inst_uuids, *, team=None, user_info=None):
@@ -283,14 +261,12 @@ def openapi_batch_delete_instances(model_id, inst_uuids, *, team=None, user_info
     )
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-associations",
     method="GET",
     schema=CmdbAssociationPageSerializer,
     response_schema=responses.RelatedPage,
-    inject="team_list_with_user",
     permission="asset_info-View",
-    permission_app="cmdb",
     summary=f"查询实例关联（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_list_instance_associations(model_id, inst_uuid, page=None, page_size=None, *, team=None, user_info=None):
@@ -299,14 +275,12 @@ def openapi_list_instance_associations(model_id, inst_uuid, page=None, page_size
     )
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-associations",
     method="POST",
     schema=CmdbInstanceAssociationCreateSerializer,
     response_schema=responses.Association,
-    inject="team_list_with_user",
     permission="asset_info-Add Associate",
-    permission_app="cmdb",
     summary=f"创建实例关联（源与目标均须属于绑定组织，{_ORG_SCOPE}）",
 )
 def openapi_create_instance_association(
@@ -332,14 +306,12 @@ def openapi_create_instance_association(
     )
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/instance-association",
     method="DELETE",
     schema=CmdbInstanceAssociationDeleteSerializer,
     response_schema=responses.Association,
-    inject="team_list_with_user",
     permission="asset_info-Delete Associate",
-    permission_app="cmdb",
     summary=f"删除实例关联（源与目标均须属于绑定组织，{_ORG_SCOPE}）",
 )
 def openapi_delete_instance_association(model_id, inst_uuid, dst_inst_uuid, model_asst_id, *, team=None, user_info=None):
@@ -363,14 +335,12 @@ def _serialize_fulltext_rows(rows):
     return [serialize_instance(item) if isinstance(item, dict) else item for item in rows]
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/fulltext-search",
     method="GET",
     schema=CmdbFulltextQuerySerializer,
     response_schema=responses.SearchResults,
-    inject="team_list_with_user",
     permission="search-View",
-    permission_app="cmdb",
     summary=f"按关键词检索当前组织可见实例（{_ORG_SCOPE}）",
 )
 def openapi_fulltext_search(search, case_sensitive=False, page=None, page_size=None, *, team=None, user_info=None):
@@ -392,14 +362,12 @@ def openapi_fulltext_search(search, case_sensitive=False, page=None, page_size=N
     return _run_cmdb_openapi(_query)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/fulltext-search/stats",
     method="GET",
     schema=CmdbFulltextQuerySerializer,
     response_schema=responses.SearchStats,
-    inject="team_list_with_user",
     permission="search-View",
-    permission_app="cmdb",
     summary=f"统计关键词命中的模型数量（{_ORG_SCOPE}）",
 )
 def openapi_fulltext_search_stats(search, case_sensitive=False, page=None, page_size=None, *, team=None, user_info=None):
@@ -420,14 +388,12 @@ def openapi_fulltext_search_stats(search, case_sensitive=False, page=None, page_
     return _run_cmdb_openapi(_query)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/fulltext-search/by-model",
     method="GET",
     schema=CmdbFulltextByModelQuerySerializer,
     response_schema=responses.ModelResults,
-    inject="team_list_with_user",
     permission="search-View",
-    permission_app="cmdb",
     summary=f"按模型分页返回关键词命中的实例（{_ORG_SCOPE}）",
 )
 def openapi_fulltext_search_by_model(search, model_id, page=1, page_size=20, case_sensitive=False, *, team=None, user_info=None):
@@ -452,14 +418,12 @@ def openapi_fulltext_search_by_model(search, model_id, page=1, page_size=20, cas
     return _run_cmdb_openapi(_query)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/topo/lite",
     method="GET",
     schema=CmdbTopoLiteQuerySerializer,
     response_schema=responses.Topology,
-    inject="team_list_with_user",
     permission="asset_info-View",
-    permission_app="cmdb",
     summary=f"查询实例周围的轻量拓扑（{_ORG_SCOPE}）",
 )
 def openapi_topo_lite(inst_uuid, depth=3, *, team=None, user_info=None):
@@ -476,14 +440,12 @@ def openapi_topo_lite(inst_uuid, depth=3, *, team=None, user_info=None):
     return _run_cmdb_openapi(_query)
 
 
-@openapi_expose(
+@expose_cmdb_api(
     path="cmdb/topo/expand",
     method="GET",
     schema=CmdbTopoExpandQuerySerializer,
     response_schema=responses.Topology,
-    inject="team_list_with_user",
     permission="asset_info-View",
-    permission_app="cmdb",
     summary=f"从指定实例继续展开拓扑（{_ORG_SCOPE}）",
 )
 def openapi_topo_expand(inst_uuid, parent_uuids=None, depth=2, *, team=None, user_info=None):

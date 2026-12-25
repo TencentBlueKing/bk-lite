@@ -256,46 +256,29 @@ def _validate_unclassified(
     return directory
 
 
-def _manual_trace(
-    *,
-    manual: DirectorySnapshot,
+def _suggestion_target(
     directories: Mapping[str, DirectorySnapshot],
-    knowledge_base_id: int,
-    page_type: str,
-    suggested_key: str | None,
+    key: str,
     source: DirectoryReferenceSource,
-    classification_root_key: str | None,
-    schema_mismatch: bool,
-    low_confidence: bool,
-) -> tuple[RoutingTraceCode, ...]:
-    trace: list[RoutingTraceCode] = []
-    if low_confidence:
-        _append_trace(trace, RoutingTraceCode.LOW_CONFIDENCE)
-    if schema_mismatch:
-        _append_trace(trace, RoutingTraceCode.SCHEMA_MISMATCH)
-    if suggested_key is None:
-        return tuple(trace)
-
-    if suggested_key != manual.key:
-        _append_trace(trace, RoutingTraceCode.MANUAL_SUGGESTION_IGNORED)
-    suggested = directories.get(suggested_key)
+    knowledge_base_id: int,
+    mode: AssignmentMode,
+    trace: list[RoutingTraceCode],
+) -> tuple[DirectorySnapshot | None, tuple[str, ...]]:
+    """手动归档只记录建议，自动归档也只允许可信来源沿合并链跳转。"""
+    suggested = directories.get(key)
     if suggested is None:
         _append_trace(trace, RoutingTraceCode.UNKNOWN_KEY)
     elif suggested.knowledge_base_id != knowledge_base_id:
         _append_trace(trace, RoutingTraceCode.FOREIGN_KNOWLEDGE_BASE)
     elif suggested.status is DirectoryStatus.MERGED and source is DirectoryReferenceSource.LLM:
         _append_trace(trace, RoutingTraceCode.LLM_REDIRECT_FORBIDDEN)
+    elif suggested.status is DirectoryStatus.MERGED and mode is AssignmentMode.AUTO and source in _REDIRECT_SOURCES:
+        target, chain = _follow_redirect(suggested, directories, knowledge_base_id=knowledge_base_id)
+        _append_trace(trace, RoutingTraceCode.MERGED_REDIRECT_FOLLOWED)
+        return target, chain
     else:
-        rejection = _suggestion_rejection(
-            suggested,
-            knowledge_base_id=knowledge_base_id,
-            page_type=page_type,
-            classification_root_key=classification_root_key,
-            schema_mismatch=schema_mismatch,
-        )
-        if rejection is not None:
-            _append_trace(trace, rejection)
-    return tuple(trace)
+        return suggested, ()
+    return None, ()
 
 
 def route_directory(
@@ -326,86 +309,42 @@ def route_directory(
     page_type_in_revision = (
         isinstance(revision_page_types, frozenset) and isinstance(page_type, str) and bool(page_type.strip()) and page_type in revision_page_types
     )
+    manual = root = None
     if mode is AssignmentMode.MANUAL:
-        manual = _validate_manual(
-            directories.get(current_directory_key) if current_directory_key else None,
-            knowledge_base_id=knowledge_base_id,
-        )
-        return DirectoryRoutingDecision(
-            directory_key=manual.key,
-            assignment_mode=AssignmentMode.MANUAL,
-            source=DirectoryRouteSource.MANUAL,
-            trace=_manual_trace(
-                manual=manual,
-                directories=directories,
-                knowledge_base_id=knowledge_base_id,
-                page_type=page_type,
-                suggested_key=suggested_key,
-                source=source,
-                classification_root_key=classification_root_key,
-                schema_mismatch=suggestion_schema_mismatch or not page_type_in_revision,
-                low_confidence=low_confidence,
-            ),
-        )
-    root = None
-    if classification_root_key is not None:
-        root = _validate_root(
-            directories.get(classification_root_key),
-            knowledge_base_id=knowledge_base_id,
-        )
+        manual = _validate_manual(directories.get(current_directory_key) if current_directory_key else None, knowledge_base_id=knowledge_base_id)
+    elif classification_root_key is not None:
+        root = _validate_root(directories.get(classification_root_key), knowledge_base_id=knowledge_base_id)
 
     trace: list[RoutingTraceCode] = []
+    schema_mismatch = suggestion_schema_mismatch or not page_type_in_revision
     if low_confidence:
         _append_trace(trace, RoutingTraceCode.LOW_CONFIDENCE)
-    if suggestion_schema_mismatch or not page_type_in_revision:
+    if schema_mismatch:
         _append_trace(trace, RoutingTraceCode.SCHEMA_MISMATCH)
     redirect_chain: tuple[str, ...] = ()
 
     if suggested_key is not None:
-        suggested = directories.get(suggested_key)
-        if suggested is None:
-            _append_trace(trace, RoutingTraceCode.UNKNOWN_KEY)
-        else:
-            route_source = DirectoryRouteSource.SUGGESTED_KEY
-            if suggested.knowledge_base_id != knowledge_base_id:
-                _append_trace(trace, RoutingTraceCode.FOREIGN_KNOWLEDGE_BASE)
-                suggested = None
-            elif suggested.status is DirectoryStatus.MERGED:
-                if source is DirectoryReferenceSource.LLM:
-                    _append_trace(trace, RoutingTraceCode.LLM_REDIRECT_FORBIDDEN)
-                    suggested = None
-                elif source in _REDIRECT_SOURCES:
-                    suggested, redirect_chain = _follow_redirect(
-                        suggested,
-                        directories,
-                        knowledge_base_id=knowledge_base_id,
-                    )
-                    route_source = DirectoryRouteSource.REDIRECTED_KEY
-                    _append_trace(trace, RoutingTraceCode.MERGED_REDIRECT_FOLLOWED)
-            if suggested is not None:
-                rejection = _suggestion_rejection(
-                    suggested,
-                    knowledge_base_id=knowledge_base_id,
-                    page_type=page_type,
-                    classification_root_key=classification_root_key,
-                    schema_mismatch=suggestion_schema_mismatch or not page_type_in_revision,
-                )
-                if rejection is None:
-                    return DirectoryRoutingDecision(
-                        directory_key=suggested.key,
-                        assignment_mode=AssignmentMode.AUTO,
-                        source=route_source,
-                        trace=tuple(trace),
-                        redirect_chain=redirect_chain,
-                    )
+        if manual is not None and suggested_key != manual.key:
+            _append_trace(trace, RoutingTraceCode.MANUAL_SUGGESTION_IGNORED)
+        suggested, redirect_chain = _suggestion_target(directories, suggested_key, source, knowledge_base_id, mode, trace)
+        if suggested is not None:
+            rejection = _suggestion_rejection(
+                suggested,
+                knowledge_base_id=knowledge_base_id,
+                page_type=page_type,
+                classification_root_key=classification_root_key,
+                schema_mismatch=schema_mismatch,
+            )
+            if rejection is not None:
                 _append_trace(trace, rejection)
+            elif manual is None:
+                route_source = DirectoryRouteSource.REDIRECTED_KEY if redirect_chain else DirectoryRouteSource.SUGGESTED_KEY
+                return DirectoryRoutingDecision(suggested.key, mode, route_source, tuple(trace), redirect_chain)
+    if manual is not None:
+        return DirectoryRoutingDecision(manual.key, mode, DirectoryRouteSource.MANUAL, tuple(trace))
 
     valid_defaults: list[DirectorySnapshot] = []
-    seen_default_keys: set[str] = set()
-    for key in type_default_keys if page_type_in_revision else ():
-        if key in seen_default_keys:
-            continue
-        seen_default_keys.add(key)
+    for key in dict.fromkeys(type_default_keys) if page_type_in_revision else ():
         default = directories.get(key)
         if default is None:
             _append_trace(trace, RoutingTraceCode.TYPE_DEFAULT_INVALID)
@@ -428,37 +367,14 @@ def route_directory(
             f"page type {page_type!r} has multiple defaults in the effective scope: " f"{[directory.key for directory in valid_defaults]!r}"
         )
     if valid_defaults:
-        return DirectoryRoutingDecision(
-            directory_key=valid_defaults[0].key,
-            assignment_mode=AssignmentMode.AUTO,
-            source=DirectoryRouteSource.TYPE_DEFAULT,
-            trace=tuple(trace),
-            redirect_chain=redirect_chain,
-        )
-
+        return DirectoryRoutingDecision(valid_defaults[0].key, mode, DirectoryRouteSource.TYPE_DEFAULT, tuple(trace), redirect_chain)
     if root is not None:
         if page_type_in_revision and root.accepts_pages and _allows_page_type(root, page_type):
-            return DirectoryRoutingDecision(
-                directory_key=root.key,
-                assignment_mode=AssignmentMode.AUTO,
-                source=DirectoryRouteSource.CLASSIFICATION_ROOT,
-                trace=tuple(trace),
-                redirect_chain=redirect_chain,
-            )
+            return DirectoryRoutingDecision(root.key, mode, DirectoryRouteSource.CLASSIFICATION_ROOT, tuple(trace), redirect_chain)
         _append_trace(trace, RoutingTraceCode.CLASSIFICATION_ROOT_UNAVAILABLE)
 
-    unclassified = _validate_unclassified(
-        directories.get(unclassified_key),
-        knowledge_base_id=knowledge_base_id,
-        page_type=page_type,
-    )
-    return DirectoryRoutingDecision(
-        directory_key=unclassified.key,
-        assignment_mode=AssignmentMode.AUTO,
-        source=DirectoryRouteSource.UNCLASSIFIED,
-        trace=tuple(trace),
-        redirect_chain=redirect_chain,
-    )
+    unclassified = _validate_unclassified(directories.get(unclassified_key), knowledge_base_id=knowledge_base_id, page_type=page_type)
+    return DirectoryRoutingDecision(unclassified.key, mode, DirectoryRouteSource.UNCLASSIFIED, tuple(trace), redirect_chain)
 
 
 __all__ = [

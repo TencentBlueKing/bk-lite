@@ -6,6 +6,25 @@ import re
 from dataclasses import dataclass
 from enum import Enum
 
+GENERATION_IDENTITY_FIELDS = (
+    "base_generation_id",
+    "structure_revision_id",
+    "structure_version",
+    "structure_fingerprint",
+    "pipeline_version",
+    "source_fingerprints",
+    "classification_root_id",
+)
+
+
+def generation_identity_mismatches(expected, actual):
+    return {
+        field: {"expected": expected[field], "actual": actual.get(field)}
+        for field in GENERATION_IDENTITY_FIELDS
+        if actual.get(field) != expected[field]
+    }
+
+
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -481,15 +500,7 @@ def _structure_index(
     issues = []
     for snapshot in snapshots:
         if snapshot.key in index:
-            issues.append(
-                RollbackStructureIssue(
-                    code=duplicate_code,
-                    directory_key=snapshot.key,
-                    target_path=(),
-                    current_path=(),
-                    restorable=False,
-                )
-            )
+            issues.append(_rollback_issue(duplicate_code, snapshot.key))
         else:
             index[snapshot.key] = snapshot
     return index, issues
@@ -501,7 +512,7 @@ def _rollback_issue(
     *,
     target: RollbackDirectorySnapshot | None = None,
     current: RollbackDirectorySnapshot | None = None,
-    restorable: bool,
+    restorable: bool = False,
 ) -> RollbackStructureIssue:
     return RollbackStructureIssue(
         code=code,
@@ -510,6 +521,34 @@ def _rollback_issue(
         current_path=current.display_path if current else (),
         restorable=restorable,
     )
+
+
+def _directory_rollback_issue(
+    key: str,
+    target: RollbackDirectorySnapshot | None,
+    current: RollbackDirectorySnapshot | None,
+) -> RollbackStructureIssue | None:
+    """目标目录本身无效时禁止回退。仅当前目录发生变化时允许按目标快照恢复。"""
+    if target is None:
+        return _rollback_issue(RollbackIssueCode.TARGET_DIRECTORY_MISSING, key)
+    if target.status is not RollbackDirectoryStatus.ACTIVE:
+        return _rollback_issue(RollbackIssueCode.TARGET_DIRECTORY_INACTIVE, key, target=target)
+    if not target.accepts_pages:
+        return _rollback_issue(RollbackIssueCode.TARGET_DIRECTORY_REJECTS_PAGES, key, target=target)
+
+    if current is None:
+        code = RollbackIssueCode.CURRENT_DIRECTORY_MISSING
+    elif current.status is not RollbackDirectoryStatus.ACTIVE:
+        code = RollbackIssueCode.CURRENT_DIRECTORY_INACTIVE
+    elif not current.accepts_pages:
+        code = RollbackIssueCode.CURRENT_DIRECTORY_REJECTS_PAGES
+    elif current.key_path != target.key_path:
+        code = RollbackIssueCode.DIRECTORY_MOVED
+    elif current.display_path != target.display_path:
+        code = RollbackIssueCode.DIRECTORY_DISPLAY_CHANGED
+    else:
+        return None
+    return _rollback_issue(code, key, target=target, current=current, restorable=True)
 
 
 def compare_rollback_structure(
@@ -521,146 +560,27 @@ def compare_rollback_structure(
     stable key, active/accepting state, ancestor-key path, and display path.
     """
 
-    target_index, target_issues = _structure_index(
-        facts.target_directories,
-        RollbackIssueCode.TARGET_STRUCTURE_DUPLICATE_KEY,
-    )
-    current_index, current_issues = _structure_index(
-        facts.current_directories,
-        RollbackIssueCode.CURRENT_STRUCTURE_DUPLICATE_KEY,
-    )
+    target_index, target_issues = _structure_index(facts.target_directories, RollbackIssueCode.TARGET_STRUCTURE_DUPLICATE_KEY)
+    current_index, current_issues = _structure_index(facts.current_directories, RollbackIssueCode.CURRENT_STRUCTURE_DUPLICATE_KEY)
     issues = [*target_issues, *current_issues]
-    for key in sorted(target_index):
-        snapshot = target_index[key]
-        if snapshot.knowledge_base_id != facts.knowledge_base_id:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.TARGET_DIRECTORY_KNOWLEDGE_BASE_MISMATCH,
-                    key,
-                    target=snapshot,
-                    restorable=False,
-                )
-            )
-    for key in sorted(current_index):
-        snapshot = current_index[key]
-        if snapshot.knowledge_base_id != facts.knowledge_base_id:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.CURRENT_DIRECTORY_KNOWLEDGE_BASE_MISMATCH,
-                    key,
-                    current=snapshot,
-                    restorable=False,
-                )
-            )
+    for key, target in sorted(target_index.items()):
+        if target.knowledge_base_id != facts.knowledge_base_id:
+            issues.append(_rollback_issue(RollbackIssueCode.TARGET_DIRECTORY_KNOWLEDGE_BASE_MISMATCH, key, target=target))
+    for key, current in sorted(current_index.items()):
+        if current.knowledge_base_id != facts.knowledge_base_id:
+            issues.append(_rollback_issue(RollbackIssueCode.CURRENT_DIRECTORY_KNOWLEDGE_BASE_MISMATCH, key, current=current))
+
     if facts.target_generation_knowledge_base_id != facts.knowledge_base_id:
-        issues.append(
-            _rollback_issue(
-                RollbackIssueCode.TARGET_KNOWLEDGE_BASE_MISMATCH,
-                restorable=False,
-            )
-        )
+        issues.append(_rollback_issue(RollbackIssueCode.TARGET_KNOWLEDGE_BASE_MISMATCH))
     if not facts.target_generation_retained:
-        issues.append(
-            _rollback_issue(
-                RollbackIssueCode.TARGET_GENERATION_NOT_RETAINED,
-                restorable=False,
-            )
-        )
+        issues.append(_rollback_issue(RollbackIssueCode.TARGET_GENERATION_NOT_RETAINED))
     if facts.target_generation_status not in (GenerationStatus.ACTIVE, GenerationStatus.SUPERSEDED):
-        issues.append(
-            _rollback_issue(
-                RollbackIssueCode.TARGET_GENERATION_NOT_SUCCESSFUL,
-                restorable=False,
-            )
-        )
+        issues.append(_rollback_issue(RollbackIssueCode.TARGET_GENERATION_NOT_SUCCESSFUL))
 
     for key in sorted(set(facts.referenced_directory_keys)):
-        target = target_index.get(key)
-        current = current_index.get(key)
-        if target is None:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.TARGET_DIRECTORY_MISSING,
-                    key,
-                    restorable=False,
-                )
-            )
-            continue
-
-        if target.status is not RollbackDirectoryStatus.ACTIVE:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.TARGET_DIRECTORY_INACTIVE,
-                    key,
-                    target=target,
-                    restorable=False,
-                )
-            )
-            continue
-        if not target.accepts_pages:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.TARGET_DIRECTORY_REJECTS_PAGES,
-                    key,
-                    target=target,
-                    restorable=False,
-                )
-            )
-            continue
-        if current is None:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.CURRENT_DIRECTORY_MISSING,
-                    key,
-                    target=target,
-                    restorable=True,
-                )
-            )
-            continue
-
-        if current.status is not RollbackDirectoryStatus.ACTIVE:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.CURRENT_DIRECTORY_INACTIVE,
-                    key,
-                    target=target,
-                    current=current,
-                    restorable=True,
-                )
-            )
-            continue
-        if not current.accepts_pages:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.CURRENT_DIRECTORY_REJECTS_PAGES,
-                    key,
-                    target=target,
-                    current=current,
-                    restorable=True,
-                )
-            )
-            continue
-        if current.key_path != target.key_path:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.DIRECTORY_MOVED,
-                    key,
-                    target=target,
-                    current=current,
-                    restorable=True,
-                )
-            )
-            continue
-        if current.display_path != target.display_path:
-            issues.append(
-                _rollback_issue(
-                    RollbackIssueCode.DIRECTORY_DISPLAY_CHANGED,
-                    key,
-                    target=target,
-                    current=current,
-                    restorable=True,
-                )
-            )
+        issue = _directory_rollback_issue(key, target_index.get(key), current_index.get(key))
+        if issue is not None:
+            issues.append(issue)
 
     if any(not issue.restorable for issue in issues):
         outcome = RollbackCompatibility.BLOCKED

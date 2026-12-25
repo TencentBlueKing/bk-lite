@@ -21,6 +21,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.job_mgmt.constants import ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, Playbook, Script, Target
@@ -37,7 +38,6 @@ from apps.job_mgmt.services.opspilot_execution_history import list_executions
 from apps.job_mgmt.services.param_crypto import MASKED_DEFAULT, ParamCrypto
 from apps.job_mgmt.services.target_vault import credential_actor
 from apps.job_mgmt.utils.team_authz import is_team_authorized
-from apps.node_mgmt.utils.s3 import upload_file_to_s3
 from apps.rpc.jetstream import JetStreamService
 from apps.rpc.job_opspilot import (
     ACTION_DESCRIBE_SCRIPT,
@@ -54,6 +54,7 @@ from apps.rpc.job_opspilot import (
     is_job_file_key,
     verify_opspilot_job_request,
 )
+from apps.rpc.object_store import upload_file_to_s3
 from apps.system_mgmt.models import User as SystemUser
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
@@ -244,19 +245,15 @@ def _node_permission(actor):
     }
 
 
+def _authorized_nodes(actor):
+    from apps.node_mgmt.services.node import NodeService
+
+    return NodeService.authorized_node_queryset(_node_permission(actor))
+
+
 def _search_nodes(actor, keyword: str) -> list[dict]:
     try:
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(
-            {
-                "user": actor["user"],
-                "domain": actor["domain"],
-                "team": actor["team"],
-                "include_children": False,
-                "is_superuser": False,
-            }
-        )
+        queryset = _authorized_nodes(actor)
         if keyword:
             queryset = queryset.filter(Q(name__icontains=keyword) | Q(ip__icontains=keyword))
         rows = list(queryset.order_by("id").values("id", "name", "ip", "operating_system", "node_type")[:SEARCH_LIMIT])
@@ -281,17 +278,7 @@ def _search_nodes(actor, keyword: str) -> list[dict]:
 
 def _list_nodes(actor, cursor: str, os_type: str = "", node_type: str = "") -> dict:
     try:
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(
-            {
-                "user": actor["user"],
-                "domain": actor["domain"],
-                "team": actor["team"],
-                "include_children": False,
-                "is_superuser": False,
-            }
-        )
+        queryset = _authorized_nodes(actor)
         if os_type:
             queryset = queryset.filter(operating_system=os_type)
         if node_type:
@@ -520,10 +507,7 @@ def list_scripts(actor, body):
             "count": total,
             "items": [
                 {
-                    "id": row.id,
-                    "name": row.name,
-                    "script_type": row.script_type,
-                    "timeout": row.timeout,
+                    **pick_attrs(row, "id", "name", "script_type", "timeout"),
                     "params": [_public_param(item) for item in ParamCrypto.mask_encrypted_defaults(list(row.params or [])) if isinstance(item, dict)],
                 }
                 for row in rows
@@ -558,9 +542,7 @@ def list_playbook_scripts(actor, body):
                 params.append(public)
         matched.append(
             {
-                "id": playbook.id,
-                "name": playbook.name,
-                "version": playbook.version,
+                **pick_attrs(playbook, "id", "name", "version"),
                 "paths": paths,
                 "params": params,
             }
@@ -597,10 +579,7 @@ def describe_script(actor, body):
     return {
         "result": True,
         "data": {
-            "id": script.id,
-            "name": script.name,
-            "script_type": script.script_type,
-            "timeout": script.timeout,
+            **pick_attrs(script, "id", "name", "script_type", "timeout"),
             "params": [_public_param(item) for item in masked if isinstance(item, dict)],
         },
     }
@@ -614,11 +593,9 @@ def _ip_value(text):
 
 
 def _exact_target_hits(actor, source, keyword, node_type):
-    from apps.node_mgmt.nats.node import _authorized_node_queryset
-
     node_source = source == "node_mgmt"
     if node_source:
-        queryset = _authorized_node_queryset(actor)
+        queryset = _authorized_nodes(actor)
         if node_type:
             queryset = queryset.filter(node_type=node_type)
         fields = ("operating_system", "node_type")
@@ -694,9 +671,7 @@ def _resolve_target_references(actor, source, references, *, primary_only=False,
         queryset = _manual_target_queryset(actor)
         keys = {ref: int(ref) for ref in references if ref.isdecimal() and 0 < int(ref) <= 2**63 - 1}
     elif source == "node_mgmt":
-        from apps.node_mgmt.nats.node import _authorized_node_queryset
-
-        queryset = _authorized_node_queryset(actor)
+        queryset = _authorized_nodes(actor)
         if node_type:
             queryset = queryset.filter(node_type=node_type)
         keys = {ref: ref for ref in references}
@@ -1185,9 +1160,7 @@ def query_execution(actor, body):
             "created_at": execution.created_at.isoformat(),
             "started_at": execution.started_at.isoformat() if execution.started_at else None,
             "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
-            "job_type": execution.job_type,
-            "success_count": execution.success_count,
-            "failed_count": execution.failed_count,
+            **pick_attrs(execution, "job_type", "success_count", "failed_count"),
             "results": results,
         },
     }

@@ -1,12 +1,12 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useMemo } from 'react';
-import { Switch, Form, Button, Alert } from 'antd';
+import { Switch, Form, Alert } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import OperateModal from '@/components/operate-modal';
 import DynamicForm from '@/components/dynamic-form';
-import PermissionWrapper from '@/components/permission';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 import { AuthSource } from '@/app/system-manager/types/security';
 import wechatAuthImg from '@/app/system-manager/img/wechat_auth.png';
@@ -86,15 +86,13 @@ const AuthSourcesList: React.FC<AuthSourcesListProps> = ({
   }, []);
 
   const operateSection = useMemo(() => (
-    <PermissionWrapper requiredPermissions={['Add']}>
-      <Button
-        type="primary"
-        icon={<PlusOutlined />}
-        onClick={handleAddAuthSource}
-      >
-        {t('common.new')}
-      </Button>
-    </PermissionWrapper>
+    <PermissionButton permission="Add"
+      type="primary"
+      icon={<PlusOutlined />}
+      onClick={handleAddAuthSource}
+    >
+      {t('common.new')}
+    </PermissionButton>
   ), [handleAddAuthSource, t]);
 
   const formFieldsConfig = useMemo(() => ({

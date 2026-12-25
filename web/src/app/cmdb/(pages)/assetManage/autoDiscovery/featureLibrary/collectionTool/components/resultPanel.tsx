@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
+
 import React from 'react';
 import { Button, Alert, Typography, Space } from 'antd';
 import { DownloadOutlined } from '@ant-design/icons';
@@ -40,12 +42,7 @@ const ResultPanel: React.FC<ResultPanelProps> = ({
     ].join('');
     const filename = `collection_log_${protocol}_${ip}_${ts}.txt`;
     const blob = new Blob([result.raw_log], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerDetachedBlobDownload(blob, filename);
   };
 
   const renderStatusBar = () => {

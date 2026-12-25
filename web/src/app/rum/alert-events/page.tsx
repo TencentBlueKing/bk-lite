@@ -25,7 +25,7 @@ import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
 import { RumAlertDetailSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
 import KeywordSearch from '@/components/keyword-search';
 
@@ -65,84 +65,36 @@ export default function RumAlertEventsPage() {
   const [myAlert, setMyAlert] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [application, setApplication] = useState('');
-  const [apps, setApps] = useState<string[]>([]);
   const [items, setItems] = useState<RumAlertItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
-  const [pending, setPending] = useState(true);
   const [listFailed, setListFailed] = useState(false);
   const [detail, setDetail] = useState<RumAlertEventDetail | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      const events = await listAlertEvents({
-        status: tab,
-        application,
-        keyword: keyword.trim(),
-        myAlert,
-        page,
-        limit: pageSize,
-      });
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listAlertEvents({
+      status: tab,
+      application,
+      keyword: keyword.trim(),
+      myAlert,
+      page,
+      limit: pageSize,
+    }),
+    onSuccess: (events) => {
       setItems(events.items);
       setTotal(events.total);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setItems([]);
       setTotal(0);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
+    },
   }, [application, keyword, listAlertEvents, myAlert, page, pageSize, tab]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listAlertEvents({
-        status: tab,
-        application,
-        keyword: keyword.trim(),
-        myAlert,
-        page,
-        limit: pageSize,
-      })
-        .then((events) => {
-          if (isCancelled()) return;
-          setItems(events.items);
-          setTotal(events.total);
-          setListFailed(false);
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setItems([]);
-            setTotal(0);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [application, keyword, listAlertEvents, myAlert, page, pageSize, tab],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((list) => {
-          if (!isCancelled()) setApps(list.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const openDetail = useCallback(
     async (id: string) => {

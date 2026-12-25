@@ -1,4 +1,6 @@
 "use client";
+import { runWithLoading } from '@/utils/runWithLoading';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import { Button, Dropdown, Form, Input, Select, Tabs } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
@@ -23,15 +25,14 @@ import {
 } from '@/app/system-manager/utils/roleMenuCheckedKeys';
 import OperateModal from '@/components/operate-modal';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import PermissionWrapper from "@/components/permission";
 import PermissionTable from './permissionTable';
 import RoleList from './roleList';
 import UserTab from './UserTab';
 import OrganizationTab from './OrganizationTab';
 import type { Role } from '@/app/system-manager/types/application';
+import { MODULE_AUDITOR_ROLE } from '@/utils/moduleAccess';
 import {
   isModuleBuiltinRole,
-  MODULE_AUDITOR_ROLE,
   moduleRoleDescription,
   moduleRoleLabel,
 } from '@/app/system-manager/utils/moduleRoles';
@@ -269,23 +270,11 @@ const RoleManagement: React.FC = () => {
     };
   }, [guardUnsaved, permissionTab.permissionsDirty, router]);
 
-  const handleAddUserWrapper = useCallback(async (userIds: number[]) => {
-    setUserModalLoading(true);
-    try {
-      await userTab.handleAddUser(userIds);
-    } finally {
-      setUserModalLoading(false);
-    }
-  }, [userTab]);
+  const handleAddUserWrapper = useCallback((userIds: number[]) =>
+    runWithLoading(setUserModalLoading, () => userTab.handleAddUser(userIds)), [userTab]);
 
-  const handleAddGroupsWrapper = useCallback(async (groupIds: number[]) => {
-    setGroupModalLoading(true);
-    try {
-      await organizationTab.handleAddGroups(groupIds);
-    } finally {
-      setGroupModalLoading(false);
-    }
-  }, [organizationTab]);
+  const handleAddGroupsWrapper = useCallback((groupIds: number[]) =>
+    runWithLoading(setGroupModalLoading, () => organizationTab.handleAddGroups(groupIds)), [organizationTab]);
 
   const permissionActions = roleHasImplicitAllMenus(selectedRole?.name) ? null : (
     <div className="flex shrink-0 items-center gap-4">
@@ -328,15 +317,13 @@ const RoleManagement: React.FC = () => {
           <DownOutlined className="text-[10px]" />
         </Button>
       </Dropdown>
-      <PermissionWrapper requiredPermissions={['Edit Permission']}>
-        <Button
-          type="primary"
-          loading={permissionTab.loading}
-          onClick={permissionTab.handleConfirmPermissions}
-        >
-          {t('common.confirm')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit Permission"
+        type="primary"
+        loading={permissionTab.loading}
+        onClick={permissionTab.handleConfirmPermissions}
+      >
+        {t('common.confirm')}
+      </PermissionButton>
     </div>
   );
 

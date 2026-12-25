@@ -63,27 +63,6 @@ export const getTagOptions = (field?: AttrFieldType): GroupedSelectOption[] => {
   }));
 };
 
-export const getTagGroupedValues = (field?: AttrFieldType): Record<string, string[]> => {
-  if (!field) return {};
-
-  const tagOption = field.option as { options?: TagOptionItem[] } | undefined;
-  const options = Array.isArray(tagOption?.options) ? tagOption.options : [];
-
-  return options.reduce<Record<string, string[]>>((acc, item) => {
-    const key = String(item?.key || '').trim();
-    const val = String(item?.value || '').trim();
-
-    if (!key || !val) return acc;
-
-    if (!acc[key]) {
-      acc[key] = [];
-    }
-
-    acc[key].push(val);
-    return acc;
-  }, {});
-};
-
 export const getUserOptions = (userList: UserItem[]): SelectOption<string>[] => {
   return userList.map((user) => ({
     label: `${user.display_name || user.username}(${user.username})`,

@@ -1,4 +1,5 @@
 'use client';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { Alert, Table, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import OperateModal from '@/components/operate-modal';
@@ -152,16 +153,13 @@ const DryRunResultModal = ({
   });
 
   const columns: ColumnsType<DryRunItem> = [
-    {
-      title: t('monitor.events.assetName', '资产名称'),
-      dataIndex: 'instance_name',
-      key: 'instance_name',
+    recordColumn('instance_name', t('monitor.events.assetName', '资产名称'), {
       ellipsis: true,
       render: (value, record) => {
         const text = value || record.instance_id || '—';
         return <EllipsisWithTooltip className="truncate" text={text} />;
       },
-    },
+    }),
     {
       title: t('monitor.events.dimension', '维度'),
       key: 'dimension',
@@ -173,17 +171,14 @@ const DryRunResultModal = ({
         return <EllipsisWithTooltip className="truncate" text={text} />;
       },
     },
-    {
-      title: translate('monitor.events.dryRunVerdict', '判定'),
-      dataIndex: 'verdict',
-      key: 'verdict',
+    recordColumn('verdict', translate('monitor.events.dryRunVerdict', '判定'), {
       width: 96,
       render: (verdict: string) => (
         <Tag className="mr-0" color={VERDICT_TAG_COLOR[verdict] || 'default'}>
           {verdictLabel(verdict)}
         </Tag>
       ),
-    },
+    }),
     {
       title: translate('monitor.events.dryRunConditions', '条件'),
       key: 'conditions',
@@ -224,39 +219,27 @@ const DryRunResultModal = ({
           } satisfies ColumnsType<DryRunItem>[number],
       ]
       : []),
-    {
-      title: t('monitor.events.dryRunCurrentValue', '当前值'),
-      dataIndex: 'current_value',
-      key: 'current_value',
+    recordColumn('current_value', t('monitor.events.dryRunCurrentValue', '当前值'), {
       width: 112,
       render: (value, record) => formatDryRunValue(value, record.result_unit),
-    },
+    }),
     ...(showBaseline
       ? [
-          {
-            title: t('monitor.events.dryRunBaselineValue', '对照值'),
-            dataIndex: 'baseline_value',
-            key: 'baseline_value',
+          recordColumn('baseline_value', t('monitor.events.dryRunBaselineValue', '对照值'), {
             width: 112,
             render: (value: unknown, record: DryRunItem) =>
               formatDryRunValue(value, record.result_unit),
-          } satisfies ColumnsType<DryRunItem>[number],
+          }) satisfies ColumnsType<DryRunItem>[number],
       ]
       : []),
-    {
-      title: t('monitor.events.dryRunComparedValue', '比较值'),
-      dataIndex: 'compared_value',
-      key: 'compared_value',
+    recordColumn('compared_value', t('monitor.events.dryRunComparedValue', '比较值'), {
       width: 112,
       render: (value, record) => formatDryRunValue(value, record.result_unit),
-    },
-    {
-      title: t('monitor.events.dryRunMatchedThreshold', '命中阈值'),
-      dataIndex: 'matched_threshold',
-      key: 'matched_threshold',
+    }),
+    recordColumn('matched_threshold', t('monitor.events.dryRunMatchedThreshold', '命中阈值'), {
       width: 120,
       render: (value, record) => formatThresholdValue(value, record.result_unit),
-    },
+    }),
     ...(showReason
       ? [
           {

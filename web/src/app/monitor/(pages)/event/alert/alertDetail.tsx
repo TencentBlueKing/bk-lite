@@ -6,11 +6,10 @@ import React, {
   useImperativeHandle,
   useRef,
   useMemo,
-  useCallback,
-  useEffect
+  useCallback
 } from 'react';
 import { Button, Tag, Tabs, Spin } from 'antd';
-import VirtualList from 'rc-virtual-list';
+import AlertEventTimeline from '@/components/alert-event-timeline';
 import OperateModal from '@/components/operate-drawer';
 import { useAiPageContext } from '@/components/ai-page-context';
 import { useTranslation } from '@/utils/i18n';
@@ -53,8 +52,6 @@ import {
 } from './alertDetailUtils';
 import { buildAlertDetailPageContext } from './alertDetail.context';
 
-const TIMELINE_ITEM_HEIGHT = 48;
-
 type AlertEventItem = TableDataItem;
 
 const AlertDetail = forwardRef<ModalRef, ModalConfig>(
@@ -87,21 +84,7 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
     const [eventData, setEventData] = useState<AlertEventItem[]>([]);
     const eventRequestIdRef = useRef(0);
     const timelineRef = useRef<ListRef | null>(null);
-    const timelineContainerRef = useRef<HTMLDivElement | null>(null);
     const [timelineHeight, setTimelineHeight] = useState(200);
-
-    useEffect(() => {
-      const container = timelineContainerRef.current;
-      if (!container) return;
-      const observer = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const h = Math.floor(entry.contentRect.height);
-          if (h > 0) setTimelineHeight(h);
-        }
-      });
-      observer.observe(container);
-      return () => observer.disconnect();
-    }, [activeTab, groupVisible]);
 
     useImperativeHandle(ref, () => ({
       showModal: ({ title, form }) => {
@@ -346,60 +329,6 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
       [EVENT_ACTION_MAP, LEVEL_LIST, convertToLocalizedTime, formData.metric, getEnumValueUnit]
     );
 
-    const renderTimelineItem = useCallback(
-      (
-        item: AlertEventItem,
-        _index: number,
-        props: { style: React.CSSProperties }
-      ) => {
-        const isLast = _index === eventData.length - 1;
-        return (
-          <div style={props.style} className="relative">
-            {/* Tail line */}
-            {!isLast && (
-              <div
-                className="absolute"
-                style={{
-                  insetInlineStart: 7,
-                  top: 16,
-                  bottom: 0,
-                  width: 2,
-                  background: 'var(--color-fill-2)'
-                }}
-              />
-            )}
-            {/* Dot */}
-            <div
-              style={{
-                position: 'absolute',
-                width: 10,
-                height: 10,
-                top: 6,
-                insetInlineStart: 3,
-                borderRadius: '50%',
-                border: '3px solid var(--color-primary)',
-                backgroundColor: 'var(--color-bg)',
-                boxSizing: 'border-box'
-              }}
-            />
-            {/* Content */}
-            <div
-              style={{
-                marginInlineStart: 26,
-                paddingBottom: isLast ? 0 : 20,
-                wordBreak: 'break-word',
-                fontSize: 14,
-                lineHeight: '22px'
-              }}
-            >
-              {renderTimelineContent(item)}
-            </div>
-          </div>
-        );
-      },
-      [eventData.length, renderTimelineContent]
-    );
-
     const handleCancel = () => {
       eventRequestIdRef.current += 1;
       setGroupVisible(false);
@@ -589,24 +518,15 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
                     />
                   </Spin>
                 ) : (
-                  <div
-                    ref={timelineContainerRef}
-                    className="flex-1 min-h-0 pl-[4px] pt-[10px] overflow-hidden"
-                  >
-                    <Spin spinning={eventLoading}>
-                      <VirtualList
-                        ref={timelineRef}
-                        data={eventData}
-                        height={timelineHeight - 10}
-                        itemHeight={TIMELINE_ITEM_HEIGHT}
-                        itemKey={(item) =>
-                          item.id || item.event_time || item.content
-                        }
-                      >
-                        {renderTimelineItem}
-                      </VirtualList>
-                    </Spin>
-                  </div>
+                  <AlertEventTimeline
+                    timelineRef={timelineRef}
+                    data={eventData}
+                    loading={eventLoading}
+                    renderContent={renderTimelineContent}
+                    dotColor={() => 'var(--color-primary)'}
+                    height={timelineHeight}
+                    onHeightChange={setTimelineHeight}
+                  />
                 )}
               </div>
             </div>

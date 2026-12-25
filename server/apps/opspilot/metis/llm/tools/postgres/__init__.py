@@ -13,14 +13,15 @@
 - utils: 通用辅助函数
 """
 
-from apps.opspilot.metis.llm.tools.postgres.analysis import (
+
+from .analysis import (
     analyze_cache_hit_ratio,
     analyze_checkpoint_activity,
     analyze_connection_pool_usage,
     analyze_table_statistics,
     analyze_transaction_patterns,
 )
-from apps.opspilot.metis.llm.tools.postgres.diagnostics import (
+from .diagnostics import (
     check_database_health,
     check_replication_lag,
     diagnose_autovacuum_issues,
@@ -29,34 +30,34 @@ from apps.opspilot.metis.llm.tools.postgres.diagnostics import (
     diagnose_slow_queries,
     get_failed_transactions,
 )
-from apps.opspilot.metis.llm.tools.postgres.dynamic import (
+from .dynamic import (
     execute_safe_select,
     explain_query_plan,
     get_sample_data,
     get_table_schema_details,
     search_tables_by_keyword,
 )
-from apps.opspilot.metis.llm.tools.postgres.monitoring import (
+from .monitoring import (
     get_bgwriter_stats,
     get_database_metrics,
     get_replication_metrics,
     get_table_metrics,
     get_wal_metrics,
 )
-from apps.opspilot.metis.llm.tools.postgres.optimization import (
+from .optimization import (
     check_configuration_tuning,
     check_unused_indexes,
     recommend_index_optimization,
     recommend_vacuum_strategy,
 )
-from apps.opspilot.metis.llm.tools.postgres.query import (
+from .query import (
     query_bloat_analysis,
     query_index_usage,
     query_table_io_stats,
     query_table_stats,
     search_objects,
 )
-from apps.opspilot.metis.llm.tools.postgres.resources import (
+from .resources import (
     get_current_database_info,
     get_database_config,
     get_table_structure,
@@ -67,8 +68,19 @@ from apps.opspilot.metis.llm.tools.postgres.resources import (
     list_postgres_schemas,
     list_postgres_tables,
 )
-from apps.opspilot.metis.llm.tools.postgres.tracing import analyze_query_pattern, get_active_sessions, get_top_queries, trace_lock_chain
-from apps.opspilot.metis.llm.tools.postgres.utils import calculate_percentage, format_duration, format_size, parse_pg_version, prepare_context
+from .tracing import (
+    analyze_query_pattern,
+    get_active_sessions,
+    get_top_queries,
+    trace_lock_chain,
+)
+from .utils import (
+    calculate_percentage,
+    format_duration,
+    format_size,
+    parse_pg_version,
+    prepare_context,
+)
 
 CONSTRUCTOR_PARAMS = [
     {
@@ -85,14 +97,9 @@ CONSTRUCTOR_PARAMS = [
     },
 ]
 
-# 导入所有工具函数
-
-
 __all__ = [
-    # 构造参数
     "CONSTRUCTOR_PARAMS",
-    # 基础资源查询工具 (P0)
-    "get_current_database_info",  # 新增:获取当前数据库信息
+    "get_current_database_info",
     "list_postgres_databases",
     "list_postgres_tables",
     "list_postgres_indexes",
@@ -101,19 +108,16 @@ __all__ = [
     "list_postgres_extensions",
     "list_postgres_roles",
     "get_database_config",
-    # 动态SQL查询工具 (P0) - 安全的动态查询生成和执行
-    "get_table_schema_details",  # 获取表的详细结构信息
-    "search_tables_by_keyword",  # 根据关键字搜索表和列
-    "execute_safe_select",  # 执行安全的SELECT查询
-    "explain_query_plan",  # 获取查询执行计划
-    "get_sample_data",  # 获取表的示例数据
-    # 高级查询分析工具 (P1)
+    "get_table_schema_details",
+    "search_tables_by_keyword",
+    "execute_safe_select",
+    "explain_query_plan",
+    "get_sample_data",
     "query_table_stats",
     "query_index_usage",
     "query_bloat_analysis",
     "query_table_io_stats",
     "search_objects",
-    # 故障诊断工具 (P0)
     "diagnose_slow_queries",
     "diagnose_lock_conflicts",
     "diagnose_connection_issues",
@@ -121,29 +125,24 @@ __all__ = [
     "check_replication_lag",
     "diagnose_autovacuum_issues",
     "get_failed_transactions",
-    # 配置分析工具 (P1)
     "analyze_cache_hit_ratio",
     "analyze_connection_pool_usage",
     "analyze_table_statistics",
     "analyze_checkpoint_activity",
     "analyze_transaction_patterns",
-    # 性能优化建议工具 (P1)
     "check_unused_indexes",
     "recommend_vacuum_strategy",
     "recommend_index_optimization",
     "check_configuration_tuning",
-    # 慢查询追踪和会话分析工具 (P0)
     "get_top_queries",
     "trace_lock_chain",
     "get_active_sessions",
     "analyze_query_pattern",
-    # 监控指标采集工具 (P1)
     "get_database_metrics",
     "get_table_metrics",
     "get_replication_metrics",
     "get_bgwriter_stats",
     "get_wal_metrics",
-    # 通用工具函数
     "prepare_context",
     "format_size",
     "format_duration",

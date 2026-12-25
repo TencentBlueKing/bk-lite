@@ -13,6 +13,7 @@ from django.utils.dateparse import parse_datetime
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_mgmt_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
@@ -68,15 +69,15 @@ class InstallPageFilters:
 
 
 def parse_page(page, page_size) -> tuple[int, int]:
-    parsed_page = _positive_int(1 if page in (None, "") else page, "分页参数不合法")
-    parsed_size = _positive_int(PAGE_SIZE_DEFAULT if page_size in (None, "") else page_size, "分页参数不合法")
+    parsed_page = parse_positive_int(1 if page in (None, "") else page, "分页参数不合法")
+    parsed_size = parse_positive_int(PAGE_SIZE_DEFAULT if page_size in (None, "") else page_size, "分页参数不合法")
     if parsed_size > PAGE_SIZE_MAX:
         raise ValidationAppException("分页参数不合法")
     return parsed_page, parsed_size
 
 
 def parse_cloud_region_id(value) -> int:
-    return _positive_int(value, "云区域不合法")
+    return parse_positive_int(value, "云区域不合法")
 
 
 def parse_install_page_filters(params, *, kind: str) -> InstallPageFilters:
@@ -102,7 +103,7 @@ def parse_install_page_filters(params, *, kind: str) -> InstallPageFilters:
     )
 
 
-def _positive_int(value, message: str) -> int:
+def parse_positive_int(value, message: str) -> int:
     if isinstance(value, bool):
         raise ValidationAppException(message)
     try:
@@ -228,12 +229,8 @@ class InstallPageService:
 
     @staticmethod
     def visible_remote_nodes(task: ControllerTask, organization_id: int) -> list[ControllerTaskNode]:
-        nodes = list(ControllerTaskNode.objects.filter(task_id=task.id).order_by("id"))
-        if task.organization_id is not None:
-            if task.organization_id != organization_id:
-                return []
-            return nodes
-        return [node for node in nodes if organization_id in ControllerTaskNode.normalized_organizations(node.organizations)]
+        nodes = ControllerTaskNode.objects.filter(task_id=task.id).order_by("id")
+        return [node for node in nodes if _task_node_visible(task, node, organization_id)]
 
     @staticmethod
     def list_remote_nodes(*, task: ControllerTask, organization_id: int, page: int, page_size: int) -> dict:
@@ -334,10 +331,7 @@ class InstallPageService:
         now = timezone.now()
         items = [
             {
-                "id": host.id,
-                "ip": host.ip,
-                "node_name": host.node_name,
-                "node_id": host.node_id,
+                **pick_attrs(host, "id", "ip", "node_name", "node_id"),
                 "status": _manual_status(record.created_at, host.node_id, existing, now),
             }
             for host in hosts
@@ -387,14 +381,7 @@ class InstallPageService:
         total = queryset.count()
         attempts = list(queryset[(page - 1) * page_size : page * page_size])
         items = [
-            {
-                "id": attempt.id,
-                "ip": attempt.ip,
-                "node_name": attempt.node_name,
-                "cpu_architecture": attempt.cpu_architecture,
-                "status": attempt.status,
-                "message": attempt.message,
-            }
+            pick_attrs(attempt, "id", "ip", "node_name", "cpu_architecture", "status", "message")
             for attempt in attempts
         ]
         return _page_payload(total, page, page_size, items)
@@ -432,9 +419,7 @@ class InstallPageService:
             )
         logger.info(ADJUSTED_LOG, locked.id)
         return {
-            "id": locked.id,
-            "cloud_region_id": locked.cloud_region_id,
-            "status": locked.status,
+            **pick_attrs(locked, "id", "cloud_region_id", "status"),
             "expires_at": locked.expires_at.isoformat(),
             "max_success_count": locked.max_success_count,
             "package_version_id": locked.package_version_id,
@@ -500,7 +485,7 @@ def _remote_ids_for_host_filters(
         matched.add(task.id)
     if not pending:
         return matched
-    nodes = ControllerTaskNode.objects.filter(task_id__in=pending)
+    nodes = ControllerTaskNode.objects.filter(task_id__in=pending).only("task_id", "organizations", "controller_version")
     if ip:
         nodes = nodes.filter(ip=ip)
     if operating_system:
@@ -519,40 +504,30 @@ def _remote_task_items(tasks: list[ControllerTask], organization_id: int) -> lis
     if not tasks:
         return []
     grouped: dict[int, list[ControllerTaskNode]] = {}
-    for node in ControllerTaskNode.objects.filter(task_id__in=[task.id for task in tasks]).order_by("id"):
+    nodes = ControllerTaskNode.objects.filter(task_id__in=[task.id for task in tasks]).only(
+        "task_id", "organizations", "controller_version", "os", "status"
+    )
+    for node in nodes.order_by("id"):
         grouped.setdefault(node.task_id, []).append(node)
     package_ids = [task.package_version_id for task in tasks if task.type == "install" and task.package_version_id]
     versions = dict(PackageVersion.objects.filter(id__in=package_ids).values_list("id", "version"))
     items = []
     for task in tasks:
-        visible = (
-            InstallPageService.visible_remote_nodes(task, organization_id)
-            if task.id not in grouped
-            else _filter_loaded_nodes(task, grouped.get(task.id, []), organization_id)
-        )
-        success_count = 0
-        failure_count = 0
-        running_count = 0
-        operating_systems = []
-        for node in visible:
-            if node.status == "success":
-                success_count += 1
-            elif node.status in IN_PROGRESS_STATUSES:
-                running_count += 1
-            else:
-                failure_count += 1
-            if node.os and node.os not in operating_systems:
-                operating_systems.append(node.os)
+        # 任务及其节点在同一事务中创建，批量查询中没有节点的任务按空列表汇总。
+        visible = [node for node in grouped.get(task.id, []) if _task_node_visible(task, node, organization_id)]
+        success_count = sum(node.status == "success" for node in visible)
+        running_count = sum(node.status in IN_PROGRESS_STATUSES for node in visible)
+        operating_systems = dict.fromkeys(node.os for node in visible if node.os)
         items.append(
             {
                 "id": task.id,
                 "created_at": task.created_at.isoformat(),
                 "created_by": task.created_by,
                 "type": task.type,
-                "os": operating_systems[0] if len(operating_systems) == 1 else ",".join(operating_systems),
+                "os": ",".join(operating_systems),
                 "package_version": _remote_package_version(task, visible, versions),
                 "success_count": success_count,
-                "failure_count": failure_count,
+                "failure_count": len(visible) - success_count - running_count,
                 "running_count": running_count,
             }
         )
@@ -562,20 +537,8 @@ def _remote_task_items(tasks: list[ControllerTask], organization_id: int) -> lis
 def _remote_package_version(task: ControllerTask, nodes: list[ControllerTaskNode], versions: dict[int, str]) -> str:
     if task.type == "install":
         return versions.get(task.package_version_id, "")
-    tokens = []
-    for node in nodes:
-        for token in _version_tokens(node.controller_version):
-            if token not in tokens:
-                tokens.append(token)
-    return ",".join(tokens)
-
-
-def _filter_loaded_nodes(task: ControllerTask, nodes: list[ControllerTaskNode], organization_id: int) -> list[ControllerTaskNode]:
-    if task.organization_id is not None:
-        if task.organization_id != organization_id:
-            return []
-        return nodes
-    return [node for node in nodes if organization_id in ControllerTaskNode.normalized_organizations(node.organizations)]
+    tokens = (version for node in nodes for version in _version_tokens(node.controller_version))
+    return ",".join(dict.fromkeys(tokens))
 
 
 def _remote_node_item(node: ControllerTaskNode) -> dict:
@@ -615,9 +578,7 @@ def _manual_items(records: list[ControllerManualInstall]) -> list[dict]:
             {
                 "id": record.id,
                 "created_at": record.created_at.isoformat(),
-                "created_by": record.created_by,
-                "os": record.os,
-                "cpu_architecture": record.cpu_architecture,
+                **pick_attrs(record, "created_by", "os", "cpu_architecture"),
                 "package_version": versions.get(record.package_version_id, ""),
                 "package_version_id": record.package_version_id,
                 "host_count": len(record_hosts),
@@ -671,9 +632,7 @@ def _bulk_items(batches: list[ControllerBulkBatch]) -> list[dict]:
                 "created_by": batch.created_by,
                 "os": package.os if package is not None else "",
                 "package_version": package.version if package is not None else "",
-                "package_version_id": batch.package_version_id,
-                "accepted_count": batch.accepted_count,
-                "max_success_count": batch.max_success_count,
+                **pick_attrs(batch, "package_version_id", "accepted_count", "max_success_count"),
                 "expires_at": batch.expires_at.isoformat(),
                 "status": batch.status,
             }

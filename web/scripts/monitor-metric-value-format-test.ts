@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 
-import { formatMetricValue } from '../src/app/monitor/utils/formatMetricValue';
+import { formatMetricValue } from '../src/utils/formatMetricValue';
 
 assert.equal(formatMetricValue('32', 'counts'), '32');
 assert.equal(formatMetricValue('0.00', 'counts'), '0');

@@ -12,6 +12,7 @@ from django.http import HttpRequest, HttpResponse, JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_log_value
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel, WorkflowAttachmentAsset
 from apps.opspilot.services.skill_channel_im_media import wecom_short_connection_outbound
@@ -298,7 +299,7 @@ class SkillChannelAibotUtils(EnterpriseWechatAibotChatFlowUtils):
         if not channel or not channel.enabled:
             if request.method == "GET":
                 return HttpResponse("fail", status=403)
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         config = normalize_aibot_channel_config(channel.channel_config)
         if request.method == "GET":

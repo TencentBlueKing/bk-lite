@@ -15,13 +15,6 @@ from apps.monitor.utils.dimension import (
 from apps.monitor.utils.unit_converter import UnitConverter
 
 
-def _convertible_unit_ids():
-    unit_ids = set()
-    for system in UnitConverterConstants.UNIT_SYSTEMS.values():
-        unit_ids.update(system["units"])
-    return frozenset(unit_ids)
-
-
 def _display_symbol_to_unit():
     """展示符反查单位 ID。空符不反查；同一符号对应多个单位时不猜测。"""
     mapping = {}
@@ -43,7 +36,6 @@ def _display_symbol_to_unit():
     return mapping
 
 
-_CONVERTIBLE_UNIT_IDS = _convertible_unit_ids()
 _DISPLAY_SYMBOL_TO_UNIT = _display_symbol_to_unit()
 
 
@@ -91,7 +83,7 @@ def _normalize_known_unit(unit: str) -> str:
 def _resolve_content_unit(source_unit: str, display_unit: str) -> str:
     """解析数值当前所属的可换算单位 ID。解析不到时返回空，调用方保留原展示符。"""
     normalized = _normalize_known_unit(source_unit)
-    if normalized in _CONVERTIBLE_UNIT_IDS:
+    if normalized in UnitConverterConstants.SYSTEM_BY_UNIT:
         return normalized
     return _DISPLAY_SYMBOL_TO_UNIT.get(display_unit or "", "")
 

@@ -5,8 +5,23 @@ import ipaddress
 from rest_framework.exceptions import ValidationError
 
 from apps.cmdb.constants.constants import CollectDriverTypes, CollectPluginTypes
+from apps.core.exceptions.base_app_exception import BaseAppException
 
 MAX_HOST_DISCOVERY_TARGETS = 2048
+
+
+def job_task_team(task_id: int):
+    """采集任务与扫描执行共用编号入口。同号时优先采用 JOB 采集任务，空列表也不回退。"""
+    from apps.cmdb.models import CollectModels
+    from apps.cmdb.models.scan_model import ScanExecution
+
+    team = CollectModels.objects.filter(pk=task_id, driver_type=CollectDriverTypes.JOB).values_list("team", flat=True).first()
+    if team is not None:
+        return team
+    execution = ScanExecution.objects.filter(pk=task_id).values("task__team").first()
+    if execution is None:
+        raise BaseAppException("Job 采集任务不存在")
+    return execution["task__team"]
 
 
 def organization_ids(value):

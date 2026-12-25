@@ -10,6 +10,7 @@ from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail, drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.exceptions import PatchBusinessError
 from apps.patch_mgmt.models import GovernanceTask
@@ -124,7 +125,7 @@ class RiskViewSet(AuthViewSet):
         for item in data:
             if str(item.get("key")) == str(pk):
                 return Response(item)
-        return Response({"detail": patch_message(request, "error.not_found", "Not found")}, status=404)
+        return drf_detail(patch_message(request, "error.not_found", "Not found"), status=404)
 
     @action(detail=False, methods=["get"])
     @HasPermission("patch_risk-View")
@@ -168,7 +169,7 @@ class RiskViewSet(AuthViewSet):
 
         items = request.data.get("items") or []
         if not isinstance(items, list) or not items:
-            return Response({"detail": patch_message(request, "error.items_required", "items is required")}, status=400)
+            return drf_detail(patch_message(request, "error.items_required", "items is required"), status=400)
         require_target_ids(
             request, [item.get("host_id") for item in items], "Operate"
         )
@@ -180,7 +181,7 @@ class RiskViewSet(AuthViewSet):
                 status=409,
             )
         except PatchBusinessError as exc:
-            return Response({"code": exc.code, "detail": render_business_error(request, exc)}, status=400)
+            return drf_coded_detail(exc.code, render_business_error(request, exc), status=400)
         return Response({"task_id": task.id, "name": task.name, "status": task.status}, status=201)
 
     @action(detail=False, methods=["post"])
@@ -191,12 +192,12 @@ class RiskViewSet(AuthViewSet):
 
         target_ids = request.data.get("target_ids") or []
         if not isinstance(target_ids, list) or not target_ids:
-            return Response({"detail": patch_message(request, "error.target_ids_required", "target_ids is required")}, status=400)
+            return drf_detail(patch_message(request, "error.target_ids_required", "target_ids is required"), status=400)
         require_target_ids(request, target_ids, "Operate")
         try:
             return Response(get_reboot_scope(target_ids))
         except PatchBusinessError as exc:
-            return Response({"code": exc.code, "detail": render_business_error(request, exc)}, status=400)
+            return drf_coded_detail(exc.code, render_business_error(request, exc), status=400)
 
     @action(detail=False, methods=["post"])
     @HasPermission("patch_risk-Add")
@@ -215,7 +216,7 @@ class RiskViewSet(AuthViewSet):
 
         target_ids = request.data.get("target_ids") or []
         if not isinstance(target_ids, list) or not target_ids:
-            return Response({"detail": patch_message(request, "error.target_ids_required", "target_ids is required")}, status=400)
+            return drf_detail(patch_message(request, "error.target_ids_required", "target_ids is required"), status=400)
         require_target_ids(request, target_ids, "Operate")
         try:
             task = create_reboot_task(request, target_ids, request.data)
@@ -225,5 +226,5 @@ class RiskViewSet(AuthViewSet):
                 status=409,
             )
         except PatchBusinessError as exc:
-            return Response({"code": exc.code, "detail": render_business_error(request, exc)}, status=400)
+            return drf_coded_detail(exc.code, render_business_error(request, exc), status=400)
         return Response({"task_id": task.id, "name": task.name, "status": task.status}, status=201)

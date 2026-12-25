@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass, field
 
-from django.db import transaction
+from django.db import connection, transaction
 
 from apps.opspilot.models import BuildRecord, KnowledgePage, Material, MaterialVersion, WikiDirectory, WikiGenerationPage, WikiStructureRevision
 from apps.opspilot.services.wiki.build_generation_service import (
@@ -12,38 +12,33 @@ from apps.opspilot.services.wiki.build_generation_service import (
     fail_build_generation,
     finalize_build_generation,
     freeze_source_fingerprints,
-    material_fingerprint,
+    generation_identity,
+    replay_body_conflict,
     stage_ai_page,
+    stage_body_candidate,
+    validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
-    _canonical_title,
     _invoke_llm,
     _source_chunk_trace,
-    generation_publish_status,
-    generation_skip_checkpoint,
 )
 from apps.opspilot.services.wiki.candidate_adapter_contract import (
-    CandidateParticipant,
     DjangoKnowledgeCandidateAdapter,
-    body_conflict_key,
     identity_conflict_key,
 )
-from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
-from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence, compute_schema_fingerprint
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.decision_service import compute_schema_fingerprint
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_generated_page_directory
+from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
+from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, save_published_build
 from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, put_generation_member, remove_generation_member
-from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
-from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
 from apps.opspilot.services.wiki.title_service import title_identity_key
-from apps.opspilot.services.wiki.update_service import _validate_frozen_generation_identity
-from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_alias_enrich_call_budget
+from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 
 
 @dataclass
 class StagedRebuild:
     page_actions: list
     directory_trace: list
-    pending_material_ids_by_page: dict
     authoritative_ai_source_ids: set
     evidence_records: list
     enrichment_page_ids: set
@@ -134,15 +129,7 @@ def _current_identity(kb, source_fingerprints, classification_root_id):
             "active_governance_snapshot_missing",
             "知识库缺少 active structure/generation",
         )
-    return {
-        "base_generation_id": kb.active_generation_id,
-        "structure_revision_id": revision.pk,
-        "structure_version": revision.revision_no,
-        "structure_fingerprint": revision.fingerprint,
-        "pipeline_version": PIPELINE_VERSION,
-        "source_fingerprints": list(source_fingerprints),
-        "classification_root_id": classification_root_id,
-    }
+    return generation_identity(kb, source_fingerprints, classification_root_id)
 
 
 def _assert_live_context(kb, context):
@@ -162,7 +149,12 @@ def _assert_live_context(kb, context):
 
 def _all_state_pages(kb):
     grouped = {}
-    pages = list(KnowledgePage.objects.select_for_update().filter(knowledge_base=kb).select_related("current_version", "directory").order_by("id"))
+    pages = (
+        KnowledgePage.objects.select_for_update(of=("self",) if connection.vendor == "postgresql" else ())
+        .filter(knowledge_base=kb)
+        .select_related("current_version", "directory")
+        .order_by("id")
+    )
     for page in pages:
         grouped.setdefault(title_identity_key(page.title), []).append(page)
     unique = {identity: rows[0] for identity, rows in grouped.items() if len(rows) == 1}
@@ -183,88 +175,6 @@ def _member_display(member, page):
         "created_at": display.get("created_at"),
         "updated_at": display.get("updated_at"),
     }
-
-
-def _confidence(page_data):
-    value = page_data.get("directory_confidence")
-    if value is None:
-        value = page_data.get("confidence")
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return None
-
-
-def _route_directory(
-    kb,
-    revision,
-    directory_rows,
-    page_data,
-    *,
-    assignment_mode,
-    current_directory,
-    classification_root_id,
-):
-    confidence = _confidence(page_data)
-    try:
-        threshold = float((kb.generation_rules or {}).get("directory_confidence_threshold", 0.6))
-    except (TypeError, ValueError):
-        threshold = 0.6
-    return resolve_page_directory(
-        knowledge_base=kb,
-        structure_revision=revision,
-        page_type=page_data.get("page_type") or "concept",
-        assignment_mode=assignment_mode,
-        current_directory=current_directory,
-        suggested_key=page_data.get("directory_key"),
-        suggestion_source="llm",
-        classification_root_id=classification_root_id,
-        confidence=confidence,
-        schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
-        suggestion_reason=page_data.get("directory_reason") or "",
-        low_confidence=confidence is not None and confidence < threshold,
-        directory_rows=directory_rows,
-    )
-
-
-def _body_candidate(page, member, material, build, context, body, operator):
-    raw = build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=material_fingerprint(material),
-    )
-    participants = []
-    for item in raw:
-        material_id = item.get("material_id")
-        content_hash = str(item.get("content_hash") or "").strip()
-        if type(material_id) is not int or material_id <= 0 or not content_hash:
-            raise BuildGenerationError(
-                "source_identity_incomplete",
-                "human/mixed 正文候选缺少完整来源身份",
-                details={"page_id": page.pk, "participant": item},
-            )
-        participants.append(CandidateParticipant(material_id=material_id, content_hash=content_hash))
-    locked_version_id = member.page_version_id if member else page.current_version_id
-    if locked_version_id is None:
-        raise BuildGenerationError(
-            "current_page_version_missing",
-            "human/mixed 页面缺少当前正文版本",
-            details={"page_id": page.pk},
-        )
-    conflict = body_conflict_key(
-        knowledge_base_id=page.knowledge_base_id,
-        page_id=page.pk,
-        locked_current_version_id=locked_version_id,
-        content_contract_fingerprint=context.structure_fingerprint,
-        participants=participants,
-    )
-    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
-        conflict_key=conflict,
-        candidate_body=body,
-        build_record_id=build.pk,
-        generation_id=context.candidate_generation_id,
-        reason="全量重建产生不同知识结论，保持当前正文并等待人工决策",
-        created_by=operator or "",
-    )
 
 
 def _persist_identity_failure(kb, build, context, duplicates, operator):
@@ -344,7 +254,13 @@ def _stage_rebuild_candidate(
         pk=context.structure_revision_id,
         knowledge_base=kb,
     )
-    directory_rows = list(WikiDirectory.objects.select_for_update().filter(knowledge_base=kb).select_related("parent", "merged_into").order_by("id"))
+    directory_rows = list(
+        WikiDirectory.objects.select_for_update(of=("self",) if connection.vendor == "postgresql" else ())
+        .filter(knowledge_base=kb)
+        .select_related("parent", "merged_into")
+        .order_by("id")
+    )
+    directory_batch = DirectoryBatch(revision, directory_rows)
     base_members = list(
         WikiGenerationPage.objects.select_for_update()
         .filter(generation_id=context.base_generation_id)
@@ -355,7 +271,6 @@ def _stage_rebuild_candidate(
     pages_by_id = {page.pk: page for page in existing.values()}
     generated_ai = set()
     authoritative_ai_sources = set()
-    pending_material_ids = {}
     evidence_records = []
     page_actions = []
     directory_trace = []
@@ -423,7 +338,7 @@ def _stage_rebuild_candidate(
                     page_status="active",
                     display_snapshot=_member_display(member, page),
                 )
-                handle = _body_candidate(
+                handle = stage_body_candidate(
                     page,
                     member,
                     material,
@@ -431,6 +346,7 @@ def _stage_rebuild_candidate(
                     context,
                     page_data.get("body") or "",
                     operator,
+                    full_rebuild=True,
                 )
                 counts["pending_review"] += 1
                 affected.append(page.pk)
@@ -457,11 +373,11 @@ def _stage_rebuild_candidate(
                 assignment = None
                 directory_changed = False
                 if member is not None:
-                    assignment = _route_directory(
+                    assignment = resolve_generated_page_directory(
                         kb,
                         revision,
-                        directory_rows,
                         {**page_data, "page_type": display["page_type"]},
+                        directory_rows=directory_batch,
                         assignment_mode=member.assignment_mode,
                         current_directory=member.directory,
                         classification_root_id=classification_root_id,
@@ -487,7 +403,6 @@ def _stage_rebuild_candidate(
                     action = "update" if directory_changed else "unchanged"
                     counts["updated" if directory_changed else "unchanged"] += 1
                     if member is not None:
-                        pending_material_ids.setdefault(page.pk, set()).add(material.pk)
                         evidence_records.append(
                             {
                                 "page_id": page.pk,
@@ -505,8 +420,10 @@ def _stage_rebuild_candidate(
                         "contribution": contribution,
                         "material_id": material.pk,
                     }
+                elif action_item := replay_body_conflict(page, member, material, incoming_body):
+                    counts["updated" if directory_changed else "unchanged"] += 1
                 else:
-                    handle = _body_candidate(
+                    handle = stage_body_candidate(
                         page,
                         member,
                         material,
@@ -514,6 +431,7 @@ def _stage_rebuild_candidate(
                         context,
                         incoming_body,
                         operator,
+                        full_rebuild=True,
                     )
                     counts["pending_review"] += 1
                     action_item = {
@@ -536,11 +454,11 @@ def _stage_rebuild_candidate(
 
             assignment_mode = member.assignment_mode if member else (page.directory_assignment_mode if page else "auto")
             current_directory = member.directory if member else (page.directory if page else None)
-            assignment = _route_directory(
+            assignment = resolve_generated_page_directory(
                 kb,
                 revision,
-                directory_rows,
                 page_data,
+                directory_rows=directory_batch,
                 assignment_mode=assignment_mode,
                 current_directory=current_directory,
                 classification_root_id=classification_root_id,
@@ -571,30 +489,14 @@ def _stage_rebuild_candidate(
             existing[identity] = page
             generated_ai.add(staged.page_id)
             authoritative_ai_sources.add(staged.page_id)
-            count_key = {
-                "create": "new",
-                "restore": "restored",
-                "update": "updated",
-                "unchanged": "unchanged",
-            }[staged.action]
-            counts[count_key] += 1
+            counts[staged.build_count_key] += 1
             affected.append(staged.page_id)
-            action_item = {
-                "page_id": staged.page_id,
-                "page_version_id": staged.page_version_id,
-                "title": staged.title,
-                "action": staged.action,
-                "material_id": material.pk,
-                "locator": locator,
-                "directory_id": staged.directory_id,
-                "assignment_mode": staged.assignment_mode,
-            }
+            action_item = staged.as_material_action(material.pk, locator=locator)
             page_actions.append(action_item)
             material_trace["page_actions"].append(action_item)
             directory_item = assignment.as_build_trace()
             directory_item.update({"page_id": staged.page_id, "title": staged.title, "material_id": material.pk})
             directory_trace.append(directory_item)
-            pending_material_ids.setdefault(staged.page_id, set()).add(material.pk)
             evidence_records.append(
                 {
                     "page_id": staged.page_id,
@@ -634,7 +536,6 @@ def _stage_rebuild_candidate(
         StagedRebuild(
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids,
             authoritative_ai_source_ids=authoritative_ai_sources,
             evidence_records=evidence_records,
             enrichment_page_ids=generated_ai,
@@ -645,46 +546,6 @@ def _stage_rebuild_candidate(
             skipped=skipped,
         ),
         None,
-    )
-
-
-def _enrich_staged_rebuild(
-    kb,
-    build,
-    context,
-    staged,
-    operator,
-    llm_model_id,
-):
-    enrichment_results = enrich_generation_pages_wikilinks(
-        context.candidate_generation_id,
-        staged.enrichment_page_ids,
-        None,
-        _invoke_llm,
-        build_record=build,
-        operator=operator,
-        canonicalize=lambda value: _canonical_title(kb, value),
-        alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-            kb,
-            value,
-        ),
-    )
-    apply_generation_wikilink_trace(
-        staged.page_actions,
-        enrichment_results,
-    )
-    for material_trace in staged.source_trace["materials"]:
-        apply_generation_wikilink_trace(
-            material_trace["page_actions"],
-            enrichment_results,
-        )
-    staged.source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-        context.candidate_generation_id,
-        staged.enrichment_page_ids,
-        llm_model_id=llm_model_id,
-        invoke_llm=_invoke_llm,
-        budget=new_alias_enrich_call_budget(),
-        llm_when="if_empty",
     )
 
 
@@ -722,6 +583,8 @@ def _finalize_staged_rebuild(
     evidence_records = _materialize_evidence_records(staged, materials)
 
     def activation_hook(_candidate, locked_kb, relation_result):
+        archived_ids = [action["page_id"] for action in staged.removal_actions]
+        clear_page_vectors(archived_ids)
         locked_build = BuildRecord.objects.select_for_update().get(
             pk=build.pk,
             knowledge_base=locked_kb,
@@ -731,15 +594,12 @@ def _finalize_staged_rebuild(
             "classification_root_id": classification_root_id,
             "source_trace": staged.source_trace,
         }
-        locked_build.counts = staged.counts
-        locked_build.affected_pages = list(dict.fromkeys(staged.affected_page_ids))
         locked_build.maintenance = {
             **(locked_build.maintenance or {}),
             GENERATION_PAGE_ACTIONS_KEY: staged.removal_actions,
             "generation_relations": relation_result,
         }
-        locked_build.errors = list(staged.skipped)
-        locked_build.budget_trace = {
+        budget_trace = {
             "scope": "wiki_rebuild",
             "materials": [
                 {
@@ -749,24 +609,12 @@ def _finalize_staged_rebuild(
                 for item in staged.source_trace.get("materials", [])
             ],
         }
-        locked_build.checkpoint = generation_skip_checkpoint(staged.skipped)
-        locked_build.stage = "done"
-        locked_build.status = generation_publish_status(staged.skipped)
-        locked_build.progress = 100
-        locked_build.save(
-            update_fields=[
-                "inputs",
-                "counts",
-                "affected_pages",
-                "maintenance",
-                "errors",
-                "budget_trace",
-                "checkpoint",
-                "stage",
-                "status",
-                "progress",
-                "updated_at",
-            ]
+        save_published_build(
+            locked_build,
+            counts=staged.counts,
+            affected_page_ids=staged.affected_page_ids,
+            skipped=staged.skipped,
+            budget_trace=budget_trace,
         )
 
     finalize_build_generation(
@@ -774,7 +622,6 @@ def _finalize_staged_rebuild(
         build_record=build,
         page_actions=staged.page_actions,
         directory_trace=staged.directory_trace,
-        pending_material_ids_by_page=staged.pending_material_ids_by_page,
         replace_material_ids_for_pages=staged.authoritative_ai_source_ids,
         evidence_records=evidence_records,
         activation_hook=activation_hook,
@@ -815,7 +662,7 @@ def rebuild_with_generation(
                 source_fingerprints,
                 classification_root_id,
             )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,
@@ -838,7 +685,7 @@ def rebuild_with_generation(
         with transaction.atomic():
             locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
             source_fingerprints = freeze_source_fingerprints(materials)
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
@@ -852,7 +699,7 @@ def rebuild_with_generation(
                 kind="build",
                 operator=operator,
             )
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
@@ -860,17 +707,21 @@ def rebuild_with_generation(
                 context=context,
             )
 
-        with transaction.atomic():
+        def lock_current_snapshot():
             locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
             source_fingerprints = freeze_source_fingerprints(materials)
             _assert_live_context(locked_kb, context)
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=source_fingerprints,
                 classification_root_id=classification_root_id,
                 context=context,
             )
+            return locked_kb, locked_build, materials
+
+        with transaction.atomic():
+            locked_kb, locked_build, materials = lock_current_snapshot()
             staged, identity_error = _stage_rebuild_candidate(
                 locked_kb,
                 prepared,
@@ -883,26 +734,20 @@ def rebuild_with_generation(
         if identity_error is not None:
             raise identity_error
 
-        _enrich_staged_rebuild(
+        enrich_staged_pages(
             kb,
-            build,
             context,
-            staged,
-            operator,
-            llm_model_id,
+            build,
+            page_ids=staged.enrichment_page_ids,
+            page_actions=staged.page_actions,
+            source_trace=staged.source_trace,
+            operator=operator,
+            llm_model_id=llm_model_id,
+            invoke_llm=_invoke_llm,
         )
 
         with transaction.atomic():
-            locked_kb, locked_build, materials = _lock_prepared_snapshot(kb, prepared, build)
-            source_fingerprints = freeze_source_fingerprints(materials)
-            _assert_live_context(locked_kb, context)
-            _validate_frozen_generation_identity(
-                locked_kb,
-                frozen_identity,
-                source_fingerprints=source_fingerprints,
-                classification_root_id=classification_root_id,
-                context=context,
-            )
+            locked_kb, locked_build, materials = lock_current_snapshot()
             result = _finalize_staged_rebuild(
                 locked_kb,
                 locked_build,
@@ -925,32 +770,12 @@ def rebuild_with_generation(
         build.stage = "budget_exhausted" if is_budget_error else "failed"
         build.status = "budget_exhausted" if is_budget_error else "failed"
         build.progress = 100
-        build.errors = (
-            [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
-            if is_budget_error
-            else [f"{getattr(exc, 'code', 'generation_rebuild_failed')}: {exc}"]
-        )
         if is_budget_error:
-            build.budget_trace = {
-                "scope": "wiki_rebuild",
-                "failure": exc.details,
-            }
-            build.checkpoint = {
-                "stopped_stage": exc.details.get("next_stage") or "budget_exhausted",
-                "material_scope": exc.details.get("scope"),
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get(
-                    "completed_map_calls",
-                    0,
-                ),
-            }
+            build.errors = [exc.build_error()]
+            build.budget_trace = {"scope": "wiki_rebuild", "failure": exc.details}
+            build.checkpoint = exc.checkpoint(material_scope=exc.details.get("scope"))
+        else:
+            build.errors = [f"{getattr(exc, 'code', 'generation_rebuild_failed')}: {exc}"]
         build.save(
             update_fields=[
                 "stage",

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback } from 'react';
 import { Input, Select, Switch, Table, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
@@ -84,13 +85,10 @@ const FieldBindingTable: React.FC<FieldBindingTableProps> = ({
   );
 
   const columns = [
-    {
-      title: t('settings.actionBindingField'),
-      dataIndex: 'label',
-      key: 'label',
+    tableColumn('label', t('settings.actionBindingField'), {
       width: 160,
       render: (_: unknown, record: ScriptParam) => record.label || record.name,
-    },
+    }),
     {
       title: t('settings.actionParamFrom'),
       key: 'from',

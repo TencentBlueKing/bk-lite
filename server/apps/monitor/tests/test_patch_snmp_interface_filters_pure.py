@@ -178,3 +178,45 @@ class TestReconcilePublicIfmibWalkRoot:
         cursor = _load_checkpoint(checkpoint, overwrite_default=False)
         assert cursor is not None
         assert cursor[1] == "cfg-1"
+
+
+@pytest.mark.unit
+def test_editing_split_inputs_preserves_vendor_table_and_writes_only_to_filter_owner():
+    from apps.monitor.utils.snmp_interface_filters import (
+        expose_snmp_interface_filters_for_edit,
+        normalize_snmp_interface_filter_config,
+    )
+
+    public = {"name": "interface", "oid": "IF-MIB::ifTable"}
+    vendor = {"name": "interface", "oid": "1.3.6.1.4.1.9"}
+    first = {"table": [vendor, public], "interval": "30s"}
+    owner = {"table": [public], "tagpass": {"ifType": ["6"]}}
+    content = {"config": first, "_toml_document": {"inputs": {"snmp": [first, owner]}}}
+    expose_snmp_interface_filters_for_edit(content)
+    assert "tagpass" not in first
+    form = content["config"]
+    form["tagpass"]["ifType"].append("24")
+    assert owner["tagpass"] == {"ifType": ["6"]}
+    form["interval"] = "90s"
+
+    normalize_snmp_interface_filter_config(content, {"iftype_include": [], "iftype_exclude": "24 - Loopback"})
+    assert first["table"] == form["table"] == [vendor]
+    assert owner["table"] == [public]
+    assert first["interval"] == owner["interval"] == "90s"
+    assert owner["tagdrop"] == {"ifType": ["24"]}
+    assert "tagpass" not in owner and "tagdrop" not in form and "tagdrop" not in first
+
+
+@pytest.mark.unit
+def test_template_merges_only_submitted_fields_and_preserves_vendor_rules():
+    import toml
+
+    from apps.monitor.utils.snmp_interface_template import merge_page_snmp_interface_filters
+
+    config = {
+        "table": [{"name": "interface", "oid": "IF-MIB::ifTable"}],
+        "tagdrop": {"brand": ["test"], "ifType": ["6"], "ifDescr": ["test*"]},
+    }
+    raw = toml.dumps({"inputs": {"snmp": [config]}})
+    result = merge_page_snmp_interface_filters(raw, {"ifmib_capable": True, "iftype_exclude": []})
+    assert toml.loads(result)["inputs"]["snmp"][0]["tagdrop"] == {"brand": ["test"], "ifDescr": ["test*"]}

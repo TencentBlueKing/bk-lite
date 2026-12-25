@@ -7,10 +7,13 @@ from django.db.models import Max
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, KnowledgePage, PageEvidence, PageVersion, WikiDirectory, WikiGeneration, WikiKnowledgeBase
+from apps.opspilot.services.wiki.maintenance_errors import stage_failed
 from apps.opspilot.services.wiki.okf_export_service import posix_safe_segment
 from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY, StructureServiceError, bootstrap_knowledge_base
 from apps.opspilot.services.wiki.cascade_service import cascade
+from apps.opspilot.services.wiki.generation_consistency_contract import GENERATION_IDENTITY_FIELDS, generation_identity_mismatches
 from apps.opspilot.services.wiki.generation_relation_service import rebuild_generation_relations
 from apps.opspilot.services.wiki.generation_service import (
     activate_generation,
@@ -51,6 +54,22 @@ class StagedPageResult:
     title: str
     directory_id: int
     assignment_mode: str
+
+    @property
+    def build_count_key(self) -> str:
+        return {"create": "new", "restore": "restored", "update": "updated", "unchanged": "unchanged"}[self.action]
+
+    def as_material_action(self, material_id, *, locator=None):
+        return {
+            "page_id": self.page_id,
+            "page_version_id": self.page_version_id,
+            "title": self.title,
+            "action": self.action,
+            "material_id": material_id,
+            **({"locator": locator} if locator is not None else {}),
+            "directory_id": self.directory_id,
+            "assignment_mode": self.assignment_mode,
+        }
 
 
 def material_fingerprint(material):
@@ -98,8 +117,13 @@ def freeze_generation_identity(
 ):
     """Capture the complete governance/source identity for a synchronous job."""
 
-    knowledge_base, revision = _ensure_active_generation(knowledge_base)
+    knowledge_base, _ = _ensure_active_generation(knowledge_base)
     source_fingerprints = freeze_source_fingerprints(materials)
+    _require_complete_sources(source_fingerprints, "generation 任务缺少完整资料来源身份")
+    return generation_identity(knowledge_base, source_fingerprints, classification_root_id)
+
+
+def _require_complete_sources(source_fingerprints, message):
     incomplete = [
         fingerprint
         for fingerprint in source_fingerprints
@@ -110,28 +134,55 @@ def freeze_generation_identity(
     if incomplete:
         raise BuildGenerationError(
             "source_identity_incomplete",
-            "generation 任务缺少完整资料来源身份",
+            message,
             details={"source_fingerprints": incomplete},
         )
+
+
+def generation_identity(knowledge_base, source_fingerprints, classification_root_id, *, context=None):
+    revision = knowledge_base.active_structure_revision
     return {
-        "base_generation_id": knowledge_base.active_generation_id,
-        "structure_revision_id": revision.pk,
-        "structure_version": revision.revision_no,
-        "structure_fingerprint": revision.fingerprint,
-        "pipeline_version": PIPELINE_VERSION,
-        "source_fingerprints": source_fingerprints,
+        "base_generation_id": context.base_generation_id if context is not None else knowledge_base.active_generation_id,
+        "structure_revision_id": context.structure_revision_id if context is not None else getattr(revision, "pk", None),
+        "structure_version": context.structure_version if context is not None else getattr(revision, "revision_no", None),
+        "structure_fingerprint": context.structure_fingerprint if context is not None else getattr(revision, "fingerprint", ""),
+        "pipeline_version": context.pipeline_version if context is not None else PIPELINE_VERSION,
+        "source_fingerprints": list(source_fingerprints),
         "classification_root_id": classification_root_id,
     }
+
+
+def validate_frozen_generation_identity(
+    knowledge_base,
+    frozen_identity,
+    *,
+    source_fingerprints,
+    classification_root_id=None,
+    context=None,
+):
+    _require_complete_sources(source_fingerprints, "generation 更新任务缺少完整资料来源身份")
+    if frozen_identity is None:
+        return
+    if not isinstance(frozen_identity, dict):
+        raise ValueError("frozen_identity 必须为对象")
+    missing = [field for field in GENERATION_IDENTITY_FIELDS if field not in frozen_identity]
+    if missing:
+        raise ValueError(f"generation task identity 缺少字段: {', '.join(missing)}")
+    expected = generation_identity(knowledge_base, source_fingerprints, classification_root_id, context=context)
+    mismatches = generation_identity_mismatches(expected, frozen_identity)
+    if mismatches:
+        raise BuildGenerationError(
+            "frozen_generation_identity_mismatch",
+            "任务固定身份与当前 generation 上下文不一致",
+            retryable=True,
+            details={"mismatches": mismatches},
+        )
 
 
 def _frozen_payload(context):
     return {
         "generation_id": context.candidate_generation_id,
-        "base_generation_id": context.base_generation_id,
-        "structure_revision_id": context.structure_revision_id,
-        "structure_version": context.structure_version,
-        "structure_fingerprint": context.structure_fingerprint,
-        "pipeline_version": context.pipeline_version,
+        **pick_attrs(context, "base_generation_id", "structure_revision_id", "structure_version", "structure_fingerprint", "pipeline_version"),
         "source_fingerprints": list(context.source_fingerprints),
     }
 
@@ -432,6 +483,92 @@ def stage_ai_page(
     )
 
 
+def replay_body_conflict(page, member, material, body):
+    """仅复用已发布版本的决策，既不新建候选，也不把舍弃的来源写成证据。"""
+    from apps.opspilot.services.wiki.decision_service import (
+        build_participants_from_page_evidence,
+        compute_schema_fingerprint,
+        replay_decision,
+        subject_key_for_page,
+    )
+    from apps.opspilot.services.wiki.title_service import canonical_title
+
+    if member is None or member.page_version_id != page.current_version_id:
+        return None
+    kb = page.knowledge_base
+    incoming = material_fingerprint(material)
+    _, rule = replay_decision(
+        knowledge_base=kb,
+        decision_type="knowledge_conflict",
+        subject_key=subject_key_for_page(page_type=page.page_type or "concept", canonical_title=canonical_title(kb, page.title)),
+        schema_fingerprint=compute_schema_fingerprint(kb),
+        participants=build_participants_from_page_evidence(page, incoming_snapshot=incoming),
+        page=page,
+        candidate_body=body,
+        incoming_snapshot=incoming,
+    )
+    if rule is None:
+        return None
+    return {
+        "page_id": page.pk,
+        "page_version_id": member.page_version_id,
+        "title": page.title,
+        "material_id": material.pk,
+        "decision_reused": True,
+        "rule_id": rule.pk,
+        "action": rule.action,
+    }
+
+
+def stage_body_candidate(page, member, material, build, context, body, operator, *, full_rebuild):
+    """人工和混合页面保留原正文，以冻结来源和版本创建待决候选。"""
+    from apps.opspilot.services.wiki.candidate_adapter_contract import CandidateParticipant, DjangoKnowledgeCandidateAdapter, body_conflict_key
+    from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence
+
+    incoming = material_fingerprint(material)
+    sources = build_participants_from_page_evidence(page, incoming_snapshot=incoming)
+    participants = []
+    for item in sources:
+        material_id = item.get("material_id")
+        content_hash = str(item.get("content_hash") or "").strip()
+        if type(material_id) is not int or material_id <= 0 or not content_hash:
+            raise BuildGenerationError(
+                "source_identity_incomplete",
+                "human/mixed 正文候选缺少完整来源身份",
+                details={"page_id": page.pk, "participant": item},
+            )
+        participants.append(CandidateParticipant(material_id=material_id, content_hash=content_hash))
+    if full_rebuild:
+        # 重建也可能命中上一代快照之外的页面，仍须锁定其当前正文。
+        locked_version_id = member.page_version_id if member else page.current_version_id
+        if locked_version_id is None:
+            raise BuildGenerationError(
+                "current_page_version_missing",
+                "human/mixed 页面缺少当前正文版本",
+                details={"page_id": page.pk},
+            )
+        reason = "全量重建产生不同知识结论，保持当前正文并等待人工决策"
+    else:
+        locked_version_id = member.page_version_id
+        reason = "资料更新产生了不同知识结论，保持当前正文并等待人工决策"
+    conflict = body_conflict_key(
+        knowledge_base_id=page.knowledge_base_id,
+        page_id=page.pk,
+        locked_current_version_id=locked_version_id,
+        content_contract_fingerprint=context.structure_fingerprint,
+        participants=participants,
+    )
+    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
+        conflict_key=conflict,
+        incoming={key: incoming[key] for key in ("material_id", "material_version_id", "content_hash")},
+        candidate_body=body,
+        build_record_id=build.pk,
+        generation_id=context.candidate_generation_id,
+        reason=reason,
+        created_by=operator or "",
+    )
+
+
 def _write_evidence(evidence_records):
     for record in evidence_records:
         page_id = record["page_id"]
@@ -455,7 +592,6 @@ def finalize_build_generation(
     build_record,
     page_actions,
     directory_trace,
-    pending_material_ids_by_page=None,
     replace_material_ids_for_pages=None,
     evidence_records=None,
     pre_activation_hook=None,
@@ -463,6 +599,12 @@ def finalize_build_generation(
     run_embedding_index=True,
 ):
     """Materialize derived relations, validate, and atomically activate."""
+
+    # 关系图须在发布前生成，此时本次证据尚未落库。
+    evidence_records = evidence_records or []
+    pending_material_ids_by_page = {}
+    for record in evidence_records:
+        pending_material_ids_by_page.setdefault(record["page_id"], set()).add(record["material"].pk)
 
     relation_result = rebuild_generation_relations(
         context.candidate_generation_id,
@@ -484,7 +626,7 @@ def finalize_build_generation(
     def combined_activation_hook(candidate, knowledge_base):
         if activation_hook is not None:
             activation_hook(candidate, knowledge_base, relation_result)
-        _write_evidence(evidence_records or [])
+        _write_evidence(evidence_records)
 
     result = activate_generation(
         context.candidate_generation_id,
@@ -498,29 +640,44 @@ def finalize_build_generation(
             result.code,
             "generation 激活竞争失败",
             retryable=result.retryable,
-            details={
-                "candidate_generation_id": result.candidate_generation_id,
-                "active_generation_id": result.active_generation_id,
-                "outcome": result.outcome,
-            },
+            details=pick_attrs(result, "candidate_generation_id", "active_generation_id", "outcome"),
         )
     if not run_embedding_index:
         return result, relation_result
     page_ids = [item.get("page_id") for item in page_actions or [] if item.get("page_id")]
     if page_ids:
+        active_ids = list(KnowledgePage.objects.filter(id__in=page_ids, status="active").values_list("id", flat=True))
+    else:
+        active_ids = []
+    if active_ids:
         try:
             candidate = WikiGeneration.objects.select_related("knowledge_base").get(pk=context.candidate_generation_id)
-            cascade(
+            maintenance_result = cascade(
                 candidate.knowledge_base,
-                page_ids,
+                active_ids,
                 "build",
                 stages=["page_embedding", "chunk_embedding"],
             )
-        except Exception:
+        except Exception as exc:
             logger.exception(
                 "wiki embedding index after generation activate failed generation_id=%s",
                 context.candidate_generation_id,
             )
+            failure = stage_failed(exc)
+            maintenance_result = {
+                "status": "partial",
+                "event": "build",
+                "affected_page_ids": active_ids,
+                "stages": {"page_embedding": failure, "chunk_embedding": failure},
+            }
+        with transaction.atomic():
+            locked_build = BuildRecord.objects.select_for_update().get(pk=build_record.pk)
+            locked_build.maintenance = {**(locked_build.maintenance or {}), **maintenance_result}
+            if maintenance_result.get("status") == "partial":
+                errors = [stage["error"] for stage in maintenance_result.get("stages", {}).values() if stage.get("error")]
+                locked_build.errors = [*(locked_build.errors or []), *dict.fromkeys(errors)]
+                locked_build.status = "partial"
+            locked_build.save(update_fields=["maintenance", "errors", "status", "updated_at"])
     return result, relation_result
 
 
@@ -555,6 +712,10 @@ __all__ = [
     "finalize_build_generation",
     "freeze_generation_identity",
     "freeze_source_fingerprints",
+    "generation_identity",
     "material_fingerprint",
     "stage_ai_page",
+    "replay_body_conflict",
+    "stage_body_candidate",
+    "validate_frozen_generation_identity",
 ]

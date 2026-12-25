@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -35,11 +37,7 @@ const AlgorithmConfigPage = () => {
   const modalRef = useRef<ModalRef>(null);
   const [tableData, setTableData] = useState<AlgorithmConfigListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
 
   const columns: ColumnItem[] = [
     {
@@ -101,15 +99,13 @@ const AlgorithmConfigPage = () => {
       align: 'center',
       render: (_: unknown, record: AlgorithmConfigListItem) => (
         <>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              className="mr-2"
-              onClick={() => handleEdit(record)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            className="mr-2"
+            onClick={() => handleEdit(record)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('algorithmConfig.deleteConfirm')}
@@ -241,14 +237,10 @@ const AlgorithmConfigPage = () => {
               placeholder={t('algorithmConfig.searchPlaceholder')}
               onSearch={onSearch}
             />
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

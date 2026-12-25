@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { Fragment, useState, useCallback, useMemo } from 'react';
 import { Collapse, Form } from 'antd';
 import { FormFieldOptionControls, FORM_WIDGET_WIDTH, useConfigRenderer } from './useConfigRenderer';
@@ -19,7 +20,11 @@ import {
   validateWebsiteRequestHeaders
 } from './http-request-config';
 import { applyMinioEditConfig, getMinioEditCompatibilityValues } from './minio-config';
-import { resolveSnmpInterfaceFilterMode } from './snmpInterfaceFilterMode';
+import {
+  findSnmpInterfaceFilter,
+  pruneEmptyInterfaceFilters,
+  resolveSnmpInterfaceFilterMode
+} from './snmpInterfaceFilterMode';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
@@ -78,6 +83,14 @@ export const fillOptionalFormFields = (
   });
   return result;
 };
+
+function editTargetPath(
+  transform: string | { origin_path?: string; originPath?: string } | undefined,
+  config: unknown
+) {
+  const path = typeof transform === 'string' ? transform : transform?.origin_path || transform?.originPath;
+  return path ? DataMapper.resolvePathVariables(path, config) : undefined;
+}
 
 const dropRestartIntervalEnv = (result: any, targetPath?: string) => {
   if (targetPath) {
@@ -145,14 +158,6 @@ export const attachPluginOwnedFieldHelp = (
   };
 };
 
-const INTERFACE_FILTER_FIELD_NAMES = new Set([
-  'interface_filter_mode',
-  'iftype_exclude',
-  'iftype_include',
-  'ifdescr_exclude',
-  'ifdescr_include'
-]);
-
 interface FieldDependency {
   field?: string | string[];
   value?: unknown;
@@ -183,7 +188,9 @@ export const isIfmibFilterAdvancedPanel = (advancedFields: AdvancedFormField[]) 
           (condition) => condition?.equals === true
         ));
       return (
-        (field.section === 'interface_filter' || INTERFACE_FILTER_FIELD_NAMES.has(field.name)) &&
+        (field.section === 'interface_filter' ||
+          field.name === 'interface_filter_mode' ||
+          Boolean(findSnmpInterfaceFilter(field.name))) &&
         dependsOnEnabledIfmib
       );
     }
@@ -194,6 +201,8 @@ export const shouldRenderAdvancedFieldsPanel = (
   enableIfmib: unknown
 ) => !isIfmibFilterPanel || enableIfmib !== false;
 
+const PLUGIN_FORM_FIELDS = ['collect_type', 'config_type', 'collector', 'instance_type', 'object_name'] as const;
+
 export const usePluginFromJson = () => {
   const { isLoading } = useApiClient();
   const { t } = useTranslation();
@@ -201,7 +210,7 @@ export const usePluginFromJson = () => {
   const [currentPluginId, setCurrentPluginId] = useState<
     string | number | null
   >(null);
-  const { renderFormField, renderTableColumn } = useConfigRenderer();
+  const { renderFormField } = useConfigRenderer();
   const { getUiTemplate, getUiTemplateByParams, getUiTemplateByPlugin } =
     useIntegrationApi();
 
@@ -285,7 +294,6 @@ export const usePluginFromJson = () => {
       extra: {
         dataSource?: any[];
         mode: 'manual' | 'auto' | 'edit';
-        onTableDataChange?: (data: any[]) => void;
         form?: any;
         externalOptions?: Record<string, any[]>;
         optionControls?: FormFieldOptionControls;
@@ -300,7 +308,6 @@ export const usePluginFromJson = () => {
           instance_type: '',
           object_name: '',
           formItems: null,
-          columns: [],
           initTableItems: {},
           defaultForm: {},
           getParams: () => ({}),
@@ -530,21 +537,8 @@ export const usePluginFromJson = () => {
 
       if (extra.mode === 'auto') {
         return {
-          collect_type: config.collect_type,
-          config_type: config.config_type,
-          collector: config.collector,
-          instance_type: config.instance_type,
-          object_name: config.object_name,
+          ...copyFields(config, PLUGIN_FORM_FIELDS),
           formItems,
-          columns:
-            config.table_columns?.map((columnConfig: any) =>
-              renderTableColumn(
-                columnConfig,
-                extra.dataSource || [],
-                extra.onTableDataChange || (() => {}),
-                extra.externalOptions
-              )
-            ) || [],
           initTableItems:
             config.table_columns?.reduce((acc: any, column: any) => {
               acc[column.name] = column.default_value || null;
@@ -577,10 +571,7 @@ export const usePluginFromJson = () => {
               filledRow,
               normalizedDataSource,
               {
-                config_type: config.config_type,
-                collect_type: config.collect_type,
-                collector: config.collector,
-                instance_type: config.instance_type,
+                ...copyFields(config, ['config_type', 'collect_type', 'collector', 'instance_type']),
                 objectId: tableConfig.objectId,
                 nodeList: tableConfig.nodeList,
                 instance_id: config.instance_id,
@@ -595,11 +586,7 @@ export const usePluginFromJson = () => {
 
       if (extra.mode === 'edit') {
         return {
-          collect_type: config.collect_type,
-          config_type: config.config_type,
-          collector: config.collector,
-          instance_type: config.instance_type,
-          object_name: config.object_name,
+          ...copyFields(config, PLUGIN_FORM_FIELDS),
           formItems,
           getDefaultForm: (apiData: any) => {
             const formValues: any = {};
@@ -741,17 +728,7 @@ export const usePluginFromJson = () => {
                 return;
               }
               if (isRestartIntervalField(field) && isBlankRestartInterval(formValue)) {
-                let targetPath: string | undefined;
-                if (typeof transform_on_edit === 'string') {
-                  targetPath = transform_on_edit;
-                } else if (transform_on_edit) {
-                  targetPath =
-                    transform_on_edit.origin_path || transform_on_edit.originPath;
-                }
-                if (targetPath) {
-                  targetPath = DataMapper.resolvePathVariables(targetPath, configForm);
-                }
-                dropRestartIntervalEnv(result, targetPath);
+                dropRestartIntervalEnv(result, editTargetPath(transform_on_edit, configForm));
                 return;
               }
               if (transform_on_edit) {
@@ -779,114 +756,14 @@ export const usePluginFromJson = () => {
                 if (transformedValue === undefined) {
                   return;
                 }
-                // 获取目标路径
-                let targetPath;
-                if (typeof transform_on_edit === 'string') {
-                  // 兼容旧格式：字符串直接作为路径
-                  targetPath = transform_on_edit;
-                } else {
-                  // 优先使用 origin_path（完整路径），这是 edit 模式的标准方式
-                  targetPath =
-                    transform_on_edit.origin_path ||
-                    transform_on_edit.originPath;
-                }
-
-                if (targetPath) {
-                  // 解析路径中的变量（如 {{config_id}}）
-                  targetPath = DataMapper.resolvePathVariables(
-                    targetPath,
-                    configForm
-                  );
-                  DataMapper.setNestedValue(
-                    result,
-                    targetPath,
-                    transformedValue
-                  );
+                const targetPath = editTargetPath(transform_on_edit, configForm);
+                if (targetPath !== undefined) {
+                  DataMapper.setNestedValue(result, targetPath, transformedValue);
                 }
               }
             });
-            // SNMP 接口黑白名单：空数组/空串不得写成 []（会误杀全部接口），改为删除对应键
-            if (
-              String(config.collect_type || '').startsWith('snmp') &&
-              result?.child?.content?.config
-            ) {
-              const snmpFilterNames = new Set(
-                (formFields || [])
-                  .map((field: any) => field?.name)
-                  .filter((name: string) =>
-                    [
-                      'iftype_include',
-                      'iftype_exclude',
-                      'ifdescr_include',
-                      'ifdescr_exclude'
-                    ].includes(name)
-                  )
-              );
-              if (snmpFilterNames.size) {
-                const snmpConfig = result.child.content.config;
-                const pruneFilterKey = (
-                  tableName: 'tagpass' | 'tagdrop',
-                  key: string,
-                  value: any
-                ) => {
-                  const empty =
-                    value == null ||
-                    value === '' ||
-                    (Array.isArray(value) && value.length === 0);
-                  if (!snmpConfig[tableName]) {
-                    return;
-                  }
-                  if (empty) {
-                    delete snmpConfig[tableName][key];
-                    if (Object.keys(snmpConfig[tableName]).length === 0) {
-                      delete snmpConfig[tableName];
-                    }
-                  }
-                };
-                if (snmpFilterNames.has('iftype_include')) {
-                  pruneFilterKey(
-                    'tagpass',
-                    'ifType',
-                    filledFormData.iftype_include
-                  );
-                }
-                if (snmpFilterNames.has('iftype_exclude')) {
-                  pruneFilterKey(
-                    'tagdrop',
-                    'ifType',
-                    filledFormData.iftype_exclude
-                  );
-                }
-                if (snmpFilterNames.has('ifdescr_include')) {
-                  const descrInclude = DataMapper.transformValue(
-                    filledFormData.ifdescr_include,
-                    {
-                      origin_path: 'child.content.config.tagpass.ifDescr',
-                      to_api: { split: ',' }
-                    },
-                    'toApi',
-                    undefined,
-                    filledFormData
-                  );
-                  pruneFilterKey('tagpass', 'ifDescr', descrInclude);
-                }
-                if (snmpFilterNames.has('ifdescr_exclude')) {
-                  const descrExclude = DataMapper.transformValue(
-                    filledFormData.ifdescr_exclude,
-                    {
-                      origin_path: 'child.content.config.tagdrop.ifDescr',
-                      to_api: { split: ',' }
-                    },
-                    'toApi',
-                    undefined,
-                    filledFormData
-                  );
-                  pruneFilterKey('tagdrop', 'ifDescr', descrExclude);
-                }
-                if (!snmpConfig.tagexclude) {
-                  snmpConfig.tagexclude = ['ifType'];
-                }
-              }
+            if (String(config.collect_type || '').startsWith('snmp') && result.child.content.config) {
+              pruneEmptyInterfaceFilters(result.child.content.config, formFields, filledFormData);
             }
             // 处理额外字段（extra_edit_fields）
             if (config.extra_edit_fields) {
@@ -1054,14 +931,13 @@ export const usePluginFromJson = () => {
         instance_type: config.instance_type || '',
         object_name: config.object_name || '',
         formItems: null,
-        columns: [],
         initTableItems: {},
         defaultForm: {},
         getParams: () => ({}),
         getDefaultForm: () => ({})
       };
     },
-    [config, currentPluginId, renderFormField, renderTableColumn, t]
+    [config, currentPluginId, renderFormField, t]
   );
 
   return useMemo(

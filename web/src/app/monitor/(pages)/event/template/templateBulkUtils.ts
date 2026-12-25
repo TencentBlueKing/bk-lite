@@ -443,6 +443,74 @@ export const getPrimaryNoticeType = (
   return channel?.channel_type || '';
 };
 
+export const ALERT_CENTER_NATS_METHOD = 'receive_alert_events';
+
+export const pickAlertCenterChannelIds = (
+  channels: Array<{ id?: string | number; channel_type?: string }>
+): Array<string | number> =>
+  channels
+    .filter(
+      (item) =>
+        item.channel_type === 'nats' &&
+        item.id !== undefined &&
+        item.id !== null &&
+        item.id !== ''
+    )
+    .map((item) => item.id as string | number);
+
+const mergeNoticeTypeIds = (
+  current: Array<string | number> = [],
+  extra: Array<string | number> = []
+): Array<string | number> => {
+  const merged: Array<string | number> = [];
+  const seen = new Set<string>();
+  for (const id of [...current, ...extra]) {
+    if (id === undefined || id === null || id === '') continue;
+    const key = String(id);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    merged.push(id);
+  }
+  return merged;
+};
+
+const excludeNoticeTypeIds = (
+  current: Array<string | number> = [],
+  remove: Array<string | number> = []
+): Array<string | number> => {
+  const removeSet = new Set(remove.map(String));
+  return current.filter((id) => !removeSet.has(String(id)));
+};
+
+export const applyPushAlertCenterToNotice = ({
+  pushAlertCenter,
+  noticeTypeIds = [],
+  noticeUsers = [],
+  alertCenterChannelIds = [],
+  channels = []
+}: {
+  pushAlertCenter: boolean;
+  noticeTypeIds?: Array<string | number>;
+  noticeUsers?: string[];
+  alertCenterChannelIds?: Array<string | number>;
+  channels?: Array<{ id: string | number; channel_type?: string }>;
+}): Partial<BulkConfig> => {
+  const nextIds = pushAlertCenter
+    ? mergeNoticeTypeIds(noticeTypeIds, alertCenterChannelIds)
+    : excludeNoticeTypeIds(noticeTypeIds, alertCenterChannelIds);
+  const selectedTypes = channels
+    .filter((item) => nextIds.some((id) => String(id) === String(item.id)))
+    .map((item) => item.channel_type);
+  const onlyNats =
+    selectedTypes.length > 0 && selectedTypes.every((type) => type === 'nats');
+  return {
+    ...(pushAlertCenter ? { notice: true } : {}),
+    notice_type_ids: nextIds,
+    notice_type: getPrimaryNoticeType(nextIds, channels),
+    notice_users: onlyNats ? [] : noticeUsers
+  };
+};
+
 export const normalizeBulkConfig = (
   config: BulkConfig,
   channels: Array<{ id: string | number; channel_type?: string }> = []
@@ -536,34 +604,6 @@ export const resolveTemplateDuration = (
     value: TEMPLATE_DURATION_DEFAULT.value,
   };
 };
-
-export const COLLECTION_POLICY_BULK_CONFIG_DEFAULTS: BulkConfig = {
-  // 与模板批量应用的「模板批量」区分，便于识别接入下发产生的策略
-  name_prefix: '接入批量',
-  enable: true,
-  schedule: { ...TEMPLATE_DURATION_DEFAULT },
-  period: { ...TEMPLATE_DURATION_DEFAULT },
-  trigger_count: 1,
-  notice: false,
-  notice_type: '',
-  notice_type_ids: [],
-  notice_users: [],
-  handlers: [],
-  enable_alerts: ['threshold'],
-  no_data_enabled: false,
-};
-
-export const buildCollectionPolicyBulkConfig = (
-  overrides: Partial<BulkConfig> = {},
-  channels: Array<{ id: string | number; channel_type?: string }> = []
-): BulkConfig =>
-  normalizeBulkConfig(
-    {
-      ...COLLECTION_POLICY_BULK_CONFIG_DEFAULTS,
-      ...overrides,
-    },
-    channels
-  );
 
 interface OrganizationOption {
   value?: string | number;

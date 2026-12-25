@@ -1,3 +1,5 @@
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Button, Popconfirm, Form, Select, Modal } from 'antd';
 import CustomTable from '@/components/custom-table';
@@ -62,16 +64,8 @@ const UserTab: React.FC<UserTabProps> = ({
   const [addUserForm] = Form.useForm();
 
   const columns = useMemo(() => [
-    {
-      title: t('system.user.table.username'),
-      dataIndex: 'username',
-      key: 'username',
-    },
-    {
-      title: t('system.user.table.lastName'),
-      dataIndex: 'display_name',
-      key: 'display_name',
-    },
+    tableColumn('username', t('system.user.table.username')),
+    tableColumn('display_name', t('system.user.table.lastName')),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -130,24 +124,20 @@ const UserTab: React.FC<UserTabProps> = ({
         }}
         actions={(
           <>
-            <PermissionWrapper requiredPermissions={['Remove user']}>
-              <Button
-                loading={deleteLoading}
-                disabled={!canManageUsers || selectedUserKeys.length === 0 || deleteLoading}
-                onClick={handleBatchDeleteClick}
-              >
-                {t('system.common.modifydelete')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add user']}>
-              <Button
-                type="primary"
-                disabled={!canManageUsers}
-                onClick={openUserModal}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Remove user"
+              loading={deleteLoading}
+              disabled={!canManageUsers || selectedUserKeys.length === 0 || deleteLoading}
+              onClick={handleBatchDeleteClick}
+            >
+              {t('system.common.modifydelete')}
+            </PermissionButton>
+            <PermissionButton permission="Add user"
+              type="primary"
+              disabled={!canManageUsers}
+              onClick={openUserModal}
+            >
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

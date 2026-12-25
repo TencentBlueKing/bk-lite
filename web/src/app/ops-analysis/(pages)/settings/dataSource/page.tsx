@@ -1,10 +1,11 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import type { TablePaginationConfig } from 'antd/es/table';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useState } from 'react';
+import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
-import PermissionWrapper from '@/components/permission';
-import { Button, message, Modal, Select, Space, Tag } from 'antd';
+import { Select, Space, Tag } from 'antd';
 import { PlusOutlined, UploadOutlined } from '@ant-design/icons';
 import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
@@ -13,7 +14,7 @@ import {
   type DataSourceSourceType,
 } from '@/app/ops-analysis/types/dataSource';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
-import { useImportExportApi } from '@/app/ops-analysis/api/importExport';
+import { useSettingsExport } from '../useSettingsExport';
 import { ImportModal } from '@/app/ops-analysis/components/importExport';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -47,22 +48,19 @@ const Datasource: React.FC = () => {
   const { isSuperUser } = useUserInfoContext();
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getDataSourceList, deleteDataSource } = useDataSourceApi();
-  const { exportObjects, downloadYaml } = useImportExportApi();
-  const [searchKey, setSearchKey] = useState('');
-  const [searchValue, setSearchValue] = useState('');
   const [sourceTypeFilter, setSourceTypeFilter] = useState(ALL_SOURCE_TYPES);
-  const [filteredList, setFilteredList] = useState<DatasourceItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { listProps, reload, filterByType, confirmDelete: handleDelete } = useSettingsList<DatasourceItem>({
+    list: getDataSourceList,
+    resource: 'dataSource',
+    searchField: 'search',
+    remove: deleteDataSource,
+    sourceType: sourceTypeFilter,
+  });
+  const { exportLoading, handleExport } = useSettingsExport('datasource');
   const [modalVisible, setModalVisible] = useState(false);
   const [modalMode, setModalMode] = useState<'add' | 'edit' | 'view'>('add');
   const [currentRow, setCurrentRow] = useState<DatasourceItem | undefined>();
   const [importModalVisible, setImportModalVisible] = useState(false);
-  const [exportLoading, setExportLoading] = useState<number | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
 
   const sourceTypeLabels: Record<DataSourceSourceType, string> = {
     nats: t('dataSource.sourceTypes.nats'),
@@ -87,67 +85,11 @@ const Datasource: React.FC = () => {
     { value: SOURCE_TYPE_ELASTICSEARCH, label: sourceTypeLabels.elasticsearch },
   ];
 
-  // 获取数据源列表
-  const fetchDataSources = async (
-    searchKeyParam?: string,
-    paginationParam?: { current?: number; pageSize?: number },
-    sourceTypeParam?: string
-  ) => {
-    try {
-      setLoading(true);
-      const currentPagination = paginationParam || pagination;
-      const params: any = {
-        page: currentPagination.current || pagination.current,
-        page_size: currentPagination.pageSize || pagination.pageSize,
-      };
-      const currentSearchKey =
-        searchKeyParam !== undefined ? searchKeyParam : searchKey;
-      if (currentSearchKey && currentSearchKey.trim()) {
-        params.search = currentSearchKey.trim();
-      }
-      const currentSourceType =
-        sourceTypeParam !== undefined ? sourceTypeParam : sourceTypeFilter;
-      if (currentSourceType) {
-        params.source_type = currentSourceType;
-      }
-      const { items, count } = await getDataSourceList(params);
-      if (items && Array.isArray(items)) {
-        setFilteredList(items);
-        setPagination((prev) => ({
-          ...prev,
-          current: currentPagination.current || prev.current,
-          pageSize: currentPagination.pageSize || prev.pageSize,
-          total: count || 0,
-        }));
-      }
-    } catch (error) {
-      console.error('获取数据源列表失败:', error);
-      setFilteredList([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchDataSources();
-  }, [pagination.current, pagination.pageSize]);
-
-  const handleFilter = (value?: string) => {
-    const key = value !== undefined ? value : searchValue;
-    setSearchKey(key);
-    setSearchValue(key);
-    const newPagination = { current: 1, pageSize: pagination.pageSize };
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchDataSources(key, newPagination, sourceTypeFilter);
-  };
-
   const handleSourceTypeFilter = (type?: string | null) => {
     const nextType = !type || type === 'all' ? ALL_SOURCE_TYPES : type;
     if (nextType === sourceTypeFilter) return;
     setSourceTypeFilter(nextType);
-    const newPagination = { current: 1, pageSize: pagination.pageSize };
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchDataSources(searchKey, newPagination, nextType);
+    filterByType(nextType);
   };
 
   const handleEdit = (type: 'add' | 'edit' | 'view', row?: DatasourceItem) => {
@@ -158,66 +100,6 @@ const Datasource: React.FC = () => {
       setCurrentRow(undefined);
     }
     setModalVisible(true);
-  };
-
-  const handleDelete = (row: DatasourceItem) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
-      onOk: async () => {
-        try {
-          await deleteDataSource(row.id);
-          message.success(t('opsAnalysis.successfullyDeleted'));
-
-          if (pagination.current > 1 && filteredList.length === 1) {
-            setPagination((prev) => ({ ...prev, current: prev.current - 1 }));
-            fetchDataSources(searchKey, {
-              current: pagination.current - 1,
-              pageSize: pagination.pageSize,
-            });
-          } else {
-            fetchDataSources();
-          }
-        } catch (error: any) {
-          message.error(error.message);
-        }
-      },
-    });
-  };
-
-  const handleExport = async (row: DatasourceItem) => {
-    try {
-      setExportLoading(row.id);
-      const response = await exportObjects({
-        object_type: 'datasource',
-        object_ids: [row.id],
-      });
-      if (response.yaml_content) {
-        downloadYaml(response.yaml_content, `datasource_${row.name}_export`);
-        message.success(t('common.exportSuccess'));
-      }
-    } catch (error: any) {
-      message.error(error?.message || t('common.exportFailed'));
-    } finally {
-      setExportLoading(null);
-    }
-  };
-
-  const handleTableChange = (pg: TablePaginationConfig) => {
-    const newPagination = {
-      current: pg.current || 1,
-      pageSize: pg.pageSize || 20,
-    };
-    setPagination((prev) => ({
-      ...prev,
-      ...newPagination,
-    }));
-    // 直接传递新的分页信息，避免状态更新延迟
-    fetchDataSources(undefined, newPagination);
   };
 
   const renderSourceObject = (_: unknown, row: DatasourceItem) => {
@@ -264,10 +146,7 @@ const Datasource: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('dataSource.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('dataSource.name'), {
       width: 180,
       render: (name: string, row: DatasourceItem) => (
         <Space size={6}>
@@ -291,15 +170,12 @@ const Datasource: React.FC = () => {
           ) : null}
         </Space>
       ),
-    },
-    {
-      title: t('dataSource.sourceType'),
-      dataIndex: 'source_type',
-      key: 'source_type',
+    }),
+    tableColumn('source_type', t('dataSource.sourceType'), {
       width: 100,
       render: (value: DataSourceSourceType | string) =>
         sourceTypeLabels[(value || 'nats') as DataSourceSourceType] || value || '-',
-    },
+    }),
     {
       title: t('dataSource.sourceObject'),
       key: 'source_object',
@@ -307,19 +183,13 @@ const Datasource: React.FC = () => {
       ellipsis: true,
       render: renderSourceObject,
     },
-    {
-      title: t('dataSource.describe'),
-      dataIndex: 'desc',
-      key: 'desc',
+    tableColumn('desc', t('dataSource.describe'), {
       width: 256,
-    },
-    {
-      title: t('dataSource.createdTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('dataSource.createdTime'), {
       width: 164,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',
@@ -329,53 +199,43 @@ const Datasource: React.FC = () => {
         <div className="space-x-4">
           {isBuiltinDatasource(row) ? (
             canEditBuiltinDatasourceGroups(isSuperUser, row) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => handleEdit('edit', row)}
-                >
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
-            ) : (
-              <PermissionWrapper requiredPermissions={['View']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => handleEdit('view', row)}
-                >
-                  {t('common.view')}
-                </Button>
-              </PermissionWrapper>
-            )
-          ) : (
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
+              <PermissionButton permission="Edit"
                 type="link"
                 size="small"
                 onClick={() => handleEdit('edit', row)}
               >
                 {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-          )}
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button
+              </PermissionButton>
+            ) : (
+              <PermissionButton permission="View"
+                type="link"
+                size="small"
+                onClick={() => handleEdit('view', row)}
+              >
+                {t('common.view')}
+              </PermissionButton>
+            )
+          ) : (
+            <PermissionButton permission="Edit"
               type="link"
               size="small"
-              loading={exportLoading === row.id}
-              onClick={() => handleExport(row)}
+              onClick={() => handleEdit('edit', row)}
             >
-              {t('common.export')}
-            </Button>
-          </PermissionWrapper>
+              {t('common.edit')}
+            </PermissionButton>
+          )}
+          <PermissionButton permission="View"
+            type="link"
+            size="small"
+            loading={exportLoading === row.id}
+            onClick={() => handleExport(row)}
+          >
+            {t('common.export')}
+          </PermissionButton>
           {!isBuiltinDatasource(row) ? (
-            <PermissionWrapper requiredPermissions={['Delete']}>
-              <Button type="link" size="small" danger onClick={() => handleDelete(row)}>
-                {t('common.delete')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Delete" type="link" size="small" danger onClick={() => handleDelete(row)}>
+              {t('common.delete')}
+            </PermissionButton>
           ) : null}
         </div>
       ),
@@ -386,11 +246,8 @@ const Datasource: React.FC = () => {
     <OpsAnalysisSettingsListShell
       introTitle={t('dataSource.introTitle')}
       introDescription={t('dataSource.introMsg')}
-      searchValue={searchValue}
+      {...listProps}
       searchPlaceholder={t('dataSource.searchPlaceholder')}
-      onSearchValueChange={setSearchValue}
-      onSearch={(value) => handleFilter(value)}
-      onSearchClear={() => handleFilter('')}
       filters={(
         <Select
           allowClear
@@ -403,31 +260,22 @@ const Datasource: React.FC = () => {
       )}
       actions={(
         <Space>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              icon={<UploadOutlined />}
-              onClick={() => setImportModalVisible(true)}
-            >
-              {t('common.import')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button
-              type="primary"
-              icon={<PlusOutlined />}
-              onClick={() => handleEdit('add')}
-            >
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add"
+            icon={<UploadOutlined />}
+            onClick={() => setImportModalVisible(true)}
+          >
+            {t('common.import')}
+          </PermissionButton>
+          <PermissionButton permission="Add"
+            type="primary"
+            icon={<PlusOutlined />}
+            onClick={() => handleEdit('add')}
+          >
+            {t('common.new')}
+          </PermissionButton>
         </Space>
       )}
       columns={columns}
-      dataSource={filteredList}
-      rowKey="id"
-      pagination={pagination}
-      tableLoading={loading}
-      tableProps={{ onChange: handleTableChange }}
       modal={(
         <>
           <OperateModal
@@ -437,7 +285,7 @@ const Datasource: React.FC = () => {
             onClose={() => setModalVisible(false)}
             onSuccess={async () => {
               setModalVisible(false);
-              fetchDataSources();
+              reload();
             }}
           />
           <ImportModal
@@ -445,7 +293,7 @@ const Datasource: React.FC = () => {
             onCancel={() => setImportModalVisible(false)}
             targetDirectoryId={null}
             onSuccess={() => {
-              fetchDataSources();
+              reload();
             }}
           />
         </>

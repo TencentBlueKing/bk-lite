@@ -1,16 +1,18 @@
 import os
+from itertools import batched
 
 from django.db.models import BooleanField, Exists, OuterRef, Q
 from django.http import JsonResponse
 from django.utils import timezone
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
-from rest_framework.response import Response
 
 from apps.console_mgmt.i18n import console_message
 from apps.console_mgmt.models import Notification, NotificationRead
 from apps.console_mgmt.serializers import MarkBatchAsReadSerializer, NotificationSerializer
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.core.utils.web_utils import json_success
 
 MARK_ALL_READ_BATCH_SIZE = int(os.getenv("MARK_ALL_READ_BATCH_SIZE", 2000))
 
@@ -69,23 +71,18 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     def create(self, request, *args, **kwargs):
         """禁用创建接口，通过 RPC 创建"""
-        return Response(
-            {"detail": console_message(request, "error.use_rpc_create_notification", "请使用 RPC 接口创建通知")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        return drf_detail(
+            console_message(request, "error.use_rpc_create_notification", "请使用 RPC 接口创建通知"), status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
 
     def update(self, request, *args, **kwargs):
         """禁用完整更新"""
-        return Response(
-            {"detail": console_message(request, "error.full_update_unsupported", "不支持完整更新")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+        return drf_detail(console_message(request, "error.full_update_unsupported", "不支持完整更新"), status=status.HTTP_405_METHOD_NOT_ALLOWED)
 
     def partial_update(self, request, *args, **kwargs):
         """禁用部分更新，使用自定义的 mark_as_read 接口"""
-        return Response(
-            {"detail": console_message(request, "error.use_mark_as_read", "请使用 mark_as_read 接口标记已读")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        return drf_detail(
+            console_message(request, "error.use_mark_as_read", "请使用 mark_as_read 接口标记已读"), status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
 
     def destroy(self, request, *args, **kwargs):
@@ -116,13 +113,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
 
     @action(methods=["post"], detail=False)
     def mark_all_as_read(self, request):
-        """批量标记所有未读通知为已读（当前用户）
-
-        集合运算全部留在 DB 侧，不将 ID 物化到 Python 内存：
-        1. UPDATE：将已存在但 is_read=False 的 NotificationRead 行直接更新；
-        2. bulk_create：对尚无 NotificationRead 行的通知批量插入（用子查询过滤）；
-        3. COUNT：用 DB 聚合取已标记数量，不再对 queryset 调用 len()。
-        """
+        """已存在的未读行只更新未删除的，缺失的按批插入，计数不含原先已读行。"""
         user = request.user
         now = timezone.now()
 
@@ -141,26 +132,26 @@ class NotificationViewSet(viewsets.ModelViewSet):
         existing_notification_ids = NotificationRead.objects.filter(user=user).values("notification_id")
         new_notifications = visible_notifications.exclude(id__in=existing_notification_ids)
 
-        # 分批插入，避免单次 INSERT 过大
-        created_count = 0
-        batch = []
-        for nid in new_notifications.values_list("id", flat=True).iterator(chunk_size=MARK_ALL_READ_BATCH_SIZE):
-            batch.append(NotificationRead(notification_id=nid, user=user, is_read=True, read_at=now))
-            if len(batch) >= MARK_ALL_READ_BATCH_SIZE:
-                NotificationRead.objects.bulk_create(batch, ignore_conflicts=True)
-                created_count += len(batch)
-                batch = []
-        if batch:
-            NotificationRead.objects.bulk_create(batch, ignore_conflicts=True)
-            created_count += len(batch)
+        ids = new_notifications.values_list("id", flat=True).iterator(chunk_size=MARK_ALL_READ_BATCH_SIZE)
+        total = updated_count
+        for batch in batched(ids, MARK_ALL_READ_BATCH_SIZE):
+            self._insert_read_rows(user, batch, now)
+            total += len(batch)
+        return self._marked_response(request, total)
 
-        total = updated_count + created_count
-        return JsonResponse(
-            {
-                "result": True,
-                "message": console_message(request, "error.notification_marked_count", "已标记 {count} 条通知为已读", count=total),
-            }
+    @staticmethod
+    def _insert_read_rows(user, ids, now):
+        NotificationRead.objects.bulk_create(
+            [NotificationRead(notification_id=nid, user=user, is_read=True, read_at=now) for nid in ids], ignore_conflicts=True
         )
+
+    @staticmethod
+    def _marked_response(request, count, skipped_ids=None):
+        message = console_message(request, "error.notification_marked_count", "已标记 {count} 条通知为已读", count=count)
+        result = {"result": True, "message": message}
+        if skipped_ids is not None:
+            result["data"] = {"skipped_ids": skipped_ids}
+        return JsonResponse(result)
 
     @action(methods=["post"], detail=False)
     def mark_batch_as_read(self, request):
@@ -169,10 +160,10 @@ class NotificationViewSet(viewsets.ModelViewSet):
         if not serializer.is_valid():
             return JsonResponse(
                 {
-                "result": False,
-                "message": console_message(request, "error.notification_id_list_invalid", "通知ID列表格式不正确"),
-                "errors": serializer.errors,
-            },
+                    "result": False,
+                    "message": console_message(request, "error.notification_id_list_invalid", "通知ID列表格式不正确"),
+                    "errors": serializer.errors,
+                },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -182,13 +173,7 @@ class NotificationViewSet(viewsets.ModelViewSet):
         valid_ids = set(self._visible_notifications(Notification.objects.filter(id__in=ids)).values_list("id", flat=True))
         skipped_ids = [nid for nid in ids if nid not in valid_ids]
         if not valid_ids:
-            return JsonResponse(
-            {
-                "result": True,
-                "message": console_message(request, "error.notification_marked_count", "已标记 {count} 条通知为已读", count=0),
-                "data": {"skipped_ids": skipped_ids},
-            }
-        )
+            return self._marked_response(request, 0, skipped_ids)
 
         existing = set(NotificationRead.objects.filter(user=user, notification_id__in=valid_ids).values_list("notification_id", flat=True))
         if existing:
@@ -199,22 +184,8 @@ class NotificationViewSet(viewsets.ModelViewSet):
             ).update(is_read=True, read_at=now)
         new_ids = valid_ids - existing
         if new_ids:
-            NotificationRead.objects.bulk_create(
-                [NotificationRead(notification_id=nid, user=user, is_read=True, read_at=now) for nid in new_ids], ignore_conflicts=True
-            )
-
-        return JsonResponse(
-            {
-                "result": True,
-                "message": console_message(
-                    request,
-                    "error.notification_marked_count",
-                    "已标记 {count} 条通知为已读",
-                    count=len(valid_ids),
-                ),
-                "data": {"skipped_ids": skipped_ids},
-            }
-        )
+            self._insert_read_rows(user, new_ids, now)
+        return self._marked_response(request, len(valid_ids), skipped_ids)
 
     @action(methods=["get"], detail=False)
     def unread_count(self, request):
@@ -225,4 +196,4 @@ class NotificationViewSet(viewsets.ModelViewSet):
             user=user,
         ).filter(Q(is_deleted=True) | Q(is_read=True))
         count = self._visible_notifications().exclude(Exists(deleted_or_read)).count()
-        return JsonResponse({"result": True, "data": {"count": count}})
+        return json_success({"count": count})

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, forwardRef, useImperativeHandle } from 'react';
-import { Button, Progress, Steps, Tag, Tooltip } from 'antd';
+import { Progress, Steps, Tag } from 'antd';
 import {
   CheckCircleFilled,
   CloseCircleFilled,
@@ -9,6 +9,7 @@ import {
   LoadingOutlined,
   ReloadOutlined
 } from '@ant-design/icons';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import OperateDrawer from '@/components/operate-drawer';
 import { ModalRef } from '@/app/node-manager/types';
 import {
@@ -235,15 +236,11 @@ const InstallGuidance = forwardRef<ModalRef, InstallGuidanceProps>(
             <div className="flex w-full items-center justify-between gap-3">
               <span>{title}</span>
               {onRefresh && (
-                <Tooltip title={t('common.refresh')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label={t('common.refresh')}
-                    icon={<ReloadOutlined spin={refreshing} />}
-                    onClick={onRefresh}
-                  />
-                </Tooltip>
+                <TooltipIconButton
+                  label={t('common.refresh')}
+                  icon={<ReloadOutlined spin={refreshing} />}
+                  onClick={onRefresh}
+                />
               )}
             </div>
           )}

@@ -26,7 +26,7 @@ export interface BuiltLineBarSeries {
   /** 图例和 tooltip 上的原名。name 在同名系列里改成稳定键。 */
   displayName?: string;
   type: 'line' | 'bar';
-  data: unknown;
+  data: unknown[];
   triggerEvent?: string;
   smooth?: number;
   smoothMonotone?: string;

@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -406,26 +407,10 @@ const TemplateAccessGuide: React.FC = () => {
                 pagination={false}
                 dataSource={requestParamDocs}
                 columns={[
-                  {
-                    title: t('monitor.integrations.customApi.param'),
-                    dataIndex: 'name',
-                    key: 'name'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.type'),
-                    dataIndex: 'type',
-                    key: 'type'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.required'),
-                    dataIndex: 'required',
-                    key: 'required'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.description'),
-                    dataIndex: 'description',
-                    key: 'description'
-                  }
+                  recordColumn('name', t('monitor.integrations.customApi.param')),
+                  recordColumn('type', t('monitor.integrations.customApi.type')),
+                  recordColumn('required', t('monitor.integrations.customApi.required')),
+                  recordColumn('description', t('monitor.integrations.customApi.description'))
                 ]}
               />
             </div>

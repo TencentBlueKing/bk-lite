@@ -7,6 +7,7 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.viewset_utils import MaintainerViewSet
 from apps.system_mgmt.models import IMAccountAssociation, IMNotificationSyncRun
 from apps.system_mgmt.serializers.im_account_association_serializer import IMAccountAssociationSerializer
@@ -16,8 +17,9 @@ from apps.system_mgmt.serializers.im_notification_channel_serializer import (
 )
 from apps.system_mgmt.services.im_notification_service import create_account_association_sync_run
 from apps.system_mgmt.tasks import execute_im_notification_sync_run_task
-from apps.system_mgmt.utils.operation_log_utils import log_operation
 from config.drf.pagination import CustomPageNumberPagination
+
+_record_im_account_association_change = success_logger_for("system-manager", default_target_type="im_account_association")
 
 ACCOUNT_ASSOCIATION_IN_USE = "This account association is still used and cannot be deleted"
 
@@ -70,15 +72,12 @@ class IMAccountAssociationViewSet(MaintainerViewSet):
     def create(self, request, *args, **kwargs):
         response = super().create(request, *args, **kwargs)
         if response.status_code == 201:
-            log_operation(
+            _record_im_account_association_change(
                 request,
                 "create",
-                "system-manager",
                 f"新增账号关联: {response.data.get('name', '')}",
-                target_type="im_account_association",
                 target_id=response.data.get("id"),
                 target_name=response.data.get("name", ""),
-                outcome="success",
             )
         return response
 
@@ -86,15 +85,12 @@ class IMAccountAssociationViewSet(MaintainerViewSet):
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, partial=True, **kwargs)
         if response.status_code == 200:
-            log_operation(
+            _record_im_account_association_change(
                 request,
                 "update",
-                "system-manager",
                 f"编辑账号关联: {response.data.get('name', '')}",
-                target_type="im_account_association",
                 target_id=response.data.get("id"),
                 target_name=response.data.get("name", ""),
-                outcome="success",
             )
         return response
 
@@ -109,16 +105,7 @@ class IMAccountAssociationViewSet(MaintainerViewSet):
         except ProtectedError:
             return JsonResponse({"result": False, "code": "ACCOUNT_ASSOCIATION_IN_USE", "message": ACCOUNT_ASSOCIATION_IN_USE}, status=409)
         if response.status_code in (200, 204):
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除账号关联: {name}",
-                target_type="im_account_association",
-                target_id=obj.id,
-                target_name=name,
-                outcome="success",
-            )
+            _record_im_account_association_change(request, "delete", f"删除账号关联: {name}", target_id=obj.id, target_name=name)
         return response
 
     @action(methods=["POST"], detail=True, url_path="update_association")

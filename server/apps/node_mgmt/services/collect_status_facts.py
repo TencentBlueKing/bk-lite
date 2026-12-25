@@ -37,13 +37,7 @@ def get_collector_process_fact(node_id, collector_name):
     rows = get_collector_process_facts([{"node_id": node_id, "collector_name": collector_name}])
     if not rows:
         return _absent_process()
-    row = rows[0]
-    return {
-        "node_exists": row["node_exists"],
-        "collector_found": row["collector_found"],
-        "status": row["status"],
-        "report_stale": row["report_stale"],
-    }
+    return {key: rows[0][key] for key in ("node_exists", "collector_found", "status", "report_stale")}
 
 
 def get_collector_process_facts(pairs):
@@ -53,22 +47,12 @@ def get_collector_process_facts(pairs):
         return []
 
     node_ids = list({node_id for node_id, _collector_name in normalized})
-    nodes = {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+    nodes = node_heartbeats(node_ids)
     install_by_node = {}
     for row in NodeCollectorInstallStatus.objects.filter(node_id__in=node_ids).select_related("collector"):
         install_by_node.setdefault(row.node_id, []).append(row)
 
-    reported_by_node = {}
-    all_reported = []
-    for node_id, node in nodes.items():
-        status_payload = node.status if isinstance(node.status, dict) else {}
-        reported = status_payload.get("collectors") or []
-        if not isinstance(reported, list):
-            reported = []
-        reported_by_node[node_id] = reported
-        all_reported.extend(item for item in reported if isinstance(item, dict))
-    all_installs = [row for rows in install_by_node.values() for row in rows]
-    names = _collector_names(all_reported, all_installs)
+    reported_by_node, names = collector_reports(nodes.values(), install_by_node)
 
     return [
         {
@@ -86,59 +70,57 @@ def get_collector_process_facts(pairs):
     ]
 
 
+def node_heartbeats(node_ids):
+    return {node.id: node for node in Node.objects.filter(id__in=node_ids).only("id", "updated_at", "status")}
+
+
+def collector_reports(nodes, installs):
+    reports = {}
+    for node in nodes:
+        items = node.status.get("collectors") if isinstance(node.status, dict) else None
+        reports[node.id] = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    collector_ids = {str(item["collector_id"]) for items in reports.values() for item in items if item.get("collector_id") not in (None, "")}
+    collector_ids.update(str(row.collector_id) for rows in installs.values() for row in rows)
+    names = {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
+    return reports, names
+
+
 def _fact_for_loaded_node(node, collector_name, reported, install_rows, names):
     if node is None:
         return _absent_process()
 
     report_stale = _heartbeat_stale(node.updated_at)
     wanted = str(collector_name or "").strip()
-    if not wanted:
-        return {
-            "node_exists": True,
-            "collector_found": False,
-            "status": None,
-            "report_stale": report_stale,
-        }
+    status = _process_status(wanted, reported, install_rows, names) if wanted else None
+    return {
+        "node_exists": True,
+        "collector_found": status is not None,
+        "status": status,
+        "report_stale": report_stale,
+    }
 
+
+def _process_status(wanted, reported, install_rows, names):
+    """只匹配有 ID 的上报，优先目录名称。没有上报的采集器才使用安装记录。"""
     seen_ids = set()
     for item in reported:
-        if not isinstance(item, dict):
-            continue
         collector_id = item.get("collector_id")
         if collector_id in (None, ""):
             continue
         collector_id = str(collector_id)
         seen_ids.add(collector_id)
         name = names.get(collector_id) or item.get("collector_name") or ""
-        if not collector_name_matches(name, wanted):
-            continue
-        return {
-            "node_exists": True,
-            "collector_found": True,
-            "status": apply_display_collector_status(item.get("status"), name, item.get("verbose_message") or ""),
-            "report_stale": report_stale,
-        }
+        if collector_name_matches(name, wanted):
+            return apply_display_collector_status(item.get("status"), name, item.get("verbose_message") or "")
 
     for row in install_rows:
         collector_id = str(row.collector_id)
         if collector_id in seen_ids:
             continue
         name = names.get(collector_id) or getattr(row.collector, "name", "") or ""
-        if not collector_name_matches(name, wanted):
-            continue
-        return {
-            "node_exists": True,
-            "collector_found": True,
-            "status": install_row_display_status(row.status),
-            "report_stale": report_stale,
-        }
-
-    return {
-        "node_exists": True,
-        "collector_found": False,
-        "status": None,
-        "report_stale": report_stale,
-    }
+        if collector_name_matches(name, wanted):
+            return install_row_display_status(row.status)
+    return None
 
 
 def _normalize_pairs(pairs):
@@ -164,29 +146,7 @@ def _normalize_pairs(pairs):
 def _normalize_ids(ids):
     if not isinstance(ids, (list, tuple, set)):
         return []
-    normalized = []
-    seen = set()
-    for raw in ids:
-        if raw in (None, ""):
-            continue
-        config_id = str(raw)
-        if config_id in seen:
-            continue
-        seen.add(config_id)
-        normalized.append(config_id)
-    return normalized
-
-
-def _collector_names(reported, install_rows):
-    collector_ids = set()
-    for item in reported:
-        if isinstance(item, dict) and item.get("collector_id") not in (None, ""):
-            collector_ids.add(str(item.get("collector_id")))
-    for row in install_rows:
-        collector_ids.add(str(row.collector_id))
-    if not collector_ids:
-        return {}
-    return {str(collector.id): collector.name for collector in Collector.objects.filter(id__in=collector_ids).only("id", "name")}
+    return list(dict.fromkeys(str(raw) for raw in ids if raw not in (None, "")))
 
 
 def _heartbeat_stale(updated_at):

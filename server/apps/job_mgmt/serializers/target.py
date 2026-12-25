@@ -16,7 +16,7 @@ from apps.job_mgmt.services.manual_target_secret import manual_secret_ready, man
 from apps.job_mgmt.services.resource_organizations import organization_ids
 from apps.job_mgmt.services.target_vault import describe_target_credential, describe_target_credentials, request_credential_actor
 from apps.job_mgmt.utils.i18n import serializer_message
-from apps.node_mgmt.models import CloudRegion
+from apps.module_link.cloud_regions import cloud_region_names
 
 _LOCAL_LOGIN = ("ssh_user", "ssh_password", "ssh_key_passphrase", "ssh_key_file", "winrm_user", "winrm_password")
 _SECRET_FIELDS = ("ssh_password", "ssh_key_passphrase", "winrm_password", "ssh_key_file")
@@ -85,7 +85,7 @@ class TargetSerializer(TeamSerializer):
         相较旧实现在 ``__init__`` 中无条件全表加载，仅在序列化时按需读取，
         校验未调用 ``to_representation`` 的场景（如内部批量 ``is_valid``）零开销。
         """
-        return {cr["id"]: cr["name"] for cr in CloudRegion.objects.all().values("id", "name")}
+        return cloud_region_names()
 
     def get_cloud_region_name(self, instance):
         """获取云区域名称"""

@@ -2,6 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { Form, Input, Modal, Select } from "antd";
+import { required } from "@/utils/formRules";
 import { useTranslation } from "@/utils/i18n";
 import GroupTreeSelect from "@/components/group-tree-select";
 import { useWikiApi } from "@/app/opspilot/api/wiki";
@@ -96,22 +97,13 @@ const WikiModifyModal: React.FC<WikiModifyModalProps> = ({
       }}
     >
       <Form form={form} layout="vertical">
-        <Form.Item
-          label={t("wiki.name")}
-          name="name"
-          rules={[{ required: true }]}
-        >
+        <Form.Item label={t("wiki.name")} name="name" rules={required()}>
           <Input />
         </Form.Item>
         <Form.Item
           label={t("common.organization")}
           name="team"
-          rules={[
-            {
-              required: true,
-              message: `${t("common.selectMsg")}${t("common.organization")}`,
-            },
-          ]}
+          rules={required(`${t("common.selectMsg")}${t("common.organization")}`)}
         >
           <GroupTreeSelect
             placeholder={`${t("common.selectMsg")}${t("common.organization")}`}
@@ -120,12 +112,7 @@ const WikiModifyModal: React.FC<WikiModifyModalProps> = ({
         <Form.Item
           label={t("wiki.llmModel")}
           name="llm_model"
-          rules={[
-            {
-              required: true,
-              message: `${t("common.selectMsg")}${t("wiki.llmModel")}`,
-            },
-          ]}
+          rules={required(`${t("common.selectMsg")}${t("wiki.llmModel")}`)}
           tooltip={t("wiki.llmModelTip")}
         >
           <Select

@@ -10,8 +10,7 @@ import {
 const root = process.cwd();
 const read = (relativePath: string) => readFileSync(path.join(root, relativePath), 'utf8');
 
-const createSource = read('src/app/job/(pages)/execution/cron-task/create/page.tsx');
-const editSource = read('src/app/job/(pages)/execution/cron-task/edit/page.tsx');
+const editor = read('src/app/job/(pages)/execution/cron-task/CronTaskEditor.tsx');
 const zh = JSON.parse(read('src/app/job/locales/zh.json'));
 const menu = JSON.parse(read('src/app/job/constants/menu.json'));
 
@@ -87,14 +86,12 @@ assert.deepEqual(dirtyScriptWithPlaybook, {
   templateType: 'script',
 });
 
-assert.match(createSource, /from '@\/app\/job\/utils\/scheduledTaskPayload'/);
-assert.match(editSource, /from '@\/app\/job\/utils\/scheduledTaskPayload'/);
-assert.match(createSource, /buildScheduledTaskTemplatePayload\(/);
-assert.match(editSource, /buildScheduledTaskTemplatePayload\(/);
-assert.match(editSource, /restoreScheduledTaskTemplateUi\(/);
-assert.match(editSource, /<Radio value="script">\{t\('job\.scriptExecution'\)\}<\/Radio>/);
+assert.match(editor, /from '@\/app\/job\/utils\/scheduledTaskPayload'/);
+assert.match(editor, /buildScheduledTaskTemplatePayload\(/);
+assert.match(editor, /restoreScheduledTaskTemplateUi\(/);
+assert.match(editor, /<Radio value="script">\{t\('job\.scriptExecution'\)\}<\/Radio>/);
 assert.doesNotMatch(
-  editSource,
+  editor,
   /task\.job_type === 'script'[\s\S]{0,180}task[\s\S]{0,40}\.playbook/,
 );
 

@@ -3,6 +3,7 @@
 from apps.cmdb.services import rack_placeable
 from apps.cmdb.services.rack_room import format_rack_location_label, parse_rack_location
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 SCOPE_ROOM = "room"
 SCOPE_RACK = "rack"
@@ -51,10 +52,7 @@ def model_asst_id(src_model: str, asst_id: str, dst_model: str) -> str:
 def _safe_int(value):
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _id_set(values) -> set[int]:

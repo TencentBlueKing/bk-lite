@@ -1,10 +1,11 @@
 """仪表盘场景组件轻量权限检查（不拉取拓扑正文）。"""
 
-from apps.cmdb.services.instance import InstanceManage
-from apps.cmdb.services.instance_identity import normalize_inst_uuid
+from django.apps import apps
+
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.module_link.instance_identity import normalize_inst_uuid
 from apps.operation_analysis.common.get_nats_source_data import build_nats_user_info
 
 _SCENE_PERMISSION_DEGRADED = "event=dashboard_scene_permission_degraded failed_stage=%s error_type=%s inst_uuid=%s"
@@ -34,6 +35,11 @@ def _topology_permission_code(request, inst_uuid: str, *, require_application_sy
     except BaseAppException:
         return "visible"
 
+    if not apps.is_installed("apps.cmdb"):
+        return "permission_denied"
+
+    from apps.cmdb.services.instance import InstanceManage
+
     try:
         instance = InstanceManage.query_entity_by_uuid(normalized)
     except Exception as exc:
@@ -48,10 +54,10 @@ def _topology_permission_code(request, inst_uuid: str, *, require_application_sy
         return "visible"
 
     try:
-        from apps.cmdb.nats.nats import _build_nats_permission_map, _normalize_permission_user
+        from apps.cmdb.services.context_permission import build_permission_map, normalize_permission_user
 
-        permission_map = _build_nats_permission_map(user_info, model_id=model_id)
-        user = _normalize_permission_user((user_info or {}).get("user"), domain=(user_info or {}).get("domain"))
+        permission_map = build_permission_map(user_info, model_id=model_id)
+        user = normalize_permission_user((user_info or {}).get("user"), domain=(user_info or {}).get("domain"))
         if permission_map is None or not InstanceManage._has_topology_view_permission(
             instance,
             permission_map,

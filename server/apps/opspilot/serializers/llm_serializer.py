@@ -207,11 +207,53 @@ class LLMSerializer(TeamSerializer, AuthSerializer):
         return mask_package_params(getattr(instance, "skill_package_params", None))
 
 
-class SkillPackageSerializer(AuthSerializer):
+class LLMSkillDetailSerializer(LLMSerializer):
+    llm_model_vendor_name = serializers.CharField(source="llm_model.vendor.name", read_only=True, default="")
+    llm_model_available = serializers.SerializerMethodField()
+
+    class Meta(LLMSerializer.Meta):
+        fields = [*LLMSerializer.Meta.fields, "llm_model_vendor_name", "llm_model_available"]
+
+    def get_llm_model_available(self, instance: LLMSkill) -> bool | None:
+        model = instance.llm_model
+        if model is None or model.vendor is None:
+            return None
+        return model.enabled and model.vendor.enabled
+
+
+class _CatalogAssetSerializer(AuthSerializer):
+    """技能包和内置工具的标签编辑不写回其他目录属性。"""
+
     permission_key = "tools"
-    variables = serializers.SerializerMethodField()
     display_name = serializers.SerializerMethodField()
     description_tr = serializers.SerializerMethodField()
+
+    def _get_language_loader(self):
+        request = self.context.get("request")
+        locale = "en"
+        if request and hasattr(request, "user") and request.user:
+            locale = getattr(request.user, "locale", "en") or "en"
+        return LanguageLoader(app="opspilot", default_lang=locale)
+
+    def _update_tags_only(self, instance: SkillPackage | SkillTools, validated_data):
+        if "system_tags" in self.initial_data and system_tags_removed(instance.system_tags, self.initial_data.get("system_tags")):
+            message = user_message(self.context.get("request"), "error.system_tags_not_removable", "系统标签不能删除", self._get_language_loader())
+            raise serializers.ValidationError({"system_tags": message})
+
+        update_fields = []
+        if "user_tags" in self.initial_data or "user_tags" in validated_data:
+            instance.user_tags = normalize_user_tags(self.initial_data.get("user_tags", validated_data.get("user_tags")))
+            update_fields.append("user_tags")
+        if not instance.is_build_in:
+            instance.system_tags = []
+            update_fields.append("system_tags")
+        if update_fields:
+            instance.save(update_fields=update_fields)
+        return instance
+
+
+class SkillPackageSerializer(_CatalogAssetSerializer):
+    variables = serializers.SerializerMethodField()
 
     class Meta:
         model = SkillPackage
@@ -259,44 +301,8 @@ class SkillPackageSerializer(AuthSerializer):
             "system_tags",
         ]
 
-    def _reject_removed_system_tags(self, instance):
-        if "system_tags" not in self.initial_data:
-            return
-        if not system_tags_removed(instance.system_tags, self.initial_data.get("system_tags")):
-            return
-        loader = self._get_language_loader()
-        request = self.context.get("request")
-        raise serializers.ValidationError(
-            {
-                "system_tags": user_message(
-                    request,
-                    "error.system_tags_not_removable",
-                    "系统标签不能删除",
-                    loader,
-                )
-            }
-        )
-
     def update(self, instance: SkillPackage, validated_data):
-        """技能包只改用户标签。分组不再决定谁能看见，提交的分组忽略。内置包的系统标签不能少。"""
-        self._reject_removed_system_tags(instance)
-        update_fields = []
-        if "user_tags" in self.initial_data or "user_tags" in validated_data:
-            instance.user_tags = normalize_user_tags(self.initial_data.get("user_tags", validated_data.get("user_tags")))
-            update_fields.append("user_tags")
-        if not instance.is_build_in:
-            instance.system_tags = []
-            update_fields.append("system_tags")
-        if update_fields:
-            instance.save(update_fields=update_fields)
-        return instance
-
-    def _get_language_loader(self):
-        request = self.context.get("request")
-        locale = "en"
-        if request and hasattr(request, "user") and request.user:
-            locale = getattr(request.user, "locale", "en") or "en"
-        return LanguageLoader(app="opspilot", default_lang=locale)
+        return self._update_tags_only(instance, validated_data)
 
     def get_display_name(self, instance: SkillPackage):
         loader = self._get_language_loader()
@@ -332,11 +338,7 @@ class SkillRequestLogSerializer(serializers.ModelSerializer):
         ]
 
 
-class SkillToolsSerializer(AuthSerializer):
-    permission_key = "tools"
-
-    description_tr = serializers.SerializerMethodField()
-    display_name = serializers.SerializerMethodField()
+class SkillToolsSerializer(_CatalogAssetSerializer):
     tools = serializers.SerializerMethodField()
     tags = serializers.SerializerMethodField()
 
@@ -375,24 +377,6 @@ class SkillToolsSerializer(AuthSerializer):
             mutable["user_tags"] = mutable.get("tags")
         return super().to_internal_value(mutable)
 
-    def _reject_removed_system_tags(self, instance: SkillTools):
-        if "system_tags" not in self.initial_data:
-            return
-        if not system_tags_removed(instance.system_tags, self.initial_data.get("system_tags")):
-            return
-        loader = self._get_language_loader()
-        request = self.context.get("request")
-        raise serializers.ValidationError(
-            {
-                "system_tags": user_message(
-                    request,
-                    "error.system_tags_not_removable",
-                    "系统标签不能删除",
-                    loader,
-                )
-            }
-        )
-
     def create(self, validated_data):
         validated_data["user_tags"] = normalize_user_tags(validated_data.get("user_tags"))
         validated_data["system_tags"] = []
@@ -401,14 +385,7 @@ class SkillToolsSerializer(AuthSerializer):
 
     def update(self, instance: SkillTools, validated_data):
         if instance.is_build_in:
-            self._reject_removed_system_tags(instance)
-            update_fields = []
-            if "user_tags" in self.initial_data or "user_tags" in validated_data:
-                instance.user_tags = normalize_user_tags(self.initial_data.get("user_tags", validated_data.get("user_tags")))
-                update_fields.append("user_tags")
-            if update_fields:
-                instance.save(update_fields=update_fields)
-            return instance
+            return self._update_tags_only(instance, validated_data)
 
         validated_data.pop("system_tags", None)
         validated_data.pop("tags", None)
@@ -423,61 +400,22 @@ class SkillToolsSerializer(AuthSerializer):
         user_tags = [str(tag) for tag in (instance.user_tags or []) if tag not in (None, "") and str(tag) not in system_tags]
         return system_tags + user_tags
 
-    def _get_language_loader(self):
-        """获取语言加载器，根据请求的用户语言设置"""
-        request = self.context.get("request")
-        locale = "en"  # 默认语言
-        if request and hasattr(request, "user") and request.user:
-            locale = getattr(request.user, "locale", "en") or "en"
-        return LanguageLoader(app="opspilot", default_lang=locale)
-
     def get_description_tr(self, instance: SkillTools):
-        """获取翻译后的工具集描述"""
-        loader = self._get_language_loader()
-
-        # 尝试从语言文件获取翻译，使用 name 作为 key
-        translated = loader.get(f"tools.{instance.name}.description")
-        if translated:
-            return translated
-
-        # fallback 到原始描述
-        return instance.description
+        translated = self._get_language_loader().get(f"tools.{instance.name}.description")
+        return translated or instance.description
 
     def get_display_name(self, instance: SkillTools):
-        """获取翻译后的工具集展示名称。
-
-        内置工具的 ``name`` 字段被当作 ID 使用（如 ``current_time``、``mysql``），
-        前端展示需要一个可读且支持中英文切换的名称。这里复用 language 目录下的
-        yaml 翻译映射（``tools.{name}.name``），未配置翻译时回退到 ``name``。
-        """
-        loader = self._get_language_loader()
-        translated = loader.get(f"tools.{instance.name}.name")
-        if translated:
-            return translated
-
-        # fallback 到原始 name（自定义 MCP 工具通常没有翻译映射）
-        return instance.name
+        translated = self._get_language_loader().get(f"tools.{instance.name}.name")
+        return translated or instance.name
 
     def get_tools(self, instance: SkillTools):
-        """获取翻译后的子工具列表（覆盖原始 tools 字段）"""
-        return self._get_translated_tools(instance)
-
-    def _get_translated_tools(self, instance: SkillTools):
-        """翻译子工具列表的通用方法"""
+        """只翻译副本中的描述，保留未配置翻译的自定义工具。"""
         loader = self._get_language_loader()
-        tools = instance.tools or []
         translated_tools = []
-
-        for tool in tools:
+        for tool in instance.tools or []:
             tool_name = tool.get("name", "")
-            original_description = tool.get("description", "")
-
-            # 尝试从语言文件获取子工具的翻译
-            # 翻译键格式: tools.{parent_tool_name}.tools.{sub_tool_name}.description
-            translated_description = loader.get(f"tools.{instance.name}.tools.{tool_name}.description")
-
-            translated_tool = tool.copy()
-            translated_tool["description"] = translated_description if translated_description else original_description
-            translated_tools.append(translated_tool)
-
+            translated = loader.get(f"tools.{instance.name}.tools.{tool_name}.description")
+            item = tool.copy()
+            item["description"] = translated or tool.get("description", "")
+            translated_tools.append(item)
         return translated_tools

@@ -8,6 +8,7 @@ from qcloud_cos.cos_comm import format_region
 
 from common.cmp.cloud_apis.base import PublicCloudManage
 from common.cmp.cloud_apis.constant import CloudResourceType, CloudType
+from common.cmp.cloud_apis.resource_apis.request_errors import log_request_failure
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
 from common.cmp.cloud_apis.resource_apis.resource_format.tce.tce_constant import (
     REDISTYPENAME,
@@ -354,6 +355,30 @@ client_mapping = {
 }
 
 
+def _cvm_monitor_data(driver, ids, start_time, end_time, *, include_load=False):
+    dimensions = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(ids)]
+    metrics = {"cpu": "cpu_usage", "memory": "mem_usage"}
+    if include_load:
+        metrics["load"] = "cpu_loadavg"
+
+    # 先完成该批请求。单一指标失败时仍保留其他指标。
+    raw = {}
+    for key, metric in metrics.items():
+        response = driver._request_monitor_data("qce/cvm", metric, dimensions, 300, start_time, end_time)
+        raw[key] = response["data"] if response["result"] else []
+
+    series = {key: driver.format_monitor_data(data, key) for key, data in raw.items()}
+    result = series["memory"]
+    for vm_id, values in series["cpu"].items():
+        result.setdefault(vm_id, values).update(values)
+        if not include_load:
+            # 既有接口使用 dick_data，仅 CPU 有值的实例附带该字段。
+            result[vm_id]["dick_data"] = []
+    for vm_id, values in series.get("load", {}).items():
+        result.setdefault(vm_id, values).update(values)
+    return result
+
+
 class CwTCE:
     def __init__(self, secret_id, secret_key, region_id, host="", **kwargs):
         self.secret_id = secret_id
@@ -380,6 +405,17 @@ class CwTCE:
         else:
             self.tce_ins.method_name = method_name
             return self.tce_ins
+
+
+def _submit_request(cloud, component, action, params, project=None):
+    try:
+        response = cloud.handle_call_request(component, action, params)
+    except TceCloudSDKException as error:
+        log_request_failure(action, error)
+        return {"result": False, "message": error.message}
+    if project is None:
+        return {"result": True}
+    return {"result": True, "data": project(response)}
 
 
 class TCE(PublicCloudManage):
@@ -730,12 +766,10 @@ class TCE(PublicCloudManage):
         placement = result.get("data")
         kwargs["placement"] = placement
         params = self._set_vm_params(**kwargs)
-        try:
-            resp = self.handle_call_request(ComponentCategory.CVM, CVMActionCategory.RunInstances, params)
-        except TceCloudSDKException as e:
-            logger.exception("create cvm failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.InstanceIdSet}
+        return _submit_request(
+            self, ComponentCategory.CVM, CVMActionCategory.RunInstances, params,
+            lambda resp: resp.InstanceIdSet,
+        )
 
     def _valid_vm_params(self, **kwargs):
         """
@@ -1172,12 +1206,10 @@ class TCE(PublicCloudManage):
                 vpc_tag.Value = cur_tag.get("value")
                 vpc_tag_list.append(vpc_tag)
             params["Tags"] = vpc_tag_list
-        try:
-            resp = self.handle_call_request(ComponentCategory.VPC, VPCActionCategory.CreateSubnet, params)
-        except TceCloudSDKException as e:
-            logger.exception("create subnet failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.Subnet.SubnetId}
+        return _submit_request(
+            self, ComponentCategory.VPC, VPCActionCategory.CreateSubnet, params,
+            lambda resp: resp.Subnet.SubnetId,
+        )
 
     def list_subnets(self, ids=None, **kwargs):
         """
@@ -1435,12 +1467,10 @@ class TCE(PublicCloudManage):
             "InternetMaxBandwidthOut": kwargs["bandwidth_size"],
             "InternetChargeType": charge_type_dict.get(kwargs["charge_type"]),
         }
-        try:
-            resp = self.handle_call_request(ComponentCategory.VPC, VPCActionCategory.AllocateAddresses, params)
-        except TceCloudSDKException as e:
-            logger.exception("create eip failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.AddressSet[0]}
+        return _submit_request(
+            self, ComponentCategory.VPC, VPCActionCategory.AllocateAddresses, params,
+            lambda resp: resp.AddressSet[0],
+        )
 
     def associate_address(self, **kwargs):
         """
@@ -1495,12 +1525,10 @@ class TCE(PublicCloudManage):
 
         """
         params = {"AddressIds": eip_id if isinstance(eip_id, list) else [eip_id]}
-        try:
-            resp = self.handle_call_request(ComponentCategory.VPC, VPCActionCategory.ReleaseAddresses, params)
-        except TceCloudSDKException as e:
-            logger.exception("release eip with vm failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp}
+        return _submit_request(
+            self, ComponentCategory.VPC, VPCActionCategory.ReleaseAddresses, params,
+            lambda resp: resp,
+        )
 
     def modify_eip_band_width(self, **kwargs):
         """
@@ -1532,12 +1560,10 @@ class TCE(PublicCloudManage):
         params = {"InquiryType": "INQUIRY_CBS_CONFIG"}
         if kwargs.get("disk_charge_type"):
             params["DiskChargeType"] = kwargs["disk_charge_type"]
-        try:
-            resp = self.handle_call_request(ComponentCategory.CBS, CBSActionCategory.DescribeDiskConfigQuota, params)
-        except TceCloudSDKException as e:
-            logger.exception("get disk type failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp}
+        return _submit_request(
+            self, ComponentCategory.CBS, CBSActionCategory.DescribeDiskConfigQuota, params,
+            lambda resp: resp,
+        )
 
     def get_storage_list(self, **kwargs):
         """
@@ -1862,26 +1888,9 @@ class TCE(PublicCloudManage):
             if end_time
             else before_five_minutes_time
         )
-        namespace = "qce/cvm"
-        period = 300
-        dimension = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(resource_id)]
-        cpu_metric_name = "cpu_usage"
-        memory_metric_name = "mem_usage"
-
-        cpu_result = self._request_monitor_data(namespace, cpu_metric_name, dimension, period, start_time, end_time)
-        cpu_monitor_data = cpu_result["data"] if cpu_result["result"] else []
-        memory_result = self._request_monitor_data(
-            namespace, memory_metric_name, dimension, period, start_time, end_time
-        )
-        mem_monitor_data = memory_result["data"] if memory_result["result"] else []
-
-        all_cpu_data = self.format_monitor_data(cpu_monitor_data, "cpu")
-        all_mem_data = self.format_monitor_data(mem_monitor_data, "memory")
-        for k, v in all_cpu_data.items():
-            all_mem_data.setdefault(k, v).update(v)
-            all_mem_data[k].update({"dick_data": []})
-        all_mem_data["result"] = True
-        return all_mem_data
+        result = _cvm_monitor_data(self, resource_id, start_time, end_time)
+        result["result"] = True
+        return result
 
     def get_load_monitor_data(self, **kwargs):
         """
@@ -1901,44 +1910,12 @@ class TCE(PublicCloudManage):
             return {"result": False, "message": "参数错误"}
         start_time = str(kwargs.get("StartTime", datetime.datetime.now() + datetime.timedelta(minutes=-10)))
         end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-5)))
-        namespace = "qce/cvm"
-        period = 300
-        vm_lists = []
-        for i in range(len(resource_id) // 10 + 1):
-            vm_lists.append(resource_id[i * 10 : (i + 1) * 10])
-        res = {}
-        for vm_list in vm_lists:
-            if not vm_list:
-                continue
-            dimension = [{"unInstanceId": vm_id} for vm_id in convert_param_to_list(vm_list)]
-            cpu_metric_name = "cpu_usage"
-            memory_metric_name = "mem_usage"
-            load_metric_name = "cpu_loadavg"
-
-            cpu_result = self._request_monitor_data(namespace, cpu_metric_name, dimension, period, start_time, end_time)
-            cpu_monitor_data = cpu_result["data"] if cpu_result["result"] else []
-
-            memory_result = self._request_monitor_data(
-                namespace, memory_metric_name, dimension, period, start_time, end_time
-            )
-            mem_monitor_data = memory_result["data"] if memory_result["result"] else []
-
-            load_result = self._request_monitor_data(
-                namespace, load_metric_name, dimension, period, start_time, end_time
-            )
-            load_monitor_data = load_result["data"] if load_result["result"] else []
-
-            all_cpu_data = self.format_monitor_data(cpu_monitor_data, "cpu")
-            all_mem_data = self.format_monitor_data(mem_monitor_data, "memory")
-            all_load_data = self.format_monitor_data(load_monitor_data, "load")
-            for k, v in all_cpu_data.items():
-                all_mem_data.setdefault(k, v).update(v)
-            for k, v in all_load_data.items():
-                all_mem_data.setdefault(k, v).update(v)
-            for k, v in all_mem_data.items():
-                res[k] = v
-
-        return {"result": True, "data": res}
+        result = {}
+        for start in range(0, len(resource_id), 10):
+            ids = resource_id[start : start + 10]
+            if ids:
+                result.update(_cvm_monitor_data(self, ids, start_time, end_time, include_load=True))
+        return {"result": True, "data": result}
 
     def _get_monitor_timestamp_list(self, period, start, end):
         """
@@ -2246,24 +2223,17 @@ class TCE(PublicCloudManage):
             "VpcId": kwargs.get("vpc"),
             "SubnetId": kwargs.get("subnet"),
         }
-        try:
-            resp = self.handle_call_request(ComponentCategory.CFS, CFSActionCategory.CreateCfsFileSystem, params)
-        except TceCloudSDKException as e:
-            logger.exception("create file system failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.FileSystemId}
+        return _submit_request(
+            self, ComponentCategory.CFS, CFSActionCategory.CreateCfsFileSystem, params,
+            lambda resp: resp.FileSystemId,
+        )
 
     def delete_file_system(self, fs_id):
         """
         Delete File System.
         """
         params = {"FileSystemId": fs_id}
-        try:
-            self.handle_call_request(ComponentCategory.CFS, CFSActionCategory.DeleteCfsFileSystem, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete file system failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CFS, CFSActionCategory.DeleteCfsFileSystem, params)
 
     def delete_mount_target(self, **kwargs):
         """
@@ -2541,12 +2511,10 @@ class TCE(PublicCloudManage):
             "InstanceName": kwargs.get("instance_name"),
             "ExclusterId": kwargs.get("excluster_id"),
         }
-        try:
-            resp = self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.CreateHourDCDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("create tdsql failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.InstanceIds}
+        return _submit_request(
+            self, ComponentCategory.DCDB, DCDBActionCategory.CreateHourDCDBInstance, params,
+            lambda resp: resp.InstanceIds,
+        )
 
     def list_db_params(self, ins_id):
         params = {"InstanceId": ins_id}
@@ -2624,30 +2592,15 @@ class TCE(PublicCloudManage):
             "InstanceIds": ins_ids,
             "Params": Params,
         }
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.InitDCDBInstances, params)
-        except TceCloudSDKException as e:
-            logger.exception("init database failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.InitDCDBInstances, params)
 
     def isolate_db_ins(self, ins_id):
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.IsolateHourDCDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("isolate database failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.IsolateHourDCDBInstance, params)
 
     def active_db_ins(self, ins_id):
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.ActiveHourDCDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("active database failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.ActiveHourDCDBInstance, params)
 
     def list_tdsql_instances(self, ids=None, **kwargs):
         """
@@ -2673,12 +2626,7 @@ class TCE(PublicCloudManage):
         Delete TDSQL.
         """
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.DestroyHourDCDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete tdsql failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.DestroyHourDCDBInstance, params)
 
     def list_tdsql_shards(self, ins_id):
         params = {"InstanceId": ins_id}
@@ -2770,12 +2718,7 @@ class TCE(PublicCloudManage):
         Delete a TDSQL account.
         """
         params = {"InstanceId": ins_id, "UserName": username, "Host": host}
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.DeleteAccount, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete tdsql account failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.DeleteAccount, params)
 
     def reset_tdsql_account_passwd(self, **kwargs):
         """
@@ -2797,12 +2740,7 @@ class TCE(PublicCloudManage):
             "Host": kwargs.get("host"),
             "Password": kwargs.get("password"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.DCDB, DCDBActionCategory.ResetAccountPassword, params)
-        except TceCloudSDKException as e:
-            logger.exception("reset tdsql account password failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.DCDB, DCDBActionCategory.ResetAccountPassword, params)
 
     def list_tdsql_slow_log_files(self, ins_id, shard_ins_id, log_type=4):
         """
@@ -3080,24 +3018,14 @@ class TCE(PublicCloudManage):
         isolate MARIADB instance.
         """
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.MARIADB, MARIADBActionCategory.IsolateHourDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("isolate mariadb instance failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.MARIADB, MARIADBActionCategory.IsolateHourDBInstance, params)
 
     def delete_mariadb_instance(self, ins_id):
         """
         Delete MARIADB instance.
         """
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.MARIADB, MARIADBActionCategory.DestroyHourDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete mariadb instance failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.MARIADB, MARIADBActionCategory.DestroyHourDBInstance, params)
 
     def create_mariadb_instance(self, **kwargs):
         """
@@ -3140,14 +3068,10 @@ class TCE(PublicCloudManage):
             "ExclusterId": kwargs.get("excluster_id"),
             "InstanceName": kwargs.get("instance_name"),
         }
-        try:
-            resp = self.handle_call_request(
-                ComponentCategory.MARIADB, MARIADBActionCategory.CreateHourDBInstance, params
-            )
-        except TceCloudSDKException as e:
-            logger.exception("create mariadb failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.InstanceIds}
+        return _submit_request(
+            self, ComponentCategory.MARIADB, MARIADBActionCategory.CreateHourDBInstance, params,
+            lambda resp: resp.InstanceIds,
+        )
 
     def list_mariadb_specs(self):
         try:
@@ -3292,36 +3216,24 @@ class TCE(PublicCloudManage):
             "ReplicasReadonly": kwargs.get("replicas_read_only"),
             "InstanceName": kwargs.get("instance_name"),
         }
-        try:
-            resp = self.handle_call_request(ComponentCategory.REDIS, RedisActionCategory.CreateInstances, params)
-        except TceCloudSDKException as e:
-            logger.exception("create redis failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.DealId}
+        return _submit_request(
+            self, ComponentCategory.REDIS, RedisActionCategory.CreateInstances, params,
+            lambda resp: resp.DealId,
+        )
 
     def reset_redis_password(self, ins_id, password):
         """
         Reset Redis password.
         """
         params = {"InstanceId": ins_id, "Password": password}
-        try:
-            self.handle_call_request(ComponentCategory.REDIS, RedisActionCategory.ResetPassword, params)
-        except TceCloudSDKException as e:
-            logger.exception("reset redis password failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.REDIS, RedisActionCategory.ResetPassword, params)
 
     def clear_redis_instance(self, ins_id, password):
         """
         clear a specific Redis instance.
         """
         params = {"InstanceId": ins_id, "Password": password}
-        try:
-            self.handle_call_request(ComponentCategory.REDIS, RedisActionCategory.ClearInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("clear redis instance failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.REDIS, RedisActionCategory.ClearInstance, params)
 
     def delete_redis_instance(self, ins_id):
         """
@@ -3333,12 +3245,7 @@ class TCE(PublicCloudManage):
         params = {
             "InstanceId": ins_id,
         }
-        try:
-            self.handle_call_request(ComponentCategory.REDIS, RedisActionCategory.DestroyPostpaidInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete redis failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.REDIS, RedisActionCategory.DestroyPostpaidInstance, params)
 
     def upgrade_redis_instance(self, **kwargs):
         try:
@@ -3379,12 +3286,7 @@ class TCE(PublicCloudManage):
         params = {
             "LoadBalancerIds": ins_ids,
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.DeleteLoadBalancer, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete load balancer failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.DeleteLoadBalancer, params)
 
     def list_lb_listener(self, ins_id):
         params = {
@@ -3414,12 +3316,7 @@ class TCE(PublicCloudManage):
             "Domain": kwargs.get("domain"),
             "Url": kwargs.get("url"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.RegisterTargets, params)
-        except TceCloudSDKException as e:
-            logger.exception("register targets to load balancer failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.RegisterTargets, params)
 
     def create_load_balancer(self, **kwargs):
         """
@@ -3501,24 +3398,17 @@ class TCE(PublicCloudManage):
             "listeners.n.certKey": kwargs.get("listeners_n_certKey"),
             "listeners.n.certName": kwargs.get("listeners_n_certName"),
         }
-        try:
-            res = self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.CreateLoadBalancerListeners, params)
-        except TceCloudSDKException as e:
-            logger.exception("create load balancer listeners failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": res.listenerIds}
+        return _submit_request(
+            self, ComponentCategory.CLB, CLBActionCategory.CreateLoadBalancerListeners, params,
+            lambda res: res.listenerIds,
+        )
 
     def delete_load_balancer_listeners(self, **kwargs):
         """
         删除监听器.
         """
         params = {"loadBalancerId": kwargs.get("ins_id"), "listenerId": kwargs.get("listener_id")}
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.DeleteLoadBalancerListeners, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete load balancer listener failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.DeleteLoadBalancerListeners, params)
 
     def modify_load_balancer_listener(self, **kwargs):
         """
@@ -3579,12 +3469,7 @@ class TCE(PublicCloudManage):
             "backends.n.instanceId": kwargs.get("backends_n_instanceId"),
             "backends.n.weight": kwargs.get("backends_n_weight"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.ModifyLoadBalancerBackends, params)
-        except TceCloudSDKException as e:
-            logger.exception(" modify load balancer backends failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.ModifyLoadBalancerBackends, params)
 
     def deregister_instances_from_load_balancer(self, **kwargs):
         """
@@ -3594,14 +3479,9 @@ class TCE(PublicCloudManage):
             "loadBalancerId": kwargs.get("ins_id"),
             "backends.n.instanceId": kwargs.get("backends_n_instanceId"),
         }
-        try:
-            self.handle_call_request(
-                ComponentCategory.CLB, CLBActionCategory.DeregisterInstancesFromLoadBalancer, params
-            )
-        except TceCloudSDKException as e:
-            logger.exception("deregister instances from load balancer failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(
+            self, ComponentCategory.CLB, CLBActionCategory.DeregisterInstancesFromLoadBalancer, params,
+        )
 
     def modify_load_balancer_attributes(self, **kwargs):
         """
@@ -3612,12 +3492,7 @@ class TCE(PublicCloudManage):
             "loadBalancerName": kwargs.get("load_balancer_name"),
             "domainPrefix": kwargs.get("domain_prefix"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.ModifyLoadBalancerAttributes, params)
-        except TceCloudSDKException as e:
-            logger.exception("modify load balancer attributes failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.ModifyLoadBalancerAttributes, params)
 
     def create_forward_load_balancer_seventh_layer_listeners(self, **kwargs):
         """
@@ -3680,12 +3555,7 @@ class TCE(PublicCloudManage):
             "ForwardType": kwargs.get("forward_type"),
             "RequestId": kwargs.get("request_id"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.ModifyRule, params)
-        except TceCloudSDKException as e:
-            logger.exception("modify rules failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.ModifyRule, params)
 
     def delete_rule(self, **kwargs):
         """
@@ -3699,12 +3569,7 @@ class TCE(PublicCloudManage):
             "Domain": kwargs.get("domain"),
             "RequestId": kwargs.get("request_id"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.CLB, CLBActionCategory.DeleteRule, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete rule failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CLB, CLBActionCategory.DeleteRule, params)
 
     # ---------------------- tke ------------------------------
 
@@ -3857,12 +3722,7 @@ class TCE(PublicCloudManage):
             "InstanceDeleteMode": kwargs.get("mode"),
             "ForceDelete": kwargs.get("force_delete"),
         }
-        try:
-            self.handle_call_request(ComponentCategory.TKE, TKEActionCategory.DeleteClusterInstances, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete TKE cluster node failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.TKE, TKEActionCategory.DeleteClusterInstances, params)
 
     def create_tke_cluster(self, **kwargs):
         """
@@ -3973,12 +3833,10 @@ class TCE(PublicCloudManage):
             "ExistedInstancesForNode": kwargs.get("existed_instances_for_node"),
             "InstanceDataDiskMountSettings": kwargs.get("instance_data_disk_mount_settings"),
         }
-        try:
-            resp = self.handle_call_request(ComponentCategory.TKE, TKEActionCategory.CreateCluster, params)
-        except TceCloudSDKException as e:
-            logger.exception("create TKE cluster failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.ClusterId}
+        return _submit_request(
+            self, ComponentCategory.TKE, TKEActionCategory.CreateCluster, params,
+            lambda resp: resp.ClusterId,
+        )
 
     def delete_tke_cluster(self, cluster_id, mode="terminate"):
         """
@@ -3992,12 +3850,7 @@ class TCE(PublicCloudManage):
                      value: terminate | retain
         """
         params = {"ClusterId": cluster_id, "InstanceDeleteMode": mode}
-        try:
-            self.handle_call_request(ComponentCategory.TKE, TKEActionCategory.DeleteCluster, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete TKE cluster failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.TKE, TKEActionCategory.DeleteCluster, params)
 
     def modify_cluster_attribute(self, cluster_id, **kwargs):
         """
@@ -4374,12 +4227,7 @@ class TCE(PublicCloudManage):
         Delete MongoDB.
         """
         params = {"InstanceId": ins_id}
-        try:
-            self.handle_call_request(ComponentCategory.MONGODB, MongoDBActionCategory.IsolateDBInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete tdsql failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.MONGODB, MongoDBActionCategory.IsolateDBInstance, params)
 
     def create_mongodb(self, **kwargs):
         """
@@ -4399,14 +4247,10 @@ class TCE(PublicCloudManage):
             "SubnetId": kwargs.get("subnet"),  # 私有网络下的子网ID，如果设置了 VpcId，则 SubnetId必填
             "Password": kwargs.get("password"),  # 实例密码
         }
-        try:
-            resp = self.handle_call_request(
-                ComponentCategory.MONGODB, MongoDBActionCategory.CreateDBInstanceHour, params
-            )
-        except TceCloudSDKException as e:
-            logger.exception("list k8s exists instance list failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True, "data": resp.InstanceIds}
+        return _submit_request(
+            self, ComponentCategory.MONGODB, MongoDBActionCategory.CreateDBInstanceHour, params,
+            lambda resp: resp.InstanceIds,
+        )
 
     # ************************************************ 裸金属服务器 BMS
     def list_bmss(self, ids=None, **kwargs):
@@ -4911,12 +4755,7 @@ class TCE(PublicCloudManage):
         params = {
             "InstanceIds": [ins_id],
         }
-        try:
-            self.handle_call_request(ComponentCategory.CKAFKA, CKAFKAActionCategory.DeleteInstance, params)
-        except TceCloudSDKException as e:
-            logger.exception("delete redis failed: %s" % e)
-            return {"result": False, "message": e.message}
-        return {"result": True}
+        return _submit_request(self, ComponentCategory.CKAFKA, CKAFKAActionCategory.DeleteInstance, params)
 
     def modify_ckafka_instance(self, **kwargs):
         try:

@@ -1,4 +1,8 @@
 import React from 'react';
+import type { SubGroupItem } from '@/types';
+
+export type { OriginOrganization, OriginSubGroupItem, SubGroupItem } from '@/types';
+
 export interface GroupItem {
   classification_name: string;
   classification_id: string;
@@ -91,11 +95,7 @@ export interface AttrFieldType {
   [key: string]: unknown;
 }
 
-export interface ModelIconItem {
-  icn: string | undefined;
-  model_id: string | undefined;
-  [key: string]: unknown;
-}
+export type { ModelIconItem } from '@/components/model-icons/resolver';
 export interface ColumnItem {
   title: string;
   headerTitle?: React.ReactNode;
@@ -109,31 +109,11 @@ export interface UserItem {
   username: string;
   [key: string]: unknown;
 }
-export interface SubGroupItem {
-  value?: string;
-  label?: string;
-  children?: Array<SubGroupItem>;
-}
 export interface Organization {
   id: string;
   name: string;
   value?: string;
   children: Array<SubGroupItem>;
-  [key: string]: unknown;
-}
-
-export interface OriginSubGroupItem {
-  id: string;
-  name: string;
-  parentId: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-}
-export interface OriginOrganization {
-  id: string;
-  name: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
   [key: string]: unknown;
 }
 
@@ -204,40 +184,6 @@ export interface AttrLike {
 
 // 属性 option 联合类型
 export type AttrOption = EnumList[] | StrAttrOption | TimeAttrOption | IntAttrOption | TableAttrOption | TagAttrOption | Record<string, unknown>;
-
-export interface CredentialListItem {
-  classification_name: string;
-  classification_id: string;
-  list: CredentialChildItem[];
-}
-
-export interface CredentialChildItem {
-  model_id: string;
-  model_name: string;
-  assoModelIds: string[];
-  attrs: AttrFieldType[];
-}
-
-export interface AssoInstItem {
-  key: string;
-  label: string;
-  model_asst_id: string;
-  children: React.ReactElement;
-  [key: string]: unknown;
-}
-
-export interface AssoDetailItem {
-  asst_id: string;
-  src_model_id: string;
-  src_model_name?: string;
-  src_model_icn?: string;
-  model_asst_id: string;
-  dst_model_id: string;
-  dst_model_name?: string;
-  dst_model_icn?: string;
-  inst_list: InstDetail[];
-  [key: string]: unknown;
-}
 
 export interface CrentialsAssoInstItem {
   key: string;

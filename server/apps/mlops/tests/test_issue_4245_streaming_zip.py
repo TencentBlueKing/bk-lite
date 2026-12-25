@@ -4,6 +4,7 @@ import zipfile
 import pytest
 
 from apps.mlops.tasks import image_classification as image_task
+from apps.mlops.tasks import image_publication
 from apps.mlops.tasks import object_detection as object_task
 
 pytestmark = pytest.mark.unit
@@ -45,7 +46,7 @@ class _FakeFieldFile:
         return stream
 
 
-def _patch_storage(monkeypatch, module):
+def _patch_storage(monkeypatch):
     uploaded = {}
 
     class _FakeStorage:
@@ -66,7 +67,7 @@ def _patch_storage(monkeypatch, module):
         def url(self, path):
             return f"https://storage.invalid/{path}"
 
-    monkeypatch.setattr(module, "MinioBackend", _FakeStorage)
+    monkeypatch.setattr(image_publication, "MinioBackend", _FakeStorage)
     return uploaded
 
 
@@ -111,7 +112,7 @@ def test_image_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
         return data
 
     monkeypatch.setattr(ImageClassificationTrainData.objects, "get", fake_get)
-    uploaded = _patch_storage(monkeypatch, image_task)
+    uploaded = _patch_storage(monkeypatch)
 
     result = image_task.publish_dataset_release_async.run(release.id, *(data.id for data in train_data))
 
@@ -164,7 +165,7 @@ def test_object_publish_streams_each_source_zip_in_bounded_chunks(monkeypatch):
         return data
 
     monkeypatch.setattr(ObjectDetectionTrainData.objects, "get", fake_get)
-    uploaded = _patch_storage(monkeypatch, object_task)
+    uploaded = _patch_storage(monkeypatch)
 
     result = object_task.publish_dataset_release_async.run(release.id, *(data.id for data in train_data))
 

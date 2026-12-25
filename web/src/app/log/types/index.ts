@@ -1,5 +1,20 @@
 import React from 'react';
 import { Dayjs } from 'dayjs';
+import type { Organization } from '@/types';
+
+export type {
+  CascaderItem,
+  Organization,
+  OriginOrganization,
+  OriginSubGroupItem,
+  Pagination,
+  SubGroupItem,
+  TabItem,
+  TimeLineItem,
+  TimeSelectorDefaultValue,
+  TimeValuesProps,
+  ViewQueryKeyValuePairs
+} from '@/types';
 
 export interface ColumnItem {
   title: string;
@@ -33,12 +48,6 @@ export interface ModalRef {
   showModal: (config: ModalConfig) => void;
 }
 
-export interface CascaderItem {
-  label: string;
-  value: string | number;
-  children: CascaderItem[];
-}
-
 export interface TreeItem {
   title: React.ReactElement | string;
   key: string | number;
@@ -53,42 +62,6 @@ export interface UserItem {
   [key: string]: unknown;
 }
 
-export interface Organization {
-  id: string;
-  name: string;
-  label?: string;
-  value?: string;
-  children: Array<SubGroupItem>;
-  [key: string]: unknown;
-}
-
-export interface SubGroupItem {
-  value?: string;
-  label?: string;
-  children?: Array<SubGroupItem>;
-}
-
-export interface OriginSubGroupItem {
-  id: string;
-  name: string;
-  parentId: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-}
-export interface OriginOrganization {
-  id: string;
-  name: string;
-  subGroupCount: number;
-  subGroups: Array<OriginSubGroupItem>;
-  [key: string]: unknown;
-}
-export interface TabItem {
-  key: string;
-  label: string;
-  name?: string;
-  children?: React.ReactElement | string;
-}
-
 export interface ChartData {
   time: number;
   value: number;
@@ -100,30 +73,9 @@ export interface SegmentedItem {
   value: string;
 }
 
-export interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
-
 export interface TableDataItem {
   id?: number | string;
   [key: string]: any;
-}
-
-export interface TimeSelectorDefaultValue {
-  selectValue: number | null;
-  rangePickerVaule: [Dayjs, Dayjs] | null;
-}
-
-export interface TimeLineItem {
-  color: string;
-  children: React.ReactElement;
-}
-
-export interface ViewQueryKeyValuePairs {
-  keys: string[];
-  values: string[];
 }
 
 export interface ModalProps {
@@ -140,10 +92,13 @@ export interface BasicBarChartProps {
   onXRangeChange?: (arr: [Dayjs, Dayjs]) => void;
 }
 
-export interface DashboardBarChartProps {
+export interface DashboardWidgetProps {
   rawData: any;
   loading?: boolean;
   config?: any;
+}
+
+export interface DashboardChartProps extends DashboardWidgetProps {
   onReady?: (ready: boolean) => void;
 }
 
@@ -151,11 +106,6 @@ export interface HexagonData {
   name: string;
   description: React.ReactNode | string;
   fill: string;
-}
-
-export interface TimeValuesProps {
-  timeRange: number[];
-  originValue: number | null;
 }
 
 export interface CardItem {

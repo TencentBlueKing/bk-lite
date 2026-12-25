@@ -1,4 +1,5 @@
 'use client';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import { Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -148,10 +149,7 @@ const VariablesTable: React.FC<VariablesTableProps> = ({
   }, [conditionRefs, displayFields, groupBy, t]);
 
   const variableColumns: ColumnsType<VariableItem> = [
-    {
-      title: t('monitor.events.variableName'),
-      dataIndex: 'variable',
-      key: 'variable',
+    recordColumn('variable', t('monitor.events.variableName'), {
       width: '44%',
       ellipsis: true,
       render: (text: string) => (
@@ -160,13 +158,10 @@ const VariablesTable: React.FC<VariablesTableProps> = ({
           className="w-full truncate font-mono text-[var(--color-primary)]"
         />
       )
-    },
-    {
-      title: t('common.description'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    recordColumn('description', t('common.description'), {
       ellipsis: true
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'action',

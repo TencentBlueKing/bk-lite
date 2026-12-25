@@ -4,6 +4,7 @@ from django.db import transaction
 from django.db.models import Max
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.models import MonitorPlugin
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
 from apps.monitor.models.monitor_object import MonitorObject
@@ -244,11 +245,7 @@ def export_metric_catalog(*, plugin_id, object_id, include_self_monitor=False):
         exported.append(
             {
                 "metric_group": metric.metric_group.name if metric.metric_group_id else "",
-                "name": metric.name,
-                "display_name": metric.display_name,
-                "query": metric.query,
-                "unit": metric.unit,
-                "data_type": metric.data_type,
+                **pick_attrs(metric, "name", "display_name", "query", "unit", "data_type"),
                 "description": metric.description or "",
                 "dimensions": metric.dimensions or [],
             }

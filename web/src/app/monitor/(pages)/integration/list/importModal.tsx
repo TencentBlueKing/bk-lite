@@ -1,7 +1,8 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, { useState, forwardRef, useImperativeHandle } from 'react';
-import { Button, message, Upload } from 'antd';
+import { message, Upload } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useIntegrationApi from '@/app/monitor/api/integration';
@@ -78,18 +79,12 @@ const ImportModal = forwardRef<ModalRef, ModalConfig>(({ onSuccess }, ref) => {
         visible={groupVisible}
         onCancel={handleCancel}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              disabled={!parsedData}
-              loading={confirmLoading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            handleSubmit,
+            handleCancel,
+            { disabled: !parsedData, loading: confirmLoading }
+          )
         }
       >
         <Dragger

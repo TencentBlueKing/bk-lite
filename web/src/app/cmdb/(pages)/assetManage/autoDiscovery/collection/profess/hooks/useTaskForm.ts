@@ -6,8 +6,7 @@ import { CYCLE_OPTIONS } from '@/app/cmdb/constants/professCollection';
 import dayjs from 'dayjs';
 import { useAssetManageStore } from '@/app/cmdb/store';
 
-interface UseTaskFormProps {
-  modelId: string;
+export interface UseTaskFormProps {
   editId?: number | null;
   onSuccess?: () => void;
   onClose: () => void;
@@ -42,6 +41,7 @@ export const getCleanupFormValues = (data: any) => ({
 });
 
 export const useTaskForm = ({
+  initialValues,
   editId,
   onSuccess,
   onClose,
@@ -76,7 +76,6 @@ export const useTaskForm = ({
     try {
       setLoading(true);
       const data = await collectApi.getCollectDetail(id.toString());
-      // console.log('test2.5:getCollectDetail', data.cycle_value_type);
       useAssetManageStore.getState().setScanCycleType(data.cycle_value_type || null);
       const cycleFields = getCycleFormValues(data);
       const cleanupFields = getCleanupFormValues(data);
@@ -104,7 +103,6 @@ export const useTaskForm = ({
       setSubmitLoading(true);
       const params = formatValues(values);
       if (editId) {
-        // console.log('test2.3', params.scan_cycle.value_type);
         if (params.scan_cycle.value_type === "cycle") {
           await collectApi.updateCollect(editId.toString(), params);
           message.success(t('successfullyModified'));
@@ -134,6 +132,7 @@ export const useTaskForm = ({
   }, [collectApi, editId, formatValues, onClose, onSuccess, afterSubmitSuccess, t]);
 
   return {
+    initialValues,
     form,
     loading,
     submitLoading,

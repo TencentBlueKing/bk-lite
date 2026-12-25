@@ -1,5 +1,4 @@
 import pytest
-from django.db import connection
 
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material
 from apps.opspilot.services.wiki.page_service import edit_page
@@ -17,26 +16,15 @@ def _page(kb, title, body="", page_type="concept"):
     return create_manual_page(kb, page_type=page_type, title=title, body=body, created_by="u")
 
 
-def _capture_for_update_queries(request_call):
-    queries = []
-
-    def capture(execute, sql, params, many, context):
-        normalized = " ".join(sql.lower().split())
-        if "for update" in normalized:
-            queries.append(normalized)
-        return execute(sql, params, many, context)
-
-    with connection.execute_wrapper(capture):
-        response = request_call()
-    return response, queries
+def _write_identity(kb):
+    kb.refresh_from_db()
+    return {"base_generation_id": kb.active_generation_id, "structure_version": kb.active_structure_revision.revision_no}
 
 
-def _assert_kb_locked_before_page(kb, page, queries):
-    kb_table = kb._meta.db_table.lower()
-    page_table = page._meta.db_table.lower()
-    kb_lock = next(index for index, sql in enumerate(queries) if kb_table in sql)
-    page_lock = next(index for index, sql in enumerate(queries) if page_table in sql)
-    assert kb_lock < page_lock, queries
+def _archive(page):
+    from apps.opspilot.services.wiki.directory_service import archive_pages
+
+    return archive_pages(page.knowledge_base, page_ids=[page.pk], **_write_identity(page.knowledge_base))
 
 
 @pytest.mark.django_db
@@ -45,11 +33,6 @@ def test_create_page_endpoint_runs_incremental_maintenance(monkeypatch, api_clie
 
     kb = _kb()
     target = _page(kb, "Target")
-
-    def fail_full_rebuild(*args, **kwargs):
-        raise AssertionError("page create must not run full relation rebuild")
-
-    monkeypatch.setattr("apps.opspilot.services.wiki.cascade_service.rebuild_relations", fail_full_rebuild)
 
     response = api_client.post(
         "/api/v1/opspilot/wiki_mgmt/page/",
@@ -64,7 +47,8 @@ def test_create_page_endpoint_runs_incremental_maintenance(monkeypatch, api_clie
 
     assert response.status_code in (200, 201), response.content
     source_id = response.json()["data"]["id"]
-    assert PageRelation.objects.filter(from_page_id=source_id, to_page=target, relation_type="reference").exists()
+    kb.refresh_from_db()
+    assert PageRelation.objects.filter(generation=kb.active_generation, from_page_id=source_id, to_page=target, relation_type="reference").exists()
 
 
 @pytest.mark.django_db
@@ -197,14 +181,14 @@ def test_save_answer_endpoint_requires_source_conversation(api_client):
 
 
 @pytest.mark.django_db
-def test_delete_page_endpoint_cleans_incremental_state(monkeypatch, api_client):
+def test_delete_page_endpoint_cleans_incremental_state(api_client):
     from apps.opspilot.models import BuildRecord, CheckItem, PageRelation
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
 
     kb = _kb()
     target = _page(kb, "Target")
     source = _page(kb, "Source", body="See [[Target]].")
-    rebuild_relations(kb)
+    kb.refresh_from_db()
+    old_generation_id = kb.active_generation_id
     build = BuildRecord.objects.create(
         knowledge_base=kb,
         trigger="material",
@@ -219,36 +203,44 @@ def test_delete_page_endpoint_cleans_incremental_state(monkeypatch, api_client):
         related={"pages": [source.id, target.id]},
     )
 
-    def fail_full_rebuild(*args, **kwargs):
-        raise AssertionError("page delete must not run full relation rebuild")
-
-    monkeypatch.setattr("apps.opspilot.services.wiki.cascade_service.rebuild_relations", fail_full_rebuild)
-
-    response = api_client.delete(f"/api/v1/opspilot/wiki_mgmt/page/{target.id}/")
+    identity = _write_identity(kb)
+    response = api_client.delete(
+        f"/api/v1/opspilot/wiki_mgmt/page/{target.id}/?base_generation_id={identity['base_generation_id']}"
+        f"&structure_version={identity['structure_version']}"
+    )
 
     assert response.status_code == 200, response.content
-    assert not PageRelation.objects.filter(from_page=source, to_page_id=target.id).exists()
-    assert CheckItem.objects.filter(
-        knowledge_base=kb,
-        check_type="broken_relation",
-        related__pages__contains=[source.id],
-        status="auto_resolved",
-        related__resolution__action="automatic_maintenance",
-    ).exists()
+    kb.refresh_from_db()
+    target.refresh_from_db()
+    assert target.status == "archived"
+    assert kb.active_generation_id != old_generation_id
+    assert not PageRelation.objects.filter(generation=kb.active_generation, from_page=source, to_page=target).exists()
+    assert PageRelation.objects.filter(generation_id=old_generation_id, from_page=source, to_page=target).exists()
+    assert BuildRecord.objects.filter(knowledge_base=kb, trigger="page_archive", status="success", affected_pages=[target.id]).exists()
 
     build.refresh_from_db()
     check.refresh_from_db()
-    assert build.affected_pages == [source.id]
-    assert check.related["pages"] == [source.id]
+    assert build.affected_pages == [source.id, target.id]
+    assert check.related["pages"] == [source.id, target.id]
+
+
+def _invalidate_sole_source(kb, page, wiki_factory):
+    from apps.opspilot.models import PageEvidence
+    from apps.opspilot.services.wiki.update_service import handle_material_deletion
+
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    PageEvidence.objects.create(page=page, material=material, material_version=material.current_version)
+    handle_material_deletion(material)
 
 
 @pytest.mark.django_db
-def test_page_list_can_filter_by_status(api_client):
-    kb = _kb()
+def test_page_list_can_filter_by_status(api_client, wiki_factory):
+    kb = wiki_factory.bootstrapped_knowledge_base()
     active = _page(kb, "Active")
     invalid = _page(kb, "Invalid")
-    invalid.status = "source_invalid"
-    invalid.save(update_fields=["status"])
+    _invalidate_sole_source(kb, invalid, wiki_factory)
+    # 模拟兼容状态漂移，活动成员仍以该代快照为准。
+    KnowledgePage.objects.filter(pk=active.pk).update(status="source_invalid")
 
     response = api_client.get(f"/api/v1/opspilot/wiki_mgmt/page/?knowledge_base={kb.id}&status=source_invalid")
 
@@ -260,15 +252,21 @@ def test_page_list_can_filter_by_status(api_client):
 
 
 @pytest.mark.django_db
-def test_page_list_default_returns_active_only_and_explicit_filters_include_other_states(api_client):
-    kb = _kb()
+def test_page_list_default_returns_active_only_and_explicit_filters_include_other_states(api_client, wiki_factory):
+    from apps.opspilot.services.wiki.directory_service import archive_pages
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
     active = _page(kb, "Active")
     invalid = _page(kb, "Invalid")
     archived = _page(kb, "Archived")
-    invalid.status = "source_invalid"
-    invalid.save(update_fields=["status"])
-    archived.status = "archived"
-    archived.save(update_fields=["status"])
+    _invalidate_sole_source(kb, invalid, wiki_factory)
+    kb.refresh_from_db()
+    archive_pages(
+        kb,
+        page_ids=[archived.pk],
+        base_generation_id=kb.active_generation_id,
+        structure_version=kb.active_structure_revision.revision_no,
+    )
 
     default_response = api_client.get(f"/api/v1/opspilot/wiki_mgmt/page/?knowledge_base={kb.id}")
 
@@ -321,68 +319,61 @@ def test_archived_page_cannot_be_edited_or_version_restored(api_client):
 
 
 @pytest.mark.django_db
-def test_archived_page_can_be_restored_to_active(monkeypatch, api_client):
+def test_archived_page_can_be_restored_to_active(api_client):
     kb = _kb()
     page = _page(kb, "Archived")
-    page.status = "archived"
-    page.save(update_fields=["status"])
-    cascades = []
+    _archive(page)
+    page.refresh_from_db()
+    assert page.status == "archived"
 
-    def fake_cascade(knowledge_base, affected_page_ids=None, event="build", **kwargs):
-        cascades.append((knowledge_base.id, affected_page_ids, event))
-
-    monkeypatch.setattr("apps.opspilot.viewsets.wiki_page_view.cascade", fake_cascade)
-
-    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/")
+    response = api_client.post(
+        f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/", _write_identity(kb), format="json"
+    )
 
     assert response.status_code == 200, response.content
-    assert response.json()["data"]["status"] == "active"
+    assert response.json()["data"]["page"]["status"] == "active"
     page.refresh_from_db()
+    kb.refresh_from_db()
     assert page.status == "active"
-    assert cascades == [(kb.id, [page.id], "page_restore_archive")]
+    assert kb.active_generation.page_members.filter(page=page).exists()
+    assert BuildRecord.objects.filter(knowledge_base=kb, trigger="page_restore_archive", status="success").exists()
 
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("operation", ["delete", "batch_delete", "restore_archive"])
-def test_page_lifecycle_locks_knowledge_base_before_pages(monkeypatch, api_client, operation):
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        lambda knowledge_base, affected_page_ids, event, **kwargs: {
-            "status": "success",
-            "event": event,
-            "affected_page_ids": list(affected_page_ids),
-            "stages": {},
-        },
-    )
+def test_page_lifecycle_rejects_stale_generation(api_client, operation):
     kb = _kb()
-    page = _page(kb, f"Lock order {operation}")
+    page = _page(kb, f"Stale generation {operation}")
     if operation == "restore_archive":
-        page.status = "archived"
-        page.save(update_fields=["status", "updated_at"])
+        _archive(page)
+    stale_identity = _write_identity(kb)
+    _page(kb, f"Next generation {operation}")
+    current_identity = _write_identity(kb)
+    page.refresh_from_db()
+    original_status = page.status
 
     if operation == "delete":
-
-        def request_call():
-            return api_client.delete(f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/")
+        response = api_client.delete(
+            f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/"
+            f"?base_generation_id={stale_identity['base_generation_id']}&structure_version={stale_identity['structure_version']}"
+        )
 
     elif operation == "batch_delete":
-
-        def request_call():
-            return api_client.post(
-                "/api/v1/opspilot/wiki_mgmt/page/batch_delete/",
-                {"knowledge_base": kb.id, "ids": [page.id]},
-                format="json",
-            )
+        response = api_client.post(
+            "/api/v1/opspilot/wiki_mgmt/page/batch_delete/",
+            {"knowledge_base": kb.id, "ids": [page.id], **stale_identity},
+            format="json",
+        )
 
     else:
+        response = api_client.post(
+            f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/", stale_identity, format="json"
+        )
 
-        def request_call():
-            return api_client.post(f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/")
-
-    response, queries = _capture_for_update_queries(request_call)
-
-    assert response.status_code == 200, response.content
-    _assert_kb_locked_before_page(kb, page, queries)
+    assert response.status_code == 409, response.content
+    page.refresh_from_db()
+    assert page.status == original_status
+    assert _write_identity(kb) == current_identity
 
 
 @pytest.mark.django_db
@@ -403,9 +394,8 @@ def test_page_list_can_filter_by_title_and_type(api_client):
 
 
 @pytest.mark.django_db
-def test_batch_delete_pages_deletes_current_kb_selection_and_cleans_incremental_state(monkeypatch, api_client):
+def test_batch_delete_pages_archives_current_kb_selection_in_new_generation(api_client):
     from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, PageRelation
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
 
     kb = _kb()
     other_kb = _kb()
@@ -416,7 +406,8 @@ def test_batch_delete_pages_deletes_current_kb_selection_and_cleans_incremental_
     for page in [invalid_one, invalid_two, other_invalid]:
         page.status = "source_invalid"
         page.save(update_fields=["status"])
-    rebuild_relations(kb)
+    kb.refresh_from_db()
+    old_generation_id = kb.active_generation_id
     build = BuildRecord.objects.create(
         knowledge_base=kb,
         trigger="material_delete",
@@ -434,30 +425,28 @@ def test_batch_delete_pages_deletes_current_kb_selection_and_cleans_incremental_
         },
     )
 
-    def fail_full_rebuild(*args, **kwargs):
-        raise AssertionError("batch page delete must not run full relation rebuild")
-
-    monkeypatch.setattr("apps.opspilot.services.wiki.cascade_service.rebuild_relations", fail_full_rebuild)
-
     response = api_client.post(
         "/api/v1/opspilot/wiki_mgmt/page/batch_delete/",
-        {"knowledge_base": kb.id, "ids": [invalid_one.id, invalid_two.id, other_invalid.id, 999999]},
+        {"knowledge_base": kb.id, "ids": [invalid_one.id, invalid_two.id], **_write_identity(kb)},
         format="json",
     )
 
     assert response.status_code == 200, response.content
     data = response.json()["data"]
     assert data["deleted"] == 2
-    assert data["skipped"] == 2
-    assert data["skipped_ids"] == [other_invalid.id, 999999]
-    assert not KnowledgePage.objects.filter(id__in=[invalid_one.id, invalid_two.id]).exists()
+    assert data["changed"] == 2
+    assert KnowledgePage.objects.filter(id__in=[invalid_one.id, invalid_two.id], status="archived").count() == 2
     assert KnowledgePage.objects.filter(id=other_invalid.id).exists()
-    assert not PageRelation.objects.filter(to_page_id__in=[invalid_one.id, invalid_two.id]).exists()
+    kb.refresh_from_db()
+    assert not kb.active_generation.page_members.filter(page_id__in=[invalid_one.id, invalid_two.id]).exists()
+    assert not PageRelation.objects.filter(generation=kb.active_generation, to_page_id__in=[invalid_one.id, invalid_two.id]).exists()
+    assert PageRelation.objects.filter(generation_id=old_generation_id, to_page_id__in=[invalid_one.id, invalid_two.id]).exists()
+    assert BuildRecord.objects.filter(knowledge_base=kb, trigger="page_archive", status="success").exists()
 
     build.refresh_from_db()
     check.refresh_from_db()
-    assert build.affected_pages == [source.id]
-    assert check.related["pages"] == []
+    assert build.affected_pages == [source.id, invalid_one.id, invalid_two.id]
+    assert check.related["pages"] == [invalid_one.id, invalid_two.id]
 
 
 @pytest.mark.django_db
@@ -901,17 +890,21 @@ def test_build_record_retry_dispatches_rebuild_with_original_record(monkeypatch,
     response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.id}/retry/")
 
     assert response.status_code == 200, response.content
-    assert delayed == [(kb.id, None, "testuser", record.id)]
     record.refresh_from_db()
+    kb.refresh_from_db()
+    identity = record.inputs["task_identity"]
+    assert delayed == [(kb.id, None, "testuser", record.id, None, identity)]
+    assert identity["source_fingerprints"] == []
+    assert identity["base_generation_id"] == kb.active_generation_id
     assert record.status == "running"
     assert record.stage == "queued"
     assert record.errors == []
 
 
 @pytest.mark.django_db
-def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_client):
+def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_client, wiki_factory):
     kb = _kb()
-    material = Material.objects.create(
+    material = wiki_factory.ready_material(
         knowledge_base=kb,
         name="updated.md",
         material_type="text",
@@ -934,9 +927,50 @@ def test_build_record_retry_dispatches_material_update_task(monkeypatch, api_cli
     response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.id}/retry/")
 
     assert response.status_code == 200, response.content
-    assert delayed == [(material.id, None, "testuser")]
+    assert len(delayed) == 1
+    assert delayed[0][:4] == (material.id, None, "testuser", material.classification_root_id)
+    assert delayed[0][4]["source_fingerprints"] == [
+        {
+            "material_id": material.id,
+            "material_version_id": material.current_version_id,
+            "content_hash": material.content_hash,
+            "source_identity": material.source_identity,
+        }
+    ]
     material.refresh_from_db()
-    assert material.status == "building"
+    assert material.status == "updated"  # 投递完成时，worker 尚未处理新版本。
+
+
+@pytest.mark.django_db
+def test_build_record_retry_rejects_incomplete_source_identity(api_client, monkeypatch):
+    kb = _kb()
+    material = Material.objects.create(knowledge_base=kb, name="pending.md", material_type="text", status="updated")
+    record = BuildRecord.objects.create(knowledge_base=kb, trigger="material_update", status="failed", inputs={"material_id": material.pk})
+    monkeypatch.setattr("apps.opspilot.tasks.wiki_propose_update_task.delay", lambda *args: pytest.fail("unexpected dispatch"))
+
+    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.pk}/retry/")
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "source_identity_incomplete"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("worker_started", [False, True])
+def test_rebuild_retry_dispatch_failure_only_compensates_queued_record(monkeypatch, api_client, worker_started):
+    record = BuildRecord.objects.create(knowledge_base=_kb(), trigger="rebuild", status="failed", stage="failed")
+
+    def fail_dispatch(*args):
+        if worker_started:
+            BuildRecord.objects.filter(pk=record.pk).update(stage="generating")
+        raise RuntimeError("broker unavailable")
+
+    monkeypatch.setattr("apps.opspilot.tasks.wiki_rebuild_kb_task.delay", fail_dispatch)
+    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/build_record/{record.pk}/retry/")
+
+    assert response.status_code == 503
+    assert response.json()["code"] == "task_dispatch_failed"
+    record.refresh_from_db()
+    assert (record.status, record.stage) == (("running", "generating") if worker_started else ("failed", "failed"))
 
 
 @pytest.mark.django_db
@@ -956,83 +990,54 @@ def test_decision_record_original_retry_requires_maintenance_endpoint(api_client
 
 
 @pytest.mark.django_db
-def test_page_delete_commits_lifecycle_and_records_retryable_partial_when_cascade_raises(
+def test_page_archive_rolls_back_when_generation_publish_fails(
     monkeypatch,
     api_client,
 ):
+    from apps.opspilot.services.wiki.directory_service import DirectoryServiceError
+
     kb = _kb()
     page = _page(kb, "Delete safely")
-
-    def fail_cascade(*args, **kwargs):
-        raise RuntimeError("maintenance unavailable")
+    identity = _write_identity(kb)
 
     monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        fail_cascade,
+        "apps.opspilot.services.wiki.directory_service.mark_generation_ready",
+        lambda *args, **kwargs: (_ for _ in ()).throw(DirectoryServiceError("generation_unavailable", "generation unavailable")),
     )
 
-    response = api_client.delete(f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/")
-
-    assert response.status_code == 200, response.content
-    assert not KnowledgePage.objects.filter(pk=page.id).exists()
-    record = BuildRecord.objects.get(knowledge_base=kb, trigger="page_delete")
-    assert record.status == "partial"
-    assert record.maintenance["affected_page_ids"] == [page.id]
-    assert record.maintenance["deleted_titles"] == ["Delete safely"]
-
-    retry_calls = []
-
-    def retry_cascade(knowledge_base, affected_page_ids, event, **kwargs):
-        retry_calls.append((list(affected_page_ids), event, kwargs))
-        return {
-            "status": "success",
-            "event": event,
-            "affected_page_ids": list(affected_page_ids),
-            "stages": {"relations": {"status": "success", "count": 0}},
-        }
-
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        retry_cascade,
-    )
-    retry = api_client.post(
-        f"/api/v1/opspilot/wiki_mgmt/build_record/{record.id}/retry_maintenance/",
-        {},
-        format="json",
+    response = api_client.delete(
+        f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/"
+        f"?base_generation_id={identity['base_generation_id']}&structure_version={identity['structure_version']}"
     )
 
-    assert retry.status_code == 200, retry.content
-    assert retry_calls == [
-        (
-            [page.id],
-            "page_delete",
-            {
-                "deleted_titles": ["Delete safely"],
-                "prune_deleted_pages": True,
-            },
-        )
-    ]
+    assert response.status_code == 422, response.content
+    page.refresh_from_db()
+    assert page.status == "active"
+    assert _write_identity(kb) == identity
+    assert kb.active_generation.page_members.filter(page=page).exists()
+    assert not BuildRecord.objects.filter(knowledge_base=kb, trigger="page_archive").exists()
 
 
 @pytest.mark.django_db
-def test_archive_restore_commits_before_failed_maintenance(monkeypatch, api_client):
+def test_archive_restore_rolls_back_when_generation_publish_fails(monkeypatch, api_client):
+    from apps.opspilot.services.wiki.directory_service import DirectoryServiceError
+
     kb = _kb()
     page = _page(kb, "Restore safely")
-    page.status = "archived"
-    page.save(update_fields=["status", "updated_at"])
+    _archive(page)
+    identity = _write_identity(kb)
     monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("down")),
+        "apps.opspilot.services.wiki.directory_service.mark_generation_ready",
+        lambda *args, **kwargs: (_ for _ in ()).throw(DirectoryServiceError("generation_unavailable", "generation unavailable")),
     )
 
-    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/")
+    response = api_client.post(
+        f"/api/v1/opspilot/wiki_mgmt/page/{page.id}/restore_from_archive/", identity, format="json"
+    )
 
-    assert response.status_code == 200, response.content
+    assert response.status_code == 422, response.content
     page.refresh_from_db()
-    assert page.status == "active"
-    record = BuildRecord.objects.get(
-        knowledge_base=kb,
-        trigger="page_restore_archive",
-    )
-    assert record.status == "partial"
-    assert record.maintenance["affected_page_ids"] == [page.id]
+    assert page.status == "archived"
+    assert _write_identity(kb) == identity
+    assert not kb.active_generation.page_members.filter(page=page).exists()
+    assert not BuildRecord.objects.filter(knowledge_base=kb, trigger="page_restore_archive").exists()

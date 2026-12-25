@@ -6,7 +6,7 @@ import pytest
 
 from apps.cmdb.services.module_ingest import HOST_NODE_ID_ATTR, CmdbModuleIngestService, ensure_model_node_id_attr
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
+from apps.core.module_push_contract import LINK_CONFLICT
 
 INST_UUID = "63e4a531-b6bb-43cc-9eae-8eb8a09f795e"
 

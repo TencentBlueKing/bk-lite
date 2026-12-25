@@ -77,7 +77,7 @@ def test_scoped_run_endpoints_require_run_membership(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     response = mlops_api_client.get(
         f"/api/v1/mlops/{route_prefix}/{train_job.id}/runs/foreign-run/metrics_list/"
@@ -99,7 +99,7 @@ def test_scoped_run_endpoints_authorize_train_job_before_mlflow(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=2)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
     monkeypatch.setattr(
         f"{module_path}.{train_job.__class__.__name__}ViewSet.train_job_has_run",
         lambda *args: pytest.fail("MLflow membership must not run before team authorization"),
@@ -123,7 +123,7 @@ def test_scoped_run_metrics_allow_owned_run(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     allow_owned_run(monkeypatch, module_path, train_job)
 
@@ -149,7 +149,7 @@ def test_scoped_run_metric_history_requires_run_membership(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     response = mlops_api_client.get(
         f"/api/v1/mlops/{route_prefix}/{train_job.id}/runs/foreign-run/metrics_history/accuracy/"
@@ -173,7 +173,7 @@ def test_scoped_run_metric_history_allows_owned_run(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     allow_owned_run(monkeypatch, module_path, train_job)
 
@@ -201,7 +201,7 @@ def test_scoped_run_params_require_run_membership(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     response = mlops_api_client.get(
         f"/api/v1/mlops/{route_prefix}/{train_job.id}/runs/foreign-run/run_params/"
@@ -226,7 +226,7 @@ def test_scoped_run_params_allow_owned_run(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     allow_owned_run(monkeypatch, module_path, train_job)
 
@@ -258,7 +258,7 @@ def test_scoped_download_model_requires_run_membership(
     expected_run_info_calls,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     response = mlops_api_client.get(
         f"/api/v1/mlops/{route_prefix}/{train_job.id}/runs/foreign-run/download_model/"
@@ -284,7 +284,7 @@ def test_scoped_download_model_allows_owned_run(
     expected_run_info_calls,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     allow_owned_run(monkeypatch, module_path, train_job)
 
@@ -310,7 +310,7 @@ def test_scoped_delete_run_requires_run_membership(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     set_delete_run_eligibility(monkeypatch, module_path, train_job, False, "run_not_found")
 
@@ -336,7 +336,7 @@ def test_scoped_delete_run_rejects_ineligible_owned_run(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     set_delete_run_eligibility(monkeypatch, module_path, train_job, False, "active_latest_run")
 
@@ -362,7 +362,7 @@ def test_scoped_delete_run_allows_eligible_owned_run(
     module_path,
 ):
     train_job = create_train_job(train_job_model, team=1)
-    calls = attach_mlflow_mocks(monkeypatch, module_path)
+    calls = attach_mlflow_mocks(monkeypatch)
 
     set_delete_run_eligibility(monkeypatch, module_path, train_job, True, None)
 

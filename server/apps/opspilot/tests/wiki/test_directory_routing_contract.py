@@ -503,6 +503,7 @@ def test_candidate_adapter_method_shapes_are_keyword_only_and_stable():
     assert tuple(body_parameters) == (
         "self",
         "conflict_key",
+        "incoming",
         "candidate_body",
         "build_record_id",
         "generation_id",

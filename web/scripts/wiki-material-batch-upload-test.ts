@@ -25,7 +25,7 @@ assert.match(materialTab, /t\('wiki\.batchAddMaterialDone'\)/);
 assert.doesNotMatch(materialTab, /files\.map\(\(file\)\s*=>\s*createMaterialFile/);
 
 // API 层提供 batchCreateMaterials
-assert.match(wikiApi, /const batchCreateMaterials\s*=/);
+assert.match(wikiApi, /batchCreateMaterials:/);
 assert.match(wikiApi, /fd\.append\('files'/);
 assert.match(wikiApi, /material\/batch_create\//);
 

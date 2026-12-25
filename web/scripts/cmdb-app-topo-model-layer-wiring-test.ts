@@ -17,7 +17,7 @@ const overviewPath = path.join(
 );
 const resolveLayerPath = path.join(
   webRoot,
-  'src/app/cmdb/utils/applicationResourceLayer.ts'
+  'src/components/network-topology/applicationResourceLayer.ts'
 );
 const zhPath = path.join(webRoot, 'src/app/cmdb/locales/zh.json');
 const enPath = path.join(webRoot, 'src/app/cmdb/locales/en.json');
@@ -93,7 +93,7 @@ if (!/!item\.is_pre && !item\.list\.length/.test(managementPageSrc)) {
   failures.push('[management/page.tsx] 内置模型分组删除入口必须仍被挡住');
 }
 
-if (!/from '@\/app\/cmdb\/utils\/applicationResourceLayer'/.test(overviewSrc)) {
+if (!/from '@\/components\/network-topology\/applicationResourceLayer'/.test(overviewSrc)) {
   failures.push('[index.tsx] 未从 applicationResourceLayer 接入落带');
 }
 if (!/if \(node\.id === rootNode\.id\) return 'root'/.test(resolveLayerSrc)) {

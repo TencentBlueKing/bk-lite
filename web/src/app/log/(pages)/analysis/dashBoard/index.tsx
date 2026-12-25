@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, {
   useState,
   useEffect,
@@ -9,7 +10,8 @@ import React, {
 } from 'react';
 import TimeSelector from '@/components/time-selector';
 import GridLayout, { WidthProvider } from 'react-grid-layout';
-import { Button, Modal, Spin, Select, message, Segmented } from 'antd';
+import { Button, Spin, Select, message, Segmented } from 'antd';
+import { applyDashboardFilters } from './dashboardQuery';
 import { useTranslation } from '@/utils/i18n';
 import { LayoutItem, DirItem } from '@/app/log/types/analysis';
 import { SearchOutlined, SaveOutlined } from '@ant-design/icons';
@@ -169,64 +171,6 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       }));
     };
 
-    const buildInstanceFilterQuery = (
-      queryText: string,
-      selectedInstanceIds?: Array<string | number>
-    ) => {
-      if (!selectedInstanceIds?.length) {
-        return queryText;
-      }
-
-      const instanceFilter =
-        selectedInstanceIds.length === 1
-          ? `instance_id:"${String(selectedInstanceIds[0])}"`
-          : `(${selectedInstanceIds.map((id) => `instance_id:"${String(id)}"`).join(' OR ')})`;
-
-      const separatorIndex = queryText.indexOf('|');
-      const baseFilter =
-        separatorIndex >= 0
-          ? queryText.slice(0, separatorIndex).trim()
-          : queryText.trim();
-      const pipeline =
-        separatorIndex >= 0 ? queryText.slice(separatorIndex).trimStart() : '';
-
-      const mergedFilter =
-        !baseFilter || baseFilter === '*'
-          ? instanceFilter
-          : `(${baseFilter}) AND ${instanceFilter}`;
-
-      return pipeline ? `${mergedFilter} ${pipeline}` : mergedFilter;
-    };
-
-    const buildContainerFilterQuery = (
-      queryText: string,
-      selectedContainerNames?: Array<string | number>
-    ) => {
-      if (!selectedContainerNames?.length) {
-        return queryText;
-      }
-
-      const containerFilter =
-        selectedContainerNames.length === 1
-          ? `container_name:"${String(selectedContainerNames[0])}"`
-          : `(${selectedContainerNames.map((name) => `container_name:"${String(name)}"`).join(' OR ')})`;
-
-      const separatorIndex = queryText.indexOf('|');
-      const baseFilter =
-        separatorIndex >= 0
-          ? queryText.slice(0, separatorIndex).trim()
-          : queryText.trim();
-      const pipeline =
-        separatorIndex >= 0 ? queryText.slice(separatorIndex).trimStart() : '';
-
-      const mergedFilter =
-        !baseFilter || baseFilter === '*'
-          ? containerFilter
-          : `(${baseFilter}) AND ${containerFilter}`;
-
-      return pipeline ? `${mergedFilter} ${pipeline}` : mergedFilter;
-    };
-
     const calculateTimeInterval = (
       startTime: string,
       endTime: string
@@ -261,10 +205,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         );
       }
 
-      query = buildInstanceFilterQuery(query, otherConfig.instanceIds);
-      query = buildContainerFilterQuery(query, otherConfig.containerNames);
-
-      return query;
+      return applyDashboardFilters(query, otherConfig);
     };
 
     const handleOpenSearch = (item: LayoutItem) => {
@@ -501,12 +442,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     };
 
     const handleDelete = (id: string) => {
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('common.delConfirm'),
         content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        centered: true,
         onOk: async () => {
           try {
             removeWidget(id);

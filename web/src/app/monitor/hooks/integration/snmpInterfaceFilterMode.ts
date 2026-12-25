@@ -1,7 +1,17 @@
+import { toEditValue } from './fieldTransforms';
+
 export type SnmpInterfaceFilterMode = 'all' | 'exclude' | 'include';
 
-const EXCLUDE_FIELDS = ['iftype_exclude', 'ifdescr_exclude'] as const;
-const INCLUDE_FIELDS = ['iftype_include', 'ifdescr_include'] as const;
+export const SNMP_INTERFACE_FILTERS = [
+  { tag: 'ifType', include: 'iftype_include', exclude: 'iftype_exclude', lastKey: '_mutex_last_iftype' },
+  { tag: 'ifDescr', include: 'ifdescr_include', exclude: 'ifdescr_exclude', lastKey: '_mutex_last_ifdescr' }
+] as const;
+
+export const findSnmpInterfaceFilter = (name: string) =>
+  SNMP_INTERFACE_FILTERS.find(({ include, exclude }) => name === include || name === exclude);
+
+const EXCLUDE_FIELDS = SNMP_INTERFACE_FILTERS.map(({ exclude }) => exclude);
+const INCLUDE_FIELDS = SNMP_INTERFACE_FILTERS.map(({ include }) => include);
 export const DEFAULT_SNMP_IFTYPE_EXCLUDE = ['24', '53', '131', '135', '136'];
 
 const hasFilterValues = (value: unknown): boolean => {
@@ -18,18 +28,11 @@ const hasFilterValues = (value: unknown): boolean => {
  * 从已下发的黑白名单字段反推采集策略。
  * include 优先于 exclude；两侧皆空视为全部采集。
  */
-export const resolveSnmpInterfaceFilterMode = (values: {
-  iftype_include?: unknown;
-  iftype_exclude?: unknown;
-  ifdescr_include?: unknown;
-  ifdescr_exclude?: unknown;
-}): SnmpInterfaceFilterMode => {
-  const hasInclude =
-    hasFilterValues(values.iftype_include) || hasFilterValues(values.ifdescr_include);
-  if (hasInclude) return 'include';
-  const hasExclude =
-    hasFilterValues(values.iftype_exclude) || hasFilterValues(values.ifdescr_exclude);
-  if (hasExclude) return 'exclude';
+export const resolveSnmpInterfaceFilterMode = (
+  values: Record<string, unknown>
+): SnmpInterfaceFilterMode => {
+  if (INCLUDE_FIELDS.some((name) => hasFilterValues(values[name]))) return 'include';
+  if (EXCLUDE_FIELDS.some((name) => hasFilterValues(values[name]))) return 'exclude';
   return 'all';
 };
 
@@ -58,3 +61,32 @@ export const getSnmpInterfaceFilterModePatch = (
   }
   return patch;
 };
+
+// 空数组写入 tagpass 会过滤所有接口。只清理当前插件声明的字段，保留其他标签。
+export function pruneEmptyInterfaceFilters(
+  config: {
+    tagpass?: Record<string, unknown>;
+    tagdrop?: Record<string, unknown>;
+    tagexclude?: string[];
+  },
+  fields: Array<{ name?: string }>,
+  values: Record<string, unknown>
+) {
+  const names = new Set(fields.map((field) => field?.name));
+  for (const { include, exclude, tag } of SNMP_INTERFACE_FILTERS) {
+    const prune = (field: string, table: 'tagpass' | 'tagdrop') => {
+      if (!names.has(field)) return;
+      if (!config.tagexclude) config.tagexclude = ['ifType'];
+      const tags = config[table];
+      if (!tags) return;
+      const raw = values[field];
+      const value = tag === 'ifDescr' ? toEditValue(raw, { split: ',' }) : raw;
+      if (value == null || value === '' || (Array.isArray(value) && !value.length)) {
+        delete tags[tag];
+        if (!Object.keys(tags).length) delete config[table];
+      }
+    };
+    prune(include, 'tagpass');
+    prune(exclude, 'tagdrop');
+  }
+}

@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
+import { useCallback, useMemo, useRef, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import useMonitorApi from '@/app/monitor/api';
 import type { TimeValuesProps } from '@/app/monitor/types';
@@ -82,33 +83,27 @@ export default function DockerCategoryLayout({
     setTab('cpu-memory');
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instanceKey) {
       setAlertCount(null);
       setAlertEvents([]);
       setAlertPhase('ready');
       return undefined;
     }
-    let active = true;
     setAlertPhase('loading');
     getMonitorAlert(dockerOverviewAlertParams(instanceKey, alertWindow))
-      .then((data) => {
-        if (!active) return;
+      .then(guard((data) => {
         setAlertEvents(hostAlertRailEvents(data?.results));
         setAlertPhase('ready');
         if (!alertDrawerOpenRef.current) {
           setAlertCount(typeof data?.count === 'number' ? data.count : null);
         }
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setAlertEvents([]);
         setAlertPhase('error');
         if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [alertRetry, alertWindow, getMonitorAlert, instanceKey, reloadKey]);
 
   return (

@@ -1,11 +1,11 @@
 import io
-import json
-import yaml
-from typing import Any, Dict, Literal, Optional
+from typing import Any, Dict, Optional
 
+import yaml
 from langchain_core.runnables import RunnableConfig
 
-from apps.opspilot.metis.llm.tools.common.credentials import CredentialItem, NormalizedCredentials, normalize_credentials
+from apps.opspilot.metis.llm.tools.common.credentials import NormalizedCredentials
+from apps.opspilot.metis.llm.tools.common.instances import Instance, InstanceCredentialAdapter, normalize_text
 
 KUBERNETES_INSTANCE_FIELDS = (
     "id",
@@ -14,50 +14,20 @@ KUBERNETES_INSTANCE_FIELDS = (
 )
 
 
-def _normalize_text(value: Any) -> str:
-    if value is None:
-        return ""
-    return str(value)
-
-
 def normalize_kubernetes_instance(
     instance: Dict[str, Any],
     fallback_name: str = "Kubernetes - 1",
     fallback_id: str = "k8s-1",
 ) -> Dict[str, Any]:
     normalized = {key: instance.get(key) for key in KUBERNETES_INSTANCE_FIELDS}
-    normalized["id"] = _normalize_text(normalized.get("id")) or fallback_id
-    normalized["name"] = _normalize_text(normalized.get("name")) or fallback_name
-    normalized["kubeconfig_data"] = _normalize_text(normalized.get("kubeconfig_data"))
+    normalized["id"] = normalize_text(normalized.get("id")) or fallback_id
+    normalized["name"] = normalize_text(normalized.get("name")) or fallback_name
+    normalized["kubeconfig_data"] = normalize_text(normalized.get("kubeconfig_data"))
     return normalized
 
 
 def parse_kubernetes_instances(raw_instances: Any) -> list[Dict[str, Any]]:
-    if not raw_instances:
-        return []
-
-    parsed_instances = raw_instances
-    if isinstance(raw_instances, str):
-        try:
-            parsed_instances = json.loads(raw_instances)
-        except json.JSONDecodeError:
-            return []
-
-    if not isinstance(parsed_instances, list):
-        return []
-
-    normalized_instances = []
-    for index, instance in enumerate(parsed_instances, start=1):
-        if not isinstance(instance, dict):
-            continue
-        normalized_instances.append(
-            normalize_kubernetes_instance(
-                instance,
-                fallback_name=f"Kubernetes - {index}",
-                fallback_id=f"k8s-{index}",
-            )
-        )
-    return normalized_instances
+    return _kubernetes_adapter.parse(raw_instances)
 
 
 def get_kubernetes_instances_from_configurable(
@@ -134,7 +104,10 @@ def build_kubernetes_config_from_instance(
 KUBERNETES_FLAT_FIELDS = ["kubeconfig_data"]
 
 
-class KubernetesCredentialAdapter:
+class KubernetesCredentialAdapter(InstanceCredentialAdapter):
+    key = "k8s"
+    label = "Kubernetes"
+    normalize = staticmethod(normalize_kubernetes_instance)
     flat_fields = KUBERNETES_FLAT_FIELDS
 
     def build_from_flat_config(
@@ -152,8 +125,11 @@ class KubernetesCredentialAdapter:
     def validate(self, config: Dict[str, Any]) -> None:
         pass  # kubeconfig_data is optional; falls back to ~/.kube/config
 
-    def get_display_name(self, source: Dict[str, Any], index: int) -> str:
-        return source.get("name") or f"Kubernetes - {index + 1}"
+    def configured(self, data: Instance) -> tuple[list[Instance], str]:
+        return get_kubernetes_instances_from_configurable(data), ""
+
+    def resolve(self, rows: list[Instance], default_id: str, name: str | None = None, instance_id: str | None = None) -> Instance:
+        return resolve_kubernetes_instance(rows, name, instance_id)
 
 
 _kubernetes_adapter = KubernetesCredentialAdapter()
@@ -164,49 +140,7 @@ def build_kubernetes_normalized_from_runnable(
     instance_name: Optional[str] = None,
     instance_id: Optional[str] = None,
 ) -> NormalizedCredentials:
-    configurable = config.get("configurable", {}) if config else {}
-    instances = get_kubernetes_instances_from_configurable(configurable)
-
-    if instances:
-        if instance_name or instance_id:
-            instance = resolve_kubernetes_instance(
-                instances,
-                instance_name=instance_name,
-                instance_id=instance_id,
-            )
-            k8s_config = build_kubernetes_config_from_instance(instance)
-            return NormalizedCredentials(
-                mode="single",
-                legacy_single=False,
-                items=[
-                    CredentialItem(
-                        index=0,
-                        name=instance.get("name", "Kubernetes - 1"),
-                        raw=instance,
-                        config=k8s_config,
-                    )
-                ],
-            )
-
-        mode: Literal["single", "multi"] = "single" if len(instances) == 1 else "multi"
-        items = []
-        for i, instance in enumerate(instances):
-            k8s_config = build_kubernetes_config_from_instance(instance)
-            items.append(
-                CredentialItem(
-                    index=i,
-                    name=instance.get("name", f"Kubernetes - {i + 1}"),
-                    raw=instance,
-                    config=k8s_config,
-                )
-            )
-        return NormalizedCredentials(
-            mode=mode,
-            legacy_single=False,
-            items=items,
-        )
-
-    return normalize_credentials(configurable, _kubernetes_adapter)
+    return _kubernetes_adapter.from_runnable(config, instance_name, instance_id)
 
 
 def test_kubernetes_instance(instance: Dict[str, Any]) -> bool:

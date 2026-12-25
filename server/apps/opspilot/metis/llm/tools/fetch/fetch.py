@@ -10,6 +10,48 @@ from apps.opspilot.metis.llm.tools.fetch.http import _http_get_impl
 from apps.opspilot.metis.llm.tools.fetch.utils import is_valid_json_content_type, prepare_fetch_config, truncate_content
 
 
+def _content_limit(max_length: Optional[int], config: RunnableConfig) -> int:
+    fetch_config = prepare_fetch_config(config)
+    return fetch_config.get("default_limit", 5000) if max_length is None else max_length
+
+
+def _format_document(html: str, kind: str, *, extract_main: bool = False) -> str:
+    if kind == "html":
+        return extract_main_content(html) if extract_main else html
+    convert = html_to_markdown if kind == "markdown" else html_to_text
+    return clean_whitespace(convert(html))
+
+
+def _fetch_document(
+    kind: Literal["html", "txt", "markdown"],
+    url: str,
+    headers: Optional[Dict[str, str]],
+    max_length: Optional[int],
+    start_index: int,
+    bearer_token: Optional[str],
+    config: RunnableConfig,
+    *,
+    extract_main: bool = False,
+) -> Dict[str, Any]:
+    limit = _content_limit(max_length, config)
+    response = _http_get_impl(url, headers=headers, bearer_token=bearer_token, config=config)
+    if not response.get("success"):
+        return response
+
+    content = _format_document(response["content"], kind, extract_main=extract_main)
+    result = truncate_content(content, limit, start_index)
+    return {
+        "success": True,
+        "content": result["content"],
+        "url": response["url"],
+        "total_length": result["total_length"],
+        "truncated": result["truncated"],
+        "start_index": result["start_index"],
+        "end_index": result["end_index"],
+        "remaining": result["remaining"],
+    }
+
+
 @tool()
 def fetch_html(
     url: str,
@@ -84,37 +126,7 @@ def fetch_html(
     - extract_main可能误删某些内容，请谨慎使用
     - [凭据] Bearer Token 必须通过 bearer_token 参数传递
     """
-    fetch_config = prepare_fetch_config(config)
-
-    # 如果未指定max_length，使用配置的默认值
-    if max_length is None:
-        max_length = fetch_config.get("default_limit", 5000)
-
-    # 发送HTTP GET请求
-    response = _http_get_impl(url, headers=headers, bearer_token=bearer_token, config=config)
-
-    if not response.get("success"):
-        return response
-
-    html_content = response["content"]
-
-    # 如果需要，提取主要内容
-    if extract_main:
-        html_content = extract_main_content(html_content)
-
-    # 截取内容
-    result = truncate_content(html_content, max_length, start_index)
-
-    return {
-        "success": True,
-        "content": result["content"],
-        "url": response["url"],
-        "total_length": result["total_length"],
-        "truncated": result["truncated"],
-        "start_index": result["start_index"],
-        "end_index": result["end_index"],
-        "remaining": result["remaining"],
-    }
+    return _fetch_document("html", url, headers, max_length, start_index, bearer_token, config, extract_main=extract_main)
 
 
 @tool()
@@ -180,36 +192,7 @@ def fetch_txt(
     **注意事项：**
     - [凭据] Bearer Token 必须通过 bearer_token 参数传递
     """
-    fetch_config = prepare_fetch_config(config)
-
-    if max_length is None:
-        max_length = fetch_config.get("default_limit", 5000)
-
-    # 获取HTML
-    response = _http_get_impl(url, headers=headers, bearer_token=bearer_token, config=config)
-
-    if not response.get("success"):
-        return response
-
-    # 转换为纯文本
-    text_content = html_to_text(response["content"])
-
-    # 清理空白
-    text_content = clean_whitespace(text_content)
-
-    # 截取内容
-    result = truncate_content(text_content, max_length, start_index)
-
-    return {
-        "success": True,
-        "content": result["content"],
-        "url": response["url"],
-        "total_length": result["total_length"],
-        "truncated": result["truncated"],
-        "start_index": result["start_index"],
-        "end_index": result["end_index"],
-        "remaining": result["remaining"],
-    }
+    return _fetch_document("txt", url, headers, max_length, start_index, bearer_token, config)
 
 
 @tool()
@@ -275,36 +258,7 @@ def fetch_markdown(
     **注意事项：**
     - [凭据] Bearer Token 必须通过 bearer_token 参数传递
     """
-    fetch_config = prepare_fetch_config(config)
-
-    if max_length is None:
-        max_length = fetch_config.get("default_limit", 5000)
-
-    # 获取HTML
-    response = _http_get_impl(url, headers=headers, bearer_token=bearer_token, config=config)
-
-    if not response.get("success"):
-        return response
-
-    # 转换为Markdown
-    markdown_content = html_to_markdown(response["content"])
-
-    # 清理空白
-    markdown_content = clean_whitespace(markdown_content)
-
-    # 截取内容
-    result = truncate_content(markdown_content, max_length, start_index)
-
-    return {
-        "success": True,
-        "content": result["content"],
-        "url": response["url"],
-        "total_length": result["total_length"],
-        "truncated": result["truncated"],
-        "start_index": result["start_index"],
-        "end_index": result["end_index"],
-        "remaining": result["remaining"],
-    }
+    return _fetch_document("markdown", url, headers, max_length, start_index, bearer_token, config)
 
 
 @tool()
@@ -380,10 +334,7 @@ def fetch_json(
     - 被截断的JSON字符串可能无法解析，建议不截断或增加max_length
     - [凭据] Bearer Token 必须通过 bearer_token 参数传递
     """
-    fetch_config = prepare_fetch_config(config)
-
-    if max_length is None:
-        max_length = fetch_config.get("default_limit", 5000)
+    max_length = _content_limit(max_length, config)
 
     # 获取内容
     response = _http_get_impl(url, headers=headers, bearer_token=bearer_token, config=config)
@@ -476,39 +427,27 @@ def fetch_batch(
             - failed (int): 失败数量
             - results (list): 每个 URL 的结果，含 input/ok/data 或 error 字段
     """
-    fetch_config = prepare_fetch_config(config)
-    if max_length is None:
-        max_length = fetch_config.get("default_limit", 5000)
+    max_length = _content_limit(max_length, config)
 
     results = []
-    succeeded = 0
-    failed = 0
 
     for url in urls:
         try:
             response = _http_get_impl(url, headers=None, bearer_token=bearer_token, config=config)
             if not response.get("success"):
                 results.append({"input": url, "ok": False, "error": response.get("error", "请求失败")})
-                failed += 1
                 continue
 
             raw_content = response["content"]
 
-            if format == "html":
-                content = raw_content
-            elif format == "txt":
-                content = clean_whitespace(html_to_text(raw_content))
-            elif format == "markdown":
-                content = clean_whitespace(html_to_markdown(raw_content))
-            elif format == "json":
+            if format == "json":
                 try:
                     content = parse_json(raw_content)
                 except Exception as e:
                     results.append({"input": url, "ok": False, "error": f"JSON解析失败: {str(e)}"})
-                    failed += 1
                     continue
             else:
-                content = clean_whitespace(html_to_text(raw_content))
+                content = _format_document(raw_content, format)
 
             truncated = truncate_content(content if isinstance(content, str) else str(content), max_length, 0)
             results.append(
@@ -519,15 +458,14 @@ def fetch_batch(
                     "url": response.get("url", url),
                 }
             )
-            succeeded += 1
 
         except Exception as e:
             results.append({"input": url, "ok": False, "error": str(e)})
-            failed += 1
 
+    succeeded = sum(item["ok"] for item in results)
     return {
         "total": len(urls),
         "succeeded": succeeded,
-        "failed": failed,
+        "failed": len(results) - succeeded,
         "results": results,
     }

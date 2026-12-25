@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   forwardRef,
   useEffect,
@@ -7,7 +8,8 @@ import React, {
   useMemo,
   useState
 } from 'react';
-import { Button, Form, Input, Radio, Select, Alert, message } from 'antd';
+import { Form, Input, Radio, Select, Alert, message } from 'antd';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import { ModalRef, ObjectItem } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
@@ -185,20 +187,12 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
         open={visible}
         onCancel={() => setVisible(false)}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              loading={loading}
-              disabled={loading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={() => setVisible(false)}>
-              {t('common.cancel')}
-            </Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            handleSubmit,
+            () => setVisible(false),
+            { loading: loading, disabled: loading }
+          )
         }
       >
         <Form
@@ -289,7 +283,7 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
           <Form.Item
             label={t('monitor.integrations.monitorObject')}
             name="monitor_object"
-            rules={[{ required: true, message: t('common.required') }]}
+            rules={required(t('common.required'))}
           >
             <Select
               disabled={mode === 'edit'}
@@ -300,15 +294,11 @@ const CreateTemplateModal = forwardRef<ModalRef, CreateTemplateModalProps>(
           <Form.Item
             label={t('monitor.integrations.templateName')}
             name="display_name"
-            rules={[{ required: true, message: t('common.required') }]}
+            rules={required(t('common.required'))}
           >
             <Input />
           </Form.Item>
-          <Form.Item
-            label={t('monitor.integrations.templateId')}
-            name="template_id"
-            rules={[{ required: true, message: t('common.required') }]}
-          >
+          <Form.Item label={t('monitor.integrations.templateId')} name="template_id" rules={required(t('common.required'))}>
             <Input disabled={mode === 'edit'} />
           </Form.Item>
           <Form.Item

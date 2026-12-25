@@ -1,13 +1,8 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import React, { useEffect, useState, useRef } from 'react';
 import { Tooltip } from 'antd';
 import CustomTable from '@/components/custom-table';
 import { TableDataItem } from '@/app/log/types';
-
-interface MysqlDetailTableProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
 
 const formatSeconds = (val: any): string => {
   const n = parseFloat(val);
@@ -227,7 +222,7 @@ const ERRORLOG_COLUMNS = [
   }
 ];
 
-const MysqlDetailTable: React.FC<MysqlDetailTableProps> = ({
+const MysqlDetailTable: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

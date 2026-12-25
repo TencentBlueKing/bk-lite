@@ -1,5 +1,6 @@
 import json
 import time
+from typing import Literal
 
 import requests
 
@@ -72,109 +73,89 @@ def _extract_feishu_scope_names(scopes) -> set[str]:
     return names
 
 
-def _fetch_feishu_application_info(config: dict, tenant_access_token: str):
-    try:
-        response = requests.get(
-            FEISHU_APPLICATION_INFO_URL,
-            headers={"Authorization": f"Bearer {tenant_access_token}"},
-            params={"lang": "zh_cn"},
-            timeout=FEISHU_TIMEOUT,
-        )
-        data = response.json()
-    except requests.Timeout:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification timed out",
-            code="provider.timeout",
-            retryable=True,
-        )
-    except ValueError:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification returned invalid JSON",
-            code="provider.invalid_response",
-        )
-    except requests.RequestException:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification request failed",
-            code="provider.request_failed",
-            retryable=True,
-        )
-
-    request_id = response.headers.get("X-Tt-Logid", "")
-    if not isinstance(data, dict):
-        return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification returned an invalid response",
-            code="provider.invalid_response",
-            external_request_id=request_id,
-        )
-    if response.status_code == 400 and str(data.get("code") or "") == "99992402":
+def _feishu_application_error(status, data, request_id):
+    code = str(data.get("code") or "")
+    if status == 400 and code == "99992402":
         error = data.get("error") or {}
-        field_violations = (
-            error.get("field_violations") or []
-            if isinstance(error, dict)
-            else []
-        )
-        first_violation = (
-            field_violations[0]
-            if field_violations and isinstance(field_violations[0], dict)
-            else {}
-        )
+        violations = (error.get("field_violations") or []) if isinstance(error, dict) else []
+        first = violations[0] if violations and isinstance(violations[0], dict) else {}
         return None, request_id, CapabilityExecutionResult.failed_result(
             "Feishu application capability verification request contains an invalid field",
             code="provider.invalid_config",
-            field=str(first_violation.get("field") or ""),
-            external_code="99992402",
+            field=str(first.get("field") or ""),
+            external_code=code,
             external_request_id=request_id,
         )
-    if str(data.get("code") or "") == "99991672":
+    if code == "99991672":
+        # 无权读取应用信息时仍可继续检查机器人，但不能声称已验证权限。
         return {"scopes": None}, request_id, None
-    if response.status_code != 200 or data.get("code") not in (0, None):
-        if _is_retryable_http_status(response.status_code):
-            return None, request_id, CapabilityExecutionResult.failed_result(
-                "Feishu application capability verification request failed",
-                code="provider.request_failed",
-                retryable=True,
-                external_code=str(data.get("code") or response.status_code),
-                external_request_id=request_id,
-            )
-        if response.status_code == 401:
-            return None, request_id, CapabilityExecutionResult.failed_result(
-                "Feishu application capability verification authentication failed",
-                code="provider.auth_failed",
-                external_code=str(data.get("code") or response.status_code),
-                external_request_id=request_id,
-            )
-        if response.status_code != 403:
-            return None, request_id, CapabilityExecutionResult.failed_result(
-                "Feishu application capability verification returned an invalid response",
-                code="provider.invalid_response",
-                external_code=str(data.get("code") or response.status_code),
-                external_request_id=request_id,
-            )
+    if status == 403:
         return None, request_id, CapabilityExecutionResult.failed_result(
             "Feishu application information permission is required to verify IM group capabilities",
             code="provider.permission_unverified",
-            external_code=str(data.get("code") or response.status_code),
+            external_code=code or str(status),
             external_request_id=request_id,
-            payload={
-                "missing_requirements": ["application_self_manage"],
-                "external_request_id": request_id,
-            },
+            payload={"missing_requirements": ["application_self_manage"], "external_request_id": request_id},
         )
-    application_data = data.get("data") or {}
-    if not isinstance(application_data, dict):
+    return None
+
+
+def _fetch_feishu_capability_info(resource: Literal["application", "bot"], tenant_access_token: str):
+    application = resource == "application"
+    url = FEISHU_APPLICATION_INFO_URL if application else FEISHU_BOT_INFO_URL
+    options = {"params": {"lang": "zh_cn"}} if application else {}
+    request_id = ""
+
+    def failed(reason, code, **details):
         return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification returned an invalid response",
-            code="provider.invalid_response",
+            f"Feishu {resource} capability verification {reason}",
+            code=code,
             external_request_id=request_id,
+            **details,
         )
-    application = application_data.get("app") or {}
-    if not isinstance(application, dict):
-        return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu application capability verification returned an invalid response",
-            code="provider.invalid_response",
-            external_request_id=request_id,
+
+    try:
+        response = requests.get(
+            url,
+            headers={"Authorization": f"Bearer {tenant_access_token}"},
+            timeout=FEISHU_TIMEOUT,
+            **options,
         )
-    return application, request_id, None
+        data = response.json()
+    except requests.Timeout:
+        return failed("timed out", "provider.timeout", retryable=True)
+    except ValueError:
+        return failed("returned invalid JSON", "provider.invalid_response")
+    except requests.RequestException:
+        return failed("request failed", "provider.request_failed", retryable=True)
+
+    request_id = response.headers.get("X-Tt-Logid", "")
+    if not isinstance(data, dict):
+        return failed("returned an invalid response", "provider.invalid_response")
+
+    status = response.status_code
+    if status != 200 or data.get("code") not in (0, None):
+        if application:
+            result = _feishu_application_error(status, data, request_id)
+            if result is not None:
+                return result
+        external_code = str(data.get("code") or status)
+        if _is_retryable_http_status(status):
+            return failed("request failed", "provider.request_failed", retryable=True, external_code=external_code)
+        if status in {401, 403}:
+            return failed("authentication failed", "provider.auth_failed", external_code=external_code)
+        return failed("returned an invalid response", "provider.invalid_response", external_code=external_code)
+
+    if application:
+        application_data = data.get("data") or {}
+        if not isinstance(application_data, dict):
+            return failed("returned an invalid response", "provider.invalid_response")
+        info = application_data.get("app") or {}
+    else:
+        info = data.get("bot") or {}
+    if not isinstance(info, dict):
+        return failed("returned an invalid response", "provider.invalid_response")
+    return info, request_id, None
 
 
 def _missing_feishu_im_group_scope_requirements(scopes) -> list[str]:
@@ -184,71 +165,6 @@ def _missing_feishu_im_group_scope_requirements(scopes) -> list[str]:
         for requirement, accepted_scopes in _FEISHU_IM_GROUP_SCOPE_REQUIREMENTS.items()
         if granted_scopes.isdisjoint(accepted_scopes)
     ]
-
-
-def _fetch_feishu_bot_info(config: dict, tenant_access_token: str):
-    try:
-        response = requests.get(
-            FEISHU_BOT_INFO_URL,
-            headers={"Authorization": f"Bearer {tenant_access_token}"},
-            timeout=FEISHU_TIMEOUT,
-        )
-        data = response.json()
-    except requests.Timeout:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification timed out",
-            code="provider.timeout",
-            retryable=True,
-        )
-    except ValueError:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification returned invalid JSON",
-            code="provider.invalid_response",
-        )
-    except requests.RequestException:
-        return None, "", CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification request failed",
-            code="provider.request_failed",
-            retryable=True,
-        )
-
-    request_id = response.headers.get("X-Tt-Logid", "")
-    if not isinstance(data, dict):
-        return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification returned an invalid response",
-            code="provider.invalid_response",
-            external_request_id=request_id,
-        )
-    if response.status_code != 200 or data.get("code") not in (0, None):
-        if _is_retryable_http_status(response.status_code):
-            return None, request_id, CapabilityExecutionResult.failed_result(
-                "Feishu bot capability verification request failed",
-                code="provider.request_failed",
-                retryable=True,
-                external_code=str(data.get("code") or response.status_code),
-                external_request_id=request_id,
-            )
-        if response.status_code in {401, 403}:
-            return None, request_id, CapabilityExecutionResult.failed_result(
-                "Feishu bot capability verification authentication failed",
-                code="provider.auth_failed",
-                external_code=str(data.get("code") or response.status_code),
-                external_request_id=request_id,
-            )
-        return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification returned an invalid response",
-            code="provider.invalid_response",
-            external_code=str(data.get("code") or response.status_code),
-            external_request_id=request_id,
-        )
-    bot = data.get("bot") or {}
-    if not isinstance(bot, dict):
-        return None, request_id, CapabilityExecutionResult.failed_result(
-            "Feishu bot capability verification returned an invalid response",
-            code="provider.invalid_response",
-            external_request_id=request_id,
-        )
-    return bot, request_id, None
 
 
 def _log_feishu_group_request(
@@ -479,7 +395,7 @@ class FeishuIMGroupAdapter(BaseIMGroupAdapter):
         if token_error:
             return finish(token_error)
 
-        application, request_id, application_error = _fetch_feishu_application_info(config, tenant_access_token)
+        application, request_id, application_error = _fetch_feishu_capability_info("application", tenant_access_token)
         if application_error:
             return finish(application_error, request_id)
 
@@ -505,7 +421,7 @@ class FeishuIMGroupAdapter(BaseIMGroupAdapter):
                 request_id,
             )
 
-        bot, request_id, bot_error = _fetch_feishu_bot_info(config, tenant_access_token)
+        bot, request_id, bot_error = _fetch_feishu_capability_info("bot", tenant_access_token)
         if bot_error:
             return finish(bot_error, request_id)
         if str(bot.get("activate_status") or "") != "2" or not bot.get("open_id"):

@@ -68,34 +68,15 @@ def test_delete_page_revokes_referencing_rules():
 
 
 @pytest.mark.django_db
-def test_handle_material_deletion_revokes_rules_before_physical_delete(monkeypatch):
-    from apps.opspilot.models import CheckItem, KnowledgePage, Material, PageEvidence, PageVersion, WikiKnowledgeBase
+def test_handle_material_deletion_revokes_rules_before_physical_delete(monkeypatch, wiki_factory):
+    from apps.opspilot.models import CheckItem, Material, PageEvidence
     from apps.opspilot.services.wiki import decision_service, update_service
     from apps.opspilot.services.wiki.decision_service import create_rule_if_eligible
 
-    kb = WikiKnowledgeBase.objects.create(name="kb-delete-integration", team=[1])
-    material = Material.objects.create(
-        knowledge_base=kb,
-        name="source",
-        material_type="text",
-        text_content="facts",
-        content_hash="material-hash",
-    )
-    page = KnowledgePage.objects.create(
-        knowledge_base=kb,
-        title="page",
-        page_type="concept",
-        contribution="ai",
-    )
-    version = PageVersion.objects.create(
-        page=page,
-        no=1,
-        body="body",
-        is_current=True,
-        change_type="ai_create",
-    )
-    page.current_version = version
-    page.save(update_fields=["current_version", "updated_at"])
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    page = wiki_factory.page(knowledge_base=kb, title="page", contribution="ai", body="body")
+    version = page.current_version
     PageEvidence.objects.create(page=page, material=material)
     rule = create_rule_if_eligible(
         knowledge_base=kb,

@@ -1,6 +1,9 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Alert, Button, Dropdown, Form, Modal, Select, message } from 'antd';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { Alert, Button, Dropdown, Form, Select, message } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
 import { DownOutlined } from '@ant-design/icons';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
@@ -91,7 +94,6 @@ const ViewList: React.FC<ViewListProps> = ({
   const { getEnumValueUnit } = useUnitTransform();
   const viewRef = useRef<ModalRef>(null);
   const instanceRef = useRef<ModalRef>(null);
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const listInFlightRef = useRef(false);
   const requestIdRef = useRef<number>(0);
@@ -103,11 +105,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const columnFiltersRef = useRef<Record<string, string[]>>({});
   const searchTextRef = useRef('');
   const unassignedOnlyRef = useRef(false);
-  const paginationRef = useRef<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const paginationRef = useRef<Pagination>(createPagination(20));
   const tableSortRef = useRef<{
     key: string;
     order: 'ascend' | 'descend';
@@ -125,11 +123,7 @@ const ViewList: React.FC<ViewListProps> = ({
   const [batchGroupId, setBatchGroupId] = useState<number>();
   const [joinOpen, setJoinOpen] = useState(false);
   const [joinSubmitting, setJoinSubmitting] = useState(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableSort, setTableSort] = useState<{
     key: string;
     order: 'ascend' | 'descend';
@@ -248,28 +242,21 @@ const ViewList: React.FC<ViewListProps> = ({
     unassignedOnlyRef.current = unassignedOnly;
   }, [unassignedOnly]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     setSelectedInstanceIds([]);
     setJoinOpen(false);
     if (isLoading || !objectId) {
       setGroupChoices([]);
       return;
     }
-    let cancelled = false;
     getPolicyGroups({ monitor_object_id: objectId, create_default: false })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         const list = Array.isArray(data) ? data : [];
         setGroupChoices(list);
         const preferred = list.find((item) => item.is_default) || list[0];
         setBatchGroupId(preferred?.id);
-      })
-      .catch(() => {
-        if (!cancelled) setGroupChoices([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setGroupChoices([]); }));
   }, [getPolicyGroups, isLoading, objectId]);
 
   const policyGroupOptions = groupChoices.map((item) => ({
@@ -301,12 +288,9 @@ const ViewList: React.FC<ViewListProps> = ({
   };
 
   const confirmLeavePolicyGroup = () => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('monitor.views.leavePolicyGroup'),
       content: t('monitor.views.leavePolicyGroupHint'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         await leavePolicyGroup(selectedInstanceIds.map(String));
         message.success(t('monitor.views.leavePolicyGroupSuccess'));
@@ -609,19 +593,14 @@ const ViewList: React.FC<ViewListProps> = ({
   }, [pagination.current, pagination.pageSize]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (shouldSkipPeriodicRefresh(listInFlightRef.current)) {
         return;
       }
       getAssetInsts(objectId, 'timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -824,11 +803,6 @@ const ViewList: React.FC<ViewListProps> = ({
         setTableLoading(false);
       }
     }
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const handleTableChange = (

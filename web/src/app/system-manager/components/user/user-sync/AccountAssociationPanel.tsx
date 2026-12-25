@@ -1,5 +1,8 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Form, Input, Modal, Select, Tag, TimePicker, Tooltip, message } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -7,7 +10,6 @@ import dayjs from 'dayjs';
 
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
-import PermissionWrapper from '@/components/permission';
 import SearchActionBar from '@/components/search-action-bar';
 import { useIntegrationCenterApi } from '@/app/system-manager/api/integration-center';
 import SystemManagerEntityGrid from '@/app/system-manager/components/system-manager-entity-grid';
@@ -323,14 +325,8 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
     value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--'
   );
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await load();
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => load());
 
   return (
     <>
@@ -346,11 +342,9 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing}>
               {t('common.refresh')}
             </Button>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => openEditor(null, filterInstanceId || undefined)}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => openEditor(null, filterInstanceId || undefined)}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
         getItemKey={(item) => item.id}
@@ -411,17 +405,15 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
                       <span className="mx-1">·</span>
                       <span className={statusClass(item.status)}>{statusLabel(item.status)}</span>
                     </div>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="primary"
-                        size="small"
-                        loading={updatingId === item.id}
-                        className="shrink-0 font-mini"
-                        onClick={() => updateAssociation(item)}
-                      >
-                        {t('system.user.accountAssociation.update', '更新关联')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="primary"
+                      size="small"
+                      loading={updatingId === item.id}
+                      className="shrink-0 font-mini"
+                      onClick={() => updateAssociation(item)}
+                    >
+                      {t('system.user.accountAssociation.update', '更新关联')}
+                    </PermissionButton>
                   </div>
                 </div>
               )}
@@ -558,67 +550,43 @@ const AccountAssociationPanel: React.FC<AccountAssociationPanelProps> = ({
             },
           }}
           columns={[
-            {
-              title: t('common.name'),
-              dataIndex: 'account_association_name',
-              key: 'account_association_name',
+            recordColumn('account_association_name', t('common.name'), {
               width: 160,
               ellipsis: true,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.startedAt'),
-              dataIndex: 'started_at',
-              key: 'started_at',
+            }),
+            recordColumn('started_at', t('system.channel.imNotificationPage.recordColumns.startedAt'), {
               width: 180,
               render: (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss'),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.triggerMode'),
-              dataIndex: 'trigger_mode',
-              key: 'trigger_mode',
+            }),
+            recordColumn('trigger_mode', t('system.channel.imNotificationPage.recordColumns.triggerMode'), {
               width: 100,
               render: (value: string) => t(`system.channel.imNotificationPage.triggerMode.${value}`, value),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.status'),
-              dataIndex: 'status',
-              key: 'status',
+            }),
+            recordColumn('status', t('system.channel.imNotificationPage.recordColumns.status'), {
               width: 110,
               render: (status: string) => (
                 <Tag color={RUN_STATUS_TAG[status] || 'default'}>
                   {t(`system.channel.imNotificationPage.syncRunStatus.${status}`, status)}
                 </Tag>
               ),
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.matchedCount'),
-              dataIndex: 'matched_count',
-              key: 'matched_count',
+            }),
+            recordColumn('matched_count', t('system.channel.imNotificationPage.recordColumns.matchedCount'), {
               width: 90,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.unmatchedCount'),
-              dataIndex: 'unmatched_count',
-              key: 'unmatched_count',
+            }),
+            recordColumn('unmatched_count', t('system.channel.imNotificationPage.recordColumns.unmatchedCount'), {
               width: 100,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.conflictCount'),
-              dataIndex: 'conflict_count',
-              key: 'conflict_count',
+            }),
+            recordColumn('conflict_count', t('system.channel.imNotificationPage.recordColumns.conflictCount'), {
               width: 90,
-            },
-            {
-              title: t('system.channel.imNotificationPage.recordColumns.summary'),
-              dataIndex: 'summary',
-              key: 'summary',
+            }),
+            recordColumn('summary', t('system.channel.imNotificationPage.recordColumns.summary'), {
               ellipsis: true,
               render: (summary: string) => (
                 <Tooltip title={summary}>
                   <span>{summary || '--'}</span>
                 </Tooltip>
               ),
-            },
+            }),
           ]}
         />
       </Drawer>

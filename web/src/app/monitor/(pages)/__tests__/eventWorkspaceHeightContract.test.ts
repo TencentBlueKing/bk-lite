@@ -16,8 +16,15 @@ describe('monitor event workspace height contract', () => {
       resolve(root, 'event/strategy/page.tsx'),
       'utf8',
     );
-    expect(source).toMatch(/wrapperClassName="flex h-full min-h-0/);
-    expect(source).toMatch(/\[&>\.ant-spin-container\]:h-full/);
+    const styles = readFileSync(resolve(root, 'event/strategy/index.module.scss'), 'utf8');
+    for (const name of ['asset', 'assetTree', 'table']) {
+      expect(source).toContain(`className={assetStyle.${name}}`);
+      const rule = styles.split(`.${name} {`)[1]?.split('}')[0];
+      expect(rule).toMatch(/display:\s*flex;/);
+      expect(rule).toMatch(/^\s*height:\s*100%;/m);
+      expect(rule).toMatch(/min-height:\s*0;/);
+    }
+    expect(source).toMatch(/className="min-h-0 min-w-0 flex-1">\s*<CustomTable/);
     expect(source).not.toMatch(/calc\(100vh/);
   });
 });

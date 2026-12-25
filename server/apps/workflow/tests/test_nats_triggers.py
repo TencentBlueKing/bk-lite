@@ -1,16 +1,17 @@
+import sys
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import RequestFactory
 from rest_framework.exceptions import PermissionDenied
 
-from apps.rpc.workflow import invoke_nats_workflow
+from apps.rpc.workflow import build_nats_trigger_subject, invoke_nats_workflow
 from apps.system_mgmt.models.channel import Channel
 from apps.system_mgmt.nats.channels import sync_workflow_nats_channels
 from apps.system_mgmt.utils.channel_utils import send_nats_message
 from apps.workflow import nats_api
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
 from apps.workflow.services.definitions import DefinitionValidationError
-from apps.workflow.services.nats_contracts import build_nats_trigger_subject
 from apps.workflow.services.nats_triggers import invoke_nats_trigger
 from apps.workflow.services.triggers import TriggerConflict, sync_published_triggers, validate_trigger_configuration
 
@@ -187,3 +188,25 @@ def test_nats_rpc_boundary_hides_unbounded_errors_and_keeps_stable_log(mocker):
     assert error_type == "RuntimeError"
     assert sentinel not in template
     assert sentinel not in str(logger.error.call_args.kwargs["exc_info"][1])
+
+
+def test_workflow_caller_without_opspilot(monkeypatch, mocker):
+    monkeypatch.setitem(sys.modules, "apps.opspilot.services.caller_identity", None)
+    from apps.workflow.views import _workflow_caller_identity
+
+    request = RequestFactory().post("/")
+    request.COOKIES.update(current_team="7", include_children="1")
+    request.user = get_user_model()(username="alice", domain="example.com", group_list=[7])
+    request.user.permission = {"workflow": {"workflow-Execute"}}
+    transport = mocker.patch("apps.rpc.workflow.RpcClient.run")
+
+    assert _workflow_caller_identity(request) == {"username": "alice", "domain": "example.com", "team_id": 7, "include_children": False}
+    invoke_nats_workflow(request, trigger_id=1, subject="test", event={"team": 8})
+    assert transport.call_args.kwargs["actor_context"]["authorized_team_ids"] == [7]
+    assert transport.call_args.kwargs["data"]["team"] == 7
+
+    request.COOKIES["current_team"] = "8"
+    assert _workflow_caller_identity(request) is None
+    with pytest.raises(ValueError, match="not a member"):
+        invoke_nats_workflow(request, trigger_id=1, subject="test", event={})
+    transport.assert_called_once()

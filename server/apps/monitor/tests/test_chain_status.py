@@ -450,3 +450,47 @@ def test_chain_status_rejects_more_than_200_ids():
     request.user = type("User", (), {"is_superuser": True})()
     with pytest.raises(ValidationAppException, match="200"):
         monitor_instance_view.MonitorInstanceViewSet().chain_status(request, "1")
+
+
+def test_existing_binding_requires_installed_node_provider(monkeypatch):
+    from django.apps import apps
+
+    instance = _instance(_object(), "existing")
+    _, parent = _node("existing")
+    _bind(instance, parent)
+    installed = apps.is_installed
+    monkeypatch.setattr(apps, "is_installed", lambda name: name != "apps.node_mgmt" and installed(name))
+    with pytest.raises(ValidationAppException, match="节点管理未安装"):
+        load_chain_statuses([instance])
+
+
+def test_chain_uses_all_heartbeat_reports_and_prioritizes_the_reported_name(django_assert_num_queries):
+    from apps.monitor.services.chain_status import _config_facts
+
+    obj = _object()
+    instances = [_instance(obj, f"multi-{i}") for i in range(4)]
+    for i, instance in enumerate(instances):
+        node, parent = _node(instance.name)
+        _bind(instance, parent)
+        reports = [
+            None,
+            {"collector_id": "telegraf-chain", "collector_name": "Vector", "status": 2},
+            {"collector_id": "telegraf-chain", "name": "Vector", "status": 2},
+            {"collector_name": " TeLeGrAf ", "status": 321},
+            {"collector_name": " TeLeGrAf ", "status": "3"},
+            {"collector_id": "telegraf-chain", "status": 12},
+        ]
+        Node.objects.filter(id=node.id).update(status={"collectors": reports})
+    with django_assert_num_queries(5):
+        facts = _config_facts([instance.id for instance in instances])
+    assert facts["abnormal"] == {instance.id: "安装失败" for instance in instances}
+
+
+def test_chain_ignores_unstructured_heartbeat_and_missing_reports():
+    obj = _object()
+    instance = _instance(obj, "no-report")
+    node, parent = _node(instance.name)
+    _bind(instance, parent)
+    for status in (["not a mapping"], {"collectors": {"status": 2}}, {"collectors": [None, {"status": 2}]}):
+        Node.objects.filter(id=node.id).update(status=status)
+        assert load_chain_statuses([instance])[instance.id]["blocker"]["code"] == "no_data"

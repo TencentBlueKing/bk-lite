@@ -23,9 +23,9 @@ from apps.job_mgmt.config import (
 )
 from apps.job_mgmt.constants import ConcurrencyPolicy, ExecutionStatus, JobType, TriggerSource
 from apps.job_mgmt.models import DistributionFile, JobExecution, ScheduledTask
-from apps.job_mgmt.services import FileDistributionRunner, ScriptExecutionRunner, ScriptParamsService
 from apps.job_mgmt.services.dangerous_checker import DangerousChecker
 from apps.job_mgmt.services.execution_timeout_service import ExecutionTimeoutService
+from apps.job_mgmt.services.file_distribution_runner import FileDistributionRunner
 from apps.job_mgmt.services.manual_target_secret import unconfigured_manual_message_for
 from apps.job_mgmt.services.playbook_execution import PlaybookExecution
 from apps.job_mgmt.services.scheduled_task_authz import (
@@ -34,10 +34,12 @@ from apps.job_mgmt.services.scheduled_task_authz import (
     validate_scheduled_task_resource_boundary,
 )
 from apps.job_mgmt.services.scheduled_task_service import ScheduledTaskService  # noqa: F401 - 保留测试与外部 patch 接缝
+from apps.job_mgmt.services.script_execution_runner import ScriptExecutionRunner
+from apps.job_mgmt.services.script_params_service import ScriptParamsService
 from apps.job_mgmt.services.target_vault import uses_vault_targets
 from apps.job_mgmt.services.template_revision import current_playbook_execution_label
-from apps.job_mgmt.utils.callback_signer import get_signed_headers
-from apps.node_mgmt.utils.s3 import delete_s3_files
+from apps.rpc.job_callback import get_signed_headers
+from apps.rpc.object_store import delete_s3_files
 
 
 @shared_task(max_retries=0, queue=JOB_CELERY_QUEUE)

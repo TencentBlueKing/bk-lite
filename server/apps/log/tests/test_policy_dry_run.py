@@ -170,7 +170,7 @@ def test_dry_run_returns_group_verdicts_without_side_effects(authenticated_user,
     policy = _create_policy("rate-policy", 1)
     _allow_policy_operations(mocker, policy.id)
     mocker.patch("apps.log.services.policy_dry_run._safe_now", return_value=FIXED_NOW)
-    notice = mocker.patch("apps.log.tasks.services.policy_scan.SystemMgmtUtils.send_msg_with_channel")
+    notice = mocker.patch("apps.log.tasks.services.policy_scan.SystemMgmt.send_msg_with_channel")
     lifecycle = mocker.patch("apps.log.services.alert_lifecycle_notify.LogAlertLifecycleNotifier.notify_created")
     window_start, window_end, prev_start = _window_bounds()
     queries = []

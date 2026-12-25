@@ -1,6 +1,6 @@
-from django.http import JsonResponse
 
 from apps.core.decorators.api_permission import HasRole
+from apps.core.utils.web_utils import json_success
 from apps.opspilot.services import usage_statistics_service
 from apps.opspilot.utils.bot_utils import set_time_range
 
@@ -35,7 +35,7 @@ def get_total_token_consumption(request):  # pragma: no cover
         queryset,
         annotate=_annotate_token_fields,
     )
-    return JsonResponse({"result": True, "data": data})
+    return json_success(data)
 
 
 @HasRole("admin")
@@ -47,7 +47,7 @@ def get_token_consumption_overview(request):  # pragma: no cover
         end_time,
         annotate=_annotate_token_fields,
     )
-    return JsonResponse({"result": True, "data": data})
+    return json_success(data)
 
 
 @HasRole("admin")
@@ -60,7 +60,7 @@ def get_conversations_line_data(request):  # pragma: no cover
         line_formatter=set_channel_type_line,
         time_range_getter=set_time_range,
     )
-    return JsonResponse({"result": True, "data": data})
+    return json_success(data)
 
 
 @HasRole("admin")
@@ -73,4 +73,4 @@ def get_active_users_line_data(request):  # pragma: no cover
         line_formatter=set_channel_type_line,
         time_range_getter=set_time_range,
     )
-    return JsonResponse({"result": True, "data": data})
+    return json_success(data)

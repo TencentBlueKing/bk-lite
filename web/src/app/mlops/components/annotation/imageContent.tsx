@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useTranslation } from "@/utils/i18n";
 import { Spin, message, Image, Button, Input, Upload, type UploadProps, type UploadFile, Tag, } from "antd";
 import React, { useEffect, useState, useMemo, useRef } from "react";
@@ -7,7 +8,6 @@ import { useAuth } from "@/context/auth";
 import JSZip from 'jszip';
 import { LeftOutlined, RightOutlined, PlusOutlined, MinusCircleOutlined } from "@ant-design/icons";
 import KeywordSearch from '@/components/keyword-search';
-import PermissionWrapper from '@/components/permission';
 import styles from './index.module.scss';
 import { hashColor } from "@/app/mlops/utils/common";
 import { DatasetType } from '@/app/mlops/types';
@@ -533,9 +533,7 @@ const ImageContent = () => {
 
             <div className="flex justify-end gap-2 mt-4">
               <Button className="mr-2" onClick={handleCancel}>{t('common.cancel')}</Button>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</PermissionButton>
             </div>
           </div>
         </div>

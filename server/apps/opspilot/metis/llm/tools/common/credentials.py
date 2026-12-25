@@ -1,4 +1,5 @@
-from typing import Any, Callable, Dict, List, Literal, Optional, Protocol, TypedDict, runtime_checkable
+from contextlib import closing
+from typing import Any, Callable, Dict, List, Literal, Protocol, TypedDict, runtime_checkable
 
 
 class CredentialError(Exception):
@@ -118,3 +119,20 @@ def execute_with_credentials(
         "failed": len(results) - succeeded,
         "results": results,
     }
+
+
+def execute_with_connection(normalized: NormalizedCredentials, connect: Callable, operation: Callable, driver_error: type[Exception]):
+    """按实例管理连接。仅操作期间的驱动异常转为业务结果，连接及释放失败仍由原聚合逻辑处理。"""
+    def execute(item):
+        return run_connection_operation(item, connect, lambda conn: operation(conn, item), driver_error, str)
+
+    return execute_with_credentials(normalized, execute)
+
+
+def run_connection_operation(item: CredentialItem, connect: Callable, operation: Callable, driver_error: type[Exception], format_error: Callable):
+    """只将连接内的驱动操作异常转成结果，建连和关闭异常交给调用方。"""
+    with closing(connect(item)) as conn:
+        try:
+            return operation(conn)
+        except driver_error as error:
+            return {"error": format_error(error)}

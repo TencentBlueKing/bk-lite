@@ -2,6 +2,7 @@ import React from 'react';
 import OperateDrawer from '@/components/operate-drawer';
 import {
   type FormFeedbackFooterProps,
+  splitFormFeedbackProps,
   renderFormFeedbackFooter,
 } from '@/components/form-feedback-footer';
 
@@ -13,47 +14,10 @@ export interface OperateFormDrawerProps
   hideFooter?: boolean;
 }
 
-const OperateFormDrawer: React.FC<OperateFormDrawerProps> = ({
-  confirmText,
-  cancelText,
-  onConfirm,
-  onCancel,
-  confirmLoading,
-  confirmDisabled,
-  cancelDisabled,
-  confirmType,
-  confirmDanger,
-  primaryFirst,
-  secondaryActionsPosition,
-  extra,
-  secondaryActions,
-  hideFooter = false,
-  ...drawerProps
-}) => {
-  return (
-    <OperateDrawer
-      {...drawerProps}
-      footer={
-        hideFooter
-          ? null
-          : renderFormFeedbackFooter({
-            confirmText,
-            cancelText,
-            onConfirm,
-            onCancel,
-            confirmLoading,
-            confirmDisabled,
-            cancelDisabled,
-            confirmType,
-            confirmDanger,
-            primaryFirst,
-            secondaryActionsPosition,
-            extra,
-            secondaryActions,
-          })
-      }
-    />
-  );
+const OperateFormDrawer: React.FC<OperateFormDrawerProps> = (props) => {
+  const { containerProps, footerProps } = splitFormFeedbackProps(props);
+  const footer = footerProps && renderFormFeedbackFooter(footerProps);
+  return <OperateDrawer {...containerProps} footer={footer} />;
 };
 
 export default OperateFormDrawer;

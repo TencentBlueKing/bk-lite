@@ -1,6 +1,9 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
+import { copyFields } from '@/utils/copyFields';
+import { useCallback, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useParams, useRouter } from 'next/navigation';
 import {
   BarChartOutlined,
@@ -34,7 +37,7 @@ import { rumIngestStatus } from '@/app/rum/lib/ingest';
 import { rumBrowserEndpoints } from '@/app/rum/lib/public-endpoints';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
 
 export default function ApplicationSetupPage() {
@@ -61,7 +64,6 @@ export default function ApplicationSetupPage() {
   const [reissuePending, setReissuePending] = useState(false);
   const [freshKey, setFreshKey] = useState(false);
   const [acting, setActing] = useState(false);
-  const [pending, setPending] = useState(true);
 
   const [environment, setEnvironment] = useState('production');
   const [release, setRelease] = useState('');
@@ -77,48 +79,19 @@ export default function ApplicationSetupPage() {
   const [sdkPackageUrl, setSdkPackageUrl] = useState('');
   const [liveReload, setLiveReload] = useState(0);
 
-  const load = useCallback(async () => {
-    if (!name) return;
-    setPending(true);
-    try {
-      const view = await getApplication(name);
+  const { pending, load } = useRumPageLoad(authReady, {
+    enabled: Boolean(name),
+    request: () => getApplication(name),
+    onSuccess: (view) => {
       setApp(view);
       setOrigins(view.origins?.slice() || []);
       setOriginsEditing(false);
       setBudgetForm(budgetFormFromApi(view.budgets));
       setBudgetsEditing(false);
       setFreshKey(false);
-    } catch {
-      setApp(null);
-    } finally {
-      setPending(false);
-    }
-  }, [getApplication, name]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      if (!name) return;
-      setPending(true);
-      void getApplication(name)
-        .then((view) => {
-          if (isCancelled()) return;
-          setApp(view);
-          setOrigins(view.origins?.slice() || []);
-          setOriginsEditing(false);
-          setBudgetForm(budgetFormFromApi(view.budgets));
-          setBudgetsEditing(false);
-          setFreshKey(false);
-        })
-        .catch(() => {
-          if (!isCancelled()) setApp(null);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [getApplication, name],
-  );
+    onFailure: () => setApp(null),
+  }, [getApplication, name]);
 
   useRumAuthedEffect(
     authReady,
@@ -147,10 +120,9 @@ export default function ApplicationSetupPage() {
     [getMeta],
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const key = app?.browserKeys?.[0];
     if (!key || !collectUrl || !replayUrl) return;
-    let cancelled = false;
     void buildSnippets({
       application: app.application,
       environment,
@@ -167,21 +139,14 @@ export default function ApplicationSetupPage() {
         propagateTraceHeaderCorsUrls: traceOrigins.map((origin) => origin.trim()).filter(Boolean),
       },
     })
-      .then((set) => {
-        if (!cancelled) {
-          setSnippets(set);
-          setSnippetError('');
-        }
-      })
-      .catch((err) => {
-        if (!cancelled) {
-          setSnippets(null);
-          setSnippetError(rumErrorMessage(err, t));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((set) => {
+        setSnippets(set);
+        setSnippetError('');
+      }))
+      .catch(guard((err) => {
+        setSnippets(null);
+        setSnippetError(rumErrorMessage(err, t));
+      }));
   }, [app, environment, release, sessionSamplingRate, replayEnabled, tracingEnabled, traceOrigins, collectUrl, replayUrl, sdkCdnUrl, sdkPackageUrl, buildSnippets, t]);
 
   const saveOrigins = useCallback(async () => {
@@ -409,19 +374,15 @@ export default function ApplicationSetupPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <OriginChips origins={app.origins || []} />
                     <RumPermission resource="applications" action="Operate">
-                      <Tooltip title={t('rum.common.edit', '编辑')}>
-                        <Button
-                          type="text"
-                          size="small"
-                          className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
-                          icon={<EditOutlined aria-hidden="true" />}
-                          aria-label={t('rum.common.edit', '编辑')}
-                          onClick={() => {
-                            setOrigins(app.origins?.slice() || []);
-                            setOriginsEditing(true);
-                          }}
-                        />
-                      </Tooltip>
+                      <TooltipIconButton
+                        label={t('rum.common.edit', '编辑')}
+                        className="shrink-0 text-[var(--color-text-3)] hover:!text-[var(--color-primary)]"
+                        icon={<EditOutlined aria-hidden="true" />}
+                        onClick={() => {
+                          setOrigins(app.origins?.slice() || []);
+                          setOriginsEditing(true);
+                        }}
+                      />
                     </RumPermission>
                   </div>
                 )}
@@ -614,12 +575,7 @@ export default function ApplicationSetupPage() {
                 </p>
               ) : snippets ? (
                 <SnippetTabs
-                  codeByTab={{
-                    npm: snippets.npm,
-                    react: snippets.react,
-                    cdn: snippets.cdn,
-                    generic: snippets.generic,
-                  }}
+                  codeByTab={copyFields(snippets, ['npm', 'react', 'cdn', 'generic'])}
                   advancedByTab={{
                     npm: snippets.advanced.npm,
                     react: snippets.advanced.react,

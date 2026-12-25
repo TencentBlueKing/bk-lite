@@ -1862,7 +1862,7 @@ def test_dashboard_rpc_can_run_inside_a_live_event_loop(monkeypatch):
 
     monkeypatch.setattr(tools, "_rpc", lambda: _Rpc())
     monkeypatch.setattr(
-        "apps.operation_analysis.nats.auth.sign_dashboard_request",
+        "apps.rpc.operation_analysis_auth.sign_dashboard_request",
         lambda team_id, method, user_info=None: {"team_id": team_id, "method": method},
     )
 
@@ -2571,3 +2571,48 @@ def test_origin_and_search_descriptions_keep_the_add_gate_and_vague_scene_apart(
     assert "模糊" in search_data_sources.description
     assert "不要调用 resolve_dashboard_data_origin" in search_data_sources.description
     assert "resolve_dashboard_data_origin" in search_data_sources.description
+
+
+def test_catalog_and_source_matching_without_operation_analysis_services(monkeypatch):
+    import sys
+
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    for service in ("dashboard_proposal_service", "dashboard_datasource_acquisition"):
+        monkeypatch.setitem(sys.modules, f"apps.operation_analysis.services.{service}", None)
+    calls = []
+
+    def search(method, **kwargs):
+        calls.append((method, kwargs["requirements"]))
+        return {"candidates": []}
+
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", search)
+    config = _config()
+    config["configurable"]["user_message"] = "有哪些数据源？<current_page>新建仪表盘"
+    result = tools.search_data_sources.func([], config)
+    assert result["data"]["catalog"] is True
+    assert len(calls) == 1
+    assert calls[0][0] == "search_dashboard_data_sources"
+    assert calls[0][1][0]["purpose"] == "catalog"
+    config = {"configurable": {"extra_config": {"choice_reply_text": "暂时不要新增数据源"}}}
+    assert tools.apply_dashboard_origin_turn(config) is None
+    assert tools._fixed_range_items({"type": "timeRange"})[0]["value"] == 15
+
+
+def test_full_width_uses_current_grid_without_loading_the_proposal_service(monkeypatch, tmp_path):
+    import sys
+
+    from apps.operation_analysis.services import dashboard_widget_capabilities as capabilities
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    monkeypatch.setitem(sys.modules, "apps.operation_analysis.services.dashboard_proposal_service", None)
+    path = tmp_path / "widgets.json"
+    monkeypatch.setattr(capabilities, "_CAPABILITY_PATH", path)
+    proposal = _legal_line()
+    proposal["layout"][0]["w"] = 12
+    path.write_text('{"gridColumns": 12}', encoding="utf-8")
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "match"
+    path.write_text('{"gridColumns": true}', encoding="utf-8")
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "conflict"
+    proposal["layout"][0]["w"] = 24
+    assert tools._full_width_quote_status("宽占满画布", proposal) == "match"

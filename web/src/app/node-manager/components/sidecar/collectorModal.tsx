@@ -1,3 +1,4 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import {
   forwardRef,
   useCallback,
@@ -6,6 +7,7 @@ import {
   useRef,
   useState
 } from 'react';
+import { required } from '@/utils/formRules';
 import {
   ModalRef,
   ModalSuccess,
@@ -232,19 +234,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           title={title}
           open={visible}
           onCancel={handleCancel}
-          footer={
-            <div>
-              <Button
-                type="primary"
-                className="mr-[10px]"
-                loading={confirmLoading}
-                onClick={onSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
-          }
+          footer={renderConfirmCancel(t, onSubmit, handleCancel, { loading: confirmLoading })}
         >
           <Form
             ref={formRef}
@@ -254,13 +244,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           >
             {['edit', 'add'].includes(type) && (
               <>
-                <Form.Item
-                  label={t('common.name')}
-                  name="name"
-                  rules={[
-                    { required: true, message: t('common.inputRequired') }
-                  ]}
-                >
+                <Form.Item label={t('common.name')} name="name" rules={required(t('common.inputRequired'))}>
                   <Input
                     placeholder={t('common.inputMsg')}
                     disabled={type === 'edit' && formData.is_pre}
@@ -269,9 +253,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
                 <Form.Item
                   label={t('node-manager.cloudregion.Configuration.system')}
                   name="system"
-                  rules={[
-                    { required: true, message: t('common.inputRequired') }
-                  ]}
+                  rules={required(t('common.inputRequired'))}
                 >
                   <Select
                     disabled={type !== 'add'}
@@ -290,13 +272,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
                     const os = getFieldValue('system') || 'linux';
                     const options = architectureOptions[os] || architectureOptions['linux'];
                     return (
-                      <Form.Item
-                        label="CPU"
-                        name="cpu_architecture"
-                        rules={[
-                          { required: true, message: t('common.selectMsg') }
-                        ]}
-                      >
+                      <Form.Item label="CPU" name="cpu_architecture" rules={required(t('common.selectMsg'))}>
                         <Select
                           disabled={type !== 'add'}
                           options={options}
@@ -309,18 +285,14 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
                 <Form.Item
                   label={t('node-manager.collector.executeFilePath')}
                   name="executable_path"
-                  rules={[
-                    { required: true, message: t('common.inputRequired') }
-                  ]}
+                  rules={required(t('common.inputRequired'))}
                 >
                   <Input placeholder={t('common.inputMsg')} />
                 </Form.Item>
                 <Form.Item
                   label={t('node-manager.collector.executeParameters')}
                   name="execute_parameters"
-                  rules={[
-                    { required: true, message: t('common.inputRequired') }
-                  ]}
+                  rules={required(t('common.inputRequired'))}
                 >
                   <TextArea placeholder={t('common.inputMsg')} />
                 </Form.Item>
@@ -329,9 +301,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
                     'node-manager.cloudregion.Configuration.description'
                   )}
                   name="description"
-                  rules={[
-                    { required: true, message: t('common.inputRequired') }
-                  ]}
+                  rules={required(t('common.inputRequired'))}
                 >
                   <TextArea
                     disabled={

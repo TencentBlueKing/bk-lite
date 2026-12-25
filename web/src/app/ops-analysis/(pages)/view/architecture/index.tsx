@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import {
   useState,
   useEffect,
@@ -13,8 +14,8 @@ import {
 import styles from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
 import { isTransportCanceled } from '@/utils/requestCancellation';
-import { iconList } from '@/app/cmdb/utils/common';
-import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { iconList } from '@/components/model-icons/catalog';
+import { getModelIconUrl } from '@/components/model-icons/catalog';
 import { message, Spin } from 'antd';
 import type {
   DiagramItemHit,
@@ -27,10 +28,10 @@ import { useArchitectureApi } from '@/app/ops-analysis/api/architecture';
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-analysis/context/playbackInitialDetail';
 import { useDirectoryApi } from '@/app/ops-analysis/api';
 import useBtnPermissions from '@/hooks/usePermissions';
+import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import {
-  canPersistCanvasRefreshInterval,
   normalizeCanvasRefreshInterval,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
@@ -57,7 +58,6 @@ import {
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from '@/app/ops-analysis/api/canvasDraft';
 import { bindCanvasDraftControls } from '@/app/ops-analysis/components/canvasDraftControls';
@@ -176,8 +176,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
     const [savedRefreshInterval, setSavedRefreshInterval] = useState(0);
     const [modelOptions, setModelOptions] = useState<ModelOption[]>([]);
     const sceneApiRef = useRef<IsoflowSceneApi | null>(null);
-    const searchResourcesRef = useRef(searchArchitectureResources);
-    searchResourcesRef.current = searchArchitectureResources;
+    const searchResourcesRef = useLatestRef(searchArchitectureResources);
     const searchAbortRef = useRef<AbortController | null>(null);
     useEffect(() => () => {
       searchAbortRef.current?.abort();
@@ -231,8 +230,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
     }, []);
 
     const playbackDetail = usePlaybackInitialDetail();
-    const playbackDetailRef = useRef(playbackDetail);
-    playbackDetailRef.current = playbackDetail;
+    const playbackDetailRef = useLatestRef(playbackDetail);
     const seededIsoflowMarkRef = useRef('');
     useLayoutEffect(() => {
       if (!playbackMode || !selectedArchitecture?.data_id) {
@@ -377,9 +375,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
       invalidatePendingModelWrite,
     ]);
 
-    const architectureDraftResourceId = toCanvasDraftResourceId(
-      selectedArchitecture?.data_id,
-    );
+    const canvasTarget = getCanvasTarget('architecture', selectedArchitecture, shareMode);
     const getArchitectureDraftPayload = useCallback(
       (): CanvasDraftPayload => {
         const pending = pendingModelSnapshotRef.current;
@@ -429,14 +425,8 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
       [diagramName, uniqueIcons, invalidatePendingModelWrite],
     );
     const architectureDraft = useCanvasDraft({
-      resourceType: 'architecture',
-      resourceId: architectureDraftResourceId,
-      enabled: Boolean(
-        isEditMode &&
-          !shareMode &&
-          architectureDraftResourceId &&
-          !selectedArchitecture?.is_build_in,
-      ),
+      ...canvasTarget,
+      editing: isEditMode,
       getPayload: getArchitectureDraftPayload,
       applyPayload: applyArchitectureDraftPayload,
     });
@@ -707,25 +697,13 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
       viewStatus.reload();
       viewMetrics.reload();
     }, [viewMetrics.reload, viewStatus.reload]);
-    const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-      shareMode,
-      isBuiltIn: Boolean(selectedArchitecture?.is_build_in),
-      hasEditPermission: hasPermission(['EditChart']),
-    });
     const { effectiveRefreshInterval, handleFrequencyChange } =
       useCanvasPeriodicRefresh({
-        canvasId: selectedArchitecture?.data_id,
+        ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        canPersist: canPersistRefreshInterval,
+        hasEditPermission: hasPermission(['EditChart']),
+        updateItem,
         enabled: canvasPeriodicRefreshEnabled(!shareMode && !isEditMode, playbackMode),
-        patchRefreshInterval: async (interval) => {
-          if (!selectedArchitecture?.data_id) {
-            return;
-          }
-          await updateItem('architecture', selectedArchitecture.data_id, {
-            refresh_interval: interval,
-          });
-        },
         onPeriodicRefresh: () => {
           refreshArchitectureLive();
         },

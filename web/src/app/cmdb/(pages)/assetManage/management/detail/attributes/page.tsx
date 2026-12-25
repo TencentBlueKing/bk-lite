@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
-import { Alert, Button, Modal, message, Space, Form, Input, Tag } from 'antd';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { Alert, Button, Modal, message, Space, Form, Input, Tag, type FormInstance } from 'antd';
 import {
   ArrowDownOutlined,
   ArrowUpOutlined,
@@ -9,7 +10,8 @@ import {
   FolderOutlined,
 } from '@ant-design/icons';
 import Icon from '@/components/icon';
-import AttributesModal from './attributesModal';
+import AttributesModal, { type AttrModalRef } from './attributesModal';
+import { attributeRows, groupAttributes } from './attributeRows';
 import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from '../../list/publicEnumLibraryModal';
 import CustomTable from '@/components/custom-table';
 import OperateModal from '@/components/operate-modal';
@@ -24,8 +26,6 @@ import { loadAttributeEnterpriseExtension } from '@/app/cmdb/hooks/useAttributeE
 import type {
   AttrGroup,
   AttrItem,
-  FullInfoUniqueRuleItem,
-  UniqueDisplayType,
 } from '@/app/cmdb/types/assetManage';
 import { StatusToneBadge, YesNoBadge } from '@/app/cmdb/utils/statusTone';
 
@@ -40,31 +40,6 @@ const getUniqueTagMeta = (uniqueType?: string, isOnly?: boolean) => {
   }
   return { tone: 'neutral' as const, textKey: 'no' };
 };
-
-const getAttrUniqueDisplayType = (
-  attr: AttrItem,
-  uniqueRules: FullInfoUniqueRuleItem[] = []
-): UniqueDisplayType => {
-  const attrId = attr.attr_id
-  const jointFieldIds = new Set(
-    uniqueRules
-      .filter((rule) => rule.field_ids.length > 1)
-      .flatMap((rule) => rule.field_ids)
-  )
-  const singleFieldIds = new Set(
-    uniqueRules
-      .filter((rule) => rule.field_ids.length === 1)
-      .flatMap((rule) => rule.field_ids)
-  )
-
-  if (jointFieldIds.has(attrId)) {
-    return 'joint'
-  }
-  if (attr.is_only || singleFieldIds.has(attrId)) {
-    return 'single'
-  }
-  return 'none'
-}
 
 const Attributes: React.FC = () => {
   const { confirm } = Modal;
@@ -85,9 +60,9 @@ const Attributes: React.FC = () => {
 
   const modelId = modelDetail?.model_id;
   const modelPermission = modelDetail?.permission || [];
-const attrRef = useRef<any>(null);
+const attrRef = useRef<AttrModalRef>(null);
   const publicEnumLibraryRef = useRef<PublicEnumLibraryModalRef>(null);
-  const groupFormRef = useRef<any>(null);
+  const groupFormRef = useRef<FormInstance<{ group_name: string }>>(null);
   const [searchText, setSearchText] = useState<string>('');
   const [filterText, setFilterText] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(false);
@@ -96,29 +71,19 @@ const attrRef = useRef<any>(null);
   const [groups, setGroups] = useState<AttrGroup[]>([]);
   const [groupModalVisible, setGroupModalVisible] = useState<boolean>(false);
   const [editingGroup, setEditingGroup] = useState<AttrGroup | null>(null);
-  const [groupName, setGroupName] = useState<string>('');
   const [draggingAttr, setDraggingAttr] = useState<{
     attr: AttrItem;
     sourceGroupId: string;
   } | null>(null);
 
   const baseColumns: ColumnItem[] = [
-    {
-      title: 'ID',
-      dataIndex: 'attr_id',
-      key: 'attr_id',
+    tableColumn('attr_id', 'ID', {
       width: 200,
-    },
-    {
-      title: t('name'),
-      dataIndex: 'attr_name',
-      key: 'attr_name',
+    }),
+    tableColumn('attr_name', t('name'), {
       width: 200,
-    },
-    {
-      title: t('type'),
-      dataIndex: 'attr_type',
-      key: 'attr_type',
+    }),
+    tableColumn('attr_type', t('type'), {
       width: 150,
       render: (attr_type: unknown) => {
         const typeName = ATTR_TYPE_LIST.find(
@@ -126,7 +91,7 @@ const attrRef = useRef<any>(null);
         )?.name;
         return <span>{typeName ? t(typeName) : '--'}</span>;
       },
-    },
+    }),
     {
       title: t('editable'),
       key: 'editable',
@@ -212,31 +177,14 @@ const attrRef = useRef<any>(null);
     try {
       const data: any = await getModelAttrGroupsFullInfo(modelId!);
       const apiGroups = data.groups || [];
-      const uniqueRules = data.unique_rules || [];
-
       setGroups(apiGroups);
-
-      const allAttrs: AttrItem[] = [];
-      apiGroups.forEach((group: any) => {
-        const groupAttrs = (group.attrs || []).map((attr: any) => ({
-          ...attr,
-          group_id: String(group.id),
-          unique_display_type: getAttrUniqueDisplayType(attr, uniqueRules),
-        }));
-        allAttrs.push(...groupAttrs);
-      });
-
-      setTableData(allAttrs);
+      setTableData(attributeRows(apiGroups, data.unique_rules || []));
     } catch (error) {
       console.log(error);
       setLoadError(true);
     } finally {
       setLoading(false);
     }
-  };
-
-  const fetchGroups = async () => {
-    await fetchGroupsAndData();
   };
 
   const showAttrModal = (type: string, row = {}) => {
@@ -274,13 +222,7 @@ const attrRef = useRef<any>(null);
   };
 
   const showGroupModal = (group?: AttrGroup) => {
-    if (group) {
-      setEditingGroup(group);
-      setGroupName(group.group_name);
-    } else {
-      setEditingGroup(null);
-      setGroupName('');
-    }
+    setEditingGroup(group ?? null);
     setGroupModalVisible(true);
     setTimeout(() => {
       groupFormRef.current?.setFieldsValue({
@@ -289,10 +231,15 @@ const attrRef = useRef<any>(null);
     }, 0);
   };
 
-  const handleGroupSubmit = async (continueAdd: boolean = false) => {
-    try {
-      await groupFormRef.current?.validateFields();
+  const closeGroupModal = () => {
+    setGroupModalVisible(false);
+    setEditingGroup(null);
+    groupFormRef.current?.resetFields();
+  };
 
+  const handleGroupSubmit = async (continueAdd = false) => {
+    try {
+      const { group_name: groupName } = await groupFormRef.current.validateFields();
       if (editingGroup) {
         await updateModelAttrGroup(editingGroup.id, {
           group_name: groupName,
@@ -306,17 +253,9 @@ const attrRef = useRef<any>(null);
         message.success(t('common.addSuccess'));
       }
 
-      if (!continueAdd || editingGroup) {
-        setGroupModalVisible(false);
-        setGroupName('');
-        setEditingGroup(null);
-        groupFormRef.current?.resetFields();
-      } else {
-        setGroupName('');
-        groupFormRef.current?.resetFields();
-      }
-
-      fetchGroups();
+      if (continueAdd && !editingGroup) groupFormRef.current.resetFields();
+      else closeGroupModal();
+      fetchGroupsAndData();
     } catch (error: any) {
       if (error?.errorFields) {
         return;
@@ -325,22 +264,10 @@ const attrRef = useRef<any>(null);
     }
   };
 
-  const moveGroupUp = async (group: AttrGroup, index: number) => {
-    if (index === 0) return;
+  const moveGroup = async (group: AttrGroup, index: number, direction: 'up' | 'down') => {
+    if (index === (direction === 'up' ? 0 : groups.length - 1)) return;
     try {
-      await moveModelAttrGroup(group.id, 'up');
-      await fetchGroupsAndData();
-      message.success(t('common.updateSuccess'));
-    } catch (error) {
-      console.log(error);
-      message.error(t('common.updateFailed'));
-    }
-  };
-
-  const moveGroupDown = async (group: AttrGroup, index: number) => {
-    if (index === groups.length - 1) return;
-    try {
-      await moveModelAttrGroup(group.id, 'down');
+      await moveModelAttrGroup(group.id, direction);
       await fetchGroupsAndData();
       message.success(t('common.updateSuccess'));
     } catch (error) {
@@ -386,49 +313,44 @@ const attrRef = useRef<any>(null);
     });
   };
 
-  const handleAttrDragStart = (attr: AttrItem, sourceGroupId: string) => {
-    setDraggingAttr({ attr, sourceGroupId });
+  const moveBetweenGroups = async (attr: AttrItem, target: AttrGroup, index: number) => {
+    try {
+      await moveAttrToGroup({
+        model_id: modelId!,
+        attr_id: attr.attr_id,
+        group_name: target.group_name,
+        order_id: index,
+      });
+      await fetchGroupsAndData();
+      message.success(t('common.updateSuccess'));
+    } catch (error) {
+      console.log(error);
+      message.error(t('common.updateFailed'));
+    } finally {
+      setDraggingAttr(null);
+    }
   };
 
   const handleAttrDragEnd = async (
-    groupId: number | string,
+    group: AttrGroup,
     newData: AttrItem[] | undefined,
-    targetIndex: number
+    targetIndex: number,
   ) => {
     if (!newData) return;
 
-    const targetGroup = groups.find((g) => g.id === groupId);
-    if (!targetGroup) return;
-
-    if (draggingAttr && draggingAttr.sourceGroupId !== String(groupId)) {
-      const { attr } = draggingAttr;
-      try {
-        await moveAttrToGroup({
-          model_id: modelId!,
-          attr_id: attr.attr_id,
-          group_name: targetGroup.group_name,
-          order_id: targetIndex,
-        });
-        await fetchGroupsAndData();
-        message.success(t('common.updateSuccess'));
-      } catch (error) {
-        console.log(error);
-        message.error(t('common.updateFailed'));
-      } finally {
-        setDraggingAttr(null);
-      }
-      return;
+    if (draggingAttr && draggingAttr.sourceGroupId !== String(group.id)) {
+      return moveBetweenGroups(draggingAttr.attr, group, targetIndex);
     }
 
     const otherAttrs = tableData.filter(
-      (attr) => attr.group_id !== String(groupId)
+      (attr) => attr.group_id !== String(group.id)
     );
     setTableData([...otherAttrs, ...newData]);
 
     try {
       await reorderGroupAttrs({
         model_id: modelId!,
-        group_name: targetGroup.group_name,
+        group_name: group.group_name,
         attr_orders: newData.map((attr) => attr.attr_id),
       });
       message.success(t('common.updateSuccess'));
@@ -441,41 +363,13 @@ const attrRef = useRef<any>(null);
     }
   };
 
-  const handleGroupDrop = async (targetGroupId: number | string) => {
-    if (!draggingAttr) return;
-
-    const { attr, sourceGroupId } = draggingAttr;
-    const targetGroup = groups.find((g) => g.id === targetGroupId);
-
-    if (!targetGroup) return;
-
-    if (sourceGroupId === String(targetGroupId)) {
+  const handleGroupDrop = (group: AttrGroup) => {
+    if (!draggingAttr || draggingAttr.sourceGroupId === String(group.id)) return;
+    if (groupedAttrs[String(group.id)]?.length) {
       setDraggingAttr(null);
       return;
     }
-
-    const targetGroupAttrs = groupedAttrs[String(targetGroupId)] || [];
-    if (targetGroupAttrs.length > 0) {
-      setDraggingAttr(null);
-      return;
-    }
-
-    try {
-      await moveAttrToGroup({
-        model_id: modelId!,
-        attr_id: attr.attr_id,
-        group_name: targetGroup.group_name,
-        order_id: 0,
-      });
-
-      await fetchGroupsAndData();
-      message.success(t('common.updateSuccess'));
-    } catch (error) {
-      console.log(error);
-      message.error(t('common.updateFailed'));
-    } finally {
-      setDraggingAttr(null);
-    }
+    moveBetweenGroups(draggingAttr.attr, group, 0);
   };
 
   const handleDragOver = (e: React.DragEvent) => {
@@ -483,52 +377,19 @@ const attrRef = useRef<any>(null);
     e.stopPropagation();
   };
 
-  const onSearchTxtChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setSearchText(e.target.value);
-  };
-
-  const onSearch = (value: string) => {
-    setFilterText(value);
-  };
-
   const onTxtClear = () => {
     setSearchText('');
     setFilterText('');
-  };
-
-  const updateAttrList = () => {
-    fetchGroupsAndData();
   };
 
   const showPublicEnumLibraryModal = (libraryId?: string) => {
     publicEnumLibraryRef.current?.showModal(libraryId);
   };
 
-  const getGroupedAttrs = () => {
-    const grouped: Record<string, AttrItem[]> = {};
-
-    groups.forEach((group) => {
-      grouped[String(group.id)] = [];
-    });
-
-    const filteredData = filterText
-      ? tableData.filter(
-        (attr) =>
-          attr.attr_id?.toLowerCase().includes(filterText.toLowerCase()) ||
-          attr.attr_name?.toLowerCase().includes(filterText.toLowerCase())
-      )
-      : tableData;
-
-    filteredData.forEach((attr) => {
-      if (attr.group_id && grouped[attr.group_id]) {
-        grouped[attr.group_id].push(attr);
-      }
-    });
-
-    return grouped;
-  };
-
-  const groupedAttrs = getGroupedAttrs();
+  const groupedAttrs = useMemo(
+    () => groupAttributes(groups, tableData, filterText),
+    [groups, tableData, filterText],
+  );
   const hasTagAttr = tableData.some((attr) => attr.attr_type === 'tag');
 
   return (
@@ -542,8 +403,8 @@ const attrRef = useRef<any>(null);
           placeholder: t('Model.searchAttributePlaceholder'),
           value: searchText,
           allowClear: true,
-          onChange: onSearchTxtChange,
-          onSearch,
+          onChange: (e) => setSearchText(e.target.value),
+          onSearch: setFilterText,
           onClear: onTxtClear,
         }}
         actions={(
@@ -595,7 +456,8 @@ const attrRef = useRef<any>(null);
           </div>
         ) : (
           groups.map((group, groupIndex) => {
-            const groupAttrCount = (groupedAttrs[String(group.id)] || []).length;
+            const attrs = groupedAttrs[String(group.id)] || [];
+            const groupAttrCount = attrs.length;
             return (
             <section
               key={group.id}
@@ -603,12 +465,7 @@ const attrRef = useRef<any>(null);
               onDragOver={handleDragOver}
               onDrop={(e) => {
                 e.preventDefault();
-                if (
-                  draggingAttr &&
-                  draggingAttr.sourceGroupId !== String(group.id)
-                ) {
-                  handleGroupDrop(group.id);
-                }
+                handleGroupDrop(group);
               }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
@@ -671,7 +528,7 @@ const attrRef = useRef<any>(null);
                           />
                         }
                         disabled={groupIndex === 0}
-                        onClick={() => moveGroupUp(group, groupIndex)}
+                        onClick={() => moveGroup(group, groupIndex, 'up')}
                       />
                     </PermissionWrapper>
                     <PermissionWrapper
@@ -690,7 +547,7 @@ const attrRef = useRef<any>(null);
                           />
                         }
                         disabled={groupIndex === groups.length - 1}
-                        onClick={() => moveGroupDown(group, groupIndex)}
+                        onClick={() => moveGroup(group, groupIndex, 'down')}
                       />
                     </PermissionWrapper>
                 </div>
@@ -699,20 +556,18 @@ const attrRef = useRef<any>(null);
               <CustomTable
                 size="small"
                 columns={columns}
-                dataSource={groupedAttrs[String(group.id)] || []}
+                dataSource={attrs}
                 loading={loading}
                 rowKey="attr_id"
                 pagination={false}
                 rowDraggable={true}
                 onRowDragStart={(index) => {
-                  const attrs = groupedAttrs[String(group.id)] || [];
-                  if (attrs[index]) {
-                    handleAttrDragStart(attrs[index], String(group.id));
-                  }
+                  const attr = attrs[index];
+                  if (attr) setDraggingAttr({ attr, sourceGroupId: String(group.id) });
                 }}
                 onRowDragEnd={(newData, sourceIndex, targetIndex) =>
                   handleAttrDragEnd(
-                    group.id,
+                    group,
                     newData as AttrItem[],
                     targetIndex
                   )
@@ -729,7 +584,7 @@ const attrRef = useRef<any>(null);
         attrTypeList={ATTR_TYPE_LIST}
         groups={groups}
         hasTagAttr={hasTagAttr}
-        onSuccess={updateAttrList}
+        onSuccess={fetchGroupsAndData}
         onManagePublicLibrary={showPublicEnumLibraryModal}
       />
 
@@ -744,22 +599,10 @@ const attrRef = useRef<any>(null);
           editingGroup ? t('Model.editAttrGroup') : t('Model.addAttrGroup')
         }
         visible={groupModalVisible}
-        onCancel={() => {
-          setGroupModalVisible(false);
-          setGroupName('');
-          setEditingGroup(null);
-          groupFormRef.current?.resetFields();
-        }}
+        onCancel={closeGroupModal}
         footer={
           <div>
-            <Button
-              onClick={() => {
-                setGroupModalVisible(false);
-                setGroupName('');
-                setEditingGroup(null);
-                groupFormRef.current?.resetFields();
-              }}
-            >
+            <Button onClick={closeGroupModal}>
               {t('common.cancel')}
             </Button>
             {!editingGroup && (
@@ -790,11 +633,7 @@ const attrRef = useRef<any>(null);
               { whitespace: true, message: t('Model.enterAttrGroupName') },
             ]}
           >
-            <Input
-              placeholder={t('Model.enterAttrGroupName')}
-              value={groupName}
-              onChange={(e) => setGroupName(e.target.value)}
-            />
+            <Input placeholder={t('Model.enterAttrGroupName')} />
           </Form.Item>
         </Form>
       </OperateModal>

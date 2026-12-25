@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Form, Select, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
+import { useCmdbTopologyQueries } from '@/app/module-link/cmdbQueries';
 import { isValidCmdbInstanceUuid } from '@/app/ops-analysis/utils/cmdbInstanceUuid';
 
 interface ModelOption {
@@ -50,8 +51,7 @@ export const RelatedTopologyAssetField = ({
 }) => {
   const { t } = useTranslation();
   const form = Form.useFormInstance();
-  const { getModelList } = useModelApi();
-  const { searchInstances, getInstanceDetail } = useInstanceApi();
+  const { getModelList, searchInstances, getInstanceDetail } = useCmdbTopologyQueries();
   const getModelListRef = useRef(getModelList);
   const searchInstancesRef = useRef(searchInstances);
   const getInstanceDetailRef = useRef(getInstanceDetail);
@@ -65,13 +65,11 @@ export const RelatedTopologyAssetField = ({
   const modelId = Form.useWatch(['relatedTopology', 'modelId'], form);
   const instUuid = Form.useWatch(['relatedTopology', 'instUuid'], form);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || !enabled || models.length) return;
-    let cancelled = false;
     setModelsLoading(true);
     getModelListRef.current()
-      .then((list: Array<{ model_id?: string; model_name?: string }>) => {
-        if (cancelled) return;
+      .then(guard((list: Array<{ model_id?: string; model_name?: string }>) => {
         setModels(
           (Array.isArray(list) ? list : [])
             .filter((item) => item?.model_id)
@@ -80,21 +78,15 @@ export const RelatedTopologyAssetField = ({
               label: String(item.model_name || item.model_id),
             })),
         );
-      })
-      .finally(() => {
-        if (!cancelled) setModelsLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .finally(guard(() => { setModelsLoading(false); }));
   }, [enabled, models.length, open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!open || !enabled || !modelId) {
       setInstances([]);
       return;
     }
-    let cancelled = false;
     setInstancesLoading(true);
     const currentUuid = String(instUuid || '').trim();
     searchInstancesRef.current({
@@ -111,7 +103,7 @@ export const RelatedTopologyAssetField = ({
           const option = instanceOptionFromEntity(item);
           return option ? [option] : [];
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         if (
           currentUuid
           && isValidCmdbInstanceUuid(currentUuid)
@@ -119,24 +111,19 @@ export const RelatedTopologyAssetField = ({
         ) {
           try {
             const detail = await getInstanceDetailRef.current(currentUuid) as Record<string, unknown>;
-            if (cancelled) return;
+            if (!isCurrent()) return;
             const pinned = instanceOptionFromEntity(detail);
             if (pinned && String(detail?.model_id || '') === String(modelId)) {
               setInstances(mergePinnedInstanceOption(listed, pinned));
               return;
             }
           } catch {
-            if (cancelled) return;
+            if (!isCurrent()) return;
           }
         }
         setInstances(listed);
       })
-      .finally(() => {
-        if (!cancelled) setInstancesLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setInstancesLoading(false); }));
   }, [enabled, instUuid, modelId, open]);
 
   return (

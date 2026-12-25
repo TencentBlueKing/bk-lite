@@ -6,7 +6,6 @@ from datetime import datetime as _datetime
 from datetime import timezone as _timezone
 from functools import reduce, wraps
 from operator import or_
-from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -17,7 +16,6 @@ from django.utils import timezone
 
 import nats_client
 from apps.cmdb.constants.constants import (
-    APP_NAME,
     ENUM_SELECT_MODE_MULTIPLE,
     INSTANCE,
     OPERATE,
@@ -56,12 +54,14 @@ from apps.cmdb.services.asset_overview_query import (
 from apps.cmdb.services.classification import ClassificationManage
 from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_to_instance, attach_cloud_region_display_to_mapping
 from apps.cmdb.services.config_file_service import ConfigFileService
+from apps.cmdb.services.context_permission import authorized_teams_for_identity
+from apps.cmdb.services.context_permission import build_permission_map as _build_nats_permission_map
+from apps.cmdb.services.context_permission import normalize_permission_user as _normalize_permission_user
 from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.model import ModelManage
 from apps.cmdb.services.model_visibility import BusinessModelVisibility
 from apps.cmdb.services.module_ingest import CmdbModuleIngestService
-from apps.cmdb.services.monitored_host import build_monitored_host_row
 from apps.cmdb.services.rack_room import format_rack_location_label, parse_rack_location
 from apps.cmdb.services.region_resource_overview import build_region_resource_items, extract_region_options
 from apps.cmdb.services.service_tree import expand_systems_to_host_uuids_via_service_tree
@@ -69,12 +69,13 @@ from apps.cmdb.utils.base import get_default_group_id
 from apps.cmdb.utils.config_file_path import validate_absolute_path
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.core.logger import cmdb_logger as logger
-from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.module_push_contract import EVENT_LIFECYCLE
+from apps.core.utils.projection import pick_attrs, pick_items
 from apps.core.utils.time_util import parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE
+from apps.module_link.monitored_host import build_monitored_host_row
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.system_mgmt.models import Group, User
-from apps.system_mgmt.models.role import Role
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
 _MANUAL_CONFIG_FILE_MODELS = frozenset({"host", "switch", "router", "firewall", "loadbalance"})
@@ -110,11 +111,7 @@ def cmdb_get_custom_script(query_data):
     if plugin is None:
         raise BaseAppException("plugin_missing")
     return {
-        "plugin_id": plugin.plugin_id,
-        "content": plugin.content,
-        "shell": plugin.shell,
-        "os_type": plugin.os_type,
-        "version": plugin.version,
+        **pick_attrs(plugin, "plugin_id", "content", "shell", "os_type", "version"),
         "checksum": plugin.content_checksum,
     }
 
@@ -175,79 +172,6 @@ def _reject_legacy_numeric_locators(params, *keys):
     present = [key for key in keys if params.get(key) not in (None, "", [])]
     if present:
         raise ValueError(f"legacy numeric locators {present} are no longer supported; use UUID params")
-
-
-def _normalize_permission_user(user, domain=None):
-    if hasattr(user, "username") and hasattr(user, "domain"):
-        return user
-    if isinstance(user, str) and user:
-        return SimpleNamespace(username=user, domain=domain)
-    return user
-
-
-def _get_authorized_team_ids(user_obj, current_team, include_children=False):
-    user_group_ids = [group["id"] if isinstance(group, dict) else group for group in (user_obj.group_list or [])]
-
-    role_ids = set(getattr(user_obj, "role_list", []) or [])
-    if role_ids:
-        role_names = {f"{role.app}--{role.name}" if role.app else role.name for role in Role.objects.filter(id__in=role_ids).only("name", "app")}
-    else:
-        role_names = set()
-
-    if {"admin", "system-manager--admin"}.intersection(role_names):
-        return GroupUtils.get_group_with_descendants(current_team) if include_children else [current_team]
-
-    return GroupUtils.get_user_authorized_child_groups(
-        user_group_list=user_group_ids,
-        target_group_id=current_team,
-        include_children=include_children,
-    )
-
-
-def _build_nats_permission_map(user_info, model_id="", permission_type=PERMISSION_INSTANCES):
-    user_info = user_info or {}
-    team = user_info.get("team")
-    user = user_info.get("user")
-    domain = user_info.get("domain")
-    include_children = user_info.get("include_children", False)
-
-    if not user or team is None:
-        return None
-
-    user_obj = _normalize_permission_user(user, domain=domain)
-    current_team = int(team)
-    user_filters = {"username": user_obj.username}
-    if getattr(user_obj, "domain", None):
-        user_filters["domain"] = user_obj.domain
-    real_user = User.objects.filter(**user_filters).first()
-    if not real_user:
-        return None
-
-    authorized_team_ids = _get_authorized_team_ids(real_user, current_team, include_children=include_children)
-    if not authorized_team_ids:
-        return None
-
-    permission_key = f"{permission_type}.{model_id}" if model_id else permission_type
-    permission_rules = get_permission_rules(
-        user=user_obj,
-        current_team=current_team,
-        app_name=APP_NAME,
-        permission_key=permission_key,
-        include_children=include_children,
-    )
-    if not isinstance(permission_rules, dict):
-        permission_rules = {}
-
-    permission_map = CmdbRulesFormatUtil.build_permission_rule_map(
-        user_teams=authorized_team_ids,
-        permission_rules=permission_rules,
-        fallback_team_id=current_team,
-    )
-
-    if not permission_map:
-        return None
-
-    return permission_map
 
 
 def _build_nats_model_permission_map(user_info):
@@ -827,14 +751,7 @@ def _resolve_user_info_allowed_org_ids(user_info):
         return None
 
     user_obj = _normalize_permission_user(user, domain=domain)
-    user_filters = {"username": user_obj.username}
-    if getattr(user_obj, "domain", None):
-        user_filters["domain"] = user_obj.domain
-    real_user = User.objects.filter(**user_filters).first()
-    if not real_user:
-        return None
-
-    return _get_authorized_team_ids(real_user, int(team), include_children=include_children)
+    return authorized_teams_for_identity(user_obj, team, include_children)
 
 
 def _resolve_allowed_org_ids(params):
@@ -1799,11 +1716,7 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
         rack_state = _room3d_scalar(rack.get("datacenter_state"))
         rack_state_name = _room3d_enum_name(rack_state, rack_state_name_map)
         rack_payload = {
-            "rack_id": item["rack_id"],
-            "rack_name": item["rack_name"],
-            "row": item["row"],
-            "col": item["col"],
-            "location": item["location"],
+            **pick_items(item, "rack_id", "rack_name", "row", "col", "location"),
             "rack_type": rack_type,
             "rack_state": rack_state,
             "u_count": rack.get("u_count"),
@@ -1905,30 +1818,28 @@ def _format_period_value(value, target_tz):
 
 
 def _generate_time_periods(start_dt, end_dt, group_by, target_tz):
-    periods = []
     if group_by == "minute":
-        current = start_dt.replace(second=0, microsecond=0)
-        while current < end_dt:
-            periods.append(_format_period_value(current, target_tz))
-            current += datetime.timedelta(minutes=1)
+        current, step = start_dt.replace(second=0, microsecond=0), datetime.timedelta(minutes=1)
     elif group_by == "hour":
-        current = start_dt.replace(minute=0, second=0, microsecond=0)
-        while current < end_dt:
-            periods.append(_format_period_value(current, target_tz))
-            current += datetime.timedelta(hours=1)
-    elif group_by == "day":
+        current, step = start_dt.replace(minute=0, second=0, microsecond=0), datetime.timedelta(hours=1)
+    elif group_by in ("day", "month"):
         current = start_dt.replace(hour=0, minute=0, second=0, microsecond=0)
-        while current < end_dt:
-            periods.append(_format_period_value(current, target_tz))
-            current += datetime.timedelta(days=1)
-    elif group_by == "month":
-        current = start_dt.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-        while current < end_dt:
-            periods.append(_format_period_value(current, target_tz))
+        if group_by == "month":
+            current = current.replace(day=1)
+        step = datetime.timedelta(days=1)
+    else:
+        return []
+
+    periods = []
+    while current < end_dt:
+        periods.append(_format_period_value(current, target_tz))
+        if group_by == "month":
             if current.month == 12:
                 current = current.replace(year=current.year + 1, month=1)
             else:
                 current = current.replace(month=current.month + 1)
+        else:
+            current += step
     return periods
 
 
@@ -1949,7 +1860,6 @@ def get_room_list(user_info=None, **kwargs):
 
 @nats_client.register
 def get_monitor_ids_by_inst_uuids(inst_uuids=None, user_info=None, **kwargs):
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
 
     raw = inst_uuids if inst_uuids is not None else kwargs.get("inst_uuids")
@@ -2185,7 +2095,6 @@ def _network_topology_closed_set_failure(message=_NETWORK_TOPOLOGY_CLOSED_SET_ER
 
 @nats_client.register
 def network_topology_among_uuids(inst_uuids=None, user_info=None, **kwargs):
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
     from apps.core.exceptions.base_app_exception import BaseAppException
 
@@ -2275,7 +2184,6 @@ def incident_impact_topology(inst_uuids=None, user_info=None, **kwargs):
 @nats_client.register
 def network_topology_by_uuid(inst_uuid=None, depth=1, node_limit=None, user_info=None, **kwargs):
     """单中心按跳数展开接口直连；嵌入固定 depth=1，调用方不传模型 ID。"""
-    from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
     from apps.cmdb.services.instance_identity import normalize_inst_uuid
     from apps.cmdb.services.topology_theme import is_network_device_model
     from apps.core.exceptions.base_app_exception import BaseAppException
@@ -2492,37 +2400,21 @@ def get_change_trend(time=None, model_id=None, user_info=None, **kwargs):
     if model_id:
         base_queryset = base_queryset.filter(model_id=model_id)
 
-    type_mapping = {
-        "create": CREATE_INST,
-        "update": UPDATE_INST,
-        "delete": DELETE_INST,
+    # 一次按操作和时间分桶，三个系列使用同一份快照和时间轴。
+    operations = {CREATE_INST: "创建", UPDATE_INST: "修改", DELETE_INST: "删除"}
+    labels = dict(OPERATE_TYPE_CHOICES)
+    rows = (
+        base_queryset.filter(type__in=operations)
+        .annotate(period=trunc_func("created_at", tzinfo=target_tz))
+        .values("type", "period")
+        .annotate(count=Count("id"))
+        .order_by("period")
+    )
+    counts = {(row["type"], _format_period_value(row["period"], target_tz)): row["count"] for row in rows if row["period"]}
+    result_data = {
+        labels.get(operation, fallback): [[period, counts.get((operation, period), 0)] for period in all_periods]
+        for operation, fallback in operations.items()
     }
-    operate_type_display = dict(OPERATE_TYPE_CHOICES)
-    type_display = {
-        "create": operate_type_display.get(CREATE_INST, "创建"),
-        "update": operate_type_display.get(UPDATE_INST, "修改"),
-        "delete": operate_type_display.get(DELETE_INST, "删除"),
-    }
-
-    result_data = {}
-    for key, change_type in type_mapping.items():
-        queryset = (
-            base_queryset.filter(type=change_type)
-            .annotate(period=trunc_func("created_at", tzinfo=target_tz))
-            .values("period")
-            .annotate(count=Count("id"))
-            .order_by("period")
-        )
-
-        period_counts = {}
-        for item in queryset:
-            if item["period"]:
-                period_key = _format_period_value(item["period"], target_tz)
-                period_counts[period_key] = item["count"]
-
-        display_key = type_display.get(key, key)
-        result_data[display_key] = [[p, period_counts.get(p, 0)] for p in all_periods]
-
     return {"result": True, "data": result_data, "message": ""}
 
 
@@ -2730,6 +2622,11 @@ def get_directory_mail_runtime_gaps(scope=None, user_info=None, **kwargs):
     return {"result": True, "data": data, "message": ""}
 
 
+def _visible_classifications(models, language):
+    ids = {model.get("classification_id") for model in models if model.get("classification_id")}
+    return [item for item in ClassificationManage.search_model_classification(language=language) if item.get("classification_id") in ids]
+
+
 @nats_client.register
 def get_model_classification_options(user_info=None, **kwargs):
     """获取当前用户有权查看的可见模型分类，供数据源参数选项使用。"""
@@ -2738,24 +2635,12 @@ def get_model_classification_options(user_info=None, **kwargs):
     if model_permissions is None:
         return {"result": True, "data": [], "message": ""}
 
-    models = ModelManage.search_model(
-        language=language,
-        permissions_map=model_permissions,
-    )
-    allowed_classification_ids = {model.get("classification_id") for model in models if model.get("classification_id")}
-    classifications = ClassificationManage.search_model_classification(language=language)
-    return {
-        "result": True,
-        "data": [
-            {
-                "classification_id": item["classification_id"],
-                "classification_name": item["classification_name"],
-            }
-            for item in classifications
-            if item.get("classification_id") in allowed_classification_ids
-        ],
-        "message": "",
-    }
+    models = ModelManage.search_model(language=language, permissions_map=model_permissions)
+    options = [
+        {"classification_id": item["classification_id"], "classification_name": item["classification_name"]}
+        for item in _visible_classifications(models, language)
+    ]
+    return {"result": True, "data": options, "message": ""}
 
 
 @nats_client.register
@@ -2799,19 +2684,22 @@ def get_classification_model_instance_counts(
     return {"result": True, "data": items, "message": ""}
 
 
+def _region_catalog(language, model_permissions):
+    models = ModelManage.search_model(language=language, permissions_map=model_permissions)
+    classifications = ClassificationManage.search_model_classification(language=language)
+    visible_ids = {item.get("classification_id") for item in classifications if item.get("classification_id")}
+    return models, classifications, extract_region_options(models, visible_ids)
+
+
 @nats_client.register
 def get_region_options(user_info=None, **kwargs):
     """Return region tag candidates visible to the current user."""
-    # 与 get_room_list 一致：data 是行列表。
-    # 裸 {"items": ...} 没有 result，datasource_view._normalize_downstream_result 会判非标准。
     language = _resolve_nats_cmdb_language(user_info)
     model_permissions = _build_nats_model_permission_map(user_info)
     if model_permissions is None:
         return {"result": True, "data": [], "message": ""}
-    models = ModelManage.search_model(language=language, permissions_map=model_permissions)
-    classifications = ClassificationManage.search_model_classification(language=language)
-    visible_ids = {item.get("classification_id") for item in classifications if item.get("classification_id")}
-    return {"result": True, "data": extract_region_options(models, visible_ids), "message": ""}
+    _, _, options = _region_catalog(language, model_permissions)
+    return {"result": True, "data": options, "message": ""}
 
 
 @nats_client.register
@@ -2827,10 +2715,7 @@ def get_region_resource_overview(region=None, user_info=None, **kwargs):
     instance_permissions = _build_nats_permission_map(user_info)
     if model_permissions is None or instance_permissions is None:
         return {"result": True, "data": [], "message": ""}
-    models = ModelManage.search_model(language=language, permissions_map=model_permissions)
-    classifications = ClassificationManage.search_model_classification(language=language)
-    visible_ids = {item.get("classification_id") for item in classifications if item.get("classification_id")}
-    allowed_regions = extract_region_options(models, visible_ids)
+    models, classifications, allowed_regions = _region_catalog(language, model_permissions)
     if region not in {item["value"] for item in allowed_regions}:
         return {"result": True, "data": [], "message": ""}
     counts = InstanceManage.group_inst_count(
@@ -2895,9 +2780,7 @@ def get_classification_instance_counts(classification_ids=None, user_info=None, 
         return {"result": True, "data": [], "message": ""}
 
     models = ModelManage.search_model(language=language, permissions_map=model_permissions)
-    classifications = ClassificationManage.search_model_classification(language=language)
-    model_classification_ids = {model.get("classification_id") for model in models if model.get("classification_id")}
-    visible_classifications = [item for item in classifications if item.get("classification_id") in model_classification_ids]
+    visible_classifications = _visible_classifications(models, language)
     known = {item.get("classification_id") for item in visible_classifications}
     if not selected:
         selected = [item.get("classification_id") for item in visible_classifications if item.get("classification_id")]
@@ -2948,56 +2831,52 @@ def get_cloud_region_resource_counts(
     return {"result": True, "data": items, "message": ""}
 
 
-@nats_client.register
-def get_model_inst_statistics(user_info=None, **kwargs):
-    """
-    获取模型实例统计（表格用）
-
-    Args:
-        user_info: { team: int, user: str }
-
-    Returns:
-        {
-            "result": True,
-            "data": [
-                {"classification": "主机管理", "model": "主机", "model_id": "host", "count": 100}
-            ],
-            "message": ""
-        }
-    """
+def _rank_model_counts(user_info, *, classification_id=None, group_by="model"):
+    """统计表与 TOP 榜按相同的模型可见范围、实例授权和语言排序。"""
     language = _resolve_nats_cmdb_language(user_info)
     classifications = ClassificationManage.search_model_classification(language=language)
-    classification_map = {c["classification_id"]: c["classification_name"] for c in classifications}
+    names = {item["classification_id"]: item["classification_name"] for item in classifications}
 
-    model_permissions_map = _build_nats_model_permission_map(user_info)
-    instance_permissions_map = _build_nats_permission_map(user_info)
-    if model_permissions_map is None or instance_permissions_map is None:
-        return {"result": True, "data": [], "message": ""}
+    model_permissions = _build_nats_model_permission_map(user_info)
+    instance_permissions = _build_nats_permission_map(user_info)
+    if model_permissions is None or instance_permissions is None:
+        return []
 
-    models = ModelManage.search_model(language=language, permissions_map=model_permissions_map)
-    model_counts = InstanceManage.model_inst_count(permissions_map=instance_permissions_map)
+    models = ModelManage.search_model(language=language, permissions_map=model_permissions)
+    if classification_id:
+        models = [model for model in models if model.get("classification_id") == classification_id]
+    counts = InstanceManage.model_inst_count(permissions_map=instance_permissions)
+    if group_by == "classification":
+        totals = {}
+        for model in models:
+            key = model.get("classification_id")
+            totals[key] = totals.get(key, 0) + counts.get(model.get("model_id"), 0)
+        rows = [{"classification": names.get(key, key), "classification_id": key, "count": count} for key, count in totals.items()]
+        return sorted(rows, key=lambda row: (-row["count"], row["classification"]))
 
-    result_data = []
+    rows = []
     for model in models:
+        key = model.get("classification_id")
         model_id = model.get("model_id")
-        model_name = model.get("model_name")
-        classification_id = model.get("classification_id")
-        classification_name = classification_map.get(classification_id, classification_id)
-
-        count = model_counts.get(model_id, 0)
-
-        result_data.append(
+        rows.append(
             {
-                "classification": classification_name,
-                "model": model_name,
+                "model": model.get("model_name"),
                 "model_id": model_id,
-                "count": count,
+                "classification": names.get(key, key),
+                "classification_id": key,
+                "count": counts.get(model_id, 0),
             }
         )
+    rows.sort(key=lambda row: (-row["count"], row["classification"], row["model"]))
+    return rows
 
-    result_data.sort(key=lambda x: (-x["count"], x["classification"], x["model"]))
 
-    return {"result": True, "data": result_data, "message": ""}
+@nats_client.register
+def get_model_inst_statistics(user_info=None, **kwargs):
+    """实例统计表沿用原四列，分类 ID 只在排行榜返回。"""
+    fields = ("classification", "model", "model_id", "count")
+    rows = [{field: row[field] for field in fields} for row in _rank_model_counts(user_info)]
+    return {"result": True, "data": rows, "message": ""}
 
 
 @nats_client.register
@@ -3010,57 +2889,8 @@ def get_cmdb_model_instance_top(limit=5, classification_id=None, user_info=None,
     if limit <= 0:
         limit = 5
     group_by = (group_by or kwargs.get("group_by") or "model").strip().lower()
-    if group_by not in {"model", "classification"}:
-        group_by = "model"
-
-    language = _resolve_nats_cmdb_language(user_info)
-    classifications = ClassificationManage.search_model_classification(language=language)
-    classification_map = {c["classification_id"]: c["classification_name"] for c in classifications}
-
-    model_permissions_map = _build_nats_model_permission_map(user_info)
-    instance_permissions_map = _build_nats_permission_map(user_info)
-    if model_permissions_map is None or instance_permissions_map is None:
-        return {"result": True, "data": [], "message": ""}
-
-    models = ModelManage.search_model(language=language, permissions_map=model_permissions_map)
-    if classification_id:
-        models = [model for model in models if model.get("classification_id") == classification_id]
-
-    model_counts = InstanceManage.model_inst_count(permissions_map=instance_permissions_map)
-
-    if group_by == "classification":
-        classification_counts = {}
-        for model in models:
-            class_id = model.get("classification_id")
-            classification_counts[class_id] = classification_counts.get(class_id, 0) + model_counts.get(model.get("model_id"), 0)
-        result_data = [
-            {
-                "classification": classification_map.get(class_id, class_id),
-                "classification_id": class_id,
-                "count": count,
-            }
-            for class_id, count in classification_counts.items()
-        ]
-        result_data.sort(key=lambda x: (-x["count"], x["classification"]))
-        return {"result": True, "data": result_data[:limit], "message": ""}
-
-    result_data = []
-    for model in models:
-        model_id = model.get("model_id")
-        count = model_counts.get(model_id, 0)
-        result_data.append(
-            {
-                "model": model.get("model_name"),
-                "model_id": model_id,
-                "classification": classification_map.get(model.get("classification_id"), model.get("classification_id")),
-                "classification_id": model.get("classification_id"),
-                "count": count,
-            }
-        )
-
-    result_data.sort(key=lambda x: (-x["count"], x["classification"], x["model"]))
-
-    return {"result": True, "data": result_data[:limit], "message": ""}
+    rows = _rank_model_counts(user_info, classification_id=classification_id, group_by=group_by)
+    return {"result": True, "data": rows[:limit], "message": ""}
 
 
 @nats_client.register
@@ -3629,61 +3459,44 @@ def delete_instance_association_for_llm(params):
     return delete_instance_association(_llm_require_association_endpoints_operate(params))
 
 
-@nats_client.register
-@_accept_legacy_rpc_kwargs
-def fulltext_search(params):
+def _fulltext_options(params, *, by_model=False):
     params = params or {}
     search = str(params.get("search") or "").strip()
     if not search:
         raise ValueError("search is required")
+    if by_model and not params.get("model_id"):
+        raise ValueError("model_id is required")
+
     _user_info, permission_map, user = _llm_require_permission_context(params)
-    result = InstanceManage.fulltext_search(
-        search=search,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    options = {"search": search, "permission_map": permission_map}
+    if by_model:
+        options.update(
+            model_id=params["model_id"],
+            page=max(int(params.get("page") or 1), 1),
+            page_size=min(max(int(params.get("page_size") or 10), 1), 100),
+        )
+    options["creator"] = getattr(user, "username", "") or ""
+    options["case_sensitive"] = bool(params.get("case_sensitive"))
+    return options
+
+
+@nats_client.register
+@_accept_legacy_rpc_kwargs
+def fulltext_search(params):
+    result = InstanceManage.fulltext_search(**_fulltext_options(params))
     return [_serialize_instance_for_transport(item) for item in result]
 
 
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def fulltext_search_stats(params):
-    params = params or {}
-    search = str(params.get("search") or "").strip()
-    if not search:
-        raise ValueError("search is required")
-    _user_info, permission_map, user = _llm_require_permission_context(params)
-    return InstanceManage.fulltext_search_stats(
-        search=search,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    return InstanceManage.fulltext_search_stats(**_fulltext_options(params))
 
 
 @nats_client.register
 @_accept_legacy_rpc_kwargs
 def fulltext_search_by_model(params):
-    params = params or {}
-    search = str(params.get("search") or "").strip()
-    model_id = params.get("model_id")
-    if not search:
-        raise ValueError("search is required")
-    if not model_id:
-        raise ValueError("model_id is required")
-    _user_info, permission_map, user = _llm_require_permission_context(params)
-    page = max(int(params.get("page") or 1), 1)
-    page_size = min(max(int(params.get("page_size") or 10), 1), 100)
-    result = InstanceManage.fulltext_search_by_model(
-        search=search,
-        model_id=model_id,
-        permission_map=permission_map,
-        creator=getattr(user, "username", "") or "",
-        page=page,
-        page_size=page_size,
-        case_sensitive=bool(params.get("case_sensitive")),
-    )
+    result = InstanceManage.fulltext_search_by_model(**_fulltext_options(params, by_model=True))
     result = dict(result or {})
     result["data"] = [_serialize_instance_for_transport(item) for item in result.get("data") or []]
     return result

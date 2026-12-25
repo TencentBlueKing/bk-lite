@@ -12,5 +12,4 @@ class ConsoleMgmt:
         :param message: 通知内容
         :return: 创建结果
         """
-        return_data = self.client.run("create_notification", app=app, message=message)
-        return return_data
+        return self.client.run("create_notification", app=app, message=message)

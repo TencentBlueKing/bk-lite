@@ -1,6 +1,8 @@
+import { buildFallbackSparkline as buildRawFallbackSparkline } from '@/app/ops-analysis/utils/singleValueSparkline';
+import { buildChartPalette } from '@/utils/chartPalette';
 import dayjs from 'dayjs';
 import { getAppliedThemeMode } from '@/theme';
-import { formatOpsDisplayTime } from '@/app/ops-analysis/components/ops-analysis-widgets/date-time';
+import { formatOpsDisplayTime } from '@/app/ops-analysis/utils/dateTime';
 import { coerceTopNNumericValue } from '@/app/ops-analysis/utils/topNData';
 import {
   ChartDataTransformer as SharedChartDataTransformer,
@@ -106,115 +108,19 @@ export const getOpsChartTheme = (themeName: OpsChartThemeName) => {
   };
 };
 
-const COLOR_LIST = [
-  '84,112,198',
-  '145,204,117',
-  '250,200,88',
-  '238,102,102',
-  '115,192,222',
-  '59,162,114',
-  '252,132,82',
-  '154,96,180',
-  '234,124,204',
-  '50,197,233',
-  '204,117,117',
-  '204,117,181',
-  '163,117,204',
-  '117,154,204',
-  '117,166,204',
-  '117,198,204',
-  '117,204,169',
-  '142,204,117',
-  '193,204,117',
-  '204,147,117',
-];
-
-const getRandomColor = () => {
-  let rgb;
-  let saturationValue;
-  let lightnessValue;
-
-  do {
-    const [hue, saturation, lightness] = [
-      Math.floor(Math.random() * 360),
-      Math.floor(Math.random() * 81) + 10,
-      Math.floor(Math.random() * 51) + 50,
-    ];
-    const [red, green, blue] = hslToRgb(hue, saturation, lightness);
-    rgb = { red, green, blue };
-    saturationValue = saturation;
-    lightnessValue = lightness;
-  } while (
-    (rgb.red === 255 && rgb.green === 255 && rgb.blue === 255) ||
-    (rgb.red === rgb.green && rgb.green === rgb.blue) ||
-    saturationValue < 20 ||
-    lightnessValue > 90
-  );
-
-  return `rgba(${rgb.red}, ${rgb.green}, ${rgb.blue}, 1)`;
-};
-
-const hslToRgb = (
-  hue: number,
-  saturation: number,
-  lightness: number,
-) => {
-  const saturationRatio = saturation / 100;
-  const lightnessRatio = lightness / 100;
-  const chroma =
-    (1 - Math.abs(2 * lightnessRatio - 1)) * saturationRatio;
-  const intermediate =
-    chroma * (1 - Math.abs(((hue / 60) % 2) - 1));
-  const match = lightnessRatio - chroma / 2;
-  const phase = Math.floor(hue / 60);
-  const rgb =
-    phase === 0
-      ? [chroma, intermediate, 0]
-      : phase === 1
-        ? [intermediate, chroma, 0]
-        : phase === 2
-          ? [0, chroma, intermediate]
-          : phase === 3
-            ? [0, intermediate, chroma]
-            : phase === 4
-              ? [intermediate, 0, chroma]
-              : [chroma, 0, intermediate];
-
-  return [
-    Math.round((rgb[0] + match) * 255),
-    Math.round((rgb[1] + match) * 255),
-    Math.round((rgb[2] + match) * 255),
-  ];
-};
-
 const legendColorCache = new Map<OpsChartThemeName, string[]>();
 
 export const randomColorForLegend = (themeName?: OpsChartThemeName) => {
-  const maxColorsTotal = 1000;
-  const maxColorsCount = 80;
-  const customColorsRow = 4;
   const resolvedThemeName = themeName ?? resolveOpsChartThemeName();
   const cached = legendColorCache.get(resolvedThemeName);
   if (cached) {
     return cached;
   }
-  let colors: string[] = [];
-  const opacity =
+  const colors = buildChartPalette(
     resolvedThemeName === 'dark'
       ? [1, 0.92, 0.84, 0.76]
-      : [1, 0.8, 0.6, 0.4];
-
-  for (let index = 0; index < customColorsRow; index += 1) {
-    colors = colors.concat(
-      COLOR_LIST.map((value) => `rgba(${value}, ${opacity[index]})`),
-    );
-  }
-
-  if (maxColorsTotal > maxColorsCount) {
-    for (let index = 0; index < maxColorsTotal - maxColorsCount; index += 1) {
-      colors.push(getRandomColor());
-    }
-  }
+      : [1, 0.8, 0.6, 0.4],
+  );
 
   legendColorCache.set(resolvedThemeName, colors);
   return colors;
@@ -621,72 +527,11 @@ export const getChangePercent = (
   return null;
 };
 
-const hashSeed = (seedSource: string) => {
-  let hash = 2166136261;
-  for (let index = 0; index < seedSource.length; index += 1) {
-    hash ^= seedSource.charCodeAt(index);
-    hash = Math.imul(hash, 16777619);
-  }
-  return hash >>> 0;
-};
-
-const createSeededRandom = (seedSource: string) => {
-  let seed = hashSeed(seedSource) || 1;
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 0xffffffff;
-  };
-};
-
 export const buildFallbackSparkline = (
   baseValue: number | null,
   baselineValue: number | null,
   seedSource: string,
-): number[] => {
-  const resolvedBase = Math.abs(baseValue ?? baselineValue ?? 100) || 100;
-  const random = createSeededRandom(seedSource);
-  const amplitudeRatio = 0.04 + random() * 0.03;
-  const amplitude = Math.max(resolvedBase * amplitudeRatio, 6);
-  const delta =
-    baselineValue !== null && baseValue !== null ? baseValue - baselineValue : 0;
-  const direction = delta === 0 ? 0 : delta > 0 ? 1 : -1;
-  const relativeDelta =
-    baselineValue !== null && baseValue !== null
-      ? Math.abs(delta) / Math.max(Math.abs(baselineValue), 1)
-      : 0;
-  const trendSpan =
-    direction === 0
-      ? 0
-      : amplitude * (1.5 + Math.min(relativeDelta, 1.5) * 1.8);
-  const primaryFrequency = 2 + Math.round(random() * 2);
-  const secondaryFrequency = 4 + Math.round(random() * 2);
-  const tertiaryFrequency = 6 + Math.round(random() * 3);
-  const primaryPhase = random() * Math.PI * 0.35;
-  const secondaryPhase = random() * Math.PI * 0.45;
-  const tertiaryPhase = random() * Math.PI * 0.55;
-  const secondaryWeight = 0.18 + random() * 0.14;
-  const tertiaryWeight = 0.08 + random() * 0.08;
-
-  return Array.from({ length: 24 }, (_, index) => {
-    const progress = index / 23;
-    const envelope = Math.sin(progress * Math.PI);
-    const primaryWave = Math.sin(
-      progress * Math.PI * primaryFrequency + primaryPhase,
-    );
-    const secondaryWave = Math.sin(
-      progress * Math.PI * secondaryFrequency + secondaryPhase,
-    );
-    const tertiaryWave = Math.sin(
-      progress * Math.PI * tertiaryFrequency + tertiaryPhase,
-    );
-    const oscillation =
-      envelope *
-      amplitude *
-      (0.55 * primaryWave +
-        secondaryWeight * secondaryWave +
-        tertiaryWeight * tertiaryWave);
-    const trendBase = resolvedBase + (progress - 0.5) * trendSpan * direction;
-    const value = trendBase + oscillation;
-    return Number(value.toFixed(2));
-  });
-};
+): number[] =>
+  buildRawFallbackSparkline(baseValue, baselineValue, seedSource).map((value) =>
+    Number(value.toFixed(2)),
+  );

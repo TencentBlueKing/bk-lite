@@ -86,12 +86,10 @@ class ScriptSerializer(serializers.ModelSerializer):
         return data
 
 
-class ScriptCreateSerializer(serializers.ModelSerializer):
-    """脚本创建序列化器"""
-
+class _ScriptWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Script
-        fields = [
+        fields = (
             "name",
             "description",
             "script_type",
@@ -100,7 +98,17 @@ class ScriptCreateSerializer(serializers.ModelSerializer):
             "timeout",
             "team",
             "is_built_in",
-        ]
+        )
+
+    def validate_team(self, value):
+        """验证组织不能为空"""
+        if not value:
+            raise serializers.ValidationError(serializer_message(self, "error.organization_required", "Organization is required"))
+        return value
+
+
+class ScriptCreateSerializer(_ScriptWriteSerializer):
+    """脚本创建序列化器"""
 
     def validate_content(self, value):
         """验证脚本内容不能为空,并按 script_type 规范化换行符"""
@@ -117,12 +125,6 @@ class ScriptCreateSerializer(serializers.ModelSerializer):
             ParamCrypto.encrypt_param_defaults(value)
         return value
 
-    def validate_team(self, value):
-        """验证组织不能为空"""
-        if not value:
-            raise serializers.ValidationError(serializer_message(self, "error.organization_required", "Organization is required"))
-        return value
-
     def create(self, validated_data):
         with transaction.atomic():
             instance = super().create(validated_data)
@@ -130,21 +132,8 @@ class ScriptCreateSerializer(serializers.ModelSerializer):
             return instance
 
 
-class ScriptUpdateSerializer(serializers.ModelSerializer):
+class ScriptUpdateSerializer(_ScriptWriteSerializer):
     """脚本更新序列化器"""
-
-    class Meta:
-        model = Script
-        fields = [
-            "name",
-            "description",
-            "script_type",
-            "content",
-            "params",
-            "timeout",
-            "team",
-            "is_built_in",
-        ]
 
     def validate_content(self, value):
         """验证脚本内容不能为空,并按当前 script_type 规范化换行符"""
@@ -165,12 +154,6 @@ class ScriptUpdateSerializer(serializers.ModelSerializer):
             normalize_script_param_definitions(value, request=request)
             existing = self.instance.params if self.instance is not None else None
             ParamCrypto.prepare_param_defaults_for_save(value, existing_params=existing)
-        return value
-
-    def validate_team(self, value):
-        """验证组织不能为空"""
-        if not value:
-            raise serializers.ValidationError(serializer_message(self, "error.organization_required", "Organization is required"))
         return value
 
     def update(self, instance, validated_data):

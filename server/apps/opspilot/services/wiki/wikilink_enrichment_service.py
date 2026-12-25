@@ -1,7 +1,9 @@
 import json
 import re
+from dataclasses import dataclass
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.models import KnowledgePage, PageVersion
 from apps.opspilot.services.wiki.relation_service import normalize_wikilink_key
 
@@ -52,7 +54,7 @@ def apply_wikilink_suggestions(body, links, allowed_titles):
         if target_key in linked_targets:
             continue
 
-        idx = _find_unprotected_occurrence(enriched, term)
+        idx = _find_unprotected_occurrence(enriched, term, _protected_ranges(enriched))
         if idx < 0:
             continue
 
@@ -62,6 +64,59 @@ def apply_wikilink_suggestions(body, links, allowed_titles):
         inserted += 1
 
     return enriched, inserted
+
+
+@dataclass(frozen=True)
+class WikilinkResult:
+    status: str
+    method: str = "none"
+    body: str = ""
+    inserted_count: int = 0
+    reason: str = ""
+    error_type: str = ""
+
+
+def enrich_wikilink_body(page_id, title, body, allowed_titles, llm_model_id, invoke_llm, *, generation_id=None):
+    """先按正文命中补链，未命中时才请求模型。版本归属与写入由各自入口处理。"""
+    if not allowed_titles:
+        return WikilinkResult("skipped", reason="no_target_page")
+    if not _body_contains_candidate_term(body, allowed_titles):
+        return WikilinkResult("skipped", reason="no_candidate_term")
+
+    direct = _direct_wikilink_suggestions(body, allowed_titles)
+    enriched, inserted = apply_wikilink_suggestions(body, direct, allowed_titles)
+    if inserted > 0 and enriched != body:
+        return WikilinkResult("changed", "direct", enriched, inserted)
+    if not llm_model_id:
+        return WikilinkResult("unchanged", "direct", reason="llm_model_missing")
+
+    prompt = _build_enrichment_prompt(title, body, sorted(set(allowed_titles.values())))
+    try:
+        raw = invoke_llm(llm_model_id, prompt)
+    except Exception as exc:  # noqa: BLE001 - 单页模型失败不阻断其他页面
+        error_type = type(exc).__name__
+        if generation_id is None:
+            logger.error(
+                "wiki wikilink enrichment failed page=%s failed_stage=invoke_llm error_type=%s",
+                page_id,
+                error_type,
+                exc_info=safe_exception_info(exc),
+            )
+        else:
+            logger.error(
+                "wiki generation wikilink enrichment failed generation=%s page=%s failed_stage=invoke_llm error_type=%s",
+                generation_id,
+                page_id,
+                error_type,
+                exc_info=safe_exception_info(exc),
+            )
+        return WikilinkResult("llm_failed", "llm", error_type=error_type)
+    if generation_id is not None and (not isinstance(raw, str) or not raw.strip()):
+        return WikilinkResult("llm_failed", "llm", error_type="empty_response")
+    enriched, inserted = apply_wikilink_suggestions(body, parse_wikilink_suggestions(raw), allowed_titles)
+    if inserted <= 0 or enriched == body:
+        return WikilinkResult("unchanged", "llm")
+    return WikilinkResult("changed", "llm", enriched, inserted)
 
 
 def enrich_pages_wikilinks(
@@ -79,45 +134,17 @@ def enrich_pages_wikilinks(
         return []
 
     active_pages = list(KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active").select_related("current_version"))
-    actual_titles = {(page.title or "").strip() for page in active_pages if (page.title or "").strip()}
+    titles = {page.id: (page.title or "").strip() for page in active_pages}
     source_ids = {int(page_id) for page_id in page_ids if page_id}
-    sources = [page for page in active_pages if page.id in source_ids and page.current_version_id]
     enriched_ids = []
-
-    for page in sources:
-        target_pages = [target for target in active_pages if target.id != page.id]
-        allowed_titles = _allowed_title_map(target_pages, actual_titles, canonicalize, alias_terms_resolver)
-        if not allowed_titles:
+    for page in active_pages:
+        if page.id not in source_ids or not page.current_version_id:
             continue
-
-        body = page.current_version.body or ""
-        if not _body_contains_candidate_term(body, allowed_titles):
-            continue
-
-        direct_links = _direct_wikilink_suggestions(body, allowed_titles)
-        enriched_body, inserted = apply_wikilink_suggestions(body, direct_links, allowed_titles)
-        if inserted > 0 and enriched_body != body:
-            _replace_current_version(page, enriched_body, build_record, operator)
+        allowed = allowed_title_map(titles, page.id, canonicalize, alias_terms_resolver)
+        result = enrich_wikilink_body(page.id, page.title, page.current_version.body or "", allowed, llm_model_id, invoke_llm)
+        if result.status == "changed":
+            _replace_current_version(page, result.body, build_record, operator)
             enriched_ids.append(page.id)
-            continue
-
-        if not llm_model_id:
-            continue
-
-        prompt = _build_enrichment_prompt(page.title, body, sorted(set(allowed_titles.values())))
-        try:
-            raw = invoke_llm(llm_model_id, prompt)
-        except Exception:
-            logger.exception("wiki wikilink enrichment failed page=%s", page.id)
-            continue
-
-        enriched_body, inserted = apply_wikilink_suggestions(body, parse_wikilink_suggestions(raw), allowed_titles)
-        if inserted <= 0 or enriched_body == body:
-            continue
-
-        _replace_current_version(page, enriched_body, build_record, operator)
-        enriched_ids.append(page.id)
-
     return enriched_ids
 
 
@@ -125,16 +152,19 @@ def _direct_wikilink_suggestions(body, allowed_titles):
     suggestions = []
     seen_targets = set()
     candidates = []
+    protected = _protected_ranges(body)
+    lowered = body.lower()
     for term, target in (allowed_titles or {}).items():
         term = (term or "").strip()
         target = (target or "").strip()
         if not term or not target:
             continue
-        match = _find_unprotected_term(body, term)
-        if not match:
-            continue
-        idx, actual_term = match
-        candidates.append((idx, -len(actual_term), actual_term, target))
+        idx = _find_unprotected_occurrence(body, term, protected)
+        if idx < 0 and term.isascii():
+            idx = _find_unprotected_occurrence(lowered, term.lower(), protected)
+        if idx >= 0:
+            actual_term = body[idx : idx + len(term)]
+            candidates.append((idx, -len(actual_term), actual_term, target))
 
     for _, _, actual_term, target in sorted(candidates):
         target_key = normalize_wikilink_key(target)
@@ -145,11 +175,11 @@ def _direct_wikilink_suggestions(body, allowed_titles):
     return suggestions
 
 
-def _allowed_title_map(pages, actual_titles, canonicalize=None, alias_terms_resolver=None):
+def allowed_title_map(titles, source_id, canonicalize, alias_terms_resolver):
+    actual_titles = set(titles.values()) - {""}
     allowed = {}
-    for page in pages:
-        title = (page.title or "").strip()
-        if not title:
+    for page_id, title in titles.items():
+        if page_id == source_id or not title:
             continue
         target_title = title
         if canonicalize:
@@ -220,8 +250,7 @@ def _existing_linked_targets(body):
     return targets
 
 
-def _find_unprotected_occurrence(text, term):
-    protected = _protected_ranges(text)
+def _find_unprotected_occurrence(text, term, protected):
     start = 0
     while True:
         idx = text.find(term, start)
@@ -229,27 +258,6 @@ def _find_unprotected_occurrence(text, term):
             return -1
         if not _range_overlaps(idx, idx + len(term), protected):
             return idx
-        start = idx + len(term)
-
-
-def _find_unprotected_term(text, term):
-    idx = _find_unprotected_occurrence(text, term)
-    if idx >= 0:
-        return idx, text[idx : idx + len(term)]
-
-    if not term.isascii():
-        return None
-
-    lowered_text = (text or "").lower()
-    lowered_term = term.lower()
-    protected = _protected_ranges(text)
-    start = 0
-    while True:
-        idx = lowered_text.find(lowered_term, start)
-        if idx < 0:
-            return None
-        if not _range_overlaps(idx, idx + len(term), protected):
-            return idx, text[idx : idx + len(term)]
         start = idx + len(term)
 
 

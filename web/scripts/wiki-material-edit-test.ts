@@ -11,8 +11,8 @@ const zh = JSON.parse(read('src/app/opspilot/locales/zh.json'));
 const en = JSON.parse(read('src/app/opspilot/locales/en.json'));
 
 // API 层必须提供资料更新端点
-assert.match(wikiApi, /const updateMaterial\s*=\s*\(id:\s*number,\s*data:\s*Partial<Material>\):\s*Promise<Material>\s*=>\s*put\(`\$\{BASE\}\/material\/\$\{id\}\/`,\s*data\)/);
-assert.match(wikiApi, /updateMaterial,/);
+assert.match(wikiApi, /updateMaterial:\s*\(id:\s*number,\s*data:\s*Partial<Material>\):\s*Promise<Material>\s*=>\s*put\(`\$\{BASE\}\/material\/\$\{id\}\/`,\s*data\)/);
+assert.match(wikiApi, /\bupdateMaterial:\s*\(/);
 
 // MaterialTab:提供编辑状态与编辑入口,列表按钮只展示“编辑”
 assert.match(materialTab, /const \[editingMaterial,\s*setEditingMaterial\]/);

@@ -69,7 +69,7 @@ def _stub_generated_pages(monkeypatch, build_service, pages_for_text=_FAKE_PAGES
     )
     _stub_conflict_routing(monkeypatch)
     monkeypatch.setattr(
-        "apps.opspilot.services.wiki.generation_material_build_service.enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(
@@ -79,11 +79,9 @@ def _stub_generated_pages(monkeypatch, build_service, pages_for_text=_FAKE_PAGES
 
 
 def _patch_parsed_markdown(monkeypatch, text):
-    loader = lambda material: text
-    monkeypatch.setattr("apps.opspilot.services.wiki.build_service.load_parsed_markdown", loader)
     monkeypatch.setattr(
         "apps.opspilot.services.wiki.generation_material_build_service.load_parsed_markdown",
-        loader,
+        lambda material: text,
     )
 
 
@@ -261,15 +259,6 @@ def test_same_title_from_different_materials_preserves_existing_body_and_sources
     )
     first_record = build_service.build_from_material(first_material, llm_model_id=1)
 
-    monkeypatch.setattr(
-        build_service,
-        "_classify_page_change",
-        lambda page, page_data, llm_model_id: {
-            "same_subject": True,
-            "relation": "supplement",
-            "reason": "新资料补充了非矛盾信息",
-        },
-    )
     _stub_generated_pages(
         monkeypatch,
         build_service,
@@ -970,7 +959,7 @@ def test_wiki_llm_invoke_logs_thinking_flags_without_payload(monkeypatch, caplog
     assert "material_conflict_batch" in str(exc.value)
 
 
-def test_budgeted_wiki_llm_raises_on_provider_error(monkeypatch):
+def test_budgeted_wiki_llm_raises_on_provider_error(monkeypatch, caplog):
     from apps.opspilot.services.wiki import build_service
     from apps.opspilot.services.wiki.wiki_budget_service import LLMCallBudget
 
@@ -983,11 +972,12 @@ def test_budgeted_wiki_llm_raises_on_provider_error(monkeypatch):
 
     monkeypatch.setattr(build_service.LLMModel.objects, "select_related", lambda *args: build_service.LLMModel.objects)
     monkeypatch.setattr(build_service.LLMModel.objects, "get", lambda id: FakeModel())
-    monkeypatch.setattr(
-        build_service.LLMClientFactory,
-        "invoke_isolated",
-        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("provider down")),
-    )
+    provider_error = RuntimeError("provider down: provider-secret-sentinel")
+
+    def fail(*args, **kwargs):
+        raise provider_error
+
+    monkeypatch.setattr(build_service.LLMClientFactory, "invoke_isolated", fail)
     budget = LLMCallBudget(max_calls=2, max_total_tokens=60000, scope="wiki_material:error")
 
     with pytest.raises(build_service.BuildOutputInvalid) as exc:
@@ -995,6 +985,16 @@ def test_budgeted_wiki_llm_raises_on_provider_error(monkeypatch):
 
     assert "build_output_llm_error" in str(exc.value)
     assert "provider down" in str(exc.value)
+    assert exc.value.__cause__ is provider_error
+    assert budget.used_calls == 1
+    traces = [record for record in caplog.records if record.exc_info]
+    assert len(traces) == 1
+    assert traces[0].msg == "wiki_build_llm_failed model_id=%s failed_stage=%s error_type=%s"
+    assert traces[0].args == (1, "material_generate", "RuntimeError")
+    assert traces[0].exc_info[2] is provider_error.__traceback__
+    assert "wiki_build_llm_failed model_id=1 failed_stage=material_generate error_type=RuntimeError" in caplog.text
+    assert "SafeLogException: RuntimeError" in caplog.text
+    assert "provider-secret-sentinel" not in caplog.text
 
 
 @pytest.mark.django_db
@@ -1463,3 +1463,124 @@ def test_build_stale_page_instance_does_not_replay_after_manual_edit(monkeypatch
     assert new_check.decision_context["locked_current_version_id"] == edited["manual_version_id"]
     assert not second.inputs["source_trace"]["page_actions"][0].get("decision_reused")
     assert rule.replay_count == 0
+
+
+def test_invalid_wiki_output_preserves_retry_contract_without_logging_payload(monkeypatch, caplog):
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki import build_service
+
+    secret = "private-output-sentinel"
+    calls = []
+
+    def invoke(_model_id, prompt, *, stage, **kwargs):
+        calls.append((stage, prompt))
+        return secret if len(calls) == 1 else '{"pages":[{"title":"主题","body":"内容"}]}'
+
+    monkeypatch.setattr(build_service, "_invoke_llm", invoke)
+    pages = build_service._generate_and_finalize_pages(
+        llm_model_id=4,
+        prompt="base",
+        budget=None,
+        stage="material_generate",
+        output_reserve=500,
+        kb=SimpleNamespace(pk=8),
+        structure_revision=SimpleNamespace(structure_snapshot={}),
+        source_metadata={},
+    )
+    assert pages[0]["title"] == "主题"
+    assert pages[0]["page_type"] == "concept"
+    assert [stage for stage, prompt in calls] == ["material_generate", "material_generate_retry_2"]
+    assert secret in calls[1][1]
+    warnings = [record for record in caplog.records if record.name == "opspilot"]
+    assert [(item.msg, item.args) for item in warnings] == [
+        ("wiki_build_output_invalid %s reason=%s output_chars=%s candidate_chars=%s", ("chunk=?", "missing_json", len(secret), 0)),
+        ("wiki_build_generate_retry stage=%s attempt=%s/%s error_type=%s", ("material_generate", 1, 2, "BuildOutputInvalid")),
+        ("wiki_build_coerced_page_type kb_id=%s page_index=%s", (8, 1)),
+    ]
+    assert "wiki_build_generate_retry stage=material_generate attempt=1/2 error_type=BuildOutputInvalid" in caplog.text
+    assert not any(item.exc_info for item in warnings)
+    assert secret not in caplog.text
+
+
+def test_wiki_repair_failure_keeps_original_exception_and_legacy_diagnostics(monkeypatch, caplog):
+    from apps.opspilot.services.wiki import build_service
+
+    secret = "repair-secret-sentinel"
+    malformed = "{" + secret + "}"
+    repair_failure = ValueError(secret)
+
+    def fail(candidate):
+        raise repair_failure
+
+    monkeypatch.setattr(build_service.json_repair, "loads", fail)
+    errors = []
+    assert build_service._parse_pages(malformed, errors_collector=errors) == []
+    assert len(errors) == 1 and secret in errors[0]
+    with pytest.raises(build_service.BuildOutputInvalid) as failure:
+        build_service._parse_pages(malformed, strict=True)
+    assert str(failure.value) == "build_output_invalid_json: " + errors[0]
+    assert isinstance(failure.value.__cause__, json.JSONDecodeError)
+    assert failure.value.__context__ is repair_failure
+    assert "reason=repair_failed" in caplog.text
+    monkeypatch.setattr(build_service.json_repair, "loads", lambda _: {"pages": [{"title": secret}]})
+    assert build_service._parse_pages(malformed, strict=True) == [{"title": secret}]
+    repaired = caplog.records[-1]
+    assert repaired.msg == "wiki_build_output_json_repaired %s error_type=%s output_chars=%s candidate_chars=%s"
+    assert repaired.args == ("chunk=?", "JSONDecodeError", len(malformed), len(malformed))
+    assert "wiki_build_output_json_repaired chunk=? error_type=JSONDecodeError" in caplog.text
+    assert secret not in caplog.text
+
+
+def test_wiki_topic_promotion_and_empty_results_do_not_log_titles(caplog):
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki import build_service
+
+    secret = "private-title-sentinel"
+    context = {
+        "kb": SimpleNamespace(pk=18),
+        "structure_revision": SimpleNamespace(structure_snapshot={}),
+        "source_metadata": {"source_title": secret},
+    }
+    rows = [{"title": secret, "page_type": kind, "body": body} for kind, body in (("index", secret), ("concept", ""), ("source", secret))]
+    result = build_service._finalize_material_pages(rows, **context)
+    assert result[0]["title"] == secret + "·主题摘录"
+    with pytest.raises(build_service.BuildOutputInvalid, match="build_output_empty_pages"):
+        build_service._finalize_material_pages(rows[:1], **context)
+    assert "wiki_build_dropped_derived_page kb_id=18 page_index=1" in caplog.text
+    assert "wiki_build_dropped_empty_body_page kb_id=18 page_index=2" in caplog.text
+    assert "wiki_build_promoted_source_to_topic kb_id=18 count=1" in caplog.text
+    assert "wiki_build_finalize_empty_pages kb_id=18 source_candidates=0" in caplog.text
+    assert secret not in caplog.text
+
+
+def test_contact_target_ties_and_existing_section_preserve_input_pages():
+    from apps.opspilot.services.wiki import build_service
+
+    source = "邮箱: oncall@example.invalid"
+    topic = {"title": "值班", "body": "# 值班\n正文", "page_type": "concept"}
+    appendix = {"title": "其他", "body": "## 联系方式\n- 原有", "page_type": "source"}
+    pages = [topic, dict(topic), appendix]
+    first, second, last = build_service.ensure_contact_facts_preserved(source, pages)
+    assert first["body"].startswith("# 值班\n\n## 联系方式\n\n- 邮箱: oncall@example.invalid")
+    assert second == topic
+    assert last["body"] == "## 联系方式\n- 原有\n- 邮箱: oncall@example.invalid\n"
+    assert pages[0]["body"] == "# 值班\n正文"
+    assert appendix["body"] == "## 联系方式\n- 原有"
+
+
+def test_source_locator_preserves_duplicate_tag_weights_and_first_chunk_on_ties():
+    import json
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki import build_service
+
+    material = SimpleNamespace(current_version_id=None)
+    page = {"title": "topic", "tags": ["alpha"] * 5, "body": "a short"}
+    chunks = [{"index": 1, "text": "ALPHA", "start": 6, "end": 11}, {"index": 0, "text": "Topic", "start": 0, "end": 5}]
+    locator = json.loads(build_service._source_locator_for_page(material, "", page, chunks=chunks))
+    assert (locator["chunk_index"], locator["snippet"]) == (0, "Topic")
+    page["tags"].append("alpha")
+    locator = json.loads(build_service._source_locator_for_page(material, "", page, chunks=chunks))
+    assert (locator["chunk_index"], locator["snippet"]) == (1, "ALPHA")

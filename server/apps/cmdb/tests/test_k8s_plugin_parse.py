@@ -658,3 +658,38 @@ def test_format_data_breaks_on_old_timestamp(monkeypatch):
     data = {"result": [{"metric": {"__name__": K8S_NODE_INFO, "node": "n1"}, "value": [0, "1"]}]}
     r.format_data(data)
     assert r.collection_metrics_dict["node"] == []
+
+
+def test_workload_annotation_and_replica_lookup_preserves_kind_namespace_and_order(monkeypatch):
+    import json
+
+    from apps.cmdb.collection.constants import K8S_JOB_ANNOTATIONS, K8S_REPLICASET_ANNOTATIONS, K8S_REPLICASET_REPLICAS
+
+    runner = CollectK8sMetrics(CLUSTER)
+    monkeypatch.setattr("apps.cmdb.collection.collect_plugin.k8s.timestamp_gt_one_day_ago", lambda ts: False)
+
+    def annotation(metric, label, **identity):
+        value = {"spec": {"template": {"metadata": {"labels": {"tier": label}}}}}
+        return {"index_key": metric, "annotation_kubectl_kubernetes_io_last_applied_configuration": json.dumps(value), **identity}
+
+    rs = {"namespace": "a", "replicaset": "work"}
+    runner._snapshot_rows = [
+        {"metric": {"__name__": K8S_REPLICASET_REPLICAS, **rs}, "value": [1, "4"]},
+        {"metric": {"__name__": K8S_REPLICASET_REPLICAS, "replicaset": "work", "namespace": "b"}, "value": [1, "7"]},
+    ]
+    runner.collection_metrics_dict["workload"] = [
+        {"index_key": K8S_WORKLOAD_REPLICASET, "instance_id": "vm", **rs},
+        {"index_key": K8S_WORKLOAD_REPLICASET_OWNER, "owner_kind": "Deployment", "owner_name": "web", **rs},
+        {"index_key": "prometheus_kube_job_info", "instance_id": "vm", "namespace": "a", "job_name": "work"},
+        annotation(K8S_REPLICASET_ANNOTATIONS, "web", **rs),
+        annotation(K8S_REPLICASET_ANNOTATIONS, "other", namespace="b", replicaset="work"),
+        annotation(K8S_JOB_ANNOTATIONS, "job", namespace="a", job_name="work"),
+    ]
+    runner.format_workload_metrics()
+
+    job, replica_set = runner.result["k8s_workload"]
+    assert (job["name"], job["labels"], job["replicas"]) == ("work", "tier=job", 0)
+    assert (replica_set["name"], replica_set["labels"], replica_set["replicas"]) == ("work", "tier=web", 4)
+    assert "replicaset_name" not in job
+    assert replica_set["replicaset_name"] == "work"
+    assert replica_set["inst_name"] == f"work({CLUSTER}/web)"

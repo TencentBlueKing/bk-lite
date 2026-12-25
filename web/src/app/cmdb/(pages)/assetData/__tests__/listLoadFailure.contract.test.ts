@@ -4,6 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 
 const root = dirname(fileURLToPath(import.meta.url));
+const alertList = readFileSync(resolve(root, '../../../../../hooks/useAlertList.ts'), 'utf8');
+const fingerprint = readFileSync(
+  resolve(root, '../../assetManage/autoDiscovery/featureLibrary/FingerprintPage.tsx'),
+  'utf8',
+);
+const metricViewsRoot = resolve(root, '../../../../monitor/components/metric-views');
+const metricCatalog = readFileSync(resolve(metricViewsRoot, 'useMetricCatalog.ts'), 'utf8');
+const directoryCards = readFileSync(resolve(metricViewsRoot, 'useMetricDirectoryCards.tsx'), 'utf8');
 const page = readFileSync(resolve(root, '../page.tsx'), 'utf8');
 const integrationList = readFileSync(
   resolve(root, '../../../../monitor/(pages)/integration/list/page.tsx'),
@@ -181,7 +189,8 @@ describe('pilot list load failure contracts', () => {
     expect(monitorTemplate).toContain('setListLoadError(true)');
     expect(monitorTemplate).toContain('setAppliedSearchKeyword(\'\')');
     expect(monitorAlert).toContain('setTreeLoadError(true)');
-    expect(monitorAlert).toContain('setListLoadError(true)');
+    expect(monitorAlert).toContain('useAlertList<');
+    expect(alertList).toContain('setLoadError(true)');
     expect(monitorAlert).toContain('{listLoadError ? (');
     expect(monitorAlert).toContain('listLoadError && !tableData.length ? null');
     expect(monitorStrategy).toContain('setTreeLoadError(true)');
@@ -195,8 +204,9 @@ describe('pilot list load failure contracts', () => {
     expect(integrationObject).toContain('setObjectLoadError(true)');
     expect(integrationObject).toContain('setTypeLoadError(true)');
     expect(scanPage).toContain('setLoadError(true)');
-    expect(featureProcess).toContain('setLoadError(true)');
-    expect(featurePort).toContain('setLoadError(true)');
+    expect(featureProcess).toContain('<FingerprintPage');
+    expect(featurePort).toContain('<FingerprintPage');
+    expect(fingerprint).toContain('setLoadError(true)');
     expect(featureSoid).toContain('setLoadError(true)');
     expect(professPage).toContain('setListLoadError(true)');
     expect(professPage).toContain('setCategoryLoadError(true)');
@@ -213,7 +223,8 @@ describe('pilot list load failure contracts', () => {
   it('clears applied log alert search when switching tabs', () => {
     expect(logAlert).toContain("setSearchText('')");
     expect(logAlert).toContain("setAppliedSearch('')");
-    expect(logAlert).toContain('setListLoadError(true)');
+    expect(logAlert).toContain('useAlertList<');
+    expect(logAlert).toContain('{listLoadError ? (');
     expect(logStrategy).toContain('setListLoadError(true)');
     expect(pluginManager).toContain('setLoadError(true)');
     expect(logGrouping).toContain('setListLoadError(true)');
@@ -232,8 +243,13 @@ describe('pilot list load failure contracts', () => {
     expect(duplicateRulesPage).toContain('setLoadError(true)');
     expect(configFilesPage).toContain('setFileListLoadError(true)');
     expect(metricCatalogPage).toContain('setCatalogLoadError(true)');
-    expect(monitorViewMetrics).toContain('setCatalogLoadFailed(true)');
-    expect(metricViews).toContain('setCatalogLoadFailed(true)');
+    for (const view of [monitorViewMetrics, metricViews]) {
+      expect(view).toContain('useMetricCatalog(');
+      expect(view).toContain('useMetricDirectoryCards(');
+    }
+    expect(metricCatalog).toContain('setCatalogLoadFailed(true)');
+    expect(directoryCards).toContain('loadFailed: catalogLoadFailed');
+    expect(directoryCards).toContain('onRetry={retryCatalog}');
     expect(monitorAlarm).toContain('setListLoadError(true)');
     expect(searchPage).toContain('loadError: true');
     expect(searchResultCard).toContain('{item.loadError ? (');

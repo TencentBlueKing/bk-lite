@@ -1,7 +1,26 @@
 'use client';
 
 import React from 'react';
-import { Button, Space } from 'antd';
+import { Button, Space, type ButtonProps } from 'antd';
+
+type ButtonAction = ButtonProps['onClick'];
+type ConfirmState = Pick<ButtonProps, 'loading' | 'disabled'>;
+
+export function renderConfirmCancel(
+  t: (key: string) => string,
+  onConfirm: ButtonAction,
+  onCancel: ButtonAction,
+  state: ConfirmState = {}
+) {
+  return (
+    <div>
+      <Button className="mr-[10px]" type="primary" {...state} onClick={onConfirm}>
+        {t('common.confirm')}
+      </Button>
+      <Button onClick={onCancel}>{t('common.cancel')}</Button>
+    </div>
+  );
+}
 
 export interface FormFeedbackFooterProps {
   confirmText?: React.ReactNode;
@@ -80,3 +99,38 @@ export const renderFormFeedbackFooter = ({
 };
 
 export default renderFormFeedbackFooter;
+
+export function splitFormFeedbackProps<Props extends FormFeedbackFooterProps & { hideFooter?: boolean }>({
+  confirmText,
+  cancelText,
+  onConfirm,
+  onCancel,
+  confirmLoading,
+  confirmDisabled,
+  cancelDisabled,
+  confirmType,
+  confirmDanger,
+  primaryFirst,
+  secondaryActionsPosition,
+  extra,
+  secondaryActions,
+  hideFooter = false,
+  ...containerProps
+}: Props) {
+  const footerProps = hideFooter ? null : {
+    confirmText,
+    cancelText,
+    onConfirm,
+    onCancel,
+    confirmLoading,
+    confirmDisabled,
+    cancelDisabled,
+    confirmType,
+    confirmDanger,
+    primaryFirst,
+    secondaryActionsPosition,
+    extra,
+    secondaryActions,
+  };
+  return { containerProps, footerProps };
+}

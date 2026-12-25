@@ -1,5 +1,7 @@
 """作业管理模块常量定义"""
 
+from apps.core.target_protocols import SSHCredentialType, WinRMScheme, WinRMTransport  # noqa: F401 - 保留 choices 模块的导入路径
+
 
 class TargetSource:
     """目标来源"""
@@ -63,34 +65,6 @@ class JobType:
         (FILE_DISTRIBUTION, "文件分发"),
         (PLAYBOOK, "Playbook"),
     )
-
-
-class CallbackType:
-    """任务完成回调通道（调用方触发作业时按需选择，可单选或全选）
-
-    - web:  HTTP 回调，结果 POST 到 callback_url（原 web 层方式）
-    - nats: NATS 回调，结果 publish 到 callback_subject（参考 ansible 的 callback_config.subject）
-    - both: 两个通道都投递
-    """
-
-    WEB = "web"
-    NATS = "nats"
-    BOTH = "both"
-
-    CHOICES = (
-        (WEB, "HTTP回调"),
-        (NATS, "NATS回调"),
-        (BOTH, "HTTP+NATS"),
-    )
-
-    # 各通道是否启用的判定辅助
-    @classmethod
-    def use_web(cls, value: str) -> bool:
-        return value in (cls.WEB, cls.BOTH)
-
-    @classmethod
-    def use_nats(cls, value: str) -> bool:
-        return value in (cls.NATS, cls.BOTH)
 
 
 class ExecutionStatus:
@@ -178,18 +152,6 @@ class CredentialSource:
     )
 
 
-class SSHCredentialType:
-    """SSH凭据类型"""
-
-    PASSWORD = "password"  # 密码
-    KEY = "key"  # 密钥
-
-    CHOICES = (
-        (PASSWORD, "密码"),
-        (KEY, "密钥"),
-    )
-
-
 class OverwriteStrategy:
     """覆盖策略"""
 
@@ -227,32 +189,4 @@ class TriggerSource:
         (MANUAL, "手动执行"),
         (SCHEDULED, "定时任务"),
         (API, "API调用"),
-    )
-
-
-class WinRMScheme:
-    """WinRM 连接协议"""
-
-    HTTP = "http"
-    HTTPS = "https"
-
-    CHOICES = (
-        (HTTP, "HTTP"),
-        (HTTPS, "HTTPS"),
-    )
-
-
-class WinRMTransport:
-    """WinRM 认证传输方式"""
-
-    BASIC = "basic"
-    NTLM = "ntlm"
-    KERBEROS = "kerberos"
-    CREDSSP = "credssp"
-
-    CHOICES = (
-        (BASIC, "Basic"),
-        (NTLM, "NTLM"),
-        (KERBEROS, "Kerberos"),
-        (CREDSSP, "CredSSP"),
     )

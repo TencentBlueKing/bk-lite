@@ -40,10 +40,6 @@ export interface DashboardGridStackLayout {
   groupNodes: DashboardGridStackGroupNode[];
 }
 
-export interface DashboardGridStackNodeChange extends DashboardGridStackBaseNode {
-  children?: DashboardGridStackNodeChange[];
-}
-
 export interface DashboardGridStackStoredWidget {
   id?: string;
   x?: number;
@@ -75,6 +71,11 @@ const isStoredWidget = (
   value: unknown,
 ): value is DashboardGridStackStoredWidget =>
   typeof value === 'object' && value !== null;
+
+const hasStoredId = (
+  value: unknown,
+): value is DashboardGridStackStoredWidget & { id: string } =>
+  isStoredWidget(value) && typeof value.id === 'string' && value.id.trim() !== '';
 
 const isNativeDashboardGridStackLayout = (
   value: unknown,
@@ -264,50 +265,62 @@ export const flattenDashboardGridStackLayout = (
   return normalizeDashboardLayoutGroupIds(flattened);
 };
 
+type GridPosition = Partial<DashboardGridStackBaseNode>;
+
+const storedItem = (
+  item: DashboardLayoutItem,
+  position: GridPosition,
+  children?: DashboardGridStackStoredWidget[],
+  sizeToContent = true,
+): DashboardGridStackStoredWidget => {
+  const bounds = {
+    id: item.i,
+    x: position.x,
+    y: position.y,
+    w: position.w,
+    h: position.h,
+  };
+  const { name, description } = item;
+  if (isDashboardGroupItem(item)) {
+    return {
+      ...bounds,
+      itemType: 'group',
+      name,
+      description,
+      headerH: item.h,
+      sizeToContent,
+      subGridOpts: { children },
+    };
+  }
+  return { ...bounds, itemType: 'widget', name, description, valueConfig: item.valueConfig };
+};
+
 export const serializeDashboardGridStackLayout = (
   items: DashboardLayoutItem[],
 ): DashboardGridStackStoredWidget[] =>
-  buildDashboardGridStackLayout(items).topLevelNodes.map((node) => {
-    if (node.kind === 'group') {
-      return {
-        id: node.id,
-        x: node.x,
-        y: node.y,
-        w: node.w,
-        h: node.h,
-        itemType: 'group',
-        name: node.item.name,
-        description: node.item.description,
-        headerH: node.item.h,
-        sizeToContent: true,
-        subGridOpts: {
-          children: node.children.map((child) => ({
-            id: child.id,
-            x: child.x,
-            y: child.y,
-            w: child.w,
-            h: child.h,
-            itemType: 'widget',
-            name: child.item.name,
-            description: child.item.description,
-            valueConfig: child.item.valueConfig,
-          })),
-        },
-      };
-    }
+  buildDashboardGridStackLayout(items).topLevelNodes.map((node) =>
+    storedItem(
+      node.item,
+      node,
+      node.kind === 'group' ? node.children.map((child) => storedItem(child.item, child)) : undefined,
+    ),
+  );
 
-    return {
-      id: node.id,
-      x: node.x,
-      y: node.y,
-      w: node.w,
-      h: node.h,
-      itemType: 'widget',
-      name: node.item.name,
-      description: node.item.description,
-      valueConfig: node.item.valueConfig,
-    };
-  });
+const readStoredWidget = (
+  widget: DashboardGridStackStoredWidget & { id: string },
+  groupId: string | null,
+  offsetY = 0,
+): DashboardWidgetLayoutItem => ({
+  i: widget.id.trim(),
+  x: toStoredInt(widget.x, 0),
+  y: offsetY + toStoredInt(widget.y, 0),
+  w: toStoredInt(widget.w, 4, 1),
+  h: toStoredInt(widget.h, 3, 1),
+  name: widget.name ?? '',
+  description: widget.description,
+  groupId,
+  valueConfig: widget.valueConfig,
+});
 
 export const deserializeDashboardGridStackLayout = (
   viewSets: unknown,
@@ -323,24 +336,16 @@ export const deserializeDashboardGridStackLayout = (
   }
 
   const flattened = viewSets.flatMap((item) => {
-    if (!isStoredWidget(item) || typeof item.id !== 'string' || !item.id.trim()) {
-      return [];
-    }
-
-    const itemId = item.id.trim();
-    const baseX = toStoredInt(item.x, 0);
-    const baseY = toStoredInt(item.y, 0);
-    const baseW = toStoredInt(item.w, 4, 1);
-    const baseH = toStoredInt(item.h, 3, 1);
+    if (!hasStoredId(item)) return [];
 
     if (item.itemType === 'group' || Array.isArray(item.subGridOpts?.children)) {
       const headerH = toStoredInt(item.headerH, 1, 1);
       const groupItem: DashboardGroupLayoutItem = {
-        i: itemId,
+        i: item.id.trim(),
         itemType: 'group',
-        x: baseX,
-        y: baseY,
-        w: baseW,
+        x: toStoredInt(item.x, 0),
+        y: toStoredInt(item.y, 0),
+        w: toStoredInt(item.w, 4, 1),
         h: headerH,
         name: item.name ?? '',
         description: item.description,
@@ -352,45 +357,12 @@ export const deserializeDashboardGridStackLayout = (
 
       return [
         groupItem,
-        ...children.flatMap((child) => {
-          if (
-            !isStoredWidget(child) ||
-            typeof child.id !== 'string' ||
-            !child.id.trim()
-          ) {
-            return [];
-          }
-
-          return [
-            {
-              i: child.id.trim(),
-              x: toStoredInt(child.x, 0),
-              y: baseY + headerH + toStoredInt(child.y, 0),
-              w: toStoredInt(child.w, 4, 1),
-              h: toStoredInt(child.h, 3, 1),
-              name: child.name ?? '',
-              description: child.description,
-              groupId: itemId,
-              valueConfig: child.valueConfig,
-            } satisfies DashboardWidgetLayoutItem,
-          ];
-        }),
+        ...children.filter(hasStoredId).map((child) =>
+          readStoredWidget(child, groupItem.i, groupItem.y + headerH),
+        ),
       ];
     }
-
-    return [
-      {
-        i: itemId,
-        x: baseX,
-        y: baseY,
-        w: baseW,
-        h: baseH,
-        name: item.name ?? '',
-        description: item.description,
-        groupId: null,
-        valueConfig: item.valueConfig,
-      } satisfies DashboardWidgetLayoutItem,
-    ];
+    return [readStoredWidget(item, null)];
   });
 
   return separateOverlappingDashboardBlocks(
@@ -398,69 +370,33 @@ export const deserializeDashboardGridStackLayout = (
   );
 };
 
-export const applyDashboardGridStackLayoutChanges = (
+// GridStack 返回完整快照。子项 y 相对分组内容区，缺省时从该区起点计算。
+export const readDashboardGridStackSnapshot = (
   items: DashboardLayoutItem[],
-  changes: DashboardGridStackNodeChange[],
+  rootPositions: GridPosition[],
+  readChildren: (groupId: string) => GridPosition[],
+  collapsedGroups: Record<string, true>,
 ): DashboardLayoutItem[] => {
-  const normalized = normalizeDashboardLayoutGroupIds(items);
-  const groupItemById = new Map(
-    normalized
-      .filter(isDashboardGroupItem)
-      .map((item) => [item.i, item]),
-  );
-  const parentChangeByChildId = new Map<string, DashboardGridStackNodeChange>();
-  const groupChangeById = new Map<string, DashboardGridStackNodeChange>();
-  const changeMap = new Map<string, DashboardGridStackNodeChange>();
+  const byId = new Map(items.map((item) => [item.i, item]));
+  const bounds = (item: DashboardLayoutItem, position: GridPosition, fallbackY: number) => ({
+    x: position.x ?? item.x,
+    y: Math.max(position.y ?? fallbackY, 0),
+    w: position.w ?? item.w,
+    h: position.h ?? item.h,
+  });
+  const snapshot = rootPositions.flatMap((position) => {
+    const item = byId.get(String(position.id ?? ''));
+    if (!item) return [];
 
-  changes.forEach((change) => {
-    changeMap.set(change.id, change);
-    groupChangeById.set(change.id, change);
-    change.children?.forEach((child) => {
-      changeMap.set(child.id, child);
-      parentChangeByChildId.set(child.id, change);
+    const root = bounds(item, position, item.y);
+    if (!isDashboardGroupItem(item)) return [storedItem(item, root)];
+
+    const children = readChildren(item.i).flatMap((child) => {
+      const widget = byId.get(String(child.id ?? ''));
+      if (!widget || isDashboardGroupItem(widget)) return [];
+      return [storedItem(widget, bounds(widget, child, 0))];
     });
+    return [storedItem(item, root, children, !collapsedGroups[item.i])];
   });
-
-  const updated = normalized.map((item) => {
-    const change = changeMap.get(item.i);
-
-    if (!change && !(!isDashboardGroupItem(item) && item.groupId)) {
-      return item;
-    }
-
-    if (!isDashboardGroupItem(item) && item.groupId) {
-      const parentChange = parentChangeByChildId.get(item.i);
-      const parentGroup = groupItemById.get(item.groupId);
-      const parentHeaderHeight = parentGroup?.h ?? 1;
-
-      if (!change && parentChange && parentGroup) {
-        return {
-          ...item,
-          x: item.x + (parentChange.x - parentGroup.x),
-          y: item.y + (parentChange.y - parentGroup.y),
-        };
-      }
-
-      return {
-        ...item,
-        x: change?.x ?? item.x,
-        y:
-          change && parentChange
-            ? parentChange.y + parentHeaderHeight + change.y
-            : item.y,
-        w: change?.w ?? item.w,
-        h: change?.h ?? item.h,
-      };
-    }
-
-    return {
-      ...item,
-      x: change.x,
-      y: change.y,
-      w: change.w,
-      h: isDashboardGroupItem(item) ? item.h : change.h,
-    };
-  });
-
-  return normalizeDashboardLayoutGroupIds(updated);
+  return deserializeDashboardGridStackLayout(snapshot);
 };

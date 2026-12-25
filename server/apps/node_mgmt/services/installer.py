@@ -160,17 +160,7 @@ class InstallerService:
 
     @staticmethod
     def _collector_install_nodes(node_ids) -> tuple[str, str, list[Node]]:
-        requested_ids: list[str] = []
-        seen: set[str] = set()
-        for node_id in node_ids or []:
-            if node_id in (None, ""):
-                continue
-            node_key = str(node_id)
-            if node_key in seen:
-                continue
-            seen.add(node_key)
-            requested_ids.append(node_key)
-
+        requested_ids = list(dict.fromkeys(str(node_id) for node_id in node_ids or [] if node_id not in (None, "")))
         nodes = list(Node.objects.filter(id__in=requested_ids))
         if not requested_ids or len(nodes) != len(requested_ids):
             raise ValidationAppException("Node not found")
@@ -300,71 +290,23 @@ class InstallerService:
             raise BaseAppException("A controller installation batch must use one operating system")
         InstallerService.validate_controller_package_os(package_version_id, node_operating_systems.pop())
         assert_cloud_ips_available(cloud_region_id, nodes)
-        task_obj = ControllerTask.objects.create(
+        return InstallerService._create_controller_task(
+            "install",
+            nodes,
+            created_by,
+            domain,
             cloud_region_id=cloud_region_id,
             work_node=work_node,
-            package_version_id=package_version_id,
-            type="install",
-            status="waiting",
             organization_id=organization_id,
-            created_by=created_by,
-            updated_by=created_by,
-            domain=domain,
-            updated_by_domain=domain,
+            package_version_id=package_version_id,
+            cpu_architecture=cpu_architecture,
         )
-        creates = []
-        aes_obj = AESCryptor()
-        for node in nodes:
-            normalized_arch = InstallerService.normalize_required_cpu_architecture(
-                node["os"],
-                node.get("cpu_architecture") or cpu_architecture,
-            )
-            # 加密密码（如果有）
-            password = aes_obj.encode(node["password"]) if node.get("password") else ""
-            # 加密私钥（如果有）
-            private_key = aes_obj.encode(node["private_key"]) if node.get("private_key") else ""
-            # 加密密码短语（如果有）
-            passphrase = aes_obj.encode(node["passphrase"]) if node.get("passphrase") else ""
-
-            creates.append(
-                ControllerTaskNode(
-                    task_id=task_obj.id,
-                    node_id=node.get("node_id", ""),
-                    ip=node["ip"],
-                    node_name=node["node_name"],
-                    os=node["os"],
-                    cpu_architecture=normalized_arch,
-                    organizations=node["organizations"],
-                    port=node["port"],
-                    username=node["username"],
-                    password=password,
-                    private_key=private_key,
-                    passphrase=passphrase,
-                    winrm_scheme=node.get("winrm_scheme", "https"),
-                    winrm_transport=node.get("winrm_transport", "ntlm"),
-                    winrm_cert_validation=node.get("winrm_cert_validation", False),
-                    status="waiting",
-                )
-            )
-        ControllerTaskNode.objects.bulk_create(creates, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
-        return task_obj.id
 
     @staticmethod
-    # 获取手动安装节点状态
     def get_manual_install_status(nodes):
         """获取手动安装节点状态"""
-        exists_id = Node.objects.filter(id__in=nodes).values("id")
-        exists_id_set = {item["id"] for item in exists_id}
-        result = []
-        for node_id in nodes:
-            info = {"node_id": node_id, "status": ""}
-            if node_id in exists_id_set:
-                info["status"] = "installed"
-                result.append(info)
-            else:
-                info["status"] = "waiting"
-                result.append(info)
-        return result
+        installed = set(Node.objects.filter(id__in=nodes).values_list("id", flat=True))
+        return [{"node_id": node_id, "status": "installed" if node_id in installed else "waiting"} for node_id in nodes]
 
     @staticmethod
     @transaction.atomic
@@ -377,52 +319,68 @@ class InstallerService:
         organization_id: int | None = None,
     ):
         """卸载控制器"""
-        task_obj = ControllerTask.objects.create(
+        return InstallerService._create_controller_task(
+            "uninstall",
+            nodes,
+            created_by,
+            domain,
             cloud_region_id=cloud_region_id,
             work_node=work_node,
-            type="uninstall",
-            status="waiting",
             organization_id=organization_id,
+        )
+
+    @staticmethod
+    def _create_controller_task(operation, nodes, created_by, domain, *, cpu_architecture=None, **task_fields):
+        task = ControllerTask.objects.create(
+            type=operation,
+            status="waiting",
             created_by=created_by,
             updated_by=created_by,
             domain=domain,
             updated_by_domain=domain,
+            **task_fields,
         )
-        creates = []
+        installing = operation == "install"
         aes_obj = AESCryptor()
-        versions = _controller_versions_for_nodes([str(node.get("node_id") or "") for node in nodes])
+        versions = {} if installing else _controller_versions_for_nodes([str(node.get("node_id") or "") for node in nodes])
+        creates = []
         for node in nodes:
-            # 加密密码（如果有）
-            password = aes_obj.encode(node["password"]) if node.get("password") else ""
-            # 加密私钥（如果有）
-            private_key = aes_obj.encode(node["private_key"]) if node.get("private_key") else ""
-            # 加密密码短语（如果有）
-            passphrase = aes_obj.encode(node["passphrase"]) if node.get("passphrase") else ""
-            node_id = str(node.get("node_id") or "")
+            if installing:
+                architecture = InstallerService.normalize_required_cpu_architecture(node["os"], node.get("cpu_architecture") or cpu_architecture)
 
+            credentials = {key: aes_obj.encode(node[key]) if node.get(key) else "" for key in ("password", "private_key", "passphrase")}
+            ip = node["ip"]
+            if installing:
+                node_id = node.get("node_id", "")
+                snapshot = {"node_name": node["node_name"], "organizations": node["organizations"]}
+            else:
+                # 卸载前保留当前版本，历史节点允许缺少名称和组织。
+                node_id = str(node.get("node_id") or "")
+                architecture = node.get("cpu_architecture", "")
+                snapshot = {
+                    "node_name": node.get("node_name", ""),
+                    "organizations": node.get("organizations", []),
+                    "controller_version": versions.get(node_id, ""),
+                }
             creates.append(
                 ControllerTaskNode(
-                    task_id=task_obj.id,
+                    task_id=task.id,
                     node_id=node_id,
-                    ip=node["ip"],
-                    node_name=node.get("node_name", ""),
+                    ip=ip,
                     os=node["os"],
-                    cpu_architecture=node.get("cpu_architecture", ""),
-                    organizations=node.get("organizations", []),
+                    cpu_architecture=architecture,
                     port=node["port"],
                     username=node["username"],
-                    password=password,
-                    private_key=private_key,
-                    passphrase=passphrase,
                     winrm_scheme=node.get("winrm_scheme", "https"),
                     winrm_transport=node.get("winrm_transport", "ntlm"),
                     winrm_cert_validation=node.get("winrm_cert_validation", False),
-                    controller_version=versions.get(node_id, ""),
                     status="waiting",
+                    **credentials,
+                    **snapshot,
                 )
             )
         ControllerTaskNode.objects.bulk_create(creates, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
-        return task_obj.id
+        return task.id
 
     @staticmethod
     def get_authorized_controller_task_nodes(task_id, authorized_nodes=None, scope=None):
@@ -536,22 +494,7 @@ class InstallerService:
         target_os, target_arch, node_rows = InstallerService._collector_install_nodes(nodes)
         package_obj = PackageVersion.objects.filter(id=collector_package).first()
         resolved_package = InstallerService.match_collector_package(package_obj, target_os, target_arch)
-        task_obj = CollectorTask.objects.create(
-            type="install",
-            status="waiting",
-            package_version_id=resolved_package.id,
-        )
-        creates = []
-        for node in node_rows:
-            creates.append(
-                CollectorTaskNode(
-                    task_id=task_obj.id,
-                    node_id=node.id,
-                    status="waiting",
-                )
-            )
-        CollectorTaskNode.objects.bulk_create(creates, batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE)
-        return task_obj.id
+        return InstallerService._create_collector_task((node.id for node in node_rows), type="install", package_version_id=resolved_package.id)
 
     @staticmethod
     def uninstall_collector(collector_id, node_ids):
@@ -561,14 +504,13 @@ class InstallerService:
         found = {node.id for node in nodes}
         if not requested or any(node_id not in found for node_id in requested):
             raise BaseAppException("node does not exist")
-        task_obj = CollectorTask.objects.create(
-            type="uninstall",
-            status="waiting",
-            package_version_id=0,
-            collector_id=collector_id,
-        )
+        return InstallerService._create_collector_task(requested, type="uninstall", package_version_id=0, collector_id=collector_id)
+
+    @staticmethod
+    def _create_collector_task(node_ids, **task_fields):
+        task_obj = CollectorTask.objects.create(status="waiting", **task_fields)
         CollectorTaskNode.objects.bulk_create(
-            [CollectorTaskNode(task_id=task_obj.id, node_id=node_id, status="waiting") for node_id in requested],
+            [CollectorTaskNode(task_id=task_obj.id, node_id=node_id, status="waiting") for node_id in node_ids],
             batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
         )
         return task_obj.id

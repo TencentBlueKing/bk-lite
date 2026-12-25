@@ -1,12 +1,12 @@
+import { isLogHitEvent } from '../alertHandlerUtils';
 import { describe, expect, it } from 'vitest';
 import {
   canClaimOrAssignAlert,
   canCloseAlert,
   canReassignAlert,
   formatAlertHandlers,
-  hasAlertHandlers,
-  isLogHitEvent
-} from '../alertHandlerUtils';
+  hasAlertHandlers
+} from '@/components/alert-handler-actions/handlers';
 
 describe('日志告警处理人操作', () => {
   it('空处理人的活跃告警可认领分派，有处理人或非活跃不可', () => {

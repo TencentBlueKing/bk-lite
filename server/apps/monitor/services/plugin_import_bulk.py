@@ -4,6 +4,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.utils.projection import pick_items
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.models import MonitorPlugin
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
@@ -162,10 +163,7 @@ def _prepare_object_plan(object_data: dict, plugin_name: str, instance_fact_bind
         dimensions = _normalize_metric_dimensions(metric.get("dimensions", []))
         prepared_metrics.append(
             {
-                "metric_group": metric["metric_group"],
-                "name": metric["name"],
-                "display_name": metric["display_name"],
-                "query": metric["query"],
+                **pick_items(metric, "metric_group", "name", "display_name", "query"),
                 "view_query": metric.get("view_query", ""),
                 "view_config": metric.get("view_config", {}),
                 "unit": metric["unit"],
@@ -363,15 +361,9 @@ def _upsert_plugins(plans, plugins_map, now):
         if not name or name in seen_names:
             continue
         seen_names.add(name)
-        defaults = {
-            "description": plan["description"],
-            "status_query": plan["status_query"],
-            "collector": plan["collector"],
-            "collect_type": plan["collect_type"],
-            "support_collect_detect": plan["support_collect_detect"],
-            "node_selector": plan["node_selector"],
-            "instance_fact_bindings": plan["instance_fact_bindings"],
-        }
+        defaults = pick_items(
+            plan, "description", "status_query", "collector", "collect_type", "support_collect_detect", "node_selector", "instance_fact_bindings"
+        )
         existing = plugins_map.get(name)
         if existing is None:
             to_create.append(
@@ -483,15 +475,9 @@ def _sync_metric_groups_and_metrics(plans, objects_map, plugins_map):
                 existing = metrics.get(metric_key)
                 values = {
                     "metric_group_id": group.id,
-                    "name": metric["name"],
-                    "display_name": metric["display_name"],
-                    "query": metric["query"],
-                    "view_query": metric["view_query"],
-                    "view_config": metric["view_config"],
-                    "unit": metric["unit"],
-                    "data_type": metric["data_type"],
-                    "description": metric["description"],
-                    "dimensions": metric["dimensions"],
+                    **pick_items(
+                        metric, "name", "display_name", "query", "view_query", "view_config", "unit", "data_type", "description", "dimensions"
+                    ),
                     "instance_id_keys": metric["instance_id_keys"],
                     "is_ifmib": metric["is_ifmib"],
                 }

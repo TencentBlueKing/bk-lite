@@ -65,3 +65,27 @@ def test_require_feature_other_app_admin_still_denied():
     with pytest.raises(AlertsOpenAPIError) as exc:
         ctx.require_feature("Alarms-View")
     assert exc.value.code == "alerts.permission.denied"
+
+
+def test_gateway_uses_only_the_active_team_for_permission_snapshot(monkeypatch):
+    from apps.base.models import User
+    from apps.core.backends import APISecretAuthBackend
+    from apps.system_mgmt.utils.group_utils import GroupUtils
+
+    user = _request(groups=[1, 2]).user
+    calls = []
+
+    def load_permissions(self, actor, team):
+        calls.append((actor._api_secret_team_scope, actor._api_secret_team, team))
+
+    def active(**filters):
+        assert set(filters["id__in"]) == {7, 99}
+        return SimpleNamespace(values_list=lambda key, flat: [7])
+
+    monkeypatch.setattr(GroupUtils, "active_queryset", active)
+    monkeypatch.setattr(User.objects, "get", lambda **kw: user)
+    monkeypatch.setattr(APISecretAuthBackend, "_populate_user_permissions", load_permissions)
+    ctx = AlertsOpenAPIContext.from_gateway(user_info={"user": "api-user"}, team_ids=["7", 7, 99, "invalid"])
+    assert calls == [(True, 7, 7)]
+    assert ctx.user is user and ctx.team_id == 7
+    assert ctx.user.group_list == [{"id": 7}]

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Drawer, Select, Tooltip } from 'antd';
 import { FundOutlined, SyncOutlined } from '@ant-design/icons';
@@ -12,7 +13,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import CompactEmptyState from '@/components/compact-empty-state';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
-import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
+import { toSessionMessages } from '@/app/opspilot/utils/sessionMessages';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 
 import AnalysisDrawer from './AnalysisDrawer';
@@ -35,35 +36,6 @@ interface AdminConversationRow {
   created_at?: string | null;
   updated_at?: string | null;
 }
-
-const toChatMessages = (rows: any[]): CustomChatMessage[] =>
-  (rows || []).map((row: any) => {
-    const role = row.conversation_role === 'user' ? 'user' : 'bot';
-    const processed = processHistoryMessageWithExtras(row.conversation_content, role);
-    return {
-      id: String(row.id),
-      role,
-      content: processed.content,
-      createAt: row.conversation_time,
-      thinking: processed.thinking,
-      isThinking: false,
-      browserStepsHistory: processed.browserStepsHistory ?? null,
-      agentStepProgress: processed.agentStepProgress,
-      plannedExecutionSteps: processed.plannedExecutionSteps,
-      jobOutputs: processed.jobOutputs,
-      jobFollowupFailures: processed.jobFollowupFailures,
-      jobTaskOutcome: processed.jobTaskOutcome,
-      wikiCitations: processed.wikiCitations,
-      toolCalls: processed.toolCalls,
-      isStreamingTools: false,
-      configDiffReports: processed.configDiffReports,
-      configAnalysisReports: processed.configAnalysisReports,
-      userChoiceRequests: processed.userChoiceRequests,
-      approvalRequests: processed.approvalRequests,
-      repairCommands: processed.repairCommands,
-      reportFileDownloads: processed.reportFileDownloads,
-    };
-  });
 
 const SkillHistoryPage: React.FC = () => {
   const { t } = useTranslation();
@@ -170,7 +142,7 @@ const SkillHistoryPage: React.FC = () => {
       const messages = messageId
         ? await apiRef.current.fetchAdminSkillSessionMessages(record.session_id, messageId)
         : await apiRef.current.fetchAdminSkillSessionMessages(record.session_id);
-      if (request === sourceRequest.current) setDrawerMessages(toChatMessages(messages));
+      if (request === sourceRequest.current) setDrawerMessages(toSessionMessages(messages, 'skill-history'));
     } catch {
       if (request === sourceRequest.current) setSourceError(true);
     } finally {
@@ -197,35 +169,23 @@ const SkillHistoryPage: React.FC = () => {
           <EllipsisWithTooltip text={value} className="truncate block" />
         ),
       },
-      {
-        title: t('skill.history.title', '标题'),
-        dataIndex: 'title',
-        key: 'title',
+      tableColumn('title', t('skill.history.title', '标题'), {
         render: (text: string) => (
           <EllipsisWithTooltip text={text} className="truncate block w-full" />
         ),
-      },
-      {
-        title: t('skill.history.createdAt', '创建时间'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('skill.history.createdAt', '创建时间'), {
         width: 180,
         render: (value: string) => formatTime(value),
-      },
-      {
-        title: t('skill.history.updatedAt', '更新时间'),
-        dataIndex: 'updated_at',
-        key: 'updated_at',
+      }),
+      tableColumn('updated_at', t('skill.history.updatedAt', '更新时间'), {
         width: 180,
         render: (value: string) => formatTime(value),
-      },
-      {
-        title: t('skill.history.count', '数量'),
-        dataIndex: 'count',
-        key: 'count',
+      }),
+      tableColumn('count', t('skill.history.count', '数量'), {
         width: 80,
         render: (value: number) => value ?? 0,
-      },
+      }),
       {
         title: t('common.actions', '操作'),
         key: 'actions',

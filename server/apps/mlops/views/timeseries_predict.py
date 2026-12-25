@@ -2,20 +2,16 @@ import os
 from copy import deepcopy
 from uuid import uuid4
 
-import numpy as np
-import pandas as pd
 import requests
 from django.db import DatabaseError, transaction
 from django.db.models import Case, F, JSONField, Q, Value, When
-from django.http import FileResponse
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import mlops_logger as logger
-from apps.mlops.constants import DatasetReleaseStatus, MLflowRunStatus, TrainJobStatus
-from apps.mlops.filters.algorithm_config import AlgorithmConfigFilter
+from apps.core.utils.drf_response import drf_error
 from apps.mlops.filters.timeseries_predict import (
     TimeSeriesPredictDatasetFilter,
     TimeSeriesPredictDatasetReleaseFilter,
@@ -33,7 +29,6 @@ from apps.mlops.models.timeseries_predict import (
 )
 from apps.mlops.predict_response import map_predict_upstream_status
 from apps.mlops.predict_url_builder import build_predict_url
-from apps.mlops.serializers.algorithm_config import AlgorithmConfigListSerializer, AlgorithmConfigSerializer
 from apps.mlops.serializers.timeseries_predict import (
     TimeSeriesPredictDatasetReleaseSerializer,
     TimeSeriesPredictDatasetSerializer,
@@ -41,31 +36,25 @@ from apps.mlops.serializers.timeseries_predict import (
     TimeSeriesPredictTrainDataSerializer,
     TimeSeriesPredictTrainJobSerializer,
 )
-from apps.mlops.services import ConfigurationError, get_image_by_prefix, get_mlflow_tracking_uri, get_mlflow_train_config
+from apps.mlops.services import get_image_by_prefix, get_mlflow_tracking_uri
 from apps.mlops.services.builtin_timeseries import builtin_predict_url, exclude_hidden_builtin
-from apps.mlops.utils import mlflow_service
-from apps.mlops.utils.group_scope import filter_queryset_by_parent_team
 from apps.mlops.utils.i18n import mlops_exception_message, mlops_message
-from apps.mlops.utils.release_archive import with_archive_description, without_archive_description
 from apps.mlops.utils.validators import validate_serving_status_change
 from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
-from apps.mlops.views.base import BaseTrainJobViewSet, TeamModelViewSet
+from apps.mlops.views.actions import (
+    AlgorithmConfigActions,
+    BuiltinTrainJobActions,
+)
+from apps.mlops.views.algorithm_config import BaseAlgorithmConfigViewSet
+from apps.mlops.views.base import TeamModelViewSet, algorithm_crud_permissions, reject_builtin_mutation
+from apps.mlops.views.dataset import BaseDatasetReleaseViewSet, DatasetChildViewSet
+from apps.mlops.views.serving import BaseServingViewSet
+from apps.mlops.views.training import BaseBuiltinTrainJobViewSet
 from config.drf.pagination import CustomPageNumberPagination
-from config.drf.viewsets import ModelViewSet
 
 TIMESERIES_PREDICT_PROXY_TIMEOUT_MARGIN_SECONDS = 5
 MAX_TIMESERIES_PREDICT_TIMEOUT_SECONDS = 290
 DEFAULT_MAX_RECURSIVE_FEATURE_ENGINEERING_WORK = 2_000_000
-
-
-def reject_builtin_mutation(request, instance):
-    """内置记录不启停、不编辑、不删除，也不拿去查询 MLflow。"""
-    if getattr(instance, "is_builtin", False):
-        return Response(
-            {"error": mlops_message(request, "error.builtin_record_operation_rejected")},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
-    return None
 
 
 def get_timeseries_predict_budget_seconds() -> int:
@@ -97,7 +86,10 @@ def get_max_recursive_feature_engineering_work() -> int:
     return limit
 
 
-class TimeSeriesPredictDatasetViewSet(TeamModelViewSet):
+_CrudPermissions = algorithm_crud_permissions("timeseries_predict")
+
+
+class TimeSeriesPredictDatasetViewSet(_CrudPermissions, TeamModelViewSet):
     queryset = TimeSeriesPredictDataset.objects.all()
     serializer_class = TimeSeriesPredictDatasetSerializer
     pagination_class = CustomPageNumberPagination
@@ -105,28 +97,21 @@ class TimeSeriesPredictDatasetViewSet(TeamModelViewSet):
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_dataset"
 
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
 
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
+class TimeSeriesPredictTrainJobViewSet(BuiltinTrainJobActions, BaseBuiltinTrainJobViewSet):
+    list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.list)
+    retrieve = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.retrieve)
+    destroy = HasPermission("timeseries_predict-Delete")(BuiltinTrainJobActions.destroy)
+    create = HasPermission("timeseries_predict-Add")(BuiltinTrainJobActions.create)
+    update = HasPermission("timeseries_predict-Edit")(BuiltinTrainJobActions.update)
+    get_run_data_list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_run_data_list)
+    delete_run = HasPermission("timeseries_predict-Delete")(BuiltinTrainJobActions.delete_run)
+    get_runs_metrics_list = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_runs_metrics_list)
+    get_metric_data = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_metric_data)
+    get_run_params = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_run_params)
+    get_model_versions = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.get_model_versions)
+    download_model = HasPermission("timeseries_predict-View")(BuiltinTrainJobActions.download_model)
 
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-
-class TimeSeriesPredictTrainJobViewSet(BaseTrainJobViewSet):
     queryset = TimeSeriesPredictTrainJob.objects.select_related("dataset_version", "dataset_version__dataset").all()
     serializer_class = TimeSeriesPredictTrainJobSerializer
     pagination_class = CustomPageNumberPagination
@@ -136,34 +121,17 @@ class TimeSeriesPredictTrainJobViewSet(BaseTrainJobViewSet):
 
     MLFLOW_PREFIX = "TimeseriesPredict"  # MLflow 命名前缀
 
+    def _run_summary(self, train_job, count, message):
+        # 时序空状态仅带消息；有实验记录时额外暴露完整条数。
+        if message is not None:
+            return {"message": message}
+        return {"job_status": train_job.status, "total_runs": count}
+
+    def _empty_model_versions(self, model_name):
+        return {"model_name": model_name, "total": 0, "versions": []}
+
     def get_queryset(self):
         return exclude_hidden_builtin(super().get_queryset())
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return self.destroy_train_job_with_runtime_cleanup(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().update(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="train")
     @HasPermission("timeseries_predict-Train")
@@ -171,125 +139,7 @@ class TimeSeriesPredictTrainJobViewSet(BaseTrainJobViewSet):
         """
         启动训练任务
         """
-        train_job = None
-        previous_status = None
-        try:
-            train_job = self.get_object()
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-
-            # 检查任务状态
-            if train_job.status == TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 获取环境变量配置
-            try:
-                config = get_mlflow_train_config()
-            except ConfigurationError as e:
-                logger.error(str(e))
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
-
-            # 检查必要字段
-            if not train_job.dataset_version or not train_job.dataset_version.dataset_file:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
-
-            if not train_job.config_url:
-                return Response({"error": mlops_message(request, "error.training_config_file_not_found")}, status=status.HTTP_400_BAD_REQUEST)
-
-            scope_error = self.ensure_train_job_dataset_scope(request, train_job)
-            if scope_error is not None:
-                return scope_error
-
-            # 构建训练任务标识
-            job_id = mlflow_service.build_job_id(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 动态获取训练镜像
-            train_image = get_image_by_prefix(self.MLFLOW_PREFIX, train_job.algorithm)
-
-            # 获取当前 run 数量（在容器启动前查询，避免读到新 run 导致 off-by-one）
-            from apps.mlops.tasks.poll_train_job_status import poll_train_job_status
-
-            expected_run_count = 0
-            try:
-                experiment_name = mlflow_service.build_experiment_name(
-                    prefix=self.MLFLOW_PREFIX,
-                    algorithm=train_job.algorithm,
-                    train_job_id=train_job.id,
-                )
-                experiment = mlflow_service.get_experiment_by_name(experiment_name)
-                current_run_count = 0
-                if experiment:
-                    runs = mlflow_service.get_experiment_runs(experiment.experiment_id)
-                    current_run_count = len(runs) if not runs.empty else 0
-                expected_run_count = current_run_count + 1
-            except Exception:
-                logger.warning(f"查询 MLflow run 数量失败，降级 expected_run_count=0, TrainJob ID={train_job.id}")
-
-            previous_status = self.claim_train_job_running(train_job)
-            if previous_status is None:
-                return Response({"error": mlops_message(request, "error.training_task_already_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 启动前清理可能残留的旧训练容器
-            try:
-                WebhookClient.stop(job_id)
-                logger.info(f"已清理残留的旧训练容器: job_id={job_id}")
-            except (WebhookError, WebhookConnectionError, WebhookTimeoutError):
-                pass  # 容器不存在是正常的
-
-            # 调用 WebhookClient 启动训练
-            WebhookClient.train(
-                job_id=job_id,
-                bucket=config.bucket,
-                dataset=train_job.dataset_version.dataset_file.name,
-                config=train_job.config_url.name,
-                minio_endpoint=config.minio_endpoint,
-                mlflow_tracking_uri=config.mlflow_tracking_uri,
-                minio_access_key=config.minio_access_key,
-                minio_secret_key=config.minio_secret_key,
-                train_image=train_image,
-            )
-
-            # 启动异步轮询训练状态
-            logger.info(f"触发轮询任务: TrainJob ID={train_job.id}, 预期 run 数量: {expected_run_count}")
-            poll_train_job_status.delay(train_job.id, self.MLFLOW_PREFIX, expected_run_count)
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.training_task_started"),
-                    "job_id": job_id,
-                    "train_job_id": train_job.id,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            logger.error(f"启动训练任务失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            if train_job and previous_status is not None:
-                self.restore_train_job_status(train_job, previous_status)
-            logger.error(f"启动训练任务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_task_start_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._start_training(request)
 
     @action(detail=True, methods=["post"], url_path="stop")
     @HasPermission("timeseries_predict-Stop")
@@ -297,350 +147,16 @@ class TimeSeriesPredictTrainJobViewSet(BaseTrainJobViewSet):
         """
         停止训练任务
         """
-        try:
-            train_job = self.get_object()
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-
-            # 检查任务状态
-            if train_job.status != TrainJobStatus.RUNNING:
-                return Response({"error": mlops_message(request, "error.training_task_not_running")}, status=status.HTTP_400_BAD_REQUEST)
-
-            # 构建训练任务标识
-            job_id = mlflow_service.build_job_id(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 调用 WebhookClient 停止任务（默认删除容器）
-            result = WebhookClient.stop(job_id)
-
-            # 更新任务状态
-            train_job.status = TrainJobStatus.PENDING
-            train_job.save(update_fields=["status"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.training_task_stopped"),
-                    "job_id": job_id,
-                    "train_job_id": train_job.id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"停止训练任务失败: {e}")
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止训练任务失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_task_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    @action(detail=True, methods=["get"], url_path="runs_data_list")
-    @HasPermission("timeseries_predict-View")
-    def get_run_data_list(self, request, pk=None):
-        """
-        获取训练任务的所有 MLflow 运行记录
-        """
-        try:
-            pagination = self.parse_run_list_pagination(request)
-            if pagination is None:
-                return Response({"error": mlops_message(request, "error.pagination_must_be_positive_integer")}, status=status.HTTP_400_BAD_REQUEST)
-            page, page_size, use_pagination = pagination
-
-            train_job = self.get_object()
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-
-            # 构造实验名称
-            experiment_name = mlflow_service.build_experiment_name(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 查找实验
-            experiment = mlflow_service.get_experiment_by_name(experiment_name)
-
-            if not experiment:
-                return Response(
-                    {
-                        "train_job_id": train_job.id,
-                        "train_job_name": train_job.name,
-                        "algorithm": train_job.algorithm,
-                        "message": mlops_message(request, "message.mlflow_experiment_not_found"),
-                        "count": 0,
-                        "items": [],
-                    }
-                )
-
-            # 查找该实验中的所有运行
-            runs = mlflow_service.get_experiment_runs(experiment.experiment_id)
-
-            if runs.empty:
-                return Response(
-                    {
-                        "train_job_id": train_job.id,
-                        "train_job_name": train_job.name,
-                        "algorithm": train_job.algorithm,
-                        "message": mlops_message(request, "message.training_run_not_found"),
-                        "count": 0,
-                        "items": [],
-                    }
-                )
-
-            # 构建运行信息列表
-            run_datas = []
-
-            for idx, row in runs.iterrows():
-                try:
-                    start_time = row["start_time"]
-                    end_time = row["end_time"]
-
-                    # 计算耗时
-                    if pd.notna(start_time):
-                        if pd.notna(end_time):
-                            # 已完成：使用实际结束时间
-                            duration_seconds = (end_time - start_time).total_seconds()
-                        else:
-                            # 运行中：使用当前时间计算已运行时长
-                            current_time = pd.Timestamp.now(tz=start_time.tz)
-                            duration_seconds = (current_time - start_time).total_seconds()
-                        duration_minutes = duration_seconds / 60
-                    else:
-                        duration_minutes = 0
-
-                    # 获取 run_name
-                    run_name = row.get("tags.mlflow.runName", "")
-                    if pd.isna(run_name):
-                        run_name = ""
-
-                    # 获取状态
-                    run_status = row.get("status", MLflowRunStatus.UNKNOWN)
-
-                    run_data = {
-                        "run_id": str(row["run_id"]),
-                        "run_name": str(run_name),
-                        "status": str(run_status),  # RUNNING/FINISHED/FAILED/KILLED
-                        "start_time": start_time.isoformat() if pd.notna(start_time) else None,
-                        "end_time": end_time.isoformat() if pd.notna(end_time) else None,
-                        "duration_minutes": float(duration_minutes) if np.isfinite(duration_minutes) else 0,
-                    }
-                    run_datas.append(run_data)
-
-                except Exception as e:
-                    logger.warning(f"解析 run 数据失败: {e}")
-                    continue
-
-            # 标注 run 删除资格
-            self.annotate_run_delete_eligibility(run_datas, train_job.status)
-
-            # 分页处理
-            total_count = len(run_datas)
-            if use_pagination:
-                start_idx = (page - 1) * page_size
-                end_idx = start_idx + page_size
-                paginated_data = run_datas[start_idx:end_idx]
-            else:
-                paginated_data = run_datas
-
-            return Response(
-                {
-                    "train_job_id": train_job.id,
-                    "train_job_name": train_job.name,
-                    "algorithm": train_job.algorithm,
-                    "job_status": train_job.status,
-                    "total_runs": total_count,
-                    "count": total_count,
-                    "items": paginated_data,
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"获取训练记录列表失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.training_records_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    @action(detail=True, methods=["delete"], url_path="runs/(?P<run_id>[^/]+)")
-    @HasPermission("timeseries_predict-Delete")
-    def delete_run(self, request, pk=None, run_id=None):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().delete_run(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/metrics_list")
-    @HasPermission("timeseries_predict-View")
-    def get_runs_metrics_list(self, request, pk=None, run_id: str = ""):
-        """
-        获取指定 run 的 Model 指标列表（过滤掉 System 指标）
-        """
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            # 获取运行的指标列表（过滤系统指标）
-            model_metrics = mlflow_service.get_run_metrics(run_id=run_id, filter_system=True)
-
-            return Response({"run_id": run_id, "metrics": model_metrics})
-
-        except Exception as e:
-            logger.error(f"获取指标列表失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.metrics_list_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    @action(
-        detail=True,
-        methods=["get"],
-        url_path="runs/(?P<run_id>[^/]+)/metrics_history/(?P<metric_name>.+?)",
-    )
-    @HasPermission("timeseries_predict-View")
-    def get_metric_data(self, request, pk=None, run_id: str = "", metric_name: str = ""):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().get_metric_data(request, pk=pk, run_id=run_id, metric_name=metric_name)
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/run_params")
-    @HasPermission("timeseries_predict-View")
-    def get_run_params(self, request, pk=None, run_id: str = ""):
-        denied = reject_builtin_mutation(request, self.get_object())
-        if denied is not None:
-            return denied
-        return super().get_run_params(request, pk=pk, run_id=run_id)
-
-    @action(detail=True, methods=["get"], url_path="model_versions")
-    @HasPermission("timeseries_predict-View")
-    def get_model_versions(self, request, pk=None):
-        """
-        获取训练任务对应模型的所有版本列表
-        """
-        try:
-            train_job = self.get_object()
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-
-            # 构造模型名称
-            model_name = mlflow_service.build_model_name(
-                prefix=self.MLFLOW_PREFIX,
-                algorithm=train_job.algorithm,
-                train_job_id=train_job.id,
-            )
-
-            # 查询模型版本
-            version_data = mlflow_service.get_model_versions(model_name)
-
-            if not version_data:
-                return Response({"model_name": model_name, "total": 0, "versions": []})
-
-            return Response(
-                {
-                    "model_name": model_name,
-                    "total": len(version_data),
-                    "versions": version_data,
-                }
-            )
-
-        except Exception as e:
-            logger.error(f"获取模型版本列表失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.model_versions_fetch_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
-
-    @action(detail=True, methods=["get"], url_path="runs/(?P<run_id>[^/]+)/download_model")
-    @HasPermission("timeseries_predict-View")
-    def download_model(self, request, pk=None, run_id: str = ""):
-        """
-        从 MLflow 下载模型并直接返回 ZIP 文件
-
-        简化版本：直接从 MLflow 拉取 artifact → 打包 → 浏览器下载
-        """
-        try:
-            train_job = self.get_authorized_object_or_none()
-            if train_job is None:
-                return self.run_not_found_response(run_id)
-            denied = reject_builtin_mutation(request, train_job)
-            if denied is not None:
-                return denied
-            if not self.train_job_has_run(train_job, run_id):
-                return self.run_not_found_response(run_id)
-
-            # 获取 run 信息（用于文件命名）
-            run = mlflow_service.get_run_info(run_id)
-            run_name = run.data.tags.get("mlflow.runName", run_id)
-
-            # 下载并打包模型
-            zip_buffer = mlflow_service.download_model_artifact(run_id)
-
-            # 构造文件名
-            safe_run_name = "".join(c if c.isalnum() or c in ("-", "_") else "_" for c in run_name)
-            filename = f"mlflow_model_{safe_run_name}_{run_id[:8]}.zip"
-
-            # 返回文件响应
-            response = mlflow_service.build_model_download_response(zip_buffer, filename)
-
-            logger.info(f"模型下载完成 [run_id: {run_id}, filename: {filename}]")
-            return response
-
-        except Exception as e:
-            logger.error(f"下载模型失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.model_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._stop_training(request)
 
 
-class TimeSeriesPredictTrainDataViewSet(ModelViewSet):
+class TimeSeriesPredictTrainDataViewSet(_CrudPermissions, DatasetChildViewSet):
     queryset = TimeSeriesPredictTrainData.objects.select_related("dataset").all()
     serializer_class = TimeSeriesPredictTrainDataSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = TimeSeriesPredictTrainDataFilter
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_train_data"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
 
 
 def execute_timeseries_predict(serving, data, steps, message):
@@ -751,7 +267,7 @@ def execute_timeseries_predict(serving, data, steps, message):
         )
 
 
-class TimeSeriesPredictServingViewSet(TeamModelViewSet):
+class TimeSeriesPredictServingViewSet(BaseServingViewSet):
     queryset = TimeSeriesPredictServing.objects.select_related("train_job", "train_job__dataset_version", "train_job__dataset_version__dataset").all()
     serializer_class = TimeSeriesPredictServingSerializer
     pagination_class = CustomPageNumberPagination
@@ -799,14 +315,9 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
     @classmethod
     def _next_runtime_container_info(cls, instance, runtime_container_info):
         """运行时所有者每次变更都递增 generation，避免状态值 ABA。"""
-        current_info = instance.container_info if isinstance(instance.container_info, dict) else {}
-        try:
-            current_generation = int(current_info.get(cls.RUNTIME_GENERATION_KEY, 0))
-        except (TypeError, ValueError):
-            current_generation = 0
         return {
             **(runtime_container_info or {}),
-            cls.RUNTIME_GENERATION_KEY: current_generation + 1,
+            cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(instance.container_info) + 1,
         }
 
     @classmethod
@@ -835,82 +346,50 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
         """仅接受目标 ID 明确匹配且包含 state 的运行时状态。"""
         return cls._runtime_status_map(runtime_statuses, [serving_id]).get(serving_id)
 
+    @staticmethod
+    def _write_matching_statuses(changes):
+        """认领与写回，都只更新仍匹配完整旧快照的行。"""
+        matching = Q(pk__in=[])
+        cases = []
+        for pk, expected, updated in changes:
+            condition = Q(pk=pk, container_info=expected)
+            matching |= condition
+            cases.append(When(condition, then=Value(updated, output_field=JSONField())))
+        if cases:
+            TimeSeriesPredictServing.objects.filter(matching).update(
+                container_info=Case(*cases, default=F("container_info"), output_field=JSONField())
+            )
+
     @classmethod
     def _reserve_runtime_status_sync(cls, observed_statuses):
-        """查询 runtime 前批量认领 generation；并发查询只允许最新认领者写回。"""
-        if not observed_statuses:
-            return {}
-
-        reserve_filter = Q(pk__in=[])
-        reserve_cases = []
-        claims_by_id = {}
-        for instance_id, observed_container_info in observed_statuses:
-            condition = Q(pk=instance_id, container_info=observed_container_info)
-            observed_info = observed_container_info if isinstance(observed_container_info, dict) else {}
+        """查询前推进代次，用独立令牌区分同一快照的并发认领。"""
+        claims = {}
+        changes = []
+        for pk, observed in observed_statuses or ():
+            info = observed if isinstance(observed, dict) else {}
             claim = {
-                **observed_info,
-                cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(observed_info) + 1,
+                **info,
+                cls.RUNTIME_GENERATION_KEY: cls._runtime_status_generation(info) + 1,
                 cls.RUNTIME_QUERY_TOKEN_KEY: uuid4().hex,
             }
-            reserve_filter |= condition
-            reserve_cases.append(
-                When(
-                    condition,
-                    then=Value(claim, output_field=JSONField()),
-                )
-            )
-            claims_by_id[instance_id] = claim
-
-        TimeSeriesPredictServing.objects.filter(reserve_filter).update(
-            container_info=Case(
-                *reserve_cases,
-                default=F("container_info"),
-                output_field=JSONField(),
-            )
-        )
-        return claims_by_id
+            changes.append((pk, observed, claim))
+            claims[pk] = claim
+        cls._write_matching_statuses(changes)
+        return claims
 
     @classmethod
     def _finalize_runtime_status_sync(cls, claims_by_id, runtime_info_by_id):
-        """仅当前查询 token 仍有效时批量写回，并容忍记录已并发删除。"""
-        if claims_by_id and runtime_info_by_id:
-            finalize_filter = Q(pk__in=[])
-            finalize_cases = []
-            for instance_id, runtime_container_info in runtime_info_by_id.items():
-                claim = claims_by_id.get(instance_id)
-                if claim is None:
-                    continue
-                condition = Q(pk=instance_id, container_info=claim)
-                versioned_runtime_info = {
-                    **runtime_container_info,
-                    cls.RUNTIME_GENERATION_KEY: claim[cls.RUNTIME_GENERATION_KEY],
-                }
-                finalize_filter |= condition
-                finalize_cases.append(
-                    When(
-                        condition,
-                        then=Value(versioned_runtime_info, output_field=JSONField()),
-                    )
-                )
-
-            if finalize_cases:
-                TimeSeriesPredictServing.objects.filter(finalize_filter).update(
-                    container_info=Case(
-                        *finalize_cases,
-                        default=F("container_info"),
-                        output_field=JSONField(),
-                    )
-                )
-
-        instance_ids = list(claims_by_id)
-        if not instance_ids:
+        """并发变更优先，读取最终状态时允许部分记录已删除。"""
+        if not claims_by_id:
             return {}
-        return dict(
-            TimeSeriesPredictServing.objects.filter(pk__in=instance_ids).values_list(
-                "pk",
-                "container_info",
-            )
-        )
+        changes = []
+        for pk, info in (runtime_info_by_id or {}).items():
+            claim = claims_by_id.get(pk)
+            if claim is not None:
+                versioned = {**info, cls.RUNTIME_GENERATION_KEY: claim[cls.RUNTIME_GENERATION_KEY]}
+                changes.append((pk, claim, versioned))
+        cls._write_matching_statuses(changes)
+        return dict(TimeSeriesPredictServing.objects.filter(pk__in=list(claims_by_id)).values_list("pk", "container_info"))
 
     @classmethod
     def _claim_runtime_transition(cls, instance, transition, request=None):
@@ -1030,110 +509,42 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
         """列表查询，实时同步容器状态"""
         response = super().list(request, *args, **kwargs)
 
-        if isinstance(response.data, dict):
-            servings = response.data.get("items", [])
-        else:
-            servings = response.data
-
-        if not servings:
-            return response
-
-        servings = [serving_data for serving_data in servings if not serving_data.get("is_builtin")]
-        if not servings:
-            return response
-
-        serving_ids = [f"TimeseriesPredict_Serving_{s['id']}" for s in servings]
-        claims_by_id = self._reserve_runtime_status_sync([(serving_data["id"], serving_data.get("container_info")) for serving_data in servings])
-
-        try:
-            # 批量查询
-            result = WebhookClient.get_status(serving_ids)
-            status_map = self._runtime_status_map(result, serving_ids)
-
-            runtime_info_by_id = {}
-            for serving_data in servings:
-                serving_id = f"TimeseriesPredict_Serving_{serving_data['id']}"
-                container_info = status_map.get(serving_id)
-
-                if container_info:
-                    runtime_info_by_id[serving_data["id"]] = container_info
-                else:
-                    # webhookd 没返回这个容器的状态（不应该发生）
-                    serving_data["container_info"] = {
-                        "status": "error",
-                        "state": "unknown",
-                        "message": mlops_message(request, "error.webhookd_container_status_missing"),
-                    }
-
-            current_info_by_id = self._finalize_runtime_status_sync(claims_by_id, runtime_info_by_id) if runtime_info_by_id else {}
-            for serving_data in servings:
-                instance_id = serving_data["id"]
-                if instance_id in runtime_info_by_id:
-                    # 并发 DELETE 时记录已不存在，保留本次已取得的运行时快照。
-                    serving_data["container_info"] = current_info_by_id.get(
-                        instance_id,
-                        runtime_info_by_id[instance_id],
-                    )
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            for serving_data in servings:
-                old_info = serving_data.get("container_info") or {}
-                serving_data["container_info"] = {
-                    **old_info,
-                    "status": "error",
-                    "_query_failed": True,
-                    "_error": mlops_exception_message(request, e),
-                }
-
+        rows = response.data.get("items", []) if isinstance(response.data, dict) else response.data
+        self._sync_runtime_statuses(request, [row for row in rows or () if not row.get("is_builtin")], detail=False)
         return response
 
     @HasPermission("timeseries_predict-View")
     def retrieve(self, request, *args, **kwargs):
         """详情查询，实时同步容器状态"""
         response = super().retrieve(request, *args, **kwargs)
-        if response.data.get("is_builtin"):
-            return response
-
-        serving_id = f"TimeseriesPredict_Serving_{response.data['id']}"
-        claims_by_id = self._reserve_runtime_status_sync([(response.data["id"], response.data.get("container_info"))])
-
-        try:
-            result = WebhookClient.get_status([serving_id])
-            container_info = self._matching_runtime_status(result, serving_id)
-
-            if container_info:
-                current_info_by_id = self._finalize_runtime_status_sync(
-                    claims_by_id,
-                    {response.data["id"]: container_info},
-                )
-                # 详情已在请求开始时形成快照；并发 DELETE 时返回已取得的运行时状态，
-                # 不把正常竞争转换成 500。
-                response.data["container_info"] = current_info_by_id.get(
-                    response.data["id"],
-                    container_info,
-                )
-            else:
-                # webhookd 没返回状态
-                response.data["container_info"] = {
-                    "status": "error",
-                    "state": "unknown",
-                    "message": mlops_message(request, "error.webhookd_container_status_unavailable"),
-                }
-
-        except WebhookError as e:
-            logger.error(f"查询容器状态失败: {e}")
-            # 降级：使用数据库中的旧值，添加错误标记
-            old_info = response.data.get("container_info") or {}
-            response.data["container_info"] = {
-                **old_info,
-                "status": "error",
-                "_query_failed": True,
-                "_error": mlops_exception_message(request, e),
-            }
-
+        if not response.data.get("is_builtin"):
+            self._sync_runtime_statuses(request, [response.data], detail=True)
         return response
+
+    def _sync_runtime_statuses(self, request, rows, *, detail):
+        if not rows:
+            return
+        ids = [self._container_id(row["id"]) for row in rows]
+        claims = self._reserve_runtime_status_sync([(row["id"], row.get("container_info")) for row in rows])
+        missing_key = "error.webhookd_container_status_unavailable" if detail else "error.webhookd_container_status_missing"
+        try:
+            statuses = self._runtime_status_map(WebhookClient.get_status(ids), ids)
+            observed = {}
+            for row, container_id in zip(rows, ids, strict=True):
+                if container_id in statuses:
+                    observed[row["id"]] = statuses[container_id]
+                else:
+                    row["container_info"] = {"status": "error", "state": "unknown", "message": mlops_message(request, missing_key)}
+            if observed:
+                current = self._finalize_runtime_status_sync(claims, observed)
+                for row in rows:
+                    pk = row["id"]
+                    if pk in observed:
+                        # 查询期间被删除的记录保留本次已取得的运行时快照。
+                        row["container_info"] = current.get(pk, observed[pk])
+        except WebhookError as error:
+            self._log_failure("retrieve" if detail else "list", error, rows[0]["id"])
+            self._status_unavailable(request, rows, error)
 
     @HasPermission("timeseries_predict-Delete")
     @transaction.atomic
@@ -1381,10 +792,7 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
                 old_train_image = get_image_by_prefix(self.MLFLOW_PREFIX, instance.train_job.algorithm)
             except Exception as e:
                 logger.error(f"时序预测重启前置配置无效: {e}")
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # 更新数据库
         response = super().update(request, *args, **kwargs)
@@ -1431,8 +839,8 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
             except Exception as e:
                 self._restore_database_state(instance, old_database_state, applied_database_state)
                 logger.error(f"新 serving 配置校验失败，保留旧服务: {e}", exc_info=True)
-                return Response(
-                    {"error": mlops_message(request, "error.serving_update_configuration_failed", detail=mlops_exception_message(request, e))},
+                return drf_error(
+                    mlops_message(request, "error.serving_update_configuration_failed", detail=mlops_exception_message(request, e)),
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
@@ -1648,16 +1056,13 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
             mlflow_tracking_uri = get_mlflow_tracking_uri()
             if not mlflow_tracking_uri:
                 logger.error("MLflow tracking URI not configured")
-                return Response(
-                    {"error": mlops_message(request, "error.system_configuration_error")},
-                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                )
+                return drf_error(mlops_message(request, "error.system_configuration_error"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
             # 解析 model_uri
             try:
                 model_uri = self._resolve_model_uri(serving)
             except ValueError as e:
-                return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_error(mlops_exception_message(request, e), status=status.HTTP_400_BAD_REQUEST)
 
             # 构建 serving ID
             serving_id = f"TimeseriesPredict_Serving_{serving.id}"
@@ -1720,39 +1125,34 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
                         )
                     except WebhookError as sync_error:
                         logger.error(f"同步容器状态失败: {sync_error}")
-                        return Response(
-                            {
-                                "error": mlops_message(
-                                    request,
-                                    "error.serving_container_sync_failed",
-                                    detail=mlops_exception_message(request, sync_error),
-                                )
-                            },
+                        return drf_error(
+                            mlops_message(
+                                request,
+                                "error.serving_container_sync_failed",
+                                detail=mlops_exception_message(request, sync_error),
+                            ),
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                         )
                 else:
                     # 其他错误直接返回
                     logger.error(f"启动 serving 失败: {error_msg}")
                     self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-                    return Response(
-                        {"error": mlops_exception_message(request, e)},
-                        status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                    )
+                    return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         except WebhookTimeoutError as e:
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except WebhookConnectionError as e:
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return drf_error(mlops_exception_message(request, e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
         except Exception as e:
             logger.error(f"启动 serving 服务失败: {str(e)}", exc_info=True)
             if serving is not None and serving_id is not None:
                 self._reconcile_runtime_transition(serving, serving_id, "start", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e))},
+            return drf_error(
+                mlops_message(request, "error.serving_start_failed", detail=mlops_exception_message(request, e)),
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -1763,61 +1163,7 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
         """
         停止 serving 服务（停止并删除容器）
         """
-        serving = None
-        serving_id = None
-        try:
-            serving = self._get_runtime_locked_object()
-            denied = reject_builtin_mutation(request, serving)
-            if denied is not None:
-                return denied
-
-            # 构建 serving ID
-            serving_id = f"TimeseriesPredict_Serving_{serving.id}"
-
-            # 调用 WebhookClient 停止服务（默认删除容器）
-            self._claim_runtime_transition(serving, "stop", request)
-            result = WebhookClient.stop(serving_id)
-
-            # Kubernetes stop 使用异步删除并可能返回 terminating；必须保留
-            # webhookd 的真实状态，不能提前宣称资源已 removed。
-            self._assign_runtime_container_info(
-                serving,
-                {
-                    **result,
-                    "id": result.get("id", serving_id),
-                },
-            )
-            serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.service_stopped_and_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"停止 serving 失败: {e}")
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"停止 serving 服务失败: {str(e)}", exc_info=True)
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "stop", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_stop_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return self._end_runtime(request, remove=False)
 
     @action(detail=True, methods=["post"], url_path="remove")
     @HasPermission("timeseries_predict-Remove")
@@ -1826,62 +1172,41 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
         """
         删除 serving 容器（可处理运行中的容器）
         """
-        serving = None
-        serving_id = None
+        return self._end_runtime(request, remove=True)
+
+    def _end_runtime(self, request, *, remove):
+        """锁内认领，远端结果不确定时对账。停止可能仍在 terminating，只有删除能确认 removed。"""
+        action = "remove" if remove else "stop"
+        serving = serving_id = None
         try:
             serving = self._get_runtime_locked_object()
             denied = reject_builtin_mutation(request, serving)
             if denied is not None:
                 return denied
 
-            # 构建 serving ID
-            serving_id = f"TimeseriesPredict_Serving_{serving.id}"
-
-            # 调用 WebhookClient 删除容器
-            self._claim_runtime_transition(serving, "remove", request)
-            result = WebhookClient.remove(serving_id)
-
-            # 更新容器信息（status 由用户控制，不修改）
-            self._assign_runtime_container_info(
-                serving,
-                {
-                    "status": "success",
-                    "id": serving_id,
-                    "state": "removed",
-                    "message": mlops_message(request, "message.container_deleted"),
-                },
-            )
+            serving_id = self._container_id(serving.id)
+            self._claim_runtime_transition(serving, action, request)
+            if remove:
+                result = WebhookClient.remove(serving_id)
+                message = "message.container_deleted"
+                info = {"status": "success", "id": serving_id, "state": "removed", "message": mlops_message(request, message)}
+            else:
+                result = WebhookClient.stop(serving_id)
+                message = "message.service_stopped_and_deleted"
+                info = {**result, "id": result.get("id", serving_id)}
+            self._assign_runtime_container_info(serving, info)
             serving.save(update_fields=["container_info"])
-
-            return Response(
-                {
-                    "message": mlops_message(request, "message.container_deleted"),
-                    "serving_id": serving_id,
-                    "webhook_response": result,
-                }
-            )
-
-        except WebhookTimeoutError as e:
+            return Response({"message": mlops_message(request, message), "serving_id": serving_id, "webhook_response": result})
+        except Exception as error:
+            if not isinstance(error, (WebhookTimeoutError, WebhookConnectionError)):
+                self._log_failure(action, error, getattr(serving, "id", None))
             if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookConnectionError as e:
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except WebhookError as e:
-            logger.error(f"删除容器失败: {e}")
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response({"error": mlops_exception_message(request, e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
-        except Exception as e:
-            logger.error(f"删除 serving 容器失败: {str(e)}", exc_info=True)
-            if serving is not None and serving_id is not None:
-                self._reconcile_runtime_transition(serving, serving_id, "remove", e, request)
-            return Response(
-                {"error": mlops_message(request, "error.serving_container_delete_failed", detail=mlops_exception_message(request, e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+                self._reconcile_runtime_transition(serving, serving_id, action, error, request)
+            detail = mlops_exception_message(request, error)
+            if not isinstance(error, WebhookError):
+                key = "error.serving_container_delete_failed" if remove else "error.serving_stop_failed"
+                detail = mlops_message(request, key, detail=detail)
+            return drf_error(detail, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
     @action(detail=True, methods=["post"], url_path="predict")
     @HasPermission("timeseries_predict-Predict")
@@ -1901,59 +1226,15 @@ class TimeSeriesPredictServingViewSet(TeamModelViewSet):
         )
         return Response(body, status=http_status)
 
-    def _resolve_model_uri(self, serving):
-        """
-        解析 MLflow Model URI
 
-        Args:
-            serving: TimeSeriesPredictServing 实例
-
-        Returns:
-            str: MLflow model URI，如 "models:/TimeseriesPredict_Prophet_1/28"
-
-        Raises:
-            ValueError: 解析失败时抛出
-        """
-        train_job = serving.train_job
-        model_name = mlflow_service.build_model_name(
-            prefix=self.MLFLOW_PREFIX,
-            algorithm=train_job.algorithm,
-            train_job_id=train_job.id,
-        )
-
-        return mlflow_service.resolve_model_uri(model_name, serving.model_version)
-
-
-class TimeSeriesPredictDatasetReleaseViewSet(ModelViewSet):
+class TimeSeriesPredictDatasetReleaseViewSet(_CrudPermissions, BaseDatasetReleaseViewSet):
     queryset = TimeSeriesPredictDatasetRelease.objects.select_related("dataset").all()
     serializer_class = TimeSeriesPredictDatasetReleaseSerializer
     pagination_class = CustomPageNumberPagination
     filterset_class = TimeSeriesPredictDatasetReleaseFilter
     ordering = ("-id",)
     permission_key = "dataset.timeseries_predict_dataset_release"
-
-    def get_queryset(self):
-        return filter_queryset_by_parent_team(super().get_queryset(), self.request, "dataset__team")
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        return super().destroy(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
+    mark_archive_description = True
 
     @action(detail=True, methods=["get"], url_path="download")
     @HasPermission("timeseries_predict-View")
@@ -1962,27 +1243,7 @@ class TimeSeriesPredictDatasetReleaseViewSet(ModelViewSet):
         下载数据集版本的 ZIP 文件
         """
 
-        try:
-            release = self.get_object()
-
-            if not release.dataset_file or not release.dataset_file.name:
-                return Response({"error": mlops_message(request, "error.dataset_file_not_found")}, status=status.HTTP_404_NOT_FOUND)
-
-            # 获取文件
-            file = release.dataset_file.open("rb")
-            filename = f"{release.dataset.name}_{release.version}.zip"
-
-            response = FileResponse(file, content_type="application/zip")
-            response["Content-Disposition"] = f'attachment; filename="{filename}"'
-
-            return response
-
-        except Exception as e:
-            logger.error(f"下载数据集失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_download_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().download(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="archive")
     @HasPermission("timeseries_predict-Edit")
@@ -1990,27 +1251,7 @@ class TimeSeriesPredictDatasetReleaseViewSet(ModelViewSet):
         """
         归档数据集版本(将状态改为 archived)
         """
-        try:
-            release = self.get_object()
-
-            if release.status == DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_already_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            release.status = DatasetReleaseStatus.ARCHIVED
-            release.description = with_archive_description(release.description)
-            release.save(update_fields=["status", "description"])
-
-            return Response({"message": mlops_message(request, "message.archive_success"), "release_id": release.id})
-
-        except Exception as e:
-            logger.error(f"归档失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_archive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().archive(request, *args, **kwargs)
 
     @action(detail=True, methods=["post"], url_path="unarchive")
     @HasPermission("timeseries_predict-Edit")
@@ -2018,108 +1259,16 @@ class TimeSeriesPredictDatasetReleaseViewSet(ModelViewSet):
         """
         恢复已归档的数据集版本(将状态改为 published)
         """
-        try:
-            release = self.get_object()
-
-            if release.status != DatasetReleaseStatus.ARCHIVED:
-                return Response(
-                    {"error": mlops_message(request, "error.dataset_release_not_archived")},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            # 移除归档标记
-            release.description = without_archive_description(release.description)
-
-            release.status = DatasetReleaseStatus.PUBLISHED
-            release.save(update_fields=["status", "description"])
-
-            return Response({"message": mlops_message(request, "message.unarchive_success"), "release_id": release.id})
-
-        except Exception as e:
-            logger.error(f"恢复失败: {str(e)}", exc_info=True)
-            return Response(
-                {"error": mlops_message(request, "error.dataset_release_unarchive_failed", detail=str(e))},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+        return super().unarchive(request, *args, **kwargs)
 
 
-class TimeSeriesPredictAlgorithmConfigViewSet(ModelViewSet):
+class TimeSeriesPredictAlgorithmConfigViewSet(AlgorithmConfigActions, _CrudPermissions, BaseAlgorithmConfigViewSet):
     """时序预测算法配置视图集"""
 
-    queryset = AlgorithmConfig.objects.filter(algorithm_type="timeseries_predict")
-    serializer_class = AlgorithmConfigSerializer
-    filterset_class = AlgorithmConfigFilter
-    pagination_class = CustomPageNumberPagination
-    ordering = ("id",)
+    partial_update = HasPermission("timeseries_predict-Edit")(AlgorithmConfigActions.partial_update)
+    by_type = HasPermission("timeseries_predict-View")(AlgorithmConfigActions.by_type)
+    get_image = HasPermission("timeseries_predict-View")(AlgorithmConfigActions.get_image)
+
+    algorithm_type = "timeseries_predict"
+    queryset = AlgorithmConfig.objects.filter(algorithm_type=algorithm_type)
     permission_key = "algorithm.timeseries_predict_algorithm_config"
-
-    def get_serializer_class(self):
-        if self.action == "list" and not self.request.query_params.get("include_form_config", "false").lower() == "true":
-            return AlgorithmConfigListSerializer
-        return AlgorithmConfigSerializer
-
-    @HasPermission("timeseries_predict-View")
-    def list(self, request, *args, **kwargs):
-        return super().list(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-View")
-    def retrieve(self, request, *args, **kwargs):
-        return super().retrieve(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Add")
-    def create(self, request, *args, **kwargs):
-        request.data["algorithm_type"] = "timeseries_predict"
-        return super().create(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def update(self, request, *args, **kwargs):
-        return super().update(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Edit")
-    def partial_update(self, request, *args, **kwargs):
-        instance = self.get_object()
-        is_active_new = request.data.get("is_active")
-        if instance.is_active and is_active_new is False:
-            task_count = TimeSeriesPredictTrainJob.objects.filter(algorithm=instance.name).count()
-            if task_count > 0:
-                return Response(
-                    {
-                        "error": mlops_message(request, "error.algorithm_in_use_cannot_disable", task_count=task_count),
-                        "task_count": task_count,
-                    },
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-        return super().partial_update(request, *args, **kwargs)
-
-    @HasPermission("timeseries_predict-Delete")
-    def destroy(self, request, *args, **kwargs):
-        instance = self.get_object()
-        task_count = TimeSeriesPredictTrainJob.objects.filter(algorithm=instance.name).count()
-        if task_count > 0:
-            return Response(
-                {
-                    "error": mlops_message(request, "error.algorithm_in_use_cannot_delete", task_count=task_count),
-                    "task_count": task_count,
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        return super().destroy(request, *args, **kwargs)
-
-    @action(detail=False, methods=["get"], url_path="by_type")
-    @HasPermission("timeseries_predict-View")
-    def by_type(self, request):
-        queryset = self.get_queryset().filter(is_active=True)
-        serializer = AlgorithmConfigSerializer(queryset, many=True)
-        return Response(serializer.data)
-
-    @action(detail=False, methods=["get"], url_path="get_image")
-    @HasPermission("timeseries_predict-View")
-    def get_image(self, request):
-        name = request.query_params.get("name")
-        if not name:
-            return Response({"error": mlops_message(request, "error.algorithm_name_required")}, status=400)
-        try:
-            config = AlgorithmConfig.objects.get(algorithm_type="timeseries_predict", name=name, is_active=True)
-            return Response({"image": config.image})
-        except AlgorithmConfig.DoesNotExist:
-            return Response({"error": mlops_message(request, "error.algorithm_config_not_found", algorithm=f"timeseries_predict/{name}")}, status=404)

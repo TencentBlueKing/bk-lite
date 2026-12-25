@@ -133,7 +133,10 @@ describe('unified filter option loading width', () => {
     expect(getComputedStyle(loading.querySelector('.ant-select-arrow') as Element).position).toBe('absolute');
 
     expect(screen.getByText('对象B')).toBeTruthy();
-    expect(getSourceDataByApiId).toHaveBeenCalledWith(9, { object_id: 'object-b' }, undefined);
+    await waitFor(() => {
+      expect(getSourceDataByApiId).toHaveBeenCalledWith(9, { object_id: 'object-b' }, { signal: expect.any(AbortSignal) });
+    });
+    expect(getSourceDataByApiId).toHaveBeenCalledTimes(1);
 
     finish({ data: [{ id: 'cpu', name: 'CPU' }], warnings: [] });
     await waitFor(() => {

@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
-import useApiClient from '@/utils/request';
+import useApiClient, { type RequestConfig } from '@/utils/request';
+import { METRIC_CATALOG_PAGE_SIZE, readMetricCatalogPage } from './fetchMetricCatalogPages';
 import React from 'react';
 import { AxiosRequestConfig } from 'axios';
 import {
@@ -7,7 +8,7 @@ import {
   InstanceParam,
   MetricItem
 } from '@/app/monitor/types';
-import { filterVisibleMonitorObjects } from '@/app/monitor/utils/monitorObject';
+import { useMonitorObjects } from '@/app/module-link/useMonitorObjects';
 import {
   demoMonitorAlerts,
   withMonitorUiDemoFallback,
@@ -41,44 +42,33 @@ export interface MetricCatalogGroup extends GroupInfo {
   is_pre?: boolean;
 }
 
-const isMetricCatalogPage = <T,>(value: unknown): value is MetricCatalogPage<T> => (
-  typeof value === 'object'
-  && value !== null
-  && 'count' in value
-  && 'items' in value
-  && Array.isArray(value.items)
-);
-
 const useMonitorApi = () => {
   const { get, patch, post } = useApiClient();
 
   const getMetricCatalogPage = useCallback(async <T,>(
     url: string,
     params: MetricsParam,
-    config?: AxiosRequestConfig
+    config?: RequestConfig
   ): Promise<MetricCatalogPage<T>> => {
     const response: unknown = await get(url, {
       ...config,
       params: {
         ...params,
         page: params.page ?? 1,
-        page_size: params.page_size ?? 100
+        page_size: params.page_size ?? METRIC_CATALOG_PAGE_SIZE
       }
     });
-    if (!isMetricCatalogPage<T>(response)) {
-      return { count: 0, items: [] };
-    }
-    return response;
+    return readMetricCatalogPage<T>(response);
   }, [get]);
 
   const getMonitorMetrics = useCallback(async (
     params: MetricsParam = {},
-    config?: AxiosRequestConfig
+    config?: RequestConfig
   ) => {
     return getMetricCatalogPage<MetricItem>(
       `/monitor/api/metrics/`,
       params,
-      config
+      { ...config, metricRequestSlot: true }
     );
   }, [getMetricCatalogPage]);
 
@@ -93,27 +83,11 @@ const useMonitorApi = () => {
     );
   }, [getMetricCatalogPage]);
 
-  const getMonitorObject = useCallback(async (
-    params: {
-      name?: string;
-      add_instance_count?: boolean;
-      add_policy_count?: boolean;
-      include_invisible?: boolean;
-    } = {}
-  ) => {
-    const { include_invisible, ...queryParams } = params;
-    const result = await get('/monitor/api/monitor_object/', {
-      params: queryParams
-    });
-    if (!include_invisible && Array.isArray(result)) {
-      return filterVisibleMonitorObjects(result);
-    }
-    return result;
-  }, [get]);
+  const getMonitorObject = useMonitorObjects(get);
 
   const getMonitorAlert = useCallback(async (
     params: {
-      status_in?: string[];
+      status_in?: string | string[];
       level_in?: string;
       monitor_instance_id?: string;
       process_host_id?: string;
@@ -149,7 +123,8 @@ const useMonitorApi = () => {
           ? { instance_id_in: JSON.stringify(instance_id_in) }
           : {}),
       },
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
 
@@ -172,7 +147,8 @@ const useMonitorApi = () => {
   ) => {
     return await get(`/monitor/api/monitor_instance/${String(objectId)}/effective_plugins/`, {
       params,
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
 
@@ -188,70 +164,10 @@ const useMonitorApi = () => {
   ) => {
     return await get('/monitor/api/monitor_plugin/', {
       params,
-      ...config
+      ...config,
+      metricRequestSlot: true
     });
   }, [get]);
-
-  const patchMonitorAlert = async (
-    id: React.Key,
-    data: {
-      status?: string;
-    }
-  ) => {
-    return await patch(`/monitor/api/monitor_alert/${String(id)}/`, data);
-  };
-
-  const claimMonitorAlert = async (id: React.Key) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/claim/`);
-  };
-
-  const assignMonitorAlert = async (
-    id: React.Key,
-    handlers: Array<string | number>
-  ) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/assign/`, {
-      handlers
-    });
-  };
-
-  const reassignMonitorAlert = async (
-    id: React.Key,
-    handlers: Array<string | number>
-  ) => {
-    return await post(`/monitor/api/monitor_alert/${String(id)}/reassign/`, {
-      handlers
-    });
-  };
-
-  const getAllUsers = async (organizationIds?: Array<string | number>) => {
-    const params =
-      organizationIds && organizationIds.length
-        ? { organization_ids: organizationIds.join(',') }
-        : undefined;
-    return await get(`/monitor/api/system_mgmt/user_all/`, { params });
-  };
-
-  const getUnitList = async () => {
-    return await get(`/monitor/api/unit/list`);
-  };
-
-  const getVmMetricNames = async (params: {
-    monitor_object_id: React.Key;
-    monitor_plugin_id: React.Key;
-    keyword?: string;
-  }) => {
-    return await get(`/monitor/api/metrics/vm-metric-names/`, { params });
-  };
-
-  const testMetricQuery = async (data: {
-    query: string;
-    monitor_object_id?: React.Key;
-    monitor_plugin_id?: React.Key;
-  }) => {
-    return await post(`/monitor/api/metrics/test_query/`, data, {
-      suppressErrorNotification: true
-    });
-  };
 
   return {
     getMonitorMetrics,
@@ -262,14 +178,53 @@ const useMonitorApi = () => {
     lookupInstance,
     getEffectivePlugins,
     getMonitorPlugin,
-    patchMonitorAlert,
-    claimMonitorAlert,
-    assignMonitorAlert,
-    reassignMonitorAlert,
-    getAllUsers,
-    getUnitList,
-    getVmMetricNames,
-    testMetricQuery
+    patchMonitorAlert: async (
+      id: React.Key,
+      data: {
+        status?: string;
+      }
+    ) => await patch(`/monitor/api/monitor_alert/${String(id)}/`, data),
+
+    claimMonitorAlert: async (id: React.Key) => await post(`/monitor/api/monitor_alert/${String(id)}/claim/`),
+    assignMonitorAlert: async (
+      id: React.Key,
+      handlers: Array<string | number>
+    ) =>
+      await post(`/monitor/api/monitor_alert/${String(id)}/assign/`, {
+        handlers
+      }),
+
+    reassignMonitorAlert: async (
+      id: React.Key,
+      handlers: Array<string | number>
+    ) =>
+      await post(`/monitor/api/monitor_alert/${String(id)}/reassign/`, {
+        handlers
+      }),
+
+    getAllUsers: async (organizationIds?: Array<string | number>) => {
+      const params =
+        organizationIds && organizationIds.length
+          ? { organization_ids: organizationIds.join(',') }
+          : undefined;
+      return await get(`/monitor/api/system_mgmt/user_all/`, { params });
+    },
+
+    getUnitList: async () => await get(`/monitor/api/unit/list`),
+    getVmMetricNames: async (params: {
+      monitor_object_id: React.Key;
+      monitor_plugin_id: React.Key;
+      keyword?: string;
+    }) => await get(`/monitor/api/metrics/vm-metric-names/`, { params }),
+
+    testMetricQuery: async (data: {
+      query: string;
+      monitor_object_id?: React.Key;
+      monitor_plugin_id?: React.Key;
+    }) =>
+      await post(`/monitor/api/metrics/test_query/`, data, {
+        suppressErrorNotification: true
+      })
   };
 };
 

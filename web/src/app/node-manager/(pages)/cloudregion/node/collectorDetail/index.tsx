@@ -1,5 +1,8 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -49,7 +52,6 @@ import CustomTable from '@/components/custom-table';
 import KeywordSearch from '@/components/keyword-search';
 import ConfigModal from './configModal';
 import ProbeLogPanel from '@/app/node-manager/components/probe-error-log/ProbeLogPanel';
-import PermissionWrapper from '@/components/permission';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import {
@@ -106,11 +108,7 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
     const [modulePushLoading, setModulePushLoading] = useState<
       ModulePushTarget | null
     >(null);
-    const [subConfigPagination, setSubConfigPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 10
-    });
+    const [subConfigPagination, setSubConfigPagination] = useState<Pagination>(createPagination(10));
     const [searchKeyword, setSearchKeyword] = useState<string>('');
     const [inputValue, setInputValue] = useState<string>('');
     const [detailTab, setDetailTab] = useState<'config' | 'log'>('config');
@@ -407,19 +405,13 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
 
     // 子配置表格列定义
     const subConfigColumns = [
-      {
-        title: t('node-manager.cloudregion.Configuration.collectionType'),
-        dataIndex: 'collect_type',
-        key: 'collect_type',
+      tableColumn('collect_type', t('node-manager.cloudregion.Configuration.collectionType'), {
         width: 150,
         render: (text: string) => <Tag color="green">{text}</Tag>
-      },
-      {
-        title: t('node-manager.cloudregion.Configuration.configurationType'),
-        dataIndex: 'config_type',
-        key: 'config_type',
+      }),
+      tableColumn('config_type', t('node-manager.cloudregion.Configuration.configurationType'), {
         width: 150
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',
@@ -428,11 +420,9 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
         fixed: 'right' as const,
         render: (_: any, record: any) => (
           <>
-            <PermissionWrapper requiredPermissions={['EditSubConfiguration']}>
-              <Button type="link" onClick={() => handleSubConfigEdit(record)}>
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="EditSubConfiguration" type="link" onClick={() => handleSubConfigEdit(record)}>
+              {t('common.edit')}
+            </PermissionButton>
             {isAdmin && (
               <Popconfirm
                 title={t(`common.prompt`)}
@@ -737,23 +727,21 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         {formatPushState('cmdb')}
                       </span>
                     </Space>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={modulePushLoading === 'cmdb'}
-                        disabled={!!modulePushLoading}
-                        onClick={() => void handleModulePush('cmdb')}
-                      >
-                        {hasSuccessfulModuleLink(
-                          form.cmdb_id,
-                          pushStatus,
-                          'cmdb'
-                        )
-                          ? t('node-manager.cloudregion.node.resyncModule')
-                          : t('node-manager.cloudregion.node.pushModule')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      loading={modulePushLoading === 'cmdb'}
+                      disabled={!!modulePushLoading}
+                      onClick={() => void handleModulePush('cmdb')}
+                    >
+                      {hasSuccessfulModuleLink(
+                        form.cmdb_id,
+                        pushStatus,
+                        'cmdb'
+                      )
+                        ? t('node-manager.cloudregion.node.resyncModule')
+                        : t('node-manager.cloudregion.node.pushModule')}
+                    </PermissionButton>
                   </div>
                 )}
                 {soldPushTargets.includes('monitor') && (
@@ -768,23 +756,21 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         {formatPushState('monitor')}
                       </span>
                     </Space>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        loading={modulePushLoading === 'monitor'}
-                        disabled={!!modulePushLoading}
-                        onClick={() => void handleModulePush('monitor')}
-                      >
-                        {hasSuccessfulModuleLink(
-                          form.monitor_id,
-                          pushStatus,
-                          'monitor'
-                        )
-                          ? t('node-manager.cloudregion.node.resyncModule')
-                          : t('node-manager.cloudregion.node.pushModule')}
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      loading={modulePushLoading === 'monitor'}
+                      disabled={!!modulePushLoading}
+                      onClick={() => void handleModulePush('monitor')}
+                    >
+                      {hasSuccessfulModuleLink(
+                        form.monitor_id,
+                        pushStatus,
+                        'monitor'
+                      )
+                        ? t('node-manager.cloudregion.node.resyncModule')
+                        : t('node-manager.cloudregion.node.pushModule')}
+                    </PermissionButton>
                   </div>
                 )}
               </div>
@@ -930,20 +916,16 @@ const CollectorDetailDrawer = forwardRef<ModalRef, CollectorDetailDrawerProps>(
                         'node-manager.cloudregion.Configuration.mainConfiguration'
                       )}
                     </span>
-                    <PermissionWrapper
-                      requiredPermissions={['EditMainConfiguration']}
+                    <PermissionButton permission="EditMainConfiguration"
+                      type="primary"
+                      size="small"
+                      icon={<EditOutlined />}
+                      loading={mainConfigLoading}
+                      disabled={!mainConfig?.key}
+                      onClick={handleMainConfigEdit}
                     >
-                      <Button
-                        type="primary"
-                        size="small"
-                        icon={<EditOutlined />}
-                        loading={mainConfigLoading}
-                        disabled={!mainConfig?.key}
-                        onClick={handleMainConfigEdit}
-                      >
-                        {t('common.edit')}
-                      </Button>
-                    </PermissionWrapper>
+                      {t('common.edit')}
+                    </PermissionButton>
                   </div>
                   <Tabs
                     size="small"

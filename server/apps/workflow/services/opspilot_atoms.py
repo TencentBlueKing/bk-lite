@@ -5,7 +5,6 @@ from typing import Any
 
 from django.apps import apps as django_apps
 
-from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.workflow.models import AtomExecution
 from apps.workflow.services.agent_artifacts import register_agent_artifacts
 from apps.workflow.services.agent_knowledge_inputs import resolve_uploaded_agent_knowledge
@@ -40,50 +39,30 @@ def _trusted_context(inputs: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _opspilot_models():
+def _opspilot_resources():
     if not django_apps.is_installed("apps.opspilot"):
         raise ValueError("OpsPilot 应用未启用")
-    from apps.opspilot.models import LLMModel, LLMSkill, MemorySpace
+    from apps.opspilot.services import workflow_resources
 
-    return LLMModel, LLMSkill, MemorySpace
+    return workflow_resources
 
 
 def _scoped_model(model_id: Any, organization_id: int):
-    LLMModel, _, _ = _opspilot_models()
-    queryset = LLMModel.objects.filter(enabled=True, vendor__enabled=True)
-    model = queryset.filter(
-        build_json_membership_query(queryset, "team", [organization_id]),
-        pk=model_id,
-    ).first()
+    model = _opspilot_resources().models(organization_id, pk=model_id).first()
     if model is None:
         raise ValueError("指定模型在当前组织不可用")
     return model
 
 
 def _scoped_skill(skill_id: Any, organization_id: int):
-    _, LLMSkill, _ = _opspilot_models()
-    queryset = LLMSkill.objects.filter(
-        is_template=False,
-        llm_model__isnull=False,
-        llm_model__enabled=True,
-        llm_model__vendor__enabled=True,
-    )
-    skill = queryset.filter(
-        build_json_membership_query(queryset, "usage_team", [organization_id]),
-        pk=skill_id,
-    ).first()
+    skill = _opspilot_resources().skills(organization_id, pk=skill_id).first()
     if skill is None or not skill.team:
         raise ValueError("指定智能体在当前组织不可用")
     return skill
 
 
 def _scoped_memory_space(space_id: Any, organization_id: int):
-    _, _, MemorySpace = _opspilot_models()
-    queryset = MemorySpace.objects.all()
-    space = queryset.filter(
-        build_json_membership_query(queryset, "team", [organization_id]),
-        pk=space_id,
-    ).first()
+    space = _opspilot_resources().memory_spaces(organization_id, pk=space_id).first()
     if space is None:
         raise ValueError("指定记忆空间在当前组织不可用")
     return space
@@ -349,18 +328,10 @@ def materialize_opspilot_options(catalog: dict[str, dict[str, Any]], organizatio
     """为设计器材料化当前组织可用的 OpsPilot 资源；执行时仍重新校验归属。"""
     if not django_apps.is_installed("apps.opspilot"):
         return
-    LLMModel, LLMSkill, MemorySpace = _opspilot_models()
-    models = LLMModel.objects.filter(enabled=True, vendor__enabled=True)
-    models = models.filter(build_json_membership_query(models, "team", [organization_id])).order_by("name", "id")
-    skills = LLMSkill.objects.filter(
-        is_template=False,
-        llm_model__isnull=False,
-        llm_model__enabled=True,
-        llm_model__vendor__enabled=True,
-    )
-    skills = skills.filter(build_json_membership_query(skills, "usage_team", [organization_id])).order_by("name", "id")
-    spaces = MemorySpace.objects.all()
-    spaces = spaces.filter(build_json_membership_query(spaces, "team", [organization_id])).order_by("name", "id")
+    resources = _opspilot_resources()
+    models = resources.models(organization_id).order_by("name", "id")
+    skills = resources.skills(organization_id).order_by("name", "id")
+    spaces = resources.memory_spaces(organization_id).order_by("name", "id")
     model_rows = list(models.values_list("id", "name"))
     skill_rows = list(skills.values_list("id", "name"))
     space_options = list(spaces.values_list("id", "name", "scope", "default_model"))

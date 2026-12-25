@@ -1,6 +1,8 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   Button,
@@ -20,6 +22,7 @@ import {
 import type { TableColumnsType } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 
+import { required } from '@/utils/formRules';
 import { useDashboardSubscriptionApi } from '@/app/ops-analysis/api/dashboardSubscription';
 import type {
   DashboardExecutionStatus,
@@ -28,7 +31,7 @@ import type {
   DashboardSubscription,
   DashboardSubscriptionStatus,
 } from '@/app/ops-analysis/types/dashboardSubscription';
-import { useChannelApi } from '@/app/system-manager/api/channel';
+import { useNotificationChannels } from '@/app/module-link/notificationChannels';
 import { useTranslation } from '@/utils/i18n';
 
 interface DashboardSubscriptionModalProps {
@@ -199,7 +202,7 @@ const DashboardSubscriptionModal = ({
     deleteSubscription,
     executeSubscription,
   } = useDashboardSubscriptionApi();
-  const { getChannelData } = useChannelApi();
+  const { getChannelData } = useNotificationChannels();
   const getChannelDataRef = useRef(getChannelData);
   getChannelDataRef.current = getChannelData;
   const [form] = Form.useForm<SubscriptionFormValues>();
@@ -272,9 +275,8 @@ const DashboardSubscriptionModal = ({
     return () => window.clearInterval(timer);
   }, [hasInFlight, loadSubscriptions, open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open) return;
-    let cancelled = false;
     setChannelsLoading(true);
     (async () => {
       try {
@@ -283,19 +285,16 @@ const DashboardSubscriptionModal = ({
           page: 1,
           page_size: 100,
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setEmailChannels(normalizeChannelList(response));
       } catch {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setEmailChannels([]);
         setError(t('dashboard.subscriptionChannelLoadFailed'));
       } finally {
-        if (!cancelled) setChannelsLoading(false);
+        if (isCurrent()) setChannelsLoading(false);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [open, t]);
 
   const channelOptions = useMemo(() => {
@@ -339,11 +338,7 @@ const DashboardSubscriptionModal = ({
     setError(null);
     setLoadFailed(false);
     form.setFieldsValue({
-      name: subscription.name,
-      recipient_email: subscription.recipient_email,
-      email_channel: subscription.email_channel,
-      status: subscription.status,
-      schedule_type: subscription.schedule_type,
+      ...copyFields(subscription, ['name', 'recipient_email', 'email_channel', 'status', 'schedule_type']),
       schedule_hour: subscription.schedule_hour ?? 9,
       schedule_minute: subscription.schedule_minute ?? 0,
       schedule_weekday: subscription.schedule_weekday ?? 0,
@@ -667,12 +662,7 @@ const DashboardSubscriptionModal = ({
           <Form.Item
             label={t('dashboard.subscriptionName')}
             name="name"
-            rules={[
-              {
-                required: true,
-                message: t('dashboard.subscriptionNameRequired'),
-              },
-            ]}
+            rules={required(t('dashboard.subscriptionNameRequired'))}
           >
             <Input maxLength={128} />
           </Form.Item>
@@ -695,12 +685,7 @@ const DashboardSubscriptionModal = ({
           <Form.Item
             label={t('dashboard.subscriptionChannel')}
             name="email_channel"
-            rules={[
-              {
-                required: true,
-                message: t('dashboard.subscriptionChannelRequired'),
-              },
-            ]}
+            rules={required(t('dashboard.subscriptionChannelRequired'))}
           >
             <Select
               showSearch
@@ -751,12 +736,7 @@ const DashboardSubscriptionModal = ({
                   <Form.Item
                     label={t('dashboard.subscriptionTimezone')}
                     name="timezone"
-                    rules={[
-                      {
-                        required: true,
-                        message: t('dashboard.subscriptionTimezoneRequired'),
-                      },
-                    ]}
+                    rules={required(t('dashboard.subscriptionTimezoneRequired'))}
                   >
                     <Select
                       showSearch
@@ -774,7 +754,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleHour')}
                       name="schedule_hour"
-                      rules={[{ required: true }]}
+                      rules={required()}
                       className="flex-1"
                     >
                       <Select
@@ -787,7 +767,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleMinute')}
                       name="schedule_minute"
-                      rules={[{ required: true }]}
+                      rules={required()}
                       className="flex-1"
                     >
                       <Select
@@ -802,7 +782,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleWeekday')}
                       name="schedule_weekday"
-                      rules={[{ required: true }]}
+                      rules={required()}
                     >
                       <Select
                         options={[
@@ -842,7 +822,7 @@ const DashboardSubscriptionModal = ({
                     <Form.Item
                       label={t('dashboard.subscriptionScheduleDayOfMonth')}
                       name="schedule_day_of_month"
-                      rules={[{ required: true }]}
+                      rules={required()}
                     >
                       <Select
                         options={Array.from({ length: 31 }, (_, index) => ({

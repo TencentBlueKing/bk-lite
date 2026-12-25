@@ -17,8 +17,7 @@ from apps.system_mgmt.models import (
 from apps.system_mgmt.providers.runtime import CapabilityExecutionResult
 from apps.system_mgmt.services.user_sync_service import (
     _lock_user_sync_source,
-    _release_stale_user_sync_runs,
-    _touch_running_user_sync_run,
+    _sync_lease,
     execute_user_sync,
 )
 
@@ -193,11 +192,11 @@ def test_stale_release_skips_actively_locked_run(monkeypatch, ready_user_sync_so
         try:
             with transaction.atomic():
                 _lock_user_sync_source(ready_user_sync_source.id)
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
                 run_locked.set()
                 if not allow_commit.wait(5):
                     raise TimeoutError("test did not release active stage")
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
         except Exception as error:
             thread_errors.append(error)
         finally:
@@ -208,7 +207,7 @@ def test_stale_release_skips_actively_locked_run(monkeypatch, ready_user_sync_so
     try:
         assert run_locked.wait(5)
         started_at = monotonic()
-        assert _release_stale_user_sync_runs(ready_user_sync_source) == 0
+        assert _sync_lease.release_stale(ready_user_sync_source) == 0
         assert monotonic() - started_at < 2
     finally:
         allow_commit.set()
@@ -240,11 +239,11 @@ def test_stale_release_without_skip_locked_waits_for_latest_heartbeat(monkeypatc
         try:
             with transaction.atomic():
                 _lock_user_sync_source(ready_user_sync_source.id)
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
                 stage_locked.set()
                 if not allow_commit.wait(5):
                     raise TimeoutError("test did not release active stage")
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
         except Exception as error:
             thread_errors.append(error)
         finally:
@@ -253,14 +252,14 @@ def test_stale_release_without_skip_locked_waits_for_latest_heartbeat(monkeypatc
     def release_stale_run():
         close_old_connections()
         try:
-            release_result["count"] = _release_stale_user_sync_runs(ready_user_sync_source)
+            release_result["count"] = _sync_lease.release_stale(ready_user_sync_source)
         except Exception as error:
             thread_errors.append(error)
         finally:
             close_old_connections()
 
     with patch(
-        "apps.system_mgmt.services.user_sync_service._supports_user_sync_skip_locked",
+        "apps.system_mgmt.services.sync_run_lease.supports_skip_locked",
         return_value=False,
     ):
         stage_thread = Thread(target=hold_active_stage)
@@ -303,11 +302,11 @@ def test_stale_release_without_row_locks_rechecks_after_active_write(monkeypatch
         close_old_connections()
         try:
             with transaction.atomic():
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
                 active_write_started.set()
                 if not allow_commit.wait(5):
                     raise TimeoutError("test did not release active write")
-                _touch_running_user_sync_run(run.id)
+                _sync_lease.touch(run.id)
         except Exception as error:
             thread_errors.append(error)
         finally:
@@ -316,14 +315,14 @@ def test_stale_release_without_row_locks_rechecks_after_active_write(monkeypatch
     def release_stale_run():
         close_old_connections()
         try:
-            release_result["count"] = _release_stale_user_sync_runs(ready_user_sync_source)
+            release_result["count"] = _sync_lease.release_stale(ready_user_sync_source)
         except Exception as error:
             thread_errors.append(error)
         finally:
             close_old_connections()
 
     with patch(
-        "apps.system_mgmt.services.user_sync_service._supports_user_sync_row_locks",
+        "apps.system_mgmt.services.sync_run_lease.supports_row_locks",
         return_value=False,
     ):
         stage_thread = Thread(target=hold_active_write)
@@ -352,16 +351,24 @@ def test_stale_release_without_row_locks_rechecks_after_active_write(monkeypatch
 def test_stale_release_without_row_locks_fails_closed_when_database_is_busy(ready_user_sync_source):
     with (
         patch(
-            "apps.system_mgmt.services.user_sync_service._supports_user_sync_row_locks",
+            "apps.system_mgmt.services.sync_run_lease.supports_row_locks",
             return_value=False,
         ),
         patch.object(
             UserSyncRun.objects,
             "filter",
-            side_effect=OperationalError("database is locked"),
+            side_effect=OperationalError("database is locked: private-marker"),
         ),
+        patch("apps.system_mgmt.services.sync_run_lease.logger") as logger,
     ):
-        assert _release_stale_user_sync_runs(ready_user_sync_source) == 0
+        assert _sync_lease.release_stale(ready_user_sync_source) == 0
+
+    message = "Skipped stale user sync release because the database is busy: source_id=%s"
+    logger.info.assert_called_once_with(message, ready_user_sync_source.id)
+    assert len(logger.mock_calls) == 1
+    template, source_id = logger.info.call_args.args
+    assert template % source_id == message % ready_user_sync_source.id
+    assert "private-marker" not in str(logger.mock_calls)
 
 
 @pytest.mark.django_db

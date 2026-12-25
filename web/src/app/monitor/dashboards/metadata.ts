@@ -1,6 +1,7 @@
 import type { ProfessionalDashboardMetaItem } from './shared/types';
 import { ENTERPRISE_PROFESSIONAL_DASHBOARD_METADATA } from './objects/(enterprise)-metadata';
-import { normalizeDashboardKey } from './shared/utils';
+
+export const normalizeDashboardKey = (value?: string | null) => String(value || '').trim().toLowerCase();
 
 export const PROFESSIONAL_DASHBOARD_GROUPS = {
   hardware: { label: '硬件设备', order: 10 },
@@ -83,10 +84,13 @@ export const PROFESSIONAL_DASHBOARD_METADATA: ProfessionalDashboardMetaItem[] = 
 export const PROFESSIONAL_DASHBOARDS = PROFESSIONAL_DASHBOARD_METADATA;
 
 /** URL / 路由查找：含 dashboard key。 */
-const getDashboardRouteCandidates = (item: ProfessionalDashboardMetaItem) =>
-  [item.key, ...(item.aliases || []), item.objectName]
-    .filter(Boolean)
-    .map((value) => normalizeDashboardKey(value));
+const routePrefix = '/monitor/view/dashboard/';
+const dashboardRoutes = PROFESSIONAL_DASHBOARD_METADATA.flatMap((item) =>
+  [item.key, ...(item.aliases || []), item.objectName].filter(Boolean).map((value) => {
+    const key = normalizeDashboardKey(value);
+    return { key, path: routePrefix + key, item };
+  })
+);
 
 /**
  * 监控对象查找：只用 objectName + aliases。
@@ -119,9 +123,7 @@ export const findProfessionalDashboardMeta = (
 export const findProfessionalDashboardMetaByKey = (objectKey?: string | null) => {
   const normalizedKey = normalizeDashboardKey(objectKey);
   if (!normalizedKey) return undefined;
-  return PROFESSIONAL_DASHBOARD_METADATA.find((item) =>
-    getDashboardRouteCandidates(item).includes(normalizedKey)
-  );
+  return dashboardRoutes.find((route) => route.key === normalizedKey)?.item;
 };
 
 export const getProfessionalDashboardKey = (objectName?: string | null, objectDisplayName?: string | null) => {
@@ -159,16 +161,14 @@ export const getProfessionalDashboardUrl = (
 ) => {
   const key = getProfessionalDashboardKey(objectName, objectDisplayName);
   if (!key) return '';
-  return `/monitor/view/dashboard/${key}${queryString ? `?${queryString}` : ''}`;
+  return `${routePrefix}${key}${queryString ? `?${queryString}` : ''}`;
 };
 
 export const getProfessionalDashboardPermissionPath = (url?: string | null) => {
   const normalizedUrl = String(url || '').replace(/\/$/, '').toLowerCase();
-  const matched = PROFESSIONAL_DASHBOARD_METADATA.find((item) => {
-    return getDashboardRouteCandidates(item).some((candidate) => {
-      const dashboardPath = `/monitor/view/dashboard/${candidate}`;
-      return normalizedUrl === dashboardPath || normalizedUrl.startsWith(`${dashboardPath}/`);
-    });
-  });
-  return matched?.inheritedPermissionPath || '';
+  if (!normalizedUrl.startsWith(routePrefix)) return '';
+  const matched = dashboardRoutes.find(({ path }) =>
+    normalizedUrl === path || normalizedUrl.startsWith(path + '/')
+  );
+  return matched?.item.inheritedPermissionPath || '';
 };

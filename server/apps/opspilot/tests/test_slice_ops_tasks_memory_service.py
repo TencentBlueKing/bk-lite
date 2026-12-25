@@ -132,7 +132,7 @@ class TestProcessMemoryWriteNoModel:
                 first_reads_done.wait(timeout=5)
             return memory
 
-        mocker.patch.object(tasks, "_get_memory_for_target", side_effect=synchronized_get_memory)
+        mocker.patch("apps.opspilot.tasks.memory._get_memory_for_target", side_effect=synchronized_get_memory)
 
         def write(content):
             tasks.process_memory_write(
@@ -221,6 +221,28 @@ class TestProcessMemoryWriteWithModel:
         tasks.process_memory_write(memory_space_id=sp.id, title="T", content="直写内容", owner_username="u", owner_domain="d")
         mem = Memory.objects.get(memory_space=sp, owner_username="u")
         assert mem.content == "直写内容"
+
+    def test_repeated_card_updates_apply_to_current_offsets_without_logging_headings(self, mocker, caplog):
+        sp = _make_space(default_model="5")
+        memory = Memory.objects.create(
+            memory_space=sp,
+            title="档案",
+            content=f"### {_LLM_PAYLOAD_SENTINEL}\nold\n\n### CPU\nsecond",
+            owner_username="u",
+            owner_domain="d",
+            created_by="u",
+        )
+        client = _SeqClient('{"card":"updated long body"}', '{"card":"new tail"}')
+        _patch_write_client(mocker, client)
+        caplog.set_level(logging.DEBUG, logger="opspilot")
+        tasks.process_memory_write(sp.id, "T", f"### {_LLM_PAYLOAD_SENTINEL}\nA\n\n### CPU\nB", "u", "d")
+        memory.refresh_from_db()
+        assert memory.content == f"### {_LLM_PAYLOAD_SENTINEL}\nupdated long body\n\n### CPU\nnew tail"
+        records = [item for item in caplog.records if item.msg == "event=memory_card_matched match_type=%s card_index=%s"]
+        assert [item.args for item in records] == [("key", 0), ("key", 1)]
+        assert "event=memory_card_matched match_type=key card_index=1" in caplog.text
+        assert _LLM_PAYLOAD_SENTINEL not in caplog.text
+        assert len(client.calls) == 2
 
     def test_卡片键命中只更新该类且不把其它类送进模型(self, mocker):
         sp = _make_space(default_model="5")
@@ -347,9 +369,44 @@ class TestProcessMemoryWriteWithModel:
 # process_memory_write_cache —— 批量缓存编排
 # ===========================================================================
 class TestProcessMemoryWriteCache:
+    def test_cache_failure_restores_pending_content_and_hides_payload(self, mocker, caplog):
+        sp = _make_space()
+        error = RuntimeError(_LLM_PAYLOAD_SENTINEL)
+        mocker.patch("apps.opspilot.tasks.memory.build_batch_content", side_effect=error)
+        caplog.set_level(logging.DEBUG, logger="opspilot")
+        args = {
+            "memory_space_id": sp.id,
+            "title": "T",
+            "content": _LLM_PAYLOAD_SENTINEL,
+            "owner_username": _LLM_PAYLOAD_SENTINEL,
+            "owner_domain": "d",
+            "workflow_id": 10,
+            "node_id": "n",
+            "write_batch_size": 2,
+        }
+        tasks.process_memory_write_cache(**args)
+        with pytest.raises(RuntimeError) as caught:
+            tasks.process_memory_write_cache(**args)
+        assert caught.value is error
+        pending = list(MemoryWriteCache.objects.filter(workflow_id=10))
+        assert len(pending) == 2
+        assert all(item.content == _LLM_PAYLOAD_SENTINEL and item.status == MemoryWriteCache.STATUS_PENDING for item in pending)
+        assert not Memory.objects.filter(memory_space=sp).exists()
+        buffered = [entry for entry in caplog.records if str(entry.msg).startswith("event=memory_write_buffered")]
+        assert len(buffered) == 1
+        assert buffered[0].msg == "event=memory_write_buffered workflow_id=%s node_id=%s current=%s required=%s"
+        assert buffered[0].args == (10, "n", 1, 2)
+        traces = [entry for entry in caplog.records if entry.exc_info]
+        assert len(traces) == 1
+        assert traces[0].msg == "event=memory_write_cache_failed workflow_id=%s node_id=%s failed_stage=cache_or_flush error_type=%s"
+        assert traces[0].args == (10, "n", "RuntimeError")
+        assert "event=memory_write_cache_failed workflow_id=10 node_id=n failed_stage=cache_or_flush error_type=RuntimeError" in caplog.text
+        assert "SafeLogException: RuntimeError" in caplog.text
+        assert _LLM_PAYLOAD_SENTINEL not in caplog.text
+
     def test_缺workflow回退直接写入(self, mocker):
         sp = _make_space()
-        direct = mocker.patch.object(tasks, "process_memory_write")
+        direct = mocker.patch("apps.opspilot.tasks.memory.process_memory_write")
         tasks.process_memory_write_cache(memory_space_id=sp.id, title="T", content="c", owner_username="u", owner_domain="d", workflow_id=None)
         direct.assert_called_once()
         # 没有创建缓存
@@ -364,7 +421,7 @@ class TestProcessMemoryWriteCache:
 
     def test_未达阈值仅缓存不flush(self, mocker):
         sp = _make_space()
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group")
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group")
         tasks.process_memory_write_cache(
             memory_space_id=sp.id,
             title="T",
@@ -381,7 +438,7 @@ class TestProcessMemoryWriteCache:
 
     def test_达阈值触发flush(self, mocker):
         sp = _make_space()
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group", return_value=True)
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group", return_value=True)
         # batch_size=2，先放一条
         MemoryWriteCache.objects.create(workflow_id=1, node_id="n", memory_target_id="u@d", content="pre")
         tasks.process_memory_write_cache(
@@ -511,7 +568,7 @@ class TestFlushOrchestration:
         sp = _make_space()
         MemoryWriteCache.objects.create(workflow_id=3, node_id="n", memory_target_id="u1@d", content="X")
         MemoryWriteCache.objects.create(workflow_id=3, node_id="n", memory_target_id="u2@d", content="Y")
-        flush = mocker.patch.object(tasks, "_flush_memory_write_cache_group", return_value=True)
+        flush = mocker.patch("apps.opspilot.tasks.memory._flush_memory_write_cache_group", return_value=True)
         tasks.flush_memory_write_cache_for_node(workflow_id=3, node_id="n", memory_space_id=sp.id)
         # 两个不同 target 各触发一次
         assert flush.call_count == 2
@@ -519,7 +576,7 @@ class TestFlushOrchestration:
         assert targets == {"u1@d", "u2@d"}
 
     def test_all_pending无待处理直接返回(self, mocker):
-        flush = mocker.patch.object(tasks, "flush_memory_write_cache_for_node")
+        flush = mocker.patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node")
         tasks.flush_all_pending_memory_write_cache()
         flush.assert_not_called()
 
@@ -531,7 +588,7 @@ class TestFlushOrchestration:
             flow_json={"nodes": [{"id": "mw1", "type": "memory_write", "data": {"config": {"memorySpace": sp.id, "title": "记忆"}}}]},
         )
         MemoryWriteCache.objects.create(workflow_id=wf.id, node_id="mw1", memory_target_id="u@d", content="Z")
-        flush = mocker.patch.object(tasks, "flush_memory_write_cache_for_node")
+        flush = mocker.patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node")
         tasks.flush_all_pending_memory_write_cache()
         flush.assert_called_once()
         assert flush.call_args.kwargs["node_id"] == "mw1"
@@ -667,5 +724,5 @@ class TestChatFlowCeleryTasks:
 # ===========================================================================
 class TestCleanupTask:
     def test_返回清理数量(self, mocker):
-        mocker.patch.object(tasks, "cleanup_expired_workflow_attachments", return_value=5)
+        mocker.patch("apps.opspilot.tasks.memory.cleanup_expired_workflow_attachments", return_value=5)
         assert tasks.cleanup_expired_workflow_attachments_task() == 5

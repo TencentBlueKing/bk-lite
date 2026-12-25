@@ -7,6 +7,7 @@ from typing import Any
 from django.db import transaction
 from django.db.models import Q
 
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.workflow.models import AtomDefinition
 
@@ -50,21 +51,14 @@ def available_atom_catalog(team: int) -> dict[str, dict[str, Any]]:
     )
     for atom in queryset:
         catalog[atom.key] = {
-            "key": atom.key,
-            "name": atom.name,
-            "category": atom.category,
-            "description": atom.description,
+            **pick_attrs(atom, "key", "name", "category", "description"),
             "input_schema": copy.deepcopy(atom.input_schema),
             "output_schema": copy.deepcopy(atom.output_schema),
             "ui_schema": copy.deepcopy(atom.ui_schema),
             "driver": atom.driver,
             "execution_config": copy.deepcopy(atom.execution_config),
             "built_in": False,
-            "default_timeout_seconds": atom.default_timeout_seconds,
-            "retry_count": atom.retry_count,
-            "retry_delay_seconds": atom.retry_delay_seconds,
-            "idempotent": atom.idempotent,
-            "idempotency_key": atom.idempotency_key,
+            **pick_attrs(atom, "default_timeout_seconds", "retry_count", "retry_delay_seconds", "idempotent", "idempotency_key"),
             "error_types": copy.deepcopy(atom.error_types),
             "safety_level": atom.safety_level,
             "required_permissions": copy.deepcopy(atom.required_permissions),

@@ -11,7 +11,7 @@ import {
   CollectionStatusTone,
   getCollectionStatusToneLabel
 } from '../utils/collection-status';
-import { TitleWithGuide, GuideTooltipStyles } from './guide-tooltip';
+import { TitleWithGuide, GuideTooltipStyles } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 import { tDashboardText, useDashboardText } from '../utils/content-i18n';
 
 export interface CollectionStatusLegendItem {

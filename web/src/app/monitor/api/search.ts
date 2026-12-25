@@ -8,22 +8,13 @@ import type {
 const useSearchApi = () => {
   const { get, post, del } = useApiClient();
 
-  const getMonitorConditions = async (params: ListConditionParams = {}) => {
-    return await get('/monitor/api/monitor_condition/', { params });
-  };
-
-  const saveMonitorCondition = async (data: SaveConditionParams) => {
-    return await post('/monitor/api/monitor_condition/', data);
-  };
-
-  const deleteMonitorCondition = async (id: React.Key) => {
-    return await del(`/monitor/api/monitor_condition/${String(id)}/`);
-  };
-
   return {
-    getMonitorConditions,
-    saveMonitorCondition,
-    deleteMonitorCondition
+    getMonitorConditions: async (params: ListConditionParams = {}) =>
+      await get('/monitor/api/monitor_condition/', { params }),
+    saveMonitorCondition: async (data: SaveConditionParams) =>
+      await post('/monitor/api/monitor_condition/', data),
+    deleteMonitorCondition: async (id: React.Key) =>
+      await del(`/monitor/api/monitor_condition/${String(id)}/`)
   };
 };
 

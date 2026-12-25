@@ -1,4 +1,5 @@
 import os
+from contextlib import contextmanager
 from tempfile import TemporaryFile
 from time import perf_counter
 from uuid import uuid4
@@ -15,7 +16,6 @@ from apps.cmdb.constants.constants import (
     VIEW,
 )
 from apps.cmdb.constants.field_constraints import TAG_ATTR_ID, TAG_MODE_FREE
-from apps.cmdb.constants.monitor_link import CMDB_MONITOR_SYNC_MODEL_IDS
 from apps.cmdb.display_field import DisplayFieldHandler
 from apps.cmdb.display_field.constants import (
     DISPLAY_FIELD_TYPES,
@@ -70,6 +70,7 @@ from apps.cmdb.validators.field_validator import (
 )
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
+from apps.module_link.monitor_catalog import CMDB_MONITOR_SYNC_MODEL_IDS
 
 
 class InstanceBatchError(BaseAppException):
@@ -114,21 +115,11 @@ def _normalized_monitor_id(value) -> str | None:
     return text or None
 
 
-def _normalize_batch_instance_ids(inst_ids: list) -> list[int]:
-    normalized_ids = []
-    seen_ids = set()
-    for inst_id in inst_ids:
-        normalized_id = int(inst_id)
-        if normalized_id in seen_ids:
-            continue
-        seen_ids.add(normalized_id)
-        normalized_ids.append(normalized_id)
-    if not normalized_ids:
-        raise InstanceBatchError(
-            "实例不存在",
-            reason="not_found",
-        )
-    return normalized_ids
+def _ordered_batch_ids(values, normalize):
+    ids = list(dict.fromkeys(map(normalize, values)))
+    if not ids:
+        raise InstanceBatchError("实例不存在", reason="not_found")
+    return ids
 
 
 def _find_duplicate_or_unexpected_batch_id(
@@ -165,23 +156,6 @@ def _require_complete_batch_instances(inst_ids: list[int], instances: list[dict]
     return [instances_by_id[inst_id] for inst_id in inst_ids]
 
 
-def _normalize_batch_instance_uuids(inst_uuids: list) -> list[str]:
-    normalized_uuids = []
-    seen_uuids = set()
-    for value in inst_uuids:
-        normalized = normalize_inst_uuid(value)
-        if normalized in seen_uuids:
-            continue
-        seen_uuids.add(normalized)
-        normalized_uuids.append(normalized)
-    if not normalized_uuids:
-        raise InstanceBatchError(
-            "实例不存在",
-            reason="not_found",
-        )
-    return normalized_uuids
-
-
 def _require_complete_batch_instances_by_uuid(inst_uuids: list[str], instances: list[dict]) -> list[dict]:
     instances_by_uuid = {instance["inst_uuid"]: instance for instance in instances if instance.get("inst_uuid")}
     missing = [value for value in inst_uuids if value not in instances_by_uuid]
@@ -200,31 +174,22 @@ def _require_complete_batch_instances_by_uuid(inst_uuids: list[str], instances: 
     return [instances_by_uuid[value] for value in inst_uuids]
 
 
-def _normalize_allowed_org_ids(user_groups: list | None = None, allowed_org_ids: list | None = None) -> set[int]:
-    if allowed_org_ids is not None:
-        normalized_allowed_org_ids: set[int] = set()
-        for org_id in allowed_org_ids:
-            if org_id is None:
-                continue
-            try:
-                normalized_allowed_org_ids.add(int(org_id))
-            except (TypeError, ValueError) as exc:
-                raise BaseAppException("organization 必须是整数数组") from exc
-        return normalized_allowed_org_ids
-
-    normalized_org_ids: set[int] = set()
-    for item in user_groups or []:
-        if isinstance(item, dict):
-            org_id = item.get("id")
-        else:
-            org_id = item
-        if org_id is None:
+def _organization_id_set(values) -> set[int]:
+    normalized = set()
+    for value in values:
+        if value is None:
             continue
         try:
-            normalized_org_ids.add(int(org_id))
+            normalized.add(int(value))
         except (TypeError, ValueError) as exc:
             raise BaseAppException("organization 必须是整数数组") from exc
-    return normalized_org_ids
+    return normalized
+
+
+def _normalize_allowed_org_ids(user_groups: list | None = None, allowed_org_ids: list | None = None) -> set[int]:
+    if allowed_org_ids is not None:
+        return _organization_id_set(allowed_org_ids)
+    return _organization_id_set(item.get("id") if isinstance(item, dict) else item for item in user_groups or [])
 
 
 def validate_instance_organization_scope(
@@ -243,14 +208,7 @@ def validate_instance_organization_scope(
     if not isinstance(organization_ids, list):
         raise BaseAppException("organization 必须是数组")
 
-    normalized_target_org_ids: set[int] = set()
-    for org_id in organization_ids:
-        if org_id in (None, ""):
-            continue
-        try:
-            normalized_target_org_ids.add(int(org_id))
-        except (TypeError, ValueError) as exc:
-            raise BaseAppException("organization 必须是整数数组") from exc
+    normalized_target_org_ids = _organization_id_set(value for value in organization_ids if value not in (None, ""))
     if not normalized_target_org_ids:
         return
 
@@ -1560,6 +1518,13 @@ class InstanceManage(object):
         )
 
     @staticmethod
+    def _batch_write_targets(inst_ids):
+        ids = _ordered_batch_ids(inst_ids, int)
+        instances = _require_complete_batch_instances(ids, InstanceManage.query_entity_by_ids(ids))
+        model = ModelManage.search_model_info(instances[0]["model_id"])
+        return ids, instances, model
+
+    @staticmethod
     def batch_instance_update(
         user_groups: list,
         roles: list,
@@ -1575,14 +1540,7 @@ class InstanceManage(object):
 
         update_attr = strip_system_link_fields(dict(update_attr))
         ensure_instance_identity_immutable(update_attr)
-        inst_ids = _normalize_batch_instance_ids(inst_ids)
-        inst_list = _require_complete_batch_instances(
-            inst_ids,
-            InstanceManage.query_entity_by_ids(inst_ids),
-        )
-
-        model_info = ModelManage.search_model_info(inst_list[0]["model_id"])
-
+        inst_ids, inst_list, model_info = InstanceManage._batch_write_targets(inst_ids)
         InstanceManage.check_instances_permission(
             inst_list,
             model_info["model_id"],
@@ -1659,20 +1617,12 @@ class InstanceManage(object):
                 ag.batch_update_node_property_values(INSTANCE, COLLECT_SOURCES_ATTR, source_rows)
 
         result_ids = {int(item["_id"]) for item in result if item.get("_id") is not None}
-        missing_result_ids = [inst_id for inst_id in inst_ids if inst_id not in result_ids]
-        if missing_result_ids or len(result_ids) != len(inst_ids) or len(result) != len(inst_ids):
-            mismatch_id = (
-                missing_result_ids[0]
-                if missing_result_ids
-                else _find_duplicate_or_unexpected_batch_id(
-                    inst_ids,
-                    result,
-                )
-            )
+        missing_id = next((inst_id for inst_id in inst_ids if inst_id not in result_ids), None)
+        if missing_id is not None or len(result_ids) != len(inst_ids) or len(result) != len(inst_ids):
             raise InstanceBatchError(
                 "批量更新结果不完整",
                 reason="incomplete",
-                inst_id=mismatch_id,
+                inst_id=missing_id if missing_id is not None else _find_duplicate_or_unexpected_batch_id(inst_ids, result),
             )
 
         before_by_id = {int(item["_id"]): item for item in inst_list}
@@ -1741,14 +1691,7 @@ class InstanceManage(object):
     @staticmethod
     def instance_batch_delete(user_groups: list, roles: list, inst_ids: list, operator: str, *, audit_source: str = ""):
         """批量删除实例"""
-        inst_ids = _normalize_batch_instance_ids(inst_ids)
-        inst_list = _require_complete_batch_instances(
-            inst_ids,
-            InstanceManage.query_entity_by_ids(inst_ids),
-        )
-
-        model_info = ModelManage.search_model_info(inst_list[0]["model_id"])
-
+        inst_ids, inst_list, model_info = InstanceManage._batch_write_targets(inst_ids)
         InstanceManage.check_instances_permission(
             inst_list,
             inst_list[0]["model_id"],
@@ -1804,31 +1747,13 @@ class InstanceManage(object):
             )
 
     @staticmethod
-    def batch_instance_update_by_uuids(
-        user_groups: list,
-        roles: list,
-        inst_uuids: list[str],
-        update_attr: dict,
-        operator: str,
-        allowed_org_ids: list | None = None,
-        *,
-        audit_source: str = "",
-    ):
-        inst_uuids = _normalize_batch_instance_uuids(inst_uuids)
-        instances = _require_complete_batch_instances_by_uuid(
-            inst_uuids,
-            InstanceManage.query_entity_by_uuids(inst_uuids),
-        )
+    @contextmanager
+    def _batch_graph_ids(inst_uuids):
+        """按请求顺序解析图 ID，写入失败时将图内部定位转换回业务 UUID。"""
+        uuids = _ordered_batch_ids(inst_uuids, normalize_inst_uuid)
+        instances = _require_complete_batch_instances_by_uuid(uuids, InstanceManage.query_entity_by_uuids(uuids))
         try:
-            return InstanceManage.batch_instance_update(
-                user_groups,
-                roles,
-                [item["_id"] for item in instances],
-                update_attr,
-                operator,
-                allowed_org_ids,
-                audit_source=audit_source,
-            )
+            yield [item["_id"] for item in instances]
         except InstanceBatchError as exc:
             uuid_by_id = {item["_id"]: item.get("inst_uuid") for item in instances}
             raise InstanceBatchError(
@@ -1840,6 +1765,28 @@ class InstanceManage(object):
             ) from exc
 
     @staticmethod
+    def batch_instance_update_by_uuids(
+        user_groups: list,
+        roles: list,
+        inst_uuids: list[str],
+        update_attr: dict,
+        operator: str,
+        allowed_org_ids: list | None = None,
+        *,
+        audit_source: str = "",
+    ):
+        with InstanceManage._batch_graph_ids(inst_uuids) as ids:
+            return InstanceManage.batch_instance_update(
+                user_groups,
+                roles,
+                ids,
+                update_attr,
+                operator,
+                allowed_org_ids,
+                audit_source=audit_source,
+            )
+
+    @staticmethod
     def instance_batch_delete_by_uuids(
         user_groups: list,
         roles: list,
@@ -1848,28 +1795,8 @@ class InstanceManage(object):
         *,
         audit_source: str = "",
     ):
-        inst_uuids = _normalize_batch_instance_uuids(inst_uuids)
-        instances = _require_complete_batch_instances_by_uuid(
-            inst_uuids,
-            InstanceManage.query_entity_by_uuids(inst_uuids),
-        )
-        try:
-            InstanceManage.instance_batch_delete(
-                user_groups,
-                roles,
-                [item["_id"] for item in instances],
-                operator,
-                audit_source=audit_source,
-            )
-        except InstanceBatchError as exc:
-            uuid_by_id = {item["_id"]: item.get("inst_uuid") for item in instances}
-            raise InstanceBatchError(
-                exc.message,
-                reason=exc.reason,
-                index=exc.index,
-                inst_uuid=uuid_by_id.get(exc.inst_id) or exc.inst_uuid,
-                field=exc.field,
-            ) from exc
+        with InstanceManage._batch_graph_ids(inst_uuids) as ids:
+            InstanceManage.instance_batch_delete(user_groups, roles, ids, operator, audit_source=audit_source)
 
     @staticmethod
     def instance_association_instance_list(
@@ -2172,8 +2099,6 @@ class InstanceManage(object):
         if not relation_map:
             return {}
 
-        src_edges = []
-        dst_edges = []
         loaded = InstanceManage._load_association_edges(
             normalized,
             model_id,
@@ -2181,20 +2106,10 @@ class InstanceManage(object):
             related_model=related_model,
         )
         for edge in loaded:
-            if edge.get("src_inst_uuid") in relation_map:
-                src_edges.append(edge)
-            if edge.get("dst_inst_uuid") in relation_map:
-                dst_edges.append(edge)
-
-        for edge in src_edges:
             src_uuid = edge.get("src_inst_uuid")
             dst_uuid = edge.get("dst_inst_uuid")
             if src_uuid in relation_map and dst_uuid:
                 relation_map[src_uuid].add(dst_uuid)
-
-        for edge in dst_edges:
-            dst_uuid = edge.get("dst_inst_uuid")
-            src_uuid = edge.get("src_inst_uuid")
             if dst_uuid in relation_map and src_uuid:
                 relation_map[dst_uuid].add(src_uuid)
 
@@ -2225,51 +2140,29 @@ class InstanceManage(object):
 
         src_uuid, dst_uuid = InstanceManage._resolve_association_endpoint_uuids(data)
 
-        # 1:n关联校验
-        if asso_info["mapping"] == "1:n":
-            with GraphClient() as ag:
-                dst_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "dst_inst_uuid", "type": "str=", "value": dst_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if dst_edge:
-                    raise BaseAppException("destination instance already exists association!")
-        elif asso_info["mapping"] == "n:1":
-            with GraphClient() as ag:
-                src_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "src_inst_uuid", "type": "str=", "value": src_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if src_edge:
-                    raise BaseAppException("source instance already exists association!")
-        elif asso_info["mapping"] == "1:1":
-            with GraphClient() as ag:
-                src_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "src_inst_uuid", "type": "str=", "value": src_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if src_edge:
-                    raise BaseAppException("source instance already exists association!")
-                dst_edge = ag.query_edge(
-                    INSTANCE_ASSOCIATION,
-                    [
-                        {"field": "dst_inst_uuid", "type": "str=", "value": dst_uuid},
-                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
-                    ],
-                )
-                if dst_edge:
-                    raise BaseAppException("destination instance already exists association!")
+        source = ("src_inst_uuid", src_uuid, "source instance already exists association!")
+        destination = ("dst_inst_uuid", dst_uuid, "destination instance already exists association!")
+        mapping = asso_info["mapping"]
+        if mapping == "1:n":
+            endpoint_checks = (destination,)
+        elif mapping == "n:1":
+            endpoint_checks = (source,)
+        elif mapping == "1:1":
+            endpoint_checks = (source, destination)
         else:
             raise BaseAppException("association mapping error! mapping={}".format(asso_info["mapping"]))
+
+        with GraphClient() as ag:
+            for field, value, conflict_message in endpoint_checks:
+                edge = ag.query_edge(
+                    INSTANCE_ASSOCIATION,
+                    [
+                        {"field": field, "type": "str=", "value": value},
+                        {"field": "model_asst_id", "type": "str=", "value": data["model_asst_id"]},
+                    ],
+                )
+                if edge:
+                    raise BaseAppException(conflict_message)
 
     @staticmethod
     def instance_association_create(data: dict, operator: str, scenario: str = RELATION_CHANGE):
@@ -3010,6 +2903,20 @@ class InstanceManage(object):
         return result
 
     @staticmethod
+    def _network_topology_link(row: dict, rel_id: str, source_device: str, target_device: str) -> dict:
+        return {
+            "relationship_id": rel_id,
+            "source_device": source_device,
+            "source_inst_name": row["local_if"],
+            "target_device": target_device,
+            "target_inst_name": row["peer_if"],
+            "asst_id": "connect",
+            "model_asst_id": "interface_connect_interface",
+            "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
+            "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
+        }
+
+    @staticmethod
     def network_topology(
         inst_id: int,
         model_id: str,
@@ -3085,17 +2992,7 @@ class InstanceManage(object):
                         next_frontier.append((peer_id, row["peer_model"]))
                     rel_id = str(row["rel_id"])
                     if rel_id not in links:
-                        links[rel_id] = {
-                            "relationship_id": rel_id,
-                            "source_device": str(row["dev_id"]),
-                            "source_inst_name": row["local_if"],
-                            "target_device": peer_id,
-                            "target_inst_name": row["peer_if"],
-                            "asst_id": "connect",
-                            "model_asst_id": "interface_connect_interface",
-                            "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
-                            "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
-                        }
+                        links[rel_id] = InstanceManage._network_topology_link(row, rel_id, str(row["dev_id"]), peer_id)
                 frontier = next_frontier
                 if not frontier:
                     break
@@ -3238,17 +3135,9 @@ class InstanceManage(object):
                     if rel_id in links:
                         continue
                     source_id = str(row["dev_id"])
-                    links[rel_id] = {
-                        "relationship_id": rel_id,
-                        "source_device": id_to_uuid.get(source_id, source_id),
-                        "source_inst_name": row["local_if"],
-                        "target_device": id_to_uuid.get(peer_id, peer_id),
-                        "target_inst_name": row["peer_if"],
-                        "asst_id": "connect",
-                        "model_asst_id": "interface_connect_interface",
-                        "src_inst_uuid": str(row.get("local_if_uuid") or "") or None,
-                        "dst_inst_uuid": str(row.get("peer_if_uuid") or "") or None,
-                    }
+                    links[rel_id] = InstanceManage._network_topology_link(
+                        row, rel_id, id_to_uuid.get(source_id, source_id), id_to_uuid.get(peer_id, peer_id)
+                    )
 
         return {
             "nodes": nodes,
@@ -3496,6 +3385,19 @@ class InstanceManage(object):
                 return permission_params, {}
 
     @classmethod
+    def _fulltext_graph_options(cls, search, permission_map, creator, case_sensitive):
+        # 实例名和创建者已限定在对应组织分支，禁止再次作为图查询的全局条件。
+        scope, bindings = cls._build_permission_params(permission_map, creator)
+        return {
+            "search": search,
+            "permission_params": scope,
+            "inst_name_params": "",
+            "created": "",
+            "case_sensitive": case_sensitive,
+            "permission_params_dict": bindings,
+        }
+
+    @classmethod
     def fulltext_search(
         cls,
         search: str,
@@ -3519,20 +3421,11 @@ class InstanceManage(object):
         """
         logger.info(f"[InstanceManage.fulltext_search] 搜索关键词: {search}, 区分大小写: {case_sensitive}")
 
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            data = ag.full_text(
-                search=search,
-                permission_params=permission_params,
-                inst_name_params="",
-                created="",
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,
-                **({"page": page, "page_size": page_size} if page is not None else {}),
-            )
-        if page is not None:
-            return data
+            if page is not None:
+                return ag.full_text(**options, page=page, page_size=page_size)
+            data = ag.full_text(**options)
 
         logger.info(f"[InstanceManage.fulltext_search] 返回 {len(data)} 条结果")
         return data
@@ -3563,19 +3456,9 @@ class InstanceManage(object):
         """
         logger.info(f"[InstanceManage.fulltext_search_stats] 搜索关键词: {search}, 区分大小写: {case_sensitive}")
 
-        # 构建权限参数（统一逻辑）
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            # 调用新的统计接口
-            result = ag.full_text_stats(
-                search=search,
-                permission_params=permission_params,
-                inst_name_params="",  # 实例名称权限已包含在 permission_params 中
-                created="",  # 创建人权限已包含在 permission_params 中
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,  # 传递参数字典
-            )
+            result = ag.full_text_stats(**options)
 
         logger.info(f"[InstanceManage.fulltext_search_stats] 返回统计: 总数={result.get('total', 0)}, 模型数={len(result.get('model_stats', []))}")
         return result
@@ -3619,23 +3502,9 @@ class InstanceManage(object):
             f"[InstanceManage.fulltext_search_by_model] 搜索关键词: {search}, 模型: {model_id}, " f"页码: {page}, 每页: {page_size}, 区分大小写: {case_sensitive}"
         )
 
-        # 构建权限参数（统一逻辑）
-        permission_params, permission_params_dict = cls._build_permission_params(permission_map, creator)
-
+        options = cls._fulltext_graph_options(search, permission_map, creator, case_sensitive)
         with GraphClient() as ag:
-            # 调用新的分页查询接口
-            result = ag.full_text_by_model(
-                search=search,
-                model_id=model_id,
-                permission_params=permission_params,
-                inst_name_params="",  # 实例名称权限已包含在 permission_params 中
-                created="",  # 创建人权限已包含在 permission_params 中
-                page=page,
-                page_size=page_size,
-                case_sensitive=case_sensitive,
-                permission_params_dict=permission_params_dict,  # 传递参数字典
-                include_count=include_count,
-            )
+            result = ag.full_text_by_model(model_id=model_id, page=page, page_size=page_size, include_count=include_count, **options)
 
         logger.info(
             f"[InstanceManage.fulltext_search_by_model] 返回结果: 模型={model_id}, 总数={result.get('total', 0)}, "

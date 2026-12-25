@@ -18,6 +18,7 @@ import {
   resolveOpsChartThemeName,
 } from '@/app/ops-analysis/utils/chartTheme';
 import ChartSurface from '@/components/chart-surface';
+import { resolveGaugeInput } from '@/app/ops-analysis/utils/compareQuery';
 import GaugePeriodCompare from '@/app/ops-analysis/components/widgets/shared/gaugePeriodCompare';
 
 export interface OpsAnalysisGaugeProps {
@@ -182,7 +183,11 @@ const OpsAnalysisGauge: React.FC<OpsAnalysisGaugeProps> = ({
           onEvents={onEvents}
           style={{ height: '100%', width: '100%' }}
         />
-        <GaugePeriodCompare config={config} rawData={rawData} baselineData={baselineData} />
+        <GaugePeriodCompare
+          config={config}
+          current={config?.compare ? resolveGaugeInput(rawData, config).numericValue : null}
+          baselineData={baselineData}
+        />
       </div>
     </ChartSurface>
   );

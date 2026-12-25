@@ -175,3 +175,41 @@ it.each(entries.filter((entry) => entry.binding))('$id 页面手动与已有凭�
     cleanup();
   }
 });
+
+it.each([
+  ['mysql', SQLTask, { user: 'reader' }],
+  ['mongodb', HostTask, { username: 'reader', service_username: '', auth_source: '' }],
+  ['config_file', ConfigFileTask, { username: 'reader' }],
+  ['network_config_file', NetworkConfigFileTask, {
+    username: 'reader', enable_password: '******', transport_protocol: 'telnet',
+  }],
+] as const)('%s 编辑时按各协议区分占位密码、清空与端口零值', async (id, Component, expected) => {
+  const modelItem = entries.find(entry => entry.id === id)!;
+  state.values = {};
+  state.saved = null;
+  state.rules.clear();
+  await act(async () => {
+    render(<Component onClose={() => {}} modelItem={modelItem} selectedNode={{ id } as never} />);
+  });
+
+  const item = {
+    credential_id: 'saved', user: '', username: ' reader ', password: ' ****** ',
+    service_password: '******', enable_password: '******', transport_protocol: 'TELNET',
+  };
+  const formatted = state.format!({
+    ...state.values,
+    credentialPool: [
+      { ...item, port: 0 },
+      { ...item, port: '', password: ' ', service_password: '', enable_password: '' },
+    ],
+  });
+  const common = { ...expected, credential_id: 'saved', credential_source: 'inline' };
+  expect(formatted.credential).toStrictEqual([
+    { ...common, port: 0 },
+    {
+      ...common,
+      ...(id === 'mongodb' ? { service_password: '' } : {}),
+      ...(id === 'network_config_file' ? { enable_password: '' } : {}),
+    },
+  ]);
+});

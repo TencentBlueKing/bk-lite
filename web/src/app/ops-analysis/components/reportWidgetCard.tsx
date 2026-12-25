@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Button } from 'antd';
 import {
   HolderOutlined,
   ReloadOutlined,
@@ -9,6 +9,7 @@ import {
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import WidgetCsvHoverButton from '@/app/ops-analysis/components/widgetCsvHoverButton';
 import InteractionTitleIcon from '@/app/ops-analysis/components/interactionTitleIcon';
@@ -202,16 +203,12 @@ const ReportWidgetCard: React.FC<ReportWidgetCardProps> = ({
               </div>
               <div ref={runtimeSlotRef} className="ml-auto min-w-0 max-w-[55%] overflow-x-auto overflow-y-hidden py-px" />
               {renderStatus === 'failed' && (
-                <Tooltip title={t('common.retry')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    aria-label={t('common.retry')}
-                    danger
-                    icon={<ReloadOutlined aria-hidden="true" />}
-                    onClick={() => setLocalReloadVersion((value) => value + 1)}
-                  />
-                </Tooltip>
+                <TooltipIconButton
+                  label={t('common.retry')}
+                  danger
+                  icon={<ReloadOutlined aria-hidden="true" />}
+                  onClick={() => setLocalReloadVersion((value) => value + 1)}
+                />
               )}
               {exportEntry === 'hover' && (
                 <WidgetCsvHoverButton

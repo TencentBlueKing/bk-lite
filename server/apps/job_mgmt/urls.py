@@ -3,17 +3,11 @@
 from django.urls import path
 from rest_framework import routers
 
-from apps.job_mgmt.views import (
-    DangerousPathViewSet,
-    DangerousRuleViewSet,
-    DashboardViewSet,
-    DistributionFileViewSet,
-    JobExecutionViewSet,
-    PlaybookViewSet,
-    ScheduledTaskViewSet,
-    ScriptViewSet,
-    TargetViewSet,
-)
+from apps.job_mgmt.views.dangerous_path import DangerousPathViewSet
+from apps.job_mgmt.views.dangerous_rule import DangerousRuleViewSet
+from apps.job_mgmt.views.dashboard import DashboardViewSet
+from apps.job_mgmt.views.distribution_file import DistributionFileViewSet
+from apps.job_mgmt.views.execution import JobExecutionViewSet
 from apps.job_mgmt.views.open_api import (
     OpenFileDeleteView,
     OpenFileUploadView,
@@ -22,6 +16,10 @@ from apps.job_mgmt.views.open_api import (
     OpenJobStatusView,
     OpenScriptExecuteView,
 )
+from apps.job_mgmt.views.playbook import PlaybookViewSet
+from apps.job_mgmt.views.scheduled_task import ScheduledTaskViewSet
+from apps.job_mgmt.views.script import ScriptViewSet
+from apps.job_mgmt.views.target import TargetViewSet
 
 router = routers.DefaultRouter(trailing_slash=True)
 

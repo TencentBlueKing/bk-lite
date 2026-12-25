@@ -2,8 +2,8 @@ import ipaddress
 import re
 from urllib.parse import urlsplit
 
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.exceptions.base_app_exception import BaseAppException
-from apps.node_mgmt.constants.controller import ControllerConstants
 
 
 class InstanceFactResolver:
@@ -161,7 +161,7 @@ class InstanceFactResolver:
 
     @staticmethod
     def _is_container_node(node):
-        return bool(node) and str(node.get("node_type") or "") == ControllerConstants.NODE_TYPE_CONTAINER
+        return bool(node) and str(node.get("node_type") or "") == CONTAINER_NODE_TYPE
 
     @staticmethod
     def _selected_nodes(instance_input, context, options):

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Group } from '@/types';
 import { formatGroupNames } from '@/app/mlops/utils/common';
-import { resolveModuleGroupNameDirectory, resolveOperableFlatGroups } from '@/app/system-manager/utils/moduleRoles';
+import { resolveModuleGroupNameDirectory, resolveOperableFlatGroups } from '@/utils/moduleAccess';
 
 const own: Group[] = [{ id: '2', name: 'Own organization' }];
 const moduleTree: Group[] = [{

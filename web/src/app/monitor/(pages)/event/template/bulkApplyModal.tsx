@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -21,12 +22,15 @@ import { DeleteOutlined, QuestionCircleOutlined } from '@ant-design/icons';
 import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import useIntegrationApi from '@/app/monitor/api/integration';
-import { CardItem, ChannelItem } from '@/app/monitor/types/event';
+import { ChannelItem } from '@/app/monitor/types/event';
 import { UserItem } from '@/app/monitor/types';
 import { useCommon } from '@/app/monitor/context/common';
-import SelectCard from '../strategy/detail/selectCard';
+import ChannelSelect from '../channelSelect';
 import KeywordSearch from '@/components/keyword-search';
 import {
+  ALERT_CENTER_NATS_METHOD,
+  applyPushAlertCenterToNotice,
+  pickAlertCenterChannelIds,
   buildBulkApplyPayload,
   buildPolicyPreview,
   BulkAssetItem,
@@ -53,11 +57,6 @@ import templateStyle from './index.module.scss';
 import { formatUserName } from '@/utils/userDisplay';
 import { useTranslation } from '@/utils/i18n';
 import { isPodMonitorObject } from '@/app/monitor/utils/monitorObject';
-import {
-  ALERT_CENTER_NATS_METHOD,
-  applyPushAlertCenterToNotice,
-  pickAlertCenterChannelIds
-} from '@/app/monitor/(pages)/integration/list/detail/configure/automaticPolicyApply';
 
 const renderConfigLabel = (text: string, tip: string) => (
   <span className={templateStyle.fieldLabel}>
@@ -89,30 +88,6 @@ const defaultAssetPagination: BulkAssetPaginationState = {
   current: 1,
   pageSize: 8,
   total: 0
-};
-
-const getChannelIcon = (channelType: string): string => {
-  const iconMap: Record<string, string> = {
-    email: 'youjian',
-    enterprise_wechat_bot: 'qiwei2',
-    feishu_bot: 'feishu',
-    dingtalk_bot: 'dingding',
-    custom_webhook: 'webhook',
-    nats: 'dongzuo1'
-  };
-  return iconMap[channelType] || 'jiqiren3';
-};
-
-const getChannelTypeKey = (channelType: string): string => {
-  const keyMap: Record<string, string> = {
-    email: 'monitor.events.channelTypeEmail',
-    enterprise_wechat_bot: 'monitor.events.channelTypeWechatBot',
-    feishu_bot: 'monitor.events.channelTypeFeishuBot',
-    dingtalk_bot: 'monitor.events.channelTypeDingtalkBot',
-    custom_webhook: 'monitor.events.channelTypeCustomWebhook',
-    nats: 'monitor.events.channelTypeNats'
-  };
-  return keyMap[channelType] || '';
 };
 
 const getCollectionTemplateText = (asset: BulkAssetItem) => {
@@ -280,20 +255,6 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
   const previewScopeFull = useMemo(
     () => selectedAssets.map((asset) => displayAssetName(asset)).filter(Boolean).join('、') || '--',
     [selectedAssets]
-  );
-
-  const channelCardData: CardItem[] = useMemo(
-    () =>
-      channelList.map((item) => ({
-        icon: getChannelIcon(item.channel_type),
-        title: item.name,
-        tag: getChannelTypeKey(item.channel_type)
-          ? t(getChannelTypeKey(item.channel_type))
-          : item.channel_type,
-        description: item.description,
-        value: item.id
-      })),
-    [channelList, t]
   );
 
   const loadNotificationOptions = async () => {
@@ -635,21 +596,15 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
               }}
               columns={[
                 {
-                  title: t('monitor.events.assetName', '资产名称'),
-                  dataIndex: 'instance_name',
-                  key: 'instance_name',
+                  ...tableColumn('instance_name', t('monitor.events.assetName', '资产名称')),
                   render: (_, record) => displayAssetName(record)
                 },
                 {
-                  title: t('monitor.events.assetGroup', '组织'),
-                  dataIndex: 'organization',
-                  key: 'organization',
+                  ...tableColumn('organization', t('monitor.events.assetGroup', '组织')),
                   render: (_, record) => getAssetOrganizationText(record, organizationList)
                 },
                 {
-                  title: t('monitor.events.collectionTemplate', '采集模板'),
-                  dataIndex: 'plugins',
-                  key: 'plugins',
+                  ...tableColumn('plugins', t('monitor.events.collectionTemplate', '采集模板')),
                   render: (_, record) => getCollectionTemplateText(record)
                 }
               ]}
@@ -845,8 +800,8 @@ const BulkApplyModal: React.FC<BulkApplyModalProps> = ({
                               name="notice_type_ids"
                               rules={[{ required: true, message: t('monitor.events.selectNotificationChannel', '请选择通知渠道') }]}
                             >
-                              <SelectCard
-                                data={channelCardData}
+                              <ChannelSelect
+                                channels={channelList}
                                 onChange={handleChannelChange}
                                 cardWidth={180}
                                 showCheckbox

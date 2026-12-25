@@ -8,7 +8,7 @@ import { ThinTimeSeries } from '../../host/layered/pro-chrome';
 import classic from '../../host/index.module.scss';
 import host from '../../host/layered/layered.module.scss';
 import { useProTimeWindow } from '../../host/layered/pro-time-window';
-import { MongoHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   activeQueueAxisBounds,
   activeQueueChartState,
@@ -64,7 +64,7 @@ function MongoCompactFace({
             <span className="inline-flex items-center gap-1">
               {title}
               {showHint && title ? (
-                <MongoHint kind={`mongo-chart-${anchor}`} title={hintTitle || title} body={body} />
+                <DatabaseInfoHint kind={`mongo-chart-${anchor}`} title={hintTitle || title} body={body} />
               ) : null}
             </span>
           </div>
@@ -203,7 +203,7 @@ export function MongoTrend({
     >
       <ThinTimeSeries
         title={title}
-        hintNode={showHint && title ? <MongoHint kind={`mongo-chart-${anchor}`} title={hintTitle || title} body={body} /> : undefined}
+        hintNode={showHint && title ? <DatabaseInfoHint kind={`mongo-chart-${anchor}`} title={hintTitle || title} body={body} /> : undefined}
         unit={unit}
         bare={bare}
         className={stretch ? 'h-full' : undefined}

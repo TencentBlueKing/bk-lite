@@ -7,7 +7,7 @@ vi.mock('echarts-for-react', () => ({ default: () => <div data-testid="sparkline
 vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
-vi.mock('@/app/cmdb/utils/modelIcon', () => ({
+vi.mock('@/components/model-icons/catalog', () => ({
   getModelIconUrl: ({ icn }: { icn: string }) => `/assets/${icn}.svg`,
 }));
 vi.mock('@/app/ops-analysis/components/ops-analysis-metric-value', () => ({

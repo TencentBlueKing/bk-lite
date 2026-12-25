@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { createContext, useContext, useEffect, useMemo, useRef } from 'react';
 import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -108,10 +109,8 @@ export const useRegisterWidgetCsvExport = (
 ) => {
   const registry = useWidgetCsvExportRegistry();
   const { t } = useTranslation();
-  const getRuntimeRef = useRef(getRuntime);
-  getRuntimeRef.current = getRuntime;
-  const tRef = useRef(t);
-  tRef.current = t;
+  const getRuntimeRef = useLatestRef(getRuntime);
+  const tRef = useLatestRef(t);
 
   useEffect(() => {
     if (!registry) return undefined;

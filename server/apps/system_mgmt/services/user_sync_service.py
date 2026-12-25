@@ -2,19 +2,18 @@ import hashlib
 import os
 import uuid
 from copy import deepcopy
-from datetime import timedelta
 from threading import Event, Thread
 
 from django.contrib.auth.hashers import make_password
-from django.db import IntegrityError, close_old_connections, connection, transaction
+from django.db import IntegrityError, close_old_connections, transaction
 from django.db.models import Count
-from django.db.utils import OperationalError
 from django.utils import timezone
 
 from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.system_mgmt.models import Group, User, UserSyncRun, UserSyncRunStatusChoices, UserSyncSource, UserSyncTriggerModeChoices
 from apps.system_mgmt.providers import RuntimeApplicationService
+from apps.system_mgmt.services import sync_run_lease
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
 from apps.system_mgmt.services.group_archive_service import GroupArchiveService
 from apps.system_mgmt.services.user_profile import apply_mapped_profile, extract_mapped_profile, profile_create_kwargs, write_mapped_custom_fields
@@ -47,107 +46,27 @@ def _get_user_sync_stale_timeout_seconds() -> int:
     return max(timeout_seconds, 60)
 
 
-def _supports_user_sync_row_locks() -> bool:
-    return connection.features.has_select_for_update
-
-
-def _supports_user_sync_skip_locked() -> bool:
-    return connection.features.has_select_for_update_skip_locked
-
-
-def _release_stale_user_sync_runs(source: UserSyncSource) -> int:
-    if not _supports_user_sync_row_locks():
-        now = timezone.now()
-        stale_before = now - timedelta(seconds=_get_user_sync_stale_timeout_seconds())
-        try:
-            # SQLite 等无行锁数据库依靠条件 UPDATE 竞争写锁：活跃阶段先写
-            # heartbeat 并持有事务写锁；回收若遇到锁竞争则 fail closed。
-            return UserSyncRun.objects.filter(
-                source=source,
-                status=UserSyncRunStatusChoices.RUNNING,
-                updated_at__lt=stale_before,
-            ).update(
-                status=UserSyncRunStatusChoices.FAILED,
-                summary="User sync timed out and was released automatically",
-                finished_at=now,
-                updated_at=now,
-            )
-        except OperationalError as error:
-            if "locked" in str(error).lower() or "busy" in str(error).lower():
-                logger.info(
-                    "Skipped stale user sync release because the database is busy: source_id=%s",
-                    source.id,
-                )
-                return 0
-            raise
-
-    with transaction.atomic():
-        select_for_update_kwargs = {}
-        if _supports_user_sync_skip_locked():
-            select_for_update_kwargs["skip_locked"] = True
-        locked_source = UserSyncSource.objects.select_for_update(**select_for_update_kwargs).filter(pk=source.pk).first()
-        # 活跃落库阶段持有 source 行锁。支持 SKIP LOCKED 的数据库立即跳过，
-        # 其余数据库等待阶段提交后再用最新 heartbeat 判断，均不会误回收。
-        if locked_source is None:
-            return 0
-        now = timezone.now()
-        stale_before = now - timedelta(seconds=_get_user_sync_stale_timeout_seconds())
-        stale_run_ids = list(
-            UserSyncRun.objects.select_for_update()
-            .filter(
-                source=source,
-                status=UserSyncRunStatusChoices.RUNNING,
-                updated_at__lt=stale_before,
-            )
-            .values_list("id", flat=True)
-        )
-        if not stale_run_ids:
-            return 0
-        return UserSyncRun.objects.filter(
-            id__in=stale_run_ids,
-            status=UserSyncRunStatusChoices.RUNNING,
-            updated_at__lt=stale_before,
-        ).update(
-            status=UserSyncRunStatusChoices.FAILED,
-            summary="User sync timed out and was released automatically",
-            finished_at=now,
-            updated_at=now,
-        )
-
-
 class UserSyncRunExpired(RuntimeError):
     pass
 
 
+_sync_lease = sync_run_lease.SyncRunLease(
+    run_model=UserSyncRun,
+    owner_model=UserSyncSource,
+    owner_field="source",
+    statuses=UserSyncRunStatusChoices,
+    timeout_seconds=_get_user_sync_stale_timeout_seconds,
+    expired_error=UserSyncRunExpired,
+    expired_message="User sync run expired before applying provider result",
+    stale_summary="User sync timed out and was released automatically",
+    busy_log="Skipped stale user sync release because the database is busy: source_id=%s",
+)
+
+
 def _lock_user_sync_source(source_id: int) -> UserSyncSource:
-    if not _supports_user_sync_row_locks():
+    if not sync_run_lease.supports_row_locks():
         return UserSyncSource.objects.get(pk=source_id)
     return UserSyncSource.objects.select_for_update().get(pk=source_id)
-
-
-def _lock_running_user_sync_run(run_id: int) -> UserSyncRun:
-    if not _supports_user_sync_row_locks():
-        # 单条条件 UPDATE 同时完成状态 fencing 与写锁获取。若回收先提交，
-        # status 条件使旧 worker 无法继续；若本事务先写，则回收只能等待/失败。
-        updated_count = UserSyncRun.objects.filter(
-            pk=run_id,
-            status=UserSyncRunStatusChoices.RUNNING,
-        ).update(updated_at=timezone.now())
-        if not updated_count:
-            raise UserSyncRunExpired("User sync run expired before applying provider result")
-        return UserSyncRun.objects.get(pk=run_id)
-
-    run = UserSyncRun.objects.select_for_update().get(pk=run_id)
-    if run.status != UserSyncRunStatusChoices.RUNNING:
-        raise UserSyncRunExpired("User sync run expired before applying provider result")
-    return run
-
-
-def _touch_running_user_sync_run(run_id: int) -> UserSyncRun:
-    run = _lock_running_user_sync_run(run_id)
-    run.updated_at = timezone.now()
-    run.save(update_fields=["updated_at"])
-    return run
 
 
 def _get_user_sync_heartbeat_interval_seconds() -> float:
@@ -162,7 +81,7 @@ def _heartbeat_user_sync_run(run_id: int, stop_event: Event, interval_seconds: f
         while not stop_event.wait(interval_seconds):
             try:
                 with transaction.atomic():
-                    _touch_running_user_sync_run(run_id)
+                    _sync_lease.touch(run_id)
             except UserSyncRunExpired:
                 return
             except Exception as error:
@@ -275,7 +194,7 @@ def _mutate_run_payload(run_id: int, mutate) -> None:
     都必须通过该入口或同事务已锁定的 run 实例进行,不得直接使用外层旧实例覆盖。
     """
     with transaction.atomic():
-        run = _lock_running_user_sync_run(run_id)
+        run = _sync_lease.lock_running(run_id)
         next_payload = dict(run.payload or {})
         mutate(next_payload)
         run.payload = next_payload
@@ -457,7 +376,7 @@ def execute_user_sync(source_id: int, trigger_mode: str = UserSyncTriggerModeCho
     if not get_integration_capability_availability(instance, "user_sync")["available"]:
         return {"result": False, "message": "User sync source is not ready"}
 
-    released_count = _release_stale_user_sync_runs(source)
+    released_count = _sync_lease.release_stale(source)
     if released_count:
         logger.warning(
             "Released %s stale user sync run(s) for source '%s'",
@@ -504,7 +423,7 @@ def execute_user_sync(source_id: int, trigger_mode: str = UserSyncTriggerModeCho
 
     try:
         with transaction.atomic():
-            run = _lock_running_user_sync_run(run.id)
+            run = _sync_lease.lock_running(run.id)
             run.request_id = result.request_id or ""
             run.updated_at = timezone.now()
             run.save(update_fields=["request_id", "updated_at"])
@@ -600,7 +519,7 @@ def _save_terminal_state(
     再保存终态字段。任何终态保存都必须经此入口,禁止直接操作外层旧 run 实例。
     """
     with transaction.atomic():
-        run = _lock_running_user_sync_run(run_id)
+        run = _sync_lease.lock_running(run_id)
         run.status = status
         run.summary = summary
         if payload_overrides:
@@ -776,11 +695,11 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
         with transaction.atomic():
             if has_run:
                 _lock_user_sync_source(source.id)
-                _touch_running_user_sync_run(current_run.id)
+                _sync_lease.touch(current_run.id)
             root_group = _get_or_create_root_group(source)
             group_id_mapping, active_group_ids = _sync_groups(source, group_list, root_group, root_scope_value, group_counters)
             if has_run:
-                _touch_running_user_sync_run(current_run.id)
+                _sync_lease.touch(current_run.id)
     except Exception as error:
         logger.exception("User sync group stage failed: source=%s, error=%r", source.name, error)
         _record_error(PHASE_SYNC_GROUPS, current=0, total=len(group_list), error=error)
@@ -829,7 +748,7 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
                     # 锁定 run,供 batch 内的 password_init_service 复用同一实例
                     if has_run:
                         _lock_user_sync_source(source.id)
-                        locked_run = _touch_running_user_sync_run(current_run.id)
+                        locked_run = _sync_lease.touch(current_run.id)
                     else:
                         locked_run = None
                     batch_result = _process_user_batch(
@@ -841,7 +760,7 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
                         locked_run=locked_run,
                     )
                     if has_run:
-                        _touch_running_user_sync_run(current_run.id)
+                        _sync_lease.touch(current_run.id)
             except Exception as error:
                 logger.exception(f"User sync batch failed: source={source.name}, " f"batch_start={batch_start}, error={error!r}")
                 _record_error(PHASE_SYNC_USERS, current=batch_start, total=total, error=error)
@@ -869,7 +788,7 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
         with transaction.atomic():
             if has_run:
                 _lock_user_sync_source(source.id)
-                _touch_running_user_sync_run(current_run.id)
+                _sync_lease.touch(current_run.id)
             reconcile_result = _reconcile_synced_directory(
                 source=source,
                 synced_usernames=all_synced_usernames,
@@ -877,7 +796,7 @@ def _apply_user_sync_payload(source: UserSyncSource, payload: dict, current_run:
                 root_group_id=root_group.id,
             )
             if has_run:
-                _touch_running_user_sync_run(current_run.id)
+                _sync_lease.touch(current_run.id)
     except Exception as error:
         logger.exception("User sync reconcile stage failed: source=%s, error=%r", source.name, error)
         _record_error(PHASE_RECONCILE, current=0, total=1, error=error)
@@ -1180,7 +1099,7 @@ def _reconcile_synced_directory(
 
     with transaction.atomic():
         source_id = getattr(source, "id", None)
-        if _supports_user_sync_row_locks() and source_id is not None:
+        if sync_run_lease.supports_row_locks() and source_id is not None:
             UserSyncSource.objects.select_for_update().filter(id=source_id).first()
 
         # 先归档 stale 组织（Source → Group），保留 group_list。
@@ -1445,7 +1364,7 @@ def delete_user_sync_source(source: UserSyncSource):
     with transaction.atomic():
         locked_source = (
             UserSyncSource.objects.select_for_update().filter(id=source.id).first()
-            if _supports_user_sync_row_locks()
+            if sync_run_lease.supports_row_locks()
             else UserSyncSource.objects.filter(id=source.id).first()
         )
         if locked_source is None:

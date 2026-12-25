@@ -17,6 +17,7 @@ from nats.js.errors import ObjectNotFoundError
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.constants.node import NodeConstants
@@ -558,11 +559,7 @@ class BulkInstallService:
             "command": build_bulk_command(server_url, batch.token, operating_system=operating_system),
             "items": [
                 {
-                    "ip": item.ip,
-                    "node_name": item.node_name,
-                    "cpu_architecture": item.cpu_architecture,
-                    "status": item.status,
-                    "message": item.message,
+                    **pick_attrs(item, "ip", "node_name", "cpu_architecture", "status", "message"),
                     "online": item.status in ACCEPTED_STATUSES and item.node_id in reported_ids,
                     "attempt_count": attempt_counts[item.id],
                 }

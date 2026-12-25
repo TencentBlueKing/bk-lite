@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 
+from apps.module_link.dashboard_canvas import canvas_geometry, saved_param_entries
 from apps.operation_analysis.services.screen_editor_catalog import (
     SCENE_CHART_TYPES,
     SCREEN_CHART_TYPES,
@@ -78,9 +79,7 @@ def _compact_item(item: dict) -> dict | None:
         title = item.get("title") if isinstance(item.get("title"), str) else ""
         content = item.get("content") if isinstance(item.get("content"), str) else ""
         name = title or content
-    from apps.operation_analysis.services.dashboard_proposal_service import _canvas_geometry
-
-    entry = {"id": ident, "name": name, **_canvas_geometry(item)}
+    entry = {"id": ident, "name": name, **canvas_geometry(item)}
     kind = item.get("kind")
     if isinstance(kind, str) and kind:
         entry["kind"] = kind
@@ -96,16 +95,10 @@ def _compact_item(item: dict) -> dict | None:
     if source not in (None, ""):
         entry["dataSource"] = source
     raw_params = item.get("params") if "params" in item else config.get("dataSourceParams")
-    params = _saved_params(raw_params)
+    params = saved_param_entries(raw_params)
     if params:
         entry["params"] = params
     return entry
-
-
-def _saved_params(raw) -> list[dict]:
-    from apps.operation_analysis.services.dashboard_proposal_service import _saved_param_entries
-
-    return _saved_param_entries(raw)
 
 
 def screen_canvas_from_page_context(page_context) -> dict | None:

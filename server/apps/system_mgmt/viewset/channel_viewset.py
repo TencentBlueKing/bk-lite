@@ -7,8 +7,10 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.viewset_utils import GenericViewSetFun
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.system_mgmt.models import Channel, ChannelChoices, IMAccountAssociation, NotificationTag, User
 from apps.system_mgmt.models.im_account_association import IMAccountAssociationStatusChoices
 from apps.system_mgmt.providers.pack_i18n import localize_public_manifest, request_locale
@@ -31,7 +33,8 @@ from apps.system_mgmt.utils.channel_utils import (
     send_email,
 )
 from apps.system_mgmt.utils.network_whitelist_error import NETWORK_WHITELIST_REQUIRED, build_network_whitelist_error_payload
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+
+_record_channel_change = success_logger_for("system-manager", default_target_type="channel")
 
 _TAG_CATALOG_PAGE_SIZE_DEFAULT = 200
 _TAG_CATALOG_PAGE_SIZE_MAX = 500
@@ -105,13 +108,13 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if has_invalid_team or not requested_team_ids:
             loader = self._get_loader(request)
             message = loader.get("error.channel_team_required", "请选择渠道所属组织")
-            return False, JsonResponse({"result": False, "message": message}, status=400)
+            return False, json_failure(message, status=400)
 
         user_group_ids = self._get_user_group_ids(request.user)
         if set(requested_team_ids) - user_group_ids:
             loader = self._get_loader(request)
             message = loader.get("error.no_permission_access_channel", "无权访问该渠道")
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
 
         return True, None
 
@@ -120,14 +123,14 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         config = channel.config or {}
         if channel.channel_type == ChannelChoices.NATS and config.get("source") == "workflow":
             loader = self._get_loader(request)
-            return JsonResponse({"result": False, "message": loader.get("error.workflow_channel_readonly")}, status=403)
+            return json_failure(loader.get("error.workflow_channel_readonly"), status=403)
         if channel.channel_type == ChannelChoices.NATS and config.get("source") == "opspilot":
             loader = self._get_loader(request)
             message = loader.get(
                 "error.opspilot_channel_readonly",
                 "OpsPilot 工作流自动创建的通道不可编辑或删除",
             )
-            return JsonResponse({"result": False, "message": message}, status=403)
+            return json_failure(message, status=403)
         return None
 
     def _validate_channel_permission(self, request, channel):
@@ -150,7 +153,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if has_invalid_team or not user_group_ids.intersection(channel_team_ids):
             loader = self._get_loader(request)
             message = loader.get("error.no_permission_access_channel", "无权访问该渠道")
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _filter_by_accessible_teams(self, queryset, user):
@@ -184,9 +187,9 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             raw_page_size = request.GET.get("page_size", _TAG_CATALOG_PAGE_SIZE_DEFAULT)
             page_size = int(raw_page_size)
         except (TypeError, ValueError):
-            return None, None, JsonResponse({"result": False, "message": message}, status=400)
+            return None, None, json_failure(message, status=400)
         if page < 1 or page_size < 1:
-            return None, None, JsonResponse({"result": False, "message": message}, status=400)
+            return None, None, json_failure(message, status=400)
         return page, min(page_size, _TAG_CATALOG_PAGE_SIZE_MAX), None
 
     @action(methods=["GET"], detail=False, url_path="tag_catalog")
@@ -265,15 +268,12 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 201:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(
+            _record_channel_change(
                 request,
                 "create",
-                "system-manager",
                 f"新增{channel_type}渠道: {channel_name}",
-                target_type="channel",
                 target_id=response.data.get("id"),
                 target_name=channel_name,
-                outcome="success",
             )
 
         return response
@@ -298,16 +298,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         if response.status_code == 200:
             channel_name = response.data.get("name", "")
             channel_type = response.data.get("channel_type", "")
-            log_operation(
-                request,
-                "update",
-                "system-manager",
-                f"编辑{channel_type}渠道: {channel_name}",
-                target_type="channel",
-                target_id=obj.id,
-                target_name=channel_name,
-                outcome="success",
-            )
+            _record_channel_change(request, "update", f"编辑{channel_type}渠道: {channel_name}", target_id=obj.id, target_name=channel_name)
 
         return response
 
@@ -329,16 +320,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除{channel_type}渠道: {channel_name}",
-                target_type="channel",
-                target_id=obj.id,
-                target_name=channel_name,
-                outcome="success",
-            )
+            _record_channel_change(request, "delete", f"删除{channel_type}渠道: {channel_name}", target_id=obj.id, target_name=channel_name)
 
         return response
 
@@ -379,16 +361,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
         obj.save()
 
         # 记录操作日志
-        log_operation(
-            request,
-            "update",
-            "system-manager",
-            f"编辑{obj.channel_type}渠道: {obj.name}",
-            target_type="channel",
-            target_id=obj.id,
-            target_name=obj.name,
-            outcome="success",
-        )
+        _record_channel_change(request, "update", f"编辑{obj.channel_type}渠道: {obj.name}", target_id=obj.id, target_name=obj.name)
 
         return JsonResponse({"result": True})
 
@@ -397,7 +370,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
     def account_association_options(self, request, *args, **kwargs):
         provider = provider_for_group_channel(request.query_params.get("channel_type") or "")
         if not provider:
-            return JsonResponse({"result": True, "data": []})
+            return json_success([])
         rows = (
             IMAccountAssociation.objects.select_related("integration_instance")
             .filter(integration_instance__provider_key=provider)
@@ -412,7 +385,7 @@ class ChannelViewSet(viewsets.ModelViewSet, GenericViewSetFun):
             }
             for item in rows
         ]
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     def _prepare_group_test_mention(self, request, test_channel, content):
         """选了账号关联时，用当前登录用户的接收标识生成真正的 @。

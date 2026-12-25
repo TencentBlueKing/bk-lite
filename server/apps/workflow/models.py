@@ -50,6 +50,22 @@ class Workflow(TimeInfo, MaintainerInfo):
             )
         ]
 
+    def save_revision(self, *, base_version: int, username: str, domain: str, publish: bool) -> None:
+        """在已有行锁下保存整份定义和画布。恢复草稿不能切换生效版本或触发器。"""
+        self.has_draft = not publish
+        self.draft_base_version = base_version
+        self.draft_revision += 1
+        self.updated_by = username
+        self.updated_by_domain = domain
+        fields = ["definition", "canvas_metadata", "has_draft", "draft_base_version", "draft_revision", "updated_by", "updated_by_domain", "updated_at"]
+        if publish:
+            self.current_version = base_version
+            self.status = self.Status.PUBLISHED
+            self.enabled = True
+            self.trigger_types = workflow_trigger_types(self.canvas_metadata)
+            fields.extend(("name", "description", "trigger_types", "current_version", "status", "enabled"))
+        self.save(update_fields=fields)
+
     def save(self, *args, **kwargs):
         update_fields = kwargs.get("update_fields")
         if self.current_version == 0:

@@ -1,3 +1,4 @@
+import { cleanLabel, isHidden } from '@/components/ai-page-context/domSnapshot';
 import type { ChartSnapshot } from '@/components/chart-snapshot';
 import type {
   AiContextSection,
@@ -14,23 +15,11 @@ const TABLE_ROW_LIMIT = 10;
 const COUNT_PLACEHOLDER = /已选\s*\d+\s*项/;
 const EMPTY_HINT = /暂无数据|无数据|No [Dd]ata/;
 
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
-
 export const isOpsAnalysisDashboardView = (search = typeof window === 'undefined' ? '' : window.location.search) =>
   new URLSearchParams(search).get('type') === DASHBOARD_TYPE;
 
 export const canvasIdFromSearch = (search = typeof window === 'undefined' ? '' : window.location.search) =>
   new URLSearchParams(search).get('id') || '';
-
-const isHidden = (element: Element | null): boolean => {
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    if (!(node instanceof HTMLElement)) continue;
-    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return true;
-    const display = node.style.display || (typeof getComputedStyle === 'function' ? getComputedStyle(node).display : '');
-    if (display === 'none') return true;
-  }
-  return false;
-};
 
 const widgetShell = (node: Element | null) =>
   node?.closest<HTMLElement>('[data-node-kind="widget"]') || node?.closest<HTMLElement>('.widget');

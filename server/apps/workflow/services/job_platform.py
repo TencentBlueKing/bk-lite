@@ -49,6 +49,12 @@ class JobPlatformExecutor:
             )
         return target_list
 
+    @staticmethod
+    def _submitted_task_id(response, fallback_message: str) -> int:
+        if not response.get("result") or not (response.get("data") or {}).get("task_id"):
+            raise JobPlatformError(str(response.get("message") or fallback_message))
+        return int(response["data"]["task_id"])
+
     def submit(
         self,
         *,
@@ -89,9 +95,7 @@ class JobPlatformExecutor:
             )
             or {}
         )
-        if not response.get("result") or not (response.get("data") or {}).get("task_id"):
-            raise JobPlatformError(str(response.get("message") or "作业平台拒绝了巡检任务"))
-        return int(response["data"]["task_id"])
+        return self._submitted_task_id(response, "作业平台拒绝了巡检任务")
 
     def submit_template(
         self,
@@ -128,9 +132,7 @@ class JobPlatformExecutor:
         if workflow_execution_id not in (None, ""):
             payload["workflow_execution_id"] = str(workflow_execution_id)[:64]
         response = self.client.execute_automation_template(payload, actor_context) or {}
-        if not response.get("result") or not (response.get("data") or {}).get("task_id"):
-            raise JobPlatformError(str(response.get("message") or "作业平台拒绝了模板执行"))
-        return int(response["data"]["task_id"])
+        return self._submitted_task_id(response, "作业平台拒绝了模板执行")
 
     def submit_file_distribute(
         self,
@@ -151,20 +153,7 @@ class JobPlatformExecutor:
             raise JobPlatformError("不支持的作业目标来源")
         if not file_keys:
             raise JobPlatformError("文件分发缺少文件")
-        id_field = "node_id" if target_source == "node_mgmt" else "target_id"
-        target_list = []
-        for node in nodes:
-            source_id = node.get("source_id")
-            if source_id in (None, ""):
-                raise JobPlatformError("作业目标缺少受控引用 ID")
-            target_list.append(
-                {
-                    id_field: str(source_id) if target_source == "node_mgmt" else int(source_id),
-                    "name": str(node.get("name", "")),
-                    "ip": str(node.get("ip", "")),
-                    "os": str(node.get("operating_system") or node.get("os_type") or ""),
-                }
-            )
+        target_list = self._target_list(nodes, target_source)
         actor_context = self._actor_context(actor, team)
         payload = {
             "name": name[:100],
@@ -183,9 +172,7 @@ class JobPlatformExecutor:
         if workflow_execution_id not in (None, ""):
             payload["workflow_execution_id"] = str(workflow_execution_id)[:64]
         response = self.client.execute_automation_file_distribute(payload, actor_context) or {}
-        if not response.get("result") or not (response.get("data") or {}).get("task_id"):
-            raise JobPlatformError(str(response.get("message") or "作业平台拒绝了文件分发任务"))
-        return int(response["data"]["task_id"])
+        return self._submitted_task_id(response, "作业平台拒绝了文件分发任务")
 
     def wait(self, task_id: int, *, team: int, timeout: int, actor: dict[str, Any]) -> dict[str, Any]:
         actor_context = self._actor_context(actor, team)

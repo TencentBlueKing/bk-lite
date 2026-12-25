@@ -20,7 +20,14 @@ assert.match(
 );
 
 for (const pagePath of featureLibraryPages) {
-  const source = readFileSync(pagePath, 'utf8');
+  let source = readFileSync(pagePath, 'utf8');
+  if (!pagePath.endsWith('/soid/page.tsx')) {
+    assert.match(source, /<FingerprintPage\s/);
+    source += readFileSync(
+      'src/app/cmdb/(pages)/assetManage/autoDiscovery/featureLibrary/FingerprintPage.tsx',
+      'utf8'
+    );
+  }
   assert.equal(
     /scroll=\{\{\s*y:\s*['"]calc\(100vh/.test(source),
     false,

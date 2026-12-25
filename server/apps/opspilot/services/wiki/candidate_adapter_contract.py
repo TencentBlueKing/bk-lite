@@ -312,6 +312,7 @@ class KnowledgeCandidateAdapter(Protocol):
         self,
         *,
         conflict_key: BodyConflictKey,
+        incoming: Mapping,
         candidate_body: str,
         build_record_id: int | None,
         generation_id: int,
@@ -360,6 +361,7 @@ class DjangoKnowledgeCandidateAdapter:
         self,
         *,
         conflict_key: BodyConflictKey,
+        incoming: Mapping,
         candidate_body: str,
         build_record_id: int | None,
         generation_id: int,
@@ -368,7 +370,7 @@ class DjangoKnowledgeCandidateAdapter:
     ) -> CandidateHandle:
         """Create a stable non-current candidate compatible with decide_check."""
 
-        from django.db import transaction
+        from django.db import connection, transaction
 
         from apps.opspilot.models import (
             BuildRecord,
@@ -376,7 +378,6 @@ class DjangoKnowledgeCandidateAdapter:
             KnowledgePage,
             Material,
             MaterialVersion,
-            PageVersion,
             WikiGeneration,
             WikiKnowledgeBase,
         )
@@ -392,8 +393,9 @@ class DjangoKnowledgeCandidateAdapter:
             )
             if generation.status not in {"preparing", "ready"}:
                 raise ValueError("body conflict generation must still be preparing or ready")
+            lock_of = ("self",) if connection.vendor == "postgresql" else ()
             page = (
-                KnowledgePage.objects.select_for_update()
+                KnowledgePage.objects.select_for_update(of=lock_of)
                 .select_related("current_version")
                 .get(
                     pk=conflict_key.page_id,
@@ -409,7 +411,7 @@ class DjangoKnowledgeCandidateAdapter:
                     raise ValueError("build record belongs to another generation")
 
             existing = (
-                CheckItem.objects.select_for_update()
+                CheckItem.objects.select_for_update(of=lock_of)
                 .select_related("candidate_version")
                 .filter(
                     knowledge_base=knowledge_base,
@@ -437,38 +439,12 @@ class DjangoKnowledgeCandidateAdapter:
                 }
                 for participant in conflict_key.participants
             ]
-            evidence_material_ids = set(page.evidences.values_list("material_id", flat=True))
-            incoming_participant = next(
-                (participant for participant in conflict_key.participants if participant.material_id not in evidence_material_ids),
-                conflict_key.participants[0],
-            )
-            incoming_material = Material.objects.filter(
-                pk=incoming_participant.material_id,
-                knowledge_base=knowledge_base,
-            ).first()
+            # 冲突键对参与者排序，不能从其顺序推断同一资料的哪一版触发了本次更新。
+            incoming_material = Material.objects.get(pk=incoming["material_id"], knowledge_base=knowledge_base)
             incoming_version = None
-            if incoming_material is not None:
-                incoming_version = (
-                    MaterialVersion.objects.filter(
-                        material=incoming_material,
-                        content_hash=incoming_participant.content_hash,
-                    )
-                    .order_by("-id")
-                    .first()
-                )
-                if incoming_version is None:
-                    current = getattr(incoming_material, "current_version", None)
-                    current_hash = getattr(current, "content_hash", "") or incoming_material.content_hash or ""
-                    if current_hash != incoming_participant.content_hash:
-                        incoming_material = None
+            if incoming["material_version_id"] is not None:
+                incoming_version = MaterialVersion.objects.get(pk=incoming["material_version_id"], material=incoming_material)
 
-            open_ids_before = set(
-                CheckItem.objects.filter(
-                    knowledge_base=knowledge_base,
-                    check_type__in=("cannot_merge", "material_update"),
-                    status="open",
-                ).values_list("id", flat=True)
-            )
             related = {
                 "pages": [page.pk],
                 "build_record_id": build_record_id,
@@ -493,37 +469,9 @@ class DjangoKnowledgeCandidateAdapter:
                 },
                 incoming_material=incoming_material,
                 incoming_material_version=incoming_version,
+                frozen_decision_key=conflict_key.digest,
             )
-            if check.pk in open_ids_before:
-                last = page.page_versions.order_by("-no").first()
-                candidate = PageVersion.objects.create(
-                    page=page,
-                    no=(last.no + 1) if last else 1,
-                    body=candidate_body,
-                    change_type="candidate",
-                    build_record=build_record,
-                    created_in_generation=generation,
-                    is_current=False,
-                    created_by=created_by or "",
-                    meta_snapshot={
-                        "candidate_adapter": "body_conflict_v1",
-                        "conflict_key": conflict_key.digest,
-                        "generation_id": generation.pk,
-                    },
-                )
-                check = CheckItem.objects.create(
-                    knowledge_base=knowledge_base,
-                    check_type="cannot_merge",
-                    status="open",
-                    related=related,
-                    candidate_version=candidate,
-                    suggested_actions=["edit_accept", "keep_current", "use_new"],
-                    decision_key=conflict_key.digest,
-                    created_by=created_by or "",
-                    updated_by=created_by or "",
-                )
-            else:
-                candidate = check.candidate_version
+            candidate = check.candidate_version
             if candidate is None:
                 raise InvalidCandidateHandle("create_candidate returned no body candidate version")
             if candidate.created_in_generation_id not in {None, generation.pk}:
@@ -533,11 +481,6 @@ class DjangoKnowledgeCandidateAdapter:
             candidate.is_current = False
             candidate.save(update_fields=["created_in_generation", "build_record", "is_current", "updated_at"])
 
-            incoming = {
-                "material_id": incoming_participant.material_id,
-                "material_version_id": getattr(incoming_version, "pk", None),
-                "content_hash": incoming_participant.content_hash,
-            }
             context = dict(check.decision_context or {})
             context.update(
                 {
@@ -571,13 +514,11 @@ class DjangoKnowledgeCandidateAdapter:
                     },
                 }
             )
-            check.decision_key = conflict_key.digest
             check.decision_context = context
             check.related = related
             check.candidate_version = candidate
             check.save(
                 update_fields=[
-                    "decision_key",
                     "decision_context",
                     "related",
                     "candidate_version",

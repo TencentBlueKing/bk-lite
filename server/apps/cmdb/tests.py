@@ -3005,22 +3005,22 @@ class CmdbPermissionScopeRegressionTests(SimpleTestCase):
         self.assertEqual(result[2]["permission_instances_map"][result[2]["inst_names"][0]], [])
 
     def test_nats_permission_map_uses_safe_permission_rule_builder(self):
-        from apps.cmdb.nats.nats import _build_nats_permission_map
+        from apps.cmdb.services.context_permission import build_permission_map
 
         user_info = {"team": 1, "user": "alice", "domain": "default", "include_children": True}
         real_user = SimpleNamespace(username="alice", domain="default", group_list=[{"id": 1}, {"id": 2}])
 
         with (
-            patch("apps.cmdb.nats.nats.User.objects.filter") as mock_filter,
-            patch("apps.cmdb.nats.nats._get_authorized_team_ids", return_value=[1, 2]),
-            patch("apps.cmdb.nats.nats.get_permission_rules", return_value={"team": [1], "instance": []}),
+            patch("apps.cmdb.services.context_permission.User.objects.filter") as mock_filter,
+            patch("apps.cmdb.services.context_permission.get_authorized_team_ids", return_value=[1, 2]),
+            patch("apps.cmdb.services.context_permission.get_permission_rules", return_value={"team": [1], "instance": []}),
             patch(
-                "apps.cmdb.nats.nats.CmdbRulesFormatUtil.build_permission_rule_map",
+                "apps.cmdb.services.context_permission.CmdbRulesFormatUtil.build_permission_rule_map",
                 return_value={2: {"permission_instances_map": {DENY_PERMISSION_PLACEHOLDER: []}, "inst_names": [DENY_PERMISSION_PLACEHOLDER]}},
             ) as mock_build,
         ):
             mock_filter.return_value.first.return_value = real_user
-            result = _build_nats_permission_map(user_info)
+            result = build_permission_map(user_info)
 
         mock_build.assert_called_once_with(user_teams=[1, 2], permission_rules={"team": [1], "instance": []}, fallback_team_id=1)
         self.assertEqual(result[2]["inst_names"], [DENY_PERMISSION_PLACEHOLDER])

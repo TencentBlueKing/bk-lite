@@ -1,13 +1,53 @@
 import { describe, expect, it } from 'vitest';
 import type { DataNode as TreeDataNode } from 'antd/lib/tree';
 import {
+  cleanSelectedKeys,
+  filterTreeData,
   filterTreeNode,
+  flattenRoleData,
+  getAllKeys,
+  getAllLeafNodes,
   getAncestorKeys,
+  getDeletableSubtreeKeys,
   getSearchExpandedKeys,
   getSelectableLeafKeys,
+  getSubtreeKeys,
+  isFullySelected,
   resolveLeftExpandedKeys,
   resolveRoleTreeLabel,
 } from '@/app/system-manager/utils/roleTreeUtils';
+
+describe('role transfer bulk selection and removal', () => {
+  const tree: TreeDataNode[] = [{
+    key: 'app', title: 'App', selectable: false, children: [
+      { key: 1, title: 'Personal', selectable: true },
+      { key: 2, title: 'Inherited', selectable: true, disabled: true },
+    ],
+  }];
+
+  it('keeps tree order and selectable roles when collecting keys', () => {
+    expect(getAllKeys(tree)).toEqual(['app', 1, 2]);
+    expect(getSubtreeKeys(tree[0])).toEqual(['app', 1, 2]);
+    expect(flattenRoleData(tree)).toEqual([
+      { key: 1, title: 'Personal' }, { key: 2, title: 'Inherited' },
+    ]);
+    expect(getAllLeafNodes(tree)).toEqual([
+      { key: 1, title: 'Personal' }, { key: 2, title: 'Inherited' },
+    ]);
+  });
+
+  it('retains selected descendants and excludes protected roles from deletion', () => {
+    expect(filterTreeData(tree, ['2'])[0].children?.map((child) => child.key)).toEqual([2]);
+    expect(getDeletableSubtreeKeys(tree[0], ['2'])).toEqual(['app', 1]);
+  });
+
+  it('cleans a partially selected container but keeps complete selection', () => {
+    expect(isFullySelected(tree[0], ['app', '1', 2])).toBe(true);
+    expect(isFullySelected(tree[0], ['app', 1])).toBe(false);
+    expect(cleanSelectedKeys(['app', 1], tree)).toEqual([1]);
+    expect(cleanSelectedKeys(['app', 1, 2], tree)).toEqual(['app', 1, 2]);
+  });
+});
 
 const guestTree: TreeDataNode[] = [
   {

@@ -8,9 +8,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { getCollectorIcon, getPluginConfig } from '../src/app/log/hooks/integration/collectors/catalog';
 import {
   getVectorFileDefaultForm,
   getVectorFileParams
@@ -491,29 +489,14 @@ assert.deepEqual(
 }
 
 {
-  const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
-  const registry = readFileSync(
-    path.join(root, 'src/app/log/hooks/integration/index.tsx'),
-    'utf8'
-  );
-  const kafkaType = readFileSync(
-    path.join(root, 'src/app/log/hooks/integration/collectTypes/kafka.tsx'),
-    'utf8'
-  );
-  const subscribeType = readFileSync(
-    path.join(
-      root,
-      'src/app/log/hooks/integration/collectTypes/kafkaSubscribe.tsx'
-    ),
-    'utf8'
-  );
-  assert.match(registry, /kafka_subscribe:\s*kafkaSubscribeConfig/);
-  assert.match(registry, /kafka:\s*kafkaConfig/);
-  assert.match(kafkaType, /type:\s*'kafka'/);
-  assert.match(kafkaType, /Filebeat/);
-  assert.equal(kafkaType.includes('Vector'), false);
-  assert.match(subscribeType, /type:\s*'kafka_subscribe'/);
-  assert.match(subscribeType, /Vector/);
+  const kafka = getPluginConfig('kafka');
+  const subscription = getPluginConfig('kafka_subscribe');
+  assert.equal(kafka.collect_type, 'kafka');
+  assert.equal(kafka.collector, 'Filebeat');
+  assert.equal(subscription.collect_type, 'kafka_subscribe');
+  assert.equal(subscription.collector, 'Vector');
+  assert.equal(getCollectorIcon('kafka', 'Vector'), 'cc-default_默认');
+  assert.equal(getCollectorIcon('kafka_subscribe', 'Vector'), subscription.icon);
 }
 
 console.log('log-vector-config tests passed: 19 cases');

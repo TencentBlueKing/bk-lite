@@ -1,14 +1,9 @@
 import {
   buildMonitorToCmdbFollowUp,
   type LinkFollowUpOffer,
-} from '@/app/cmdb/utils/systemLinkage';
+} from '@/app/module-link/monitorCmdb';
 import {
-  buildBulkApplyPayload,
-  buildCollectionPolicyBulkConfig,
-  formatTemplateListName,
-  getPrimaryNoticeType,
   getTemplateKey,
-  type BulkConfig,
   type PolicyTemplateItem
 } from '@/app/monitor/(pages)/event/template/templateBulkUtils';
 import type { ClientData } from '@/types';
@@ -18,7 +13,7 @@ export const COLLECTION_POLICY_NAME_PREFIX_FIELD = 'monitor_policy_name_prefix';
 export const COLLECTION_POLICY_ALERT_CENTER_FIELD =
   'monitor_policy_push_alert_center';
 export const COLLECTION_POLICY_CONTROL_WIDTH = 300;
-export const ALERT_CENTER_NATS_METHOD = 'receive_alert_events';
+export const COLLECTION_POLICY_NAME_PREFIX = '接入批量';
 
 const COLLECTION_POLICY_UI_FIELDS = [
   COLLECTION_POLICY_FIELD,
@@ -34,34 +29,6 @@ export const samePluginId = (
   if (right === undefined || right === null || right === '') return false;
   return String(left) === String(right);
 };
-
-export interface PolicyGroupAccessRule {
-  plugin_id?: string | number;
-  collect_type?: string;
-  [key: string]: unknown;
-}
-
-export const isPolicyGroupRuleApplicable = (
-  rule: PolicyGroupAccessRule,
-  pluginId: string | number | null | undefined,
-  collectType?: string | null
-): boolean => {
-  if (pluginId !== undefined && pluginId !== null && pluginId !== '') {
-    return samePluginId(rule.plugin_id, pluginId);
-  }
-  const wanted = String(collectType || '').trim();
-  if (!wanted) return true;
-  return String(rule.collect_type || '').trim() === wanted;
-};
-
-export const filterPolicyGroupRulesForAccess = <T extends PolicyGroupAccessRule>(
-  rules: T[],
-  pluginId: string | number | null | undefined,
-  collectType?: string | null
-): T[] =>
-  rules.filter((rule) =>
-    isPolicyGroupRuleApplicable(rule, pluginId, collectType)
-  );
 
 export const isCustomPolicyTemplate = (item: PolicyTemplateItem): boolean =>
   item.template_type === 'custom';
@@ -141,9 +108,6 @@ export const collectionPolicyHabitValue = (
   push_alert_center: Boolean(pushAlertCenter)
 });
 
-export const shouldSkipPolicyCreate = (selectedKeys: unknown): boolean =>
-  !Array.isArray(selectedKeys) || selectedKeys.length === 0;
-
 export const isCollectionPolicyUiField = (key: string): boolean =>
   COLLECTION_POLICY_UI_FIELDS.includes(
     key as (typeof COLLECTION_POLICY_UI_FIELDS)[number]
@@ -170,126 +134,6 @@ export const resolvePolicyTemplateList = (
 ): PolicyTemplateItem[] => {
   const list = Array.isArray(data) ? data : [];
   return filterTemplatesByPlugin(list as PolicyTemplateItem[], pluginId);
-};
-
-export const selectedPolicyTemplates = (
-  templates: PolicyTemplateItem[],
-  selectedKeys: unknown
-): PolicyTemplateItem[] => {
-  if (!Array.isArray(selectedKeys) || !selectedKeys.length) return [];
-  const keySet = new Set(selectedKeys.map(String));
-  return templates.filter((item) => keySet.has(getTemplateKey(item)));
-};
-
-export const policyTemplateSelectOptions = (
-  templates: PolicyTemplateItem[],
-  groupLabels: { builtin: string; custom: string } = {
-    builtin: '内置',
-    custom: '自定义'
-  }
-): Array<{
-  label: string;
-  options: Array<{ label: string; value: string }>;
-}> => {
-  const builtin = templates.filter((item) => !isCustomPolicyTemplate(item));
-  const custom = templates.filter(isCustomPolicyTemplate);
-  const toOptions = (items: PolicyTemplateItem[]) =>
-    items
-      .map((item) => ({
-        label: formatTemplateListName(item, templates),
-        value: getTemplateKey(item)
-      }))
-      .filter((item) => item.value);
-  const groups: Array<{
-    label: string;
-    options: Array<{ label: string; value: string }>;
-  }> = [];
-  if (builtin.length) {
-    groups.push({ label: groupLabels.builtin, options: toOptions(builtin) });
-  }
-  if (custom.length) {
-    groups.push({ label: groupLabels.custom, options: toOptions(custom) });
-  }
-  return groups;
-};
-
-export const pickAlertCenterChannelIds = (
-  channels: Array<{ id?: string | number; channel_type?: string }>
-): Array<string | number> =>
-  channels
-    .filter(
-      (item) =>
-        item.channel_type === 'nats' &&
-        item.id !== undefined &&
-        item.id !== null &&
-        item.id !== ''
-    )
-    .map((item) => item.id as string | number);
-
-export const mergeNoticeTypeIds = (
-  current: Array<string | number> = [],
-  extra: Array<string | number> = []
-): Array<string | number> => {
-  const merged: Array<string | number> = [];
-  const seen = new Set<string>();
-  for (const id of [...current, ...extra]) {
-    if (id === undefined || id === null || id === '') continue;
-    const key = String(id);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    merged.push(id);
-  }
-  return merged;
-};
-
-export const excludeNoticeTypeIds = (
-  current: Array<string | number> = [],
-  remove: Array<string | number> = []
-): Array<string | number> => {
-  const removeSet = new Set(remove.map(String));
-  return current.filter((id) => !removeSet.has(String(id)));
-};
-
-export const applyPushAlertCenterToNotice = ({
-  pushAlertCenter,
-  noticeTypeIds = [],
-  noticeUsers = [],
-  alertCenterChannelIds = [],
-  channels = []
-}: {
-  pushAlertCenter: boolean;
-  noticeTypeIds?: Array<string | number>;
-  noticeUsers?: string[];
-  alertCenterChannelIds?: Array<string | number>;
-  channels?: Array<{ id: string | number; channel_type?: string }>;
-}): Partial<BulkConfig> => {
-  const nextIds = pushAlertCenter
-    ? mergeNoticeTypeIds(noticeTypeIds, alertCenterChannelIds)
-    : excludeNoticeTypeIds(noticeTypeIds, alertCenterChannelIds);
-  const selectedTypes = channels
-    .filter((item) => nextIds.some((id) => String(id) === String(item.id)))
-    .map((item) => item.channel_type);
-  const onlyNats =
-    selectedTypes.length > 0 && selectedTypes.every((type) => type === 'nats');
-  return {
-    ...(pushAlertCenter ? { notice: true } : {}),
-    notice_type_ids: nextIds,
-    notice_type: getPrimaryNoticeType(nextIds, channels),
-    notice_users: onlyNats ? [] : noticeUsers
-  };
-};
-
-export const buildCollectionPolicyNoticeOverrides = (
-  pushAlertCenter: boolean,
-  channelIds: Array<string | number>
-): Partial<BulkConfig> => {
-  if (!pushAlertCenter || !channelIds.length) return {};
-  return {
-    notice: true,
-    notice_type: 'nats',
-    notice_type_ids: channelIds,
-    notice_users: []
-  };
 };
 
 export const extractCollectInstanceIds = (
@@ -329,37 +173,3 @@ export const resolveAccessCmdbFollowUp = ({
     objectName,
     extractCollectInstanceIds(collectResult, collectParams),
   );
-
-export const buildCollectionPolicyApplyPayload = ({
-  monitorObjectId,
-  templates,
-  instanceIds,
-  namePrefix,
-  pushAlertCenter,
-  alertCenterChannelIds
-}: {
-  monitorObjectId: string | number;
-  templates: PolicyTemplateItem[];
-  instanceIds: string[];
-  namePrefix?: string;
-  pushAlertCenter?: boolean;
-  alertCenterChannelIds?: Array<string | number>;
-}) => {
-  if (!templates.length || !instanceIds.length) return null;
-  const channelIds = alertCenterChannelIds || [];
-  return buildBulkApplyPayload({
-    monitorObjectId,
-    templates,
-    assets: instanceIds.map((instance_id) => ({ instance_id })),
-    config: buildCollectionPolicyBulkConfig(
-      {
-        ...(namePrefix === undefined ? {} : { name_prefix: namePrefix }),
-        ...buildCollectionPolicyNoticeOverrides(
-          Boolean(pushAlertCenter),
-          channelIds
-        )
-      },
-      channelIds.map((id) => ({ id, channel_type: 'nats' }))
-    )
-  });
-};

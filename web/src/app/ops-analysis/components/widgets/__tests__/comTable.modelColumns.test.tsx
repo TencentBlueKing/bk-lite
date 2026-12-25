@@ -99,11 +99,11 @@ describe('ComTable model attribute columns', () => {
     expect(screen.queryByText('运行中')).toBeNull();
   });
 
-  it('keeps headers when the simulated page is empty and prompts before a model is chosen', () => {
+  it('keeps headers and clears stale rows when the selected model is cleared', () => {
     const { rerender } = render(
       <div style={{ width: 900, height: 480 }}>
         <ComTable
-          rawData={{ ...simulatedPayload, items: [], count: 0 }}
+          rawData={simulatedPayload}
           loading={false}
           dataSource={dataSource}
           config={{
@@ -118,7 +118,7 @@ describe('ComTable model attribute columns', () => {
     expect(screen.getByText('实例名称')).toBeTruthy();
     expect(screen.getByText('名称')).toBeTruthy();
     expect(screen.getByText('结果状态')).toBeTruthy();
-    expect(screen.queryByText('请选择模型')).toBeNull();
+    expect(screen.getByText('web-1')).toBeTruthy();
 
     rerender(
       <div style={{ width: 900, height: 480 }}>
@@ -131,7 +131,9 @@ describe('ComTable model attribute columns', () => {
       </div>,
     );
 
-    expect(screen.getByText('请选择模型')).toBeTruthy();
+    expect(screen.queryByText('web-1')).toBeNull();
+    expect(document.querySelector('.ant-table-placeholder')).not.toBeNull();
+    expect(document.querySelector('.ant-table-row')).toBeNull();
     expect(screen.getByText('实例名称')).toBeTruthy();
     expect(screen.getByText('名称')).toBeTruthy();
     expect(screen.getByText('结果状态')).toBeTruthy();

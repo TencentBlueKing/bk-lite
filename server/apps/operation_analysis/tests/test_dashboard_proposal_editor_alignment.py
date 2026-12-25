@@ -571,6 +571,41 @@ def test_timeline_radar_card_node_and_topology_follow_the_editor():
     assert multi["reason"] == "incomplete_widget"
 
 
+def test_editor_required_roles_preserve_missing_order_and_mode_priority():
+    cases = [
+        (
+            "eventTimeline",
+            {"eventTimeline": {"sortOrder": "sideways"}},
+            ["eventTimeline.timeField", "eventTimeline.titleField", "eventTimeline.sortOrder"],
+        ),
+        (
+            "nodeGraph",
+            {"nodeGraphIdentityMode": "unknown"},
+            ["nodeGraphIdentityMode", "nodeGraphSourceField", "nodeGraphTargetField", "nodeGraphValueField"],
+        ),
+        (
+            "multiValue",
+            {},
+            ["multiValue"],
+        ),
+    ]
+    for chart_type, fields, expected in cases:
+        source = {"id": 20, "name": "来源", "chart_type": [chart_type], "fields": [], "params": []}
+        result = prepare_dashboard_proposal(
+            _proposal([{"valueConfig": {"chartType": chart_type, "dataSource": 20, **fields}}]),
+            [source],
+        )
+        assert result["reason"] == "incomplete_widget"
+        assert result["pending"][0]["missing"] == expected
+
+    unknown = prepare_dashboard_proposal(
+        _proposal([{"valueConfig": {"chartType": "eventTimeline", "dataSource": 20, "eventTimeline": {"timeField": "missing"}}}]),
+        [{"id": 20, "name": "事件", "chart_type": ["eventTimeline"], "fields": [{"name": "ts", "type": "time"}], "params": []}],
+    )
+    assert unknown["reason"] == "unknown_field"
+    assert unknown["pending"][0]["fields"] == ["missing"]
+
+
 def test_omitted_filters_stay_absent_and_groups_pass_through():
     brief = _single()
     omitted = prepare_dashboard_proposal(

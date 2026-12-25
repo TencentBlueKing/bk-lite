@@ -1342,9 +1342,7 @@ BaseNodeParams (metaclass=ABCMeta)
   └─ NetworkNodeParams (网络设备)
 
 BaseCollect
-  ├─ HostCollect
-  ├─ DBCollect
-  ├─ MiddlewareCollect
+  ├─ RegisteredCollect（JobCollect 的 HOST、DB、MIDDLEWARE、VM 分派）
   ├─ K8sCollect
   ├─ AliyunCollect
   └─ VmwareCollect
@@ -1357,6 +1355,10 @@ CollectBase (metaclass=ABCMeta)
   ├─ AliyunCollectMetrics
   └─ VmwareCollectMetrics
 ```
+
+`collect_tasks.host.HostCollect`、`collect_tasks.databases.DBCollect` 和
+`collect_tasks.middleware.MiddlewareCollect` 是 `RegisteredCollect` 的旧导入路径，
+现保留为同一类的导出。`CUSTOM_SCRIPT` 仍由 `CustomScriptCollect` 执行。
 
 ---
 

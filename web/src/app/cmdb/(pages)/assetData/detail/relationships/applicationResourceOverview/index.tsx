@@ -1,6 +1,9 @@
 'use client';
 
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   AutoComplete,
@@ -29,7 +32,7 @@ import {
   type NetworkTopologyLink as VisualLink,
   type NetworkTopologyNode as VisualNode,
   type NetworkTopologyNodeStatus,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import StandardEmptyState from '@/components/standard-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
@@ -52,12 +55,12 @@ import {
   type LayerBand,
   type LayerKey,
 } from './layerLayout';
-import { resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import { resolveLayer, resolveRootNode } from '@/components/network-topology/applicationResourceLayer';
 import {
   countSameRowPeerLanes,
   peerLaneIndexByPair,
   peerLanePoints,
-} from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationTopologyPeerLane';
 import {
   centerTopologyNode,
   filterRelationLinks,
@@ -779,27 +782,22 @@ export default function ApplicationResourceOverview({
       : readAppTopoExpandDepth(window.localStorage)
   );
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function bootstrap() {
       setLoading(true);
       try {
-        if (!cancelled) {
+        if (isCurrent()) {
           setSelectedTarget({ id: instUuid, name: instUuid, model_id: modelId });
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     bootstrap();
-    return () => {
-      cancelled = true;
-    };
      
   }, [instUuid, modelId]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function loadApplicationData() {
       if (!selectedTarget) return;
       setHoveredGraphNodeId(null);
@@ -813,7 +811,7 @@ export default function ApplicationResourceOverview({
           selectedTarget.id,
           (topologyData?.nodes || []).map((node: ApplicationResourceNode) => node.id)
         );
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setSelectedTarget((current) =>
           current ? { ...current, name: topologyData?.center?.name || current.name } : current
         );
@@ -826,13 +824,10 @@ export default function ApplicationResourceOverview({
         setTopology(topologyData);
         setResources(resourceRes);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     if (selectedTarget) loadApplicationData();
-    return () => {
-      cancelled = true;
-    };
      
   }, [expandDepth, selectedTarget?.id, selectedTarget?.model_id]);
 
@@ -1556,12 +1551,7 @@ export default function ApplicationResourceOverview({
                     selectedTarget.id,
                     topology.nodes.map((node) => node.id)
                   );
-                  const url = window.URL.createObjectURL(new Blob([blob]));
-                  const link = document.createElement('a');
-                  link.href = url;
-                  link.download = 'application_topology_instances.xlsx';
-                  link.click();
-                  window.URL.revokeObjectURL(url);
+                  triggerDetachedBlobDownload(new Blob([blob]), 'application_topology_instances.xlsx');
                 }}
                 disabled={!topology?.nodes?.length}
               >

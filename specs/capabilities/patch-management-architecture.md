@@ -119,10 +119,11 @@ flowchart TD
 
 相关模块：[[legacy-ard-modules-system-mgmt.md#4. 认证与权限【已实现/已存在】]]
 
-> 证据来源：server/apps/core/backends.py:323-334，server/apps/patch_mgmt/utils/data_permissions.py:6-23，server/apps/patch_mgmt/models/patch_source.py:50-51，server/apps/patch_mgmt/models/patch.py:84-85，server/apps/patch_mgmt/models/patch_target.py:100-101，server/apps/patch_mgmt/models/baseline.py:24-25，server/apps/patch_mgmt/models/governance.py:54-55，server/apps/patch_mgmt/serializers/patch_source.py:111-150，server/apps/patch_mgmt/serializers/patch_target.py:48-60，server/apps/patch_mgmt/serializers/patch_target.py:93-129，server/apps/patch_mgmt/utils/operation_log.py:1-21，server/config/components/minio.py:19-28，server/apps/patch_mgmt/config.py:77-86　|　同步基线：d2769559　|　【已实现】
+> 证据来源：server/apps/core/backends.py:323-334，server/apps/patch_mgmt/services/target_access.py:31-205，server/apps/patch_mgmt/models/patch_source.py:50-51，server/apps/patch_mgmt/models/patch.py:84-85，server/apps/patch_mgmt/models/patch_target.py:100-101，server/apps/patch_mgmt/models/baseline.py:24-25，server/apps/patch_mgmt/models/governance.py:54-55，server/apps/patch_mgmt/serializers/patch_source.py:111-150，server/apps/patch_mgmt/serializers/patch_target.py:48-60，server/apps/patch_mgmt/serializers/patch_target.py:93-129，server/apps/patch_mgmt/utils/operation_log.py:1-21，server/config/components/minio.py:19-28，server/apps/patch_mgmt/config.py:77-86　|　同步基线：d2769559　|　【组织隔离待确认】
 
 ## 已知边界与待确认
 
+- 上文的组织隔离要求及 `patch-management-product.md` 中自定义补丁源的团队校验约定，与当前实现存在差异。补丁源、补丁和基线视图使用 `GlobalSharedResourceMixin`，通过当前团队与功能权限校验后可跨团队查看。目标操作仍由 `TargetAccessScope` 校验。见 `server/apps/patch_mgmt/tests/test_target_rooted_access_views.py` 和 `server/apps/patch_mgmt/tests/test_builtin_patch_sources_views.py`。【待确认】
 - 基线版本管理和历史版本快照未实现。【已确认边界】
 - Windows 评估已将 WSUS 替代关系映射为替代 KB 候选，可由已安装替代 KB 满足要求。【已确认边界】
 - 手工 `.msu` / `.cab` 上传和安装前都要确认它是微软签名的更新包，并且包内 KB 等于这条补丁。对不上则拒绝上传，安装前也不下发。

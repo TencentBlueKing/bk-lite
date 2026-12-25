@@ -1,34 +1,18 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Alert, Form, Input, Spin } from 'antd';
+import React, { useEffect, useMemo } from 'react';
+import { Alert, Form, Input } from 'antd';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import { useTaskForm, getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
+import { initializeAssetTask, restoreAssetTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import {
   CONFIG_FILE_FORM_INITIAL_VALUES,
   PASSWORD_PLACEHOLDER,
 } from '@/app/cmdb/constants/professCollection';
-import {
-  formatTaskValues,
-  buildCredentialPool,
-  normalizeCredentialPool,
-  trimFormString,
-} from '../hooks/formatTaskValues';
+import { buildCredentialPool, normalizeCredentialPool, sshCredential } from '../hooks/formatTaskValues';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import CredentialPoolEditor from './credentialPoolEditor';
 import { resolveCredentialHelp } from './credentialHelp';
-
-interface ConfigFileTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
 
 const MAX_FILE_SIZE_LIMIT = 5 * 1024 * 1024;
 const LINUX_FILE_PATH_RE = /^\/(?!.*\/$)(?!.*[*?]).+/;
@@ -55,17 +39,10 @@ const validateConfigFilePath = (_: unknown, value: string) => {
   return Promise.resolve();
 };
 
-const ConfigFileTask: React.FC<ConfigFileTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const ConfigFileTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
   const { selectedGroup } = useUserInfoContext();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const copyTaskData = useAssetManageStore((state) => state.copyTaskData);
   const { model_id: modelId } = modelItem;
   const initialFormValues = useMemo(
@@ -77,54 +54,24 @@ const ConfigFileTask: React.FC<ConfigFileTaskFormProps> = ({
     [selectedGroup]
   );
 
-  const { form, loading, submitLoading, fetchTaskDetail, formatCycleValue, onFinish } =
-    useTaskForm({
-      modelId,
-      editId,
-      initialValues: initialFormValues,
-      onSuccess,
-      onClose,
-      formatValues: (values) => {
-        const baseData = formatTaskValues({
-          values,
-          baseRef,
-          selectedNode,
-          modelItem,
-          modelId,
-          formatCycleValue,
-        });
+  const task = useCollectionTask(props, {
+    initialValues: initialFormValues,
+    formatValues: (values, baseData) => {
+      const selectedData = baseRef.current?.selectedData;
 
-        const selectedData = baseRef.current?.selectedData;
-
-        return {
-          ...baseData,
-          ip_range: '',
-          instances: selectedData || [],
-          credential: buildCredentialPool(values.credentialPool, (item) => {
-            const credential: Record<string, any> = {};
-            if (item.credential_id) {
-              credential.credential_id = item.credential_id;
-            }
-            const username = trimFormString(item.username);
-            const password = trimFormString(item.password);
-            if (username !== undefined) {
-              credential.username = username;
-            }
-            if (password && password !== PASSWORD_PLACEHOLDER) {
-              credential.password = password;
-            }
-            if (item.port !== undefined && item.port !== null && item.port !== '') {
-              credential.port = item.port;
-            }
-            return credential;
-          }),
-          params: {
-            ...baseData.params,
-            config_file_path: values.configFilePath?.trim(),
-          },
-        };
-      },
-    });
+      return {
+        ...baseData,
+        ip_range: '',
+        instances: selectedData || [],
+        credential: buildCredentialPool(values.credentialPool, sshCredential),
+        params: {
+          ...baseData.params,
+          config_file_path: values.configFilePath?.trim(),
+        },
+      };
+    },
+  });
+  const { form, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
     ...CONFIG_FILE_FORM_INITIAL_VALUES,
@@ -132,89 +79,44 @@ const ConfigFileTask: React.FC<ConfigFileTaskFormProps> = ({
       ...item,
       password: isCopy ? '' : PASSWORD_PLACEHOLDER,
     })),
-    ...getCleanupFormValues(values),
-    ...getCycleFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
-    ip_precheck: Boolean(values.params?.ip_precheck),
+    ...restoreAssetTaskFields(values, isCopy),
     configFilePath: values.params?.config_file_path || '',
   });
 
   useEffect(() => {
-    const initForm = async () => {
-      if (copyTaskData) {
-        const values = copyTaskData;
-        baseRef.current?.initCollectionType(values.instances, 'asset');
-        form.setFieldsValue(buildFormValues(values, true));
-      } else if (editId) {
-        const values = await fetchTaskDetail(editId);
-        if (!values) {
-          return;
-        }
-        baseRef.current?.initCollectionType(values.instances, 'asset');
-        form.setFieldsValue(buildFormValues(values, false));
-      } else {
-        baseRef.current?.initCollectionType([], 'asset');
-        form.setFieldsValue(initialFormValues);
-      }
-    };
-
-    initForm();
+    initializeAssetTask(task, copyTaskData, initialFormValues, buildFormValues);
   }, [modelId, copyTaskData, editId, form, initialFormValues]);
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={initialFormValues}
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseHost')}
+      assetOptionLabel={t('Collection.chooseHost')}
+    >
+      <Alert
+        type="info"
+        showIcon
+        className="mb-4"
+        message={`单文件大小上限 ${MAX_FILE_SIZE_LIMIT / 1024 / 1024} MB，由系统在入库时统一限制，仅支持文本文件采集`}
+      />
+
+      <Form.Item
+        label={t('Collection.configFilePath')}
+        name="configFilePath"
+        rules={[{ validator: validateConfigFilePath }]}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={t('Collection.chooseHost')}
-          assetOptionLabel={t('Collection.chooseHost')}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          <Alert
-            type="info"
-            showIcon
-            className="mb-4"
-            message={`单文件大小上限 ${MAX_FILE_SIZE_LIMIT / 1024 / 1024} MB，由系统在入库时统一限制，仅支持文本文件采集`}
-          />
+        <Input
+          autoComplete="off"
+          placeholder={t('Collection.configFilePathPlaceholder')}
+        />
+      </Form.Item>
 
-          <Form.Item
-            label={t('Collection.configFilePath')}
-            name="configFilePath"
-            rules={[{ validator: validateConfigFilePath }]}
-          >
-            <Input
-              autoComplete="off"
-              placeholder={t('Collection.configFilePathPlaceholder')}
-            />
-          </Form.Item>
-
-          <Form.Item name="credentialPool">
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="config_file"
-              credentialHelp={resolveCredentialHelp(modelItem, t)}
-              editMode={Boolean(editId)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
-    </Spin>
+      <CredentialPoolField
+        task={task}
+        credentialShape="config_file"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

@@ -1,5 +1,8 @@
 import type { ReactNode } from 'react';
 import type { Pagination, TableDataItem } from '@/app/alarm/types/types';
+import type { ThresholdField } from '@/types';
+
+export type { ThresholdField } from '@/types';
 
 export interface MonitorObjectSnapshot {
   monitor_id: string;
@@ -201,12 +204,6 @@ export interface FiltersConfig {
   push_source_ids: string[];
   resource_names: string[];
 }
-export interface ThresholdField {
-  level: string;
-  method: string;
-  value: number | null;
-}
-
 export interface AlertProps {
   objects: ObjectItem[];
   groupObjects?: ObjectItem[];
@@ -415,12 +412,11 @@ export interface EventRawData {
   resource_type: string;
 }
 
-export interface EventItem {
+export interface EventCoreFields {
   id: number;
   start_time: string;
   end_time: string;
   source_name: string;
-  raw_data: EventRawData;
   enrichment?: Record<string, unknown>;
   received_at: string;
   title: string;
@@ -437,10 +433,14 @@ export interface EventItem {
   monitor_id?: string | null;
   cmdb_id?: string | null;
   status: string;
-  assignee: any[];
-  note: string | null;
   value: number;
   source: number;
+}
+
+export interface EventItem extends EventCoreFields {
+  raw_data: EventRawData;
+  assignee: any[];
+  note: string | null;
 }
 
 export interface SearchFilterCondition {

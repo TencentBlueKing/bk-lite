@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import os
 import re
-import threading
-import time
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -13,8 +11,20 @@ from typing import Any, Callable
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.services.skill_channel_aibot_long_connection_media import WecomMediaRejected, upload_wecom_file
 from apps.opspilot.services.skill_channel_im_media import wecom_long_connection_outbound
-from apps.opspilot.services.skill_channel_tool_organization import actor_or_none, incoming_message_is_org_control
-from apps.opspilot.services.user_text_limit import refusal_for_user_text
+from apps.opspilot.services.skill_channel_long_connection import (
+    EMPTY_ANSWER_TEXT,
+    FAILURE_TEXT,
+    LEADER_LOCK_TTL_SECONDS as LEADER_LOCK_TTL_SECONDS,
+    STREAM_DEADLINE_SECONDS as STREAM_DEADLINE_SECONDS,
+    STREAM_FINISH_LEAD_SECONDS as STREAM_FINISH_LEAD_SECONDS,
+    TIMEOUT_TEXT as TIMEOUT_TEXT,
+    UNSUPPORTED_TEXT,
+    WECOM_LEADER_LOCK_KEY as LEADER_LOCK_KEY,
+    LeaderLock,
+    LongConnectionSession,
+    MonotonicClock,
+    TurnRequest,
+)
 from apps.opspilot.utils.enterprise_wechat_aibot_chat_flow_utils import EnterpriseWechatAibotChatFlowUtils
 
 
@@ -30,18 +40,8 @@ def _file_failure_fields(exc: BaseException, default_stage: str) -> tuple[str, s
 
 DEFAULT_LONG_CONNECTION_URL = "wss://openws.work.weixin.qq.com"
 LONG_CONNECTION_URL_ENV = "WECOM_AIBOT_LONG_CONNECTION_URL"
-LEADER_LOCK_KEY = "opspilot:wecom-aibot-long-connection:leader"
-LEADER_LOCK_TTL_SECONDS = 30
-
-TIMEOUT_TEXT = "处理超时，请再发一次"
-UNSUPPORTED_TEXT = "当前仅支持文本消息"
-FAILURE_TEXT = "处理失败，请稍后重试"
-EMPTY_ANSWER_TEXT = "处理完成，但未产生可展示内容"
 FILE_DELIVERY_FAILED_TEXT = "文件发送失败，请稍后重试或联系管理员"
 
-STREAM_DEADLINE_SECONDS = 10 * 60
-# 留出发送结束帧的时间。
-STREAM_FINISH_LEAD_SECONDS = 30
 HEARTBEAT_SECONDS = 30
 
 NON_TEXT_MSGTYPES = frozenset({"image", "file", "voice", "video", "mixed"})
@@ -57,13 +57,6 @@ IMAGE_DELIVERY_FAILED_TEXT = "图片发送失败，请稍后重试"
 FILE_SENT_LOG_TEMPLATE = "event=wecom_aibot_long_connection_file_sent channel_id=%s"
 FILE_FAILED_LOG_TEMPLATE = "event=wecom_aibot_long_connection_file_failed channel_id=%s failed_stage=%s error_type=%s error_code=%s error_msg=%s"
 FILE_NOTICE_FAILED_LOG_TEMPLATE = "event=wecom_aibot_long_connection_file_notice_failed channel_id=%s failed_stage=notify error_type=%s"
-
-_RENEW_LOCK_SCRIPT = """
-if redis.call("get", KEYS[1]) == ARGV[1] then
-    return redis.call("expire", KEYS[1], ARGV[2])
-end
-return 0
-"""
 
 
 def long_connection_url() -> str:
@@ -94,68 +87,10 @@ def long_connection_credentials(config: dict[str, Any] | None) -> tuple[str, str
     return bot_id, secret
 
 
-class LeaderLock:
-    """Redis 锁选出唯一持有者。只有持锁进程建立连接并续期。"""
-
-    def __init__(self, redis, token: str, *, key: str = LEADER_LOCK_KEY, ttl_seconds: int = LEADER_LOCK_TTL_SECONDS):
-        self.redis = redis
-        self.token = token
-        self.key = key
-        self.ttl_seconds = ttl_seconds
-
-    def acquire_or_renew(self) -> bool:
-        if self.redis is None:
-            return False
-        if self.held():
-            return self.renew()
-        return bool(self.redis.set(self.key, self.token, nx=True, ex=self.ttl_seconds))
-
-    def held(self) -> bool:
-        if self.redis is None:
-            return False
-        current = self.redis.get(self.key)
-        if isinstance(current, bytes):
-            current = current.decode("utf-8")
-        return current == self.token
-
-    def renew(self) -> bool:
-        if self.redis is None:
-            return False
-        renewed = self.redis.eval(self._script(), 1, self.key, self.token, self.ttl_seconds)
-        return bool(renewed)
-
-    @staticmethod
-    def _script() -> str:
-        return _RENEW_LOCK_SCRIPT
-
-
-class AnswerRequest:
-    """一轮智能体执行。取消后后续 publish/finish/fail 不再改企微消息。"""
-
-    def __init__(self, session: WecomAibotConnection, turn: Turn):
-        self.session = session
-        self.turn = turn
-        self.channel = session.channel
-        self.user_message = turn.user_message
-        self.external_user_id = turn.external_user_id
-        self.session_id = turn.session_id
-        self.cancelled = False
-
+class AnswerRequest(TurnRequest):
     @property
     def wiki_sender_id(self) -> str:
         return (self.external_user_id or "").strip()
-
-    def publish(self, text: str) -> None:
-        self.session.note_generated(self.turn, text or "")
-
-    def finish(self) -> None:
-        self.session.complete_turn(self.turn)
-
-    def add_generated_file(self, filename: str, content: bytes) -> None:
-        self.session.note_file(self.turn, filename, content)
-
-    def fail(self, message: str | None = None) -> None:
-        self.session.fail_turn(self.turn, message)
 
 
 @dataclass
@@ -183,16 +118,14 @@ class LiveConnection:
     last_ping_at: float = 0
 
 
-class WecomAibotConnection:
+class WecomAibotConnection(LongConnectionSession):
     """一条企微长连接上的入站帧与流式回覆。"""
 
+    reply_finished_log = REPLY_FINISHED_LOG_TEMPLATE
+
     def __init__(self, channel, transport, agent_runner: Callable[[AnswerRequest], None], clock=None):
-        self.channel = channel
+        super().__init__(channel, agent_runner, clock)
         self.transport = transport
-        self.agent_runner = agent_runner
-        self.clock = clock or _MonotonicClock()
-        self._lock = threading.Lock()
-        self._turns: dict[str, Turn] = {}
 
     def send_subscribe(self, bot_id: str, secret: str) -> None:
         self.transport.send_json(
@@ -228,28 +161,6 @@ class WecomAibotConnection:
             return None
         self._start_text_turn(body, req_id)
         return None
-
-    def tick(self) -> None:
-        now = self.clock.now()
-        with self._lock:
-            for turn in list(self._turns.values()):
-                self._apply_deadline(turn, now)
-
-    def note_generated(self, turn: Turn, text: str) -> None:
-        with self._lock:
-            if turn.closed or (turn.request and turn.request.cancelled):
-                return
-            turn.generated = text
-
-    def note_file(self, turn: Turn, filename: str, content: bytes) -> None:
-        if not isinstance(content, bytes) or not content:
-            return
-        with self._lock:
-            if turn.closed or (turn.request and turn.request.cancelled):
-                return
-            if any(existing == filename for existing, _content in turn.files):
-                return
-            turn.files.append((filename, content))
 
     def complete_turn(self, turn: Turn) -> None:
         files: list[tuple[str, bytes]] = []
@@ -298,40 +209,11 @@ class WecomAibotConnection:
                 started_at=now,
             )
             request = AnswerRequest(self, turn)
-            turn.request = request
-            self._turns[session_key] = turn
-            refusal = None
-            if not incoming_message_is_org_control(self.channel, actor_or_none(self.channel, turn.external_user_id), turn.user_message):
-                refusal = refusal_for_user_text(turn.user_message)
-                if refusal:
-                    turn.closed = True
-                    self._turns.pop(turn.session_key, None)
-                else:
-                    self._persist_user(turn)
+            refusal = self._register_locked(request)
         if refusal:
             self._send_final(turn, refusal)
             return
         self.agent_runner(request)
-
-    def _interrupt_locked(self, turn: Turn) -> None:
-        if turn.request is not None:
-            turn.request.cancelled = True
-        turn.closed = True
-        self._turns.pop(turn.session_key, None)
-        logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "interrupted")
-
-    def _apply_deadline(self, turn: Turn, now: float) -> None:
-        if turn.closed:
-            return
-        if now - turn.started_at < STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS:
-            return
-        if turn.request is not None:
-            turn.request.cancelled = True
-        turn.closed = True
-        self._send_final(turn, TIMEOUT_TEXT)
-        self._persist_assistant(turn, TIMEOUT_TEXT)
-        self._turns.pop(turn.session_key, None)
-        logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "timeout")
 
     def _reply_unsupported(self, req_id: str) -> None:
         turn = Turn(
@@ -446,22 +328,6 @@ class WecomAibotConnection:
         except Exception as exc:
             logger.warning(FILE_NOTICE_FAILED_LOG_TEMPLATE, self.channel.id, type(exc).__name__)
 
-    def _persist_user(self, turn: Turn) -> None:
-        from apps.opspilot.models import SkillConversationMessage
-        from apps.opspilot.services.skill_channel_chat_service import append_message, get_or_create_conversation
-
-        conversation = get_or_create_conversation(self.channel, turn.external_user_id, turn.session_id or None)
-        append_message(conversation, SkillConversationMessage.ROLE_USER, turn.user_message)
-
-    def _persist_assistant(self, turn: Turn, content: str) -> None:
-        from apps.opspilot.models import SkillConversationMessage
-        from apps.opspilot.services.skill_channel_chat_service import append_message, get_or_create_conversation
-        from apps.opspilot.services.skill_memory_service import maybe_schedule_skill_memory_write
-
-        conversation = get_or_create_conversation(self.channel, turn.external_user_id, turn.session_id or None)
-        append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
-        maybe_schedule_skill_memory_write(conversation)
-
 
 class WecomAibotLongConnectionLeader:
     """一个进程维护全部长连接。未持锁时不建立连接。"""
@@ -472,7 +338,7 @@ class WecomAibotLongConnectionLeader:
         self.lock = lock
         self.opener = opener
         self.agent_runner = agent_runner
-        self.clock = clock or _MonotonicClock()
+        self.clock = clock or MonotonicClock()
         self.url = url if url is not None else long_connection_url()
         self._live: dict[str, LiveConnection] = {}
         self._desired: dict[str, tuple[Any, str]] = {}
@@ -621,11 +487,6 @@ def redis_client_from_env():
     import redis
 
     return redis.Redis.from_url(url, decode_responses=True)
-
-
-class _MonotonicClock:
-    def now(self) -> float:
-        return time.monotonic()
 
 
 def _conversation_identity(body: dict[str, Any]) -> tuple[str, str]:

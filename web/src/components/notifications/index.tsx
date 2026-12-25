@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { Badge, Popover, Tabs, Empty, Spin, Modal, Tooltip, Typography, message } from 'antd';
 import { BellOutlined, DeleteOutlined, CheckCircleOutlined, DownOutlined, UpOutlined } from '@ant-design/icons';
@@ -119,12 +120,9 @@ const Notifications = () => {
 
   const handleDelete = (id: number, e: React.MouseEvent) => {
     e.stopPropagation();
-    const modalInstance: ReturnType<typeof Modal.confirm> = Modal.confirm({
+    const modalInstance: ReturnType<typeof Modal.confirm> = confirmCentered(t, {
       title: t('common.delConfirm'),
       content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         modalInstance.update({
           cancelButtonProps: { disabled: true }
@@ -144,12 +142,9 @@ const Notifications = () => {
       message.warning(t('common.noUnreadNotifications'));
       return;
     }
-    const modalInstance: ReturnType<typeof Modal.confirm> = Modal.confirm({
+    const modalInstance: ReturnType<typeof Modal.confirm> = confirmCentered(t, {
       title: t('common.markAllAsReadConfirm'),
       content: t('common.markAllAsReadCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         modalInstance.update({
           cancelButtonProps: { disabled: true }

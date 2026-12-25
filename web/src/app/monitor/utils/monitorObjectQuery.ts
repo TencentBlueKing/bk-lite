@@ -1,3 +1,4 @@
+import { MODULE_OBJECT_QUERY_PARAM } from '@/app/module-link/monitorAssetLink';
 import { findByMonitorId, toMonitorIdString } from '@/app/monitor/utils/monitorIds';
 import {
   isCloudFamilySidebarType,
@@ -5,7 +6,7 @@ import {
 } from '@/app/monitor/utils/monitorObject';
 
 export const VIEW_OBJECT_QUERY_PARAM = 'object_id';
-export const MODULE_OBJECT_QUERY_PARAM = 'objId';
+export { MODULE_OBJECT_QUERY_PARAM };
 export const LAST_MONITOR_OBJECT_STORAGE_KEY = 'bk-lite.monitor.lastObjectId';
 
 type SearchParamsLike = Pick<URLSearchParams, 'get' | 'toString'>;

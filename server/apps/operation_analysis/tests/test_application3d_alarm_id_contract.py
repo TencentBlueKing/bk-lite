@@ -8,7 +8,6 @@ from rest_framework.test import APIRequestFactory, force_authenticate
 import apps.cmdb.services.instance  # noqa: F401  INSTALL_APPS 需含 cmdb
 import apps.monitor.models  # noqa: F401  INSTALL_APPS 需含 monitor
 import apps.node_mgmt.models  # noqa: F401  INSTALL_APPS 需含 node_mgmt（monitor.apps.ready → nats.monitor）
-
 from apps.operation_analysis.serializers.scene_widget_serializers import (
     Application3DAlarmDetailRequestSerializer,
     Application3DMetricRequestSerializer,
@@ -59,11 +58,11 @@ def _render(response):
 
 def _patch_service(monkeypatch, handler):
     monkeypatch.setattr(
-        "apps.operation_analysis.views.scene_widget_view.Application3DQueryService.alarm_detail",
+        "apps.operation_analysis.services.application3d.query_service.Application3DQueryService.alarm_detail",
         handler,
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.views.scene_widget_view.Application3DQueryService.metric_series",
+        "apps.operation_analysis.services.application3d.query_service.Application3DQueryService.metric_series",
         handler,
     )
 
@@ -166,3 +165,20 @@ def test_canonical_alarm_id_reaches_service_as_digit_string(monkeypatch):
             assert payload["result"] is True
             assert payload["data"]["alarmId"] == "7"
         assert seen == ["7", "7"]
+
+
+def test_application3d_without_either_source_validates_before_reporting_source_failure(monkeypatch):
+    for missing in ("apps.cmdb", "apps.monitor"):
+        monkeypatch.setattr("django.apps.apps.is_installed", lambda name: name != missing)
+        for action, data in (
+            ("application3d_wall", {}),
+            ("application3d_application_detail", {"application_id": APPLICATION_ID}),
+            ("application3d_architecture", {"application_id": APPLICATION_ID}),
+            ("application3d_alarm_detail", _payload("42")),
+            ("application3d_metric", _payload("42")),
+        ):
+            view = SceneWidgetViewSet.as_view({"post": action})
+            response = view(_post_request("/", data))
+            assert response.status_code == 502
+            assert response.data == {"code": "source_failure", "detail": "source_failure"}
+            assert view(_post_request("/", {"unexpected": True})).status_code == 400

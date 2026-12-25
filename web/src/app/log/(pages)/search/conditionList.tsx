@@ -1,5 +1,7 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -31,11 +33,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const { getLogCondition, delLogCondition } = useLogApi();
     const [visible, setVisible] = useState<boolean>(false);
     const [title, setTitle] = useState<string>('');
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [tableData, setTableData] = useState<TimeLineItem[]>([]);
     const [confirmLoading, setConfirmLoading] = useState(false);
@@ -43,12 +41,9 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const [appliedSearch, setAppliedSearch] = useState<string>('');
 
     const columns: ColumnItem[] = [
-      {
-        title: t('common.name'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('common.name'), {
         width: 350,
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',

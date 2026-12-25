@@ -6,16 +6,16 @@ from kubernetes import client
 from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
-from apps.core.logger import opspilot_logger as logger
 
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
+from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, prepare_context
 
 _DEFAULT_EVENT_HOURS = 24
 _MAX_EVENT_HOURS = 168
 
 
-@tool()
+@point_tool
 def trace_service_chain(service_name, namespace, instance_name=None, config: RunnableConfig = None):  # noqa: C901
     """
     追踪Service调用链，从Service → Endpoint → Pod，定位流量异常
@@ -57,9 +57,6 @@ def trace_service_chain(service_name, namespace, instance_name=None, config: Run
     - 此工具只检查配置和状态，不检查网络策略和DNS
     - 如需网络诊断，配合 check_network_policies_blocking 使用
     """
-    config, err = prepare_point_instance(config, instance_name)
-    if err:
-        return err
     prepare_context(config)
 
     try:
@@ -222,7 +219,7 @@ def trace_service_chain(service_name, namespace, instance_name=None, config: Run
         return json.dumps({"error": f"追踪服务链路失败: {str(e)}", "service_name": service_name, "namespace": namespace})
 
 
-@tool()
+@point_tool
 def get_resource_events_timeline(resource_type, resource_name, namespace, hours: int = 24, instance_name=None, config: RunnableConfig = None):
     """
     获取资源的事件时间线，追溯问题演变过程
@@ -266,9 +263,6 @@ def get_resource_events_timeline(resource_type, resource_name, namespace, hours:
     - 发现OOM事件 → 使用 check_oom_events 专项检查
     - 发现调度失败 → 使用 diagnose_pending_pod_issues 诊断
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     hours = coerce_int(hours, _DEFAULT_EVENT_HOURS, lo=1, hi=_MAX_EVENT_HOURS)
 

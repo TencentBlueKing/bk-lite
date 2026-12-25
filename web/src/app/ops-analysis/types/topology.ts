@@ -3,6 +3,9 @@ import { DirItem } from './index';
 import type { ParamItem } from './dataSource';
 import type {
   ValueConfig,
+  NodeGraphFieldConfig,
+  NumericUnitFieldConfig,
+  TopNFieldConfig,
   FilterValue,
   UnifiedFilterDefinition,
   TableConfig,
@@ -331,7 +334,7 @@ export interface ToolbarProps {
 }
 
 // ViewConfig 表单值类型
-export interface ViewConfigFormValues {
+export interface ViewConfigFormValues extends NodeGraphFieldConfig, NumericUnitFieldConfig, TopNFieldConfig {
   name: string;
   description?: string;
   chartType?: string;
@@ -342,22 +345,9 @@ export interface ViewConfigFormValues {
   dataSourceParams?: ParamItem[];
   filterBindings?: FilterBindings;
   selectedFields?: string[];
-  topNLabelField?: string;
-  topNValueField?: string;
   topNScalarFields?: Array<{ field: string; label?: string }>;
-  barMode?: 'relative' | 'absolute';
-  barMax?: number;
   displayLimit?: number;
   sortByValue?: boolean;
-  nodeGraphIdentityMode?: 'ip' | 'service';
-  nodeGraphSourceField?: string;
-  nodeGraphTargetField?: string;
-  nodeGraphValueField?: string;
-  nodeGraphTargetPortField?: string;
-  unit?: string;
-  unitId?: string;
-  conversionFactor?: number;
-  decimalPlaces?: number;
   gaugeMin?: number;
   gaugeMax?: number;
   gaugeShape?: 'semicircle' | 'circle';
@@ -371,7 +361,7 @@ export interface ViewConfigFormValues {
 }
 
 // 节点配置表单值类型
-export interface NodeConfigFormValues {
+export interface NodeConfigFormValues extends NodeGraphFieldConfig, NumericUnitFieldConfig, TopNFieldConfig {
   name?: string;
   description?: string;
   logoType?: 'default' | 'custom';
@@ -387,16 +377,7 @@ export interface NodeConfigFormValues {
   dataSourceParams?: ParamItem[];
   filterBindings?: FilterBindings;
   builtinNamespaceId?: number;
-  topNLabelField?: string;
-  topNValueField?: string;
   topNScalarFields?: Array<{ field: string; label?: string }>;
-  barMode?: 'relative' | 'absolute';
-  barMax?: number;
-  nodeGraphIdentityMode?: 'ip' | 'service';
-  nodeGraphSourceField?: string;
-  nodeGraphTargetField?: string;
-  nodeGraphValueField?: string;
-  nodeGraphTargetPortField?: string;
   width?: number;
   height?: number;
   backgroundColor?: string;
@@ -411,11 +392,7 @@ export interface NodeConfigFormValues {
   nameColor?: string;
   nameFontSize?: number;
   textDirection?: 'top' | 'bottom' | 'left' | 'right';
-  unit?: string;
-  unitId?: string;
   valueMappings?: import('@/app/ops-analysis/utils/valueMapping').ValueMapping[];
-  conversionFactor?: number;
-  decimalPlaces?: number;
   thresholdColors?: Array<{
     value: string;
     color: string;

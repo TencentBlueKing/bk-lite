@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
+from apps.core.module_push_contract import LINK_CONFLICT
 from apps.monitor.models import CollectConfig, MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorPlugin, MonitorPluginConfigTemplate
 from apps.monitor.services.module_ingest import CMDB_MODEL_TO_MONITOR_OBJECT, DEFAULT_HOST_COLLECT_MODULES, MonitorModuleIngestService
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
 
 
 @pytest.fixture
@@ -2586,3 +2586,45 @@ def test_same_ip_push_does_not_reattach_when_any_host_config_is_live(host_object
     assert MonitorInstance.objects.filter(is_deleted=False).count() == 1
     assert CollectConfig.objects.get(id=cpu.id).executor_node_removed is True
     mock_collect_apply.assert_not_called()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("source", ["node_mgmt", "cmdb", "cmdb_with_credential"])
+@pytest.mark.parametrize("by_identity", [True, False])
+def test_ingest_conflict_is_read_only_and_has_bounded_log(host_object, mock_collect_apply, mocker, source, by_identity):
+    existing = MonitorInstance.objects.create(
+        id="owned", name="original", monitor_object=host_object, node_id="other" if by_identity else "requested",
+        ip="10.0.0.1", cloud_region_id=1, is_active=True,
+    )
+    if not by_identity:
+        MonitorInstance.objects.create(id="cmdb", name="other", monitor_object=host_object, cmdb_id="77", is_active=True)
+    logger = mocker.patch("apps.monitor.services.module_ingest.logger")
+    params = _params(
+        source_module="node_mgmt" if source == "node_mgmt" else "cmdb",
+        source_id="77",
+        link_ids={"node_id": "requested", "cmdb_id": "77"},
+        raw={"name": "LOG_SENTINEL", "credential": {"username": "synthetic"} if source == "cmdb_with_credential" else {}},
+        allow_credential_create=source == "cmdb_with_credential",
+    )
+    result = MonitorModuleIngestService.ingest(params)
+    assert result["id"] == existing.id
+    assert result["conflict"] == LINK_CONFLICT
+    assert not any(result[key] for key in ("created", "updated", "claimed", "skipped", "ignored"))
+    existing.refresh_from_db()
+    assert existing.name == "original"
+    assert not existing.cmdb_id
+    mock_collect_apply.assert_not_called()
+    if by_identity:
+        logger.warning.assert_called_once_with(
+            "[MonitorModuleIngest] link_conflict identity existing_node_id=%s incoming_node_id=%s instance_id=%s", "other", "requested", "owned"
+        )
+        expected = "[MonitorModuleIngest] link_conflict identity existing_node_id=other incoming_node_id=requested instance_id=owned"
+    else:
+        logger.warning.assert_called_once_with(
+            "[MonitorModuleIngest] link_conflict node_id=%s cmdb_id=%s by_node=%s by_cmdb=%s", "requested", "77", "owned", "cmdb"
+        )
+        expected = "[MonitorModuleIngest] link_conflict node_id=requested cmdb_id=77 by_node=owned by_cmdb=cmdb"
+    template, *args = logger.warning.call_args.args
+    assert template % tuple(args) == expected
+    assert "LOG_SENTINEL" not in str(logger.method_calls)
+    logger.exception.assert_not_called()

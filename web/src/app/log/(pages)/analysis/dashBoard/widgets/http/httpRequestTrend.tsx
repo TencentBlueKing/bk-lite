@@ -1,36 +1,14 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
+import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea, createVerticalBarGradient } from '../chartStyle';
 
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
-
-const formatCompactNumber = (value: number): string => {
-  if (!isFinite(value)) return '--';
-
-  const absValue = Math.abs(value);
-  if (absValue >= 1_000_000) {
-    return `${trimTrailingZeros((value / 1_000_000).toFixed(absValue >= 10_000_000 ? 1 : 2))}M`;
-  }
-  if (absValue >= 1_000) {
-    return `${trimTrailingZeros((value / 1_000).toFixed(absValue >= 100_000 ? 0 : 1))}k`;
-  }
-  return Number.isInteger(value)
-    ? String(value)
-    : trimTrailingZeros(value.toFixed(2));
-};
-
-interface HttpRequestTrendProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const HttpRequestTrend: React.FC<HttpRequestTrendProps> = ({
+const HttpRequestTrend: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

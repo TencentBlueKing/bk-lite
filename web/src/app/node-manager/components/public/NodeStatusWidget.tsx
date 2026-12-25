@@ -1,17 +1,18 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Badge, Button, Spin, Table, Tag, Tooltip } from 'antd';
-import {
-  DesktopOutlined,
-  ReloadOutlined,
-} from '@ant-design/icons';
+import useLatestRef from '@/hooks/useLatestRef';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import { RefreshAction } from '@/components/refresh-icon-button';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { Badge, Table, Tag, Tooltip } from 'antd';
+import { DesktopOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useNodeApi from '@/app/node-manager/api/useNodeApi';
-import { listNodeHostedCollectors } from '@/app/node-manager/utils/collectorConfig';
+import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
 import {
   collectorStatusI18nKey,
   collectorStatusTagColor,
@@ -21,7 +22,7 @@ import {
   resolveSidecarStatusMessage,
   summarizeCollectorStatuses,
 } from '@/app/node-manager/utils/nodeStatusDisplay';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 
 export interface NodeStatusWidgetProps {
   nodeId: string;
@@ -69,28 +70,23 @@ interface NodeStatusPayload {
 
 const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getNodeList } = useNodeApi();
-  const getNodeListRef = useRef(getNodeList);
-  getNodeListRef.current = getNodeList;
+  const getNodeListRef = useLatestRef(getNodeList);
   const [node, setNode] = useState<NodeStatusPayload | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'node-manager.cloudregion.node.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     const id = String(nodeId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setNode(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     getNodeListRef
       .current({
         page: 1,
@@ -99,33 +95,17 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           id: [{ lookup_expr: 'exact', value: id }],
         },
       })
-      .then((data: { items?: NodeStatusPayload[] }) => {
-        if (cancelled) return;
+      .then(guard((data: { items?: NodeStatusPayload[] }) => {
         const item = data?.items?.[0] || null;
         if (!item) {
-          setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
+          widget.setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
           setNode(null);
           return;
         }
         setNode(item);
-      })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'node-manager.cloudregion.node.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [nodeId, reloadKey]);
 
   const { controller: controllerInfo, collectors: collectorVersions } = useMemo(
@@ -172,10 +152,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
   }, [hostedCollectors, collectorVersions]);
 
   const columns = useMemo(() => [
-    {
-      title: t('node-manager.cloudregion.node.collector'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('node-manager.cloudregion.node.collector'), {
       width: 180,
       render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <div className="flex flex-col gap-0.5">
@@ -189,22 +166,16 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           ) : null}
         </div>
       ),
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('node-manager.cloudregion.node.status'), {
       width: 110,
       render: (_: unknown, record: (typeof collectorRows)[number]) => (
         <Tag color={record.tagColor} className="m-0 text-xs">
           {t(record.i18nKey)}
         </Tag>
       ),
-    },
-    {
-      title: t('node-manager.cloudregion.node.version'),
-      dataIndex: 'version',
-      key: 'version',
+    }),
+    tableColumn('version', t('node-manager.cloudregion.node.version'), {
       width: 130,
       render: (_: unknown, record: (typeof collectorRows)[number]) => {
         if (!record.version) {
@@ -229,11 +200,8 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
         );
       },
-    },
-    {
-      title: t('node-manager.cloudregion.node.runningStatus'),
-      dataIndex: 'message',
-      key: 'message',
+    }),
+    tableColumn('message', t('node-manager.cloudregion.node.runningStatus'), {
       render: (_: unknown, record: (typeof collectorRows)[number]) => {
         const isAbnormal =
           record.tagColor === 'error' || record.tagColor === 'warning';
@@ -255,25 +223,11 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
         );
       },
-    },
+    }),
   ], [collectorRows, t]);
 
-  if (loading && !node) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-  if (error || !node) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (!node || error) {
+    return widget.renderStatus({ pending: loading && !node });
   }
 
   const onlineKey = nodeOnlineI18nKey(node.active);
@@ -355,13 +309,12 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
           </div>
 
           <div className="flex items-center gap-2">
-            <Tooltip title={t('common.refresh')}>
-              <Button
-                size="small"
-                icon={<ReloadOutlined spin={loading} />}
-                onClick={() => setReloadKey((current) => current + 1)}
-              />
-            </Tooltip>
+            <RefreshAction
+              label={t('common.refresh')}
+              size="small"
+              loading={loading}
+              onClick={widget.retry}
+            />
           </div>
         </div>
       </div>

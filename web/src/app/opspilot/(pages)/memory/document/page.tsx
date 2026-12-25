@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import { useIntl } from 'react-intl';
 import { Alert, Button, Pagination, Spin, message } from 'antd';
@@ -51,12 +52,11 @@ export default function MemoryDocumentPage() {
 
   const fetchPage = boundMemoryId === memoryId ? page : 1;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!memoryId) {
       setMemory(null);
       return;
     }
-    let cancelled = false;
     setLoading(true);
     const offset = memoryDocumentPageOffset(fetchPage);
 
@@ -79,26 +79,19 @@ export default function MemoryDocumentPage() {
 
     load()
       .then((res) => {
-        if (!cancelled && res) {
+        if (isCurrent() && res) {
           setMemory(res);
           pageBodyRef.current?.scrollTo({ top: 0 });
         }
       })
       .catch((error) => {
         console.error(error);
-        if (!cancelled) {
+        if (isCurrent()) {
           setMemory(null);
           message.error(t('common.fetchFailed'));
         }
       })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setLoading(false); }));
   }, [memoryId, fetchPage, reloadNonce]);
 
   useEffect(() => {

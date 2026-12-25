@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import job_logger as logger
 from apps.core.utils import viewset_utils
+from apps.core.utils.drf_response import drf_error
 from apps.core.utils.module_scope import client_id_from_module
 from apps.core.utils.platform_scope import bypasses_write_guard
 from apps.core.utils.time_util import get_crontab_next_runs
@@ -313,9 +314,8 @@ class ScheduledTaskViewSet(AuthViewSet):
             # 获取执行目标
             target_list = instance.target_list or []
             if not target_list:
-                return Response(
-                    {"error": job_message(request, "error.no_execution_targets", "No execution targets configured")},
-                    status=status.HTTP_400_BAD_REQUEST,
+                return drf_error(
+                    job_message(request, "error.no_execution_targets", "No execution targets configured"), status=status.HTTP_400_BAD_REQUEST
                 )
             blocked = unconfigured_manual_message_for(instance.target_source, target_list)
             if blocked:
@@ -339,30 +339,26 @@ class ScheduledTaskViewSet(AuthViewSet):
                 check_result = DangerousChecker.check_command(script_content, team)
                 if not check_result.can_execute:
                     forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
-                    return Response(
-                        {
-                            "error": job_message(
-                                request,
-                                "error.dangerous_command_intercepted",
-                                "Script contains high-risk commands and was blocked: {rules}",
-                                rules=", ".join(forbidden_rules),
-                            )
-                        },
+                    return drf_error(
+                        job_message(
+                            request,
+                            "error.dangerous_command_intercepted",
+                            "Script contains high-risk commands and was blocked: {rules}",
+                            rules=", ".join(forbidden_rules),
+                        ),
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             if instance.job_type == JobType.FILE_DISTRIBUTION and instance.target_path:
                 check_result = DangerousChecker.check_path(instance.target_path, team)
                 if not check_result.can_execute:
                     forbidden_rules = [r["rule_name"] for r in check_result.forbidden]
-                    return Response(
-                        {
-                            "error": job_message(
-                                request,
-                                "error.dangerous_path_intercepted",
-                                "Target path is high-risk and was blocked: {rules}",
-                                rules=", ".join(forbidden_rules),
-                            )
-                        },
+                    return drf_error(
+                        job_message(
+                            request,
+                            "error.dangerous_path_intercepted",
+                            "Target path is high-risk and was blocked: {rules}",
+                            rules=", ".join(forbidden_rules),
+                        ),
                         status=status.HTTP_400_BAD_REQUEST,
                     )
 
@@ -398,14 +394,12 @@ class ScheduledTaskViewSet(AuthViewSet):
         }
         task_func = task_func_map.get(instance.job_type)
         if task_func and not dispatch_celery_task(task_func, execution):
-            return Response(
-                {
-                    "error": job_message(
-                        request,
-                        "error.scheduler_unavailable",
-                        "Task scheduling service is temporarily unavailable; try again later",
-                    )
-                },
+            return drf_error(
+                job_message(
+                    request,
+                    "error.scheduler_unavailable",
+                    "Task scheduling service is temporarily unavailable; try again later",
+                ),
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
@@ -532,9 +526,8 @@ class ScheduledTaskViewSet(AuthViewSet):
         cron_expression = request.data.get("cron_expression", "").strip()
 
         if not cron_expression:
-            return Response(
-                {"error": job_message(request, "error.cron_expression_required", "cron_expression is required")},
-                status=status.HTTP_400_BAD_REQUEST,
+            return drf_error(
+                job_message(request, "error.cron_expression_required", "cron_expression is required"), status=status.HTTP_400_BAD_REQUEST
             )
 
         try:

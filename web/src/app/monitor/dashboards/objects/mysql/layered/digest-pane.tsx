@@ -1,15 +1,15 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
-import KeywordSearch from '@/components/keyword-search';
-import { mergeChartSeries } from '../../../shared/utils/chart-data';
+import { useEffect, useMemo, useState } from 'react';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import type { EntityTableRow } from '../../host/entity-series';
 import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entity-table';
 import TableCsvExportButton from '../../host/layered/table-csv-export';
-import { GrayTabEmptyState, ProDashLoading, ProSection, ThinTimeSeries, proChromeClass } from '../../host/layered/pro-chrome';
+import { ProSection, proChromeClass } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
 import { HOST_SERIES_COLOR } from '../../host/config';
+import { DigestTabFill, DigestToolbar, DigestTrend, columnSortOrder, compareNumber, csvHost, matchesQuery, readColumnSort, sameSort, sortDigestRows, type ColumnSort } from '../../common/database-digest-table';
+export { sortDigestRows } from '../../common/database-digest-table';
 import {
   formatAverageLatency,
   formatCallCount,
@@ -40,17 +40,6 @@ const WAIT_TITLE_KEYS: Record<WaitColumn, MysqlCategoryCopyKey> = {
   timeMs: 'columnWaitTime'
 };
 
-const trendData = (points: Array<{ time: number; value: number }> | undefined, label: string) => (
-  mergeChartSeries([{
-    key: 'value',
-    label,
-    data: (points || [])
-      .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
-      .map((point) => ({ time: point.time, value1: point.value }))
-  }])
-);
-
-/** 表内空态按文案高度走。不要套趋势卡的 min-height，否则表底被撑出一块空白。 */
 const emptyCopy = (copy: {
   title: string;
   hint?: string;
@@ -74,12 +63,6 @@ const statementLabel = (key: StatementColumn, row: MysqlStatementRow) => {
   if (key === 'calls') return formatCallCount(row.calls);
   if (key === 'avgSeconds') return formatAverageLatency(row.avgSeconds);
   return formatCallCount(row.rowsExamined);
-};
-
-const compareNumber = (left: number | null | undefined, right: number | null | undefined) => {
-  const a = left == null || !Number.isFinite(left) ? Number.NEGATIVE_INFINITY : left;
-  const b = right == null || !Number.isFinite(right) ? Number.NEGATIVE_INFINITY : right;
-  return a - b;
 };
 
 const statementEntities = (rows: readonly MysqlStatementRow[]): EntityTableRow[] => (
@@ -131,30 +114,7 @@ const waitEntities = (rows: readonly MysqlWaitEventRow[]): EntityTableRow[] => (
   })
 );
 
-const matchesQuery = (value: string, query: string) => (
-  !query || value.toLowerCase().includes(query)
-);
-
 type DashText = Parameters<typeof mysqlCategoryText>[0];
-type ColumnSort = { key: string; order: 'ascend' | 'descend' } | null;
-
-/** 缺数沉底：与主机表一样把 null 当作最小，降序时落在最后。相等时保持 ia 的次级顺序。 */
-export const sortDigestRows = <T,>(
-  rows: readonly T[],
-  sort: ColumnSort,
-  read: (row: T, key: string) => number | string | null | undefined
-): T[] => {
-  if (!sort) return [...rows];
-  const factor = sort.order === 'ascend' ? 1 : -1;
-  return [...rows].sort((left, right) => {
-    const a = read(left, sort.key);
-    const b = read(right, sort.key);
-    if (typeof a === 'string' || typeof b === 'string') {
-      return factor * String(a ?? '').localeCompare(String(b ?? ''));
-    }
-    return factor * compareNumber(typeof a === 'number' ? a : null, typeof b === 'number' ? b : null);
-  });
-};
 
 const statementSortValue = (row: MysqlStatementRow, key: string) => (
   key === 'sql' ? row.sql || '' : row[key as StatementColumn]
@@ -163,23 +123,6 @@ const statementSortValue = (row: MysqlStatementRow, key: string) => (
 const waitSortValue = (row: MysqlWaitEventRow, key: string) => (
   key === 'name' ? row.name || '' : row[key as WaitColumn]
 );
-
-const columnSortOrder = (key: string, sort: ColumnSort) => (
-  sort?.key === key ? sort.order : null
-);
-
-const sameSort = (current: ColumnSort, next: ColumnSort): ColumnSort => (
-  current?.key === next?.key && current?.order === next?.order ? current : next
-);
-
-const readColumnSort = (
-  sorter: { columnKey?: React.Key; order?: 'ascend' | 'descend' | null }
-    | readonly { columnKey?: React.Key; order?: 'ascend' | 'descend' | null }[]
-): ColumnSort => {
-  const current = Array.isArray(sorter) ? sorter[0] : sorter;
-  if (!current?.order || current.columnKey == null) return null;
-  return { key: String(current.columnKey), order: current.order };
-};
 
 const statementTableColumns = (
   t: DashText,
@@ -218,95 +161,6 @@ const waitTableColumnsOf = (
   render: (entity: EntityTableRow) => entity.labels[key] || '--',
   csvValue: (entity: EntityTableRow) => entity.labels[key] || '--'
 }));
-
-
-function TableSearch({
-  value,
-  onChange,
-  placeholder
-}: {
-  value: string;
-  onChange: (value: string) => void;
-  placeholder: string;
-}) {
-  return (
-    <KeywordSearch
-      live
-      allowClear
-      size="small"
-      value={value}
-      placeholder={placeholder}
-      aria-label={placeholder}
-      onChange={(event) => onChange(event.target.value)}
-      onSearch={onChange}
-      className="w-60 max-w-full"
-    />
-  );
-}
-
-const csvHost = (instanceName: string) => instanceName.trim() || 'mysql';
-
-function TabFill({
-  loading,
-  title,
-  hint,
-  actionLabel,
-  onAction
-}: {
-  loading: boolean;
-  title: string;
-  hint?: string;
-  actionLabel?: string;
-  onAction?: () => void;
-}) {
-  if (loading) {
-    return (
-      <div className={`${proChromeClass.kpiCard} ${proChromeClass.kpiCardLoading}`} data-digest-state="loading">
-        <ProDashLoading />
-      </div>
-    );
-  }
-  return (
-    <GrayTabEmptyState
-      title={title}
-      hint={hint}
-      actionLabel={actionLabel}
-      onAction={onAction}
-    />
-  );
-}
-
-/** 主机磁盘挂载点短图：绘图区 160px，通栏，不另做第三套图壳。 */
-function MountTrend({
-  title,
-  unit,
-  points,
-  legendLabel,
-  color,
-  loading,
-  emptyText
-}: {
-  title: string;
-  unit: 'ms' | 'counts';
-  points?: Array<{ time: number; value: number }>;
-  legendLabel: string;
-  color: string;
-  loading?: boolean;
-  emptyText: string;
-}) {
-  return (
-    <div className={host.diskMountChart}>
-      <ThinTimeSeries
-        title={title}
-        unit={unit}
-        loading={loading}
-        data={trendData(points, legendLabel)}
-        legends={[{ label: legendLabel, color }]}
-        emptyText={emptyText}
-      />
-    </div>
-  );
-}
 
 interface StatementPaneProps {
   rows: readonly MysqlStatementRow[];
@@ -356,7 +210,8 @@ export function StatementPane({
   const hasRows = rows.length > 0;
   if (!hasRows) {
     return (
-      <TabFill
+      <DigestTabFill
+        loadingAttribute="data-digest-state"
         loading={loading}
         title={mysqlCategoryText(t, queryFailed ? 'digestQueryFailedTitle' : 'emptyStatementsTitle')}
         hint={mysqlCategoryText(t, queryFailed ? 'digestQueryFailedHint' : 'emptyStatementsHint')}
@@ -373,7 +228,7 @@ export function StatementPane({
   return (
     <div className={pro.chartStack}>
       <ProSection title={mysqlCategoryText(t, 'trend')}>
-      <MountTrend
+      <DigestTrend
         title={selected?.sql || mysqlCategoryText(t, 'statementTrend')}
         unit={rows.some((row) => row.totalTimeMs != null) ? 'ms' : 'counts'}
         points={selected?.trend}
@@ -401,21 +256,15 @@ export function StatementPane({
         }}
         emptyText={emptyCopy({ title: mysqlCategoryText(t, 'noMatch') })}
         toolbar={(
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-            <TableSearch
-              value={sqlQuery}
-              onChange={setSqlQuery}
-              placeholder={mysqlCategoryText(t, 'searchSql')}
-            />
-            <div className="ml-auto">
-              <TableCsvExportButton
-                host={csvHost(instanceName)}
-                slug="statements"
-                columns={columns}
-                rows={entities}
-              />
-            </div>
-          </div>
+          <DigestToolbar
+            query={sqlQuery}
+            onQueryChange={setSqlQuery}
+            placeholder={mysqlCategoryText(t, 'searchSql')}
+            hostName={csvHost(instanceName, 'mysql')}
+            slug="statements"
+            columns={columns}
+            rows={entities}
+          />
         )}
       />
       </ProSection>
@@ -480,11 +329,12 @@ export function WaitPane({
   const waitTableColumns = waitTableColumnsOf(t, rows, waitSort);
   const relatedTableRows = statementEntities(relatedOrdered);
   const relatedTableColumns = statementTableColumns(t, relatedRows, relatedSort);
-  const exportHost = csvHost(instanceName);
+  const exportHost = csvHost(instanceName, 'mysql');
   const hasRows = rows.length > 0;
   if (!hasRows) {
     return (
-      <TabFill
+      <DigestTabFill
+        loadingAttribute="data-digest-state"
         loading={loading}
         title={mysqlCategoryText(t, queryFailed ? 'digestQueryFailedTitle' : 'emptyWaitsTitle')}
         hint={mysqlCategoryText(t, queryFailed ? 'digestQueryFailedHint' : 'emptyWaitsHint')}
@@ -514,7 +364,7 @@ export function WaitPane({
   return (
     <div className={pro.chartStack}>
       <ProSection title={mysqlCategoryText(t, 'trend')}>
-      <MountTrend
+      <DigestTrend
         title={selected?.name || ''}
         unit="ms"
         points={selected?.trend}
@@ -539,21 +389,15 @@ export function WaitPane({
         }}
         emptyText={emptyCopy({ title: mysqlCategoryText(t, 'noMatch') })}
         toolbar={(
-          <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-            <TableSearch
-              value={eventQuery}
-              onChange={setEventQuery}
-              placeholder={mysqlCategoryText(t, 'searchWait')}
-            />
-            <div className="ml-auto">
-              <TableCsvExportButton
-                host={exportHost}
-                slug="waits"
-                columns={waitTableColumns}
-                rows={waitTableRows}
-              />
-            </div>
-          </div>
+          <DigestToolbar
+            query={eventQuery}
+            onQueryChange={setEventQuery}
+            placeholder={mysqlCategoryText(t, 'searchWait')}
+            hostName={exportHost}
+            slug="waits"
+            columns={waitTableColumns}
+            rows={waitTableRows}
+          />
         )}
       />
       </ProSection>

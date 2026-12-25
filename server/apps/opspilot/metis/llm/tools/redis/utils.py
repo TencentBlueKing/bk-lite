@@ -1,34 +1,45 @@
 import json
-from typing import Any, Dict, Sequence
+from functools import partial
+from typing import Any, Callable, Dict, Optional, Sequence
 
+from langchain_core.runnables import RunnableConfig
+from redis.exceptions import RedisError
 
-def ensure_json_serializable(value: Any) -> Any:
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    if isinstance(value, bytes):
-        try:
-            return value.decode("utf-8")
-        except UnicodeDecodeError:
-            return value.hex()
-    if isinstance(value, dict):
-        return {str(k): ensure_json_serializable(v) for k, v in value.items()}
-    if isinstance(value, (list, tuple, set)):
-        return [ensure_json_serializable(item) for item in value]
-    return str(value)
+from apps.opspilot.metis.llm.tools.common import tool_response as _response
+from apps.opspilot.metis.llm.tools.common.client_tool import client_tools
+from apps.opspilot.metis.llm.tools.common.credentials import CredentialItem, NormalizedCredentials, execute_with_credentials
+from apps.opspilot.metis.llm.tools.redis.connection import build_redis_normalized_from_runnable
+
+build_success_response = _response.build_success_response
+ensure_json_serializable = _response.ensure_json_serializable
 
 
 def safe_json_dumps(value: Any) -> str:
     return json.dumps(ensure_json_serializable(value), ensure_ascii=False)
 
 
-def build_success_response(data: Any, **kwargs: Any) -> Dict[str, Any]:
-    response = {"success": True, "data": ensure_json_serializable(data)}
-    response.update({key: ensure_json_serializable(val) for key, val in kwargs.items()})
-    return response
-
-
 def build_error_response(error: Any, error_type: str = "redis_error") -> Dict[str, Any]:
     return {"success": False, "error": str(error), "error_type": error_type}
+
+
+def run_redis(
+    config: Optional[RunnableConfig],
+    instance_name: Optional[str],
+    instance_id: Optional[str],
+    connect: Callable[[CredentialItem], Any],
+    operation: Callable[[Any], Any],
+    error_type: str = "redis_error",
+    normalize: Callable[..., NormalizedCredentials] = build_redis_normalized_from_runnable,
+) -> Any:
+    normalized = normalize(config, instance_name, instance_id)
+
+    def execute(item: CredentialItem) -> Any:
+        try:
+            return operation(connect(item))
+        except (RedisError, ValueError) as error:
+            return build_error_response(error, error_type=error_type)
+
+    return execute_with_credentials(normalized, execute)
 
 
 def truncate_sequence(items: Sequence[Any], max_items: int = 100) -> Dict[str, Any]:
@@ -57,3 +68,8 @@ def require_confirm(confirm: bool, operation: str):
     if confirm:
         return None
     return build_error_response(f"Operation '{operation}' requires confirm=True", error_type="confirmation_required")
+
+
+def redis_tools(connect, *, normalize=build_redis_normalized_from_runnable):
+    target = (("instance_name", Optional[str]), ("instance_id", Optional[str]), ("config", RunnableConfig))
+    return client_tools(partial(run_redis, normalize=normalize), connect, target, require_confirm)

@@ -1,4 +1,5 @@
 import React from 'react';
+import { Button, Tooltip, type ButtonProps, type TooltipProps } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 
@@ -39,3 +40,18 @@ const RefreshIconButton: React.FC<RefreshIconButtonProps> = ({
 };
 
 export default RefreshIconButton;
+
+type RefreshActionProps = Omit<ButtonProps, 'loading' | 'icon' | 'children'> & {
+  loading: boolean;
+  label: string;
+  trigger?: TooltipProps['trigger'];
+};
+
+/** 仅旋转图标，能否再次点击由调用方的 disabled 决定。 */
+export function RefreshAction({ label, trigger, loading, ...button }: RefreshActionProps) {
+  return (
+    <Tooltip title={label} trigger={trigger}>
+      <Button {...button} icon={<ReloadOutlined spin={loading} />} />
+    </Tooltip>
+  );
+}

@@ -17,8 +17,21 @@ from django.db import transaction
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.numeric import int_or_default
+from apps.core.utils.projection import pick_attrs
+from apps.module_link.dashboard_intent import user_utterance
+# 旧版 OpsPilot 仍直接读取再次确认新建的匹配规则。
+from apps.operation_analysis.services.dashboard_origin import _RESTATE_CREATE_RE as _RESTATE_CREATE_RE
+from apps.operation_analysis.services.dashboard_origin import explicit_create as _explicit_create
+from apps.operation_analysis.services.dashboard_origin import (
+    origin_decision,
+    specified_origin_matches,
+    utterance_selects_source,
+    utterance_supplies_origin,
+)
+from apps.operation_analysis.services.dashboard_origin import is_confirm as _is_confirm
 from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDER, is_sensitive_field_name
-from apps.operation_analysis.services.dashboard_proposal_service import displayable_query, user_utterance, utterance_supplies_origin
+from apps.operation_analysis.services.dashboard_proposal_service import displayable_query
 
 _LEDGER_SALT = "operation_analysis.dashboard_data_origin.v1"
 _LEDGER_MAX_AGE = 12 * 60 * 60
@@ -83,10 +96,7 @@ _MISSING_ORDER = (
     "rest_api",
     "namespace",
 )
-_CONFIRM_RE = re.compile(r"^(确认(保存)?|好的?|可以|同意|保存|是|yes|ok|就按这个|按这个保存)[。.!！]?$", re.I)
 _CANCEL_RE = re.compile(r"^(?:(?:请|帮我|那|先)?(?:停止|取消|算了|停下|不要了|先别动)(?:吧|啊|了)?|不用了|不要(?:保存)?|先不要|否|不)[。.!！]?$")
-_DATASOURCE_OBJECT_RE = re.compile(r"(?:新增|新建|添加|另建|单独建|再建|建一条|建一个).{0,24}(?:数据源|连接)")
-_RESTATE_CREATE_RE = re.compile(r"^(?:另建一条|单独建(?:一条)?|单独新建|(?:仍然|还是|仍要|还要)?要?(?:单独|另)?(?:新建|新增|再建)(?:一条)?)[。.!！]?$")
 _ACCEPT_OFFER_RE = re.compile(
     r"^(?:是的?[，,])?(?:新增|新建|添加|要新增|同意新增|同意|需要新增|可以新增|要|是|好的?|可以|行|yes|ok)[。.!！]?$",
     re.I,
@@ -334,18 +344,6 @@ def _clear_stage(state) -> None:
     state["collected"] = {}
 
 
-def _explicit_create(text: str, state: dict | None = None) -> bool:
-    """新增的对象是数据源或连接。上一轮刚请用户再说明一次新建时，短回复也算。"""
-    raw = str(text or "")
-    if any(phrase in raw for phrase in ("不要新增", "不用新增", "不要新建", "不用新建", "不新建")):
-        return False
-    if _DATASOURCE_OBJECT_RE.search(raw):
-        return True
-    if state and state.get("phase") == "disclosed" and _RESTATE_CREATE_RE.fullmatch(raw.strip()):
-        return True
-    return False
-
-
 def _accepts_offer(text: str) -> bool:
     return bool(_ACCEPT_OFFER_RE.fullmatch(str(text or "").strip()))
 
@@ -444,8 +442,6 @@ def _model_origin_must_not_ask(text: str, state: dict, sources) -> bool:
     raw = str(text or "")
     if state.get("phase") in _PHASES or _explicit_create(raw, state) or utterance_supplies_origin(raw):
         return False
-    from apps.operation_analysis.services.dashboard_proposal_service import specified_origin_matches
-
     return specified_origin_matches(raw, [_origin_brief(source) for source in sources]) is None
 
 
@@ -453,71 +449,35 @@ def _chosen_reusable(text: str, reusable, state: dict | None = None):
     """明确要新建时，不把原话里的名称当成改选已有源。"""
     if not reusable or _explicit_create(text, state):
         return None
-    from apps.operation_analysis.services.dashboard_proposal_service import utterance_selects_source
-
     briefs = [_origin_brief(source) for _, source in reusable]
     selected = utterance_selects_source(text, briefs)
     if selected is not None:
         return selected
     if _USE_EXISTING_RE.search(text):
-        unique = _unique_sources(reusable)
+        unique = _unique_sources(source for _, source in reusable)
         if len(unique) == 1:
             return briefs[0]
         return "several"
     return None
 
 
-def _when_several(text, grouped, sources, state, actor, team_id, secrets):
-    """多条都能表达时先选定或直接配置。对上了但原话没圈中时仍让用户选，不说成没有。"""
+def _multiple_source_decision(text, grouped, sources):
+    """同一查询有多个候选时，只返回原话所选范围；响应和状态由调用方处理。"""
     if not any(len(matches) > 1 for matches in grouped):
-        return None, grouped
-    from apps.operation_analysis.services.dashboard_proposal_service import origin_decision
-
+        return None, grouped, []
     decision = origin_decision(text, text, [_origin_brief(source) for source in sources])
     if decision["status"] in {"selected", "single"} and decision.get("selected"):
         selected_id = decision["selected"]["id"]
         narrowed = [[source for source in matches if source.id == selected_id] or matches for matches in grouped]
-        return None, narrowed
-    if decision["status"] == "vague":
-        _clear_stage(state)
-        pool = _unique_sources([(None, source) for matches in grouped for source in matches])
-        return (
-            _emit(
-                state,
-                actor,
-                team_id,
-                action="configure",
-                message="没有指定具体来源。直接配置，不要让用户选数据源。没有保存。",
-                choices=[_choice(source) for source in pool],
-                secrets=secrets,
-            ),
-            grouped,
-        )
-    listed = []
-    seen = set()
+        return None, narrowed, []
     pool = [source for matches in grouped for source in matches]
+    if decision["status"] == "vague":
+        return "configure", grouped, pool
     if decision["status"] == "wait" and decision.get("matches"):
-        matched_ids = {item.get("id") for item in decision.get("matches") or []}
+        matched_ids = {item.get("id") for item in decision["matches"]}
         if matched_ids:
             pool = [source for source in pool if source.id in matched_ids] or pool
-    for source in pool:
-        if source.id in seen:
-            continue
-        seen.add(source.id)
-        listed.append(_choice(source))
-    _clear_stage(state)
-    return (
-        _emit(
-            state,
-            actor,
-            team_id,
-            action="choose",
-            message="有多条数据源都能表达。选定后再配，没有保存。",
-            choices=listed,
-            secrets=secrets,
-        ),
-        grouped,
-    )
+    return "choose", grouped, pool
 
 
 def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=None, edit_state_too_long=False) -> dict:
@@ -577,10 +537,26 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             edit_state_too_long,
         )
 
+    def prompt_sources(action, candidates):
+        _clear_stage(state)
+        return _emit(
+            state,
+            actor,
+            team_id,
+            action=action,
+            message=(
+                "没有指定具体来源。直接配置，不要让用户选数据源。没有保存。"
+                if action == "configure"
+                else "有多条数据源都能表达。选定后再配，没有保存。"
+            ),
+            choices=[_choice(source) for source in _unique_sources(candidates)],
+            secrets=secrets,
+        )
+
     grouped = [_express(source_type, intent, query, sources, namespace) for query in queries]
-    several, grouped = _when_several(text, grouped, sources, state, actor, team_id, secrets)
-    if several is not None:
-        return several
+    action, grouped, candidates = _multiple_source_decision(text, grouped, sources)
+    if action:
+        return prompt_sources(action, candidates)
 
     reusable = []
     pending = []
@@ -591,16 +567,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             pending.append(query)
     picked = _chosen_reusable(text, reusable, state)
     if picked == "several":
-        _clear_stage(state)
-        return _emit(
-            state,
-            actor,
-            team_id,
-            action="choose",
-            message="有多条数据源都能表达。选定后再配，没有保存。",
-            choices=[_choice(source) for source in _unique_sources(reusable)],
-            secrets=secrets,
-        )
+        return prompt_sources("choose", (source for _, source in reusable))
     if isinstance(picked, dict):
         wanted = picked.get("id")
         pairs = [(query, source) for query, source in reusable if source.id == wanted]
@@ -612,7 +579,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             action="reuse",
             message="使用已有数据源，没有新增。",
             widgets=[_reuse_widget(query, source) for query, source in pairs],
-            sources=[_public_source(source) for source in _unique_sources(pairs)],
+            sources=[_public_source(source) for source in _unique_sources(source for _, source in pairs)],
             secrets=secrets,
         )
     force = creating
@@ -628,7 +595,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             team_id,
             action="disclose",
             message=message,
-            choices=[_choice(source) for source in _unique_sources(reusable)],
+            choices=[_choice(source) for source in _unique_sources(source for _, source in reusable)],
             secrets=secrets,
         )
     if force and reusable:
@@ -663,7 +630,7 @@ def _plan(text, intent, state, actor, team_id, group_ids, editing_dashboard_id=N
             action="reuse",
             message="使用已有数据源，没有新增。",
             widgets=widgets,
-            sources=[_public_source(source) for source in _unique_sources(reusable)],
+            sources=[_public_source(source) for source in _unique_sources(source for _, source in reusable)],
             secrets=secrets,
         )
 
@@ -695,10 +662,7 @@ def _saved_screen_or_report_uses(source_id: int) -> bool:
 def _plan_revision(
     text, intent, queries, sources, state, actor, team_id, namespace, secrets, failed_id, editing_dashboard_id=None, edit_state_too_long=False
 ) -> dict:
-    try:
-        failed_id = int(failed_id)
-    except (TypeError, ValueError):
-        failed_id = None
+    failed_id = int_or_default(failed_id)
     source = next((item for item in sources if item.id == failed_id), None)
     if source is None:
         state["staged"] = None
@@ -852,9 +816,7 @@ def _write(plan, actor, team_id) -> dict:
     if connection_row is not None:
         connections.append(
             {
-                "id": connection_row.id,
-                "name": connection_row.name,
-                "connection_type": connection_row.connection_type,
+                **pick_attrs(connection_row, "id", "name", "connection_type"),
                 "created": bool(spec and spec.get("created_now")),
                 "address": _address_text(connection_row.connection_type, _decrypt(connection_row.config or {})),
             }
@@ -1036,9 +998,7 @@ def _stage_connection(source_type, intent, pending, team_id):
     config = _connection_config(source_type, intent, pending)
     if existing is not None:
         return {
-            "id": existing.id,
-            "name": existing.name,
-            "connection_type": existing.connection_type,
+            **pick_attrs(existing, "id", "name", "connection_type"),
             "config": _redact(_decrypt(existing.config or {})),
             "address_key": list(key),
         }
@@ -1053,37 +1013,26 @@ def _stage_connection(source_type, intent, pending, team_id):
 
 
 def _stage_source(source_type, intent, query, connection, namespace, reserved_names=None) -> dict:
-    overrides = {}
-    query_config = {}
+    overrides = _query_overrides(source_type, intent, query) if source_type == "rest_api" else {}
+    query_config = _query_config_of(source_type, query)
     connection_config = {}
     params = []
     rest_api = ""
     namespace_ids = []
     if source_type in {"mysql", "postgresql"}:
-        sql = str(query.get("sql") or "").strip()
-        query_config = {"sql": sql}
+        sql = query_config["sql"]
         database = str(query.get("database") or _db_address(intent).get("database") or "")
         base = str((connection or {}).get("config", {}).get("database") or "")
         if database and database != base:
             overrides = {"database": database}
         fields = _explicit_fields(query) or _sql_fields(sql)
     elif source_type == "elasticsearch":
-        query_config = {"body": query.get("body")}
         index = str(query.get("index") or _es_index(intent) or "")
         base = str((connection or {}).get("config", {}).get("index") or "")
         if index and index != base:
             overrides = {"index": index}
         fields = _explicit_fields(query)
     elif source_type == "rest_api":
-        path = str(query.get("path") or "").strip()
-        overrides = {"path": path}
-        if query.get("method"):
-            overrides["method"] = str(query.get("method")).upper()
-        query_config = {}
-        if query.get("response_path"):
-            query_config["response_path"] = query.get("response_path")
-        if isinstance(query.get("body"), dict):
-            query_config["body"] = query.get("body")
         fields = _explicit_fields(query)
     elif source_type == "prometheus":
         connection_config = {"url": _url_address(intent).rstrip("/")}
@@ -1130,25 +1079,17 @@ def _stage_update(source, query) -> dict:
     source_type = source.source_type
     overrides = dict(source.connection_overrides or {})
     query_config = dict(source.query_config or {})
-    if source_type in {"mysql", "postgresql"}:
-        query_config = {"sql": str(query.get("sql") or "").strip()}
-        fields = _explicit_fields(query) or _sql_fields(query_config["sql"])
-    elif source_type == "elasticsearch":
-        query_config = {"body": query.get("body")}
-        fields = _explicit_fields(query) or _schema_names(source)
+    if source_type in {"mysql", "postgresql", "elasticsearch"}:
+        query_config = _query_config_of(source_type, query)
     elif source_type == "rest_api":
         if query.get("path"):
             overrides["path"] = str(query.get("path")).strip()
         if query.get("method"):
             overrides["method"] = str(query.get("method")).upper()
-        query_config = dict(query_config)
-        if query.get("response_path"):
-            query_config["response_path"] = query.get("response_path")
-        if isinstance(query.get("body"), dict):
-            query_config["body"] = query.get("body")
-        fields = _explicit_fields(query) or _schema_names(source)
-    else:
-        fields = _explicit_fields(query) or _schema_names(source)
+        query_config.update(_query_config_of(source_type, query))
+    fields = _explicit_fields(query)
+    if not fields:
+        fields = _sql_fields(query_config["sql"]) if source_type in {"mysql", "postgresql"} else _schema_names(source)
     charts = _charts(source_type, query, fields)
     return {
         "mode": "update",
@@ -2150,10 +2091,7 @@ def _db_address(intent) -> dict:
     if not database:
         database = str(intent.get("database") or "").strip() or _query_field(intent, "database")
     if port not in (None, ""):
-        try:
-            port = int(port)
-        except (TypeError, ValueError):
-            port = None
+        port = int_or_default(port)
     return {"host": host, "port": port, "database": database}
 
 
@@ -2313,15 +2251,15 @@ def _origin_brief(source) -> dict:
     }
 
 
-def _unique_sources(pairs):
+def _unique_sources(sources):
     seen = set()
-    sources = []
-    for _, source in pairs:
+    unique = []
+    for source in sources:
         if source.id in seen:
             continue
         seen.add(source.id)
-        sources.append(source)
-    return sources
+        unique.append(source)
+    return unique
 
 
 def _ordered(missing) -> list[str]:
@@ -2336,10 +2274,6 @@ def _ordered(missing) -> list[str]:
 def _ask_message(missing) -> str:
     labels = [_MISSING_LABELS.get(item, item) for item in missing]
     return f"还缺{'、'.join(labels)}。不会猜测，也没有保存。"
-
-
-def _is_confirm(text: str) -> bool:
-    return bool(_CONFIRM_RE.fullmatch(text.strip()))
 
 
 def _is_cancel(text: str) -> bool:
@@ -2419,10 +2353,7 @@ def _collect_datasource_ids(node, found=None) -> set[int]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in _CANVAS_ID_KEYS:
-                try:
-                    parsed = int(value)
-                except (TypeError, ValueError):
-                    parsed = 0
+                parsed = int_or_default(value, 0)
                 if parsed > 0:
                     found.add(parsed)
             else:

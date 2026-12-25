@@ -1,3 +1,4 @@
+import { bindDelete, bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   AvailableInstance,
@@ -18,17 +19,13 @@ export const useUserSyncApi = () => {
     return normalizeUserSyncList(response);
   }
 
-  async function createSyncSource(data: Partial<UserSyncSource>): Promise<UserSyncSource> {
-    return await post('/system_mgmt/user_sync_source/', data);
-  }
+  const createSyncSource = bindPost<Partial<UserSyncSource>, UserSyncSource>(post, '/system_mgmt/user_sync_source/');
 
   async function updateSyncSource(id: number, data: Partial<UserSyncSource>): Promise<UserSyncSource> {
     return await put(`/system_mgmt/user_sync_source/${id}/`, data);
   }
 
-  async function deleteSyncSource(id: number): Promise<void> {
-    return await del(`/system_mgmt/user_sync_source/${id}/`);
-  }
+  const deleteSyncSource = bindDelete<number, void>(del, '/system_mgmt/user_sync_source/');
 
   async function getAvailableInstances(): Promise<AvailableInstance[]> {
     return await get('/system_mgmt/integration_instance/available_instances/', {
@@ -36,13 +33,11 @@ export const useUserSyncApi = () => {
     });
   }
 
-  async function getDepartmentOptions(params: {
+  const getDepartmentOptions = bindQuery<{
     integration_instance: number;
     current_root_department_id?: string;
     department_id_type?: string;
-  }): Promise<UserSyncDepartmentOptions> {
-    return await get('/system_mgmt/user_sync_source/department_options/', { params });
-  }
+  }, UserSyncDepartmentOptions>(get, '/system_mgmt/user_sync_source/department_options/');
 
   async function checkRootGroupNameAvailable(rootGroupName: string): Promise<{ available: boolean }> {
     return await get('/system_mgmt/user_sync_source/root_group_name_available/', {
@@ -72,9 +67,7 @@ export const useUserSyncApi = () => {
     return await get(`/system_mgmt/user_sync_source/runs/${runId}/`);
   }
 
-  async function previewSyncSource(payload: Record<string, unknown>): Promise<PreviewResult> {
-    return await post('/system_mgmt/user_sync_source/preview/', payload);
-  }
+  const previewSyncSource = bindPost<Record<string, unknown>, PreviewResult>(post, '/system_mgmt/user_sync_source/preview/');
 
   return {
     getSyncSources,

@@ -1,63 +1,24 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
+import React, { useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartLegend from '../components/chartLegend';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { categoryChartOption } from './categoryChartOption';
+import { useLegendChart } from './useChartReady';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
-import useChartColors from './docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea } from './chartStyle';
 
-const LEGEND_WIDTH_CLASS = 'w-40';
-const LEGEND_WIDTH_PX = 160; // w-40 = 10rem = 160px
-const LEGEND_GAP_PX = 8; // ml-2 = 0.5rem = 8px
-const CHART_MIN_WIDTH_PX = 200;
-
-interface TrendLineProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
-
-const TrendLine: React.FC<TrendLineProps> = ({
+const TrendLine: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
   const [chartInstance, setChartInstance] = useState<any>(null);
-  const [showLegend, setShowLegend] = useState(true);
   const chartRef = useRef<any>(null);
-  const containerRef = useRef<HTMLDivElement>(null);
-  const observerRef = useRef<ResizeObserver | null>(null);
   const colors = useChartColors();
   const seriesColors = colors.series;
-
-  const containerCallbackRef = useCallback((node: HTMLDivElement | null) => {
-    if (observerRef.current) {
-      observerRef.current.disconnect();
-      observerRef.current = null;
-    }
-    containerRef.current = node;
-    if (!node) return;
-    const observer = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const containerWidth = entry.contentRect.width;
-        setShowLegend(
-          containerWidth >= CHART_MIN_WIDTH_PX + LEGEND_WIDTH_PX + LEGEND_GAP_PX
-        );
-      }
-    });
-    observer.observe(node);
-    observerRef.current = observer;
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      observerRef.current?.disconnect();
-    };
-  }, []);
 
   const transformData = (rawData: any) => {
     // 处理嵌套的配置结构
@@ -84,127 +45,11 @@ const TrendLine: React.FC<TrendLineProps> = ({
     };
   };
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData = chartData && chartData.categories.length > 0;
-      setIsDataReady(hasData);
-      if (onReady) {
-        onReady(hasData);
-      }
-    }
-  }, [chartData, loading, onReady]);
+  const { isDataReady, showLegend, containerCallbackRef } = useLegendChart(chartData, loading, onReady);
 
-  const option: any = {
-    color: seriesColors,
-    animation: false,
-    calculable: true,
-    title: { show: false },
-    legend: {
-      show: false
-    },
-    toolbox: { show: false },
-    tooltip: {
-      trigger: 'axis',
-      appendToBody: true,
-      axisPointer: {
-        type: 'cross'
-      },
-      enterable: true,
-      confine: false,
-      extraCssText: 'box-shadow: 0 0 3px rgba(150,150,150, 0.7);',
-      textStyle: {
-        fontSize: 12
-      },
-      formatter: function (params: any) {
-        if (!params || params.length === 0) return '';
-        const tooltipFieldName = getTooltipFieldName();
-        let content = `<div style="padding: 4px 8px;">
-          <div style="margin-bottom: 4px; font-weight: bold;">${params[0].axisValueLabel}</div>`;
-
-        params.forEach((param: any) => {
-          const displayName = param.seriesName || tooltipFieldName;
-          const value =
-            param.value !== null && param.value !== undefined
-              ? param.value
-              : '--';
-          content += `
-            <div style="display: flex; align-items: center; margin-bottom: 2px;">
-              <span style="display: inline-block; width: 10px; height: 10px; background-color: ${param.color}; border-radius: 50%; margin-right: 6px;"></span>
-              <span>${displayName}: ${value}</span>
-            </div>`;
-        });
-
-        content += '</div>';
-        return content;
-      }
-    },
-    grid: {
-      top: 14,
-      left: 18,
-      right: 24,
-      bottom: 20,
-      containLabel: true
-    },
-    xAxis: {
-      type: 'category',
-      data: chartData?.categories || [],
-      nameRotate: -90,
-      axisLabel: {
-        margin: 15,
-        textStyle: {
-          color: colors.axisLabel,
-          fontSize: 11
-        },
-        rotate: 0,
-        interval: 'auto',
-        formatter: function (value: string) {
-          return value;
-        }
-      },
-      axisLine: {
-        lineStyle: {
-          color: colors.axisLine
-        }
-      },
-      axisTick: {
-        show: false
-      },
-      splitLine: {
-        show: false,
-        lineStyle: {
-          color: colors.splitLine
-        }
-      }
-    },
-    yAxis: {
-      type: 'value',
-      minInterval: 1,
-      axisTick: {
-        show: false
-      },
-      axisLine: {
-        show: false
-      },
-      axisLabel: {
-        formatter: function (value: number) {
-          if (value >= 1000) {
-            return (value / 1000).toFixed(1) + 'k';
-          }
-          return value.toString();
-        },
-        textStyle: {
-          color: colors.axisLabel
-        }
-      },
-      splitLine: {
-        show: true,
-        lineStyle: {
-          color: colors.splitLine,
-          type: 'solid'
-        }
-      }
-    }
-  };
+  const option: any = categoryChartOption(colors, seriesColors, chartData?.categories || [], {
+    type: 'line', getTooltipFieldName
+  });
 
   const { isStacked, lineWidth, areaOpacity } = getSeriesOptions();
 
@@ -252,16 +97,8 @@ const TrendLine: React.FC<TrendLineProps> = ({
     ];
   }
 
-  if (loading) {
-    return (
-      <div className="h-full flex flex-col items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady || !chartData || chartData.categories.length === 0) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady || !chartData || chartData.categories.length === 0) {
+    return renderChartStatus(loading);
   }
 
   return (
@@ -283,7 +120,7 @@ const TrendLine: React.FC<TrendLineProps> = ({
 
       {showLegend && chartData?.series && chartData.series.length > 1 && (
         <div
-          className={`ml-2 h-full ${LEGEND_WIDTH_CLASS} flex-shrink-0 min-w-0`}
+          className="ml-2 h-full w-40 flex-shrink-0 min-w-0"
         >
           <ChartLegend
             chart={chartInstance}

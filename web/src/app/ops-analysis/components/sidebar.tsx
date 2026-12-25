@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmDelete } from '@/utils/confirmCentered';
 import React, {
   useState,
   useMemo,
@@ -7,10 +9,10 @@ import React, {
   forwardRef,
   useImperativeHandle,
 } from 'react';
+import { required } from '@/utils/formRules';
 import Icon from '@/components/icon';
 import GroupTreeSelect from '@/components/group-tree-select';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 import useBtnPermissions from '@/hooks/usePermissions';
@@ -81,7 +83,7 @@ import {
 import { resolveSidebarTreeSelection } from '@/app/ops-analysis/utils/sidebarSelection';
 import {
   useHomepagePreference,
-} from '@/app/ops-analysis/context/homepagePreference';
+} from '@/app/module-link/homepage/preference';
 import {
   homepageDirectoryActionKeys,
   homepageDirectoryLoadingPlaceholderKeys,
@@ -395,13 +397,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
     const handleSearch = (value: string) => setSearchTerm(value);
 
     const handleDelete = (item: DirItem) => {
-      Modal.confirm({
-        title: t('common.delConfirm'),
-        content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        centered: true,
+      confirmDelete(t, {
         onOk: async () => {
           try {
             await deleteItem(item.type, item.data_id);
@@ -980,16 +976,14 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
               />
             ) : null
           ) : (
-            <PermissionWrapper requiredPermissions={['AddCatalogue']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                className="ml-2"
-                onClick={() =>
-                  showModal('addRoot', t('opsAnalysisSidebar.addDir'))
-                }
-              />
-            </PermissionWrapper>
+            <PermissionButton permission="AddCatalogue"
+              type="primary"
+              icon={<PlusOutlined />}
+              className="ml-2"
+              onClick={() =>
+                showModal('addRoot', t('opsAnalysisSidebar.addDir'))
+              }
+            />
           )}
         </div>
 
@@ -1104,11 +1098,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
                 label={t('opsAnalysisSidebar.canvasType')}
                 required
               >
-                <Form.Item
-                  name="canvasType"
-                  noStyle
-                  rules={[{ required: true, message: t('common.selectMsg') }]}
-                >
+                <Form.Item name="canvasType" noStyle rules={required(t('common.selectMsg'))}>
                   <Input type="hidden" />
                 </Form.Item>
                 <div
@@ -1180,11 +1170,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
                 </div>
               </Form.Item>
             )}
-            <Form.Item
-              name="name"
-              label={t('opsAnalysisSidebar.nameLabel')}
-              rules={[{ required: true, message: t('common.inputMsg') }]}
-            >
+            <Form.Item name="name" label={t('opsAnalysisSidebar.nameLabel')} rules={required(t('common.inputMsg'))}>
               <Input
                 placeholder={t('opsAnalysisSidebar.inputPlaceholder')}
                 disabled={builtinIdentityLocked}
@@ -1241,12 +1227,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
             <Form.Item
               name="groups"
               label={t('common.group')}
-              rules={[
-                {
-                  required: true,
-                  message: `${t('common.selectMsg')}${t('common.group')}`,
-                },
-              ]}
+              rules={required(`${t('common.selectMsg')}${t('common.group')}`)}
             >
               <GroupTreeSelect
                 treeData={builtinCanvasGroupTree}

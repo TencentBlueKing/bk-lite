@@ -2,7 +2,7 @@ import { useCallback, useRef, useEffect } from 'react';
 import { message } from 'antd';
 import type { Node, Edge } from '@xyflow/react';
 import type { ChatflowNodeData } from '../types';
-import { getDefaultConfig } from '@/app/opspilot/constants/chatflow';
+import { getDefaultConfig, nodeMetadata } from '@/app/opspilot/constants/chatflow';
 
 interface UseNodeDropProps {
   reactFlowInstance: any;
@@ -66,40 +66,10 @@ export const useNodeDrop = ({
 
         const getNodeLabel = (nodeType: string) => {
           try {
-            if (nodeType === 'enterprise_wechat') {
-              return t('chatflow.enterpriseWechat');
-            }
-            if (nodeType === 'enterprise_wechat_aibot') {
-              return t('chatflow.enterpriseWechatAibot');
-            }
-            if (nodeType === 'nats') {
-              return t('chatflow.nats');
-            }
-            if (nodeType === 'dingtalk') {
-              return t('chatflow.dingtalk');
-            }
-            if (nodeType === 'wechat_official') {
-              return t('chatflow.wechatOfficial');
-            }
-            if (nodeType === 'embedded_chat') {
-              return t('chatflow.embeddedChat');
-            }
-            if (nodeType === 'web_chat') {
-              return t('chatflow.webChat');
-            }
-            if (nodeType === 'mobile') {
-              return t('chatflow.mobile');
-            }
-            if (nodeType === 'intent_classification') {
-              return t('chatflow.intentClassification');
-            }
-            if (nodeType === 'memory_read') {
-              return t('chatflow.memoryRead');
-            }
-            if (nodeType === 'memory_write') {
-              return t('chatflow.memoryWrite');
-            }
-            return t(`chatflow.${nodeType}`);
+            const labelKey = Object.hasOwn(nodeMetadata, nodeType)
+              ? nodeMetadata[nodeType as keyof typeof nodeMetadata].labelKey
+              : `chatflow.${nodeType}`;
+            return t(labelKey);
           } catch {
             return nodeType;
           }

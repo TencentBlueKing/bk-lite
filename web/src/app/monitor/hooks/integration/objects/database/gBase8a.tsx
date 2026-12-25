@@ -1,10 +1,5 @@
-export const useGBase8aConfig = () => {
-  return {
-    instance_type: 'gbase8a',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'GBase8a-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useGBase8aConfig = basicObjectConfig('gbase8a', {
+  'GBase8a-Exporter': 'exporter',
+});

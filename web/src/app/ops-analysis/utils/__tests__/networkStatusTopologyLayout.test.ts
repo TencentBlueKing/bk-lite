@@ -17,7 +17,7 @@ import {
   resolveLinkEdgeGeometry,
   resetNetworkStatusTopologyLayout,
 } from '@/app/ops-analysis/utils/networkStatusTopologyLayout';
-import type { NetworkTopologyLayoutResult } from '@/app/cmdb/components/networkTopology/types';
+import type { NetworkTopologyLayoutResult } from '@/components/network-topology/types';
 
 const baseLayout = (): NetworkTopologyLayoutResult => ({
   nodes: [

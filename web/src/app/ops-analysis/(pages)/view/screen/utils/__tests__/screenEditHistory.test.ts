@@ -200,6 +200,20 @@ describe('screen edit history', () => {
     expect(contentOf(undoScreenEdit(editedAgain).document)).toBe('A');
   });
 
+  it('preserves old sessions when coalescing a field and branching from undo', () => {
+    const start = createScreenEditSession(documentWith(''));
+    const field = { itemId: 'title', fieldKey: 'content' };
+    const first = commitScreenEdit(start, { ...field, document: documentWith('A') });
+    const second = commitScreenEdit(first, { ...field, document: documentWith('AB') });
+    const pivot = undoScreenEdit(second);
+    const branch = commitScreenEdit(pivot, { ...field, document: documentWith('C') });
+
+    expect(redoScreenEdit(branch)).toBe(branch);
+    expect(contentOf(undoScreenEdit(branch).document)).toBe('');
+    expect(contentOf(redoScreenEdit(pivot).document)).toBe('AB');
+    expect(contentOf(redoScreenEdit(undoScreenEdit(first)).document)).toBe('A');
+  });
+
   it('keeps only the latest 50 steps', () => {
     let session = createScreenEditSession(documentWith('标题', 0));
     for (let step = 1; step <= SCREEN_EDIT_HISTORY_LIMIT + 1; step += 1) {

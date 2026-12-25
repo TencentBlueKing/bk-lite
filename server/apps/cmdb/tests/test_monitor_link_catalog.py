@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from apps.cmdb.constants.monitor_link import (
+from apps.module_link.monitor_catalog import (
     CMDB_MODEL_HAS_MONITOR_OBJECT,
     CMDB_MODEL_TO_MONITOR_OBJECT,
     CMDB_MODEL_WITH_MONITOR_OBJECT,

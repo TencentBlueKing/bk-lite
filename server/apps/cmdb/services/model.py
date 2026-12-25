@@ -1,7 +1,8 @@
 import json
 import os
 import uuid
-from dataclasses import asdict
+from contextlib import contextmanager
+from dataclasses import asdict, replace
 from hashlib import sha256
 from typing import Any, Callable
 
@@ -83,6 +84,37 @@ MODEL_ATTR_OPTION_CACHE_TTL = int(os.getenv("CMDB_MODEL_ATTR_OPTION_CACHE_TTL", 
 MODEL_ATTR_ORGANIZATION_OPTION_CACHE_KEY = "cmdb:model_attr_options:organization"
 MODEL_ATTR_USER_OPTION_CACHE_KEY = "cmdb:model_attr_options:user"
 ENUM_DISPLAY_BACKFILL_CHECKPOINT_TTL = 24 * 60 * 60
+
+
+def _query_display_page(ag, model_id: str, cursor):
+    params = [{"field": "model_id", "type": "str=", "value": model_id}]
+    if cursor is not None:
+        params.append({"field": "id", "type": "id>", "value": cursor})
+    instances, _ = ag.query_entity(
+        INSTANCE,
+        params,
+        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
+        include_count=False,
+    )
+    return instances
+
+
+class _DisplayBatches:
+    """跳过空字段后跨页组批，尾批由调用方在扫描完成时写入。"""
+
+    def __init__(self, attr_id: str, convert: Callable):
+        self.attr_id = attr_id
+        self.convert = convert
+        self.pending = []
+
+    def full_batches(self, instances):
+        for instance in instances:
+            if self.attr_id not in instance or not instance[self.attr_id]:
+                continue
+            self.pending.append({"id": instance["_id"], "value": self.convert(instance[self.attr_id])})
+            if len(self.pending) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
+                batch, self.pending = self.pending, []
+                yield batch
 
 
 class ModelManage(object):
@@ -1125,80 +1157,37 @@ class ModelManage(object):
                 )
                 if not checkpoint_available:
                     raise RuntimeError("枚举显示字段回填断点不可用，已安全跳过本轮图写")
-                property_values = []
-                while True:
-                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
-                    if scan_cursor is not None:
-                        query_params.append(
-                            {
-                                "field": "id",
-                                "type": "id>",
-                                "value": scan_cursor,
-                            }
-                        )
-                    instances, _ = ag.query_entity(
-                        INSTANCE,
-                        query_params,
-                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
-                        include_count=False,
-                    )
-                    if not instances:
-                        if property_values:
-                            updated_count += ModelManage._write_enum_display_batch(
-                                ag,
-                                display_field_id,
-                                property_values,
-                            )
-                            checkpoint_available = (
-                                ModelManage._save_enum_display_backfill_checkpoint(
-                                    checkpoint_key,
-                                    options_digest,
-                                    property_values[-1]["id"],
-                                )
-                                and checkpoint_available
-                            )
-                        ModelManage._clear_enum_display_backfill_checkpoint(checkpoint_key)
-                        break
 
+                def save_progress(cursor):
+                    nonlocal checkpoint_available
+                    saved = ModelManage._save_enum_display_backfill_checkpoint(checkpoint_key, options_digest, cursor)
+                    checkpoint_available = saved and checkpoint_available
+
+                def convert(value):
+                    return DisplayFieldConverter.convert_enum(value, new_options)
+
+                def write_batch(values):
+                    written = ModelManage._write_enum_display_batch(ag, display_field_id, values)
+                    save_progress(values[-1]["id"])
+                    return written
+
+                batches = _DisplayBatches(attr_id, convert)
+                while instances := _query_display_page(ag, model_id, scan_cursor):
                     next_instance_id = int(instances[-1]["_id"])
                     if scan_cursor is not None and next_instance_id <= scan_cursor:
                         raise RuntimeError(f"枚举显示字段回填游标未推进: cursor={scan_cursor}, next_cursor={next_instance_id}")
 
-                    for instance in instances:
-                        if attr_id not in instance or not instance[attr_id]:
-                            continue
-                        property_values.append(
-                            {
-                                "id": instance["_id"],
-                                "value": DisplayFieldConverter.convert_enum(instance[attr_id], new_options),
-                            }
-                        )
-                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
-                            updated_count += ModelManage._write_enum_display_batch(
-                                ag,
-                                display_field_id,
-                                property_values,
-                            )
-                            checkpoint_available = (
-                                ModelManage._save_enum_display_backfill_checkpoint(
-                                    checkpoint_key,
-                                    options_digest,
-                                    property_values[-1]["id"],
-                                )
-                                and checkpoint_available
-                            )
-                            property_values = []
+                    for batch in batches.full_batches(instances):
+                        updated_count += write_batch(batch)
 
+                    # 短页仍需续扫。只有本页没有待写值时，才可跳过尾部空字段。
                     scan_cursor = next_instance_id
-                    if not property_values:
-                        checkpoint_available = (
-                            ModelManage._save_enum_display_backfill_checkpoint(
-                                checkpoint_key,
-                                options_digest,
-                                scan_cursor,
-                            )
-                            and checkpoint_available
-                        )
+                    if not batches.pending:
+                        save_progress(scan_cursor)
+
+                if batches.pending:
+                    updated_count += write_batch(batches.pending)
+                ModelManage._clear_enum_display_backfill_checkpoint(checkpoint_key)
 
                 if not checkpoint_available:
                     logger.warning(
@@ -1242,56 +1231,21 @@ class ModelManage(object):
 
         try:
             with GraphClient() as ag:
+                def write_batch(values):
+                    ag.batch_update_node_property_values(INSTANCE, display_field_id, values)
+                    return len(values)
+
                 last_instance_id = None
-                property_values = []
-                while True:
-                    query_params = [{"field": "model_id", "type": "str=", "value": model_id}]
-                    if last_instance_id is not None:
-                        query_params.append(
-                            {
-                                "field": "id",
-                                "type": "id>",
-                                "value": last_instance_id,
-                            }
-                        )
-                    instances, _ = ag.query_entity(
-                        INSTANCE,
-                        query_params,
-                        page={"skip": 0, "limit": MAX_BATCH_UPDATE_PROPERTY_VALUES},
-                        include_count=False,
-                    )
-                    if not instances:
-                        break
-
-                    for instance in instances:
-                        if attr_id not in instance or not instance[attr_id]:
-                            continue
-                        property_values.append(
-                            {
-                                "id": instance["_id"],
-                                "value": DisplayFieldConverter.convert_file(instance[attr_id]),
-                            }
-                        )
-                        if len(property_values) == MAX_BATCH_UPDATE_PROPERTY_VALUES:
-                            ag.batch_update_node_property_values(
-                                INSTANCE,
-                                display_field_id,
-                                property_values,
-                            )
-                            updated_count += len(property_values)
-                            property_values = []
-
+                batches = _DisplayBatches(attr_id, DisplayFieldConverter.convert_file)
+                while instances := _query_display_page(ag, model_id, last_instance_id):
+                    for batch in batches.full_batches(instances):
+                        updated_count += write_batch(batch)
                     if len(instances) < MAX_BATCH_UPDATE_PROPERTY_VALUES:
                         break
                     last_instance_id = instances[-1]["_id"]
 
-                if property_values:
-                    ag.batch_update_node_property_values(
-                        INSTANCE,
-                        display_field_id,
-                        property_values,
-                    )
-                    updated_count += len(property_values)
+                if batches.pending:
+                    updated_count += write_batch(batches.pending)
 
                 if updated_count > 0:
                     logger.info(f"[rebuild_file_instances_display] 已回填 {updated_count} 个实例的 {display_field_id} 字段, " f"模型: {model_id}, 字段: {attr_id}")
@@ -1656,53 +1610,55 @@ class ModelManage(object):
         return ModelManage.parse_attrs(model_info.get("attrs", "[]"))
 
     @staticmethod
+    def _auto_rule_association(model_id: str, model_asst_id: str):
+        association = ModelManage.model_association_info_search(model_asst_id)
+        if not association:
+            raise BaseAppException("模型关联不存在")
+        if model_id not in {association.get("src_model_id"), association.get("dst_model_id")}:
+            raise BaseAppException("模型关联不属于当前模型")
+        return association
+
+    @staticmethod
+    def _auto_rule_inputs(model_id: str, model_asst_id: str):
+        association = ModelManage._auto_rule_association(model_id, model_asst_id)
+        src_attrs = ModelManage._get_model_attrs_for_auto_rule(association["src_model_id"])
+        dst_attrs = ModelManage._get_model_attrs_for_auto_rule(association["dst_model_id"])
+        return association, src_attrs, dst_attrs
+
+    @staticmethod
+    def _stamp_auto_rule(rule: AutoRelationRule, rule_id: str, username: str) -> AutoRelationRule:
+        return replace(rule, rule_id=rule_id, updated_by=username, updated_at=timezone.now().isoformat())
+
+    @staticmethod
+    @contextmanager
+    def _auto_rule_writer(model_asst_id: str):
+        """图写入成功并释放连接后才调度全量关联计算。"""
+        with GraphClient() as graph:
+            yield graph
+
+        from apps.cmdb.services.auto_relation_reconcile import schedule_rule_auto_relation_full_sync
+
+        schedule_rule_auto_relation_full_sync([model_asst_id])
+
+    @staticmethod
     def save_model_auto_relation_rule(
         model_id: str,
         model_asst_id: str,
         payload: dict[str, Any],
         username: str = "admin",
     ):
-        association = ModelManage.model_association_info_search(model_asst_id)
-        if not association:
-            raise BaseAppException("模型关联不存在")
-        if model_id not in {association.get("src_model_id"), association.get("dst_model_id")}:
-            raise BaseAppException("模型关联不属于当前模型")
-
-        src_attrs = ModelManage._get_model_attrs_for_auto_rule(association["src_model_id"])
-        dst_attrs = ModelManage._get_model_attrs_for_auto_rule(association["dst_model_id"])
-        validated_rule = validate_auto_relation_rule_payload(
-            association,
-            src_attrs,
-            dst_attrs,
-            payload,
-        )
-        current_rule_set = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD)) or AutoRelationRuleSet(version=2, rules=[])
-        if any(rule.rule_id == validated_rule.rule_id for rule in current_rule_set.rules):
+        association, src_attrs, dst_attrs = ModelManage._auto_rule_inputs(model_id, model_asst_id)
+        validated = validate_auto_relation_rule_payload(association, src_attrs, dst_attrs, payload)
+        current = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD))
+        rules = current.rules if current else []
+        if any(rule.rule_id == validated.rule_id for rule in rules):
             raise BaseAppException("自动关联规则标识重复")
-        persisted_rule = AutoRelationRule(
-            rule_id=validated_rule.rule_id or uuid.uuid4().hex,
-            enabled=validated_rule.enabled,
-            match_pairs=validated_rule.match_pairs,
-            updated_by=username,
-            updated_at=timezone.now().isoformat(),
-        )
-        next_rules = list(current_rule_set.rules)
-        next_rules.append(persisted_rule)
-        persisted_rule_set = AutoRelationRuleSet(version=2, rules=next_rules)
 
-        with GraphClient() as ag:
-            ag.set_edge_properties(
-                association["_id"],
-                {
-                    AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(persisted_rule_set),
-                },
-            )
-
-        from apps.cmdb.services.auto_relation_reconcile import schedule_rule_auto_relation_full_sync
-
-        schedule_rule_auto_relation_full_sync([model_asst_id])
-
-        return build_auto_relation_rule_response(association, persisted_rule)
+        persisted = ModelManage._stamp_auto_rule(validated, validated.rule_id or uuid.uuid4().hex, username)
+        rule_set = AutoRelationRuleSet(version=2, rules=[*rules, persisted])
+        with ModelManage._auto_rule_writer(model_asst_id) as graph:
+            graph.set_edge_properties(association["_id"], {AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(rule_set)})
+        return build_auto_relation_rule_response(association, persisted)
 
     @staticmethod
     def update_model_auto_relation_rule(
@@ -1712,92 +1668,35 @@ class ModelManage(object):
         payload: dict[str, Any],
         username: str = "admin",
     ):
-        association = ModelManage.model_association_info_search(model_asst_id)
-        if not association:
-            raise BaseAppException("模型关联不存在")
-        if model_id not in {association.get("src_model_id"), association.get("dst_model_id")}:
-            raise BaseAppException("模型关联不属于当前模型")
-
-        src_attrs = ModelManage._get_model_attrs_for_auto_rule(association["src_model_id"])
-        dst_attrs = ModelManage._get_model_attrs_for_auto_rule(association["dst_model_id"])
-        validated_rule = validate_auto_relation_rule_payload(
-            association,
-            src_attrs,
-            dst_attrs,
-            {**payload, "rule_id": rule_id},
-        )
-
-        current_rule_set = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD))
-        if not current_rule_set:
+        association, src_attrs, dst_attrs = ModelManage._auto_rule_inputs(model_id, model_asst_id)
+        validated = validate_auto_relation_rule_payload(association, src_attrs, dst_attrs, {**payload, "rule_id": rule_id})
+        current = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD))
+        if not current:
             raise BaseAppException("自动关联规则不存在")
 
-        replaced = False
-        next_rules: list[AutoRelationRule] = []
-        for current_rule in current_rule_set.rules:
-            if current_rule.rule_id != rule_id:
-                next_rules.append(current_rule)
-                continue
-            replaced = True
-            next_rules.append(
-                AutoRelationRule(
-                    rule_id=rule_id,
-                    enabled=validated_rule.enabled,
-                    match_pairs=validated_rule.match_pairs,
-                    updated_by=username,
-                    updated_at=timezone.now().isoformat(),
-                )
-            )
-
-        if not replaced:
+        rules = [ModelManage._stamp_auto_rule(validated, rule_id, username) if rule.rule_id == rule_id else rule for rule in current.rules]
+        persisted = next((rule for rule in rules if rule.rule_id == rule_id), None)
+        if persisted is None:
             raise BaseAppException("自动关联规则不存在")
 
-        persisted_rule = next((rule for rule in next_rules if rule.rule_id == rule_id), None)
-        persisted_rule_set = AutoRelationRuleSet(version=2, rules=next_rules)
-
-        with GraphClient() as ag:
-            ag.set_edge_properties(
-                association["_id"],
-                {
-                    AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(persisted_rule_set),
-                },
-            )
-
-        from apps.cmdb.services.auto_relation_reconcile import schedule_rule_auto_relation_full_sync
-
-        schedule_rule_auto_relation_full_sync([model_asst_id])
-
-        return build_auto_relation_rule_response(association, persisted_rule)
+        rule_set = AutoRelationRuleSet(version=2, rules=rules)
+        with ModelManage._auto_rule_writer(model_asst_id) as graph:
+            graph.set_edge_properties(association["_id"], {AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(rule_set)})
+        return build_auto_relation_rule_response(association, persisted)
 
     @staticmethod
     def delete_model_auto_relation_rule(model_id: str, model_asst_id: str, rule_id: str):
-        association = ModelManage.model_association_info_search(model_asst_id)
-        if not association:
-            raise BaseAppException("模型关联不存在")
-        if model_id not in {association.get("src_model_id"), association.get("dst_model_id")}:
-            raise BaseAppException("模型关联不属于当前模型")
-
-        current_rule_set = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD))
-        if not current_rule_set:
+        association = ModelManage._auto_rule_association(model_id, model_asst_id)
+        current = parse_auto_relation_rule_set(association.get(AUTO_RELATION_RULE_FIELD))
+        if not current:
+            raise BaseAppException("自动关联规则不存在")
+        rules = [rule for rule in current.rules if rule.rule_id != rule_id]
+        if len(rules) == len(current.rules):
             raise BaseAppException("自动关联规则不存在")
 
-        next_rules = [rule for rule in current_rule_set.rules if rule.rule_id != rule_id]
-        if len(next_rules) == len(current_rule_set.rules):
-            raise BaseAppException("自动关联规则不存在")
-
-        serialized_rule_set = dump_auto_relation_rule_set(AutoRelationRuleSet(version=2, rules=next_rules)) if next_rules else ""
-
-        with GraphClient() as ag:
-            ag.set_edge_properties(
-                association["_id"],
-                {
-                    AUTO_RELATION_RULE_FIELD: serialized_rule_set,
-                },
-            )
-
-        from apps.cmdb.services.auto_relation_reconcile import schedule_rule_auto_relation_full_sync
-
-        schedule_rule_auto_relation_full_sync([model_asst_id])
-
+        serialized = dump_auto_relation_rule_set(AutoRelationRuleSet(version=2, rules=rules)) if rules else ""
+        with ModelManage._auto_rule_writer(model_asst_id) as graph:
+            graph.set_edge_properties(association["_id"], {AUTO_RELATION_RULE_FIELD: serialized})
         return True
 
     @staticmethod
@@ -1807,48 +1706,15 @@ class ModelManage(object):
         payload: dict[str, Any],
         username: str = "system",
     ):
-        association = ModelManage.model_association_info_search(model_asst_id)
-        if not association:
-            raise BaseAppException("模型关联不存在")
-        if model_id not in {association.get("src_model_id"), association.get("dst_model_id")}:
-            raise BaseAppException("模型关联不属于当前模型")
-
-        src_attrs = ModelManage._get_model_attrs_for_auto_rule(association["src_model_id"])
-        dst_attrs = ModelManage._get_model_attrs_for_auto_rule(association["dst_model_id"])
-        validated_rule_set = validate_auto_relation_rule_set_payload(
-            association,
-            src_attrs,
-            dst_attrs,
-            payload,
+        association, src_attrs, dst_attrs = ModelManage._auto_rule_inputs(model_id, model_asst_id)
+        validated = validate_auto_relation_rule_set_payload(association, src_attrs, dst_attrs, payload)
+        rule_set = AutoRelationRuleSet(
+            version=int(validated.version or 2),
+            rules=[ModelManage._stamp_auto_rule(rule, rule.rule_id, username) for rule in validated.rules],
         )
-
-        persisted_rule_set = AutoRelationRuleSet(
-            version=int(validated_rule_set.version or 2),
-            rules=[
-                AutoRelationRule(
-                    rule_id=rule.rule_id,
-                    enabled=rule.enabled,
-                    match_pairs=rule.match_pairs,
-                    updated_by=username,
-                    updated_at=timezone.now().isoformat(),
-                )
-                for rule in validated_rule_set.rules
-            ],
-        )
-
-        with GraphClient() as ag:
-            ag.set_edge_properties(
-                association["_id"],
-                {
-                    AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(persisted_rule_set),
-                },
-            )
-
-        from apps.cmdb.services.auto_relation_reconcile import schedule_rule_auto_relation_full_sync
-
-        schedule_rule_auto_relation_full_sync([model_asst_id])
-
-        return persisted_rule_set
+        with ModelManage._auto_rule_writer(model_asst_id) as graph:
+            graph.set_edge_properties(association["_id"], {AUTO_RELATION_RULE_FIELD: dump_auto_relation_rule_set(rule_set)})
+        return rule_set
 
     @staticmethod
     def _build_model_asst_id(src_model_id: str, asst_id: str, dst_model_id: str) -> str:

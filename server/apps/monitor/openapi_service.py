@@ -1,13 +1,16 @@
 """监控 OpenAPI。组织集合只接受网关注入，不读请求里的组织字段。"""
 
 from datetime import timedelta
+from ipaddress import ip_address
 
+from django.apps import apps
 from django.db.models import Count, Q
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.openapi.envelope import ErrorCode
 from apps.core.openapi.serializers import aware_display_datetime
 from apps.core.utils.k8s_daemonset_tolerations import TOLERATIONS_UNSET
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.filters.monitor_policy import exclude_policy_group_rules
 from apps.monitor.models import (
     Metric,
@@ -28,7 +31,6 @@ from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.services.metrics import Metrics, MetricsQueryBudgetExceeded
 from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.node_mgmt import InstanceConfigService
-from apps.node_mgmt.models import NodeOrganization
 
 METRIC_RANGE_WINDOW = timedelta(hours=6)
 
@@ -104,27 +106,11 @@ def _object_item(obj):
 
 
 def _instance_item(obj):
-    return {
-        "id": obj.id,
-        "name": obj.name,
-        "monitor_object_id": obj.monitor_object_id,
-        "ip": obj.ip,
-        "is_active": obj.is_active,
-        "node_id": obj.node_id,
-        "cmdb_id": obj.cmdb_id,
-        "cloud_region_id": obj.cloud_region_id,
-    }
+    return pick_attrs(obj, "id", "name", "monitor_object_id", "ip", "is_active", "node_id", "cmdb_id", "cloud_region_id")
 
 
 def _policy_item(obj):
-    return {
-        "id": obj.id,
-        "name": obj.name,
-        "monitor_object_id": obj.monitor_object_id,
-        "alert_name": obj.alert_name,
-        "enable": obj.enable,
-        "collect_type": obj.collect_type,
-    }
+    return pick_attrs(obj, "id", "name", "monitor_object_id", "alert_name", "enable", "collect_type")
 
 
 def list_metrics(*, team, page, page_size, keyword, monitor_object_id):
@@ -497,6 +483,10 @@ def create_integration(
                 node_ids.append(str(node_id))
     if not node_ids:
         return _rejected("实例缺少节点")
+    if not apps.is_installed("apps.node_mgmt"):
+        return _rejected("节点不存在")
+    from apps.node_mgmt.models import NodeOrganization
+
     owned = set(NodeOrganization.objects.filter(organization__in=actor["data_team_ids"], node_id__in=node_ids).values_list("node_id", flat=True))
     if set(node_ids) - owned:
         return _rejected("节点不存在")
@@ -660,11 +650,7 @@ def _cluster_instance(instance_id, ids):
 
 def _plugin_item(plugin):
     return {
-        "id": plugin.id,
-        "name": plugin.name,
-        "display_name": plugin.display_name,
-        "collect_type": plugin.collect_type,
-        "collector": plugin.collector,
+        **pick_attrs(plugin, "id", "name", "display_name", "collect_type", "collector"),
         "description": plugin.description or "",
     }
 
@@ -738,7 +724,12 @@ def _host_instances(team_id, host):
         .select_related("monitor_object")
         .distinct()
     )
-    exact = list(base.filter(ip=host))
+    try:
+        ip_address(host)
+    except ValueError:
+        exact = []
+    else:
+        exact = list(base.filter(ip=host))
     if exact:
         return exact
     return list(base.filter(Q(ip__icontains=host) | Q(name__icontains=host)))

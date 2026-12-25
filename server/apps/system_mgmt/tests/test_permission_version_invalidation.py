@@ -110,7 +110,14 @@ def test_login_module_destroy_advances_deleted_domain_and_group_user_versions():
     assert get_user_permission_version(grouped_user.username, grouped_user.domain) > grouped_version
 
 
-def test_group_data_rule_update_and_delete_advance_bound_user_version():
+@pytest.fixture
+def cmdb_rule_catalog(monkeypatch):
+    from apps.system_mgmt.viewset.group_data_rule_viewset import GroupDataRuleViewSet
+
+    monkeypatch.setattr(GroupDataRuleViewSet, "_catalog_for", lambda self, app: [{"name": "host"}])
+
+
+def test_group_data_rule_update_and_delete_advance_bound_user_version(cmdb_rule_catalog):
     from apps.base.models import User as BaseUser
 
     admin = BaseUser.objects.create_user(username="rule-admin", password="pw", domain="domain.com")
@@ -136,7 +143,7 @@ def test_group_data_rule_update_and_delete_advance_bound_user_version():
     UserRule.objects.create(username=user.username, domain=user.domain, group_rule=rule)
     initial_version = get_user_permission_version(user.username, user.domain)
 
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         response = client.put(
             f"/api/v1/system_mgmt/group_data_rule/{rule.id}/",
             {
@@ -153,7 +160,7 @@ def test_group_data_rule_update_and_delete_advance_bound_user_version():
     updated_version = get_user_permission_version(user.username, user.domain)
     assert updated_version > initial_version
 
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         response = client.delete(f"/api/v1/system_mgmt/group_data_rule/{rule.id}/")
 
     assert response.status_code in {200, 204}
@@ -315,7 +322,7 @@ def test_update_user_only_replaces_rules_for_target_domain():
     ).exists()
 
 
-def test_group_data_rule_update_rolls_back_when_version_advance_fails():
+def test_group_data_rule_update_rolls_back_when_version_advance_fails(cmdb_rule_catalog):
     from apps.base.models import User as BaseUser
 
     admin = BaseUser.objects.create_user(username="rollback-admin", password="pw", domain="domain.com")

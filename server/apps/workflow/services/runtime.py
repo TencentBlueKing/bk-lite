@@ -13,6 +13,7 @@ from apps.workflow.services.atom_registry import available_atom_catalog, ensure_
 from apps.workflow.services.capability_profiles import capability_resource_snapshot
 from apps.workflow.services.conductor import ConductorClient, ConductorRejected, ConductorUnavailable, ExecutionStartUnknown
 from apps.workflow.services.data_contracts import redact_sensitive_inputs, seal_sensitive_inputs
+from apps.workflow.services.definition_tasks import iter_task_nodes
 from apps.workflow.services.definitions import prepare_definition_for_publish
 from apps.workflow.utils.i18n import normalize_execution_locale
 
@@ -68,7 +69,7 @@ def _ensure_engine_definition(conductor: ConductorClient, workflow: Workflow, ve
     catalog = available_atom_catalog(team_id)
     atom_keys = {
         task["name"]
-        for task in _walk_definition_tasks(definition.get("tasks") or [])
+        for task in iter_task_nodes(definition.get("tasks") or [])
         if task.get("type") == "SIMPLE" and isinstance(task.get("name"), str)
     }
     from apps.workflow.services.atoms import TASK_DEFINITIONS
@@ -140,23 +141,6 @@ def _system_context(
         "started_at": timezone.now().isoformat(),
         "trace_id": execution_id,
     }
-
-
-def _walk_definition_tasks(tasks):
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("loopOver", "defaultCase"):
-            nested = task.get(key)
-            if isinstance(nested, list):
-                yield from _walk_definition_tasks(nested)
-        for branch in (task.get("decisionCases") or {}).values():
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
-        for branch in task.get("forkTasks", []) or []:
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
 
 
 def _execution_team(workflow, caller_identity, *, started_by, domain, execution_team_id):
@@ -408,7 +392,7 @@ def start_debug_execution(
             atom_catalog=catalog,
         )
         atom_keys = set()
-        for task in _walk_definition_tasks(definition.get("tasks") or []):
+        for task in iter_task_nodes(definition.get("tasks") or []):
             if task.get("type") != "SIMPLE":
                 continue
             key = task["name"]

@@ -1,40 +1,28 @@
 """补丁目标 Excel 导入：按行校验和落库，不走手动创建接口。"""
 
-import ipaddress
-from collections import defaultdict
-
 from django.db import transaction
 
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.logger import safe_exception_info
 from apps.core.utils.module_scope import client_id_from_module
-from apps.core.utils.platform_scope import bypasses_write_guard, is_readonly_scope
-from apps.core.utils.viewset_utils import user_group_id_set
-from apps.node_mgmt.models import CloudRegion
-from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource, SSHCredentialType, WinRMScheme
+from apps.core.utils.target_import_fields import TargetImportFields
+from apps.core.utils.target_import_scope import TargetImportScope
+from apps.core.utils.target_workbook import read_target_upload
+from apps.module_link.cloud_regions import cloud_region_ids_by_name
+from apps.patch_mgmt.constants import ConnectivityStatus, OSType, PatchTargetSource
 from apps.patch_mgmt.models import PatchTarget
 from apps.patch_mgmt.services.target_import_excel import (
     COL_ID,
     COL_IP,
     COL_NAME,
-    COL_ORG,
-    COL_OS,
-    COL_PORT,
     COL_REGION,
-    COL_SCHEME,
-    COL_SSH_TYPE,
-    COL_USER,
-    MAX_FILE_BYTES,
     TargetImportFileError,
     load_target_import_rows,
 )
-from apps.system_mgmt.utils.group_utils import GroupUtils
 
 _APP = client_id_from_module("apps.patch_mgmt.views.patch_target")
 
 _OS = {"linux": OSType.LINUX, "windows": OSType.WINDOWS}
-_SCHEME = {"http": WinRMScheme.HTTP, "https": WinRMScheme.HTTPS}
-_SSH_TYPE = {"密码": SSHCredentialType.PASSWORD, "密钥": SSHCredentialType.KEY}
 NODE_IMPORT_LOCKED = "节点管理同步来源的目标不能通过导入改写基本信息"
 
 
@@ -46,146 +34,11 @@ def _column(header: str, message: str) -> TargetImportRowError:
     return TargetImportRowError(f"「{header}」{message}")
 
 
-def _positive_int(text: str):
-    if not text or not text.isdecimal():
-        return None
-    value = int(text)
-    return value if value > 0 else None
-
-
-def _visible_organizations(user):
-    if getattr(user, "is_superuser", False) or bypasses_write_guard(user, _APP):
-        return list(GroupUtils.active_queryset().values("id", "name"))
-    named = []
-
-    def walk(nodes):
-        for node in nodes or []:
-            if not isinstance(node, dict):
-                continue
-            org_id = node.get("id")
-            try:
-                org_id = int(org_id)
-            except (TypeError, ValueError):
-                org_id = None
-            name = node.get("name")
-            if org_id and isinstance(name, str) and name.strip():
-                named.append({"id": org_id, "name": name.strip()})
-            walk(node.get("subGroups") or node.get("children") or [])
-
-    walk(getattr(user, "group_tree", None) or [])
-    if named:
-        active_ids = set(GroupUtils.active_queryset(id__in=[item["id"] for item in named]).values_list("id", flat=True))
-        return [item for item in named if item["id"] in active_ids]
-    fallback = []
-    bare_ids = []
-    for group in getattr(user, "group_list", None) or []:
-        if isinstance(group, dict):
-            org_id = group.get("id")
-            name = group.get("name")
-        else:
-            org_id, name = group, None
-        try:
-            org_id = int(org_id)
-        except (TypeError, ValueError):
-            continue
-        if isinstance(name, str) and name.strip():
-            fallback.append({"id": org_id, "name": name.strip()})
-        else:
-            bare_ids.append(org_id)
-    if bare_ids:
-        fallback.extend(GroupUtils.active_queryset(id__in=bare_ids).values("id", "name"))
-    return fallback
-
-
-def _organization_index(user):
-    grouped = defaultdict(list)
-    for item in _visible_organizations(user):
-        name = str(item.get("name") or "").strip()
-        if name:
-            grouped[name].append(item["id"])
-    return grouped
-
-
-def _writable_org_ids(user):
-    if bypasses_write_guard(user, _APP):
-        return None
-    if is_readonly_scope(user, _APP):
-        return set()
-    return user_group_id_set(user)
-
-
-def _can(user, permission: str) -> bool:
-    if bypasses_write_guard(user, _APP):
-        return True
-    if is_readonly_scope(user, _APP):
-        return False
-    permissions = getattr(user, "permission", None) or set()
-    if isinstance(permissions, dict):
-        permissions = permissions.get("patch", set())
-    return permission in permissions
+_FIELDS = TargetImportFields(_column)
 
 
 def _targets_for_id(target_id):
     return list(PatchTarget.objects.filter(pk=target_id)[:2])
-
-
-def _optional_target_id(raw_id):
-    if not raw_id:
-        return None
-    target_id = _positive_int(raw_id)
-    if target_id is None:
-        raise _column(COL_ID, "目标编号必须是正整数")
-    return target_id
-
-
-def _require_name(name):
-    if not name:
-        raise _column(COL_NAME, "目标名称必填")
-    if len(name) > 128:
-        raise _column(COL_NAME, "目标名称最长 128 个字符")
-
-
-def _require_os(raw_os):
-    os_type = _OS.get(raw_os.lower())
-    if os_type is None:
-        raise _column(COL_OS, "操作系统只能填写 Linux 或 Windows")
-    return os_type
-
-
-def _require_ip(ip_text):
-    if not ip_text:
-        raise _column(COL_IP, "IP 必填")
-    try:
-        ipaddress.ip_address(ip_text)
-    except ValueError as exc:
-        raise _column(COL_IP, "IP 地址不合法") from exc
-
-
-def _one_organization(org_name, organizations, writable_org_ids):
-    matched = organizations.get(org_name) or []
-    if not matched:
-        raise _column(COL_ORG, f"找不到组织「{org_name}」")
-    distinct = list(dict.fromkeys(matched))
-    if len(distinct) != 1:
-        raise _column(COL_ORG, "组织名称不唯一")
-    org_id = distinct[0]
-    if writable_org_ids is not None and org_id not in writable_org_ids:
-        raise _column(COL_ORG, f"无权使用组织「{org_name}」")
-    return org_id
-
-
-def _require_organizations(raw_orgs, organizations, writable_org_ids):
-    if "，" in raw_orgs:
-        raise _column(COL_ORG, "所属组织请使用英文逗号分隔")
-    org_names = [part.strip() for part in raw_orgs.split(",")] if raw_orgs else []
-    if not org_names or any(not part for part in org_names):
-        raise _column(COL_ORG, "所属组织必填")
-    org_ids = []
-    for org_name in org_names:
-        org_id = _one_organization(org_name, organizations, writable_org_ids)
-        if org_id not in org_ids:
-            org_ids.append(org_id)
-    return org_ids
 
 
 def _require_region_name(cloud_region_name):
@@ -193,49 +46,10 @@ def _require_region_name(cloud_region_name):
         raise _column(COL_REGION, "云区域必填")
 
 
-def _require_scheme(os_type, raw_scheme):
-    if os_type != OSType.WINDOWS:
-        if raw_scheme:
-            raise _column(COL_SCHEME, "Linux 目标的协议必须留空")
-        return ""
-    if not raw_scheme:
-        raise _column(COL_SCHEME, "Windows 目标必须填写协议")
-    scheme = _SCHEME.get(raw_scheme.lower())
-    if scheme is None:
-        raise _column(COL_SCHEME, "协议只能填写 HTTP 或 HTTPS")
-    return scheme
-
-
-def _require_port(raw_port):
-    port = _positive_int(raw_port)
-    if port is None or port > 65535:
-        raise _column(COL_PORT, "端口必须是 1 到 65535 的整数")
-    return port
-
-
-def _require_ssh_type(os_type, raw_ssh_type):
-    if os_type != OSType.LINUX:
-        if raw_ssh_type:
-            raise _column(COL_SSH_TYPE, "SSH 凭据类型必须留空")
-        return ""
-    if not raw_ssh_type:
-        raise _column(COL_SSH_TYPE, "Linux 目标必须填写 SSH 凭据类型")
-    ssh_type = _SSH_TYPE.get(raw_ssh_type)
-    if ssh_type is None:
-        raise _column(COL_SSH_TYPE, "SSH 凭据类型只能填写密码或密钥")
-    return ssh_type
-
-
-def _require_username(username):
-    if not username:
-        raise _column(COL_USER, "用户名必填")
-    if len(username) > 64:
-        raise _column(COL_USER, "用户名最长 64 个字符")
-
-
-def _resolve_row(values, *, organizations, writable_org_ids):
+def _resolve_row(values, *, seen_ids, organizations, writable_org_ids):
+    target_id = _FIELDS.target_id(values[0], seen_ids)
     (
-        raw_id,
+        _,
         name,
         raw_os,
         cloud_region_name,
@@ -246,16 +60,22 @@ def _resolve_row(values, *, organizations, writable_org_ids):
         username,
         raw_ssh_type,
     ) = values
-    target_id = _optional_target_id(raw_id)
-    _require_name(name)
-    os_type = _require_os(raw_os)
+    _FIELDS.require_name(name)
+    os_type = _FIELDS.os_type(raw_os, _OS)
     _require_region_name(cloud_region_name)
-    _require_ip(ip_text)
-    org_ids = _require_organizations(raw_orgs, organizations, writable_org_ids)
-    scheme = _require_scheme(os_type, raw_scheme)
-    port = _require_port(raw_port)
-    _require_username(username)
-    ssh_type = _require_ssh_type(os_type, raw_ssh_type)
+    if not ip_text:
+        raise _column(COL_IP, "IP 必填")
+    _FIELDS.require_ip(ip_text)
+    org_ids = _FIELDS.organization_ids(raw_orgs, organizations, writable_org_ids)
+    scheme = _FIELDS.winrm_scheme(raw_scheme, windows=os_type == OSType.WINDOWS)
+    port = _FIELDS.port(raw_port)
+    ssh_type = _FIELDS.manual_ssh_type(
+        username,
+        raw_ssh_type,
+        linux=os_type == OSType.LINUX,
+        missing_username="用户名必填",
+        missing_ssh_type="Linux 目标必须填写 SSH 凭据类型",
+    )
     return {
         "id": target_id,
         "name": name,
@@ -266,7 +86,7 @@ def _resolve_row(values, *, organizations, writable_org_ids):
         "scheme": scheme,
         "port": port,
         "username": username,
-        "ssh_type": ssh_type or SSHCredentialType.PASSWORD,
+        "ssh_type": ssh_type,
     }
 
 
@@ -375,41 +195,22 @@ def _region_id(name, regions):
 
 def import_target_workbook(upload, request, *, can_add: bool, can_edit: bool, assert_can_update):
     """导入一个 xlsx。文件级错误抛 TargetImportFileError；行级错误写入 failed。"""
-    if upload is None:
-        raise TargetImportFileError("请上传 xlsx 文件")
-    filename = str(getattr(upload, "name", "") or "")
-    if not filename.lower().endswith(".xlsx"):
-        raise TargetImportFileError("仅支持 .xlsx 文件")
-    size = getattr(upload, "size", None)
-    if isinstance(size, int) and size > MAX_FILE_BYTES:
-        raise TargetImportFileError("文件超过 5MB 上限，未导入任何数据")
-    content = upload.read()
+    content = read_target_upload(upload, TargetImportFileError)
     rows = load_target_import_rows(content)
 
     user = request.user
-    organizations = _organization_index(user)
-    writable_org_ids = _writable_org_ids(user)
-    regions = defaultdict(list)
-    for region_id, name in CloudRegion.objects.values_list("id", "name"):
-        cleaned = str(name or "").strip()
-        if cleaned:
-            regions[cleaned].append(region_id)
-    allow_add = can_add and _can(user, "patch_target-Add")
-    allow_edit = can_edit and _can(user, "patch_target-Edit")
+    scope = TargetImportScope(user, _APP)
+    organizations = scope.organization_index()
+    writable_org_ids = scope.writable_org_ids()
+    regions = cloud_region_ids_by_name()
+    allow_add = can_add and scope.can("patch_target-Add")
+    allow_edit = can_edit and scope.can("patch_target-Edit")
 
     created, updated, failed = [], [], []
     seen_ids = set()
     for row_number, values in rows:
         try:
-            raw_id = values[0]
-            if raw_id:
-                target_number = _positive_int(raw_id)
-                if target_number is None:
-                    raise _column(COL_ID, "目标编号必须是正整数")
-                if target_number in seen_ids:
-                    raise _column(COL_ID, "表格内目标编号重复")
-                seen_ids.add(target_number)
-            parsed = _resolve_row(values, organizations=organizations, writable_org_ids=writable_org_ids)
+            parsed = _resolve_row(values, seen_ids=seen_ids, organizations=organizations, writable_org_ids=writable_org_ids)
             parsed["cloud_region_id"] = _region_id(parsed["cloud_region_name"], regions)
             if parsed["id"] is None:
                 if not allow_add:

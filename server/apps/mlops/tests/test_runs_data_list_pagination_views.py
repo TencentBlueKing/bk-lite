@@ -39,7 +39,6 @@ def _get_runs_response(monkeypatch, superuser, suffix, model_module, basename, q
     runs = _runs_frame()
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda experiment_id, **kwargs: runs,
     )

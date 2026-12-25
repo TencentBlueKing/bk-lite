@@ -2,6 +2,7 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import calculate_percentage, execute_readonly_query, format_size, safe_json_dumps
 
 
@@ -164,6 +165,7 @@ def query_index_usage(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def query_bloat_analysis(schema_name: str = "public", config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析表和索引膨胀
@@ -202,38 +204,38 @@ def query_bloat_analysis(schema_name: str = "public", config: RunnableConfig = N
     LIMIT 50;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 分类膨胀程度
-        for row in results:
-            dead_percent = row["dead_tuple_percent"] or 0
-            if dead_percent > 20:
-                row["bloat_level"] = "critical"
-            elif dead_percent > 10:
-                row["bloat_level"] = "warning"
-            else:
-                row["bloat_level"] = "normal"
+    # 分类膨胀程度
+    for row in results:
+        dead_percent = row["dead_tuple_percent"] or 0
+        if dead_percent > 20:
+            row["bloat_level"] = "critical"
+        elif dead_percent > 10:
+            row["bloat_level"] = "warning"
+        else:
+            row["bloat_level"] = "normal"
 
-            row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
-            row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
+        row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
+        row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
 
-        critical_count = sum(1 for row in results if row["bloat_level"] == "critical")
+    critical_count = sum(1 for row in results if row["bloat_level"] == "critical")
 
-        return safe_json_dumps(
-            {
-                "schema": schema_name,
-                "total_tables_analyzed": len(results),
-                "critical_bloat_count": critical_count,
-                "tables": results,
-                "recommendations": [f"对{critical_count}个严重膨胀的表执行VACUUM FULL" if critical_count > 0 else None, "定期执行VACUUM维护", "检查autovacuum配置"],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "schema": schema_name,
+        "total_tables_analyzed": len(results),
+        "critical_bloat_count": critical_count,
+        "tables": results,
+        "recommendations": [
+            f"对{critical_count}个严重膨胀的表执行VACUUM FULL" if critical_count > 0 else None,
+            "定期执行VACUUM维护",
+            "检查autovacuum配置",
+        ],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def query_table_io_stats(
     schema_name: str = "public", limit: int = 20, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None
 ):
@@ -276,22 +278,19 @@ def query_table_io_stats(
     LIMIT %s;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(schema_name, limit), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(schema_name, limit), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 分析I/O模式
-        for row in results:
-            total_io = row["heap_blocks_read"] + row["index_blocks_read"]
-            row["total_disk_reads"] = total_io
-            row["is_io_intensive"] = total_io > 100000
+    # 分析I/O模式
+    for row in results:
+        total_io = row["heap_blocks_read"] + row["index_blocks_read"]
+        row["total_disk_reads"] = total_io
+        row["is_io_intensive"] = total_io > 100000
 
-            # 标记低缓存命中率
-            cache_ratio = row["cache_hit_ratio"] or 0
-            row["has_low_cache_hit"] = cache_ratio < 90
+        # 标记低缓存命中率
+        cache_ratio = row["cache_hit_ratio"] or 0
+        row["has_low_cache_hit"] = cache_ratio < 90
 
-        return safe_json_dumps({"schema": schema_name, "total_tables": len(results), "tables": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"schema": schema_name, "total_tables": len(results), "tables": results}
 
 
 @tool()

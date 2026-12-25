@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useCallback, useState, useMemo, useRef, useEffect } from "react";
 import { useSearchParams, useRouter, useParams } from 'next/navigation';
 import { useTranslation } from "@/utils/i18n";
@@ -95,24 +96,20 @@ const AlgorithmDetail = ({ datasetType }: AlgorithmDetailProps) => {
       fixed: 'right',
       render: (_: unknown, record) => (
         <>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <Button
-              type="link"
-              className="mr-2.5"
-              onClick={() => toAnnotation(record)}
-            >
-              {t(config.actionLabel)}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              className="mr-2.5"
-              onClick={() => openModal(record)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="View"
+            type="link"
+            className="mr-2.5"
+            onClick={() => toAnnotation(record)}
+          >
+            {t(config.actionLabel)}
+          </PermissionButton>
+          <PermissionButton permission="Edit"
+            type="link"
+            className="mr-2.5"
+            onClick={() => openModal(record)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('datasets.deleteTitle')}
@@ -266,11 +263,9 @@ const AlgorithmDetail = ({ datasetType }: AlgorithmDetailProps) => {
             placeholder={t('common.search')}
             onSearch={onSearch}
           />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="rounded-md shadow" onClick={onUpload}>
-              {t("datasets.upload")}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" className="rounded-md shadow" onClick={onUpload}>
+            {t("datasets.upload")}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['View']}>
             <DatasetReleaseList datasetType={datasetType} />
           </PermissionWrapper>

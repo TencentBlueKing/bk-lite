@@ -2,6 +2,7 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import execute_readonly_query, format_duration, safe_json_dumps
 
 
@@ -76,6 +77,7 @@ def diagnose_slow_queries(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def diagnose_lock_conflicts(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     检测锁冲突和阻塞
@@ -127,19 +129,17 @@ def diagnose_lock_conflicts(config: RunnableConfig = None, instance_name: str = 
     WHERE NOT blocked_locks.granted;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化持续时间
-        for row in results:
-            row["blocked_duration"] = str(row["blocked_duration"])
+    # 格式化持续时间
+    for row in results:
+        row["blocked_duration"] = str(row["blocked_duration"])
 
-        return safe_json_dumps({"total_blocked_queries": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_blocked_queries": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def diagnose_connection_issues(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     诊断连接池问题
@@ -197,35 +197,31 @@ def diagnose_connection_issues(config: RunnableConfig = None, instance_name: str
     LIMIT 10;
     """
 
-    try:
-        max_conn = execute_readonly_query(max_conn_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        connections = execute_readonly_query(connections_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        long_running = execute_readonly_query(long_running_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    max_conn = execute_readonly_query(max_conn_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    connections = execute_readonly_query(connections_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    long_running = execute_readonly_query(long_running_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 计算总连接数
-        total_connections = sum(row["connection_count"] for row in connections)
-        max_connections = max_conn[0]["max_connections"]
-        usage_percent = round((total_connections / max_connections) * 100, 2)
+    # 计算总连接数
+    total_connections = sum(row["connection_count"] for row in connections)
+    max_connections = max_conn[0]["max_connections"]
+    usage_percent = round((total_connections / max_connections) * 100, 2)
 
-        # 格式化长时间运行的查询
-        for row in long_running:
-            row["duration"] = str(row["duration"])
+    # 格式化长时间运行的查询
+    for row in long_running:
+        row["duration"] = str(row["duration"])
 
-        return safe_json_dumps(
-            {
-                "max_connections": max_connections,
-                "current_connections": total_connections,
-                "usage_percent": usage_percent,
-                "is_near_limit": usage_percent > 80,
-                "connections_by_state": connections,
-                "long_running_queries": long_running,
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "max_connections": max_connections,
+        "current_connections": total_connections,
+        "usage_percent": usage_percent,
+        "is_near_limit": usage_percent > 80,
+        "connections_by_state": connections,
+        "long_running_queries": long_running,
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_database_health(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     整体数据库健康检查
@@ -284,71 +280,67 @@ def check_database_health(config: RunnableConfig = None, instance_name: str = No
     LIMIT 5;
     """
 
-    try:
-        stats = execute_readonly_query(stats_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
-        deadlocks = execute_readonly_query(deadlocks_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        old_transactions = execute_readonly_query(transaction_age_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    stats = execute_readonly_query(stats_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+    deadlocks = execute_readonly_query(deadlocks_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    old_transactions = execute_readonly_query(transaction_age_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化事务年龄
-        for row in old_transactions:
-            row["transaction_age"] = str(row["transaction_age"])
+    # 格式化事务年龄
+    for row in old_transactions:
+        row["transaction_age"] = str(row["transaction_age"])
 
-        # 计算健康评分
-        issues = []
-        health_score = 100
+    # 计算健康评分
+    issues = []
+    health_score = 100
 
-        # 连接数检查
-        conn_usage = (stats["current_connections"] / stats["max_connections"]) * 100
-        if conn_usage > 90:
-            issues.append("连接数超过90%")
-            health_score -= 20
-        elif conn_usage > 80:
-            issues.append("连接数超过80%")
-            health_score -= 10
+    # 连接数检查
+    conn_usage = (stats["current_connections"] / stats["max_connections"]) * 100
+    if conn_usage > 90:
+        issues.append("连接数超过90%")
+        health_score -= 20
+    elif conn_usage > 80:
+        issues.append("连接数超过80%")
+        health_score -= 10
 
-        # 空闲事务检查
-        if stats["idle_in_transaction"] > 10:
-            issues.append(f"存在{stats['idle_in_transaction']}个空闲事务")
-            health_score -= 15
+    # 空闲事务检查
+    if stats["idle_in_transaction"] > 10:
+        issues.append(f"存在{stats['idle_in_transaction']}个空闲事务")
+        health_score -= 15
 
-        # 长时间运行查询检查
-        if stats["long_running_queries"] > 0:
-            issues.append(f"存在{stats['long_running_queries']}个长时间运行的查询")
-            health_score -= 15
+    # 长时间运行查询检查
+    if stats["long_running_queries"] > 0:
+        issues.append(f"存在{stats['long_running_queries']}个长时间运行的查询")
+        health_score -= 15
 
-        # 死锁检查
-        if deadlocks:
-            issues.append(f"检测到{len(deadlocks)}个数据库有死锁记录")
-            health_score -= 10
+    # 死锁检查
+    if deadlocks:
+        issues.append(f"检测到{len(deadlocks)}个数据库有死锁记录")
+        health_score -= 10
 
-        # 确定健康状态
-        if health_score >= 90:
-            health_status = "healthy"
-        elif health_score >= 70:
-            health_status = "warning"
-        else:
-            health_status = "critical"
+    # 确定健康状态
+    if health_score >= 90:
+        health_status = "healthy"
+    elif health_score >= 70:
+        health_status = "warning"
+    else:
+        health_status = "critical"
 
-        return safe_json_dumps(
-            {
-                "health_status": health_status,
-                "health_score": health_score,
-                "statistics": stats,
-                "issues": issues,
-                "deadlocks": deadlocks,
-                "old_transactions": old_transactions,
-                "recommendations": [
-                    "定期监控连接数使用情况" if conn_usage > 70 else None,
-                    "排查并关闭空闲事务" if stats["idle_in_transaction"] > 5 else None,
-                    "分析长时间运行的查询" if stats["long_running_queries"] > 0 else None,
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "health_status": health_status,
+        "health_score": health_score,
+        "statistics": stats,
+        "issues": issues,
+        "deadlocks": deadlocks,
+        "old_transactions": old_transactions,
+        "recommendations": [
+            "定期监控连接数使用情况" if conn_usage > 70 else None,
+            "排查并关闭空闲事务" if stats["idle_in_transaction"] > 5 else None,
+            "分析长时间运行的查询" if stats["long_running_queries"] > 0 else None,
+        ],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_replication_lag(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     检查主从复制延迟
@@ -386,24 +378,22 @@ def check_replication_lag(config: RunnableConfig = None, instance_name: str = No
     FROM pg_stat_replication;
     """
 
-    try:
-        results = execute_readonly_query(replication_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(replication_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        if not results:
-            return safe_json_dumps({"has_replication": False, "message": "未检测到复制配置或当前为从库"})
+    if not results:
+        return {"has_replication": False, "message": "未检测到复制配置或当前为从库"}
 
-        # 格式化延迟时间
-        for row in results:
-            row["write_lag"] = str(row["write_lag"]) if row["write_lag"] else "0"
-            row["flush_lag"] = str(row["flush_lag"]) if row["flush_lag"] else "0"
-            row["replay_lag"] = str(row["replay_lag"]) if row["replay_lag"] else "0"
+    # 格式化延迟时间
+    for row in results:
+        row["write_lag"] = str(row["write_lag"]) if row["write_lag"] else "0"
+        row["flush_lag"] = str(row["flush_lag"]) if row["flush_lag"] else "0"
+        row["replay_lag"] = str(row["replay_lag"]) if row["replay_lag"] else "0"
 
-        return safe_json_dumps({"has_replication": True, "replica_count": len(results), "replicas": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"has_replication": True, "replica_count": len(results), "replicas": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def diagnose_autovacuum_issues(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     诊断AUTOVACUUM问题
@@ -444,29 +434,25 @@ def diagnose_autovacuum_issues(config: RunnableConfig = None, instance_name: str
     LIMIT 20;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化时间
-        for row in results:
-            row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
-            row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
-            row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
-            row["last_autoanalyze"] = str(row["last_autoanalyze"]) if row["last_autoanalyze"] else "Never"
-            row["time_since_vacuum"] = str(row["time_since_vacuum"]) if row["time_since_vacuum"] else "Never"
+    # 格式化时间
+    for row in results:
+        row["last_vacuum"] = str(row["last_vacuum"]) if row["last_vacuum"] else "Never"
+        row["last_autovacuum"] = str(row["last_autovacuum"]) if row["last_autovacuum"] else "Never"
+        row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
+        row["last_autoanalyze"] = str(row["last_autoanalyze"]) if row["last_autoanalyze"] else "Never"
+        row["time_since_vacuum"] = str(row["time_since_vacuum"]) if row["time_since_vacuum"] else "Never"
 
-        return safe_json_dumps(
-            {
-                "tables_need_vacuum": len(results),
-                "tables": results,
-                "recommendations": ["对死元组比例>10%的表手动执行VACUUM", "检查autovacuum配置参数", "确保autovacuum未被长事务阻塞"],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "tables_need_vacuum": len(results),
+        "tables": results,
+        "recommendations": ["对死元组比例>10%的表手动执行VACUUM", "检查autovacuum配置参数", "确保autovacuum未被长事务阻塞"],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_failed_transactions(limit: int = 20, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取失败和回滚的事务信息
@@ -500,9 +486,6 @@ def get_failed_transactions(limit: int = 20, config: RunnableConfig = None, inst
     LIMIT %s;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(limit,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(limit,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        return safe_json_dumps({"databases": results, "total_databases": len(results)})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"databases": results, "total_databases": len(results)}

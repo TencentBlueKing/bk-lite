@@ -19,7 +19,7 @@ import Icon from '@/components/icon';
 import AppTopNav from './appTopNav';
 import { findAppTopNavActiveApp } from './appTopNavHomepage';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
-import HomepageBrandLink from '@/app/ops-analysis/components/homepageBrandLink';
+import HomepageBrandLink from '@/app/module-link/homepage/BrandLink';
 import BrandLogo from './brandLogo';
 
 const TOUR_VIEWED_KEY_PREFIX = 'tour_viewed';

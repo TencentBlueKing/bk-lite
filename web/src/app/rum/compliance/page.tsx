@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   DeleteOutlined,
   PlusOutlined,
@@ -28,7 +28,7 @@ import CustomTable from '@/components/custom-table';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
 import KeywordSearch from '@/components/keyword-search';
 
@@ -51,7 +51,6 @@ export default function RumCompliancePage() {
   const [searchUser, setSearchUser] = useState('');
   const [records, setRecords] = useState<RumEraseJob[]>([]);
   const [applications, setApplications] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const [listFailed, setListFailed] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -59,46 +58,21 @@ export default function RumCompliancePage() {
   const [formUserId, setFormUserId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadJobs = useCallback(async () => {
-    setPending(true);
-    try {
+  const { pending, load: loadJobs } = useRumPageLoad(authReady, {
+    request: () => {
       const params: Record<string, string> = {};
       if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
-      setRecords(await listEraseJobs(params));
+      return listEraseJobs(params);
+    },
+    onSuccess: (jobs) => {
+      setRecords(jobs);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setRecords([]);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }, [listEraseJobs, selectedApp]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      const params: Record<string, string> = {};
-      if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
-      void listEraseJobs(params)
-        .then((next) => {
-          if (!isCancelled()) {
-            setRecords(next);
-            setListFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setRecords([]);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [listEraseJobs, selectedApp],
-  );
+  }, [listEraseJobs, selectedApp]);
 
   useRumAuthedEffect(
     authReady,

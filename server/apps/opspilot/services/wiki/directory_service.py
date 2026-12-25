@@ -12,6 +12,7 @@ from dataclasses import dataclass
 
 from django.db import transaction
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, KnowledgePage, PageDirectoryChange, WikiDirectory, WikiGeneration, WikiGenerationPage, WikiKnowledgeBase
 from apps.opspilot.services.wiki.directory_routing_contract import (
     AssignmentMode,
@@ -21,6 +22,7 @@ from apps.opspilot.services.wiki.directory_routing_contract import (
     DirectoryStatus,
     route_directory,
 )
+from apps.opspilot.services.wiki.generation_relation_service import rebuild_generation_relations
 from apps.opspilot.services.wiki.generation_service import (
     GENERATION_PAGE_ACTIONS_KEY,
     GenerationServiceError,
@@ -211,6 +213,14 @@ def _active_pair(
     return current, revision, generation
 
 
+def _page_write_context(knowledge_base, base_generation_id, structure_version):
+    return _active_pair(
+        knowledge_base,
+        base_generation_id=_positive_int(base_generation_id, "base_generation_id"),
+        structure_version=_positive_int(structure_version, "structure_version"),
+    )
+
+
 def _active_members(generation, page_ids):
     members = list(generation.page_members.filter(page_id__in=page_ids).select_related("page", "page_version", "directory").order_by("page_id"))
     members_by_page_id = {member.page_id: member for member in members}
@@ -358,13 +368,23 @@ def _allowed_by_target(target, page_type, rules_by_key):
     return not isinstance(allowed, list) or not allowed or page_type in allowed
 
 
-def _prepare_candidate(
-    knowledge_base,
-    revision,
-    base_generation,
-    assignments,
-    operator,
-):
+def _put_assignments(candidate, assignments):
+    for assignment in assignments:
+        put_generation_member(
+            candidate.pk,
+            page_id=assignment.member.page_id,
+            page_version_id=assignment.member.page_version_id,
+            directory_id=assignment.target.pk,
+            assignment_mode=assignment.mode,
+            page_status="active",
+            display_snapshot=assignment.member.page_display_snapshot,
+        )
+
+
+def _publish_assignments(knowledge_base, revision, base_generation, assignments, operator):
+    if not assignments:
+        return _no_change_result(base_generation, revision)
+
     candidate = None
     try:
         candidate = begin_generation(
@@ -377,32 +397,23 @@ def _prepare_candidate(
             operator=operator,
         )
         clone_base_snapshot(candidate.pk)
-        for assignment in assignments:
-            put_generation_member(
-                candidate.pk,
-                page_id=assignment.member.page_id,
-                page_version_id=assignment.member.page_version_id,
-                directory_id=assignment.target.pk,
-                assignment_mode=assignment.mode,
-                page_status="active",
-                display_snapshot=(assignment.member.page_display_snapshot),
-            )
+        _put_assignments(candidate, assignments)
         mark_generation_ready(candidate.pk)
-        return candidate
-    except GenerationServiceError as error:
+    except Exception as error:
         if candidate is not None:
-            WikiGeneration.objects.filter(
-                pk=candidate.pk,
-                status__in=("preparing", "ready"),
-            ).update(status="failed")
-        raise _generation_error(error) from error
-    except Exception:
-        if candidate is not None:
-            WikiGeneration.objects.filter(
-                pk=candidate.pk,
-                status__in=("preparing", "ready"),
-            ).update(status="failed")
+            WikiGeneration.objects.filter(pk=candidate.pk, status__in=("preparing", "ready")).update(status="failed")
+        if isinstance(error, GenerationServiceError):
+            raise _generation_error(error) from error
         raise
+
+    activation = _activate_with_audit(
+        candidate,
+        assignments,
+        operator=operator,
+        base_generation_id=base_generation.pk,
+        revision=revision,
+    )
+    return _result(knowledge_base, revision, activation, assignments)
 
 
 def _activate_with_audit(
@@ -443,6 +454,17 @@ def _activate_with_audit(
             )
             if activation.outcome != "active":
                 raise _ActivationRejected(activation)
+            restored = [a.member.page for a in assignments if a.source in {"archive_restore", "archive_restore_routed"}]
+            if restored:
+                from apps.opspilot.services.wiki.decision_service import revoke_rules_for_pages
+
+                revoke_rules_for_pages(
+                    restored,
+                    decision_type="page_identity",
+                    actions=["merge"],
+                    reason="merged source restored",
+                    operator=operator,
+                )
     except _ActivationRejected as error:
         WikiGeneration.objects.filter(pk=candidate.pk).update(status="superseded")
         raise DirectoryServiceError(
@@ -520,19 +542,7 @@ def move_pages(
         target_directory_id,
         "target_directory_id",
     )
-    base_generation_id = _positive_int(
-        base_generation_id,
-        "base_generation_id",
-    )
-    structure_version = _positive_int(
-        structure_version,
-        "structure_version",
-    )
-    knowledge_base, revision, base_generation = _active_pair(
-        knowledge_base,
-        base_generation_id=base_generation_id,
-        structure_version=structure_version,
-    )
+    knowledge_base, revision, base_generation = _page_write_context(knowledge_base, base_generation_id, structure_version)
     snapshot, rules_by_key = _snapshot_rules(revision)
     target = WikiDirectory.objects.filter(
         pk=target_directory_id,
@@ -590,28 +600,7 @@ def move_pages(
         for member in members
         if (member.directory_id != target.pk or member.assignment_mode != AssignmentMode.MANUAL.value)
     ]
-    if not assignments:
-        return _no_change_result(base_generation, revision)
-    candidate = _prepare_candidate(
-        knowledge_base,
-        revision,
-        base_generation,
-        assignments,
-        operator,
-    )
-    activation = _activate_with_audit(
-        candidate,
-        assignments,
-        operator=operator,
-        base_generation_id=base_generation.pk,
-        revision=revision,
-    )
-    return _result(
-        knowledge_base,
-        revision,
-        activation,
-        assignments,
-    )
+    return _publish_assignments(knowledge_base, revision, base_generation, assignments, operator)
 
 
 def restore_pages_auto(
@@ -625,19 +614,7 @@ def restore_pages_auto(
     """Restore manual pages to deterministic auto routing."""
 
     parsed_page_ids = _page_ids(page_ids)
-    base_generation_id = _positive_int(
-        base_generation_id,
-        "base_generation_id",
-    )
-    structure_version = _positive_int(
-        structure_version,
-        "structure_version",
-    )
-    knowledge_base, revision, base_generation = _active_pair(
-        knowledge_base,
-        base_generation_id=base_generation_id,
-        structure_version=structure_version,
-    )
+    knowledge_base, revision, base_generation = _page_write_context(knowledge_base, base_generation_id, structure_version)
     (
         snapshot,
         rows,
@@ -701,28 +678,7 @@ def restore_pages_auto(
                 reason=("恢复自动归类: " f"{decision.source.value}; trace={trace}"),
             )
         )
-    if not assignments:
-        return _no_change_result(base_generation, revision)
-    candidate = _prepare_candidate(
-        knowledge_base,
-        revision,
-        base_generation,
-        assignments,
-        operator,
-    )
-    activation = _activate_with_audit(
-        candidate,
-        assignments,
-        operator=operator,
-        base_generation_id=base_generation.pk,
-        revision=revision,
-    )
-    return _result(
-        knowledge_base,
-        revision,
-        activation,
-        assignments,
-    )
+    return _publish_assignments(knowledge_base, revision, base_generation, assignments, operator)
 
 
 def _page_lifecycle_record(
@@ -766,10 +722,7 @@ def _finish_page_lifecycle_record(
     maintenance.update(
         {
             "generation_id": candidate.pk,
-            "base_generation_id": candidate.base_generation_id,
-            "structure_revision_id": candidate.structure_revision_id,
-            "structure_fingerprint": candidate.structure_fingerprint,
-            "pipeline_version": candidate.pipeline_version,
+            **pick_attrs(candidate, "base_generation_id", "structure_revision_id", "structure_fingerprint", "pipeline_version"),
             "activation": activation.outcome,
         }
     )
@@ -790,6 +743,51 @@ def _finish_page_lifecycle_record(
     )
 
 
+def _publish_page_lifecycle(knowledge_base, revision, base_generation, record, operator, *, assignments, archived_members=()):
+    """归档与恢复均通过构建记录跟踪失败，并原样抛出异常。"""
+    try:
+        candidate = begin_generation(
+            knowledge_base=knowledge_base,
+            kind="governance",
+            base_generation_id=base_generation.pk,
+            structure_revision_id=revision.pk,
+            pipeline_version=PAGE_LIFECYCLE_PIPELINE_VERSION,
+            source_fingerprints=list(base_generation.source_fingerprints or []),
+            build_record=record,
+            operator=operator,
+        )
+        clone_base_snapshot(candidate.pk)
+        for member in archived_members:
+            remove_generation_member(candidate.pk, page_id=member.page_id)
+        _put_assignments(candidate, assignments)
+        # 成员变化后，别名可重新指向合并目标，恢复页也需要重建双向引用。
+        rebuild_generation_relations(candidate.pk)
+        mark_generation_ready(candidate.pk)
+        activation = _activate_with_audit(
+            candidate,
+            assignments,
+            operator=operator,
+            base_generation_id=base_generation.pk,
+            revision=revision,
+        )
+    except Exception as error:
+        record.status = "failed"
+        record.stage = "failed"
+        record.progress = 100
+        record.errors = [str(error)]
+        record.save(update_fields=["status", "stage", "progress", "errors", "updated_at"])
+        raise
+
+    counts = {"archived": len(archived_members)} if archived_members else {"restored": len(assignments)}
+    _finish_page_lifecycle_record(record, candidate=candidate, activation=activation, counts=counts)
+    result = _result(knowledge_base, revision, activation, assignments)
+    if archived_members:
+        result["changed"] = len(archived_members)
+        result["pages"] = [{"id": member.page_id, "status": "archived"} for member in archived_members]
+    result["build_record_id"] = record.pk
+    return result
+
+
 def archive_pages(
     knowledge_base,
     *,
@@ -801,17 +799,7 @@ def archive_pages(
     """Logically remove pages through a rollback-safe governance generation."""
 
     parsed_page_ids = _page_ids(page_ids)
-    knowledge_base, revision, base_generation = _active_pair(
-        knowledge_base,
-        base_generation_id=_positive_int(
-            base_generation_id,
-            "base_generation_id",
-        ),
-        structure_version=_positive_int(
-            structure_version,
-            "structure_version",
-        ),
-    )
+    knowledge_base, revision, base_generation = _page_write_context(knowledge_base, base_generation_id, structure_version)
     members = _active_members(
         base_generation,
         parsed_page_ids,
@@ -830,67 +818,7 @@ def archive_pages(
             for member in members
         ],
     )
-    candidate = None
-    try:
-        candidate = begin_generation(
-            knowledge_base=knowledge_base,
-            kind="governance",
-            base_generation_id=base_generation.pk,
-            structure_revision_id=revision.pk,
-            pipeline_version=PAGE_LIFECYCLE_PIPELINE_VERSION,
-            source_fingerprints=list(base_generation.source_fingerprints or []),
-            build_record=record,
-            operator=operator,
-        )
-        clone_base_snapshot(candidate.pk)
-        for member in members:
-            remove_generation_member(
-                candidate.pk,
-                page_id=member.page_id,
-            )
-        mark_generation_ready(candidate.pk)
-        activation = _activate_with_audit(
-            candidate,
-            [],
-            operator=operator,
-            base_generation_id=base_generation.pk,
-            revision=revision,
-        )
-    except Exception as error:
-        record.status = "failed"
-        record.stage = "failed"
-        record.progress = 100
-        record.errors = [str(error)]
-        record.save(
-            update_fields=[
-                "status",
-                "stage",
-                "progress",
-                "errors",
-                "updated_at",
-            ]
-        )
-        raise
-    _finish_page_lifecycle_record(
-        record,
-        candidate=candidate,
-        activation=activation,
-        counts={"archived": len(members)},
-    )
-    result = _result(
-        knowledge_base,
-        revision,
-        activation,
-        [],
-    )
-    result.update(
-        {
-            "changed": len(members),
-            "pages": [{"id": member.page_id, "status": "archived"} for member in members],
-            "build_record_id": record.pk,
-        }
-    )
-    return result
+    return _publish_page_lifecycle(knowledge_base, revision, base_generation, record, operator, assignments=[], archived_members=members)
 
 
 def _restorable_member(page, current_generation):
@@ -923,17 +851,7 @@ def restore_archived_pages(
     """Restore archived identities from retained versions into a new generation."""
 
     parsed_page_ids = _page_ids(page_ids)
-    knowledge_base, revision, base_generation = _active_pair(
-        knowledge_base,
-        base_generation_id=_positive_int(
-            base_generation_id,
-            "base_generation_id",
-        ),
-        structure_version=_positive_int(
-            structure_version,
-            "structure_version",
-        ),
-    )
+    knowledge_base, revision, base_generation = _page_write_context(knowledge_base, base_generation_id, structure_version)
     pages = {
         page.pk: page
         for page in KnowledgePage.objects.filter(
@@ -1039,66 +957,7 @@ def restore_archived_pages(
         parsed_page_ids,
         operator=operator,
     )
-    candidate = None
-    try:
-        candidate = begin_generation(
-            knowledge_base=knowledge_base,
-            kind="governance",
-            base_generation_id=base_generation.pk,
-            structure_revision_id=revision.pk,
-            pipeline_version=PAGE_LIFECYCLE_PIPELINE_VERSION,
-            source_fingerprints=list(base_generation.source_fingerprints or []),
-            build_record=record,
-            operator=operator,
-        )
-        clone_base_snapshot(candidate.pk)
-        for assignment in assignments:
-            put_generation_member(
-                candidate.pk,
-                page_id=assignment.member.page_id,
-                page_version_id=(assignment.member.page_version_id),
-                directory_id=assignment.target.pk,
-                assignment_mode=assignment.mode,
-                page_status="active",
-                display_snapshot=(assignment.member.page_display_snapshot),
-            )
-        mark_generation_ready(candidate.pk)
-        activation = _activate_with_audit(
-            candidate,
-            assignments,
-            operator=operator,
-            base_generation_id=base_generation.pk,
-            revision=revision,
-        )
-    except Exception as error:
-        record.status = "failed"
-        record.stage = "failed"
-        record.progress = 100
-        record.errors = [str(error)]
-        record.save(
-            update_fields=[
-                "status",
-                "stage",
-                "progress",
-                "errors",
-                "updated_at",
-            ]
-        )
-        raise
-    _finish_page_lifecycle_record(
-        record,
-        candidate=candidate,
-        activation=activation,
-        counts={"restored": len(assignments)},
-    )
-    result = _result(
-        knowledge_base,
-        revision,
-        activation,
-        assignments,
-    )
-    result["build_record_id"] = record.pk
-    return result
+    return _publish_page_lifecycle(knowledge_base, revision, base_generation, record, operator, assignments=assignments)
 
 
 @transaction.atomic
@@ -1113,11 +972,7 @@ def delete_nested_directory(
     """Archive pages in a nested directory, rehome leftovers, then omit it."""
 
     parsed_directory_id = _positive_int(directory_id, "directory_id")
-    knowledge_base, revision, base_generation = _active_pair(
-        knowledge_base,
-        base_generation_id=_positive_int(base_generation_id, "base_generation_id"),
-        structure_version=_positive_int(structure_version, "structure_version"),
-    )
+    knowledge_base, revision, base_generation = _page_write_context(knowledge_base, base_generation_id, structure_version)
     target = WikiDirectory.objects.filter(
         pk=parsed_directory_id,
         knowledge_base=knowledge_base,

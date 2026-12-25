@@ -1,3 +1,5 @@
+FROM scratch AS training_runtime
+
 FROM python:3.12
 WORKDIR /apps
 ARG NEXUS_PYTHON_REPOSITY
@@ -30,6 +32,7 @@ RUN if [ -n "$NEXUS_PYTHON_REPOSITY" ]; then \
 
 
 COPY . .
+COPY --from=training_runtime /train.sh /download_dataset.py /training_runtime/
 
 # 设置脚本可执行权限
 RUN chmod +x ./support-files/release/startup.sh && \

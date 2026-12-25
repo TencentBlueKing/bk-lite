@@ -9,7 +9,9 @@ from rest_framework.exceptions import PermissionDenied
 from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.operation_analysis.constants.import_export import ConflictAction, ConflictReason, ImportExportErrorCode, ObjectType
-from apps.operation_analysis.schemas.import_export_schema import YAMLDocument
+from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
+from apps.operation_analysis.schemas.import_export_schema import YAMLDocument, iter_canvas_sections
+from apps.operation_analysis.services.import_export.object_models import OBJECT_MODELS
 from apps.operation_analysis.services.user_messages import oa_message
 
 
@@ -428,12 +430,7 @@ class ImportExportAuthorizationService:
     def iter_import_items(cls, doc: YAMLDocument):
         yield ObjectType.NAMESPACE, getattr(doc, "namespaces", [])
         yield ObjectType.DATASOURCE, getattr(doc, "datasources", [])
-        yield ObjectType.DASHBOARD, getattr(doc, "dashboards", [])
-        yield ObjectType.TOPOLOGY, getattr(doc, "topologies", [])
-        yield ObjectType.ARCHITECTURE, getattr(doc, "architectures", [])
-        yield ObjectType.SCREEN, getattr(doc, "screens", [])
-        yield ObjectType.REPORT, getattr(doc, "reports", [])
-        yield ObjectType.NETWORK_TOPOLOGY, getattr(doc, "network_topologies", [])
+        yield from iter_canvas_sections(doc)
 
     @classmethod
     def build_permission_error(cls, object_type: ObjectType, item, required_permissions: list[str], message: str) -> dict:
@@ -448,33 +445,14 @@ class ImportExportAuthorizationService:
 
     @classmethod
     def get_existing_object(cls, object_type: ObjectType, item):
-        from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
-
-        if object_type == ObjectType.DASHBOARD:
-            return Dashboard.objects.filter(name=item.name).first()
-        if object_type == ObjectType.TOPOLOGY:
-            return Topology.objects.filter(name=item.name).first()
-        if object_type == ObjectType.ARCHITECTURE:
-            return Architecture.objects.filter(name=item.name).first()
-        if object_type == ObjectType.SCREEN:
-            return Screen.objects.filter(name=item.name).first()
-        if object_type == ObjectType.REPORT:
-            return Report.objects.filter(name=item.name).first()
-        if object_type == ObjectType.NETWORK_TOPOLOGY:
-            return NetworkTopology.objects.filter(name=item.name).first()
         if object_type == ObjectType.DATASOURCE:
             return DataSourceAPIModel.objects.filter(name=item.name, rest_api=item.rest_api).first()
-        if object_type == ObjectType.NAMESPACE:
-            return NameSpace.objects.filter(name=item.name).first()
-        return None
+        model = OBJECT_MODELS.get(object_type)
+        return model.objects.filter(name=item.name).first() if model is not None else None
 
     @classmethod
     def get_existing_objects_batch(cls, object_type: ObjectType, items) -> dict:
         """批量查询一组 items 对应的已存在对象，返回 {lookup_key: object} 字典，消除 N+1 查询。"""
-        from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
-
         if not items:
             return {}
 
@@ -482,20 +460,12 @@ class ImportExportAuthorizationService:
             # DataSourceAPIModel 以 (name, rest_api) 为唯一键
             lookup_pairs = [(item.name, item.rest_api) for item in items]
             names = [p[0] for p in lookup_pairs]
+            requested = set(lookup_pairs)
             qs = DataSourceAPIModel.objects.filter(name__in=names)
-            return {(obj.name, obj.rest_api): obj for obj in qs if (obj.name, obj.rest_api) in set(lookup_pairs)}
+            return {(obj.name, obj.rest_api): obj for obj in qs if (obj.name, obj.rest_api) in requested}
 
         name_set = [item.name for item in items]
-        model_map = {
-            ObjectType.DASHBOARD: Dashboard,
-            ObjectType.TOPOLOGY: Topology,
-            ObjectType.ARCHITECTURE: Architecture,
-            ObjectType.SCREEN: Screen,
-            ObjectType.REPORT: Report,
-            ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
-            ObjectType.NAMESPACE: NameSpace,
-        }
-        model = model_map.get(object_type)
+        model = OBJECT_MODELS.get(object_type)
         if model is None:
             return {}
         return {obj.name: obj for obj in model.objects.filter(name__in=name_set)}
@@ -582,7 +552,6 @@ class ImportExportAuthorizationService:
         current_team: int | None,
         group_ids: list[int] | None = None,
     ) -> list[int]:
-        from apps.operation_analysis.models.datasource_models import NameSpace
 
         model = cls._get_org_scoped_model(object_type)
         if model is not None:
@@ -625,20 +594,9 @@ class ImportExportAuthorizationService:
         child_ids = GenericViewSetFun.extract_child_group_ids(getattr(request.user, "group_tree", []), current_team)
         return child_ids or [current_team]
 
-    @staticmethod
-    def _get_org_scoped_model(object_type: ObjectType):
-        from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
-        from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
-
-        return {
-            ObjectType.DASHBOARD: Dashboard,
-            ObjectType.TOPOLOGY: Topology,
-            ObjectType.ARCHITECTURE: Architecture,
-            ObjectType.SCREEN: Screen,
-            ObjectType.REPORT: Report,
-            ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
-            ObjectType.DATASOURCE: DataSourceAPIModel,
-        }.get(object_type)
+    @classmethod
+    def _get_org_scoped_model(cls, object_type: ObjectType):
+        return OBJECT_MODELS.get(object_type) if object_type in cls.ORG_SCOPED_OBJECT_TYPES else None
 
     @staticmethod
     def _normalize_ids(values: list[Any]) -> set[int]:

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo } from 'react';
+import React from 'react';
 import { Tag } from 'antd';
 import {
   ThunderboltOutlined,
@@ -10,18 +10,15 @@ import {
 import dayjs, { Dayjs } from 'dayjs';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { DASHBOARD_METRICS, TREND_LEGENDS } from './config';
-import { MetricSeries } from './types';
+import type { MetricSeries, MetricUnit, TrendLegendItem } from './types';
 import styles from './index.module.scss';
 import {
   formatMetricValue,
   getLatestChartValue,
   buildSeriesTotalByTime,
-  getPeriodCompare,
   buildCollectionStatusTimeline,
   formatCollectionStatusTimelineHint,
   resolveCollectionStatusRange,
-  buildMetricItem,
-  mergeChartSeries,
   getCollectionStatus
 } from '../../shared/utils';
 import {
@@ -29,12 +26,40 @@ import {
   CollectionStatusCard,
   TitleWithGuide,
   DashboardPanel,
-  TrendChartPanel,
   RingChartPanel,
   HorizontalBarPanel
 } from '../../shared/widgets';
 import { countRestartsInRange } from '../common/simple-dashboard-core';
 import { DashboardSectionLabel } from '../common/dashboard-components';
+import { ClassicTrendPanel, ClassicMetricCard, hasSeries } from '../common/database-classic-panels';
+
+const SERIES = {
+  connection: [{ name: 'mysql_threads_connected' }, { name: 'mysql_process_list_threads_executing' }],
+  qps: [{ name: 'mysql_queries_rate' }, { name: 'mysql_slow_queries_rate' }],
+  network: [{ name: 'mysql_bytes_received_rate' }, { name: 'mysql_bytes_sent_rate' }],
+  lockWaits: [{ name: 'mysql_innodb_row_lock_waits_rate', label: '行锁等待速率（次/秒）', displayName: '行锁等待速率' }],
+  innodb: [
+    { name: 'mysql_innodb_data_reads_rate', label: 'InnoDB 读 IOPS' },
+    { name: 'mysql_innodb_data_writes_rate', label: 'InnoDB 写 IOPS' },
+    { name: 'mysql_innodb_os_log_fsyncs_rate', label: 'Redo 刷盘' }
+  ],
+  replication: [{ name: 'mysql_slave_seconds_behind_master', label: 'Replication_delay', displayName: '复制延迟' }]
+} as const;
+
+function mysqlSeriesStyles(
+  legends: TrendLegendItem[],
+  unit?: MetricUnit,
+  fillOpacity = 0.08,
+  strokeOpacity = 0.7
+) {
+  return legends.map(({ primary, color }) => ({
+    color,
+    fillOpacity: primary ? fillOpacity : 0.03,
+    strokeOpacity: primary ? 1 : strokeOpacity,
+    strokeWidth: primary ? 2.8 : 2.1,
+    ...(unit && { unit })
+  }));
+}
 
 const getLatestThreadSnapshot = (metricMap: Record<string, MetricSeries | undefined>) => {
   const connectedByTime = buildSeriesTotalByTime(metricMap.mysql_threads_connected?.viewData || []);
@@ -138,7 +163,6 @@ const formatPerMinute = (perMin: number): string => {
   return `${value}${unit}/min`;
 };
 
-
 export interface MysqlLegacyLayoutProps {
   metricMap: Record<string, MetricSeries | undefined>;
   previousMetricMap: Record<string, MetricSeries | undefined>;
@@ -149,11 +173,6 @@ export interface MysqlLegacyLayoutProps {
   resolvedInstanceName: string;
   onXRangeChange: (arr: [Dayjs, Dayjs]) => void;
 }
-
-const hasSeries = (metricMap: Record<string, MetricSeries | undefined>, name: string) => {
-  const target = metricMap[name];
-  return target?.loadState === 'success' && Array.isArray(target.viewData) && target.viewData.length > 0;
-};
 
 /** 页头身份与经典复制区共用，避免两处判据漂移。 */
 export const readMysqlClassicIdentity = (
@@ -179,36 +198,15 @@ export default function MysqlLegacyLayout({
   resolvedInstanceName,
   onXRangeChange
 }: MysqlLegacyLayoutProps) {
-  const dashboardMetrics = useMemo(
-    () => DASHBOARD_METRICS.map((metric) => metricMap[metric.name] || { ...metric, viewData: [], loadState: 'success' as const }),
-    [metricMap]
-  );
+  const fallback = metricMap[DASHBOARD_METRICS[0].name] ?? DASHBOARD_METRICS[0];
 
   const getLatest = (name: string) => {
     const target = metricMap[name];
     return getLatestChartValue(target?.viewData || []);
   };
 
-  const getPreviousLatest = (name: string) => {
-    const target = previousMetricMap[name];
-    return getLatestChartValue(target?.viewData || []);
-  };
+  const hasMetricData = (name: string) => hasSeries(metricMap, name);
 
-  const hasMetricData = (name: string) => {
-    const target = metricMap[name];
-    return target?.loadState === 'success' && Array.isArray(target.viewData) && target.viewData.length > 0;
-  };
-
-  const getDisplayValue = (name: string, display: { value: string; unit: string }) => ({
-    value: hasMetricData(name) ? display.value : '--',
-    unit: hasMetricData(name) ? display.unit : ''
-  });
-
-  const renderMetricValue = (name: string, value: string) => (hasMetricData(name) ? value : '--');
-
-  const qpsValue = getLatest('mysql_queries_rate');
-  const connValue = getLatest('mysql_connection_utilization');
-  const slowValue = getLatest('mysql_slow_queries_rate');
   const uptimeValue = getLatest('mysql_uptime');
   const threadsConnectedValue = getLatest('mysql_threads_connected');
   const maxConnectionsValue = getLatest('mysql_variables_max_connections');
@@ -249,126 +247,7 @@ export default function MysqlLegacyLayout({
   const collectionStatusTimelineHint = collectionStatusRange
     ? formatCollectionStatusTimelineHint(collectionStatusRange.startMs, collectionStatusRange.endMs)
     : undefined;
-  const qpsDisplay = formatMetricValue(qpsValue, 'cps');
-  const connDisplay = formatMetricValue(connValue, 'percent');
-  const slowDisplay = formatMetricValue(slowValue, 'cps');
   const uptimeInsight = getUptimeInsight(uptimeValue);
-  const connCompare = getPeriodCompare(connValue, getPreviousLatest('mysql_connection_utilization'));
-  const qpsCompare = getPeriodCompare(qpsValue, getPreviousLatest('mysql_queries_rate'));
-  const slowCompare = getPeriodCompare(slowValue, getPreviousLatest('mysql_slow_queries_rate'));
-  const lockWaitRateCompare = getPeriodCompare(lockWaitRate, getPreviousLatest('mysql_innodb_row_lock_waits_rate'));
-  const qpsTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_queries_rate',
-          label: 'QPS',
-          displayName: 'QPS',
-          data: metricMap.mysql_queries_rate?.viewData || []
-        },
-        {
-          key: 'mysql_slow_queries_rate',
-          label: '慢查询速率',
-          displayName: '慢查询速率',
-          data: metricMap.mysql_slow_queries_rate?.viewData || []
-        }
-      ]),
-    [metricMap.mysql_queries_rate?.viewData, metricMap.mysql_slow_queries_rate?.viewData]
-  );
-
-  const lockWaitTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_innodb_row_lock_waits_rate',
-          label: '行锁等待速率（次/秒）',
-          displayName: '行锁等待速率',
-          data: metricMap.mysql_innodb_row_lock_waits_rate?.viewData || []
-        }
-      ]),
-    [metricMap.mysql_innodb_row_lock_waits_rate?.viewData]
-  );
-
-  const innodbTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_innodb_data_reads_rate',
-          label: 'InnoDB 读 IOPS',
-          displayName: 'InnoDB 读 IOPS',
-          data: metricMap.mysql_innodb_data_reads_rate?.viewData || []
-        },
-        {
-          key: 'mysql_innodb_data_writes_rate',
-          label: 'InnoDB 写 IOPS',
-          displayName: 'InnoDB 写 IOPS',
-          data: metricMap.mysql_innodb_data_writes_rate?.viewData || []
-        },
-        {
-          key: 'mysql_innodb_os_log_fsyncs_rate',
-          label: 'Redo 刷盘',
-          displayName: 'Redo 刷盘',
-          data: metricMap.mysql_innodb_os_log_fsyncs_rate?.viewData || []
-        }
-      ]),
-    [
-      metricMap.mysql_innodb_data_reads_rate?.viewData,
-      metricMap.mysql_innodb_data_writes_rate?.viewData,
-      metricMap.mysql_innodb_os_log_fsyncs_rate?.viewData
-    ]
-  );
-
-  const replicationTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_slave_seconds_behind_master',
-          label: 'Replication_delay',
-          displayName: '复制延迟',
-          data: metricMap.mysql_slave_seconds_behind_master?.viewData || []
-        }
-      ]),
-    [metricMap.mysql_slave_seconds_behind_master?.viewData]
-  );
-
-  const connTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_threads_connected',
-          label: '当前连接数',
-          displayName: '当前连接数',
-          data: metricMap.mysql_threads_connected?.viewData || []
-        },
-        {
-          key: 'mysql_process_list_threads_executing',
-          label: '执行线程数',
-          displayName: '执行线程数',
-          data: metricMap.mysql_process_list_threads_executing?.viewData || []
-        }
-      ]),
-    [metricMap.mysql_threads_connected?.viewData, metricMap.mysql_process_list_threads_executing?.viewData]
-  );
-
-  const netTrafficTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mysql_bytes_received_rate',
-          label: '接收速率',
-          displayName: '接收速率',
-          data: metricMap.mysql_bytes_received_rate?.viewData || []
-        },
-        {
-          key: 'mysql_bytes_sent_rate',
-          label: '发送速率',
-          displayName: '发送速率',
-          data: metricMap.mysql_bytes_sent_rate?.viewData || []
-        }
-      ]),
-    [metricMap.mysql_bytes_received_rate?.viewData, metricMap.mysql_bytes_sent_rate?.viewData]
-  );
-
   const threadSnapshot = getLatestThreadSnapshot(metricMap);
   const threadConnectedCount = hasMetricData('mysql_threads_connected') ? Math.max(threadSnapshot.connected, 0) : 0;
   const threadSleepCount = hasMetricData('mysql_process_list_threads_idle') ? Math.max(threadSnapshot.sleep, 0) : 0;
@@ -443,7 +322,6 @@ export default function MysqlLegacyLayout({
     }
   ];
 
-
   const uptimeDisplay = hasMetricData('mysql_uptime') ? uptimeInsight.uptimeText : '--';
   // 运行时长卡统一样式:不画折线,只判断所选时间范围内是否发生重启(运行正常 / 期间有重启 / 状态未知)。
   const uptimeStatus = !hasMetricData('mysql_uptime')
@@ -451,11 +329,6 @@ export default function MysqlLegacyLayout({
     : countRestartsInRange(metricMap.mysql_uptime?.viewData || []) > 0
       ? { label: '期间有重启', suffix: 'Warning' as const }
       : { label: '运行正常', suffix: 'Success' as const };
-  const connCardDisplay = getDisplayValue('mysql_connection_utilization', connDisplay);
-  const qpsCardDisplay = getDisplayValue('mysql_queries_rate', qpsDisplay);
-  const slowCardDisplay = getDisplayValue('mysql_slow_queries_rate', slowDisplay);
-  const lockWaitRateDisplay = formatMetricValue(lockWaitRate, 'cps');
-  const lockWaitRateCardDisplay = getDisplayValue('mysql_innodb_row_lock_waits_rate', lockWaitRateDisplay);
   const hasConnectionData = hasMetricData('mysql_connection_utilization');
   const hasQpsData = hasMetricData('mysql_queries_rate');
   const hasSlowData = hasMetricData('mysql_slow_queries_rate');
@@ -533,15 +406,6 @@ export default function MysqlLegacyLayout({
     { label: '临时表与缓存压力', detail: '磁盘临时表、表缓存未命中、打开表速率的每秒速率;非零或升高即额外开销信号。' },
     { label: '适用场景', detail: '磁盘临时表升高优先优化 SQL/内存阈值;表缓存未命中升高考虑增大 table_open_cache。' }
   ];
-  const getNoDataType = (...metricNames: string[]): 'empty' | 'error' => {
-    if (metricNames.includes('mysql_collection_status')) {
-      return collectionStatusMetric?.loadState === 'error' ? 'error' : 'empty';
-    }
-
-    const targets = metricNames.map((name) => metricMap[name]).filter(Boolean);
-    return targets.length > 0 && targets.every((metric) => metric?.loadState === 'error') ? 'error' : 'empty';
-  };
-
 
   return (
 <div className={styles.modeContent} data-mysql-body="legacy">
@@ -573,59 +437,59 @@ export default function MysqlLegacyLayout({
           </div>
         </div>
       }
-      noDataType={getNoDataType('mysql_uptime')}
+      noDataType={metricMap.mysql_uptime?.loadState === 'error' ? 'error' : 'empty'}
     />
-    <StatCard
+    <ClassicMetricCard
+      title="连接使用率"
+      guide={connectionGuide}
+      metricName="mysql_connection_utilization"
+      metricMap={metricMap}
+      displayUnit="percent"
+      previousMetricMap={previousMetricMap}
       styles={styles}
-      title={<TitleWithGuide styles={styles} title="连接使用率" items={connectionGuide} />}
-      value={connCardDisplay.value}
-      unit={connCardDisplay.unit}
       icon={<NodeIndexOutlined />}
       iconStyle={{ background: 'rgba(245, 158, 11, 0.12)', color: '#F59E0B' }}
       color="#F59E0B"
-      compare={hasConnectionData ? connCompare : null}
       footer={<><span>{hasConnectionData ? `当前 ${threadsConnectedValue.toFixed(0)} / 上限 ${maxConnectionsValue.toFixed(0)}` : metricEmptyText}</span></>}
-      trendData={metricMap.mysql_connection_utilization?.viewData || []}
-      noDataType={getNoDataType('mysql_connection_utilization')}
     />
-    <StatCard
+    <ClassicMetricCard
+      title="慢查询速率"
+      guide={slowGuide}
+      metricName="mysql_slow_queries_rate"
+      metricMap={metricMap}
+      displayUnit="cps"
+      previousMetricMap={previousMetricMap}
       styles={styles}
-      title={<TitleWithGuide styles={styles} title="慢查询速率" items={slowGuide} />}
-      value={slowCardDisplay.value}
-      unit={slowCardDisplay.unit}
       icon={<ClockCircleOutlined />}
       iconStyle={{ background: 'rgba(239, 68, 68, 0.12)', color: '#EF4444' }}
       color="#EF4444"
-      compare={hasSlowData ? slowCompare : null}
       footer={<><span>{hasSlowData && hasLockData ? `行锁等待 ${formatPerMinute(lockWaitRate * 60)}` : metricEmptyText}</span></>}
-      trendData={metricMap.mysql_slow_queries_rate?.viewData || []}
-      noDataType={getNoDataType('mysql_slow_queries_rate')}
     />
-    <StatCard
+    <ClassicMetricCard
+      title="行锁等待速率"
+      guide={lockWaitRateGuide}
+      metricName="mysql_innodb_row_lock_waits_rate"
+      metricMap={metricMap}
+      displayUnit="cps"
+      previousMetricMap={previousMetricMap}
       styles={styles}
-      title={<TitleWithGuide styles={styles} title="行锁等待速率" items={lockWaitRateGuide} />}
-      value={lockWaitRateCardDisplay.value}
-      unit={lockWaitRateCardDisplay.unit}
       icon={<NodeIndexOutlined />}
       iconStyle={{ background: 'rgba(249, 115, 22, 0.12)', color: '#F97316' }}
       color="#F97316"
-      compare={hasLockData ? lockWaitRateCompare : null}
       footer={<><span>{hasLockData ? `平均等待 ${lockWait.toFixed(lockWait >= 10 ? 0 : 1)} ms` : metricEmptyText}</span></>}
-      trendData={metricMap.mysql_innodb_row_lock_waits_rate?.viewData || []}
-      noDataType={getNoDataType('mysql_innodb_row_lock_waits_rate')}
     />
-    <StatCard
+    <ClassicMetricCard
+      title="QPS"
+      guide={qpsGuide}
+      metricName="mysql_queries_rate"
+      metricMap={metricMap}
+      displayUnit="cps"
+      previousMetricMap={previousMetricMap}
       styles={styles}
-      title={<TitleWithGuide styles={styles} title="QPS" items={qpsGuide} />}
-      value={qpsCardDisplay.value}
-      unit={qpsCardDisplay.unit}
       icon={<ThunderboltOutlined />}
       iconStyle={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563EB' }}
       color="#2563EB"
-      compare={hasQpsData ? qpsCompare : null}
       footer={<><span>{hasQpsData ? `SELECT 查询 ${selectValue.toFixed(1)}/s` : metricEmptyText}</span></>}
-      trendData={metricMap.mysql_queries_rate?.viewData || []}
-      noDataType={getNoDataType('mysql_queries_rate')}
     />
   </div>
 
@@ -633,21 +497,17 @@ export default function MysqlLegacyLayout({
   <DashboardSectionLabel styles={styles}>连接与线程压力</DashboardSectionLabel>
   <section className={styles.dashboardSection}>
     <div className={styles.sectionGrid}>
-      <TrendChartPanel
+      <ClassicTrendPanel
         styles={styles}
         className={`${styles.span4} ${styles.fillPanel}`}
-        title={<TitleWithGuide styles={styles} title="连接趋势" items={connTrendGuide} className={styles.panelTitleWithGuide} />}
+        title="连接趋势"
+        guide={connTrendGuide}
         legends={TREND_LEGENDS.connection}
-        data={connTrendData}
-        metric={buildMetricItem(metricMap.mysql_threads_connected || dashboardMetrics[0])}
+        series={SERIES.connection}
+        metricMap={metricMap}
+        fallback={fallback}
         unit="counts"
-        seriesStyles={TREND_LEGENDS.connection.map((item) => ({
-          color: item.color,
-          fillOpacity: item.primary ? 0.08 : 0.03,
-          strokeOpacity: item.primary ? 1 : 0.7,
-          strokeWidth: item.primary ? 2.8 : 2.1,
-          unit: 'counts'
-        }))}
+        seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.connection, 'counts')}
         onXRangeChange={onXRangeChange}
       />
       <RingChartPanel
@@ -678,15 +538,17 @@ export default function MysqlLegacyLayout({
   <DashboardSectionLabel styles={styles}>查询吞吐</DashboardSectionLabel>
   <section className={styles.dashboardSection}>
     <div className={styles.sectionGrid}>
-      <TrendChartPanel
+      <ClassicTrendPanel
         styles={styles}
         className={`${styles.span4} ${styles.fillPanel}`}
-        title={<TitleWithGuide styles={styles} title="QPS 趋势" items={qpsTrendGuide} className={styles.panelTitleWithGuide} />}
+        title="QPS 趋势"
+        guide={qpsTrendGuide}
         legends={TREND_LEGENDS.qps}
-        data={qpsTrendData}
-        metric={buildMetricItem(metricMap.mysql_queries_rate || dashboardMetrics[0])}
+        series={SERIES.qps}
+        metricMap={metricMap}
+        fallback={fallback}
         unit="cps"
-        seriesStyles={TREND_LEGENDS.qps.map((item) => ({ color: item.color, fillOpacity: item.primary ? 0.09 : 0.03, strokeOpacity: item.primary ? 1 : 0.72, strokeWidth: item.primary ? 2.8 : 2.1, unit: 'cps' }))}
+        seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.qps, 'cps', 0.09, 0.72)}
         onXRangeChange={onXRangeChange}
       />
       <HorizontalBarPanel
@@ -700,15 +562,17 @@ export default function MysqlLegacyLayout({
           { label: 'DELETE', value: deleteValue, display: `${deleteValue.toFixed(1)}/s`, color: '#ff7875', max: Math.max(selectValue, insertValue, updateValue, deleteValue, 1), trend: metricMap.mysql_com_delete_rate?.viewData || [] }
         ]}
       />
-      <TrendChartPanel
+      <ClassicTrendPanel
         styles={styles}
         className={`${styles.span4} ${styles.fillPanel}`}
-        title={<TitleWithGuide styles={styles} title="网络流量" items={netTrafficGuide} className={styles.panelTitleWithGuide} />}
+        title="网络流量"
+        guide={netTrafficGuide}
         legends={TREND_LEGENDS.network}
-        data={netTrafficTrendData}
-        metric={buildMetricItem(metricMap.mysql_bytes_received_rate || dashboardMetrics[0])}
+        series={SERIES.network}
+        metricMap={metricMap}
+        fallback={fallback}
         unit="byteps"
-        seriesStyles={TREND_LEGENDS.network.map((item) => ({ color: item.color, fillOpacity: item.primary ? 0.08 : 0.03, strokeOpacity: item.primary ? 1 : 0.7, strokeWidth: item.primary ? 2.8 : 2.1, unit: 'byteps' }))}
+        seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.network, 'byteps')}
         onXRangeChange={onXRangeChange}
       />
     </div>
@@ -718,23 +582,25 @@ export default function MysqlLegacyLayout({
   <DashboardSectionLabel styles={styles}>锁等待</DashboardSectionLabel>
   <section className={styles.dashboardSection}>
     <div className={styles.sectionGrid}>
-      <TrendChartPanel
+      <ClassicTrendPanel
         styles={styles}
         className={styles.span8}
-        title={<TitleWithGuide styles={styles} title="锁等待趋势" items={lockTrendGuide} className={styles.panelTitleWithGuide} />}
-        subtitle="行锁等待速率"
+        title="锁等待趋势"
+        guide={lockTrendGuide}
         legends={TREND_LEGENDS.lockWaits}
-        data={lockWaitTrendData}
-        metric={buildMetricItem(metricMap.mysql_innodb_row_lock_waits_rate || dashboardMetrics[0])}
+        series={SERIES.lockWaits}
+        metricMap={metricMap}
+        fallback={fallback}
         unit="cps"
-        seriesStyles={TREND_LEGENDS.lockWaits.map((item) => ({ color: item.color, fillOpacity: 0.08, strokeOpacity: 1, strokeWidth: 2.8, unit: 'cps' }))}
+        seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.lockWaits, 'cps')}
+        subtitle="行锁等待速率"
         onXRangeChange={onXRangeChange}
       />
       <StatCard
         styles={styles}
         className={`${styles.span4} ${styles.fillPanel}`}
         title={<TitleWithGuide styles={styles} title="平均行锁等待" items={lockWaitRateGuide} />}
-        value={renderMetricValue('mysql_innodb_row_lock_time_avg', lockWait.toFixed(lockWait >= 10 ? 0 : 1))}
+        value={hasMetricData('mysql_innodb_row_lock_time_avg') ? lockWait.toFixed(lockWait >= 10 ? 0 : 1) : '--'}
         unit={hasMetricData('mysql_innodb_row_lock_time_avg') ? 'ms' : ''}
         icon={<ClockCircleOutlined />}
         iconStyle={{ background: 'rgba(255, 77, 79, 0.08)', color: '#ff4d4f' }}
@@ -742,7 +608,7 @@ export default function MysqlLegacyLayout({
         compare={null}
         footer={<><span>{hasLockData ? `行锁等待 ${formatPerMinute(lockWaitRate * 60)}` : metricEmptyText}</span></>}
         trendData={metricMap.mysql_innodb_row_lock_time_avg?.viewData || []}
-        noDataType={getNoDataType('mysql_innodb_row_lock_time_avg')}
+        noDataType={metricMap.mysql_innodb_row_lock_time_avg?.loadState === 'error' ? 'error' : 'empty'}
       />
     </div>
   </section>
@@ -770,16 +636,18 @@ export default function MysqlLegacyLayout({
           secondary: `(${item.count.toLocaleString()})`
         }))}
       />
-      <TrendChartPanel
+      <ClassicTrendPanel
         styles={styles}
         className={`${styles.span8} ${styles.fillPanel}`}
-        title={<TitleWithGuide styles={styles} title="InnoDB 读写趋势" items={innodbTrendGuide} className={styles.panelTitleWithGuide} />}
-        subtitle="读写与 Redo 刷盘"
+        title="InnoDB 读写趋势"
+        guide={innodbTrendGuide}
         legends={TREND_LEGENDS.innodb}
-        data={innodbTrendData}
-        metric={buildMetricItem(metricMap.mysql_innodb_data_reads_rate || dashboardMetrics[0])}
+        series={SERIES.innodb}
+        metricMap={metricMap}
+        fallback={fallback}
         unit="cps"
-        seriesStyles={TREND_LEGENDS.innodb.map((item) => ({ color: item.color, fillOpacity: item.primary ? 0.08 : 0.03, strokeOpacity: item.primary ? 1 : 0.68, strokeWidth: item.primary ? 2.8 : 2.1 }))}
+        seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.innodb, undefined, 0.08, 0.68)}
+        subtitle="读写与 Redo 刷盘"
         bodyBottom={(
           <div className={styles.inlineStats}>
             <div className={styles.inlineStat}><span>读 IOPS</span><strong>{dataReadValue.toFixed(1)}/s</strong></div>
@@ -808,16 +676,18 @@ export default function MysqlLegacyLayout({
       />
       {replicationApplicable ? (
         <>
-          <TrendChartPanel
+          <ClassicTrendPanel
             styles={styles}
             className={`${styles.span4} ${styles.fillPanel}`}
-            title={<TitleWithGuide styles={styles} title="复制延迟趋势" items={replicationGuide} className={styles.panelTitleWithGuide} />}
-            subtitle="从库落后主库秒数"
+            title="复制延迟趋势"
+            guide={replicationGuide}
             legends={TREND_LEGENDS.replication}
-            data={replicationTrendData}
-            metric={buildMetricItem(metricMap.mysql_slave_seconds_behind_master || dashboardMetrics[0])}
+            series={SERIES.replication}
+            metricMap={metricMap}
+            fallback={fallback}
             unit="s"
-            seriesStyles={TREND_LEGENDS.replication.map((item) => ({ color: item.color, fillOpacity: 0.08, strokeOpacity: 1, strokeWidth: 2.8, unit: 's' }))}
+            seriesStyles={mysqlSeriesStyles(TREND_LEGENDS.replication, 's')}
+            subtitle="从库落后主库秒数"
             onXRangeChange={onXRangeChange}
           />
           <DashboardPanel

@@ -1,5 +1,6 @@
 from apps.cmdb.collection.collect_plugin.host import HostCollectMetrics
 from apps.cmdb.collection.physical_server_identity import normalize_physical_server_ip, resolve_physical_server_inst_name
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.host.base import BaseHostCollectionPlugin
 
 
@@ -82,11 +83,7 @@ class PhysicalServerCollectionPlugin(BaseHostCollectionPlugin):
         "nic": {
             "inst_name": HostCollectMetrics.set_nic_inst_name,
             "self_device": set_physical_server_component_parent,
-            "nic_pci_addr": "nic_pci_addr",
-            "nic_type": "nic_type",
-            "nic_vendor": "nic_vendor",
-            "nic_model": "nic_model",
-            "nic_iface": "nic_iface",
+            **direct_fields("nic_pci_addr", "nic_type", "nic_vendor", "nic_model", "nic_iface"),
             "nic_mac": HostCollectMetrics.set_nic_mac,
             "assos": set_physical_server_nic_asso_instances,
         },

@@ -1,10 +1,6 @@
-export interface HomepagePreferenceState {
-  is_platform_admin: boolean;
-  personal_mode: 'follow' | 'workbench' | 'dashboard';
-  personal_dashboard_id: number | null;
-  global_mode: 'workbench' | 'dashboard';
-  global_dashboard_id: number | null;
-}
+import type { HomepagePreferenceState } from '@/app/module-link/homepage/api';
+
+export type { HomepagePreferenceState } from '@/app/module-link/homepage/api';
 
 export type HomepageDirectoryActionKey =
   | 'setPersonal'

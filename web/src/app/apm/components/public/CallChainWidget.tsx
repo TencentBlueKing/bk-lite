@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { Button, Select, Segmented, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
@@ -10,7 +13,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useApmApi from '@/app/apm/api';
 import { formatDateTime, formatLatency } from '@/app/apm/components/metric-format';
 import type { ApmService, ApmTraceSummary } from '@/app/apm/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { resolvePublicWidgetQueryWindow } from './resolvePublicWidgetQueryWindow';
 
 export interface CallChainWidgetProps {
@@ -27,53 +30,45 @@ const CallChainWidget = ({
   endedAt,
 }: CallChainWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
 
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getService, getTraces } = useApmApi();
-  const apisRef = useRef({ getService, getTraces });
-  apisRef.current = { getService, getTraces };
+  const apisRef = useLatestRef({ getService, getTraces });
 
   const [service, setService] = useState<ApmService | null>(null);
   const [environment, setEnvironment] = useState<string>('');
-  const environmentRef = useRef(environment);
-  environmentRef.current = environment;
+  const environmentRef = useLatestRef(environment);
 
   const [statusFilter, setStatusFilter] = useState<TraceStatusFilter>('all');
-  const statusFilterRef = useRef(statusFilter);
-  statusFilterRef.current = statusFilter;
+  const statusFilterRef = useLatestRef(statusFilter);
 
   const [items, setItems] = useState<ApmTraceSummary[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [tracesLoading, setTracesLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'apm.common.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const queryWindow = useMemo(
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
     [startedAt, endedAt],
   );
-  const queryWindowRef = useRef(queryWindow);
-  queryWindowRef.current = queryWindow;
+  const queryWindowRef = useLatestRef(queryWindow);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setService(null);
       setItems([]);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     const windowSnapshot = queryWindowRef.current;
     apisRef.current
       .getService(id)
       .then(async (nextService) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setService(nextService);
 
         const defaultEnv = nextService.environment_views?.[0]?.environment || '';
@@ -94,26 +89,11 @@ const CallChainWidget = ({
           limit: 20,
           ...(statusFilterRef.current === 'error' ? { status: 'error' } : {}),
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setItems(traces?.items || []);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'apm.common.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const fetchTraces = (targetEnv: string, targetStatus: TraceStatusFilter) => {
@@ -180,9 +160,7 @@ const CallChainWidget = ({
   const columns = useMemo(
     () => [
       {
-        title: t('apm.common.endpoint'),
-        dataIndex: 'root_span_name',
-        key: 'root_span_name',
+        ...tableColumn('root_span_name', t('apm.common.endpoint')),
         ellipsis: true,
         render: (val: string) => (
           <span
@@ -193,10 +171,7 @@ const CallChainWidget = ({
           </span>
         ),
       },
-      {
-        title: t('apm.common.status'),
-        dataIndex: 'status',
-        key: 'status',
+      tableColumn('status', t('apm.common.status'), {
         width: 80,
         align: 'center' as const,
         render: (status: ApmTraceSummary['status']) =>
@@ -209,11 +184,8 @@ const CallChainWidget = ({
               {t('apm.status.ok')}
             </Tag>
           ),
-      },
-      {
-        title: t('apm.common.latency'),
-        dataIndex: 'duration_ms',
-        key: 'duration_ms',
+      }),
+      tableColumn('duration_ms', t('apm.common.latency'), {
         width: 96,
         align: 'right' as const,
         className: 'tabular-nums',
@@ -222,11 +194,8 @@ const CallChainWidget = ({
             {formatLatency(val, false, t)}
           </span>
         ),
-      },
-      {
-        title: t('apm.explore.spanCount'),
-        dataIndex: 'span_count',
-        key: 'span_count',
+      }),
+      tableColumn('span_count', t('apm.explore.spanCount'), {
         width: 80,
         align: 'right' as const,
         className: 'tabular-nums',
@@ -235,11 +204,9 @@ const CallChainWidget = ({
             {val != null ? val : '--'}
           </span>
         ),
-      },
+      }),
       {
-        title: t('apm.explore.traceId'),
-        dataIndex: 'trace_id',
-        key: 'trace_id',
+        ...tableColumn('trace_id', t('apm.explore.traceId')),
         width: 240,
         ellipsis: true,
         render: (val: string) => (
@@ -254,38 +221,20 @@ const CallChainWidget = ({
           </Link>
         ),
       },
-      {
-        title: t('apm.common.time'),
-        dataIndex: 'started_at',
-        key: 'started_at',
+      tableColumn('started_at', t('apm.common.time'), {
         width: 160,
         render: (val: string) => (
           <span className="font-mono text-xs text-[var(--color-text-3)]">
             {val ? convertToLocalizedTime(val) : '--'}
           </span>
         ),
-      },
+      }),
     ],
     [convertToLocalizedTime, t],
   );
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error || !service) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error || !service) {
+    return widget.renderStatus();
   }
 
   return (

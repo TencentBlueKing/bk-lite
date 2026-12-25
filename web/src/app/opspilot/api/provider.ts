@@ -14,119 +14,70 @@ export const useProviderApi = () => {
     vendor_type?: VendorType;
   }
 
-  const fetchModels = async (type: string, params?: Record<string, unknown>): Promise<Model[]> => {
-    return get(`/opspilot/model_provider_mgmt/${type}/`, params ? { params } : undefined);
-  };
-
-  const fetchModelsByVendor = async (type: string, vendorId: number, search?: string): Promise<Model[]> => {
-    const params: Record<string, unknown> = { vendor: vendorId };
-    const keyword = search?.trim();
-    if (keyword) {
-      params.search = keyword;
-    }
-    return get(`/opspilot/model_provider_mgmt/${type}/by_vendor/`, { params });
-  };
-
-  const fetchModelDetail = async (type: string, id: number): Promise<Model> => {
-    return get(`/opspilot/model_provider_mgmt/${type}/${id}/`);
-  };
-
-  const addProvider = async (type: string, payload: Record<string, unknown>): Promise<Model> => {
-    return post(`/opspilot/model_provider_mgmt/${type}/`, payload);
-  };
-
-  const updateProvider = async (type: string, id: number, payload: Record<string, unknown>): Promise<Model> => {
-    return put(`/opspilot/model_provider_mgmt/${type}/${id}/`, payload);
-  };
-
-  const patchProvider = async (type: string, id: number, payload: Record<string, unknown>): Promise<Model> => {
-    return patch(`/opspilot/model_provider_mgmt/${type}/${id}/`, payload);
-  };
-
-  const deleteProvider = async (type: string, id: number): Promise<void> => {
-    await del(`/opspilot/model_provider_mgmt/${type}/${id}/`);
-  };
-
-  const fetchVendors = async (params?: Record<string, unknown>): Promise<ModelVendor[]> => {
-    return get('/opspilot/model_provider_mgmt/model_vendor/', params ? { params } : undefined);
-  };
-
-  const fetchVendorDetail = async (id: number): Promise<ModelVendor> => {
-    return get(`/opspilot/model_provider_mgmt/model_vendor/${id}/`);
-  };
-
-  const createVendor = async (payload: ModelVendorPayload): Promise<ModelVendor> => {
-    return post('/opspilot/model_provider_mgmt/model_vendor/', payload);
-  };
-
-  const updateVendor = async (id: number, payload: Partial<ModelVendorPayload>): Promise<ModelVendor> => {
-    return put(`/opspilot/model_provider_mgmt/model_vendor/${id}/`, payload);
-  };
-
-  const patchVendor = async (id: number, payload: Partial<ModelVendorPayload>): Promise<ModelVendor> => {
-    return patch(`/opspilot/model_provider_mgmt/model_vendor/${id}/`, payload);
-  };
-
-  const deleteVendor = async (id: number): Promise<void> => {
-    await del(`/opspilot/model_provider_mgmt/model_vendor/${id}/`);
-  };
-
-  const testVendorConnection = async (payload: TestVendorConnectionPayload): Promise<{ success: boolean; message?: string }> => {
-    try {
-      await post('/opspilot/model_provider_mgmt/model_vendor/test_connection/', payload);
-      return { success: true };
-    } catch (err: any) {
-      return { success: false, message: err?.message };
-    }
-  };
-
-  const syncVendorModels = async (id: number): Promise<void> => {
-    await post(`/opspilot/model_provider_mgmt/model_vendor/${id}/sync_models/`, undefined, {
-      suppressErrorNotification: true,
-    });
-  };
-
-  const fetchModelGroups = async (_type: string, provider_type?: string): Promise<ModelGroup[]> => {
-    const params = provider_type ? { provider_type } : {};
-    return get(`/opspilot/model_provider_mgmt/model_type/`, { params });
-  };
-
-  const createModelGroup = async (_type: string, payload: ModelGroupPayload): Promise<ModelGroup> => {
-    return post(`/opspilot/model_provider_mgmt/model_type/`, payload);
-  };
-
-  const updateModelGroup = async (_type: string, groupId: string, payload: Partial<ModelGroupPayload>): Promise<ModelGroup> => {
-    return put(`/opspilot/model_provider_mgmt/model_type/${groupId}/`, payload);
-  };
-
-  const deleteModelGroup = async (_type: string, groupId: string): Promise<void> => {
-    await del(`/opspilot/model_provider_mgmt/model_type/${groupId}/`);
-  };
-
-  const updateGroupOrder = async (_type: string, payload: GroupOrderPayload): Promise<ModelGroup> => {
-    return put(`/opspilot/model_provider_mgmt/model_type/change_index/`, payload);
-  };
-
   return {
-    fetchModels,
-    fetchModelsByVendor,
-    fetchModelDetail,
-    addProvider,
-    updateProvider,
-    patchProvider,
-    deleteProvider,
-    fetchVendors,
-    fetchVendorDetail,
-    createVendor,
-    updateVendor,
-    patchVendor,
-    deleteVendor,
-    testVendorConnection,
-    syncVendorModels,
-    fetchModelGroups,
-    createModelGroup,
-    updateModelGroup,
-    deleteModelGroup,
-    updateGroupOrder,
+    fetchModels: async (type: string, params?: Record<string, unknown>): Promise<Model[]> =>
+      get(`/opspilot/model_provider_mgmt/${type}/`, params ? { params } : undefined),
+    fetchModelsByVendor: async (type: string, vendorId: number, search?: string): Promise<Model[]> => {
+      const params: Record<string, unknown> = { vendor: vendorId };
+      const keyword = search?.trim();
+      if (keyword) {
+        params.search = keyword;
+      }
+      return get(`/opspilot/model_provider_mgmt/${type}/by_vendor/`, { params });
+    },
+
+    fetchModelDetail: async (type: string, id: number): Promise<Model> =>
+      get(`/opspilot/model_provider_mgmt/${type}/${id}/`),
+    addProvider: async (type: string, payload: Record<string, unknown>): Promise<Model> =>
+      post(`/opspilot/model_provider_mgmt/${type}/`, payload),
+    updateProvider: async (type: string, id: number, payload: Record<string, unknown>): Promise<Model> =>
+      put(`/opspilot/model_provider_mgmt/${type}/${id}/`, payload),
+    patchProvider: async (type: string, id: number, payload: Record<string, unknown>): Promise<Model> =>
+      patch(`/opspilot/model_provider_mgmt/${type}/${id}/`, payload),
+    deleteProvider: async (type: string, id: number): Promise<void> => {
+      await del(`/opspilot/model_provider_mgmt/${type}/${id}/`);
+    },
+    fetchVendors: async (params?: Record<string, unknown>): Promise<ModelVendor[]> =>
+      get('/opspilot/model_provider_mgmt/model_vendor/', params ? { params } : undefined),
+    fetchVendorDetail: async (id: number): Promise<ModelVendor> =>
+      get(`/opspilot/model_provider_mgmt/model_vendor/${id}/`),
+    createVendor: async (payload: ModelVendorPayload): Promise<ModelVendor> =>
+      post('/opspilot/model_provider_mgmt/model_vendor/', payload),
+    updateVendor: async (id: number, payload: Partial<ModelVendorPayload>): Promise<ModelVendor> =>
+      put(`/opspilot/model_provider_mgmt/model_vendor/${id}/`, payload),
+    patchVendor: async (id: number, payload: Partial<ModelVendorPayload>): Promise<ModelVendor> =>
+      patch(`/opspilot/model_provider_mgmt/model_vendor/${id}/`, payload),
+    deleteVendor: async (id: number): Promise<void> => {
+      await del(`/opspilot/model_provider_mgmt/model_vendor/${id}/`);
+    },
+    testVendorConnection: async (payload: TestVendorConnectionPayload): Promise<{ success: boolean; message?: string }> => {
+      try {
+        await post('/opspilot/model_provider_mgmt/model_vendor/test_connection/', payload);
+        return { success: true };
+      } catch (err: any) {
+        return { success: false, message: err?.message };
+      }
+    },
+
+    syncVendorModels: async (id: number): Promise<void> => {
+      await post(`/opspilot/model_provider_mgmt/model_vendor/${id}/sync_models/`, undefined, {
+        suppressErrorNotification: true,
+      });
+    },
+
+    fetchModelGroups: async (_type: string, provider_type?: string): Promise<ModelGroup[]> => {
+      const params = provider_type ? { provider_type } : {};
+      return get(`/opspilot/model_provider_mgmt/model_type/`, { params });
+    },
+
+    createModelGroup: async (_type: string, payload: ModelGroupPayload): Promise<ModelGroup> =>
+      post(`/opspilot/model_provider_mgmt/model_type/`, payload),
+    updateModelGroup: async (_type: string, groupId: string, payload: Partial<ModelGroupPayload>): Promise<ModelGroup> =>
+      put(`/opspilot/model_provider_mgmt/model_type/${groupId}/`, payload),
+    deleteModelGroup: async (_type: string, groupId: string): Promise<void> => {
+      await del(`/opspilot/model_provider_mgmt/model_type/${groupId}/`);
+    },
+    updateGroupOrder: async (_type: string, payload: GroupOrderPayload): Promise<ModelGroup> =>
+      put(`/opspilot/model_provider_mgmt/model_type/change_index/`, payload),
   };
 };

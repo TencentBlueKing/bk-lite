@@ -2,6 +2,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.models import MonitorPlugin, MonitorPluginUITemplate
 from apps.monitor.models.monitor_metrics import Metric, MetricGroup
@@ -404,9 +405,7 @@ class MonitorPluginService:
             "plugin": plugin_obj.name,
             "plugin_desc": plugin_obj.description,
             "status_query": plugin_obj.status_query or "",
-            "collector": plugin_obj.collector,
-            "collect_type": plugin_obj.collect_type,
-            "support_collect_detect": plugin_obj.support_collect_detect,
+            **pick_attrs(plugin_obj, "collector", "collect_type", "support_collect_detect"),
             "node_selector": plugin_obj.node_selector or {},
             "instance_fact_bindings": plugin_obj.instance_fact_bindings or [],
             "instance_summary_columns": monitor_obj.instance_summary_columns or [],
@@ -417,13 +416,7 @@ class MonitorPluginService:
             "metrics": [
                 {
                     "metric_group": i.metric_group.name,
-                    "name": i.name,
-                    "display_name": i.display_name,
-                    "query": i.query,
-                    "unit": i.unit,
-                    "data_type": i.data_type,
-                    "description": i.description,
-                    "dimensions": i.dimensions,
+                    **pick_attrs(i, "name", "display_name", "query", "unit", "data_type", "description", "dimensions"),
                     "instance_id_keys": resolve_metric_instance_id_keys(i.instance_id_keys, monitor_obj.instance_id_keys),
                 }
                 for i in metrics
@@ -438,9 +431,7 @@ class MonitorPluginService:
             "plugin": plugin_obj.name,
             "plugin_desc": plugin_obj.description,
             "status_query": plugin_obj.status_query or "",
-            "collector": plugin_obj.collector,
-            "collect_type": plugin_obj.collect_type,
-            "support_collect_detect": plugin_obj.support_collect_detect,
+            **pick_attrs(plugin_obj, "collector", "collect_type", "support_collect_detect"),
             "node_selector": plugin_obj.node_selector or {},
             "instance_fact_bindings": plugin_obj.instance_fact_bindings or [],
             "is_compound_object": True,

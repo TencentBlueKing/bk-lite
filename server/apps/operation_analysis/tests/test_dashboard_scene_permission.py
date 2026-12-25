@@ -75,7 +75,7 @@ def test_query_failure_stays_visible_and_logs_once_without_payload(monkeypatch, 
         raise RuntimeError(sentinel)
 
     monkeypatch.setattr(
-        "apps.operation_analysis.services.dashboard_scene_permission.InstanceManage.query_entity_by_uuid",
+        "apps.cmdb.services.instance.InstanceManage.query_entity_by_uuid",
         boom,
     )
 
@@ -126,3 +126,37 @@ def test_check_related_topology_permission_denied_matches_topology_gate(monkeypa
     )
 
     assert check_related_topology_permission(request, CENTER_UUID) == "permission_denied"
+
+
+def test_bound_scene_cannot_grant_permission_without_cmdb(monkeypatch):
+    request = APIRequestFactory().post("/")
+    request.user = _request_user()
+    request.COOKIES["current_team"] = "1"
+    monkeypatch.setattr("django.apps.apps.is_installed", lambda name: name != "apps.cmdb")
+    for check in (check_related_topology_permission, check_application_topology_permission):
+        assert check(request, CENTER_UUID) == "permission_denied"
+        assert check(request, "") == "visible"
+
+
+def test_bound_scene_uses_cmdb_permission_service(monkeypatch):
+    request = APIRequestFactory().post("/")
+    request.user = _request_user()
+    request.COOKIES["current_team"] = "1"
+    instance = {"inst_uuid": CENTER_UUID, "model_id": "host"}
+    monkeypatch.setattr("apps.cmdb.services.instance.InstanceManage.query_entity_by_uuid", lambda uuid: instance)
+    calls = []
+
+    def permission_map(user_info, model_id=""):
+        calls.append((user_info, model_id))
+        return {1: {"permission_instances_map": {}, "inst_names": []}}
+
+    monkeypatch.setattr("apps.cmdb.services.context_permission.build_permission_map", permission_map)
+    monkeypatch.setattr(
+        "apps.cmdb.services.instance.InstanceManage._has_topology_view_permission",
+        lambda entity, permission_map, user: False,
+    )
+
+    assert check_related_topology_permission(request, CENTER_UUID) == "permission_denied"
+    assert len(calls) == 1
+    assert calls[0][1] == "host"
+    assert calls[0][0]["user"] == "scene-perm-user"

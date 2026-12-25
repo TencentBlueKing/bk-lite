@@ -1,6 +1,9 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   Button,
@@ -49,7 +52,7 @@ import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useAssetMenuItems } from '@/app/monitor/hooks/integration/common/assetMenuItems';
 import { useModuleLinkApi } from '@/app/module-link/api';
-import { canOpenCmdbLink } from '@/app/cmdb/utils/systemLinkage';
+import { canOpenCmdbLink } from '@/app/module-link/monitorCmdb';
 import {
   showGroupName,
   getBaseInstanceColumn
@@ -79,7 +82,7 @@ import {
 import { useAssetInstanceDeepLink } from './assetInstanceDeepLink';
 import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
 import { CollectorNodeColumn } from './collectorNodes';
-import ReassignCollectorModal from './reassignCollectorModal';
+import ReassignCollectorModal from '@/components/reassign-collector-modal';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
 import KeywordSearch from '@/components/keyword-search';
 
@@ -188,7 +191,6 @@ const Asset = () => {
   });
   const authList = useRef(commonContext?.authOrganizations || []);
   const organizationList: Organization[] = authList.current;
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const configRef = useRef<ModalRef>(null);
   const assetAbortControllerRef = useRef<AbortController | null>(null);
   const assetRequestIdRef = useRef<number>(0);
@@ -197,11 +199,7 @@ const Asset = () => {
   const [chainProblem, setChainProblem] = useState(false);
   const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const { isSuperUser } = useUserInfoContext();
   const { clientData, loading: clientLoading } = useClientData();
@@ -407,9 +405,7 @@ const Asset = () => {
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
       {
-        title: t('monitor.integrations.collectionTemplate'),
-        dataIndex: 'plugins',
-        key: 'plugins',
+        ...tableColumn('plugins', t('monitor.integrations.collectionTemplate')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -526,9 +522,7 @@ const Asset = () => {
         }
       },
       {
-        title: t('monitor.integrations.collectionNode'),
-        dataIndex: 'collector_nodes',
-        key: 'collector_nodes',
+        ...tableColumn('collector_nodes', t('monitor.integrations.collectionNode')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -565,9 +559,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.group'),
-        dataIndex: 'organization',
-        key: 'organization',
+        ...tableColumn('organization', t('monitor.group')),
         onCell: () => ({
           style: {
             minWidth: 120
@@ -585,9 +577,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.views.externalId'),
-        dataIndex: 'external_id',
-        key: 'external_id',
+        ...tableColumn('external_id', t('monitor.views.externalId')),
         width: 80,
         ellipsis: true,
         onHeaderCell: () => ({
@@ -904,7 +894,7 @@ const Asset = () => {
   }, [selectedAssetIps]);
 
   // 与监控视图一致：有 asset.ip 摘要列时拉取去重候选 IP。
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!objectId || !needsAssetIpFilter) {
       setIpFilterOptions([]);
       setBaseInstanceOptions([]);
@@ -912,10 +902,8 @@ const Asset = () => {
     }
     const objName = findByMonitorId(objects, objectId)?.name;
     if (!objName) return;
-    let cancelled = false;
     getInstanceQueryParams(objName, { monitor_object_id: objectId })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         setIpFilterOptions(
           normalizeIpList(
             Array.isArray(data?.asset_ips) ? data.asset_ips : []
@@ -926,29 +914,20 @@ const Asset = () => {
         setBaseInstanceOptions(
           Array.isArray(data?.cluster) ? data.cluster : []
         );
-      })
-      .catch(() => {
-        if (cancelled) return;
+      }))
+      .catch(guard(() => {
         setIpFilterOptions([]);
         setBaseInstanceOptions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }));
   }, [objectId, needsAssetIpFilter, objects, getInstanceQueryParams]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getObjects('timer');
       getAssetInsts(objectId, 'timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -964,11 +943,6 @@ const Asset = () => {
   const onRefresh = () => {
     getObjects();
     getAssetInsts(objectId);
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {

@@ -4,7 +4,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useStudioApi } from '@/app/opspilot/api/studio';
 import { List, Button, Dropdown, Skeleton, Popconfirm, Tag } from 'antd';
 import CustomChatSSE from '@/app/opspilot/components/custom-chat-sse';
-import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
+import { toSessionMessages } from '@/app/opspilot/utils/sessionMessages';
 import { buildChoiceReplyPayload } from '@/app/opspilot/components/custom-chat-sse/userChoiceOptions';
 import type { CustomChatMessage } from '@/app/opspilot/types/global';
 import Icon from '@/components/icon';
@@ -143,33 +143,7 @@ const StudioChatPage: React.FC = () => {
     setSessionId(id);
     try {
       const data = await fetchSessionMessages(id);
-      const messages = (data || []).map((item: any) => {
-        const role = item.conversation_role === 'user' ? 'user' : 'bot';
-        const processed = processHistoryMessageWithExtras(item.conversation_content, item.conversation_role);
-        return {
-          id: String(item.id),
-          role,
-          content: processed.content,
-          createAt: item.conversation_time,
-          thinking: processed.thinking,
-          isThinking: false,
-          browserStepsHistory: processed.browserStepsHistory ?? null,
-          agentStepProgress: processed.agentStepProgress,
-          plannedExecutionSteps: processed.plannedExecutionSteps,
-          jobOutputs: processed.jobOutputs,
-          jobFollowupFailures: processed.jobFollowupFailures,
-          jobTaskOutcome: processed.jobTaskOutcome,
-          wikiCitations: processed.wikiCitations,
-          toolCalls: processed.toolCalls,
-          isStreamingTools: false,
-          configDiffReports: processed.configDiffReports,
-          configAnalysisReports: processed.configAnalysisReports,
-          userChoiceRequests: processed.userChoiceRequests,
-          approvalRequests: processed.approvalRequests,
-          repairCommands: processed.repairCommands,
-          reportFileDownloads: processed.reportFileDownloads,
-        };
-      });
+      const messages = toSessionMessages(data, 'studio');
       setInitialMessages(messages);
     } catch {
       setInitialMessages([]);

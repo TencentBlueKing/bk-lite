@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -9,9 +10,5 @@ class MemcachedCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "inst_name": MiddlewareCollectMetrics.get_inst_name,
         "ip_addr": "ip_addr",
         "port": MiddlewareCollectMetrics.get_port,
-        "version": "version",
-        "install_path": "install_path",
-        "maxconn": "maxconn",
-        "cachesize": "cachesize",
-        "user_name": "user_name",
+        **direct_fields("version", "install_path", "maxconn", "cachesize", "user_name"),
     }

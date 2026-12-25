@@ -29,10 +29,7 @@ import {
 import { isScreenDisplayRequest } from '@/app/routeScope';
 import { resolveAuthToken } from '@/utils/authRecovery';
 import { discardGmAxiosKey, openGmAxiosResponse, prepareGmAxiosRequest, retryGmAxiosRequest } from '@/utils/gmTransport';
-import {
-  acquireMetricRequestSlot,
-  shouldLimitMonitorQueryUrl,
-} from '@/app/monitor/utils/metricRequestSlot';
+import { acquireMetricRequestSlot } from '@/utils/metricRequestSlot';
 import {
   createTransportCancelError,
   isTransportCanceled,
@@ -65,6 +62,8 @@ export interface RequestConfig extends AxiosRequestConfig {
   blobMeta?: boolean;
   /** Skip the site-wide monitor query slot (internal retry / non-query calls). */
   skipMetricRequestSlot?: boolean;
+  /** Monitor query policy: acquire the shared site slot on first send and retry. */
+  metricRequestSlot?: boolean;
   /** How long this call may keep a site slot. Default remains 60 seconds. */
   metricSlotHoldTimeoutMs?: number;
   /** Fires when that hold ends while the request is still out. Caller aborts. */
@@ -120,6 +119,19 @@ const handleResponse = (response: AxiosResponse) => {
     throw new Error(extractRequestErrorMessage(payload) || 'Request failed');
   }
   return data;
+};
+
+const resolveResponse = <T>(
+  response: AxiosResponse<T>,
+  config?: RequestConfig,
+  postBlobMeta = false,
+): T => {
+  if (config?.responseType === "blob") {
+    return postBlobMeta && config.blobMeta
+      ? { data: response.data, headers: response.headers } as T
+      : response.data;
+  }
+  return handleResponse(response);
 };
 
 /**
@@ -185,7 +197,7 @@ apiClient.interceptors.request.use(
     const requestConfig = config as RequestConfig;
     if (
       !requestConfig.skipMetricRequestSlot &&
-      shouldLimitMonitorQueryUrl(config.url)
+      requestConfig.metricRequestSlot
     ) {
       const release = await acquireMetricRequestSlot({
         signal: config.signal,
@@ -250,7 +262,7 @@ apiClient.interceptors.response.use(
         if (
           retryConfig &&
           !retryConfig.__metric429Retried &&
-          shouldLimitMonitorQueryUrl(retryConfig.url)
+          retryConfig.metricRequestSlot
         ) {
           retryConfig.__metric429Retried = true;
           const retryAfterRaw = error.response.headers?.['retry-after'];
@@ -341,9 +353,7 @@ const useApiClient = () => {
   const get = useCallback(
     async <T = any>(url: string, config?: RequestConfig): Promise<T> => {
       const response = await apiClient.get<T>(url, config);
-      return config?.responseType === "blob"
-        ? response.data
-        : handleResponse(response);
+      return resolveResponse(response, config);
     },
     [],
   );
@@ -354,18 +364,8 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.post<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          if (config.blobMeta) {
-            return { data: response.data, headers: response.headers } as T;
-          }
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.post<T>(url, data, config);
+      return resolveResponse(response, config, true);
     },
     [],
   );
@@ -376,30 +376,16 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.put<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.put<T>(url, data, config);
+      return resolveResponse(response, config);
     },
     [],
   );
 
   const del = useCallback(
     async <T = any>(url: string, config?: RequestConfig): Promise<T> => {
-      try {
-        const response = await apiClient.delete<T>(url, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.delete<T>(url, config);
+      return resolveResponse(response, config);
     },
     [],
   );
@@ -410,15 +396,8 @@ const useApiClient = () => {
       data?: unknown,
       config?: RequestConfig,
     ): Promise<T> => {
-      try {
-        const response = await apiClient.patch<T>(url, data, config);
-        if (config?.responseType === "blob") {
-          return response.data;
-        }
-        return handleResponse(response);
-      } catch (error) {
-        throw error;
-      }
+      const response = await apiClient.patch<T>(url, data, config);
+      return resolveResponse(response, config);
     },
     [],
   );

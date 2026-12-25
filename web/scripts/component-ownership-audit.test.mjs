@@ -17,7 +17,6 @@ try {
       interaction: [{
         component: 'primitive-control',
         reason: '通用交互测试原语',
-        contractStory: 'primitive-control.stories.tsx',
       }],
     },
   });
@@ -31,7 +30,6 @@ assert.deepEqual(byName.get('cross-card'), {
   component: 'cross-card',
   directApps: ['app-a', 'app-b'],
   transitiveApps: ['app-a', 'app-b'],
-  stories: [],
   reverseAppImports: [],
   classification: 'shared-cross-app',
   reason: 'consumed transitively by 2 apps',
@@ -40,12 +38,6 @@ assert.deepEqual(byName.get('cross-card'), {
 assert.equal(byName.get('single-panel').classification, 'app-local');
 assert.deepEqual(byName.get('single-panel').transitiveApps, ['app-a']);
 
-assert.equal(byName.get('story-only').classification, 'story-only-review');
-assert.deepEqual(byName.get('story-only').stories, ['story-only.stories.tsx']);
-
-assert.equal(byName.get('story-leaf').classification, 'story-only-review');
-assert.deepEqual(byName.get('story-leaf').stories, ['nested-story.stories.tsx']);
-
 assert.equal(byName.get('leaf-card').classification, 'shared-cross-app');
 assert.deepEqual(byName.get('leaf-card').directApps, []);
 assert.deepEqual(byName.get('leaf-card').transitiveApps, ['app-a', 'app-b']);
@@ -53,8 +45,8 @@ assert.deepEqual(byName.get('leaf-card').transitiveApps, ['app-a', 'app-b']);
 assert.equal(byName.get('reverse-card').classification, 'invalid-reverse-dependency');
 assert.deepEqual(byName.get('reverse-card').reverseAppImports, ['app-a']);
 
-assert.equal(byName.get('primitive-control').classification, 'shared-primitive');
-assert.match(byName.get('primitive-control').reason, /allowlist/);
+assert.equal(byName.get('primitive-control').classification, 'shared-primitive-ghost');
+assert.deepEqual(byName.get('primitive-control').transitiveApps, []);
 
 assert.deepEqual(byName.get('root-shell').directApps, ['(root)']);
 assert.equal(byName.get('root-shell').classification, 'app-local');
@@ -71,7 +63,6 @@ try {
       interaction: [{
         component: 'primitive-control',
         reason: '通用交互测试原语',
-        contractStory: 'primitive-control.stories.tsx',
       }],
     },
   });

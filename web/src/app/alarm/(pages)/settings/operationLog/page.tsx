@@ -1,24 +1,18 @@
 'use client';
 
+import { useOperationLogTable } from '@/hooks/useOperationLogTable';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import styles from './index.module.scss';
-import type { Dayjs } from 'dayjs';
 import CustomTable from '@/components/custom-table';
 import TopSection from '@/components/top-section';
 import SearchActionBar from '@/components/search-action-bar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Select, DatePicker, message } from 'antd';
+import { Select, DatePicker } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useCommon } from '@/app/alarm/context/common';
 import { UserItem, AlarmLogItem } from '@/app/alarm/types/types';
-
-interface Filters {
-  operator?: string;
-  type?: string;
-  message: string;
-  dateRange: [Dayjs | null, Dayjs | null] | null;
-}
 
 const OperationLog: React.FC = () => {
   const { t } = useTranslation();
@@ -26,21 +20,25 @@ const OperationLog: React.FC = () => {
   const commonContext = useCommon();
   const users = useRef(commonContext?.userList || []);
   const userList: UserItem[] = users.current;
-  const [tableLoading, setTableLoading] = useState<boolean>(false);
-  const [dataList, setDataList] = useState<AlarmLogItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
-  const [inputValue, setInputValue] = useState('');
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
-  const [filters, setFilters] = useState<Filters>({
-    operator: undefined,
-    type: undefined,
-    message: '',
-    dateRange: null,
-  });
+  const { filters, handleFilterChange, load, tableProps, searchProps } =
+    useOperationLogTable<AlarmLogItem>(
+      {
+        operator: undefined,
+        type: undefined,
+        message: '',
+        dateRange: null,
+      },
+      allParams => getLogList({
+        page: allParams.current,
+        page_size: allParams.pageSize,
+        operator: allParams.operator,
+        action: allParams.type,
+        overview: allParams.message,
+        created_at_after: allParams.dateRange?.[0]?.toISOString(),
+        created_at_before: allParams.dateRange?.[1]?.toISOString(),
+      })
+    );
 
   const operationTypes = [
     { label: t('settings.operationLog.operationOpts.add'), value: 'add' },
@@ -67,109 +65,30 @@ const OperationLog: React.FC = () => {
 
   useEffect(() => {
     setColumns(buildColumns());
-    getTableList();
+    void load();
   }, []);
-
-  const getTableList = async (params: any = {}) => {
-    try {
-      setTableLoading(true);
-      const allParams = {
-        ...pagination,
-        ...filters,
-        ...params,
-      };
-      const queryParams = {
-        page: allParams.current,
-        page_size: allParams.pageSize,
-        operator: allParams.operator,
-        action: allParams.type,
-        overview: allParams.message,
-        created_at_after: allParams.dateRange?.[0]?.toISOString(),
-        created_at_before: allParams.dateRange?.[1]?.toISOString(),
-      };
-      const data: any = await getLogList(queryParams);
-      setDataList((data.items as AlarmLogItem[]) || []);
-      setPagination((prev) => ({
-        ...prev,
-        total: data.count || 0,
-      }));
-    } catch {
-      message.error(t('common.loadListFailed'));
-      return { data: [], total: 0, success: false };
-    } finally {
-      setTableLoading(false);
-    }
-  };
-
-  const handleFilterChange = (key: string, value: any) => {
-    setFilters((prev) => ({ ...prev, [key]: value }));
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({
-      ...filters,
-      ...pagination,
-      [key]: value,
-      current: 1,
-    });
-  };
-
-  const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setInputValue(e.target.value);
-  };
-
-  const handleInputSearch = (value?: unknown) => {
-    const next = typeof value === 'string' ? value : inputValue;
-    setInputValue(next);
-    handleFilterChange('message', next);
-  };
-
-  const handleInputClear = () => {
-    setInputValue('');
-    handleFilterChange('message', '');
-  };
-
-  const handleTableChange = (newPagination: any) => {
-    setPagination(newPagination);
-    getTableList({
-      ...newPagination,
-    });
-  };
 
   const buildColumns = () => {
     return [
-      {
-        title: t('OperationLog.operator'),
-        dataIndex: 'operator',
-        key: 'operator',
+      tableColumn('operator', t('OperationLog.operator'), {
         width: 160,
-      },
-      {
-        title: t('OperationLog.operationObject'),
-        dataIndex: 'operator_object',
-        key: 'operator_object',
+      }),
+      tableColumn('operator_object', t('OperationLog.operationObject'), {
         width: 160,
-      },
-      {
-        title: t('OperationLog.operationType'),
-        dataIndex: 'action',
-        key: 'action',
+      }),
+      tableColumn('action', t('OperationLog.operationType'), {
         width: 120,
         render: (action: string) =>
           t(`settings.operationLog.operationOpts.${action}`),
-      },
-      {
-        title: t('OperationLog.operationTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('OperationLog.operationTime'), {
         width: 200,
         // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
         // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
-      },
-      {
-        title: t('OperationLog.summary'),
-        dataIndex: 'overview',
-        key: 'overview',
+      }),
+      tableColumn('overview', t('OperationLog.summary'), {
         width: 300,
-      },
+      }),
     ];
   };
 
@@ -220,22 +139,15 @@ const OperationLog: React.FC = () => {
           searchProps={{
             placeholder: t('OperationLog.summary'),
             allowClear: true,
-            value: inputValue,
-            onChange: handleInputChange,
-            onPressEnter: handleInputSearch,
-            onSearch: handleInputSearch,
-            onClear: handleInputClear,
+            ...searchProps,
           }}
         />
         <div className="min-h-0 flex-1 overflow-hidden">
           <CustomTable
             size="middle"
             rowKey="id"
-            loading={tableLoading}
             columns={columns}
-            dataSource={dataList}
-            pagination={pagination}
-            onChange={handleTableChange}
+            {...tableProps}
           />
         </div>
       </div>

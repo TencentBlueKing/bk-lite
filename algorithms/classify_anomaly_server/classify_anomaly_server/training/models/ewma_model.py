@@ -19,7 +19,7 @@ import pandas as pd
 from numpy.typing import NDArray
 from loguru import logger
 
-from ..mlflow_utils import MLFlowUtils
+from ._event_search import EventSearch, TrialMetrics, label_array
 from .base import BaseAnomalyModel, ModelRegistry
 
 
@@ -297,264 +297,43 @@ class EWMAModel(BaseAnomalyModel):
         val_labels: pd.Series | NDArray[np.int_],
         config: Any,
     ) -> Dict[str, Any]:
-        from hyperopt import STATUS_OK, Trials, fmin, space_eval, tpe
-        from hyperopt.early_stop import no_progress_loss
-    
-        search_config = config.get_search_config()
-        search_space = search_config["search_space"]
-        max_evals = int(search_config.get("max_evals", 1))
-        metric = search_config["metric"]
-        early_stop_config = search_config.get("early_stopping", {})
-        early_stop_enabled = bool(early_stop_config.get("enabled", True))
-        patience = int(early_stop_config.get("patience", 10))
-    
-        resolved_scale_method = config.scale_method or self.scale_method
-        resolved_severity_cap = (
-            config.severity_cap if config.severity_cap is not None else self.severity_cap
-        )
-    
-        if isinstance(train_labels, pd.Series):
-            train_labels_array: NDArray[np.int_] = train_labels.to_numpy(dtype=int)
-        else:
-            train_labels_array = train_labels.astype(int, copy=False)
-    
-        if isinstance(val_labels, pd.Series):
-            labels_array: NDArray[np.int_] = val_labels.to_numpy(dtype=int)
-        else:
-            labels_array = val_labels.astype(int, copy=False)
-    
-        drift_metrics = {"drift_precision", "drift_recall", "drift_f1"}
-        best_score = [float("-inf")]
-        best_params: Dict[str, Any] = {
-            "alpha": self.alpha,
-            "scale_window": self.scale_window,
-            "threshold": self.threshold,
-            "n_consecutive": self.n_consecutive,
-        }
-        eval_count = [0]
-        failed_count = [0]
-        trials = Trials()
+        search = EventSearch("EWMA", config)
+        scale_method = config.scale_method or self.scale_method
+        severity_cap = config.severity_cap if config.severity_cap is not None else self.severity_cap
+        train_y = label_array(train_labels)
+        val_y = label_array(val_labels)
         self.hyperopt_history_ = []
-    
-        grid_total = (
-            len(search_space["alpha"])
-            * len(search_space["scale_window"])
-            * len(search_space["threshold"])
-            * len(search_space["n_consecutive"])
+        grid_size = (
+            len(search.space["alpha"])
+            * len(search.space["scale_window"])
+            * len(search.space["threshold"])
+            * len(search.space["n_consecutive"])
         )
-    
-        logger.info(f"开始 EWMA 超参数优化 | max_evals={max_evals} | metric={metric}")
-        if early_stop_enabled:
-            logger.info(f"早停机制: 启用 (patience={patience})")
-    
-        space = self._build_search_space(search_space)
-    
-        def objective(params: Dict[str, Any]) -> Dict[str, Any]:
-            eval_count[0] += 1
-            current_eval = eval_count[0]
-            decoded_params: Dict[str, Any] | None = None
-    
-            try:
-                decoded_params = self._decode_params(params, search_space)
-                alpha = decoded_params["alpha"]
-                scale_window = decoded_params["scale_window"]
-                threshold_val = decoded_params["threshold"]
-                n_consecutive = decoded_params["n_consecutive"]
-    
-                candidate = EWMAModel(
-                    alpha=alpha,
-                    scale_window=scale_window,
-                    threshold=threshold_val,
-                    n_consecutive=n_consecutive,
-                    scale_method=resolved_scale_method,
-                    severity_cap=resolved_severity_cap,
-                )
-                candidate.fit(train_data)
-    
-                if metric in drift_metrics:
-                    train_eval_metrics = candidate.evaluate_drifts(
-                        train_data, train_labels_array
-                    )
-                    val_eval_metrics = candidate.evaluate_drifts(val_data, labels_array)
-                    fallback_metric = "drift_f1"
-                    trial_metric_keys = ["drift_precision", "drift_recall", "drift_f1"]
-                else:
-                    train_eval_metrics = candidate.evaluate(train_data, train_labels_array)
-                    val_eval_metrics = candidate.evaluate(val_data, labels_array)
-                    fallback_metric = "f1"
-                    trial_metric_keys = ["precision", "recall", "f1", "auc"]
-    
-                score = float(val_eval_metrics.get(metric, val_eval_metrics[fallback_metric]))
-                train_score = float(
-                    train_eval_metrics.get(metric, train_eval_metrics[fallback_metric])
-                )
-                generalization_gap = train_score - score
-                train_trial_metrics = MLFlowUtils.filter_numeric_metrics(
-                    train_eval_metrics, trial_metric_keys
-                )
-                train_trial_metrics.setdefault(str(metric), float(train_score))
-                trial_metrics = MLFlowUtils.filter_numeric_metrics(
-                    val_eval_metrics, trial_metric_keys
-                )
-                trial_metrics.setdefault(str(metric), float(score))
-                history_train_metrics = {
-                    f"train_{key}": value for key, value in train_trial_metrics.items()
-                }
-    
-                self.hyperopt_history_.append(
-                    {
-                        "trial": int(current_eval),
-                        "metric": str(metric),
-                        "score": float(score),
-                        "train_score": float(train_score),
-                        "generalization_gap": float(generalization_gap),
-                        "alpha": float(alpha),
-                        "scale_window": int(scale_window),
-                        "threshold": float(threshold_val),
-                        "n_consecutive": int(n_consecutive),
-                        "status": "ok",
-                        **trial_metrics,
-                        **history_train_metrics,
-                    }
-                )
-    
-                logger.debug(
-                    f"EWMA trial [{current_eval}/{max_evals}] | alpha={alpha} | sw={scale_window} | "
-                    f"thr={threshold_val} | nc={n_consecutive} | train_metrics: "
-                    f"{MLFlowUtils.format_metrics_for_log(train_trial_metrics, trial_metric_keys)} | "
-                    f"val_metrics: {MLFlowUtils.format_metrics_for_log(trial_metrics, trial_metric_keys)} | "
-                    f"generalization_gap={generalization_gap:.4f}"
-                )
-    
-                if mlflow.active_run():
-                    MLFlowUtils.log_metrics_batch(
-                        train_trial_metrics,
-                        prefix="hyperopt/train_",
-                        step=current_eval,
-                    )
-                    MLFlowUtils.log_metrics_batch(
-                        trial_metrics,
-                        prefix="hyperopt/val_",
-                        step=current_eval,
-                    )
-                    mlflow.log_metric(
-                        "hyperopt/generalization_gap",
-                        generalization_gap,
-                        step=current_eval,
-                    )
-                    mlflow.log_metric("hyperopt/trial_score", score, step=current_eval)
-                    mlflow.log_metric("hyperopt/success", 1.0, step=current_eval)
-    
-                if score > best_score[0]:
-                    best_score[0] = score
-                    best_params.update(
-                        {
-                            "alpha": float(alpha),
-                            "scale_window": int(scale_window),
-                            "threshold": float(threshold_val),
-                            "n_consecutive": int(n_consecutive),
-                        }
-                    )
-                    logger.info(
-                        f"  ✓ 发现更优参数! [{current_eval}/{max_evals}] {metric}={score:.4f}"
-                    )
-                    if mlflow.active_run():
-                        mlflow.log_metric("hyperopt/best_so_far", score, step=current_eval)
-    
-                return {"loss": float(-score), "status": STATUS_OK}
-    
-            except Exception as exc:
-                failed_count[0] += 1
-                error_msg = str(exc)[:150]
-                failure_record: dict[str, float | int | str] = {
-                    "trial": int(current_eval),
-                    "metric": str(metric),
-                    "status": "failed",
-                    "error": error_msg,
-                }
-                if decoded_params is not None:
-                    failure_record.update(
-                        {
-                            "alpha": float(decoded_params["alpha"]),
-                            "scale_window": int(decoded_params["scale_window"]),
-                            "threshold": float(decoded_params["threshold"]),
-                            "n_consecutive": int(decoded_params["n_consecutive"]),
-                        }
-                    )
-                self.hyperopt_history_.append(failure_record)
-                logger.error(f"EWMA trial [{current_eval}/{max_evals}] FAILED | error={error_msg}")
-                if mlflow.active_run():
-                    mlflow.log_metric("hyperopt/success", 0.0, step=current_eval)
-                    mlflow.log_param(f"trial_{current_eval}_error", error_msg)
-                return {"loss": float("inf"), "status": STATUS_OK}
-    
-        best_params_raw = fmin(
-            fn=objective,
-            space=space,
-            algo=tpe.suggest,
-            max_evals=max_evals,
-            trials=trials,
-            early_stop_fn=no_progress_loss(patience) if early_stop_enabled else None,
-            rstate=np.random.default_rng(config.random_state),
-            verbose=False,
-        )
-    
-        best_params_actual = space_eval(space, best_params_raw)
-        best_params = self._decode_params(best_params_actual, search_space)
-    
-        if mlflow.active_run():
-            success_losses = [
-                t["result"]["loss"]
-                for t in trials.trials
-                if t["result"]["status"] == "ok"
-                and t["result"]["loss"] != float("inf")
-            ]
-            success_count = len(success_losses)
-            actual_evals = len(trials.trials)
-            is_early_stopped = actual_evals < max_evals
-            summary_metrics = {
-                "hyperopt_summary/total_evals": float(max_evals),
-                "hyperopt_summary/actual_evals": float(actual_evals),
-                "hyperopt_summary/grid_total_evals": float(grid_total),
-                "hyperopt_summary/successful_evals": float(success_count),
-                "hyperopt_summary/failed_evals": float(failed_count[0]),
-                "hyperopt_summary/success_rate": (
-                    success_count / actual_evals * 100 if actual_evals > 0 else 0.0
+        logger.info(f"开始 EWMA 超参数优化 | max_evals={search.max_evals} | metric={search.metric}")
+
+        def evaluate(params: dict[str, Any]) -> TrialMetrics:
+            candidate = EWMAModel(**params, scale_method=scale_method, severity_cap=severity_cap)
+            candidate.fit(train_data)
+            if search.metric in {"drift_precision", "drift_recall", "drift_f1"}:
+                score = candidate.evaluate_drifts
+                keys = ["drift_precision", "drift_recall", "drift_f1"]
+                fallback = "drift_f1"
+            else:
+                score = candidate.evaluate
+                keys = ["precision", "recall", "f1", "auc"]
+                fallback = "f1"
+            return TrialMetrics(
+                train=score(train_data, train_y),
+                validation=score(val_data, val_y),
+                keys=keys,
+                fallback=fallback,
+                description=(
+                    f"alpha={params['alpha']} | sw={params['scale_window']} | "
+                    f"thr={params['threshold']} | nc={params['n_consecutive']}"
                 ),
-                "hyperopt_summary/best_score": best_score[0],
-            }
-            if early_stop_enabled:
-                summary_metrics["hyperopt_summary/early_stop_enabled"] = 1.0
-                summary_metrics["hyperopt_summary/early_stopped"] = (
-                    1.0 if is_early_stopped else 0.0
-                )
-                summary_metrics["hyperopt_summary/patience_used"] = float(patience)
-                if is_early_stopped:
-                    summary_metrics["hyperopt_summary/time_saved_pct"] = (
-                        ((max_evals - actual_evals) / max_evals * 100)
-                        if max_evals > 0
-                        else 0.0
-                    )
-            if success_losses:
-                success_scores = [-loss for loss in success_losses]
-                summary_metrics.update(
-                    {
-                        "hyperopt_summary/worst_score": min(success_scores),
-                        "hyperopt_summary/mean_score": float(np.mean(success_scores)),
-                        "hyperopt_summary/median_score": float(np.median(success_scores)),
-                        "hyperopt_summary/std_score": float(np.std(success_scores)),
-                    }
-                )
-            mlflow.log_metrics(summary_metrics)
-            logger.info(
-                f"EWMA Hyperopt summary | trials={actual_evals}/{max_evals} | best_{metric}={best_score[0]:.4f} | "
-                f"best_params={best_params}"
             )
-            mlflow.log_dict(
-                {"trial_history": self.hyperopt_history_},
-                "ewma_hyperopt_history.json",
-            )
-    
+
+        best_params = search.run(self, evaluate, grid_size)
         self.alpha = float(best_params["alpha"])
         self.scale_window = int(best_params["scale_window"])
         self.threshold = float(best_params["threshold"])

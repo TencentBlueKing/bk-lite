@@ -1,34 +1,23 @@
 import type { AppCapabilityName } from './catalog';
 
-export const APP_WIDGET_KEYS = [
-  'monitor.monitorView',
-  'monitor.alertList',
-  'monitor.monitorPolicy',
-  'cmdb.baseInfo',
-  'cmdb.assetChange',
-  'ops-analysis.relatedTopology',
-  'log.alertRawLog',
-  'node.nodeStatus',
-  'apm.serviceOverview',
-  'apm.callChain',
-] as const;
-
-export type AppWidgetKey = (typeof APP_WIDGET_KEYS)[number];
-
 export type AppWidgetLoader = () => Promise<{ default: unknown }>;
 
-const APP_WIDGET_APP: Record<AppWidgetKey, AppCapabilityName> = {
+const APP_WIDGET_APP = {
   'monitor.monitorView': 'monitor',
   'monitor.alertList': 'monitor',
   'monitor.monitorPolicy': 'monitor',
   'cmdb.baseInfo': 'cmdb',
   'cmdb.assetChange': 'cmdb',
+  'ops-analysis.homepage': 'ops-analysis',
   'ops-analysis.relatedTopology': 'ops-analysis',
   'log.alertRawLog': 'log',
   'node.nodeStatus': 'node',
   'apm.serviceOverview': 'apm',
   'apm.callChain': 'apm',
-};
+} as const satisfies Record<string, AppCapabilityName>;
+
+export type AppWidgetKey = keyof typeof APP_WIDGET_APP;
+export const APP_WIDGET_KEYS = Object.keys(APP_WIDGET_APP) as readonly AppWidgetKey[];
 
 export const appNameForWidgetKey = (key: AppWidgetKey): AppCapabilityName =>
   APP_WIDGET_APP[key];

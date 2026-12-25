@@ -2,11 +2,11 @@ from django.core.paginator import Paginator
 from django.db import connection
 from django.db.models import Count, Max, Min, OuterRef, Subquery
 from django.db.models.functions import TruncDay
-from django.http import JsonResponse
 from rest_framework import viewsets
 from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.enum import ChannelChoices
 from apps.opspilot.models import BotConversationHistory, ConversationTag
 from apps.opspilot.serializers.history_serializer import HistorySerializer
@@ -22,15 +22,15 @@ class HistoryViewSet(TeamPermissionMixin, viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         """禁用内置 list 接口"""
-        return JsonResponse({"result": False, "message": "此接口已禁用"}, status=405)
+        return json_failure("此接口已禁用", status=405)
 
     def create(self, request, *args, **kwargs):
         """禁用内置 create 接口"""
-        return JsonResponse({"result": False, "message": "此接口已禁用"}, status=405)
+        return json_failure("此接口已禁用", status=405)
 
     def retrieve(self, request, *args, **kwargs):
         """禁用内置 retrieve 接口"""
-        return JsonResponse({"result": False, "message": "此接口已禁用"}, status=405)
+        return json_failure("此接口已禁用", status=405)
 
     @action(methods=["GET"], detail=False)
     @HasPermission("bot_conversation_log-View")
@@ -89,7 +89,7 @@ class HistoryViewSet(TeamPermissionMixin, viewsets.ModelViewSet):
                 title=Subquery(earliest_conversation_subquery),
             ).order_by("-earliest_created_at")
         paginator, result = self.get_log_by_page(aggregated_data, page, page_size)
-        return JsonResponse({"result": True, "data": {"items": result, "count": paginator.count}})
+        return json_success({"items": result, "count": paginator.count})
 
     @staticmethod
     def get_log_by_page(aggregated_data, page, page_size):
@@ -179,4 +179,4 @@ class HistoryViewSet(TeamPermissionMixin, viewsets.ModelViewSet):
                     "tag_id": tag_map.get(i["id"], 0),
                 }
             )
-        return JsonResponse({"result": True, "data": return_data})
+        return json_success(return_data)

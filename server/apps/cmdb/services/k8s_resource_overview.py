@@ -4,6 +4,7 @@ from rest_framework.exceptions import ValidationError
 
 from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.instance_identity import optional_inst_uuid
+from apps.core.utils.projection import pick_optional_items
 
 
 MODEL_CLUSTER = "k8s_cluster"
@@ -222,12 +223,6 @@ class K8sResourceOverviewService:
 
     @classmethod
     def get_overview(cls, cluster_id: int, permission_maps=None, user=None) -> dict:
-        return cls._get_overview_batched(
-            cluster_id, permission_maps=permission_maps, user=user
-        )
-
-    @classmethod
-    def _get_overview_batched(cls, cluster_id: int, permission_maps=None, user=None) -> dict:
         """用固定次数的批量关系查询构建默认概览，不读取 Pod 实体。"""
         cluster = InstanceManage.query_entity_by_id(int(cluster_id))
         if not cluster:
@@ -339,25 +334,7 @@ class K8sResourceOverviewService:
 
     @classmethod
     def get_workload_pods(cls, cluster_id, workload_id, page=1, page_size=50, permission_maps=None, user=None):
-        return cls._get_workload_pods_batched(
-            cluster_id, workload_id, page=page, page_size=page_size,
-            permission_maps=permission_maps, user=user,
-        )
-
-    @classmethod
-    def _get_workload_pods_batched(
-        cls, cluster_id, workload_id, page=1, page_size=50, permission_maps=None, user=None
-    ):
-        cluster = InstanceManage.query_entity_by_id(int(cluster_id))
-        if not cluster or cluster.get("model_id") != MODEL_CLUSTER:
-            raise ValidationError("实例不存在或不是 k8s_cluster")
-
-        namespace_ids = cls._relation_ids(
-            InstanceManage.instance_association_map(MODEL_CLUSTER, [int(cluster_id)], MODEL_NAMESPACE)
-        )
-        namespace_ids = cls._visible_candidate_ids(
-            MODEL_NAMESPACE, namespace_ids, permission_maps=permission_maps, user=user
-        )
+        namespace_ids = cls._cluster_namespaces(cluster_id, permission_maps, user)
         workload_map = InstanceManage.instance_association_map(MODEL_NAMESPACE, namespace_ids, MODEL_WORKLOAD)
         cluster_workload_ids = set(cls._relation_ids(workload_map))
         normalized_workload_id = int(workload_id)
@@ -380,74 +357,13 @@ class K8sResourceOverviewService:
             MODEL_POD, pod_ids, page=int(page), page_size=int(page_size), order="name",
             permission_maps=permission_maps, user=user,
         )
-        current_pod_ids = [_id(pod) for pod in pods if _id(pod) is not None]
-        pod_node_map = InstanceManage.instance_association_map(MODEL_POD, current_pod_ids, MODEL_NODE)
-        node_ids = cls._relation_ids(pod_node_map)
-        node_rows, _ = cls._query_page(
-            MODEL_NODE, node_ids, page_size=max(1, len(node_ids)), order="name",
-            permission_maps=permission_maps, user=user,
+        return cls._pod_page(
+            pods, count, page, page_size, permission_maps, user, workload_external_id=workload_external_id
         )
-        nodes_by_id = {_id(node): node for node in node_rows}
-
-        result_nodes = []
-        result_edges = []
-        seen_nodes = set()
-
-        def remember_virtual(node_id, name):
-            if node_id in seen_nodes:
-                return
-            seen_nodes.add(node_id)
-            result_nodes.append({"id": node_id, "model_id": "virtual", "name": name, "layer": "node"})
-
-        for pod in pods:
-            pod_node = cls._node(pod, "pod")
-            if pod_node is None:
-                continue
-            pod_id = _id(pod)
-            result_nodes.append(pod_node)
-            cls._append_edge(result_edges, cls._edge(workload_external_id, pod_node["id"], "workload-pod"))
-            related_node_ids = pod_node_map.get(pod_id, [])
-            related_node_id = related_node_ids[0] if related_node_ids else None
-            if related_node_id in nodes_by_id:
-                target_id = cls._external_id(nodes_by_id[related_node_id])
-            elif related_node_id is not None:
-                target_id = "virtual:node-forbidden"
-                remember_virtual(target_id, "目标 Node 无权限")
-            elif pod.get("node"):
-                target_id = "virtual:node-unmatched"
-                remember_virtual(target_id, "Node 未匹配")
-            else:
-                target_id = "virtual:unscheduled"
-                remember_virtual(target_id, "未调度")
-            cls._append_edge(result_edges, cls._edge(pod_node["id"], target_id, "pod-node"))
-
-        return {
-            "nodes": result_nodes,
-            "edges": result_edges,
-            "count": count,
-            "page": int(page),
-            "page_size": int(page_size),
-        }
 
     @classmethod
     def get_unowned_pods(cls, cluster_id, page=1, page_size=50, permission_maps=None, user=None):
-        return cls._get_unowned_pods_batched(
-            cluster_id, page=page, page_size=page_size, permission_maps=permission_maps, user=user
-        )
-
-    @classmethod
-    def _get_unowned_pods_batched(
-        cls, cluster_id, *, page, page_size, permission_maps=None, user=None
-    ):
-        cluster = InstanceManage.query_entity_by_id(int(cluster_id))
-        if not cluster or cluster.get("model_id") != MODEL_CLUSTER:
-            raise ValidationError("实例不存在或不是 k8s_cluster")
-        namespace_ids = cls._relation_ids(
-            InstanceManage.instance_association_map(MODEL_CLUSTER, [int(cluster_id)], MODEL_NAMESPACE)
-        )
-        namespace_ids = cls._visible_candidate_ids(
-            MODEL_NAMESPACE, namespace_ids, permission_maps=permission_maps, user=user
-        )
+        namespace_ids = cls._cluster_namespaces(cluster_id, permission_maps, user)
         workload_map = InstanceManage.instance_association_map(MODEL_NAMESPACE, namespace_ids, MODEL_WORKLOAD)
         direct_pod_map = InstanceManage.instance_association_map(MODEL_NAMESPACE, namespace_ids, MODEL_POD)
         owned_pod_ids = set(cls._relation_ids(
@@ -463,7 +379,27 @@ class K8sResourceOverviewService:
             MODEL_POD, sorted(direct_parent), page=page, page_size=page_size, order="name",
             permission_maps=permission_maps, user=user,
         )
+        return cls._pod_page(pods, count, page, page_size, permission_maps, user, direct_parent=direct_parent)
+
+    @staticmethod
+    def _require_cluster(cluster_id):
+        cluster = InstanceManage.query_entity_by_id(int(cluster_id))
+        if not cluster or cluster.get("model_id") != MODEL_CLUSTER:
+            raise ValidationError("实例不存在或不是 k8s_cluster")
+        return cluster
+
+    @classmethod
+    def _cluster_namespaces(cls, cluster_id, permission_maps, user):
+        cls._require_cluster(cluster_id)
+        namespaces = InstanceManage.instance_association_map(MODEL_CLUSTER, [int(cluster_id)], MODEL_NAMESPACE)
+        return cls._visible_candidate_ids(MODEL_NAMESPACE, cls._relation_ids(namespaces), permission_maps=permission_maps, user=user)
+
+    @classmethod
+    def _pod_page(cls, pods, count, page, page_size, permission_maps, user, *, workload_external_id=None, direct_parent=None):
+        """只取当前页 Pod 的节点。无工作负载的 Pod 按命名空间归属，一并校验父节点可见性。"""
         current_ids = [_id(pod) for pod in pods]
+        if direct_parent is None:
+            current_ids = [value for value in current_ids if value is not None]
         pod_node_map = InstanceManage.instance_association_map(MODEL_POD, current_ids, MODEL_NODE)
         node_ids = cls._relation_ids(pod_node_map)
         node_rows, _ = cls._query_page(
@@ -471,18 +407,19 @@ class K8sResourceOverviewService:
             permission_maps=permission_maps, user=user,
         )
         nodes_by_id = {_id(node): node for node in node_rows}
-        parent_ids = sorted({direct_parent[pod_id] for pod_id in current_ids if pod_id in direct_parent})
-        parent_rows = []
-        if parent_ids:
-            parent_rows, _ = cls._query_page(
-                MODEL_NAMESPACE,
-                parent_ids,
-                page_size=max(1, len(parent_ids)),
-                order="name",
-                permission_maps=permission_maps,
-                user=user,
-            )
-        uuid_by_id = cls._uuid_by_internal_id([*parent_rows, *pods, *node_rows])
+        if direct_parent is not None:
+            parent_ids = sorted({direct_parent[pod_id] for pod_id in current_ids if pod_id in direct_parent})
+            parent_rows = []
+            if parent_ids:
+                parent_rows, _ = cls._query_page(
+                    MODEL_NAMESPACE,
+                    parent_ids,
+                    page_size=max(1, len(parent_ids)),
+                    order="name",
+                    permission_maps=permission_maps,
+                    user=user,
+                )
+            uuid_by_id = cls._uuid_by_internal_id([*parent_rows, *pods, *node_rows])
         nodes = []
         edges = []
         seen_virtual = set()
@@ -499,8 +436,13 @@ class K8sResourceOverviewService:
                 continue
             pod_id = _id(pod)
             nodes.append(pod_node)
-            cls._append_edge(edges, cls._edge(uuid_by_id.get(direct_parent.get(pod_id)), pod_node["id"], "namespace-pod"))
-            related_node_id = next(iter(pod_node_map.get(pod_id, [])), None)
+            related_node_ids = pod_node_map.get(pod_id, [])
+            if direct_parent is None:
+                cls._append_edge(edges, cls._edge(workload_external_id, pod_node["id"], "workload-pod"))
+                related_node_id = related_node_ids[0] if related_node_ids else None
+            else:
+                cls._append_edge(edges, cls._edge(uuid_by_id.get(direct_parent.get(pod_id)), pod_node["id"], "namespace-pod"))
+                related_node_id = next(iter(related_node_ids), None)
             if related_node_id in nodes_by_id:
                 target_id = cls._external_id(nodes_by_id[related_node_id])
             elif related_node_id is not None:
@@ -532,46 +474,7 @@ class K8sResourceOverviewService:
     ):
         if kind not in RESOURCE_KINDS:
             raise ValidationError(f"不支持的资源类型: {kind}")
-        return cls._list_resources_batched(
-            cluster_id,
-            kind,
-            page=page,
-            page_size=page_size,
-            search=search,
-            order=order,
-            namespace_id=namespace_id,
-            workload_id=workload_id,
-            node_id=node_id,
-            permission_maps=permission_maps,
-            user=user,
-        )
-
-    @classmethod
-    def _list_resources_batched(
-        cls,
-        cluster_id,
-        kind,
-        *,
-        page,
-        page_size,
-        search,
-        order,
-        namespace_id,
-        workload_id,
-        node_id,
-        permission_maps,
-        user,
-    ):
-        cluster = InstanceManage.query_entity_by_id(int(cluster_id))
-        if not cluster or cluster.get("model_id") != MODEL_CLUSTER:
-            raise ValidationError("实例不存在或不是 k8s_cluster")
-
-        namespace_ids = cls._relation_ids(
-            InstanceManage.instance_association_map(MODEL_CLUSTER, [int(cluster_id)], MODEL_NAMESPACE)
-        )
-        namespace_ids = cls._visible_candidate_ids(
-            MODEL_NAMESPACE, namespace_ids, permission_maps=permission_maps, user=user
-        )
+        namespace_ids = cls._cluster_namespaces(cluster_id, permission_maps, user)
         node_ids = cls._relation_ids(
             InstanceManage.instance_association_map(MODEL_CLUSTER, [int(cluster_id)], MODEL_NODE)
         )
@@ -620,10 +523,7 @@ class K8sResourceOverviewService:
                 {
                     "id": cls._external_id(row),
                     "name": _name(row),
-                    "role": row.get("role"),
-                    "cpu": row.get("cpu"),
-                    "memory": row.get("memory"),
-                    "disk": row.get("disk"),
+                    **pick_optional_items(row, "role", "cpu", "memory", "disk"),
                 }
                 for row in rows
             ]
@@ -740,12 +640,7 @@ class K8sResourceOverviewService:
                     "namespace_id": cls._external_id(parent),
                     "workload": _name(owner) if owner is not None else None,
                     "workload_id": cls._external_id(owner),
-                    "node": row.get("node"),
-                    "ip_addr": row.get("ip_addr"),
-                    "request_cpu": row.get("request_cpu"),
-                    "request_memory": row.get("request_memory"),
-                    "limit_cpu": row.get("limit_cpu"),
-                    "limit_memory": row.get("limit_memory"),
+                    **pick_optional_items(row, "node", "ip_addr", "request_cpu", "request_memory", "limit_cpu", "limit_memory"),
                 })
 
         return {"items": items, "count": count, "page": int(page), "page_size": int(page_size)}
@@ -763,23 +658,7 @@ class K8sResourceOverviewService:
     ):
         if layer not in LAYER_LIMITS:
             raise ValidationError(f"不支持的拓扑层: {layer}")
-        return cls._get_layer_batched(
-            cluster_id,
-            layer,
-            page=page,
-            page_size=page_size,
-            namespace_ids=namespace_ids,
-            permission_maps=permission_maps,
-            user=user,
-        )
-
-    @classmethod
-    def _get_layer_batched(
-        cls, cluster_id, layer, *, page, page_size, namespace_ids, permission_maps=None, user=None
-    ):
-        cluster = InstanceManage.query_entity_by_id(int(cluster_id))
-        if not cluster or cluster.get("model_id") != MODEL_CLUSTER:
-            raise ValidationError("实例不存在或不是 k8s_cluster")
+        cluster = cls._require_cluster(cluster_id)
         normalized_page_size = int(page_size or LAYER_LIMITS[layer])
         if normalized_page_size > LAYER_LIMITS[layer]:
             raise ValidationError(f"{layer} page_size 不能超过 {LAYER_LIMITS[layer]}")

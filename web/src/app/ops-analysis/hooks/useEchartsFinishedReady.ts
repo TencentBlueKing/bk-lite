@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
 interface UseEchartsFinishedReadyOptions {
@@ -14,14 +15,10 @@ export const useEchartsFinishedReady = ({
   onReady,
   canReportReady = true,
 }: UseEchartsFinishedReadyOptions) => {
-  const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  const loadingRef = useRef(loading);
-  loadingRef.current = loading;
-  const isDataReadyRef = useRef(isDataReady);
-  isDataReadyRef.current = isDataReady;
-  const canReportReadyRef = useRef(canReportReady);
-  canReportReadyRef.current = canReportReady;
+  const onReadyRef = useLatestRef(onReady);
+  const loadingRef = useLatestRef(loading);
+  const isDataReadyRef = useLatestRef(isDataReady);
+  const canReportReadyRef = useLatestRef(canReportReady);
   const finishedRef = useRef(false);
 
   useEffect(() => {

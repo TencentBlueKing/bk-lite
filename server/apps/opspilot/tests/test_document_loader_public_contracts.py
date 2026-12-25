@@ -1,6 +1,8 @@
 """知识库文档加载器的公开行为契约。"""
 
 import base64
+import logging
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -13,7 +15,7 @@ from langchain_core.documents import Document
 from pptx import Presentation
 from pptx.util import Inches
 
-from apps.opspilot.metis.llm.loader import pdf_loader, website_loader
+from apps.opspilot.metis.llm.loader import embedded_image, pdf_loader, website_loader
 from apps.opspilot.metis.llm.loader.doc_loader import DocLoader
 from apps.opspilot.metis.llm.loader.excel_loader import ExcelLoader
 from apps.opspilot.metis.llm.loader.pdf_loader import PDFLoader
@@ -270,6 +272,8 @@ def test_website_loader_transforms_html_and_ocr_images():
         content=PNG_1X1,
     )
     with (
+        patch("apps.system_mgmt.utils.network_whitelist_cache.get_network_whitelist_cidrs", return_value=["93.184.216.34/32"]),
+        patch("apps.system_mgmt.utils.network_whitelist_cache.get_network_whitelist_domains", return_value=[]),
         patch.object(website_loader, "RecursiveUrlLoader", ExternalCrawler),
         patch.object(website_loader, "safe_get", return_value=response),
     ):
@@ -285,3 +289,55 @@ def test_website_loader_transforms_html_and_ocr_images():
     assert "图片描述(alt): Topology" in docs[1].page_content
     assert "primary -> replica" in docs[1].page_content
     assert len(ocr.images) == 1
+
+
+def test_pdf_ocr_failure_releases_files_and_continues(caplog):
+    sentinel = "private-image-content"
+    error = RuntimeError(sentinel)
+    paths = []
+
+    class Provider:
+        def predict(self, path):
+            paths.append(Path(path))
+            if len(paths) == 1:
+                raise error
+            return "second"
+
+    class Pages(list):
+        def extract_image(self, ref):
+            return {"image": PNG_1X1}
+
+    pages = Pages([SimpleNamespace(get_images=lambda: [(1,), (2,)])])
+    docs = PDFLoader(sentinel, Provider())._parse_images(pages)
+    assert [doc.page_content for doc in docs] == ["second"]
+    assert docs[0].metadata["page"] == 1
+    assert len(paths) == 2 and not any(path.exists() for path in paths)
+    failures = [record for record in caplog.records if record.levelno >= logging.ERROR or record.exc_info]
+    assert len(failures) == 1
+    record = failures[0]
+    assert record.msg == "event=document_load_failed source=%s item=%s failed_stage=%s error_type=%s"
+    assert record.args == ("pdf", 1, "image", "RuntimeError")
+    assert record.exc_info[2] is error.__traceback__
+    rendered = logging.Formatter().format(record)
+    assert record.msg % record.args in rendered
+    assert sentinel not in rendered
+    assert all(str(path) not in rendered for path in paths)
+
+
+def test_ocr_cleanup_warning_keeps_recognition_result(monkeypatch, caplog):
+    def fail_after_unlink(path):
+        Path(path).unlink()
+        raise OSError("private-cleanup-details")
+
+    monkeypatch.setattr(embedded_image, "os", SimpleNamespace(unlink=fail_after_unlink))
+    text, encoded = embedded_image.recognize_image(OCRFromFile(), PNG_1X1)
+    assert text == "diagram text"
+    assert base64.b64decode(encoded) == PNG_1X1
+    warnings = [record for record in caplog.records if record.levelno >= logging.WARNING]
+    assert len(warnings) == 1
+    record = warnings[0]
+    assert record.msg == "event=ocr_cleanup_failed failed_stage=unlink error_type=%s"
+    assert record.args == ("OSError",)
+    assert record.exc_info is None
+    assert logging.Formatter().format(record) == record.msg % record.args
+    assert "private-cleanup-details" not in caplog.text

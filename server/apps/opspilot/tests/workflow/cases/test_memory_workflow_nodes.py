@@ -9,33 +9,17 @@ Scenarios covered:
 
 import inspect
 import json
-import sys
-import types
+import logging
 from datetime import timedelta
 from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Stub out optional C-extension modules
-# ---------------------------------------------------------------------------
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
+from django.utils import timezone
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from unittest.mock import MagicMock, patch  # noqa: E402
-
-import pytest  # noqa: E402
-from django.utils import timezone  # noqa: E402
-
-from apps.opspilot.models.memory_mgmt import Memory, MemorySpace, MemoryWriteCache  # noqa: E402
-from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_read import MemoryReadNode  # noqa: E402
-from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_write import MemoryWriteNode  # noqa: E402
+from apps.opspilot.models.memory_mgmt import Memory, MemorySpace, MemoryWriteCache
+from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_read import MemoryReadNode
+from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_write import MemoryWriteNode
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -1543,6 +1527,12 @@ class TestMemoryWriteBatchingNode:
         assert call_kwargs["write_batch_size"] == 30
 
 
+def _observe_memory_write():
+    from apps.opspilot.tasks import memory
+
+    return patch.object(memory, "_apply_memory_write_plan", wraps=memory._apply_memory_write_plan)
+
+
 @pytest.mark.django_db
 class TestProcessMemoryWriteCacheBatching:
     """Cache-first batching behavior for memory writes."""
@@ -1551,7 +1541,7 @@ class TestProcessMemoryWriteCacheBatching:
         from apps.opspilot.tasks import process_memory_write_cache
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 process_memory_write_cache(
                     memory_space_id=memory_space_team.id,
                     title="Batch Memory",
@@ -1570,7 +1560,7 @@ class TestProcessMemoryWriteCacheBatching:
         from apps.opspilot.tasks import process_memory_write_cache
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 process_memory_write_cache(
                     memory_space_id=memory_space_team.id,
                     title="Batch Memory",
@@ -1598,6 +1588,8 @@ class TestProcessMemoryWriteCacheBatching:
         write_plan = mock_write.call_args.args[0]
         assert "event-1" in write_plan["content"]
         assert "event-2" in write_plan["content"]
+        assert Memory.objects.get(memory_space=memory_space_team).content == write_plan["content"]
+        assert not MemoryWriteCache.objects.exists()
 
     def test_flush_task_persists_under_threshold_cache_and_deletes_rows(self, memory_space_team):
         from apps.opspilot.tasks import flush_memory_write_cache_for_node
@@ -1610,7 +1602,7 @@ class TestProcessMemoryWriteCacheBatching:
         )
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 flush_memory_write_cache_for_node(
                     workflow_id=1001,
                     node_id="memory_write_node",
@@ -1756,7 +1748,12 @@ class TestProcessMemoryWriteCacheBatching:
         memory.save()
 
         with transaction.atomic():
-            _apply_memory_write_plan(write_plan)
+            _, status = _apply_memory_write_plan(write_plan)
+            assert status == "conflict"
+            memory.refresh_from_db()
+            assert memory.content == "concurrent content"
+            _, status = _apply_memory_write_plan(write_plan, append_on_conflict=True)
+            assert status == "appended"
 
         memory.refresh_from_db()
         assert memory.title == "Existing Memory"
@@ -1877,7 +1874,7 @@ class TestProcessMemoryWriteCacheBatching:
         MemoryWriteCache.objects.filter(id=cache.id).update(created_at=timezone.now() - timedelta(seconds=MEMORY_WRITE_PROCESSING_TTL_SECONDS + 1))
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 flush_memory_write_cache_for_node(
                     workflow_id=1001,
                     node_id="memory_write_node",
@@ -1900,7 +1897,7 @@ class TestProcessMemoryWriteCacheBatching:
         )
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 flush_memory_write_cache_for_node(
                     workflow_id=1001,
                     node_id="memory_write_node",
@@ -1924,7 +1921,7 @@ class TestProcessMemoryWriteCacheBatching:
         )
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 flush_memory_write_cache_for_node(
                     workflow_id=1001,
                     node_id="memory_write_node",
@@ -1948,7 +1945,7 @@ class TestProcessMemoryWriteCacheBatching:
         )
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 flush_memory_write_cache_for_node(
                     workflow_id=1001,
                     node_id="memory_write_node",
@@ -2030,7 +2027,7 @@ class TestMemoryWriteCacheFlushTriggers:
         MemoryWriteCache.objects.create(workflow_id=workflow.id, node_id="memory_write_node", memory_target_id="1", content="event-1")
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.flush_memory_write_cache_for_node") as mock_flush:
+            with patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node") as mock_flush:
                 flush_all_pending_memory_write_cache()
 
         mock_flush.assert_called_once_with(
@@ -2090,7 +2087,7 @@ class TestMemoryWriteCacheFlushTriggers:
             )
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.flush_memory_write_cache_for_node") as mock_flush:
+            with patch("apps.opspilot.tasks.memory.flush_memory_write_cache_for_node") as mock_flush:
                 with django_assert_num_queries(3):
                     flush_all_pending_memory_write_cache()
 
@@ -2115,7 +2112,7 @@ class TestMemoryWriteCacheFlushTriggers:
         from apps.opspilot.tasks import process_memory_write_cache
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 process_memory_write_cache(
                     memory_space_id=memory_space_personal.id,
                     title="Batch Memory",
@@ -2155,7 +2152,7 @@ class TestMemoryWriteCacheFlushTriggers:
         from apps.opspilot.tasks import process_memory_write_cache
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 process_memory_write_cache(
                     memory_space_id=memory_space_team.id,
                     title="Immediate Memory",
@@ -2184,7 +2181,7 @@ class TestMemoryWriteCacheFlushTriggers:
         mock_client.invoke.return_value = mock_response
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 with patch(
                     "apps.opspilot.metis.llm.common.llm_client_factory.LLMClientFactory.create_client",
                     return_value=mock_client,
@@ -2215,7 +2212,7 @@ class TestMemoryWriteCacheFlushTriggers:
         mock_client.invoke.assert_called_once()
         assert mock_write.call_args.args[0]["content"] == "- batched summary"
 
-    def test_summary_failure_falls_back_to_joined_content(self, memory_space_team):
+    def test_summary_failure_keeps_both_inputs_pending_without_writing_raw_content(self, memory_space_team):
         from apps.opspilot.tasks import process_memory_write_cache
 
         llm_model = create_test_llm_model(None)
@@ -2226,7 +2223,7 @@ class TestMemoryWriteCacheFlushTriggers:
         mock_client.invoke.side_effect = Exception("summary failed")
 
         with patch("apps.opspilot.tasks.memory.close_old_connections"):
-            with patch("apps.opspilot.tasks.memory._apply_memory_write_plan") as mock_write:
+            with _observe_memory_write() as mock_write:
                 with patch(
                     "apps.opspilot.metis.llm.common.llm_client_factory.LLMClientFactory.create_client",
                     return_value=mock_client,
@@ -2254,9 +2251,12 @@ class TestMemoryWriteCacheFlushTriggers:
                         write_batch_size=2,
                     )
 
-        write_plan = mock_write.call_args.args[0]
-        assert "event-1" in write_plan["content"]
-        assert "event-2" in write_plan["content"]
+        mock_client.invoke.assert_called_once()
+        mock_write.assert_not_called()
+        remaining = MemoryWriteCache.objects.filter(workflow_id=1001, node_id="memory_write_node").order_by("id")
+        assert list(remaining.values_list("content", flat=True)) == ["event-1", "event-2"]
+        assert all(item.status == MemoryWriteCache.STATUS_PENDING and item.processing_started_at is None for item in remaining)
+        assert not Memory.objects.filter(memory_space=memory_space_team).exists()
 
 
 # ---------------------------------------------------------------------------
@@ -2686,3 +2686,34 @@ class TestWriteRulePromptInjectionGuard:
         assert "&amp; 保留 &lt;nested&gt;" in human_content
         # 提示语中应有说明性文字（固定系统话术）
         assert "格式指导" in human_content or "user_rule" in human_content
+
+
+@pytest.mark.parametrize(("node_type", "operation"), [(MemoryReadNode, "read"), (MemoryWriteNode, "write")])
+def test_legacy_memory_node_engine_failure_is_private_and_passes_input(memory_space_team, node_type, operation, caplog):
+    marker = "workflow-memory-sensitive-sentinel"
+    manager = create_vm_with_flow_input({"user_id": marker, "team": ["42"]})
+    node = node_type(manager)
+    failure = RuntimeError(marker)
+    config = {"memory_space_id": memory_space_team.id, "inputParams": "in", "outputParams": "out"}
+    with patch("apps.opspilot.memory.engines.registry.MemoryEngineRegistry.get_engine") as factory:
+        call = getattr(factory.return_value, operation)
+        call.side_effect = failure
+        with caplog.at_level(logging.INFO, logger="opspilot"):
+            output = node.execute("legacy", {"data": {"config": config}}, {"in": marker})
+
+    assert output == {"out": marker}
+    call.assert_called_once()
+    assert call.call_args.kwargs["entity"].organization_id == 42
+    if operation == "read":
+        manager.set_variable.assert_called_once_with("memory_context", "")
+    record, = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    assert record.msg == "event=workflow_memory_failed node_id=%s space_id=%s failed_stage=%s error_type=%s"
+    assert record.args == ("legacy", str(memory_space_team.id), operation, "RuntimeError")
+    assert record.getMessage() == (
+        f"event=workflow_memory_failed node_id=legacy space_id={memory_space_team.id} failed_stage={operation} error_type=RuntimeError"
+    )
+    assert record.exc_info[2] is failure.__traceback__
+    assert record.exc_info[1] is not failure
+    assert failure.args == (marker,)
+    assert marker not in repr(record.args)
+    assert marker not in caplog.text

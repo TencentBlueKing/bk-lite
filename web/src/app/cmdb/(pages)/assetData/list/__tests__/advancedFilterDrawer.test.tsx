@@ -1,8 +1,9 @@
 import React from 'react';
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const saveFilters = vi.hoisted(() => vi.fn());
+const updateUserConfig = vi.hoisted(() => vi.fn());
 
 vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/app/cmdb/api', () => ({
@@ -14,7 +15,7 @@ vi.mock('@/app/cmdb/api', () => ({
 vi.mock('@/app/cmdb/api/userConfig', () => ({ useSavedFiltersApi: () => ({ saveFilters }) }));
 vi.mock('@/app/cmdb/store', () => ({
   useAssetDataStore: (selector: (state: { query_list: never[]; user_configs: object; updateUserConfig: () => void }) => unknown) =>
-    selector({ query_list: [], user_configs: {}, updateUserConfig: vi.fn() }),
+    selector({ query_list: [], user_configs: {}, updateUserConfig }),
 }));
 
 import AdvancedFilterDrawer, { AdvancedFilterChips } from '../advancedFilterDrawer';
@@ -29,7 +30,48 @@ const attrList = [{
 }];
 
 describe('高级筛选抽屉', () => {
-  beforeEach(() => saveFilters.mockReset());
+  beforeEach(() => {
+    saveFilters.mockReset();
+    updateUserConfig.mockReset();
+  });
+
+  it('收藏未应用的草稿时沿用当前逻辑，保存成功后才写入用户配置', async () => {
+    const onApply = vi.fn();
+    const conditions = [{ path: [], field: 'version', type: 'str*', value: '8.0' }];
+    render(
+      <AdvancedFilterDrawer
+        open
+        modelId="mysql"
+        applied={{ logic: 'OR', conditions }}
+        attrList={attrList}
+        userList={[]}
+        assoTypes={[]}
+        models={[]}
+        onClose={vi.fn()}
+        onApply={onApply}
+      />
+    );
+    fireEvent.click(screen.getByText('AdvancedFilter.and'));
+    fireEvent.click(screen.getByText('AdvancedFilter.save'));
+    const input = await screen.findByPlaceholderText('FilterBar.filterName');
+    fireEvent.change(input, { target: { value: '  版本  ' } });
+    let finish!: () => void;
+    saveFilters.mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'OK' }));
+    expect(saveFilters).toHaveBeenCalledOnce();
+    expect(updateUserConfig).not.toHaveBeenCalled();
+    await act(async () => finish());
+    await waitFor(() => expect(updateUserConfig).toHaveBeenCalledOnce());
+    const value = { mysql: [{
+      id: expect.any(String),
+      name: '版本',
+      filters: [],
+      advanced_filter: { logic: 'AND', conditions },
+    }] };
+    expect(saveFilters).toHaveBeenLastCalledWith('cmdb_saved_filters', value, true);
+    expect(updateUserConfig).toHaveBeenCalledWith('cmdb_saved_filters', value);
+    expect(onApply).not.toHaveBeenCalled();
+  });
 
   it('新增条件默认查当前模型，关闭不应用，重置只清草稿', async () => {
     const onApply = vi.fn();

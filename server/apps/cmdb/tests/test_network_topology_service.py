@@ -13,7 +13,9 @@ def _rows():
             "dev_name": "sw-core",
             "dev_model": "switch",
             "local_if": "Gi0/1",
+            "local_if_uuid": "interface-source",
             "peer_if": "Eth1/1",
+            "peer_if_uuid": "interface-target",
             "peer_id": 456,
             "peer_name": "sw-a",
             "peer_model": "switch",
@@ -73,6 +75,7 @@ class TestNetworkTopologyService:
         assert link["source_inst_name"] == "Gi0/1"
         assert link["target_inst_name"] == "Eth1/1"
         assert link["source_device"] == "123"
+        assert (link["src_inst_uuid"], link["dst_inst_uuid"]) == ("interface-source", "interface-target")
 
     @patch("apps.cmdb.services.instance.InstanceManage.query_entity_by_id")
     @patch("apps.cmdb.services.instance.GraphClient")
@@ -264,7 +267,9 @@ class TestNetworkTopologyAmongUuids:
                         "dev_name": "sw-a",
                         "dev_model": "switch",
                         "local_if": "Gi0/1",
+                        "local_if_uuid": "selected-source-if",
                         "peer_if": "Eth1/1",
+                        "peer_if_uuid": "selected-target-if",
                         "peer_id": 456,
                         "peer_name": "sw-b",
                         "peer_model": "switch",
@@ -298,6 +303,7 @@ class TestNetworkTopologyAmongUuids:
         assert len(result["links"]) == 1
         link = result["links"][0]
         assert {link["source_device"], link["target_device"]} == {UUID_A, UUID_B}
+        assert (link["src_inst_uuid"], link["dst_inst_uuid"]) == ("selected-source-if", "selected-target-if")
         assert result.get("truncated") is False
         assert not result.get("center")
 

@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { useEffect, useRef, useState } from 'react';
 import type { InputControlConfig } from '@/app/ops-analysis/types/dataSource';
 import type { SourceDataResult } from '@/app/ops-analysis/utils/sourceDataResponse';
@@ -37,12 +38,9 @@ export const useParamInputOptions = (
   runtime: UseParamInputOptionsRuntime = {},
 ): UseParamInputOptionsState => {
   const api = useDataSourceApi();
-  const apiRef = useRef(api);
-  apiRef.current = api;
-  const loaderOptionsRef = useRef(loaderOptions);
-  loaderOptionsRef.current = loaderOptions;
-  const runtimeRef = useRef(runtime);
-  runtimeRef.current = runtime;
+  const apiRef = useLatestRef(api);
+  const loaderOptionsRef = useLatestRef(loaderOptions);
+  const runtimeRef = useLatestRef(runtime);
   const loaderRef = useRef<ReturnType<typeof createParamInputOptionsLoader> | null>(null);
   if (!loaderRef.current) {
     loaderRef.current = createParamInputOptionsLoader(
@@ -60,8 +58,7 @@ export const useParamInputOptions = (
       () => loaderOptionsRef.current,
     );
   }
-  const configRef = useRef(inputConfig);
-  configRef.current = inputConfig;
+  const configRef = useLatestRef(inputConfig);
   const enabled = runtime.enabled ?? true;
   const reloadKey = runtime.reloadKey ?? '';
   const optionsBlocked = Boolean(runtime.optionsBlocked);

@@ -179,6 +179,36 @@ class AlertOperator(object):
         except Exception as e:
             logger.error("[AlertOperator] 重置升级任务失败: %s", e, exc_info=True)
 
+    @staticmethod
+    def _dispatch_after_commit(alert_id: str, event: str):
+        from apps.alerts.action.engine import ActionEngine
+
+        transaction.on_commit(lambda: ActionEngine.dispatch_async(alert_id, event))
+
+    def _finish_operation(self, alert_id, alert, label, overview, *, audit_label=None, **details):
+        """在当前事务内写操作记录，保留各操作独有的响应字段。"""
+        self.operator_log(
+            {
+                "action": LogAction.MODIFY,
+                "target_type": LogTargetType.ALERT,
+                "operator": self.user,
+                "operator_object": f"告警处理-{audit_label or label}",
+                "target_id": alert.alert_id,
+                "overview": overview,
+            }
+        )
+        return {
+            "result": True,
+            "message": f"告警{label}成功",
+            "data": {
+                "alert_id": alert_id,
+                "status": alert.status,
+                **details,
+                # 响应沿用用户时区的本地时间字符串。
+                "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
+            },
+        }
+
     def _assign_alert(self, alert_id: str, data: dict) -> dict:
         """
         分派告警：未分派 -> 待响应
@@ -241,9 +271,7 @@ class AlertOperator(object):
                 else:
                     logger.error("[AlertOperator] 分派策略不存在或未激活: assignment_id=%s", assignment_id)
 
-            from apps.alerts.action.engine import ActionEngine
-
-            transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "assigned"))
+            self._dispatch_after_commit(alert.alert_id, "assigned")
 
             # 通知分流：auto-dispatch(有策略)严格按策略配置发送；
             # manual(无有效策略)使用当前团队唯一的告警操作通知模板。
@@ -271,31 +299,11 @@ class AlertOperator(object):
                 AlertStatus.PENDING,
             )
 
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.ALERT,
-                "operator": self.user,
-                "operator_object": "告警处理-分派",
-                "target_id": alert.alert_id,
-                "overview": (
-                    f"告警分派成功, 处理人[{assignee}] 告警[{alert.title}]"
-                    f"状态变更: {self.status_map[AlertStatus.UNASSIGNED]} -> {self.status_map[AlertStatus.PENDING]}"
-                ),
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "告警分派成功",
-                "data": {
-                    "alert_id": alert_id,
-                    "status": alert.status,
-                    "operator": alert.operator,
-                    # TODO(timezone): 2026-07-27 时区统一改动——从带偏移 ISO 改为用户时区裸串。
-                    # 若下游有依赖 ISO 格式的解析逻辑（如导出/第三方集成），需确认兼容性。
-                    "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            }
+            overview = (
+                f"告警分派成功, 处理人[{assignee}] 告警[{alert.title}]"
+                f"状态变更: {self.status_map[AlertStatus.UNASSIGNED]} -> {self.status_map[AlertStatus.PENDING]}"
+            )
+            return self._finish_operation(alert_id, alert, "分派", overview, operator=alert.operator)
 
     def _acknowledge_alert(self, alert_id: str, data: dict) -> dict:
         """
@@ -342,9 +350,7 @@ class AlertOperator(object):
             alert.updated_at = timezone.now()
             alert.save()
 
-            from apps.alerts.action.engine import ActionEngine
-
-            transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "acknowledged"))
+            self._dispatch_after_commit(alert.alert_id, "acknowledged")
 
             logger.info(
                 "[AlertOperator] 告警认领成功: alert_id=%s, user=%s, 状态变更: %s -> %s",
@@ -358,28 +364,11 @@ class AlertOperator(object):
             self._stop_reminder_tasks(alert)
             self._stop_escalation_tasks(alert)
 
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.ALERT,
-                "operator": self.user,
-                "operator_object": "告警处理-认领",
-                "target_id": alert.alert_id,
-                "overview": (
-                    f"告警认领成功, 认领人[{self.user}] 告警[{alert.title}]"
-                    f"状态变更: {self.status_map[AlertStatus.PENDING]} -> {self.status_map[AlertStatus.PROCESSING]}"
-                ),
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "告警认领成功",
-                "data": {
-                    "alert_id": alert_id,
-                    "status": alert.status,
-                    "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            }
+            overview = (
+                f"告警认领成功, 认领人[{self.user}] 告警[{alert.title}]"
+                f"状态变更: {self.status_map[AlertStatus.PENDING]} -> {self.status_map[AlertStatus.PROCESSING]}"
+            )
+            return self._finish_operation(alert_id, alert, "认领", overview)
 
     def _reassign_alert(self, alert_id: str, data: dict) -> dict:
         """
@@ -439,9 +428,7 @@ class AlertOperator(object):
             alert.updated_at = timezone.now()
             alert.save()
 
-            from apps.alerts.action.engine import ActionEngine
-
-            transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "reassigned"))
+            self._dispatch_after_commit(alert.alert_id, "reassigned")
 
             logger.info(
                 "[AlertOperator] 告警转派成功: alert_id=%s, old_assignee=%s, new_assignee=%s, 状态变更: %s -> %s",
@@ -473,30 +460,11 @@ class AlertOperator(object):
             self._ensure_reminder_tasks(alert, assignment_id)
             self._reset_escalation_tasks(alert, assignment_id)
 
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.ALERT,
-                "operator": self.user,
-                "operator_object": "告警处理-转派",
-                "target_id": alert.alert_id,
-                "overview": (
-                    f"告警转派成功, 转派处理人[{new_assignee}] 告警[{alert.title}]"
-                    f"状态变更: {self.status_map[old_status]} -> {self.status_map[AlertStatus.PENDING]}"
-                ),
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "告警转派成功",
-                "data": {
-                    "alert_id": alert_id,
-                    "status": alert.status,
-                    "old_operator": old_assignee,
-                    "new_operator": alert.operator,
-                    "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            }
+            overview = (
+                f"告警转派成功, 转派处理人[{new_assignee}] 告警[{alert.title}]"
+                f"状态变更: {self.status_map[old_status]} -> {self.status_map[AlertStatus.PENDING]}"
+            )
+            return self._finish_operation(alert_id, alert, "转派", overview, old_operator=old_assignee, new_operator=alert.operator)
 
     def _close_alert(self, alert_id: str, data: dict) -> dict:
         """
@@ -543,9 +511,7 @@ class AlertOperator(object):
             # 更新告警状态
             _set_alert_closed(alert)
 
-            from apps.alerts.action.engine import ActionEngine
-
-            transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "closed"))
+            self._dispatch_after_commit(alert.alert_id, "closed")
             if data.get("close_source") is not False:
                 from apps.alerts.tasks.tasks import close_source_alerts_from_alert_center
 
@@ -567,26 +533,7 @@ class AlertOperator(object):
             overview = f"告警关闭成功, 告警[{alert.title}]" f"状态变更: {self.status_map[previous_status]} -> {self.status_map[AlertStatus.CLOSED]}"
             if provided_reason:
                 overview = f"{overview}, 关闭原因：{provided_reason}"
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.ALERT,
-                "operator": self.user,
-                "operator_object": "告警处理-关闭",
-                "target_id": alert.alert_id,
-                "overview": overview,
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "告警关闭成功",
-                "data": {
-                    "alert_id": alert_id,
-                    "status": alert.status,
-                    "close_reason": close_reason,
-                    "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            }
+            return self._finish_operation(alert_id, alert, "关闭", overview, close_reason=close_reason)
 
     def _resolve_alert(self, alert_id: str, data: dict) -> dict:
         """
@@ -636,9 +583,7 @@ class AlertOperator(object):
             Alert.stamp_closed_at(alert, alert.updated_at)
             alert.save()
 
-            from apps.alerts.action.engine import ActionEngine
-
-            transaction.on_commit(lambda aid=alert.alert_id: ActionEngine.dispatch_async(aid, "resolved"))
+            self._dispatch_after_commit(alert.alert_id, "resolved")
 
             logger.info(
                 "[AlertOperator] 告警处理成功: alert_id=%s, user=%s, note=%s, 状态变更: %s -> %s",
@@ -649,26 +594,8 @@ class AlertOperator(object):
                 AlertStatus.RESOLVED,
             )
 
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.ALERT,
-                "operator": self.user,
-                "operator_object": "告警处理-已处理",
-                "target_id": alert.alert_id,
-                "overview": f"告警处理成功, 告警[{alert.title}]状态变更: {self.status_map[AlertStatus.PROCESSING]} -> {self.status_map[AlertStatus.RESOLVED]}",
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "告警处理成功",
-                "data": {
-                    "alert_id": alert_id,
-                    "status": alert.status,
-                    "resolve_note": resolve_note,
-                    "updated_at": timezone.localtime(alert.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
-                },
-            }
+            overview = f"告警处理成功, 告警[{alert.title}]状态变更: {self.status_map[AlertStatus.PROCESSING]} -> {self.status_map[AlertStatus.RESOLVED]}"
+            return self._finish_operation(alert_id, alert, "处理", overview, audit_label="已处理", resolve_note=resolve_note)
 
     def format_notify_data(self, assignee, alert, scene="assignment", previous_assignee=None):
         """

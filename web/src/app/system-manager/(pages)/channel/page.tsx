@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
 import SystemManagerEntityGrid from '@/app/system-manager/components/system-manager-entity-grid';
@@ -24,14 +25,13 @@ const ChannelPage = () => {
   const [packCards, setPackCards] = useState<ChannelCard[]>([]);
   const [packsReady, setPacksReady] = useState(!includeUploadedPacks);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!includeUploadedPacks) {
       return;
     }
-    let cancelled = false;
     getNotificationChannelPacks()
       .then((packs) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setPackCards(
@@ -43,19 +43,8 @@ const ChannelPage = () => {
           })),
         );
       })
-      .catch(() => {
-        if (!cancelled) {
-          setPackCards([]);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setPacksReady(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => { setPackCards([]); }))
+      .finally(guard(() => { setPacksReady(true); }));
   }, []);
 
   const [dataList] = useState<ChannelCard[]>([

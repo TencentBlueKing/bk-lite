@@ -1,86 +1,12 @@
-export const useProcessConfig = () => {
-  return {
-    instance_type: 'process',
-    dashboardDisplay: [
-      {
-        indexId: 'process_alive',
-        displayType: 'single',
-        sortIndex: 0,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_cpu_usage',
-        displayType: 'single',
-        sortIndex: 1,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_mem_usage',
-        displayType: 'single',
-        sortIndex: 2,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_port_alive',
-        displayType: 'single',
-        sortIndex: 3,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_num_threads',
-        displayType: 'single',
-        sortIndex: 4,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_memory_rss',
-        displayType: 'single',
-        sortIndex: 5,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      },
-      {
-        indexId: 'process_num_fds',
-        displayType: 'single',
-        sortIndex: 6,
-        displayDimension: ['process_name'],
-        style: {
-          height: '200px',
-          width: '15%'
-        }
-      }
-    ],
-    groupIds: {
-      list: ['instance_id', 'process_name'],
-      default: ['instance_id', 'process_name']
-    },
-    collectTypes: {
-      Process: 'host',
-      'Process Remote': 'http',
-      'Process WMI': 'http'
-    }
-  };
-};
+import { metricObject, groupByFields, metricTiles } from '../../metricDisplay';
+
+export const useProcessConfig = () => metricObject('process', groupByFields('instance_id', 'process_name'), metricTiles(
+  { displayType: 'single', width: '15%', displayDimension: ['process_name'] },
+  'process_alive',
+  'process_cpu_usage',
+  'process_mem_usage',
+  'process_port_alive',
+  'process_num_threads',
+  'process_memory_rss',
+  'process_num_fds'
+), { Process: 'host', 'Process Remote': 'http', 'Process WMI': 'http' });

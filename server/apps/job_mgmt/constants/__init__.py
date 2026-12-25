@@ -1,5 +1,4 @@
 from apps.job_mgmt.constants.choices import (  # noqa
-    CallbackType,
     ConcurrencyPolicy,
     CredentialSource,
     DangerousLevel,
@@ -17,3 +16,4 @@ from apps.job_mgmt.constants.choices import (  # noqa
     WinRMScheme,
     WinRMTransport,
 )
+from apps.rpc.job_callback import CallbackType as CallbackType

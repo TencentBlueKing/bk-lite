@@ -1,18 +1,16 @@
 import { create } from 'zustand'
-import type { AdvancedFilterValue, SavedFilterItem } from '@/app/cmdb/api/userConfig';
+import type {
+  AdvancedFilterValue,
+  SavedFilterCondition,
+  SavedFilterItem,
+  SavedFiltersConfigValue,
+} from '@/app/cmdb/api/userConfig';
 
-export interface FilterItem {
-  field: string;
-  type: string;
-  value?: string | number | boolean | (string | number)[];
-  start?: string;
-  end?: string;
-}
-
+export type FilterItem = SavedFilterCondition;
 export type SavedFilter = SavedFilterItem;
 
 interface UserConfigs {
-  cmdb_saved_filters?: Record<string, SavedFilterItem[]>;
+  cmdb_saved_filters?: SavedFiltersConfigValue;
   [key: string]: unknown;
 }
 
@@ -54,7 +52,6 @@ interface AssetDataStore {
   setCollectTaskOptions: (items: CollectTaskOption[]) => void;
   setUserConfigs: (configs: UserConfigs) => void;
   updateUserConfig: (key: string, value: unknown) => void;
-  getSavedFilters: (modelId: string) => SavedFilterItem[];
   applySavedFilter: (filter: SavedFilter) => FilterItem[];
   setAdvancedFilter: (filter: AdvancedFilterValue | null) => void;
   setNeedRefresh: (value: boolean) => void;
@@ -127,17 +124,12 @@ const useAssetDataStore = create<AssetDataStore>((set, get) => ({
     }));
   },
 
-  getSavedFilters: (modelId: string) => {
-    const savedFilters = get().user_configs.cmdb_saved_filters;
-    return savedFilters?.[modelId] || [];
-  },
-
   applySavedFilter: (filter: SavedFilter) => {
     set({
-      query_list: filter.filters as FilterItem[],
+      query_list: filter.filters,
       advanced_filter: filter.advanced_filter ?? null,
     });
-    return filter.filters as FilterItem[];
+    return filter.filters;
   },
 
   setAdvancedFilter: (filter: AdvancedFilterValue | null) => {

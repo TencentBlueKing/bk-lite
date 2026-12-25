@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Input, Select, Button, Tooltip } from 'antd';
 import { ExclamationCircleFilled } from '@ant-design/icons';
@@ -113,10 +114,7 @@ const useCommonColumns = () => {
       };
 
       return [
-        {
-          title: t('log.integration.node'),
-          dataIndex: 'node_ids',
-          key: 'node_ids',
+        tableColumn('node_ids', t('log.integration.node'), {
           width: 200,
           render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.node_ids_error;
@@ -146,11 +144,8 @@ const useCommonColumns = () => {
               </div>
             );
           }
-        },
-        {
-          title: t('log.integration.instanceName'),
-          dataIndex: 'instance_name',
-          key: 'instance_name',
+        }),
+        tableColumn('instance_name', t('log.integration.instanceName'), {
           width: 200,
           render: (_: unknown, record: TableDataItem, index: number) => {
             const errorMsg = record.instance_name_error;
@@ -175,7 +170,7 @@ const useCommonColumns = () => {
               </div>
             );
           }
-        },
+        }),
         {
           title: (
             <Tooltip title={t('log.integration.belongingGroupTips')}>

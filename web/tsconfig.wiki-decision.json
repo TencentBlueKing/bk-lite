@@ -9,8 +9,7 @@
     "src/app/opspilot/api/wiki.ts",
     "src/app/opspilot/components/wiki/CheckTab.tsx",
     "src/app/opspilot/components/wiki/WikiDecisionCenter.tsx",
-    "src/app/opspilot/components/wiki/wikiDecisionModel.ts",
-    "src/stories/wiki-decision-center.stories.tsx"
+    "src/app/opspilot/components/wiki/wikiDecisionModel.ts"
   ],
   "exclude": ["node_modules"]
 }

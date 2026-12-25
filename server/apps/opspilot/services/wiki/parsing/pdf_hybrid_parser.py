@@ -7,63 +7,28 @@ Uses pymupdf for single-page export + PNG render. Images are persisted via
 from __future__ import annotations
 
 import base64
-import os
 import re
-import tempfile
-from typing import Callable, Optional
+from collections.abc import Callable
+from logging import DEBUG
 
 import fitz
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.opspilot.services.wiki.parsed_media_service import save_media_bytes
 from apps.opspilot.services.wiki.parsing.architecture_normalize import normalize_architecture_feature_maps_in_markdown
 from apps.opspilot.services.wiki.parsing.flow_table_normalize import normalize_numbered_flow_tables_in_markdown
 from apps.opspilot.services.wiki.parsing.fragmented_table import (
-    analyze_table_fragmentation,
     extract_markdown_tables,
     salvage_sparse_layout_tables_in_markdown,
     should_rasterize_pdf_page,
 )
-from apps.opspilot.services.wiki.parsing.markitdown_parser import MarkItDownParser
+from apps.opspilot.services.wiki.parsing.markitdown_parser import MarkItDownParser, convert_bytes
 
 # ~144 DPI (2x default 72)
 _RENDER_MATRIX = fitz.Matrix(2, 2)
 
-_DescribePage = Callable[[bytes, int], Optional[str]]
-
-# Log at most this many chars of MarkItDown page text for diagnosis.
-_PAGE_MD_LOG_CHARS = 400
-
-
-def _snippet(text: str, limit: int = _PAGE_MD_LOG_CHARS) -> str:
-    """截取日志用正文片段；替换控制台不安全字符,避免 Windows GBK 日志炸 emit。"""
-    raw = (text or "").replace("\r\n", "\n").strip()
-    # © 等拉丁补充字符在 GBK 控制台会触发 UnicodeEncodeError
-    raw = raw.encode("utf-8", errors="replace").decode("utf-8", errors="replace")
-    raw = "".join(ch if (ch == "\n" or ch >= " ") else "?" for ch in raw)
-    if len(raw) <= limit:
-        return raw
-    return raw[:limit] + f"...(+{len(raw) - limit} chars)"
-
-
-def _page_table_metrics(page_md: str) -> list[dict]:
-    out: list[dict] = []
-    for i, table in enumerate(extract_markdown_tables(page_md or "")):
-        m = analyze_table_fragmentation(table)
-        out.append(
-            {
-                "index": i,
-                "chars": len(table),
-                "col_count": m["col_count"],
-                "nonempty": m["nonempty_count"],
-                "empty_ratio": round(m["empty_ratio"], 3),
-                "avg_len": round(m["avg_len"], 2),
-                "short_ratio": round(m["short_ratio"], 3),
-                "leaked_sep": m["leaked_sep_rows"],
-                "wrap_count": m["wrap_count"],
-            }
-        )
-    return out
+_DescribePage = Callable[[bytes, int], str | None]
 
 
 def _safe_alt(text: str) -> str:
@@ -71,39 +36,10 @@ def _safe_alt(text: str) -> str:
     return re.sub(r"\s+", " ", cleaned).strip() or "page"
 
 
-def _default_page_alt(page_number: int) -> str:
-    return f"第 {page_number} 页"
-
-
-def _convert_single_page_pdf(
-    parser: MarkItDownParser,
-    page_pdf_bytes: bytes,
-    *,
-    vision_client=None,
-    vision_model=None,
-) -> str:
-    tmp_path = None
-    try:
-        with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp:
-            tmp.write(page_pdf_bytes)
-            tmp_path = tmp.name
-        return parser._convert(
-            tmp_path,
-            vision_client=vision_client,
-            vision_model=vision_model,
-        )
-    finally:
-        if tmp_path and os.path.exists(tmp_path):
-            os.unlink(tmp_path)
-
-
 def _export_single_page_pdf(src: fitz.Document, page_index: int) -> bytes:
-    out = fitz.open()
-    try:
+    with fitz.open() as out:
         out.insert_pdf(src, from_page=page_index, to_page=page_index)
         return out.tobytes()
-    finally:
-        out.close()
 
 
 def _render_page_png(page: fitz.Page) -> bytes:
@@ -120,17 +56,18 @@ def _page_image_markdown(
 ) -> str:
     png = _render_page_png(page)
     locator = save_media_bytes(material, png, "image/png")
-    alt = _default_page_alt(page_number)
+    alt = f"第 {page_number} 页"
     if describe_page is not None:
         try:
             described = describe_page(png, page_number)
             if described:
                 alt = _safe_alt(described)
-        except Exception:
-            logger.exception(
-                "material %s page %s vision alt failed; using default",
+        except Exception as exc:
+            logger.warning(
+                "wiki_pdf_page_fallback material=%s page=%s failed_stage=alt_text fallback=default_alt error_type=%s",
                 getattr(material, "id", None),
                 page_number,
+                type(exc).__name__,
             )
     return f"![{alt}]({locator})"
 
@@ -155,7 +92,7 @@ def describe_page_with_vision(
                     "content": [
                         {
                             "type": "text",
-                            "text": (f"用一两句中文概括这张 PDF 第 {page_number} 页的主要内容，" "作为图片 alt 文本。不要使用方括号或换行。"),
+                            "text": (f"用一两句中文概括这张 PDF 第 {page_number} 页的主要内容，作为图片 alt 文本。不要使用方括号或换行。"),
                         },
                         {
                             "type": "image_url",
@@ -168,9 +105,29 @@ def describe_page_with_vision(
         )
         content = (resp.choices[0].message.content or "").strip()
         return content or None
-    except Exception:
-        logger.exception("vision page describe failed page=%s", page_number)
+    except Exception as exc:
+        logger.warning(
+            "wiki_pdf_page_fallback page=%s failed_stage=vision fallback=default_alt error_type=%s",
+            page_number,
+            type(exc).__name__,
+        )
         return None
+
+
+def _page_body(material, page, page_number, markdown, *, convert_failed, describe_page):
+    if not convert_failed and not should_rasterize_pdf_page(markdown):
+        return markdown or "", "keep_text"
+    try:
+        return _page_image_markdown(material, page, page_number, describe_page=describe_page), "rasterize"
+    except Exception as exc:
+        logger.error(
+            "wiki_pdf_page_failed material=%s page=%s failed_stage=rasterize fallback=salvage error_type=%s",
+            getattr(material, "id", None),
+            page_number,
+            type(exc).__name__,
+            exc_info=safe_exception_info(exc),
+        )
+        return salvage_sparse_layout_tables_in_markdown(markdown or ""), "salvage"
 
 
 def convert_pdf_hybrid(
@@ -190,9 +147,8 @@ def convert_pdf_hybrid(
         return ""
     material_id = getattr(material, "id", None)
     parser = parser or MarkItDownParser()
-    doc = fitz.open(stream=data, filetype="pdf")
     parts: list[str] = []
-    try:
+    with fitz.open(stream=data, filetype="pdf") as doc:
         page_count = doc.page_count
         logger.info(
             "material %s PDF hybrid start pages=%s bytes=%s vision=%s",
@@ -204,85 +160,44 @@ def convert_pdf_hybrid(
         for page_index in range(page_count):
             page_number = page_index + 1
             page = doc.load_page(page_index)
-            marker = f"<!-- Page number: {page_number} -->"
-            page_md = ""
-            convert_failed = False
             try:
-                page_pdf = _export_single_page_pdf(doc, page_index)
-                page_md = _convert_single_page_pdf(
+                raw = convert_bytes(
                     parser,
-                    page_pdf,
+                    _export_single_page_pdf(doc, page_index),
+                    ".pdf",
                     vision_client=vision_client,
                     vision_model=vision_model,
                 )
-            except Exception:
+                convert_failed = False
+            except Exception as exc:
+                raw = ""
                 convert_failed = True
                 logger.warning(
-                    "material %s PDF page %s MarkItDown failed; rasterizing",
+                    "wiki_pdf_page_fallback material=%s page=%s failed_stage=convert fallback=rasterize error_type=%s",
                     material_id,
                     page_number,
-                    exc_info=True,
+                    type(exc).__name__,
                 )
 
-            raw_len = len(page_md or "")
-            raw_tables = _page_table_metrics(page_md) if page_md else []
-            flow_changed = False
-            arch_changed = False
-            if page_md and not convert_failed:
-                before_flow = page_md
-                # 流程图稀疏表 → 规整「步骤|名称|说明」
-                page_md = normalize_numbered_flow_tables_in_markdown(page_md)
-                flow_changed = page_md != before_flow
-                before_arch = page_md
-                # 产品架构功能块稀疏表 → 规整「模块|功能」；仍碎的再出图
-                page_md = normalize_architecture_feature_maps_in_markdown(page_md)
-                arch_changed = page_md != before_arch
-
-            use_image = convert_failed or should_rasterize_pdf_page(page_md)
-            disposition = "keep_text"
-            if use_image:
-                try:
-                    body = _page_image_markdown(
-                        material,
-                        page,
-                        page_number,
-                        describe_page=describe_page,
-                    )
-                    disposition = "rasterize"
-                except Exception:
-                    logger.exception(
-                        "material %s PDF page %s rasterize failed; salvaging text",
-                        material_id,
-                        page_number,
-                    )
-                    # Prefer label list over empty-cell architecture grids
-                    body = salvage_sparse_layout_tables_in_markdown(page_md or "")
-                    disposition = "salvage"
-            else:
-                body = page_md or ""
-
-            logger.info(
-                "material %s PDF page %s disposition=%s convert_failed=%s "
-                "raw_chars=%s raw_tables=%s flow_normalized=%s arch_normalized=%s "
-                "after_chars=%s rasterize=%s snippet=%r",
-                material_id,
-                page_number,
-                disposition,
-                convert_failed,
-                raw_len,
-                raw_tables,
-                flow_changed,
-                arch_changed,
-                len(page_md or ""),
-                use_image,
-                _snippet(page_md if not convert_failed else ""),
-            )
-
-            chunk = f"{marker}\n{body}".strip()
-            if chunk:
-                parts.append(chunk)
-    finally:
-        doc.close()
+            # Restore recognizable diagrams before deciding whether the page needs a PNG.
+            flow = normalize_numbered_flow_tables_in_markdown(raw) if raw else raw
+            markdown = normalize_architecture_feature_maps_in_markdown(flow) if raw else raw
+            body, disposition = _page_body(material, page, page_number, markdown, convert_failed=convert_failed, describe_page=describe_page)
+            if logger.isEnabledFor(DEBUG):
+                logger.debug(
+                    "wiki_pdf_page material=%s page=%s disposition=%s convert_failed=%s raw_chars=%s "
+                    "raw_tables=%s flow_normalized=%s arch_normalized=%s after_chars=%s",
+                    material_id,
+                    page_number,
+                    disposition,
+                    convert_failed,
+                    len(raw or ""),
+                    len(extract_markdown_tables(raw)),
+                    flow != raw,
+                    markdown != flow,
+                    len(markdown or ""),
+                )
+            parts.append(f"<!-- Page number: {page_number} -->\n{body}".strip())
 
     result = "\n\n".join(parts).strip()
     logger.info(

@@ -1,4 +1,5 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect, useMemo } from 'react';
 import { Form, message, Button, Menu, Modal, Drawer, Switch, Tooltip, Segmented, Upload, Tag, Select } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -627,11 +628,9 @@ const ToolListPage: React.FC = () => {
     <>
       {headerSearch}
       {assetView === 'mcp' ? (
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
-            {t('common.new')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
+          {t('common.new')}
+        </PermissionButton>
       ) : null}
       {assetView === 'skills' ? (
         <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>

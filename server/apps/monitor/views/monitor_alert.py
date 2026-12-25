@@ -10,6 +10,7 @@ from rest_framework.viewsets import GenericViewSet
 from apps.core.logger import monitor_logger as logger
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.permission_utils import get_instance_permissions, get_permissions_rules
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.filters.id_filters import filter_positive_int_field
@@ -25,7 +26,7 @@ from apps.monitor.models import (
 )
 from apps.monitor.serializers.monitor_alert import AssignHandlersSerializer, MonitorAlertSerializer, MonitorAlertUpdateSerializer
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
-from apps.monitor.services.alert_access import visible_monitor_alerts
+from apps.monitor.services.alert_access import accessible_monitor_policies, visible_monitor_alerts_for_request
 from apps.monitor.services.alert_handlers import (
     AlertHandlerConflict,
     AlertHandlerForbidden,
@@ -62,84 +63,10 @@ class AlertPermissionMixin:
         return self._current_team_data_scope
 
     def get_accessible_policy_queryset(self, request, require_operate=False):
-        """
-        返回对象权限与 current_team 数据范围交集内的策略 queryset。
-
-        超级管理员仅绕过功能动作授权，不绕过 current_team 数据范围。普通
-        用户继续按既有对象权限判断；require_operate=True 时只保留具备
-        Operate 权限的实例授权。
-        """
-        scope = self._get_data_scope(request)
-        policy_qs = (
-            MonitorPolicy.objects.filter(policyorganization__organization__in=list(scope.data_team_ids))
-            .select_related("monitor_object")
-            .prefetch_related("policyorganization_set")
-            .distinct()
-        )
-
-        if request.user.is_superuser:
-            return policy_qs
-
-        permissions_result = get_permissions_rules(
-            request.user,
-            scope.current_team,
-            "monitor",
-            PermissionConstants.POLICY_MODULE,
-            include_children=scope.include_children,
-        )
-
-        if not isinstance(permissions_result, dict):
-            return policy_qs.none()
-        policy_permissions = permissions_result.get("data", {})
-        cur_team = permissions_result.get("team", [])
-
-        if not isinstance(policy_permissions, dict) or not isinstance(cur_team, list):
-            return policy_qs.none()
-
-        # 从权限数据中提取已知的 monitor_object_id，用于 DB 层预过滤。
-        # policy_permissions 结构：{ object_type_id: {instance: [...], team: [...]}, "all": {...} }
-        # "all" 键表示管理员级别权限（对全部对象类型生效），此时不能缩小范围。
-        if "all" not in policy_permissions:
-            known_object_type_ids = [int(k) for k in policy_permissions.keys() if k != "all" and str(k).isdigit()]
-            policy_qs = policy_qs.filter(monitor_object_id__in=known_object_type_ids)
-
-        accessible_policy_ids = []
-        for policy_obj in policy_qs:
-            monitor_object_id = str(policy_obj.monitor_object_id)
-            policy_id = policy_obj.id
-            teams = {org.organization for org in policy_obj.policyorganization_set.all()}
-            permissions = get_instance_permissions(
-                monitor_object_id,
-                policy_id,
-                teams,
-                policy_permissions,
-                cur_team,
-            )
-            if permissions and (not require_operate or "Operate" in permissions):
-                accessible_policy_ids.append(policy_id)
-
-        return policy_qs.filter(id__in=accessible_policy_ids)
+        return accessible_monitor_policies(request, scope=self._get_data_scope(request), require_operate=require_operate)
 
     def get_visible_alert_queryset(self, request, require_operate=False):
-        """告警可见性以生成时组织快照为准，不再跟随策略当前组织。"""
-        scope = self._get_data_scope(request)
-        permissions_data = None
-        if not request.user.is_superuser:
-            permissions_result = get_permissions_rules(
-                request.user,
-                scope.current_team,
-                "monitor",
-                PermissionConstants.POLICY_MODULE,
-                include_children=scope.include_children,
-            )
-            permissions_data = permissions_result.get("data") if isinstance(permissions_result, dict) else None
-        return visible_monitor_alerts(
-            MonitorAlert.objects.all(),
-            organization_ids=list(scope.data_team_ids),
-            is_superuser=request.user.is_superuser,
-            permissions_data=permissions_data,
-            require_operate=require_operate,
-        )
+        return visible_monitor_alerts_for_request(request, scope=self._get_data_scope(request), require_operate=require_operate)
 
     def _get_all_accessible_policy_ids(self, request, require_operate=False):
         """兼容既有调用方，ID 集合始终由受限策略根 queryset 派生。"""
@@ -504,14 +431,7 @@ class MonitorAlertViewSet(
                 return WebUtils.response_error("告警快照不存在", status_code=404)
             return WebUtils.response_success(
                 {
-                    "alert_info": {
-                        "id": alert_obj.id,
-                        "policy_id": alert_obj.policy_id,
-                        "monitor_instance_id": alert_obj.monitor_instance_id,
-                        "status": alert_obj.status,
-                        "start_event_time": alert_obj.start_event_time,
-                        "end_event_time": alert_obj.end_event_time,
-                    },
+                    "alert_info": pick_attrs(alert_obj, "id", "policy_id", "monitor_instance_id", "status", "start_event_time", "end_event_time"),
                     "chart_unit": chart_unit,
                     "snapshots": [],
                 }
@@ -537,14 +457,7 @@ class MonitorAlertViewSet(
         # 4. 返回快照数据
         return WebUtils.response_success(
             {
-                "alert_info": {
-                    "id": alert_obj.id,
-                    "policy_id": alert_obj.policy_id,
-                    "monitor_instance_id": alert_obj.monitor_instance_id,
-                    "status": alert_obj.status,
-                    "start_event_time": alert_obj.start_event_time,
-                    "end_event_time": alert_obj.end_event_time,
-                },
+                "alert_info": pick_attrs(alert_obj, "id", "policy_id", "monitor_instance_id", "status", "start_event_time", "end_event_time"),
                 "chart_unit": chart_unit,
                 "snapshots": snapshots_data,
             }

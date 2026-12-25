@@ -1,5 +1,8 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { DownloadOutlined, MoreOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { App, Button, Dropdown, Empty, Popconfirm, Switch, Tag, Tooltip } from 'antd';
 import type { MenuProps } from 'antd';
@@ -157,14 +160,7 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
   };
 
   const downloadPack = (payload: Blob) => {
-    const url = window.URL.createObjectURL(payload);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'workflow-pack.zip';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    triggerBlobDownload(payload, 'workflow-pack.zip');
   };
 
   const showExportResult = (exported: number, failed: { name: string; reason: string }[]) => {
@@ -361,13 +357,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
       width: 220,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
     },
-    {
-      title: t('workflowOrchestration.workflow.description', '描述'),
-      dataIndex: 'description',
-      key: 'description',
+    tableColumn('description', t('workflowOrchestration.workflow.description', '描述'), {
       width: 200,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
-    },
+    }),
     {
       title: t('workflowOrchestration.workflow.organization', '组织'),
       dataIndex: 'team',
@@ -439,13 +432,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
         return <EllipsisWithTooltip text={value} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />;
       },
     },
-    {
-      title: t('common.updatedBy', '更新人'),
-      dataIndex: 'updated_by',
-      key: 'updated_by',
+    tableColumn('updated_by', t('common.updatedBy', '更新人'), {
       width: 110,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
-    },
+    }),
     { title: t('common.updatedTime', '更新时间'), dataIndex: 'updated_at', key: 'updated_at', width: 170, render: (value: string) => <span className="whitespace-nowrap tabular-nums">{value ? convertToLocalizedTime(value) : '--'}</span> },
     {
       title: t('common.actions', '操作'),

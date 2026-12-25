@@ -16,14 +16,11 @@ from django.utils import timezone
 from rest_framework import serializers
 
 import nats_client
-from apps.cmdb.services.application_system import query_association_edges
-from apps.cmdb.services.asset_overview_query import list_model_association_options
-from apps.cmdb.services.instance import InstanceManage
-from apps.cmdb.services.monitored_host import normalize_zombie_whitelist
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as monitor_logger
 from apps.core.logger import nats_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.permission_utils import (
@@ -34,7 +31,9 @@ from apps.core.utils.permission_utils import (
     permission_filter,
     permission_for_listed_instance,
 )
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_range_utc, rfc3339_to_timestamp
+from apps.module_link.monitored_host import normalize_zombie_whitelist
 from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import (
@@ -57,6 +56,7 @@ from apps.monitor.serializers.monitor_metrics import MetricGroupSerializer, Metr
 from apps.monitor.serializers.monitor_object import MonitorObjectSerializer, MonitorObjectTypeSerializer
 from apps.monitor.serializers.monitor_policy import MonitorPolicySerializer
 from apps.monitor.serializers.plugin import MonitorPluginSerializer
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.services.active_alert_ranking import (
     format_active_alert_duration,
     format_active_alert_item_times,
@@ -68,15 +68,11 @@ from apps.monitor.services.authorized_metric_query import AuthorizedMetricQueryE
 from apps.monitor.services.cmdb_relation_alerts import (
     RELATION_ALERT_VIEWS,
     build_relation_alert_view,
-    collect_peer_uuids,
-    compose_path_peers,
-    edges_from_peers,
     empty_relation_alert_payload,
     normalize_model_asst_ids,
     normalize_relation_alert_limit,
 )
 from apps.monitor.services.display_metric_snapshot import (
-    DISPLAY_METRICS_INSTANCE_CAP,
     display_metric_lookup_keys,
     localize_metric_column_names,
     metric_display_columns,
@@ -154,8 +150,8 @@ from apps.monitor.utils.instance_id_keys import resolve_monitor_object_instance_
 from apps.monitor.utils.metric_enum_locale import localize_metric_enum_unit
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 from apps.monitor.utils.vm_query_batch import run_unique_vm_queries
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE
 from apps.rpc.system_mgmt import SystemMgmt
+from apps.rpc.topology_limits import DISPLAY_METRICS_INSTANCE_CAP
 
 _normalize_bool = normalize_bool
 
@@ -201,15 +197,7 @@ def _serialize_metric_plugin(metric: Metric) -> Optional[dict]:
     plugin = metric.monitor_plugin
     if plugin is None:
         return None
-    return {
-        "id": plugin.id,
-        "name": plugin.name,
-        "display_name": plugin.display_name,
-        "template_id": plugin.template_id,
-        "template_type": plugin.template_type,
-        "collector": plugin.collector,
-        "collect_type": plugin.collect_type,
-    }
+    return pick_attrs(plugin, "id", "name", "display_name", "template_id", "template_type", "collector", "collect_type")
 
 
 def _normalize_nats_create_payload(data: dict) -> dict:
@@ -334,12 +322,6 @@ def _create_metric_payload(data: dict, operator: str = "api", domain: str = "dom
     return instance, serializer.data
 
 
-def _get_monitor_policy_viewset():
-    from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
-
-    return MonitorPolicyViewSet()
-
-
 def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: str = "domain.com"):
     payload = _ensure_maintainer_fields(_normalize_nats_create_payload(data), operator=operator, domain=domain)
     if not payload.get("schedule"):
@@ -349,12 +331,9 @@ def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: st
     serializer.is_valid(raise_exception=True)
     policy = serializer.save()
 
-    view = _get_monitor_policy_viewset()
-    view.update_or_create_task(policy.id, payload.get("schedule"))
-    view.update_policy_organizations(policy.id, payload.get("organizations", []))
-    if view.is_no_data_alert_enabled(policy):
-        view.update_policy_baselines(policy.id, policy.enable_alerts)
-
+    policy_lifecycle.initialize_policy(
+        policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts
+    )
     return policy, MonitorPolicySerializer(policy).data
 
 
@@ -377,40 +356,6 @@ def _policy_visible_in_orgs(policy: MonitorPolicy, org_ids) -> bool:
     if PolicyOrganization.objects.filter(policy_id=policy.id, organization__in=list(org_ids)).exists():
         return True
     return bool(set(policy.organizations or []) & set(org_ids))
-
-
-def _delete_monitor_policy_record(policy: MonitorPolicy, operator: str):
-    from django_celery_beat.models import PeriodicTask
-
-    from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
-    from apps.monitor.services.policy_baseline import PolicyBaselineService
-
-    policy_id = policy.id
-    view = _get_monitor_policy_viewset()
-    PolicyBaselineService(policy).clear()
-    alerts_to_close = list(MonitorAlert.objects.filter(policy_id=policy_id, status="new"))
-    view._close_alerts_in_tx(policy, alerts_to_close, operator, "policy_deleted")
-    if alerts_to_close:
-        notifier = AlertLifecycleNotifier(policy)
-        notifier.enqueue_alert_center_deliveries(
-            alerts_to_close,
-            "closed",
-            operator=operator,
-            reason="policy_deleted",
-        )
-        transaction.on_commit(
-            lambda alerts=tuple(alerts_to_close): notifier.notify_alerts(
-                alerts,
-                action="closed",
-                operator=operator,
-                reason="policy_deleted",
-                notify_scope=NOTIFY_SCOPE_ALL_CONFIGURED,
-            )
-        )
-    PeriodicTask.objects.filter(name=f"scan_policy_task_{policy_id}").delete()
-    PolicyOrganization.objects.filter(policy_id=policy_id).delete()
-    policy.delete()
-    return policy_id
 
 
 def _has_instance_count_actor(user_info: Optional[dict]) -> bool:
@@ -837,8 +782,7 @@ def delete_monitor_policy(*args, **kwargs):
         return {"result": False, "data": [], "message": "策略不存在"}
     try:
         operator, _domain = _resolve_nats_actor(user_info)
-        with transaction.atomic():
-            deleted_id = _delete_monitor_policy_record(policy, operator)
+        deleted_id = policy_lifecycle.delete_policy(policy, operator)
         return {"result": True, "data": {"id": deleted_id}, "message": ""}
     except Exception as exc:
         logger.exception("monitor NATS delete policy failed, error=%s", exc)
@@ -1615,12 +1559,7 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
                 "name": metric.metric_group.name if metric.metric_group else "",
             },
             "metric": metric.name,
-            "display_name": metric.display_name,
-            "dimensions": metric.dimensions,
-            "instance_id_keys": metric.instance_id_keys,
-            "unit": metric.unit,
-            "data_type": metric.data_type,
-            "description": metric.description,
+            **pick_attrs(metric, "display_name", "dimensions", "instance_id_keys", "unit", "data_type", "description"),
         }
 
         if only_with_data:
@@ -1916,9 +1855,12 @@ def _attach_active_alert_metric_names(items):
         item["metric_name"] = resolve_alert_metric_name(policies.get(policy_id) or {}, metrics_by_id)
 
 
-def _build_latest_active_alert_items(queryset, authorized_instances, limit, *, offset=0):
+def _build_active_alert_items(queryset, authorized_instances, limit, order, *, offset=0):
+    severity_order = order == "severity"
+    reference_now = timezone.now() if severity_order else None
+    alerts = order_severity_queryset(queryset) if severity_order else queryset.order_by("-start_event_time", "-created_at", "-id")
     items = []
-    for alert in queryset.order_by("-start_event_time", "-created_at", "-id")[offset : offset + limit]:
+    for alert in alerts[offset : offset + limit]:
         item = _build_monitor_alert_segment(alert)
         instance = authorized_instances.get(str(alert.monitor_instance_id))
         item["monitor_obj_id"] = str(instance.monitor_object_id) if instance else None
@@ -1926,6 +1868,8 @@ def _build_latest_active_alert_items(queryset, authorized_instances, limit, *, o
             (instance.monitor_object.display_name or instance.monitor_object.name) if instance and instance.monitor_object else None
         )
         item["end_event_time"] = None
+        if severity_order:
+            item["duration_text"] = format_active_alert_duration(_parse_alert_instant(item.get("start_event_time")), reference_now)
         items.append(item)
     _attach_active_alert_metric_names(items)
     format_active_alert_item_times(items)
@@ -2010,10 +1954,7 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
 
     total_count = queryset.count()
     offset = min(total_count, (page - 1) * page_size)
-    if order == "severity":
-        items = _build_severity_active_alert_items(queryset, authorized_instances, page_size, offset=offset)
-    else:
-        items = _build_latest_active_alert_items(queryset, authorized_instances, page_size, offset=offset)
+    items = _build_active_alert_items(queryset, authorized_instances, page_size, order, offset=offset)
     return {
         "result": True,
         "data": {
@@ -2026,25 +1967,6 @@ def query_latest_active_alerts(query_data: Optional[dict] = None, *args, **kwarg
         },
         "message": "",
     }
-
-
-def _build_severity_active_alert_items(queryset, authorized_instances, limit, now=None, *, offset=0):
-    """授权范围内全部 status=new 告警先按严重度排序，再取前 limit 条。"""
-    reference_now = now or timezone.now()
-    items = []
-    for alert in order_severity_queryset(queryset)[offset : offset + limit]:
-        item = _build_monitor_alert_segment(alert)
-        instance = authorized_instances.get(str(alert.monitor_instance_id))
-        item["monitor_obj_id"] = str(instance.monitor_object_id) if instance else None
-        item["monitor_object_name"] = (
-            (instance.monitor_object.display_name or instance.monitor_object.name) if instance and instance.monitor_object else None
-        )
-        item["end_event_time"] = None
-        item["duration_text"] = format_active_alert_duration(_parse_alert_instant(item.get("start_event_time")), reference_now)
-        items.append(item)
-    _attach_active_alert_metric_names(items)
-    format_active_alert_item_times(items)
-    return items
 
 
 @nats_client.register
@@ -2500,7 +2422,6 @@ def get_host_metric_range(*args, **kwargs):
 
 
 _HOST_FLEET_SCOPE = "all_authorized"
-_RELATION_ALERT_PAGE_SIZE = 5000
 
 
 def _host_snapshot_time_range(kwargs):
@@ -2646,76 +2567,6 @@ def _alert_counts_by_cmdb_id(authorized_instances: dict, scope_ids, accessible_p
     return by_cmdb
 
 
-def _matching_relation(language: str, model_id: str, model_asst_id: str, peer_model_id: str):
-    options = list_model_association_options(language, model_id)
-    match = next((item for item in options if str(item.get("model_asst_id") or "") == model_asst_id), None)
-    if match is None:
-        return None, "模型关联不存在，或没有连接到该模型"
-    src_model_id = str(match.get("src_model_id") or "")
-    dst_model_id = str(match.get("dst_model_id") or "")
-    peer = dst_model_id if src_model_id == model_id else src_model_id
-    if peer != peer_model_id:
-        return None, "模型关联的对端不是指定模型"
-    return match, ""
-
-
-def _peer_model_of_association(match: dict, current_model_id: str) -> str:
-    src_model_id = str(match.get("src_model_id") or "")
-    dst_model_id = str(match.get("dst_model_id") or "")
-    if src_model_id == current_model_id:
-        return dst_model_id
-    if dst_model_id == current_model_id:
-        return src_model_id
-    return ""
-
-
-def _resolve_association_path(language: str, source_model_id: str, association_ids: list[str], peer_model_id: str):
-    """校验关联路径，并从关联定义推断中间模型。单跳错误信息与原来一致。"""
-    if len(association_ids) == 1:
-        _match, association_error = _matching_relation(language, source_model_id, association_ids[0], peer_model_id)
-        if association_error:
-            return None, association_error
-        return [(association_ids[0], peer_model_id)], ""
-
-    current_model_id = source_model_id
-    hops: list[tuple[str, str]] = []
-    for index, association_id in enumerate(association_ids):
-        options = list_model_association_options(language, current_model_id)
-        match = next((item for item in options if str(item.get("model_asst_id") or "") == association_id), None)
-        if match is None:
-            return None, f"关联路径第 {index + 1} 跳不存在，或没有连接到上一跳模型"
-        next_model_id = _peer_model_of_association(match, current_model_id)
-        if not next_model_id:
-            return None, f"关联路径第 {index + 1} 跳没有连接到上一跳模型"
-        hops.append((association_id, next_model_id))
-        current_model_id = next_model_id
-    if current_model_id != peer_model_id:
-        return None, "关联路径的最终对端不是指定模型"
-    return hops, ""
-
-
-def _list_relation_source_instances(source_model_id, permission_map):
-    """翻完 CMDB 实例页再汇总，避免超过单页上限时静默截断。"""
-    collected = []
-    page = 1
-    while True:
-        batch, count = InstanceManage.instance_list(
-            model_id=source_model_id,
-            params=[],
-            page=page,
-            page_size=_RELATION_ALERT_PAGE_SIZE,
-            order="inst_name",
-            permission_map=permission_map,
-        )
-        batch = list(batch or [])
-        collected.extend(batch)
-        total = int(count or 0)
-        if len(batch) < _RELATION_ALERT_PAGE_SIZE or len(collected) >= total:
-            break
-        page += 1
-    return collected
-
-
 @nats_client.register
 def get_cmdb_relation_alert_aggregation(
     model_id=None,
@@ -2750,9 +2601,9 @@ def get_cmdb_relation_alert_aggregation(
     except ValueError as exc:
         return {"result": False, "data": empty_relation_alert_payload(view_name), "message": str(exc)}
 
-    from apps.cmdb.nats.nats import _build_nats_permission_map, _resolve_nats_cmdb_language
+    from apps.module_link.services import cmdb_relations
 
-    permission_map = _build_nats_permission_map(user_info, model_id=source_model_id)
+    permission_map = cmdb_relations.permissions(user_info, model_id=source_model_id)
     if permission_map is None:
         return {
             "result": True,
@@ -2765,9 +2616,9 @@ def get_cmdb_relation_alert_aggregation(
     if scope_error:
         return scope_error
 
-    language = _resolve_nats_cmdb_language(actor_user_info)
+    language = cmdb_relations.language(actor_user_info)
     try:
-        hops, association_error = _resolve_association_path(
+        hops, association_error = cmdb_relations.resolve_path(
             language,
             source_model_id,
             association_ids,
@@ -2799,21 +2650,7 @@ def get_cmdb_relation_alert_aggregation(
         return policy_error
 
     try:
-        instances = _list_relation_source_instances(source_model_id, permission_map)
-        source_uuids = [str(item.get("inst_uuid") or "").strip() for item in instances or [] if isinstance(item, dict)]
-        source_ids = [item for item in source_uuids if item]
-        hop_edges = []
-        current_ids = source_ids
-        model_chain = [source_model_id]
-        for association_id, next_model in hops:
-            hop_edges.append(query_association_edges(association_id, current_ids))
-            model_chain.append(next_model)
-            current_ids = collect_peer_uuids(compose_path_peers(hop_edges, source_ids, model_chain))
-        edges = edges_from_peers(
-            compose_path_peers(hop_edges, source_ids, model_chain),
-            source_model_id,
-            peer_model,
-        )
+        instances, peers = cmdb_relations.load_peers(source_model_id, permission_map, hops)
     except Exception as exc:
         return _relation_alert_failure("instances", exc, view_name)
 
@@ -2824,10 +2661,8 @@ def get_cmdb_relation_alert_aggregation(
 
     data = build_relation_alert_view(
         entities=instances or [],
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer=alert_counts,
-        source_model_id=source_model_id,
-        peer_model_id=peer_model,
         view=view_name,
         limit=top_limit,
     )
@@ -4022,11 +3857,7 @@ def get_monitor_effective_plugins(monitor_object_id=None, instance_id=None, user
     from apps.monitor.views.monitor_instance import load_authorized_effective_plugins
 
     actor_context = {
-        "username": scope.username,
-        "domain": scope.domain,
-        "current_team": scope.current_team,
-        "include_children": scope.include_children,
-        "is_superuser": scope.is_superuser,
+        **pick_attrs(scope, "username", "domain", "current_team", "include_children", "is_superuser"),
         "group_list": [],
         "data_scope": scope,
         "app": "monitor",

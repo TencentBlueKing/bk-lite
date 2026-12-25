@@ -175,14 +175,36 @@ def _parse_optional_data(stdout: str) -> Any:
     return None
 
 
-def _execution_results(detail: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _target_results(detail, targets):
+    """先保留平台返回的顺序和重复结果，再为未返回的目标补上失败占位。"""
     target_map = {str(target.get("source_id")): target for target in targets}
     returned: set[str] = set()
-    results: list[dict[str, Any]] = []
     for raw in detail.get("execution_results", []) or []:
         source_id = str(raw.get("target_key") or raw.get("node_id") or raw.get("target_id") or "")
         target = target_map.get(source_id, {})
         returned.add(source_id)
+        yield source_id, target, raw
+    for source_id, target in target_map.items():
+        if source_id not in returned:
+            yield source_id, target, None
+
+
+def _execution_results(detail: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    results: list[dict[str, Any]] = []
+    for source_id, target, raw in _target_results(detail, targets):
+        if raw is None:
+            results.append(
+                {
+                    "target": _target_identity(target, source_id),
+                    "status": "FAILED",
+                    "exit_code": 1,
+                    "stdout": "",
+                    "stderr": "",
+                    "result": None,
+                    "error": "作业平台未返回该目标结果",
+                }
+            )
+            continue
         raw_stdout = str(raw.get("stdout") or "")
         stderr = str(raw.get("stderr") or raw.get("error_message") or "")[:MAX_CAPTURED_OUTPUT]
         success = str(raw.get("status") or "").lower() == "success"
@@ -205,20 +227,6 @@ def _execution_results(detail: dict[str, Any], targets: list[dict[str, Any]]) ->
                 "stderr": stderr,
                 "result": data,
                 "error": error,
-            }
-        )
-    for source_id, target in target_map.items():
-        if source_id in returned:
-            continue
-        results.append(
-            {
-                "target": _target_identity(target, source_id),
-                "status": "FAILED",
-                "exit_code": 1,
-                "stdout": "",
-                "stderr": "",
-                "result": None,
-                "error": "作业平台未返回该目标结果",
             }
         )
     return results
@@ -288,31 +296,8 @@ def _assert_execution_allows_job_submit(inputs: dict[str, Any]) -> None:
         raise ValueError("执行已终止，禁止提交新作业")
 
 
-def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str, Any]:
-    targets = inputs.get("targets")
-    if not isinstance(targets, list):
-        raise ValueError("作业执行目标非法")
-    mode, script_id, playbook_id = job_execution_source(inputs, require_temporary_script=True)
-    script_content = ""
-    script_type = ""
-    if mode == "temporary":
-        script_type = str(inputs.get("script_type") or "")
-        if script_type not in SCRIPT_OPERATING_SYSTEM:
-            raise ValueError("脚本类型非法")
-        script_content = job_script_content(inputs.get("script_content"))
-    elif mode == "playbook" and "node_mgmt" in {str(item.get("source") or "") for item in targets if isinstance(item, dict)}:
-        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
-    _assert_execution_allows_job_submit(inputs)
-    groups = _target_groups(targets)
-    if mode == "playbook" and "node_mgmt" in groups:
-        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
-    if mode == "temporary":
-        if PARAM_BINDINGS_FIELD in inputs:
-            params = job_bound_params(inputs[PARAM_BINDINGS_FIELD])
-        else:
-            params = _execution_params(inputs.get("execution_params"))
-    else:
-        params = job_template_params(inputs.get(PARAM_BINDINGS_FIELD) or [])
+def _run_grouped_jobs(inputs, groups, executor, *, submit_group, collect_results):
+    """按来源恢复已提交的作业，每次新提交后先保存检查点，最后按原顺序等待。"""
     team = team_id(inputs.get("team"))
     actor = actor_snapshot(inputs)
     timeout = int(inputs.get("timeout_seconds") or 600)
@@ -339,8 +324,62 @@ def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str,
         if source in ledger:
             submissions.append((ledger[source], source_targets))
             continue
+        task_id = submit_group(
+            runner,
+            source=source,
+            source_targets=source_targets,
+            team=team,
+            actor=actor,
+            timeout=timeout,
+            workflow_execution_id=workflow_execution_id,
+        )
+        ledger[source] = int(task_id)
+        submissions.append((int(task_id), source_targets))
+        _checkpoint_job_submissions(inputs, ledger)
+
+    results: list[dict[str, Any]] = []
+    for task_id, source_targets in submissions:
+        detail = runner.wait(task_id, team=team, timeout=timeout + 60, actor=actor)
+        results.extend(collect_results(detail, source_targets))
+    succeeded = sum(item["status"] == "SUCCESS" for item in results)
+    failed = len(results) - succeeded
+    return {
+        "data": results,
+        "summary": {"total": len(results), "succeeded": succeeded, "failed": failed},
+        "job_task_ids": [task_id for task_id, _targets in submissions],
+        "job_submit_ledger": ledger,
+    }
+
+
+def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str, Any]:
+    targets = inputs.get("targets")
+    if not isinstance(targets, list):
+        raise ValueError("作业执行目标非法")
+    mode, script_id, playbook_id = job_execution_source(inputs, require_temporary_script=True)
+    script_content = ""
+    script_type = ""
+    if mode == "temporary":
+        script_type = str(inputs.get("script_type") or "")
+        if script_type not in SCRIPT_OPERATING_SYSTEM:
+            raise ValueError("脚本类型非法")
+        script_content = job_script_content(inputs.get("script_content"))
+    elif mode == "playbook" and "node_mgmt" in {str(item.get("source") or "") for item in targets if isinstance(item, dict)}:
+        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
+    _assert_execution_allows_job_submit(inputs)
+    groups = _target_groups(targets)
+    if mode == "playbook" and "node_mgmt" in groups:
+        raise ValueError(PLAYBOOK_NODE_TARGET_ERROR)
+    if mode == "temporary":
+        if PARAM_BINDINGS_FIELD in inputs:
+            params = job_bound_params(inputs[PARAM_BINDINGS_FIELD])
+        else:
+            params = _execution_params(inputs.get("execution_params"))
+    else:
+        params = job_template_params(inputs.get(PARAM_BINDINGS_FIELD) or [])
+
+    def submit_group(runner, *, source, source_targets, team, actor, timeout, workflow_execution_id):
         if mode == "temporary":
-            task_id = runner.submit(
+            return runner.submit(
                 name="编排中心-脚本执行",
                 nodes=source_targets,
                 team=team,
@@ -353,36 +392,22 @@ def execute_custom_script(inputs: dict[str, Any], *, executor=None) -> dict[str,
                 idempotency_key=_job_idempotency_key(inputs, source),
                 workflow_execution_id=workflow_execution_id,
             )
-        else:
-            # 模板重试只靠 job_submit_ledger。作业提交键不能用于脚本库或 Playbook。
-            task_id = runner.submit_template(
-                name="编排中心-作业模板",
-                nodes=source_targets,
-                team=team,
-                target_source=source,
-                script_id=script_id,
-                playbook_id=playbook_id,
-                timeout=timeout,
-                actor=actor,
-                params=params,
-                workflow_execution_id=workflow_execution_id,
-            )
-        ledger[source] = int(task_id)
-        submissions.append((int(task_id), source_targets))
-        _checkpoint_job_submissions(inputs, ledger)
 
-    results: list[dict[str, Any]] = []
-    for task_id, source_targets in submissions:
-        detail = runner.wait(task_id, team=team, timeout=timeout + 60, actor=actor)
-        results.extend(_execution_results(detail, source_targets))
-    succeeded = sum(item["status"] == "SUCCESS" for item in results)
-    failed = len(results) - succeeded
-    return {
-        "data": results,
-        "summary": {"total": len(results), "succeeded": succeeded, "failed": failed},
-        "job_task_ids": [task_id for task_id, _targets in submissions],
-        "job_submit_ledger": ledger,
-    }
+        # 模板重试只靠 job_submit_ledger。作业提交键不能用于脚本库或 Playbook。
+        return runner.submit_template(
+            name="编排中心-作业模板",
+            nodes=source_targets,
+            team=team,
+            target_source=source,
+            script_id=script_id,
+            playbook_id=playbook_id,
+            timeout=timeout,
+            actor=actor,
+            params=params,
+            workflow_execution_id=workflow_execution_id,
+        )
+
+    return _run_grouped_jobs(inputs, groups, executor, submit_group=submit_group, collect_results=_execution_results)
 
 
 def _normalize_distribute_files(raw: Any) -> list[dict[str, str]]:
@@ -407,13 +432,18 @@ def _normalize_distribute_files(raw: Any) -> list[dict[str, str]]:
 
 
 def _file_distribute_results(detail: dict[str, Any], targets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    target_map = {str(target.get("source_id")): target for target in targets}
-    returned: set[str] = set()
     results: list[dict[str, Any]] = []
-    for raw in detail.get("execution_results", []) or []:
-        source_id = str(raw.get("target_key") or raw.get("node_id") or raw.get("target_id") or "")
-        target = target_map.get(source_id, {})
-        returned.add(source_id)
+    for source_id, target, raw in _target_results(detail, targets):
+        if raw is None:
+            results.append(
+                {
+                    "target": _target_identity(target, source_id),
+                    "status": "FAILED",
+                    "file_results": [],
+                    "error": "作业平台未返回该目标结果",
+                }
+            )
+            continue
         success = str(raw.get("status") or "").lower() == "success"
         file_results = []
         for item in raw.get("file_results") or []:
@@ -435,17 +465,6 @@ def _file_distribute_results(detail: dict[str, Any], targets: list[dict[str, Any
                 "error": error,
             }
         )
-    for source_id, target in target_map.items():
-        if source_id in returned:
-            continue
-        results.append(
-            {
-                "target": _target_identity(target, source_id),
-                "status": "FAILED",
-                "file_results": [],
-                "error": "作业平台未返回该目标结果",
-            }
-        )
     return results
 
 
@@ -462,33 +481,10 @@ def execute_file_distribute(inputs: dict[str, Any], *, executor=None) -> dict[st
         raise ValueError("覆盖策略非法")
     _assert_execution_allows_job_submit(inputs)
     groups = _target_groups(targets)
-    team = team_id(inputs.get("team"))
-    actor = actor_snapshot(inputs)
-    timeout = int(inputs.get("timeout_seconds") or 600)
-    runner = executor or JobPlatformExecutor()
-    prior_ledger = inputs.get("__job_submit_ledger")
-    ledger: dict[str, int] = {}
-    if isinstance(prior_ledger, dict):
-        for source, task_id in prior_ledger.items():
-            try:
-                ledger[str(source)] = int(task_id)
-            except (TypeError, ValueError):
-                continue
-    prior_ids = inputs.get("__job_task_ids")
-    if not ledger and isinstance(prior_ids, list) and prior_ids and len(prior_ids) == len(groups):
-        for task_id, source in zip(prior_ids, groups.keys(), strict=True):
-            ledger[str(source)] = int(task_id)
-
-    context = inputs.get("__bklite_context") if isinstance(inputs.get("__bklite_context"), dict) else {}
-    workflow_execution_id = context.get("execution_id") or inputs.get("__execution_id")
-    workflow_execution_id = str(workflow_execution_id) if workflow_execution_id not in (None, "") else None
     file_keys = [item["file_key"] for item in files]
-    submissions: list[tuple[int, list[dict[str, Any]]]] = []
-    for source, source_targets in groups.items():
-        if source in ledger:
-            submissions.append((ledger[source], source_targets))
-            continue
-        task_id = runner.submit_file_distribute(
+
+    def submit_group(runner, *, source, source_targets, team, actor, timeout, workflow_execution_id):
+        return runner.submit_file_distribute(
             name="编排中心-文件分发",
             nodes=source_targets,
             team=team,
@@ -501,19 +497,5 @@ def execute_file_distribute(inputs: dict[str, Any], *, executor=None) -> dict[st
             idempotency_key=_job_idempotency_key(inputs, source),
             workflow_execution_id=workflow_execution_id,
         )
-        ledger[source] = int(task_id)
-        submissions.append((int(task_id), source_targets))
-        _checkpoint_job_submissions(inputs, ledger)
 
-    results: list[dict[str, Any]] = []
-    for task_id, source_targets in submissions:
-        detail = runner.wait(task_id, team=team, timeout=timeout + 60, actor=actor)
-        results.extend(_file_distribute_results(detail, source_targets))
-    succeeded = sum(item["status"] == "SUCCESS" for item in results)
-    failed = len(results) - succeeded
-    return {
-        "data": results,
-        "summary": {"total": len(results), "succeeded": succeeded, "failed": failed},
-        "job_task_ids": [task_id for task_id, _targets in submissions],
-        "job_submit_ledger": ledger,
-    }
+    return _run_grouped_jobs(inputs, groups, executor, submit_group=submit_group, collect_results=_file_distribute_results)

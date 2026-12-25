@@ -1,5 +1,6 @@
 import React from 'react';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { IntlProvider } from 'react-intl';
+import { act, cleanup, render as renderComponent, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const chartSpy = vi.hoisted(() => ({
@@ -9,9 +10,9 @@ const chartSpy = vi.hoisted(() => ({
   onEvents: null as { finished?: () => void } | null,
 }));
 
-vi.mock('@/utils/i18n', () => ({
-  useTranslation: () => ({ t: (key: string) => key }),
-}));
+const render = (element: React.ReactElement) => renderComponent(element, {
+  wrapper: ({ children }) => <IntlProvider locale="zh-CN">{children}</IntlProvider>,
+});
 
 vi.mock('@/app/ops-analysis/components/widget-viewport', () => ({
   toCanvasPixels: (value: number) => value,

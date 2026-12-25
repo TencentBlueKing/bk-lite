@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useModelApi } from '@/app/cmdb/api/model';
 import { FINGERPRINT_TARGET_TYPE_OPTIONS } from './fingerprintTargets';
 
@@ -29,17 +30,13 @@ export const useFingerprintModelOptions = () => {
   const { getModelList } = useModelApi();
   const [options, setOptions] = useState(FINGERPRINT_TARGET_TYPE_OPTIONS);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     getModelList()
       .then((data: ModelRow[] | { items?: ModelRow[]; data?: ModelRow[] }) => {
         const list = Array.isArray(data) ? data : data?.items || data?.data || [];
-        if (!cancelled) setOptions(mergeFingerprintModelOptions(list));
+        if (isCurrent()) setOptions(mergeFingerprintModelOptions(list));
       })
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [getModelList]);
 
   return options;

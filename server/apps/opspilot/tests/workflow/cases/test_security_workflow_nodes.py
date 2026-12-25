@@ -15,28 +15,11 @@ Test categories:
 5. Fetch Tool SSRF Protection - private IPs, cloud metadata blocked
 """
 
-import sys
-import types
+from unittest.mock import MagicMock, patch
 
-# ---------------------------------------------------------------------------
-# Stub out optional C-extension modules
-# ---------------------------------------------------------------------------
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
+import pytest
 
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from unittest.mock import MagicMock, patch  # noqa: E402
-
-import pytest  # noqa: E402
-
-from apps.core.utils.ssrf_validator import SSRFError  # noqa: E402
+from apps.core.utils.ssrf_validator import SSRFError
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -534,7 +517,7 @@ class TestHttpActionNodeSSRFProtection:
             http_action_node.execute("node_001", node_config, {})
 
     @patch("socket.getaddrinfo")
-    @patch("apps.core.utils.safe_requests.requests.request")
+    @patch("apps.core.utils.egress_gateway.EgressGateway.send")
     def test_public_url_allowed(self, mock_request, mock_getaddrinfo, http_action_node):
         """Public URL is allowed through SSRF validation."""
         mock_getaddrinfo.return_value = [(2, 1, 6, "", ("93.184.216.34", 443))]
@@ -556,6 +539,8 @@ class TestHttpActionNodeSSRFProtection:
         }
 
         result = http_action_node.execute("node_001", node_config, {})
+        mock_request.assert_called_once()
+        assert mock_request.call_args.args[1].url == "https://example.com/api"
         assert result == {"result": {"status": "ok"}}
 
 
@@ -953,7 +938,7 @@ class TestSecurityIntegration:
     """Integration tests verifying security controls in full node execution."""
 
     @patch("socket.getaddrinfo")
-    @patch("apps.core.utils.safe_requests.requests.request")
+    @patch("apps.core.utils.egress_gateway.EgressGateway.send")
     def test_http_action_node_full_execution_with_safe_template_and_public_url(self, mock_request, mock_getaddrinfo, http_action_node):
         """Full HttpActionNode execution with safe template and public URL succeeds."""
         mock_getaddrinfo.return_value = [(2, 1, 6, "", ("93.184.216.34", 443))]

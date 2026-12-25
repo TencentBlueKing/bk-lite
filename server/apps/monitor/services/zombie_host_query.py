@@ -12,8 +12,8 @@ from __future__ import annotations
 import importlib
 from typing import Any
 
-from apps.cmdb.services.monitored_host import build_monitored_host_row
 from apps.core.utils.current_team_scope import _normalize_organization_ids
+from apps.module_link.monitored_host import build_monitored_host_row
 from apps.monitor.services.zombie_host_report import MAX_HOSTS
 from apps.rpc.cmdb import CMDB
 from apps.system_mgmt.models import Group

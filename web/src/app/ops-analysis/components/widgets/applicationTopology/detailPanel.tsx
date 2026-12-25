@@ -27,7 +27,7 @@ import {
   type ThemeMode,
 } from '@/theme';
 import { useTranslation } from '@/utils/i18n';
-import { buildEmbeddedAlarmHref } from '@/app/monitor/utils/embeddedObjectLink';
+import { monitorAlertListHref as buildEmbeddedAlarmHref } from '@/utils/embeddedModuleHref';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import type { ApplicationTopologyBandNode, ApplicationTopologyProcess } from './bandModel';
 import styles from './detailPanel.module.scss';

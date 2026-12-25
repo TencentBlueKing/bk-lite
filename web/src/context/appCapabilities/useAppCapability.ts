@@ -34,7 +34,7 @@ export function useAppCapability<K extends AppCapabilityName>(
     let cancelled = false;
     loadAuthorizedCapability(appName, {
       authorized: true,
-      load: APP_CAPABILITY_LOADERS[appName] as () => Promise<AppCapabilityApi<K>>,
+      load: APP_CAPABILITY_LOADERS[appName],
     }).then((api) => {
       if (cancelled) return;
       setState((prev) => {
@@ -42,7 +42,7 @@ export function useAppCapability<K extends AppCapabilityName>(
           if (prev.status === 'ready' && prev.api === api) {
             return prev;
           }
-          return { status: 'ready', api: api as AppCapabilityApi<K> };
+          return { status: 'ready', api };
         }
         if (prev.status === 'unavailable') {
           return prev;

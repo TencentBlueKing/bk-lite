@@ -17,7 +17,7 @@ const targetPage = read('src/app/patch-manager/(pages)/target/page.tsx');
 
 assertPresent(
   api,
-  /cancelGovernanceTask\s*=\s*async\s*\(id:\s*number,\s*reason:\s*string\)/,
+  /cancelGovernanceTask:\s*async\s*\(id:\s*number,\s*reason:\s*string\)/,
   '取消 API 原因参数',
 );
 assertPresent(api, /governance\/\$\{id\}\/cancel\/`,\s*\{\s*reason\s*\}/, '取消 API 请求体');

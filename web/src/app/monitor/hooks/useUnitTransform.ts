@@ -2,7 +2,7 @@ import { useCommon } from '@/app/monitor/context/common';
 import { MetricItem } from '@/app/monitor/types';
 import { APPOINT_METRIC_IDS } from '@/app/monitor/constants';
 import { getEnumValue, isStringArray } from '@/app/monitor/utils/common';
-import { formatMetricValue } from '@/app/monitor/utils/formatMetricValue';
+import { formatMetricValue } from '@/utils/formatMetricValue';
 
 export const useUnitTransform = () => {
   const commonContext = useCommon();

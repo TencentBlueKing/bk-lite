@@ -17,7 +17,7 @@ import FocusShortcutTitle from '../../host/layered/focus-shortcut-title';
 import { describeFocusAxis, formatFocusHeadline, seriesSampleValues } from '../../host/layered/focus-axis';
 import { mongoFocusJump, mongoKpiJump, type MongoTab } from './ia';
 import { MONGODB_PALETTE } from './metrics';
-import { MongoHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   formatMongoPercent,
   formatMongoReading,
@@ -178,7 +178,7 @@ export default function OverviewPane({
   const healthLoading = booting || HEALTH_PENDING.some((name) => pendingMetricNames.has(name));
   const cards = useMemo<KpiTileModel[]>(() => {
     const metricCards: KpiTileModel[] = KPI_SPECS.map((item) => {
-      const info = <MongoHint kind={`mongo-kpi-${item.key}`} title={item.label} body={item.body} />;
+      const info = <DatabaseInfoHint kind={`mongo-kpi-${item.key}`} title={item.label} body={item.body} />;
       const jump = mongoKpiJump(item.key);
       const activate = jump
         ? { onActivate: () => onOpenTarget(jump.tab, jump.anchor), activatesDialog: false as const }
@@ -289,7 +289,7 @@ export default function OverviewPane({
                   <FocusShortcutTitle
                     label={card.label}
                     unit={card.unitLabel}
-                    hint={<MongoHint kind={`mongo-focus-${card.key}`} title={card.label} body={card.body} />}
+                    hint={<DatabaseInfoHint kind={`mongo-focus-${card.key}`} title={card.label} body={card.body} />}
                   />
                   {loading ? <ProDashLoading size="small" /> : (
                     <div

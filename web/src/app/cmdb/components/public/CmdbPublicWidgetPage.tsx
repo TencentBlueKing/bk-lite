@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
@@ -54,7 +55,7 @@ export function CmdbPublicWidgetPage({
     setHeaderAction(null);
   }
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (identifierProp === 'instUuid') {
       setResolvingIdentifier(false);
       setMonitorId('');
@@ -67,27 +68,17 @@ export function CmdbPublicWidgetPage({
       setNodeId('');
       return;
     }
-    let cancelled = false;
     setResolvingIdentifier(true);
     getInstanceDetailRef.current(instUuid)
-      .then((detail: { monitor_id?: string; node_id?: string }) => {
-        if (!cancelled) {
-          setMonitorId(String(detail?.monitor_id || '').trim());
-          setNodeId(String(detail?.node_id || '').trim());
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setMonitorId('');
-          setNodeId('');
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setResolvingIdentifier(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((detail: { monitor_id?: string; node_id?: string }) => {
+        setMonitorId(String(detail?.monitor_id || '').trim());
+        setNodeId(String(detail?.node_id || '').trim());
+      }))
+      .catch(guard(() => {
+        setMonitorId('');
+        setNodeId('');
+      }))
+      .finally(guard(() => { setResolvingIdentifier(false); }));
   }, [identifierProp, instUuid]);
 
   const identifier =

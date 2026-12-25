@@ -18,6 +18,7 @@ import {
 } from "@ant-design/icons";
 import { useRouter } from "next/navigation";
 import { useIntl } from "react-intl";
+import { required } from "@/utils/formRules";
 import { useTranslation } from "@/utils/i18n";
 import GroupTreeSelect from "@/components/group-tree-select";
 import { useWikiApi } from "@/app/opspilot/api/wiki";
@@ -281,22 +282,13 @@ const SettingsTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     <div className="max-w-3xl">
       {hint(HELP_KEY.basic)}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8">
-        <Form.Item
-          label={t("wiki.name")}
-          name="name"
-          rules={[{ required: true }]}
-        >
+        <Form.Item label={t("wiki.name")} name="name" rules={required()}>
           <Input />
         </Form.Item>
         <Form.Item
           label={t("wiki.llmModel")}
           name="llm_model"
-          rules={[
-            {
-              required: true,
-              message: `${t("common.selectMsg")}${t("wiki.llmModel")}`,
-            },
-          ]}
+          rules={required(`${t("common.selectMsg")}${t("wiki.llmModel")}`)}
           tooltip={t("wiki.llmModelTip")}
         >
           <Select
@@ -352,12 +344,7 @@ const SettingsTab: React.FC<{ kbId: number }> = ({ kbId }) => {
           className="md:col-span-2"
           label={t("common.organization")}
           name="team"
-          rules={[
-            {
-              required: true,
-              message: `${t("common.selectMsg")}${t("common.organization")}`,
-            },
-          ]}
+          rules={required(`${t("common.selectMsg")}${t("common.organization")}`)}
         >
           <GroupTreeSelect
             placeholder={`${t("common.selectMsg")}${t("common.organization")}`}

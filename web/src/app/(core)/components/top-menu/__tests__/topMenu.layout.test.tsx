@@ -71,7 +71,7 @@ vi.mock('@/context/menus', () => ({
   useMenus: () => ({ configMenus: [], loading: false }),
 }));
 
-vi.mock('@/app/ops-analysis/context/effectiveHomepage', () => ({
+vi.mock('@/app/module-link/homepage/effective', () => ({
   useEffectiveHomepage: () => effectiveHomepage,
 }));
 

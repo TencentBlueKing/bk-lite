@@ -1,24 +1,17 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef } from 'react';
-import { Form, Spin } from 'antd';
+import React, { useEffect, useMemo } from 'react';
 
 import {
   CYCLE_OPTIONS,
   ENTER_TYPE,
 } from '@/app/cmdb/constants/professCollection';
-import { ModelItem, TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import CredentialPoolEditor from './credentialPoolEditor';
-import { getCleanupFormValues, useTaskForm } from '../hooks/useTaskForm';
-import {
-  formatTaskValues,
-  normalizeCredentialPool,
-} from '../hooks/formatTaskValues';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
+import { restoreTaskFields } from '../hooks/taskTargets';
+import { normalizeCredentialPool } from '../hooks/formatTaskValues';
 import {
   buildWinSphereCredential,
   createWinSphereCredential,
@@ -26,14 +19,6 @@ import {
   validateWinSphereCredential,
 } from './winsphereCredential';
 import { resolveCredentialHelp } from './credentialHelp';
-
-interface WinSphereTaskProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
 
 const BASE_INITIAL_VALUES = {
   instUuid: undefined,
@@ -45,16 +30,9 @@ const BASE_INITIAL_VALUES = {
   cleanupDays: 3,
 };
 
-const WinSphereTask: React.FC<WinSphereTaskProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const WinSphereTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const modelId = modelItem.model_id;
   const credentialSchema = modelItem.credential_schema!;
@@ -66,28 +44,9 @@ const WinSphereTask: React.FC<WinSphereTaskProps> = ({
     [credentialSchema],
   );
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
+    formatValues: (values, baseData) => {
       const instance = baseRef.current?.instOptions?.find(
         (item) => item.value === values.instUuid,
       );
@@ -104,15 +63,12 @@ const WinSphereTask: React.FC<WinSphereTaskProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
+    ...restoreTaskFields(values, isCopy),
     enterType:
       values.input_method === 0 ? ENTER_TYPE.AUTOMATIC : ENTER_TYPE.APPROVAL,
-    accessPointId: values.access_point?.[0]?.id,
-    organization: values.team || [],
     credentialPool: [
       restoreWinSphereCredential(
         values.credential,
@@ -159,49 +115,22 @@ const WinSphereTask: React.FC<WinSphereTaskProps> = ({
   };
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={initialValues}
-      >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('common.select')} ${t(
-            'Collection.WinSphereTask.platform',
-            'WinSphere管理平台',
-          )}`}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          <Form.Item
-            name="credentialPool"
-            rules={[{ validator: validateCredential }]}
-            validateTrigger={[]}
-          >
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="winsphere"
-              credentialHelp={resolveCredentialHelp(modelItem, t)}
-              credentialSchema={credentialSchema}
-              editMode={Boolean(editId)}
-              maxCount={1}
-              allowAdd={false}
-              allowRemove={false}
-              showCount={false}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
-    </Spin>
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={`${t('common.select')} ${t(
+        'Collection.WinSphereTask.platform',
+        'WinSphere管理平台',
+      )}`}
+    >
+      <CredentialPoolField
+        task={task}
+        formItemRules={[{ validator: validateCredential }]}
+        credentialShape="winsphere"
+        credentialHelp={resolveCredentialHelp(modelItem, t)}
+        credentialSchema={credentialSchema}
+        single
+      />
+    </CollectionTaskForm>
   );
 };
 

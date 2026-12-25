@@ -20,6 +20,10 @@ const componentDir = resolve(
 const taskForms = [
   'cloudTask.tsx',
   'configFileTask.tsx',
+  'customScriptTask.tsx',
+  'hypervTask.tsx',
+  'redfishTask.tsx',
+  'sslCerTask.tsx',
   'hostTask.tsx',
   'influxdbTask.tsx',
   'ipmiTask.tsx',
@@ -34,10 +38,16 @@ const taskForms = [
   'winsphereTask.tsx',
 ];
 
+const sharedForm = readFileSync(resolve(componentDir, 'collectionTaskForm.tsx'), 'utf8');
+assert.match(sharedForm, /useCollectionFormLayout\(\)/);
+assert.match(sharedForm, /<Form\s+\{\.\.\.layout\}/);
+assert.doesNotMatch(sharedForm, /layout="vertical"/);
+assert.equal(sharedForm.match(/<BaseTaskForm/g)?.length, 1);
+
 for (const file of taskForms) {
   const source = readFileSync(resolve(componentDir, file), 'utf8');
   assert.ok(
-    source.includes('useCollectionFormLayout'),
+    source.includes('<CollectionTaskForm'),
     `${file} 应复用通用横向表单布局`
   );
   assert.ok(

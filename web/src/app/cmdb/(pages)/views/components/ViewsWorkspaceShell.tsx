@@ -1,6 +1,8 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button,  Segmented, Spin } from 'antd';
 import StandardEmptyState from '@/components/standard-empty-state';
 import { useSearchParams } from 'next/navigation';
@@ -88,10 +90,8 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
   /** Session cache: interface associations → network model ids (one request). */
   const networkModelsCacheRef = useRef<string[] | null>(null);
   // API helpers from useModelApi are new each render — use refs in effects.
-  const getModelAssociationsRef = useRef(getModelAssociations);
-  getModelAssociationsRef.current = getModelAssociations;
-  const searchParamsRef = useRef(searchParams);
-  searchParamsRef.current = searchParams;
+  const getModelAssociationsRef = useLatestRef(getModelAssociations);
+  const searchParamsRef = useLatestRef(searchParams);
 
   const modelsReady = viewType === 'network' ? networkDiscoveryDone : true;
   const modelIdsKey = useMemo(
@@ -181,7 +181,7 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
 
   // Discover network-capable models via one interface association query
   // (same rule as NetworkTopo / backend is_network_device_model). Avoid N× topo_themes.
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (viewType !== 'network') {
       setNetworkModelIds([]);
       setNetworkDiscoveryDone(true);
@@ -196,7 +196,6 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
     }
 
     const catalogModelIds = modelIdsKey.split(',').filter(Boolean);
-    let cancelled = false;
     const discover = async () => {
       setNetworkDiscovering(true);
       setNetworkDiscoveryDone(false);
@@ -212,7 +211,7 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
           networkModelsCacheRef.current = networkIds;
         }
         const ids = filterNetworkModelIdsByCatalog(catalogModelIds, networkIds);
-        if (!cancelled) {
+        if (isCurrent()) {
           setNetworkModelIds((prev) =>
             (prev.length === ids.length && prev.every((id, i) => id === ids[i])
               ? prev
@@ -220,7 +219,7 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
           );
         }
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setNetworkDiscovering(false);
           setNetworkDiscoveryDone(true);
         }
@@ -228,9 +227,6 @@ const ViewsWorkspaceShell: React.FC<ViewsWorkspaceShellProps> = ({
     };
 
     void discover();
-    return () => {
-      cancelled = true;
-    };
   }, [viewType, modelIdsKey]);
 
   const eligibleModelIds = useMemo(() => {

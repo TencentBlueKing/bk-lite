@@ -1,3 +1,5 @@
+import { channelQuery } from '@/app/module-link/notificationChannels';
+import { bindPost, bindQuery } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 export interface NotificationChannelPackField {
@@ -24,9 +26,7 @@ export interface NotificationChannelPack {
 export const useChannelApi = () => {
   const { get, post, put, del } = useApiClient();
 
-  async function getChannelData(params: any) {
-    return await get('/system_mgmt/channel/', { params });
-  }
+  const getChannelData = channelQuery(get);
 
   async function getNotificationTagCatalog() {
     const pageSize = 500;
@@ -52,9 +52,7 @@ export const useChannelApi = () => {
     return await get(`/system_mgmt/channel/${id}`);
   }
 
-  async function addChannel(params: any) {
-    return await post('/system_mgmt/channel/', params);
-  }
+  const addChannel = bindPost<any>(post, '/system_mgmt/channel/');
 
   async function updateChannel(params: any) {
     return await put(`/system_mgmt/channel/${params.id}/`, params);
@@ -64,13 +62,9 @@ export const useChannelApi = () => {
     return await del(`/system_mgmt/channel/${params.id}/`);
   }
 
-  async function getChannelTemp(params: any) {
-    return await get("/system_mgmt/channel_template/", { params });
-  }
+  const getChannelTemp = bindQuery<any>(get, "/system_mgmt/channel_template/");
 
-  async function testChannel(params: any) {
-    return await post('/system_mgmt/channel/test_send/', params);
-  }
+  const testChannel = bindPost<any>(post, '/system_mgmt/channel/test_send/');
 
   async function getGroupAccountAssociationOptions(channelType: string) {
     return await get('/system_mgmt/channel/account_association_options/', {

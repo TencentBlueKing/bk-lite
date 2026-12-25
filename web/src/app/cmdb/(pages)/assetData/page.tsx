@@ -1,10 +1,13 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import TransferDrawer from '@/app/cmdb/components/transfer/TransferDrawer';
 import { useTransferTasks } from '@/app/cmdb/hooks/useTransferTasks';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
 
 import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { KeepAlive, useActivate, useUnactivate } from 'react-activation';
 import {
   Alert,
@@ -14,7 +17,6 @@ import {
   message,
   TablePaginationConfig,
   Tree,
-  Input,
   Tooltip,
   Skeleton,
 } from 'antd';
@@ -332,11 +334,7 @@ const AssetDataContent = () => {
     { proxy_id: string; proxy_name: string }[]
   >([]);
   const [listOrder, setListOrder] = useState('');
-  const [pagination, setPagination] = useState<TablePaginationConfig>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<TablePaginationConfig>(createPagination(20));
   const [treeSearchText, setTreeSearchText] = useState('');
   const appliedTreeSearchRef = useRef('');
   const {
@@ -378,23 +376,17 @@ const AssetDataContent = () => {
     relationFiltersDraftRef.current = [];
   }, [modelId]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     if (!modelId) {
       setRelationSlots([]);
       return;
     }
     const modelName = (id: string) => originModels.find((item) => item.model_id === id)?.model_name || id;
     getModelAssociationsRef.current(modelId)
-      .then((rows) => {
-        if (!cancelled) setRelationSlots(quickFilterSlots(modelId, rows || [], modelName));
-      })
-      .catch(() => {
-        if (!cancelled) setRelationSlots([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((rows) => {
+        setRelationSlots(quickFilterSlots(modelId, rows || [], modelName));
+      }))
+      .catch(guard(() => { setRelationSlots([]); }));
   }, [modelId, originModels]);
 
   useEffect(() => {
@@ -1513,26 +1505,18 @@ const AssetDataContent = () => {
                 />
               ) : null}
               <div className="ml-auto flex shrink-0 items-center gap-1">
-                <Tooltip title={t('common.expandAll')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<PlusSquareOutlined aria-hidden="true" />}
-                    aria-label={t('common.expandAll')}
-                    disabled={modelGroup.length === 0}
-                    onClick={handleExpandAllTreeGroups}
-                  />
-                </Tooltip>
-                <Tooltip title={t('common.collapseAll')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    icon={<MinusSquareOutlined aria-hidden="true" />}
-                    aria-label={t('common.collapseAll')}
-                    disabled={modelGroup.length === 0}
-                    onClick={handleCollapseAllTreeGroups}
-                  />
-                </Tooltip>
+                <TooltipIconButton
+                  label={t('common.expandAll')}
+                  icon={<PlusSquareOutlined aria-hidden="true" />}
+                  disabled={modelGroup.length === 0}
+                  onClick={handleExpandAllTreeGroups}
+                />
+                <TooltipIconButton
+                  label={t('common.collapseAll')}
+                  icon={<MinusSquareOutlined aria-hidden="true" />}
+                  disabled={modelGroup.length === 0}
+                  onClick={handleCollapseAllTreeGroups}
+                />
               </div>
             </div>
           </div>

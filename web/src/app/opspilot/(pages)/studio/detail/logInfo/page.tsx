@@ -1,4 +1,6 @@
 'use client';
+import { copyFields } from '@/utils/copyFields';
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Spin, Drawer, Button, Tag, Tooltip, Timeline, Segmented } from 'antd';
 import { ClockCircleOutlined, SyncOutlined, RightOutlined } from '@ant-design/icons';
@@ -129,14 +131,10 @@ const StudioLogsPage: React.FC = () => {
 
         return {
           key: index.toString(),
-          id: item.id,
-          run_time: item.run_time,
-          status: item.status,
-          input_data: item.input_data,
-          output_data: item.output_data,
-          last_output: item.last_output,
-          execute_type: item.execute_type,
-          bot_work_flow: item.bot_work_flow,
+          ...copyFields(item, [
+            'id', 'run_time', 'status', 'input_data', 'output_data', 'last_output',
+            'execute_type', 'bot_work_flow',
+          ]),
           execution_duration: Number(executionDuration) || 0,
           error_log: item.error_log || '',
           execution_id: item.execution_id || '',
@@ -578,47 +576,27 @@ const StudioLogsPage: React.FC = () => {
 
   // Columns for regular logs (bot_type !== 3)
   const logColumns: ColumnType<LogRecord>[] = [
-    {
-      title: t('studio.logs.table.title'),
-      dataIndex: 'title',
-      key: 'title',
+    recordColumn('title', t('studio.logs.table.title'), {
       render: (text) => (
         <Tooltip title={text}>
           <div className="line-clamp-3">{text}</div>
         </Tooltip>
       ),
-    },
-    {
-      title: t('studio.logs.table.createdTime'),
-      dataIndex: 'createdTime',
-      key: 'createdTime',
+    }),
+    recordColumn('createdTime', t('studio.logs.table.createdTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.updatedTime'),
-      dataIndex: 'updatedTime',
-      key: 'updatedTime',
+    }),
+    recordColumn('updatedTime', t('studio.logs.table.updatedTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.user'),
-      dataIndex: 'user',
-      key: 'user',
-    },
-    {
-      title: t('studio.logs.table.channel'),
-      dataIndex: 'channel',
-      key: 'channel',
+    }),
+    recordColumn('user', t('studio.logs.table.user')),
+    recordColumn('channel', t('studio.logs.table.channel'), {
       filters: channelFilters,
       filteredValue: selectedChannels,
       onFilter: (value) => !!value,
       filterMultiple: true,
-    },
-    {
-      title: t('studio.logs.table.count'),
-      dataIndex: 'count',
-      key: 'count',
-    },
+    }),
+    recordColumn('count', t('studio.logs.table.count')),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -632,16 +610,10 @@ const StudioLogsPage: React.FC = () => {
 
   // Columns for workflow task results (bot_type === 3)
   const workflowColumns: ColumnType<WorkflowTaskResult>[] = [
-    {
-      title: t('studio.logs.table.runTime'),
-      dataIndex: 'run_time',
-      key: 'run_time',
+    tableColumn('run_time', t('studio.logs.table.runTime'), {
       render: (text) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('studio.logs.table.executeType'),
-      dataIndex: 'execute_type',
-      key: 'execute_type',
+    }),
+    tableColumn('execute_type', t('studio.logs.table.executeType'), {
       render: (text) => {
         if (!text) return '-';
         return (
@@ -650,11 +622,8 @@ const StudioLogsPage: React.FC = () => {
           </Tag>
         );
       },
-    },
-    {
-      title: t('studio.logs.table.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('studio.logs.table.status'), {
       render: (status, record) => {
         const statusText = status === 'success'
           ? t('studio.logs.table.statusSuccess')
@@ -684,13 +653,10 @@ const StudioLogsPage: React.FC = () => {
 
         return <Tag color={statusColor}>{statusText}</Tag>;
       },
-    },
-    {
-      title: t('studio.logs.table.executionDuration'),
-      dataIndex: 'execution_duration',
-      key: 'execution_duration',
+    }),
+    tableColumn('execution_duration', t('studio.logs.table.executionDuration'), {
       render: (duration) => formatDurationMs(duration, t),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

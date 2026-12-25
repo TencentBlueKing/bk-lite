@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Table, Spin, Button, Pagination, Switch, message, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -130,26 +131,12 @@ const SkillRules: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('skill.rules.table.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('skill.rules.table.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('name', t('skill.rules.table.name')),
+    tableColumn('created_at', t('skill.rules.table.createdAt'), {
       render: (text: string) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('skill.rules.table.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
-    },
-    {
-      title: t('skill.rules.table.state'),
-      dataIndex: 'is_enabled',
-      key: 'is_enabled',
+    }),
+    tableColumn('created_by', t('skill.rules.table.creator')),
+    tableColumn('is_enabled', t('skill.rules.table.state'), {
       render: (text: boolean, record: SkillRule) => (
         <Switch
           size='small'
@@ -158,7 +145,7 @@ const SkillRules: React.FC = () => {
           onChange={(checked) => handleSwitchChange(checked, record)}
         />
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

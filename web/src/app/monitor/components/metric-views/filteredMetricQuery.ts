@@ -1,10 +1,10 @@
 import type { ChartData, MetricItem } from '@/app/monitor/types';
-import {
-  FILTERED_METRIC_QUERY_HOLD_MS,
-  acquireMetricRequestSlot,
-} from '@/app/monitor/utils/metricRequestSlot';
+import { acquireMetricRequestSlot } from '@/utils/metricRequestSlot';
 import { seriesHasPoints } from './directoryQuery';
 import type { FilteredQueryContext, FilteredQueryResult } from './useFilteredMetricRound';
+
+/** 过滤无数据时，已经发出的一张查询最多占路约 5 分钟。 */
+export const FILTERED_METRIC_QUERY_HOLD_MS = 5 * 60 * 1000;
 
 /** 占到全站槽之后才发出。大约 5 分钟只从发出那一刻算。 */
 export async function withFilteredMetricSlot<T>(

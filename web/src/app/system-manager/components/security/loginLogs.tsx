@@ -1,5 +1,7 @@
 'use client';
 
+import { useAuditLogTable } from '@/app/system-manager/hooks/useAuditLogTable';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef } from 'react';
 import { message, Select, Button, Tag, Input, Drawer, Descriptions } from 'antd';
 import { SearchOutlined, DownloadOutlined, ReloadOutlined } from '@ant-design/icons';
@@ -12,7 +14,6 @@ import SystemManagerFillTable from '@/app/system-manager/components/system-manag
 import TimeSelector from '@/components/time-selector';
 import { useSecurityApi } from '@/app/system-manager/api/security';
 import type { ColumnsType } from 'antd/es/table';
-import type { TableRowSelection } from 'antd/es/table/interface';
 import dayjs from 'dayjs';
 
 const EMPTY_FILTERS: {
@@ -44,23 +45,14 @@ const UserLoginLogs: React.FC = () => {
   const { selectedGroup } = useUserInfoContext();
   const { getUserLoginLogs, exportUserLoginLogs } = useSecurityApi();
   const timeSelectorRef = useRef<any>(null);
-  const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [logs, setLogs] = useState<UserLoginLog[]>([]);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    pageSize: 10,
-    total: 0
-  });
+  const table = useAuditLogTable<UserLoginLog>(10, t);
+  const { pagination, detailRecord } = table;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [timeRange, setTimeRange] = useState<number[]>(() => {
     const end = dayjs().valueOf();
     const start = dayjs().subtract(7, 'day').valueOf();
     return [start, end];
   });
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [detailRecord, setDetailRecord] = useState<UserLoginLog | null>(null);
 
   useEffect(() => {
     if (!selectedGroup?.id) {
@@ -94,34 +86,20 @@ const UserLoginLogs: React.FC = () => {
     return params;
   };
 
-  const fetchLogs = async (
+  const fetchLogs = (
     page = 1,
     pageSize = 10,
     nextFilters = filters,
     nextTimeRange = timeRange,
-  ) => {
-    try {
-      setLoading(true);
-      const params: Record<string, string | number> = {
-        page,
-        page_size: pageSize,
-        ...buildLoginFilters(nextFilters, nextTimeRange),
-      };
-
-      const response = await getUserLoginLogs(params);
-      setLogs(response.items || []);
-      setPagination({
-        current: page,
-        pageSize,
-        total: response.count || 0
-      });
-    } catch (error) {
+  ) => table.loadPage(
+    page,
+    pageSize,
+    () => getUserLoginLogs({ page, page_size: pageSize, ...buildLoginFilters(nextFilters, nextTimeRange) }),
+    (error) => {
       console.error('Failed to fetch user logs:', error);
       message.error(t('common.fetchFailed'));
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+  );
 
   const handleSearch = () => {
     fetchLogs(1, pagination.pageSize);
@@ -144,55 +122,17 @@ const UserLoginLogs: React.FC = () => {
     fetchLogs(page, pageSize);
   };
 
-  const rowSelection: TableRowSelection<UserLoginLog> = {
-    selectedRowKeys,
-    onChange: (keys: React.Key[]) => {
-      setSelectedRowKeys(keys);
-    }
-  };
-
-  const handleExport = async () => {
-    try {
-      setExporting(true);
-      const payload =
-        selectedRowKeys.length > 0
-          ? { selected_ids: selectedRowKeys }
-          : buildLoginFilters();
-      const blob = await exportUserLoginLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `login_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-      message.success(t('common.exportSuccess'));
-    } catch (error) {
-      console.error('Export failed:', error);
-      message.error(t('system.security.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const openDetail = (record: UserLoginLog) => {
-    setDetailRecord(record);
-    setDetailVisible(true);
-  };
+  const handleExport = () =>
+    table.exportRows(exportUserLoginLogs, buildLoginFilters, 'login_logs');
 
   const columns: ColumnsType<UserLoginLog> = [
-    {
-      title: t('system.security.loginTime'),
-      dataIndex: 'login_time',
-      key: 'login_time',
+    recordColumn('login_time', t('system.security.loginTime'), {
       width: 170,
       render: (text: string) => convertToLocalizedTime(text)
-    },
-    {
-      title: t('system.security.loginAccount'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    recordColumn('username', t('system.security.loginAccount'), {
       width: 140,
-    },
+    }),
     {
       title: t('system.security.loginMethod'),
       dataIndex: 'login_method_display',
@@ -211,16 +151,10 @@ const UserLoginLogs: React.FC = () => {
           text || [record.os_info, record.browser_info].filter(Boolean).join(' ')
         )
     },
-    {
-      title: t('system.security.loginHost'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    recordColumn('source_ip', t('system.security.loginHost'), {
       width: 140,
-    },
-    {
-      title: t('system.security.loginStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    recordColumn('status', t('system.security.loginStatus'), {
       width: 110,
       render: (status: string, record) => {
         return (
@@ -229,14 +163,14 @@ const UserLoginLogs: React.FC = () => {
           </Tag>
         );
       }
-    },
+    }),
     {
       title: t('common.detail'),
       key: 'detail',
       width: 80,
       fixed: 'right' as const,
       render: (_: unknown, record) => (
-        <Button type="link" size="small" onClick={() => openDetail(record)}>
+        <Button type="link" size="small" onClick={() => table.openDetail(record)}>
           {t('common.detail')}
         </Button>
       )
@@ -291,7 +225,7 @@ const UserLoginLogs: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
             {t('common.export')}
           </Button>
         </div>
@@ -300,18 +234,13 @@ const UserLoginLogs: React.FC = () => {
       <SystemManagerFillTable>
         <CustomTable
           columns={columns}
-          dataSource={logs}
-          loading={loading}
+          dataSource={table.rows}
+          loading={table.loading}
           rowKey="id"
-          rowSelection={rowSelection}
+          rowSelection={table.rowSelection}
           scroll={{ x: 1000 }}
           pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `${t('common.total')} ${total} ${t('common.items')}`,
+            ...pagination,
             onChange: handleTableChange,
             onShowSizeChange: handleTableChange
           }}
@@ -321,11 +250,8 @@ const UserLoginLogs: React.FC = () => {
       <Drawer
         title={t('common.detail')}
         width={560}
-        open={detailVisible}
-        onClose={() => {
-          setDetailVisible(false);
-          setDetailRecord(null);
-        }}
+        open={detailRecord !== null}
+        onClose={table.closeDetail}
         destroyOnHidden
       >
         {detailRecord && (

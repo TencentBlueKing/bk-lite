@@ -32,9 +32,10 @@ import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAct
 import { useDirectoryApi } from '@/app/ops-analysis/api';
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-analysis/context/playbackInitialDetail';
 import useBtnPermissions from '@/hooks/usePermissions';
+import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
-import { canPersistCanvasRefreshInterval, normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import {
   TopologyProps,
   TopologyRef,
@@ -71,7 +72,6 @@ import {
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from '@/app/ops-analysis/api/canvasDraft';
 import { syncAndFillOrganizationFilterValues } from '@/app/ops-analysis/utils/unifiedFilterState';
@@ -89,7 +89,6 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     const canvasContainerRef = useRef<HTMLDivElement>(null);
     const canvasHostRef = useRef<HTMLDivElement>(null);
     const minimapContainerRef = useRef<HTMLDivElement>(null);
-    const refreshTimerRef = useRef<NodeJS.Timeout | null>(null);
     const resizeTimeoutRef = useRef<NodeJS.Timeout | null>(null);
     const [minimapVisible, setMinimapVisible] = useState(true);
     const [filterConfigModalVisible, setFilterConfigModalVisible] =
@@ -177,8 +176,7 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       startInitialization,
       finishInitialization,
       clearOperationHistory,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       abortInflightChartRequests,
       abortInflightSingleValueRequests,
       loadChartNodeData,
@@ -288,18 +286,15 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
     }, [namespaceOptions, namespaceDraftId, t]);
 
     const {
-      clearRefreshTimer,
       handleFilterConfigConfirm,
       handleFilterSearch,
       handleRefresh,
       rebuildFiltersFromNodes,
       refreshTopologyNodes,
-      scheduleTopologyInitialization,
       scheduleTopologyPostMutation,
     } = useTopologyRefresh({
       graphInstance: state.graphInstance,
       namespaceOptions,
-      refreshTimerRef,
       dataSources: dataSourceManager.dataSources,
       definitions,
       filterValues,
@@ -313,32 +308,19 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       setNamespaceDraftId,
       setNodeChangeKey,
       syncTopologyCanvasResources,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       updateDefinitions,
       organizationId: shareOrganizationSeed,
     });
 
-    const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-      shareMode,
-      isBuiltIn: Boolean(selectedTopology?.is_build_in),
-      hasEditPermission: hasPermission(['EditChart']),
-    });
-
+    const canvasTarget = getCanvasTarget('topology', selectedTopology, shareMode);
     const { effectiveRefreshInterval, handleFrequencyChange } =
       useCanvasPeriodicRefresh({
-        canvasId: selectedTopology?.data_id,
+        ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        canPersist: canPersistRefreshInterval,
+        hasEditPermission: hasPermission(['EditChart']),
+        updateItem,
         enabled: canvasPeriodicRefreshEnabled(!state.isEditMode, playbackMode),
-        patchRefreshInterval: async (interval) => {
-          if (!selectedTopology?.data_id) {
-            return;
-          }
-          await updateItem('topology', selectedTopology.data_id, {
-            refresh_interval: interval,
-          });
-        },
         onPeriodicRefresh: (cause) => {
           refreshTopologyNodes(cause);
         },
@@ -437,9 +419,6 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       updateSingleNodeData,
     });
 
-    const topologyDraftResourceId = toCanvasDraftResourceId(
-      selectedTopology?.data_id,
-    );
     const getTopologyDraftPayload = useCallback(
       (): CanvasDraftPayload => {
         const topologyData = serializeTopologyData();
@@ -502,14 +481,8 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       ],
     );
     const topologyDraft = useCanvasDraft({
-      resourceType: 'topology',
-      resourceId: topologyDraftResourceId,
-      enabled: Boolean(
-        state.isEditMode &&
-          !shareMode &&
-          topologyDraftResourceId &&
-          !selectedTopology?.is_build_in,
-      ),
+      ...canvasTarget,
+      editing: state.isEditMode,
       getPayload: getTopologyDraftPayload,
       applyPayload: applyTopologyDraftPayload,
     });
@@ -536,25 +509,20 @@ const Topology = forwardRef<TopologyRef, TopologyProps>(
       state,
       definitions,
       appliedFilterValues,
-      appliedNamespaceId,
       setAppliedFilterValues,
       setAppliedNamespaceId,
       setDefinitions,
       setFilterValues,
       setNamespaceDraftId,
       clearOperationHistory,
-      clearRefreshTimer,
       finishInitialization,
       handleLoadTopology,
       loadCanvasNamespaces,
-      refreshAllSingleValueNodes,
-      refreshAllChartNodes,
+      refreshDataNodes,
       abortInflightDataRequests: () => {
         abortInflightChartRequests();
         abortInflightSingleValueRequests();
       },
-      refreshTopologyNodes,
-      scheduleTopologyInitialization,
       startInitialization,
       syncTopologyCanvasResources,
       toggleEditMode,

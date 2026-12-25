@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useEffect, useState } from 'react';
@@ -308,19 +309,11 @@ const OperateModal: React.FC<OperateModalProps> = ({
           });
         }}
       >
-        <Form.Item
-          name="name"
-          label={t('settings.enrichmentName')}
-          rules={[{ required: true, message: t('common.inputTip') }]}
-        >
+        <Form.Item name="name" label={t('settings.enrichmentName')} rules={required(t('common.inputTip'))}>
           <Input maxLength={100} placeholder={t('common.inputTip')} />
         </Form.Item>
 
-        <Form.Item
-          name="provider_type"
-          label={t('settings.enrichmentProvider')}
-          rules={[{ required: true, message: t('common.selectTip') }]}
-        >
+        <Form.Item name="provider_type" label={t('settings.enrichmentProvider')} rules={required(t('common.selectTip'))}>
           <Select options={[{ label: 'CMDB', value: 'cmdb' }]} />
         </Form.Item>
 
@@ -328,7 +321,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           name="namespace"
           label={t('settings.enrichmentNamespace')}
           tooltip={t('settings.enrichmentNamespaceTip')}
-          rules={[{ required: true, message: t('common.inputTip') }]}
+          rules={required(t('common.inputTip'))}
         >
           <Input placeholder="cmdb_custom" />
         </Form.Item>
@@ -363,23 +356,13 @@ const OperateModal: React.FC<OperateModalProps> = ({
               <>
                 {fields.map(({ key, name, ...rest }) => (
                   <Space key={key} align="baseline" className="flex mb-2">
-                    <Form.Item
-                      {...rest}
-                      name={[name, 'param']}
-                      rules={[{ required: true, message: t('common.inputTip') }]}
-                      noStyle
-                    >
+                    <Form.Item {...rest} name={[name, 'param']} rules={required(t('common.inputTip'))} noStyle>
                       <Input
                         placeholder={t('settings.enrichmentBindParam')}
                         style={{ width: 280 }}
                       />
                     </Form.Item>
-                    <Form.Item
-                      {...rest}
-                      name={[name, 'field']}
-                      rules={[{ required: true, message: t('common.selectTip') }]}
-                      noStyle
-                    >
+                    <Form.Item {...rest} name={[name, 'field']} rules={required(t('common.selectTip'))} noStyle>
                       <Select
                         showSearch
                         optionFilterProp="label"
@@ -417,12 +400,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
               <>
                 {fields.map(({ key, name, ...rest }) => (
                   <Space key={key} align="baseline" className="flex mb-2">
-                    <Form.Item
-                      {...rest}
-                      name={[name, 'source']}
-                      rules={[{ required: true, message: t('common.inputTip') }]}
-                      noStyle
-                    >
+                    <Form.Item {...rest} name={[name, 'source']} rules={required(t('common.inputTip'))} noStyle>
                       <ProjectionSourceAutoComplete
                         aliasIndex={name}
                         options={contextFieldOptions}
@@ -467,11 +445,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
           <Input value={t('settings.enrichmentOwnerTargetValue')} disabled />
         </Form.Item>
 
-        <Form.Item
-          name="on_multiple"
-          label={t('settings.enrichmentOnMultiple')}
-          rules={[{ required: true, message: t('common.selectTip') }]}
-        >
+        <Form.Item name="on_multiple" label={t('settings.enrichmentOnMultiple')} rules={required(t('common.selectTip'))}>
           <Select
             options={[
               { label: t('settings.onMultipleFirst'), value: 'first' },

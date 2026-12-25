@@ -5,15 +5,13 @@ from rest_framework.decorators import action
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
-from apps.core.utils.current_team_scope import resolve_current_team_data_scope
-from apps.core.utils.permission_utils import get_permission_rules, get_permissions_rules, permission_filter
+from apps.core.utils.permission_utils import get_permission_rules, permission_filter
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import MonitorInstance
 from apps.monitor.models.monitor_metrics import Metric
-from apps.monitor.models.monitor_policy import MonitorAlert
-from apps.monitor.services.alert_access import visible_monitor_alerts
+from apps.monitor.services.alert_access import visible_monitor_alerts_for_request
 from apps.monitor.services.authorized_metric_query import AuthorizedMetricQueryError, AuthorizedMetricQueryService
 from apps.monitor.services.flow_conversations import query_flow_conversation_page
 from apps.monitor.services.instance_interface_board import InstanceInterfaceBoardError, interface_view_allowed, query_instance_interface_board
@@ -25,23 +23,7 @@ from apps.monitor.utils.unit_converter import UnitConverter
 
 
 def _new_alert_dimensions(request, instance_id):
-    scope = resolve_current_team_data_scope(request)
-    permissions_data = None
-    if not request.user.is_superuser:
-        permissions_result = get_permissions_rules(
-            request.user,
-            scope.current_team,
-            "monitor",
-            PermissionConstants.POLICY_MODULE,
-            include_children=scope.include_children,
-        )
-        permissions_data = permissions_result.get("data") if isinstance(permissions_result, dict) else None
-    queryset = visible_monitor_alerts(
-        MonitorAlert.objects.filter(status="new", monitor_instance_id=instance_id),
-        organization_ids=list(scope.data_team_ids),
-        is_superuser=request.user.is_superuser,
-        permissions_data=permissions_data,
-    )
+    queryset = visible_monitor_alerts_for_request(request).filter(status="new", monitor_instance_id=instance_id)
     return list(queryset.values_list("dimensions", flat=True))
 
 

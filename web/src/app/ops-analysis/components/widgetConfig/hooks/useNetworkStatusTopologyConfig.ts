@@ -1,7 +1,9 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Form } from 'antd';
 import type { FormInstance } from 'antd';
-import { useInstanceApi, useModelApi } from '@/app/cmdb/api';
+import { useCmdbTopologyQueries } from '@/app/module-link/cmdbQueries';
 import {
   filterNetworkTopologyModelOptions,
   getNetworkTopologyModelIds,
@@ -88,8 +90,7 @@ export const useNetworkStatusTopologyConfig = ({
   enabled,
   form,
 }: UseNetworkStatusTopologyConfigInput) => {
-  const { getModelList, getModelAssociations } = useModelApi();
-  const { searchInstances } = useInstanceApi();
+  const { getModelList, getModelAssociations, searchInstances } = useCmdbTopologyQueries();
   const [modelOptions, setModelOptions] = useState<
     { label: string; value: string }[]
   >([]);
@@ -110,14 +111,11 @@ export const useNetworkStatusTopologyConfig = ({
   const countCacheKeyRef = useRef('');
   const instanceKeywordRef = useRef('');
   const instancePageSizeRef = useRef(NETWORK_STATUS_TOPOLOGY_INSTANCE_PAGE_SIZE);
-  const modelOptionsRef = useRef(modelOptions);
-  modelOptionsRef.current = modelOptions;
-  const modelFilterRef = useRef(modelFilter);
-  modelFilterRef.current = modelFilter;
+  const modelOptionsRef = useLatestRef(modelOptions);
+  const modelFilterRef = useLatestRef(modelFilter);
   const selectedInstUuids = Form.useWatch(['networkStatusTopology', 'instUuids'], form);
   const selectedValues = Array.isArray(selectedInstUuids) ? selectedInstUuids.map(String) : [];
-  const selectedValuesRef = useRef(selectedValues);
-  selectedValuesRef.current = selectedValues;
+  const selectedValuesRef = useLatestRef(selectedValues);
 
   const resetInstanceOptions = useCallback(() => {
     setInstanceOptions([]);
@@ -131,12 +129,11 @@ export const useNetworkStatusTopologyConfig = ({
     countCacheKeyRef.current = '';
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open || !enabled || modelOptions.length > 0) {
       return;
     }
 
-    let cancelled = false;
     const fetchModels = async () => {
       try {
         setModelsLoading(true);
@@ -144,7 +141,7 @@ export const useNetworkStatusTopologyConfig = ({
           getModelList(),
           getModelAssociations('interface'),
         ]);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setModelOptions(
           filterNetworkTopologyModelOptions(
             Array.isArray(models) ? models : [],
@@ -155,16 +152,13 @@ export const useNetworkStatusTopologyConfig = ({
         );
       } catch (error) {
         console.error('获取模型列表失败:', error);
-        if (!cancelled) setModelOptions([]);
+        if (isCurrent()) setModelOptions([]);
       } finally {
-        if (!cancelled) setModelsLoading(false);
+        if (isCurrent()) setModelsLoading(false);
       }
     };
 
     void fetchModels();
-    return () => {
-      cancelled = true;
-    };
   }, [enabled, modelOptions.length, open]);
 
   const fetchNetworkInstances = async ({
@@ -291,14 +285,13 @@ export const useNetworkStatusTopologyConfig = ({
     });
   }, [enabled, modelFilter, modelOptions, open, resetInstanceOptions]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open || !enabled || modelOptions.length === 0) return;
     const missing = selectedValuesRef.current.filter(
       (id) => !selectedOptionsRef.current.some((item) => item.value === id),
     );
     if (!missing.length) return;
 
-    let cancelled = false;
     const hydrate = async () => {
       const modelLabelById = new Map(
         modelOptionsRef.current.map((item) => [item.value, item.label]),
@@ -316,7 +309,7 @@ export const useNetworkStatusTopologyConfig = ({
           }),
         ),
       );
-      if (cancelled) return;
+      if (!isCurrent()) return;
       const { insts } = collectSettledInstancePages(pages);
       const hydrated = mapNetworkInstanceOptions(insts, modelLabelById);
       selectedOptionsRef.current = mergeNetworkSelectOptions(
@@ -325,9 +318,6 @@ export const useNetworkStatusTopologyConfig = ({
       );
     };
     void hydrate();
-    return () => {
-      cancelled = true;
-    };
   }, [enabled, modelOptions, open, selectedValues.join(',')]);
 
   useEffect(() => {

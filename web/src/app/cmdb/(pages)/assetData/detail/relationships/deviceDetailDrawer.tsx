@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Drawer, Spin, Button, Tag, Modal, message } from 'antd';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useScreenAwareRouter } from '@/console-layout';
@@ -49,9 +50,8 @@ const DeviceDetailDrawer: React.FC<Props> = ({
   const [detail, setDetail] = useState<Record<string, unknown> | null>(null);
   const [attrs, setAttrs] = useState<DeviceDrawerAttr[]>([]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!open || !device) return;
-    let cancelled = false;
     setLoading(true);
     setDetail(null);
     setAttrs([]);
@@ -61,12 +61,11 @@ const DeviceDetailDrawer: React.FC<Props> = ({
       getModelAttrList(device.model_id).catch(() => []),
     ])
       .then(([d, a]) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setDetail((d as Record<string, unknown>) || null);
         setAttrs(normalizeModelAttrList(a));
       })
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .finally(() => isCurrent() && setLoading(false));
      
   }, [open, device?.inst_uuid]);
 

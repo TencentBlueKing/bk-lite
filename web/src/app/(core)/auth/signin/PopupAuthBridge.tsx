@@ -3,7 +3,7 @@
 import { useEffect } from 'react';
 import { AUTH_POPUP_SUCCESS_MESSAGE, buildThirdLoginCallbackUrl } from '@/utils/authRedirect';
 import { isScreenModeEnabled, withScreenQuery } from '@/console-layout';
-import { resolvePostLoginHref } from '@/app/ops-analysis/utils/homepageLanding';
+import { resolvePostLoginHref } from '@/app/module-link/homepage/landing';
 import { saveAuthToken } from '@/utils/crossDomainAuth';
 
 interface PopupAuthBridgeProps {

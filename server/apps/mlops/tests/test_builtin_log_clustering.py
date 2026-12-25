@@ -266,7 +266,7 @@ def test_lists_hide_builtin_records_until_preset_address_exists(monkeypatch):
     )
     monkeypatch.delenv(PRESET_BASE_URL_ENV, raising=False)
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.get_status",
+        "apps.mlops.utils.webhook_client.WebhookClient.get_status",
         staticmethod(lambda ids: []),
     )
     hidden_serving = _call(
@@ -307,7 +307,7 @@ def test_status_refresh_skips_builtin_serving(monkeypatch):
     monkeypatch.setenv(PRESET_BASE_URL_ENV, PRESET_URL)
     called = []
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.get_status",
+        "apps.mlops.utils.webhook_client.WebhookClient.get_status",
         staticmethod(lambda ids: called.append(ids) or []),
     )
     response = _call(
@@ -333,39 +333,39 @@ def test_builtin_mutations_are_rejected(monkeypatch):
     train_job, serving = _builtin_pair()
     monkeypatch.setenv(PRESET_BASE_URL_ENV, PRESET_URL)
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.serve",
+        "apps.mlops.utils.webhook_client.WebhookClient.serve",
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("serve"))),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.stop",
+        "apps.mlops.utils.webhook_client.WebhookClient.stop",
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("stop"))),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.train",
+        "apps.mlops.utils.webhook_client.WebhookClient.train",
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("train"))),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.remove",
+        "apps.mlops.utils.webhook_client.WebhookClient.remove",
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("remove"))),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.get_experiment_by_name",
+        "apps.mlops.utils.mlflow_service.get_experiment_by_name",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.get_model_versions",
+        "apps.mlops.utils.mlflow_service.get_model_versions",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.get_run_metrics",
+        "apps.mlops.utils.mlflow_service.get_run_metrics",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.get_run_info",
+        "apps.mlops.utils.mlflow_service.get_run_info",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.delete_run",
+        "apps.mlops.utils.mlflow_service.delete_run",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
 
@@ -421,11 +421,11 @@ def test_builtin_serving_edit_accepts_only_team(monkeypatch):
     other = Group.objects.create(name="OtherOrg", parent_id=0)
     monkeypatch.setenv(PRESET_BASE_URL_ENV, PRESET_URL)
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.mlflow_service.get_experiment_by_name",
+        "apps.mlops.utils.mlflow_service.get_experiment_by_name",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.log_clustering.WebhookClient.serve",
+        "apps.mlops.utils.webhook_client.WebhookClient.serve",
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("serve"))),
     )
 

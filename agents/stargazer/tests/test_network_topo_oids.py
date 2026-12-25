@@ -58,3 +58,19 @@ def test_fdp_is_a_selectable_protocol_group():
 
 def test_huawei_ndp_is_a_selectable_protocol_group():
     assert "huawei_ndp" in PROTOCOL_OID_GROUPS
+
+
+def test_index_parsing_preserves_interface_address_and_neighbor_identity():
+    cases = [
+        ("1.3.6.1.2.1.1.5", ".0", "scalar", ""),
+        ("1.3.6.1.2.1.2.2.1.2", ".35", "ifindex", "35"),
+        ("1.3.6.1.2.1.4.22.1.2", ".7.192.0.2.10", "ipaddr", "192.0.2.10"),
+        ("1.0.8802.1.1.2.1.4.1.1.5", ".42.7.9", "lldp_remote_port", "42.7.9"),
+        ("1.3.6.1.2.1.17.4.3.1.2", ".0.1.2.3.4.5", "mac_address", "0.1.2.3.4.5"),
+    ]
+    for root, suffix, kind, expected in cases:
+        meta = ALL_PROTOCOL_OID_MAP[root]
+        assert meta["index_kind"] == kind
+        parse = meta["index_parser"]
+        assert parse(root + suffix, root) == expected
+        assert parse(root, root) == ("" if kind == "scalar" else None)

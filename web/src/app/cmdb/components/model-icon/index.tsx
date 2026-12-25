@@ -5,7 +5,7 @@ import Image, { type ImageProps } from 'next/image';
 import {
   DEFAULT_MODEL_ICON_URL,
   getModelIconUrl,
-} from '@/app/cmdb/utils/modelIcon';
+} from '@/components/model-icons/catalog';
 
 interface ModelIconProps extends Omit<ImageProps, 'src' | 'onError'> {
   icon?: string;

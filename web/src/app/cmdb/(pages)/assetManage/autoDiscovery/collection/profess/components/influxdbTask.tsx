@@ -1,17 +1,13 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import { Form, Spin } from 'antd';
+import React, { useEffect } from 'react';
 
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import type { ModelItem, TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 
-import { getCleanupFormValues, useTaskForm } from '../hooks/useTaskForm';
-import { formatTaskValues, normalizeCredentialPool } from '../hooks/formatTaskValues';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import CredentialPoolEditor from './credentialPoolEditor';
+import { normalizeCredentialPool } from '../hooks/formatTaskValues';
+import { restoreRangeOrAssets, restoreTaskFields } from '../hooks/taskTargets';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { buildInfluxdbCredentialHelp } from './credentialHelp';
 import {
   buildInfluxdbTarget,
@@ -21,24 +17,9 @@ import {
   validateInfluxdbCredential,
 } from './influxdbCredential';
 
-interface InfluxdbTaskProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
-const InfluxdbTask: React.FC<InfluxdbTaskProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const InfluxdbTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const modelId = modelItem.model_id;
   const initialValues = {
@@ -46,28 +27,9 @@ const InfluxdbTask: React.FC<InfluxdbTaskProps> = ({
     timeout: 120,
   };
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
+    formatValues: (values, baseData) => {
       const credential = normalizeCredentialPool(values.credentialPool)[0]
         || createInfluxdbCredential();
       const target = buildInfluxdbTarget(
@@ -82,13 +44,10 @@ const InfluxdbTask: React.FC<InfluxdbTaskProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean, ipRange?: string[]) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
+    ...restoreTaskFields(values, isCopy),
     instUuid: values.instances?.[0]?.inst_uuid,
     ipRange,
     credentialPool: [
@@ -106,12 +65,7 @@ const InfluxdbTask: React.FC<InfluxdbTaskProps> = ({
         form.setFieldsValue(initialValues);
         return;
       }
-      const ipRange = values.ip_range?.split('-');
-      if (values.ip_range?.length) {
-        baseRef.current?.initCollectionType(ipRange, 'ip');
-      } else {
-        baseRef.current?.initCollectionType(values.instances, 'asset');
-      }
+      const ipRange = restoreRangeOrAssets(baseRef.current, values);
       form.setFieldsValue(buildFormValues(values, Boolean(copyTaskData), ipRange));
     };
     initForm();
@@ -136,41 +90,19 @@ const InfluxdbTask: React.FC<InfluxdbTaskProps> = ({
 
   // Operator Token 是可选的；填写后才会读取 /api/v2/config。
   return (
-    <Spin spinning={loading}>
-      <Form {...collectionFormLayout} form={form} onFinish={onFinish} initialValues={initialValues}>
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={t('Collection.chooseAsset')}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-          singleInstanceOnly
-        >
-          <Form.Item
-            name="credentialPool"
-            rules={[{ validator: validateCredential }]}
-            validateTrigger={[]}
-          >
-            <CredentialPoolEditor
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="influxdb"
-              editMode={Boolean(editId)}
-              maxCount={1}
-              allowAdd={false}
-              allowRemove={false}
-              showCount={false}
-              credentialHelp={buildInfluxdbCredentialHelp(t)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
-    </Spin>
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+      singleInstanceOnly
+    >
+      <CredentialPoolField
+        task={task}
+        formItemRules={[{ validator: validateCredential }]}
+        credentialShape="influxdb"
+        single
+        credentialHelp={buildInfluxdbCredentialHelp(t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

@@ -15,18 +15,6 @@ def _page(kb, title, body):
     return create_manual_page(kb, page_type="concept", title=title, body=body, created_by="u")
 
 
-def _chunk_embed_stub(texts):
-    vectors = []
-    for text in texts:
-        if "restart" in text:
-            vectors.append([1.0, 0.0])
-        elif "backup" in text:
-            vectors.append([0.0, 1.0])
-        else:
-            vectors.append([0.9, 0.1])
-    return vectors
-
-
 @pytest.mark.django_db
 def test_augment_prompt_injects_context_and_citations():
     from apps.opspilot.services.wiki.wiki_context_service import augment_prompt
@@ -43,28 +31,20 @@ def test_augment_prompt_injects_context_and_citations():
 
 @pytest.mark.django_db
 def test_augment_prompt_passes_context_options():
-    from apps.opspilot.services.wiki.embedding_service import reindex_page_chunks
+    from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
     from apps.opspilot.services.wiki.wiki_context_service import augment_prompt
 
     kb = _kb()
-    page = _page(kb, "服务操作手册", "# 重启\nsystemctl restart\n# 备份\nbackup db")
-    reindex_page_chunks(page, kb.embed_provider, embed_fn=_chunk_embed_stub)
+    _page(kb, "服务操作手册", "# 重启\nsystemctl restart\n# 备份\nbackup db")
+    options = {"top_k": 1, "graph_hops": 0, "token_budget": 48}
+    with pytest.raises(ActiveGenerationReadError) as exc:
+        augment_prompt("你是运维助手", [kb.id], "重启", retrieval_mode="chunk", **options)
+    assert exc.value.code == "chunk_retrieval_not_generation_safe"
 
-    prompt, citations = augment_prompt(
-        "你是运维助手",
-        [kb.id],
-        "重启",
-        top_k=2,
-        retrieval_mode="chunk",
-        graph_hops=0,
-        token_budget=48,
-        embed_fn=_chunk_embed_stub,
-    )
-
+    prompt, citations = augment_prompt("你是运维助手", [kb.id], "重启", retrieval_mode="keyword", **options)
     assert "systemctl restart" in prompt
-    assert citations[0]["kind"] == "page_chunk"
-    assert citations[0]["title"] == "服务操作手册 / 重启"
-    assert citations[0]["explanation"]["matched_by"] == ["chunk_vector"]
+    assert len(citations) == 1
+    assert citations[0]["title"] == "服务操作手册"
 
 
 @pytest.mark.django_db

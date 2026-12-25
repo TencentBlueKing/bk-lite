@@ -23,6 +23,7 @@ sys.modules["oracledb"] = oracledb  # 防御性重绑, 抵御其他测试文件�
 from apps.opspilot.metis.llm.tools.oracle import connection as conn  # noqa: E402
 from apps.opspilot.metis.llm.tools.oracle import diagnostics as diag  # noqa: E402
 from apps.opspilot.metis.llm.tools.oracle import resources as res  # noqa: E402
+from apps.opspilot.metis.llm.tools.oracle import utils as oracle_utils  # noqa: E402
 
 OracleError = oracledb.Error
 
@@ -86,8 +87,8 @@ class FakeConn:
         self.closed = True
 
 
-def _patch(module, fake_conn):
-    return patch.object(module, "get_oracle_connection_from_item", return_value=fake_conn)
+def _patch(fake_conn):
+    return patch.object(oracle_utils, "get_oracle_connection_from_item", return_value=fake_conn)
 
 
 # ============================ diagnostics ============================
@@ -96,7 +97,7 @@ class TestOracleDiagnostics:
         desc = _desc("SQL_ID", "SQL_TEXT", "EXECUTIONS", "ELAPSED_TIME", "CPU_TIME", "BUFFER_GETS", "DISK_READS")
         rows = [("abc", "SELECT 1", 4, 8_000_000, 4_000_000, 100, 5)]  # elapsed 8e6 us
         fc = FakeConn([("v$sql", (desc, rows))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_slow_queries.invoke({"config": CONFIG}))
         q = out["slow_queries"][0]
         # elapsed_time_formatted: 8e6/1000 = 8000ms -> 8.00s
@@ -107,7 +108,7 @@ class TestOracleDiagnostics:
     def test_slow_queries_error(self):
         fc = MagicMock()
         fc.cursor.side_effect = OracleError("ORA-00942")
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_slow_queries.invoke({"config": CONFIG}))
         assert "ORA-00942" in out["error"]
         fc.close.assert_called_once()
@@ -118,7 +119,7 @@ class TestOracleDiagnostics:
         dba_desc = _desc("WAITING_SESSION", "HOLDING_SESSION", "LOCK_TYPE", "MODE_HELD", "MODE_REQUESTED")
         dba_rows = [(20, 10, "TX", "Exclusive", "Share")]
         fc = FakeConn([("FROM v$lock w", (lock_desc, lock_rows)), ("dba_waiters", (dba_desc, dba_rows))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_lock_conflicts.invoke({"config": CONFIG}))
         assert out["has_conflicts"] is True
         assert out["total_lock_conflicts"] == 1
@@ -127,7 +128,7 @@ class TestOracleDiagnostics:
     def test_lock_conflicts_dba_waiters_permission_denied(self):
         lock_desc = _desc("BLOCKER_SID", "WAITER_SID")
         fc = FakeConn([("FROM v$lock w", (lock_desc, [(1, 2)])), ("dba_waiters", OracleError("ORA-00942"))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_lock_conflicts.invoke({"config": CONFIG}))
         assert out["has_conflicts"] is True
         assert out["dba_waiters"] == []
@@ -146,7 +147,7 @@ class TestOracleDiagnostics:
                 ("WHERE username IS NOT NULL", (user_desc, user_rows)),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_connection_issues.invoke({"config": CONFIG}))
         assert out["max_sessions"] == 100
         assert out["total_sessions"] == 95
@@ -188,7 +189,7 @@ class TestOracleDiagnostics:
                 ("dba_objects", invalid),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         # 100 -5(ts) -15(cache) -5(invalid) = 75 -> warning
         assert out["health_score"] == 75
@@ -228,7 +229,7 @@ class TestOracleDiagnostics:
                 ),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         assert out["checks"]["instance"]["status"] == "critical"
         assert any("实例状态异常" in i for i in out["issues"])
@@ -244,7 +245,7 @@ class TestOracleDiagnostics:
             [("transport lag", "+00 00:00:05", "t", "d"), ("apply lag", "+00 00:00:10", "t", "d")],
         )
         fc = FakeConn([("v$database", role), ("v$dataguard_stats", dg)])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["database_role"] == "PHYSICAL STANDBY"
         assert out["transport_lag"] == "+00 00:00:05"
@@ -260,7 +261,7 @@ class TestOracleDiagnostics:
             [(2, "LOG_ARCHIVE_DEST_2", "ERROR", "PHYSICAL", "ORA-16401", 100, 95, "NO GAP")],
         )
         fc = FakeConn([("v$database", role), ("v$archive_dest_status", dest)])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["dg_configured"] is True
         assert out["has_dest_errors"] is True
@@ -268,7 +269,7 @@ class TestOracleDiagnostics:
 
     def test_dataguard_no_database_rows(self):
         fc = FakeConn([("v$database", ([], []))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["error"] == "无法查询v$database"
 
@@ -285,14 +286,14 @@ class TestOracleDiagnostics:
                 ("WHERE username IS NOT NULL", (user_desc, [("APP", 85)])),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.diagnose_connection_issues.invoke({"config": CONFIG}))
         assert out["session_usage_percent"] == 85.0
         assert out["warnings"] == ["会话数使用率超过80%，建议关注连接增长趋势"]
 
         boom = MagicMock()
         boom.cursor.side_effect = OracleError("ORA-01031")
-        with _patch(diag, boom):
+        with _patch(boom):
             out = json.loads(diag.diagnose_connection_issues.invoke({"config": CONFIG}))
         assert "ORA-01031" in out["error"]
         boom.close.assert_called_once()
@@ -300,7 +301,7 @@ class TestOracleDiagnostics:
     def test_lock_conflicts_outer_error(self):
         boom = MagicMock()
         boom.cursor.side_effect = OracleError("ORA-00942")
-        with _patch(diag, boom):
+        with _patch(boom):
             out = json.loads(diag.diagnose_lock_conflicts.invoke({"config": CONFIG}))
         assert "ORA-00942" in out["error"]
         boom.close.assert_called_once()
@@ -315,7 +316,7 @@ class TestOracleDiagnostics:
                 ("dba_objects", OracleError("inv-fail")),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         assert out["health_status"] == "healthy"
         assert out["health_score"] == 100
@@ -358,7 +359,7 @@ class TestOracleDiagnostics:
                 ("dba_objects", invalid),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         assert out["checks"]["sessions"]["usage_percent"] == 95.0
         assert out["checks"]["sessions"]["status"] == "critical"
@@ -383,7 +384,7 @@ class TestOracleDiagnostics:
                 ("dba_objects", invalid),
             ]
         )
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_database_health.invoke({"config": CONFIG}))
         assert out["checks"]["sessions"]["status"] == "warning"
         assert out["issues"] == ["会话数使用率 85.0%"]
@@ -395,7 +396,7 @@ class TestOracleDiagnostics:
             [("PHYSICAL STANDBY", "MAX PERFORMANCE", "MAX PERFORMANCE", "NOT ALLOWED", "ENABLED")],
         )
         fc = FakeConn([("v$database", role), ("v$dataguard_stats", OracleError("ORA-00942"))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["dataguard_stats_error"] == "ORA-00942"
         assert out["dg_configured"] is False
@@ -405,14 +406,14 @@ class TestOracleDiagnostics:
             [("PRIMARY", "MAX PERFORMANCE", "MAX PERFORMANCE", "TO STANDBY", "ENABLED")],
         )
         fc = FakeConn([("v$database", primary), ("v$archive_dest_status", ([], []))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["archive_destinations"] == []
         assert out["dg_configured"] is False
         assert out["message"] == "未发现远程归档目的地，可能未配置Data Guard"
 
         fc = FakeConn([("v$database", primary), ("v$archive_dest_status", OracleError("ORA-01031"))])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["archive_dest_error"] == "ORA-01031"
         assert out["dg_configured"] is False
@@ -423,14 +424,14 @@ class TestOracleDiagnostics:
             [("FAR SYNC", "MAX PERFORMANCE", "MAX PERFORMANCE", "NOT ALLOWED", "DISABLED")],
         )
         fc = FakeConn([("v$database", other)])
-        with _patch(diag, fc):
+        with _patch(fc):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert out["dg_configured"] is False
         assert out["message"] == "数据库角色为 FAR SYNC，非标准的PRIMARY/STANDBY角色"
 
         boom = MagicMock()
         boom.cursor.side_effect = OracleError("ORA-03114")
-        with _patch(diag, boom):
+        with _patch(boom):
             out = json.loads(diag.check_dataguard_status.invoke({"config": CONFIG}))
         assert "ORA-03114" in out["error"]
         boom.close.assert_called_once()
@@ -448,7 +449,7 @@ class TestOracleResources:
             [("Oracle Database 19c",)],
         )
         fc = FakeConn([("v$database", db), ("v$instance", inst), ("v$version", ver)])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.get_current_database_info.invoke({"config": CONFIG}))
         assert out["database_name"] == "ORCL"
         assert out["instance_name"] == "orcl1"
@@ -458,7 +459,7 @@ class TestOracleResources:
         desc = _desc("TABLESPACE_NAME", "STATUS", "CONTENTS", "LOGGING", "TOTAL_BYTES", "FREE_BYTES")
         rows = [("USERS", "ONLINE", "PERMANENT", "LOGGING", 1024 * 1024, 256 * 1024)]  # used 75%
         fc = FakeConn([("dba_tablespaces", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_tablespaces.invoke({"config": CONFIG}))
         ts = out["tablespaces"][0]
         assert ts["total_size"] == "1.00 MB"
@@ -468,7 +469,7 @@ class TestOracleResources:
         desc = _desc("OWNER", "TABLE_NAME", "NUM_ROWS", "LAST_ANALYZED", "SIZE_BYTES")
         rows = [("APP", "ORDERS", 1000, "2024", 2 * 1024 * 1024)]
         fc = FakeConn([("all_tables", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_tables.invoke({"db_schema": "app", "config": CONFIG}))
         assert out["schema"] == "app"
         assert out["tables"][0]["size"] == "2.00 MB"
@@ -477,7 +478,7 @@ class TestOracleResources:
         desc = _desc("OWNER", "TABLE_NAME", "NUM_ROWS", "LAST_ANALYZED", "SIZE_BYTES")
         rows = [("ME", "T", 1, "2024", 0)]
         fc = FakeConn([("user_tables", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_tables.invoke({"config": CONFIG}))
         assert out["schema"] == "current_user"
         assert out["tables"][0]["size"] == "0.00 B"
@@ -486,7 +487,7 @@ class TestOracleResources:
         desc = _desc("OWNER", "INDEX_NAME", "TABLE_NAME", "INDEX_TYPE", "UNIQUENESS", "STATUS", "NUM_ROWS", "COLUMN_NAME", "COLUMN_POSITION")
         rows = [("APP", "IDX1", "T", "NORMAL", "UNIQUE", "VALID", 100, "ID", 1)]
         fc = FakeConn([("all_indexes", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_indexes.invoke({"db_schema": "app", "table_name": "t", "config": CONFIG}))
         assert out["total_indexes"] == 1
         assert out["indexes"][0]["index_name"] == "IDX1"
@@ -497,7 +498,7 @@ class TestOracleResources:
         con_desc = _desc("CONSTRAINT_NAME", "CONSTRAINT_TYPE", "STATUS", "COLUMN_NAME", "POSITION")
         con_rows = [("PK_T", "P", "ENABLED", "ID", 1)]
         fc = FakeConn([("all_tab_columns", (col_desc, col_rows)), ("all_constraints", (con_desc, con_rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.get_table_structure.invoke({"table_name": "t", "db_schema": "app", "config": CONFIG}))
         assert out["columns"][0]["column_name"] == "ID"
         assert out["columns"][0]["data_default"] is None
@@ -507,7 +508,7 @@ class TestOracleResources:
         col_desc = _desc("COLUMN_NAME", "DATA_TYPE", "DATA_LENGTH", "DATA_PRECISION", "DATA_SCALE", "NULLABLE", "DATA_DEFAULT", "COLUMN_ID")
         col_rows = [("NAME", "VARCHAR2", 100, None, None, "Y", "'x'", 2)]
         fc = FakeConn([("user_tab_columns", (col_desc, col_rows)), ("user_constraints", ([], []))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.get_table_structure.invoke({"table_name": "t", "config": CONFIG}))
         assert out["columns"][0]["data_default"] == "'x'"
         assert out["schema"] == "current_user"
@@ -518,7 +519,7 @@ class TestOracleResources:
         r_desc = _desc("GRANTEE", "GRANTED_ROLE")
         r_rows = [("APP", "CONNECT"), ("APP", "RESOURCE")]
         fc = FakeConn([("dba_users", (u_desc, u_rows)), ("dba_role_privs", (r_desc, r_rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_users.invoke({"config": CONFIG}))
         assert out["total_users"] == 1
         assert out["users"][0]["granted_roles"] == ["CONNECT", "RESOURCE"]
@@ -538,7 +539,7 @@ class TestOracleResources:
                 ),
             ]
         )
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.list_oracle_users.invoke({"config": CONFIG}))
         assert "权限不足" in out["error"]
         assert out["current_user"] == "SCOTT"
@@ -547,7 +548,7 @@ class TestOracleResources:
         desc = _desc("NAME", "VALUE", "DISPLAY_VALUE", "DESCRIPTION")
         rows = [("sga_target", str(2 * 1024**3), "2G", "SGA target"), ("optimizer_mode", "ALL_ROWS", "ALL_ROWS", "optimizer")]
         fc = FakeConn([("v$parameter", (desc, rows))])
-        with _patch(res, fc):
+        with _patch(fc):
             out = json.loads(res.get_database_config.invoke({"config": CONFIG}))
         assert out["settings"]["sga_target"]["formatted_size"] == "2.00 GB"
         assert "formatted_size" not in out["settings"]["optimizer_mode"]

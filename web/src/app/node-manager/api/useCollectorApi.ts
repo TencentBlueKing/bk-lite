@@ -54,32 +54,20 @@ const useCollectorApi = () => {
     });
   };
 
-  // 获取采集器详情
-  const getCollectorDetail = async ({ id }: { id: string }) => {
-    return await get(`/node_mgmt/api/collector/${id}`);
-  };
-
-  // 添加采集器
-  const addCollector = async (params: CollectorParams) => {
-    return await post('/node_mgmt/api/collector/', params);
-  };
-
-  // 删除采集器
-  const deleteCollector = async ({ id }: { id: string }) => {
-    return await del(`/node_mgmt/api/collector/${id}`);
-  };
-
-  // 编辑采集器
-  const editCollecttor = async (params: CollectorParams) => {
-    return await put(`/node_mgmt/api/collector/${params.id}`, params);
-  };
-
   return {
     getCollectorlist,
-    getCollectorDetail,
-    addCollector,
-    deleteCollector,
-    editCollecttor
+    // 获取采集器详情
+    getCollectorDetail: async ({ id }: { id: string }) => await get(`/node_mgmt/api/collector/${id}`),
+
+    // 添加采集器
+    addCollector: async (params: CollectorParams) => await post('/node_mgmt/api/collector/', params),
+
+    // 删除采集器
+    deleteCollector: async ({ id }: { id: string }) => await del(`/node_mgmt/api/collector/${id}`),
+
+    // 编辑采集器
+    editCollecttor: async (params: CollectorParams) =>
+      await put(`/node_mgmt/api/collector/${params.id}`, params)
   };
 };
 

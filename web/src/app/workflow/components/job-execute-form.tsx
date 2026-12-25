@@ -1,10 +1,13 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { ClearOutlined, CloseOutlined, CopyOutlined, LinkOutlined, PlusOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Form, Input, InputNumber, Radio, Select, Tooltip } from 'antd';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 
-import useJobApi from '@/app/job/api';
+import useApiClient from '@/utils/request';
+import { getJobTemplate, listJobTemplates } from '@/app/module-link/jobTemplates';
 import ScriptEditor, { type ScriptLang } from '@/components/script-editor';
 import { useTranslation } from '@/utils/i18n';
 import type { DataReferenceOption } from '../lib/data-references';
@@ -326,13 +329,10 @@ export function JobExecuteForm({
 }) {
   const { t } = useTranslation();
   const { message } = App.useApp();
-  const jobApi = useJobApi();
-  const jobApiRef = useRef(jobApi);
-  jobApiRef.current = jobApi;
-  const messageRef = useRef(message);
-  messageRef.current = message;
-  const tRef = useRef(t);
-  tRef.current = t;
+  const { get } = useApiClient();
+  const getRef = useLatestRef(get);
+  const messageRef = useLatestRef(message);
+  const tRef = useLatestRef(t);
   const [contentMode, setContentMode] = useState<ContentMode>(() => contentModeOf(value));
   const [templateOptions, setTemplateOptions] = useState<TemplateOption[]>([]);
   const [templateParams, setTemplateParams] = useState<TemplateParamDefinition[]>([]);
@@ -361,31 +361,21 @@ export function JobExecuteForm({
     onChange({ ...value, script_type: lang, script_content: templates[lang] });
   }, [contentMode, lang, onChange, readOnly, templates, value]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (contentMode === 'temporary') return undefined;
-    let cancelled = false;
-    const load = contentMode === 'script'
-      ? jobApiRef.current.getScriptList({ page: 1, page_size: 100 })
-      : jobApiRef.current.getPlaybookList({ page: 1, page_size: 100 });
-    load
-      .then((response) => {
-        if (cancelled) return;
+    listJobTemplates(getRef.current, contentMode, { page: 1, page_size: 100 })
+      .then(guard((response) => {
         const next = (response.items || []).map((item) => ({ id: item.id, name: item.name }));
         setTemplateOptions((current) => (
           current.length === next.length && current.every((item, index) => item.id === next[index]?.id && item.name === next[index]?.name)
             ? current
             : next
         ));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTemplateOptions([]);
-          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => {
+        setTemplateOptions([]);
+        messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+      }));
   }, [contentMode]);
 
   const selectedTemplateId = contentMode === 'script'
@@ -394,18 +384,13 @@ export function JobExecuteForm({
       ? value.playbook_id
       : undefined;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!selectedTemplateId || contentMode === 'temporary') {
       setTemplateParams([]);
       return undefined;
     }
-    let cancelled = false;
-    const load = contentMode === 'script'
-      ? jobApiRef.current.getScriptDetail(selectedTemplateId)
-      : jobApiRef.current.getPlaybookDetail(selectedTemplateId);
-    load
-      .then((detail) => {
-        if (cancelled) return;
+    getJobTemplate(getRef.current, contentMode, selectedTemplateId)
+      .then(guard((detail) => {
         setTemplateOptions((current) => current.some((item) => item.id === detail.id) ? current : [{ id: detail.id, name: detail.name }, ...current]);
         setTemplateParams((detail.params || []).flatMap((item) => {
           if (!item?.name) return [];
@@ -419,16 +404,11 @@ export function JobExecuteForm({
             is_required: required,
           }];
         }));
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setTemplateParams([]);
-          messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => {
+        setTemplateParams([]);
+        messageRef.current.error(tRef.current('workflowOrchestration.editor.templateLoadFailed', '作业模板加载失败'));
+      }));
   }, [contentMode, selectedTemplateId]);
 
   useEffect(() => {

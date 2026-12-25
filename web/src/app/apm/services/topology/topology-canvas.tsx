@@ -3,6 +3,7 @@
 import { AimOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { Button } from 'antd';
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode, type WheelEvent as ReactWheelEvent } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import CatalogState from '@/app/apm/components/catalog-state';
 import { formatCompactLatency, formatNumber, topologyMetricParts } from '@/app/apm/components/metric-format';
 import { serviceLanguageLabel } from '@/app/apm/components/service-language-icon';
@@ -192,20 +193,13 @@ export default function TopologyCanvas({
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     const runner = layout === 'force' ? layoutForceTopology : layoutLayeredTopology;
     void runner(nodes, edges)
-      .then((result) => {
-        if (active) setLayoutResult({ key: layoutKey, nodes: result });
-      })
-      .catch(() => {
-        if (active) setLayoutResult({ key: layoutKey, nodes: [] });
-      });
-
-    return () => {
-      active = false;
-    };
+      .then(guard((result) => {
+        setLayoutResult({ key: layoutKey, nodes: result });
+      }))
+      .catch(guard(() => { setLayoutResult({ key: layoutKey, nodes: [] }); }));
   }, [edges, layout, layoutKey, nodes]);
 
   useEffect(() => {

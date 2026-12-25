@@ -17,9 +17,9 @@ import EventsRail, { type HostAlertRailEvent } from '../../host/layered/events-r
 import FocusShortcutTitle from '../../host/layered/focus-shortcut-title';
 import { describeFocusAxis, formatFocusHeadline, seriesSampleValues } from '../../host/layered/focus-axis';
 import host from '../../host/layered/layered.module.scss';
-import { MssqlHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { mssqlFocusJump, mssqlKpiJump } from './ia';
-import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE } from './queries';
+import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE, mssqlTrendSeries } from './queries';
 import {
   formatCount,
   formatMssqlUptime,
@@ -107,7 +107,7 @@ export default function OverviewPane({
         value: connections == null ? EMPTY : formatCount(connections, '个'),
         busy: holdEmpty(MSSQL_PRO_NAMES.connections, connections != null),
         tone: connections == null ? undefined : MSSQL_PRO_PALETTE.indigo,
-        info: <MssqlHint kind="mssql-kpi-connections" title="用户连接数" body="当前连到本实例的用户会话个数。" />,
+        info: <DatabaseInfoHint kind="mssql-kpi-connections" title="用户连接数" body="当前连到本实例的用户会话个数。" />,
         ...jump('connections')
       },
       {
@@ -116,7 +116,7 @@ export default function OverviewPane({
         value: batch == null ? EMPTY : joinMetric(batch, 'cps'),
         busy: holdEmpty(MSSQL_PRO_NAMES.batch, batch != null),
         tone: batch == null ? undefined : MSSQL_PRO_PALETTE.emerald,
-        info: <MssqlHint kind="mssql-kpi-batch" title="批处理请求速率" body="每秒完成的批处理请求数，反映实例的请求繁忙程度。" />,
+        info: <DatabaseInfoHint kind="mssql-kpi-batch" title="批处理请求速率" body="每秒完成的批处理请求数，反映实例的请求繁忙程度。" />,
         ...jump('batch')
       },
       {
@@ -125,7 +125,7 @@ export default function OverviewPane({
         value: hit == null ? EMPTY : formatPercentPoint(hit),
         busy: holdEmpty(MSSQL_PRO_NAMES.hit, hit != null),
         tone: hit == null ? undefined : MSSQL_PRO_PALETTE.emerald,
-        info: <MssqlHint kind="mssql-kpi-hit" title="缓冲池命中率" body={HIT_BODY} />,
+        info: <DatabaseInfoHint kind="mssql-kpi-hit" title="缓冲池命中率" body={HIT_BODY} />,
         ...jump('hit')
       },
       {
@@ -134,7 +134,7 @@ export default function OverviewPane({
         value: cpu == null ? EMPTY : formatPercentPoint(cpu),
         busy: holdEmpty(MSSQL_PRO_NAMES.processCpu, cpu != null),
         tone: cpu == null ? undefined : MSSQL_PRO_PALETTE.blue,
-        info: <MssqlHint kind="mssql-kpi-cpu" title="进程 CPU" body="SQL Server 进程自身占用的计算资源比例，按近 5 分钟平均。与整机 CPU 不是同一口径。" />,
+        info: <DatabaseInfoHint kind="mssql-kpi-cpu" title="进程 CPU" body="SQL Server 进程自身占用的计算资源比例，按近 5 分钟平均。与整机 CPU 不是同一口径。" />,
         ...jump('cpu')
       },
       {
@@ -143,14 +143,14 @@ export default function OverviewPane({
         value: uptime ?? EMPTY,
         busy: holdEmpty(MSSQL_PRO_NAMES.uptime, uptime != null),
         tone: uptime == null ? undefined : MSSQL_PRO_PALETTE.indigo,
-        info: <MssqlHint kind="mssql-kpi-uptime" title="运行时间" body="实例自上次启动以来已持续运行的时间。" />
+        info: <DatabaseInfoHint kind="mssql-kpi-uptime" title="运行时间" body="实例自上次启动以来已持续运行的时间。" />
       },
       {
         key: 'alert-count',
         label: '告警数量',
         value: alertValue(alertCount),
         tone: alertTone(alertCount),
-        info: <MssqlHint kind="mssql-kpi-alerts" title="告警数量" body="当前实例的活跃告警数。无告警时显示 0。" />,
+        info: <DatabaseInfoHint kind="mssql-kpi-alerts" title="告警数量" body="当前实例的活跃告警数。无告警时显示 0。" />,
         onActivate: onOpenAlerts,
         expanded: alertsOpen
       }
@@ -232,12 +232,7 @@ export default function OverviewPane({
             anchor="connections"
             title="用户连接数"
             body="当前连到本实例的用户会话个数随时间的变化。"
-            series={[{
-              name: MSSQL_PRO_NAMES.connections,
-              label: '用户连接数',
-              color: MSSQL_PRO_PALETTE.indigo,
-              unit: 'counts'
-            }]}
+            series={[mssqlTrendSeries('connections')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -247,12 +242,7 @@ export default function OverviewPane({
             anchor="batch"
             title="批处理请求速率"
             body="每秒完成的批处理请求数随时间的变化。"
-            series={[{
-              name: MSSQL_PRO_NAMES.batch,
-              label: '批处理请求速率',
-              color: MSSQL_PRO_PALETTE.emerald,
-              unit: 'cps'
-            }]}
+            series={[mssqlTrendSeries('batch')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -263,19 +253,8 @@ export default function OverviewPane({
             body="SQL Server 进程自身占用的计算资源比例（近 5 分钟平均）。系统空闲 CPU 仅作对照。"
             percent
             series={[
-              {
-                name: MSSQL_PRO_NAMES.processCpu,
-                label: '进程 CPU',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'percent'
-              },
-              {
-                name: MSSQL_PRO_NAMES.idleCpu,
-                label: '系统空闲',
-                color: MSSQL_PRO_PALETTE.neutral,
-                unit: 'percent',
-                dashed: true
-              }
+              mssqlTrendSeries('processCpu'),
+              { ...mssqlTrendSeries('idleCpu', '系统空闲'), dashed: true }
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -334,7 +313,7 @@ function FocusCard({
         <FocusShortcutTitle
           label={label}
           unit={duration ? undefined : axis.unitLabel}
-          hint={<MssqlHint kind={`mssql-focus-${cardKey}`} title={label} body={body} />}
+          hint={<DatabaseInfoHint kind={`mssql-focus-${cardKey}`} title={label} body={body} />}
         />
         {loading ? <ProDashLoading size="small" /> : (
           <div className={proChromeClass.shortcutValue} style={latest == null ? undefined : { color }}>
@@ -415,7 +394,7 @@ function CountFocusCard({
         <FocusShortcutTitle
           label={label}
           unit={unitWord === '次' ? '次' : undefined}
-          hint={<MssqlHint kind={`mssql-focus-${cardKey}`} title={label} body={body} />}
+          hint={<DatabaseInfoHint kind={`mssql-focus-${cardKey}`} title={label} body={body} />}
         />
         {loading ? <ProDashLoading size="small" /> : (
           <div

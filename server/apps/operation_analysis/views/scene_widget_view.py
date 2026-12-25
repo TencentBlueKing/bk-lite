@@ -1,9 +1,11 @@
+from django.apps import apps
 from rest_framework import status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 from apps.operation_analysis.serializers.scene_widget_serializers import (
     Application3DAlarmDetailRequestSerializer,
     Application3DApplicationDetailRequestSerializer,
@@ -17,10 +19,9 @@ from apps.operation_analysis.serializers.scene_widget_serializers import (
     Room3DLayoutRequestSerializer,
     Room3DRoomsRequestSerializer,
 )
-from apps.operation_analysis.services.dashboard_scene_permission import batch_check_dashboard_scene_permissions
-from apps.operation_analysis.services.application3d import Application3DQueryService
-from apps.operation_analysis.services.application3d.errors import Application3DError
+from apps.operation_analysis.services.application3d.errors import Application3DError, Application3DSourceFailure
 from apps.operation_analysis.services.application_topology import ApplicationTopologyError, ApplicationTopologyService
+from apps.operation_analysis.services.dashboard_scene_permission import batch_check_dashboard_scene_permissions
 from apps.operation_analysis.services.network_status_topology import NetworkStatusTopologyService
 from apps.operation_analysis.services.related_topology import RelatedTopologyError, RelatedTopologyService
 from apps.operation_analysis.services.room3d import Room3DError, Room3DService
@@ -59,67 +60,46 @@ class SceneWidgetViewSet(ViewSet):
         )
         return Response(result)
 
+    def _query_application3d(self, request, serializer_class, operation):
+        wall = operation == "wall"
+        serializer = serializer_class(data=(request.data or {}) if wall else request.data)
+        serializer.is_valid(raise_exception=True)
+        data = serializer.validated_data
+        if not apps.is_installed("apps.cmdb") or not apps.is_installed("apps.monitor"):
+            return self.application3d_error_response(Application3DSourceFailure())
+
+        from apps.operation_analysis.services.application3d import Application3DQueryService
+
+        application_id = data.get("application_id")
+        params = {"application_id": str(application_id) if application_id else None}
+        if wall:
+            params["applied_filters"] = data.get("applied_filters")
+        if "alarm_id" in data:
+            params["alarm_id"] = data["alarm_id"]
+        try:
+            return Response(getattr(Application3DQueryService, operation)(request, **params))
+        except Application3DError as exc:
+            return self.application3d_error_response(exc)
+
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="application3d/wall")
     def application3d_wall(self, request):
-        serializer = Application3DWallRequestSerializer(data=request.data or {})
-        serializer.is_valid(raise_exception=True)
-        try:
-            return Response(
-                Application3DQueryService.wall(
-                    request,
-                    applied_filters=serializer.validated_data.get("applied_filters"),
-                    application_id=(str(serializer.validated_data["application_id"]) if serializer.validated_data.get("application_id") else None),
-                )
-            )
-        except Application3DError as exc:
-            return self.application3d_error_response(exc)
+        return self._query_application3d(request, Application3DWallRequestSerializer, "wall")
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="application3d/application_detail")
     def application3d_application_detail(self, request):
-        serializer = Application3DApplicationDetailRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        try:
-            return Response(
-                Application3DQueryService.application_detail(
-                    request,
-                    application_id=str(serializer.validated_data["application_id"]),
-                )
-            )
-        except Application3DError as exc:
-            return self.application3d_error_response(exc)
+        return self._query_application3d(request, Application3DApplicationDetailRequestSerializer, "application_detail")
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="application3d/architecture")
     def application3d_architecture(self, request):
-        serializer = Application3DArchitectureRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        try:
-            return Response(
-                Application3DQueryService.architecture(
-                    request,
-                    application_id=str(serializer.validated_data["application_id"]),
-                )
-            )
-        except Application3DError as exc:
-            return self.application3d_error_response(exc)
+        return self._query_application3d(request, Application3DArchitectureRequestSerializer, "architecture")
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="application3d/alarm_detail")
     def application3d_alarm_detail(self, request):
-        serializer = Application3DAlarmDetailRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        try:
-            return Response(
-                Application3DQueryService.alarm_detail(
-                    request,
-                    application_id=str(serializer.validated_data["application_id"]),
-                    alarm_id=serializer.validated_data["alarm_id"],
-                )
-            )
-        except Application3DError as exc:
-            return self.application3d_error_response(exc)
+        return self._query_application3d(request, Application3DAlarmDetailRequestSerializer, "alarm_detail")
 
     @action(detail=False, methods=["post"], url_path="dashboard_scene_permissions")
     def dashboard_scene_permissions(self, request):
@@ -141,9 +121,8 @@ class SceneWidgetViewSet(ViewSet):
                 )
             )
         except RelatedTopologyError as exc:
-            return Response(
-                {"code": exc.code, "detail": exc.message},
-                status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
+            return drf_coded_detail(
+                exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR)
             )
 
     @action(detail=False, methods=["post"], url_path="application_topology")
@@ -160,16 +139,12 @@ class SceneWidgetViewSet(ViewSet):
                 )
             )
         except ApplicationTopologyError as exc:
-            return Response(
-                {"code": exc.code, "detail": exc.message},
-                status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
+            return drf_coded_detail(
+                exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR)
             )
 
     def _room3d_error_response(self, exc: Room3DError):
-        return Response(
-            {"code": exc.code, "detail": exc.message},
-            status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR),
-        )
+        return drf_coded_detail(exc.code, exc.message, status=self._APPLICATION3D_ERROR_STATUS.get(exc.code, status.HTTP_500_INTERNAL_SERVER_ERROR))
 
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="room3d/rooms")
@@ -199,15 +174,4 @@ class SceneWidgetViewSet(ViewSet):
     @HasPermission("view-View")
     @action(detail=False, methods=["post"], url_path="application3d/metric")
     def application3d_metric(self, request):
-        serializer = Application3DMetricRequestSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        try:
-            return Response(
-                Application3DQueryService.metric_series(
-                    request,
-                    application_id=str(serializer.validated_data["application_id"]),
-                    alarm_id=serializer.validated_data["alarm_id"],
-                )
-            )
-        except Application3DError as exc:
-            return self.application3d_error_response(exc)
+        return self._query_application3d(request, Application3DMetricRequestSerializer, "metric_series")

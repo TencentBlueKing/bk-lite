@@ -1,3 +1,4 @@
+import type { Pagination } from '@/types';
 import { InstallerEventSummary, LogStep } from './controller';
 
 interface TableDataItem {
@@ -58,11 +59,6 @@ interface SegmentedItem {
   value: string;
 }
 
-interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
 export type CardTag =
   | string
   | {

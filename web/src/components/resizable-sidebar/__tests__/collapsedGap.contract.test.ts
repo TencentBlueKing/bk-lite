@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 const here = dirname(fileURLToPath(import.meta.url));
 
 describe('ResizableSidebar collapsed gap', () => {
-  it('overrides nested page gap after the sidebar collapses', () => {
+  it('keeps the CMDB and monitor workspace flush before and after collapse', () => {
     const sidebarStyle = readFileSync(resolve(here, '../index.module.scss'), 'utf8');
     const cmdbAssetStyle = readFileSync(
       resolve(here, '../../../app/cmdb/(pages)/assetData/index.module.scss'),
@@ -18,8 +18,8 @@ describe('ResizableSidebar collapsed gap', () => {
       'utf8',
     );
 
-    expect(cmdbAssetStyle).toMatch(/\.assetLoading\s*\{[\s\S]*\.assetData\s*\{[\s\S]*gap:\s*12px;/);
-    expect(monitorViewStyle).toMatch(/\.view\s*\{[\s\S]*gap:\s*12px;/);
+    expect(cmdbAssetStyle).toMatch(/\.assetLoading\s*\{[\s\S]*\.assetData\s*\{[\s\S]*gap:\s*0;/);
+    expect(monitorViewStyle).toMatch(/\.view\s*\{[\s\S]*gap:\s*0;/);
     expect(sidebarStyle).toContain(
       ":global(div:has(> [data-sidebar-collapsed='true'])) {\n  gap: 0 !important;\n}",
     );

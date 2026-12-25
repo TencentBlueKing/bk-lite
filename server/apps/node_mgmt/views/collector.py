@@ -4,6 +4,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ModelViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
 from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.language import LanguageConstants
@@ -12,7 +13,6 @@ from apps.node_mgmt.models.sidecar import Collector
 from apps.node_mgmt.operation_log import log_node, succeeded
 from apps.node_mgmt.serializers.collector import CollectorSerializer
 from apps.node_mgmt.utils.architecture import display_cpu_architecture
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class CollectorViewSet(ModelViewSet):
@@ -79,7 +79,7 @@ class CollectorViewSet(ModelViewSet):
         self._invalidate_collectors_etag()
 
         headers = self.get_success_headers(serializer.data)
-        _log_collector(request, OperationLog.ACTION_CREATE, "新增采集器", serializer.data)
+        _log_collector(request, OperationAction.CREATE, "新增采集器", serializer.data)
         return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
 
     @HasPermission("collector_list-Edit")
@@ -87,7 +87,7 @@ class CollectorViewSet(ModelViewSet):
         response = super().update(request, *args, **kwargs)
         self._invalidate_collectors_etag()
         if succeeded(response):
-            _log_collector(request, OperationLog.ACTION_UPDATE, "编辑采集器", getattr(response, "data", None))
+            _log_collector(request, OperationAction.UPDATE, "编辑采集器", getattr(response, "data", None))
         return response
 
     @HasPermission("collector_list-Delete")
@@ -100,7 +100,7 @@ class CollectorViewSet(ModelViewSet):
         if succeeded(response):
             log_node(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除采集器",
                 target_type="collector",
                 target_id=collector_id,

@@ -8,7 +8,6 @@ import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
   FilterValue,
   UnifiedFilterDefinition,
-  ValueConfig,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
 import type {
@@ -19,71 +18,31 @@ import type {
   TopologyNodeData,
 } from '@/app/ops-analysis/types/topology';
 import type { useTopologyState } from './useTopologyState';
+import type { useGraphNodeOperations } from './useGraphNodeOperations';
+import type { useTopologyRefresh } from './useTopologyRefresh';
 import { isFiniteNumber } from '@/app/ops-analysis/utils/thresholdUtils';
 import { scalarCalcFromForm, singleValueSourceReady } from '@/app/ops-analysis/utils/scalarReduction';
 
 const DEFAULT_DROP_POSITION: DropPosition = { x: 300, y: 200 };
 
-interface PostMutationPayload {
-  definitions: UnifiedFilterDefinition[];
-  appliedValues: Record<string, FilterValue>;
-  dataSources: DatasourceItem[];
-  namespaceId: number | undefined;
-}
+type NodeCommands = Pick<
+  ReturnType<typeof useGraphNodeOperations>,
+  | 'addNewNode'
+  | 'handleAddChartNode'
+  | 'handleNodeUpdate'
+  | 'handleViewConfigConfirm'
+  | 'loadChartNodeData'
+  | 'updateSingleNodeData'
+>;
 
-interface UseTopologyNodeConfigControllerParams {
+interface UseTopologyNodeConfigControllerParams extends NodeCommands {
+  scheduleTopologyPostMutation: ReturnType<typeof useTopologyRefresh>['scheduleTopologyPostMutation'];
   state: ReturnType<typeof useTopologyState>;
   t: (key: string) => string;
   dataSources: DatasourceItem[];
   definitions: UnifiedFilterDefinition[];
   appliedFilterValues: Record<string, FilterValue>;
   appliedNamespaceId: number | undefined;
-  addNewNode: (
-    nodeConfig: TopologyNodeData,
-    isSingleValue?: boolean,
-  ) => string | null;
-  handleAddChartNode: (
-    values: WidgetConfig,
-    isNewNode?: boolean,
-  ) => Promise<
-    | {
-        nodeId?: string;
-        valueConfig?: ValueConfig;
-      }
-    | null
-    | undefined
-  >;
-  handleNodeUpdate: (
-    values: NodeConfigFormValues,
-    filterValues?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    namespaceId?: number,
-  ) => Promise<void>;
-  handleViewConfigConfirm: (
-    values: WidgetConfig,
-    filterValues?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    dataSources?: DatasourceItem[],
-    namespaceId?: number,
-  ) => void | Promise<void>;
-  loadChartNodeData: (
-    nodeId: string,
-    valueConfig: ValueConfig,
-    filterValues?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    dataSource?: DatasourceItem,
-    namespaceId?: number,
-  ) => void;
-  scheduleTopologyPostMutation: (
-    callback?: (payload: PostMutationPayload) => void,
-    confirmedNodeId?: string,
-  ) => void;
-  updateSingleNodeData: (
-    nodeConfig: TopologyNodeData,
-    filterValues?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    namespaceId?: number,
-  ) => void;
 }
 
 export const useNodeConfigFlow = ({
@@ -166,7 +125,7 @@ export const useNodeConfigFlow = ({
     async (values: WidgetConfig) => {
       if (!state.editingNodeData) return;
       if (state.editingNodeData.isNewNode && state.editingNodeData.position) {
-        const result = await handleAddChartNode(values, true);
+        const result = await handleAddChartNode(values, state.editingNodeData.position);
         state.setEditingNodeData(null);
         state.setViewConfigVisible(false);
 
@@ -314,7 +273,7 @@ export const useNodeConfigFlow = ({
         const isSingleValue =
           selectedNodeType.id === 'single-value' &&
           singleValueSourceReady(nodeConfig.valueConfig);
-        const nodeId = addNewNode(nodeConfig, isSingleValue);
+        const nodeId = addNewNode(nodeConfig);
         scheduleTopologyPostMutation(
           ({
             definitions: newDefinitions,

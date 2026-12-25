@@ -9,15 +9,16 @@ from neo4j.graph import Path
 from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
 from apps.cmdb.display_field import ExcludeFieldsCache
 from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
+from apps.cmdb.graph.topology import GraphTopologyMixin
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
-from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
+from apps.cmdb.graph.writes import GraphWriteMixin, validate_instance_fields
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
 
 load_dotenv()
 
 
-class Neo4jClient:
+class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
     # 与 FalkorDBClient 对齐：全文检索权限条件走参数化 Cypher。
     ENABLE_PARAMETERIZATION = True
 
@@ -83,21 +84,6 @@ class Neo4jClient:
         properties_str += "}"
         return properties_str
 
-    def create_entity(
-        self,
-        label: str,
-        properties: dict,
-        check_attr_map: dict,
-        exist_items: list,
-        operator: str = None,
-        attrs: list = None,
-    ):
-        """
-        快速创建一个实体
-        """
-        result = self._create_entity(label, properties, check_attr_map, exist_items, operator, attrs)
-        return result
-
     @staticmethod
     def check_unique_attr(item, check_attr_map, exist_items, is_update=False):
         """校验唯一属性"""
@@ -119,46 +105,6 @@ class Neo4jClient:
 
         raise BaseAppException(message)
 
-    @staticmethod
-    def check_unique_rules(
-        items,
-        unique_rules,
-        exist_items,
-        attrs_by_id,
-        exclude_instance_ids=None,
-    ):
-        raise_unique_rule_conflict_if_needed(
-            unique_rules=unique_rules,
-            items=items,
-            exist_items=exist_items,
-            attrs_by_id=attrs_by_id,
-            exclude_instance_ids=exclude_instance_ids,
-        )
-
-    def check_required_attr(self, item, check_attr_map, is_update=False):
-        """校验必填属性"""
-        not_required_attr = set()
-
-        check_attrs = [i for i in check_attr_map.keys() if i in item] if is_update else check_attr_map.keys()
-
-        for attr in check_attrs:
-            if not item.get(attr):
-                not_required_attr.add(attr)
-
-        if not not_required_attr:
-            return
-
-        message = ""
-        for attr in not_required_attr:
-            # 记录必填项目为空
-            message += f"{check_attr_map[attr]} is empty；"
-
-        raise BaseAppException(message)
-
-    def get_editable_attr(self, item, check_attr_map):
-        """取可编辑属性"""
-        return {k: v for k, v in item.items() if k in check_attr_map}
-
     def _create_entity(
         self,
         label: str,
@@ -172,26 +118,7 @@ class Neo4jClient:
         if not label:
             raise BaseAppException("label is empty")
 
-        if attrs:
-            from apps.cmdb.validators import FieldValidator
-
-            validation_errors = FieldValidator.validate_instance_data(properties, attrs)
-            if validation_errors:
-                error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
-
-        # 校验唯一属性
-        self.check_unique_attr(properties, check_attr_map.get("is_only", {}), exist_items)
-
-        self.check_unique_rules(
-            [properties],
-            check_attr_map.get("unique_rules", []),
-            exist_items,
-            check_attr_map.get("attrs_by_id", {}),
-        )
-
-        # 校验必填项
-        self.check_required_attr(properties, check_attr_map.get("is_required", {}))
+        self._validate_new_entity(properties, check_attr_map, exist_items, attrs)
 
         # 补充创建人
         if operator:
@@ -202,22 +129,6 @@ class Neo4jClient:
         entity = self.session.run(f"CREATE (n:{label} {properties_str}) RETURN n").single()
 
         return self.entity_to_dict(entity)
-
-    def create_edge(
-        self,
-        label: str,
-        a_id: int,
-        a_label: str,
-        b_id: int,
-        b_label: str,
-        properties: dict,
-        check_asst_key: str,
-    ):
-        """
-        快速创建一条边
-        """
-        result = self._create_edge(label, a_id, a_label, b_id, b_label, properties, check_asst_key)
-        return result
 
     def _create_edge(
         self,
@@ -256,52 +167,6 @@ class Neo4jClient:
         ).single()
 
         return self.edge_to_dict(edge)
-
-    def batch_create_entity(
-        self,
-        label: str,
-        properties_list: list,
-        check_attr_map: dict,
-        exist_items: list,
-        operator: str = None,
-        attrs: list = None,
-    ):
-        """批量创建实体"""
-        results = []
-        for index, properties in enumerate(properties_list):
-            result = {}
-            try:
-                entity = self._create_entity(label, properties, check_attr_map, exist_items, operator, attrs)
-                result.update(data=entity, success=True, message="")
-                exist_items.append(entity)
-            except Exception as e:
-                message = f"article {index + 1} data, {e}"
-                result.update(message=message, success=False, data=properties)
-            results.append(result)
-        return results
-
-    def batch_create_edge(
-        self,
-        label: str,
-        a_label: str,
-        b_label: str,
-        edge_list: list,
-        check_asst_key: str,
-    ):
-        """批量创建边"""
-        results = []
-        for index, edge_info in enumerate(edge_list):
-            result = {}
-            try:
-                a_id = edge_info["src_id"]
-                b_id = edge_info["dst_id"]
-                edge = self._create_edge(label, a_id, a_label, b_id, b_label, edge_info, check_asst_key)
-                result.update(data=edge, success=True)
-            except Exception as e:
-                message = f"article {index + 1} data, {e}"
-                result.update(message=message, success=False)
-            results.append(result)
-        return results
 
     def format_search_params(
         self,
@@ -622,12 +487,7 @@ class Neo4jClient:
             properties = self.get_editable_attr(properties, check_attr_map.get("editable", {}))
 
         if label == INSTANCE and attrs:
-            from apps.cmdb.validators import FieldValidator
-
-            validation_errors = FieldValidator.validate_instance_data(properties, attrs)
-            if validation_errors:
-                error_msg = "; ".join([f"{err['field_name']}: {err['error']}" for err in validation_errors])
-                raise BaseAppException(f"字段校验失败: {error_msg}", log=False)
+            validate_instance_fields(properties, attrs)
 
         nodes = self.batch_update_node_properties(label, entity_ids, properties)
         return self.entity_to_list(nodes)
@@ -796,77 +656,35 @@ class Neo4jClient:
         keys = ["dev_id", "dev_name", "dev_model", "local_if", "peer_if", "peer_id", "peer_name", "peer_model", "rel_id"]
         return [{k: record[k] for k in keys} for record in objs]
 
+    @staticmethod
+    def _topology_maps(rows):
+        entities, edges = {}, {}
+        for row in rows:
+            for element in row:
+                if not isinstance(element, Path):
+                    continue
+                for node in element.nodes:
+                    entities[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
+                for relationship in element.relationships:
+                    edges[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
+        return entities, edges
+
     def format_topo_lite(self, start_id, objs, entity_is_src=True, depth: int = 3, exclude_ids=None):
         if objs.peek() is None:
             return {}
-
-        exclude_id_set = set()
-        for value in exclude_ids or []:
-            try:
-                exclude_id_set.add(int(value))
-            except (TypeError, ValueError):
-                continue
-        exclude_id_set.discard(start_id)
-
-        edge_map = {}
-        entity_map = {}
-        for obj in objs:
-            for element in obj:
-                if not isinstance(element, Path):
-                    continue
-                nodes = element.nodes
-                relationships = element.relationships
-                for node in nodes:
-                    entity_map[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
-                for relationship in relationships:
-                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
-
-        edges = list(edge_map.values())
-        edges = [edge for edge in edges if edge["src_inst_id"] != edge["dst_inst_id"]]
-        if exclude_id_set:
-            for node_id in exclude_id_set:
-                entity_map.pop(node_id, None)
-            edges = [edge for edge in edges if edge["src_inst_id"] not in exclude_id_set and edge["dst_inst_id"] not in exclude_id_set]
-        entities = list(entity_map.values())
-        if start_id not in entity_map:
+        entities, edges = self._topology_parts(objs, start_id, entity_is_src, exclude_ids)
+        if start_id not in entities:
             return {}
+        return self.create_node_lite(entities[start_id], edges, entities, entity_is_src, level=1, max_depth=depth)
 
-        return self.create_node_lite(entity_map[start_id], edges, entities, entity_is_src, level=1, max_depth=depth)
+    @staticmethod
+    def _lite_node(entity):
+        return {"_id": entity["_id"], "model_id": entity["model_id"], "inst_name": entity["inst_name"], "children": []}
 
-    def create_node_lite(self, entity, edges, entities, entity_is_src=True, level: int = 1, max_depth: int = 3):
-        node = {
-            "_id": entity["_id"],
-            "model_id": entity["model_id"],
-            "inst_name": entity["inst_name"],
-            "children": [],
-        }
-
-        if entity_is_src:
-            entity_key, child_entity_key = "src", "dst"
-        else:
-            entity_key, child_entity_key = "dst", "src"
-
-        if level >= max_depth:
-            # 只在达到最大层级时返回 has_more，用于前端展示“+”
-            node["has_more"] = any(edge.get(f"{entity_key}_inst_id") == entity["_id"] for edge in edges)
-            return node
-
-        for edge in edges:
-            if edge.get(f"{entity_key}_inst_id") == entity["_id"]:
-                child_entity = self.find_entity_by_id(edge.get(f"{child_entity_key}_inst_id"), entities)
-                if child_entity:
-                    child_node = self.create_node_lite(
-                        child_entity,
-                        edges,
-                        entities,
-                        entity_is_src,
-                        level=level + 1,
-                        max_depth=max_depth,
-                    )
-                    child_node["model_asst_id"] = edge.get("model_asst_id")
-                    child_node["asst_id"] = edge.get("asst_id")
-                    node["children"].append(child_node)
-        return node
+    @staticmethod
+    def _attach_association_fields(child_node, edge):
+        child_node["model_asst_id"] = edge.get("model_asst_id")
+        child_node["asst_id"] = edge.get("asst_id")
 
     @staticmethod
     def get_topo_config() -> dict:
@@ -906,52 +724,7 @@ class Neo4jClient:
             f"MATCH p={f'(m{label_str}) - [*]->(n{label_str})' if dst else f'(n{label_str}) - [*]->(m{label_str})'}"
             f"WHERE NOT (m){'<--()' if dst else '-->()'} {params_str} RETURN p"
         )
-        # 获取拓扑配置
-        topo_path = self.get_topo_config().get(model_id)
-
-        # 没有配置
-        if not topo_path:
-            return default_match
-
-        edge_list = topo_path.get(edge_type)
-        if not edge_list:
-            return default_match
-
-        cypher_parts = []
-        node_aliases = {}
-        rep_alias = ""
-
-        # 为每一个关系生成相应的MATCH部分
-        for i, relation in enumerate(edge_list):
-            self_obj = relation["self_obj"]
-            target_obj = relation["target_obj"]
-            assoc = relation["assoc"]
-
-            # 处理self_obj
-            if self_obj not in node_aliases:
-                node_aliases[self_obj] = f"v{i}"
-            self_alias = node_aliases[self_obj]
-
-            # 添加self_obj节点
-            if i == 0:
-                if edge_type == "src":
-                    rep_alias = self_alias
-                cypher_parts.append(f"({self_alias}:instance {{model_id: '{self_obj}'}})")
-
-            # 处理target_obj
-            if target_obj not in node_aliases:
-                node_aliases[target_obj] = f"v{i + 1}"
-            target_alias = node_aliases[target_obj]
-            if edge_type == "dst":
-                rep_alias = target_alias
-            # 添加关系和target_obj节点
-            cypher_parts.append(f"-[:{assoc}]->({target_alias}:instance {{model_id: '{target_obj}'}})")
-
-        # 拼接最终 MATCH
-        match_path = "".join(cypher_parts)
-        where_clause = f"WHERE 1=1 {params_str.replace('n', rep_alias)}"
-
-        return f"MATCH p={match_path}\n{where_clause}\nRETURN p"
+        return self._configured_topology_match(model_id, edge_type, params_str, default_match, validator=None)
 
     def query_topo_test_config(self, label: str, inst_id: int, model_id: str):
         """查询实例拓扑"""
@@ -966,32 +739,10 @@ class Neo4jClient:
         return dict(src_result=self.format_topo(inst_id, src_objs, True), dst_result=self.format_topo(inst_id, dst_objs, False))
 
     def format_topo(self, start_id, objs, entity_is_src=True):
-        """格式化拓扑数据"""
-
         if objs.peek() is None:
             return {}
-
-        edge_map = {}
-        entity_map = {}
-        for obj in objs:
-            for element in obj:
-                if not isinstance(element, Path):
-                    continue
-                # 分离出路径中的点和线
-                nodes = element.nodes  # 获取所有节点
-                relationships = element.relationships  # 获取所有关系
-                for node in nodes:
-                    entity_map[node.id] = dict(_id=node.id, _label=list(node.labels)[0], **node._properties)
-                for relationship in relationships:
-                    edge_map[relationship.id] = dict(_id=relationship.id, _label=relationship.type, **relationship._properties)
-
-        edges = list(edge_map.values())
-        # 去除自己指向自己的边
-        edges = [edge for edge in edges if edge["src_inst_id"] != edge["dst_inst_id"]]
-        entities = list(entity_map.values())
-
-        result = self.create_node(entity_map[start_id], edges, entities, entity_is_src, level=1)
-        return result
+        entities, edges = self._topology_parts(objs, start_id, entity_is_src)
+        return self.create_node(entities[start_id], edges, entities, entity_is_src, level=1)
 
     def create_node(
         self,
@@ -1014,7 +765,7 @@ class Neo4jClient:
         else:
             entity_key, child_entity_key = "dst", "src"
 
-        for edge in edges:
+        for edge in self._edges_for(edges, node["_id"]):
             if edge[f"{entity_key}_inst_id"] == entity["_id"]:
                 child_id = edge[f"{child_entity_key}_inst_id"]
                 child_entity = self.find_entity_by_id(child_id, entities)
@@ -1032,13 +783,6 @@ class Neo4jClient:
         if level == 3:
             node["has_more"] = len(node["children"]) > 0
         return node
-
-    def find_entity_by_id(self, entity_id, entities):
-        """根据ID找实体"""
-        for entity in entities:
-            if entity["_id"] == entity_id:
-                return entity
-        return None
 
     @staticmethod
     def format_instance_permission_params(instance_permission_params: list, created: str = ""):

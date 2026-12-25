@@ -155,3 +155,22 @@ class TestGetUnitsBySystem:
         assert "standalone" in grouped
         standalone_ids = {u["unit_id"] for u in grouped["standalone"]}
         assert "watts" in standalone_ids
+
+
+def test_catalog_preserves_picker_order_display_aliases_and_independent_results():
+    groups = UnitConverter.get_units_by_system()
+    assert list(groups) == [
+        "percent", "count", "data_bits", "data_bytes", "data_rate_bits", "datarate_bytes", "time", "hertz", "standalone"
+    ]
+    assert [(row["unit_id"], row["display_unit"]) for row in groups["percent"]] == [
+        ("percentunit", "%"), ("percent", "%")
+    ]
+    rows = {row["unit_id"]: row for group in groups.values() for row in group}
+    assert "us" not in rows and "hour" not in rows
+    assert rows["µs"]["display_unit"] == UnitConverter.get_display_unit("us") == "µs"
+    assert rows["h"]["display_unit"] == "hour"
+    assert rows["msps"]["unit_name"] == "milliseconds/sec(ms/s)"
+    assert rows["bitps"]["category"] == "Data Rate（bits）"
+    assert all(row["is_standalone"] and row["system"] is None for row in groups["standalone"])
+    rows["percent"]["unit_name"] = "changed"
+    assert UnitConverter.get_units_by_system("percent")[1]["unit_name"] == "percent"

@@ -1,4 +1,5 @@
 import './test-mocks';
+import * as userContext from '@/context/userInfo';
 
 import { App } from 'antd';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -12,14 +13,9 @@ import { OpsPilotAtomForm } from '../components/opspilot-atom-form';
 import type { JsonSchema } from '../lib/types';
 
 const mocks = vi.hoisted(() => ({ post: vi.fn() }));
-const currentUser = vi.hoisted(() => ({ username: 'admin', userId: '1' }));
 
 vi.mock('@/utils/request', () => ({
   default: () => ({ post: mocks.post }),
-}));
-
-vi.mock('@/context/userInfo', () => ({
-  useUserInfoContext: () => currentUser,
 }));
 
 beforeAll(() => {
@@ -272,9 +268,12 @@ describe('OpsPilot 风格原子表单', () => {
     expect(onChange).toHaveBeenLastCalledWith(initial);
   });
 
-  it('内置发起人表达式回显为当前登录用户，不写入用户编号', async () => {
-    currentUser.username = 'whj';
-    currentUser.userId = '2';
+  it('内置发起人表达式回显为当前登录用户，不写入用户编号', async ({ onTestFinished }) => {
+    const useUserInfo = userContext.useUserInfoContext;
+    const userSpy = vi.spyOn(userContext, 'useUserInfoContext').mockImplementation(function useTestUserInfo() {
+      return { ...useUserInfo(), username: 'whj', userId: '2' };
+    });
+    onTestFinished(() => { userSpy.mockRestore(); });
     const onChange = vi.fn();
     const notificationSchema: JsonSchema = {
       type: 'object',
@@ -317,8 +316,6 @@ describe('OpsPilot 风格原子表单', () => {
     expect(screen.queryByText('发起人')).toBeNull();
     expect(screen.queryByText('${workflow.input.__system.actor_name}')).toBeNull();
     expect(onChange).not.toHaveBeenCalled();
-    currentUser.username = 'admin';
-    currentUser.userId = '1';
   });
 
   it('通知方式只列出当前类别的渠道，并且名称不带渠道类型', async () => {

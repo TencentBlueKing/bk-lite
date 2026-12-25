@@ -1,11 +1,6 @@
-export const useTomcatConfig = () => {
-  return {
-    instance_type: 'tomcat',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Tomcat-JMX': 'jmx',
-      Tomcat: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useTomcatConfig = basicObjectConfig('tomcat', {
+  'Tomcat-JMX': 'jmx',
+  Tomcat: 'middleware',
+});

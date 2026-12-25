@@ -68,7 +68,8 @@ class TestRestartPod:
             _pod(uid="old"),  # initial read
             _pod(uid="new", ready=True),  # poll read
         ]
-        with patch.object(r.time, "sleep", return_value=None), patch.object(r.time, "time", side_effect=[0, 0, 1]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             out = json.loads(r.restart_pod.invoke({"pod_name": "p", "namespace": "default", "wait_for_ready": True, "config": {}}))
         assert out["new_pod_status"] == "ready"
         assert out["new_pod_uid"] == "new"
@@ -76,7 +77,8 @@ class TestRestartPod:
     def test_wait_timeout(self, apis):
         core, _ = apis
         core.read_namespaced_pod.side_effect = [_pod(uid="old"), _pod(uid="old")]  # never replaced
-        with patch.object(r.time, "sleep", return_value=None), patch.object(r.time, "time", side_effect=[0, 0, 5, 100]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 5, 100]
             out = json.loads(r.restart_pod.invoke({"pod_name": "p", "namespace": "default", "wait_for_ready": True, "timeout": 3, "config": {}}))
         assert out["new_pod_status"] == "not_ready"
 
@@ -246,7 +248,8 @@ class TestWaitForPodReady:
     def test_ready(self, apis):
         core, _ = apis
         core.read_namespaced_pod.return_value = _pod(phase="Running", ready=True)
-        with patch.object(r.time, "sleep", return_value=None), patch.object(r.time, "time", side_effect=[0, 0, 1]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             out = json.loads(r.wait_for_pod_ready.invoke({"pod_name": "p", "namespace": "default", "config": {}}))
         assert out["status"] == "ready"
         assert out["pod_ip"] == "1.2.3.4"
@@ -254,27 +257,31 @@ class TestWaitForPodReady:
     def test_failed_phase(self, apis):
         core, _ = apis
         core.read_namespaced_pod.return_value = _pod(phase="Failed")
-        with patch.object(r.time, "time", side_effect=[0, 0, 1]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             out = json.loads(r.wait_for_pod_ready.invoke({"pod_name": "p", "namespace": "default", "config": {}}))
         assert out["status"] == "Failed"
 
     def test_not_found(self, apis):
         core, _ = apis
         core.read_namespaced_pod.side_effect = ApiException(status=404)
-        with patch.object(r.time, "time", side_effect=[0, 0, 1]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 1]
             out = json.loads(r.wait_for_pod_ready.invoke({"pod_name": "p", "namespace": "default", "config": {}}))
         assert "Pod不存在" in out["error"]
 
     def test_timeout(self, apis):
         core, _ = apis
         core.read_namespaced_pod.return_value = _pod(phase="Pending")
-        with patch.object(r.time, "sleep", return_value=None), patch.object(r.time, "time", side_effect=[0, 0, 5, 100]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 5, 100]
             out = json.loads(r.wait_for_pod_ready.invoke({"pod_name": "p", "namespace": "default", "timeout": 3, "config": {}}))
         assert out["status"] == "timeout"
 
     def test_string_timeout_is_coerced(self, apis):
         core, _ = apis
         core.read_namespaced_pod.return_value = _pod(phase="Pending")
-        with patch.object(r.time, "sleep", return_value=None), patch.object(r.time, "time", side_effect=[0, 0, 5, 100]):
+        with patch.object(r, "time") as clock:
+            clock.time.side_effect = [0, 0, 5, 100]
             out = json.loads(r.wait_for_pod_ready.func(pod_name="p", namespace="default", timeout="3", config={}))
         assert out["status"] == "timeout"

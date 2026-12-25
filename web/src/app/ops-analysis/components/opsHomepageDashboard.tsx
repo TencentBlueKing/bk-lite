@@ -1,71 +1,15 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import { Spin, message } from 'antd';
-import { useRouter } from 'next/navigation';
-import { useTranslation } from '@/utils/i18n';
-import { useUserInfoContext } from '@/context/userInfo';
-import { PORTAL_HOME_PATH } from '@/utils/route';
+import React from 'react';
+import type { HomepageAccess } from '@/app/module-link/homepage/api';
 import { OpsAnalysisProvider } from '@/app/ops-analysis/context/common';
 import Dashboard from '@/app/ops-analysis/(pages)/view/dashBoard';
-import { useHomepageApi, type HomepageAccess } from '@/app/ops-analysis/api/homepage';
 import type { DirItem } from '@/app/ops-analysis/types';
 
-interface OpsHomepageDashboardProps {
+export default function OpsHomepageDashboard({ dashboardId, access }: {
   dashboardId: string;
-}
-
-const OpsHomepageDashboard: React.FC<OpsHomepageDashboardProps> = ({ dashboardId }) => {
-  const { t } = useTranslation();
-  const router = useRouter();
-  const { loading } = useUserInfoContext();
-  const { getAccess } = useHomepageApi();
-  const [access, setAccess] = useState<HomepageAccess | null>(null);
-  const [accessId, setAccessId] = useState<string | null>(null);
-  if (accessId !== dashboardId) {
-    setAccessId(dashboardId);
-    setAccess(null);
-  }
-
-  useEffect(() => {
-    if (loading) {
-      return;
-    }
-    let cancelled = false;
-    void getAccess(dashboardId)
-      .then((result) => {
-        if (cancelled) {
-          return;
-        }
-        if (result.status === 'ok') {
-          setAccess(result);
-          return;
-        }
-        if (result.status === 'missing') {
-          message.warning(t('opsHomepage.fallbackMissing'));
-        } else if (result.status === 'org') {
-          message.warning(t('opsHomepage.fallbackOrg'));
-        }
-        router.replace(PORTAL_HOME_PATH);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          router.replace(PORTAL_HOME_PATH);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [dashboardId, getAccess, loading, router, t]);
-
-  if (loading || !access) {
-    return (
-      <div className="flex h-[calc(100vh-56px)] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
+  access: HomepageAccess;
+}) {
   const selectedDashboard: DirItem = {
     id: `homepage-${dashboardId}`,
     data_id: String(dashboardId),
@@ -83,6 +27,4 @@ const OpsHomepageDashboard: React.FC<OpsHomepageDashboardProps> = ({ dashboardId
       </OpsAnalysisProvider>
     </div>
   );
-};
-
-export default OpsHomepageDashboard;
+}

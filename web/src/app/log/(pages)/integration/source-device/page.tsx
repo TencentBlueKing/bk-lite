@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Tag } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -33,15 +36,10 @@ const SourceDevice = () => {
   const [tableLoading, setTableLoading] = useState(false);
   const [listLoadError, setListLoadError] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (isLoading) return;
-    let cancelled = false;
     const load = async () => {
       setTableLoading(true);
       setListLoadError(false);
@@ -52,20 +50,17 @@ const SourceDevice = () => {
           ...(applied.keyword ? { keyword: applied.keyword } : {}),
           ...(applied.status ? { status: applied.status } : {})
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setTableData(data?.items || []);
         setListLoadError(false);
         setPagination((prev) => ({ ...prev, total: data?.count || 0 }));
       } catch {
-        if (!cancelled) setListLoadError(true);
+        if (isCurrent()) setListLoadError(true);
       } finally {
-        if (!cancelled) setTableLoading(false);
+        if (isCurrent()) setTableLoading(false);
       }
     };
     void load();
-    return () => {
-      cancelled = true;
-    };
   }, [applied, isLoading, pagination.current, pagination.pageSize, reloadKey]);
 
   const resetPage = () => {
@@ -95,16 +90,11 @@ const SourceDevice = () => {
   );
 
   const columns: ColumnItem[] = [
-    {
-      title: t('log.sourceDevice.receiveType'),
-      dataIndex: 'receive_type',
-      key: 'receive_type',
+    tableColumn('receive_type', t('log.sourceDevice.receiveType'), {
       render: () => t('log.sourceDevice.syslog')
-    },
+    }),
     {
-      title: t('log.sourceDevice.cloudRegion'),
-      dataIndex: 'cloud_region_id',
-      key: 'cloud_region_id',
+      ...tableColumn('cloud_region_id', t('log.sourceDevice.cloudRegion')),
       render: (_, record: SyslogSourceDeviceRow) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -112,46 +102,31 @@ const SourceDevice = () => {
         />
       )
     },
-    {
-      title: t('log.sourceDevice.sourceIp'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    tableColumn('source_ip', t('log.sourceDevice.sourceIp'), {
       render: (value: string) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
           text={value}
         />
       )
-    },
-    {
-      title: t('log.sourceDevice.hostname'),
-      dataIndex: 'hostname',
-      key: 'hostname',
+    }),
+    tableColumn('hostname', t('log.sourceDevice.hostname'), {
       render: (value: string) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
           text={value}
         />
       )
-    },
-    {
-      title: t('log.sourceDevice.firstSeen'),
-      dataIndex: 'first_seen',
-      key: 'first_seen',
+    }),
+    tableColumn('first_seen', t('log.sourceDevice.firstSeen'), {
       render: (value: string) =>
         convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
-    },
-    {
-      title: t('log.sourceDevice.lastSeen'),
-      dataIndex: 'last_seen',
-      key: 'last_seen',
+    }),
+    tableColumn('last_seen', t('log.sourceDevice.lastSeen'), {
       render: (value: string) =>
         convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss')
-    },
-    {
-      title: t('log.sourceDevice.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('log.sourceDevice.status'), {
       filters: [
         { text: renderStatus('active'), value: 'active' },
         { text: renderStatus('silent'), value: 'silent' }
@@ -159,7 +134,7 @@ const SourceDevice = () => {
       filterMultiple: false,
       filteredValue: applied.status ? [applied.status] : null,
       render: renderStatus
-    }
+    })
   ];
 
   return (

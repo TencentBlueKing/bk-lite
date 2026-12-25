@@ -8,7 +8,7 @@ import time
 import uuid
 from datetime import datetime, timedelta
 from datetime import timezone as dt_timezone
-from typing import Any
+from typing import Any, ClassVar
 
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
@@ -40,9 +40,10 @@ from apps.cmdb.services.node_mgmt_sync_raw import (
     RAW_DEFAULT_TEXT_LIMIT,
     RAW_TEXT_LIMITS,
     sanitize_node_mgmt_raw_data_item,
-    sanitize_node_mgmt_raw_text,
 )
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
+from apps.core.utils.projection import pick_attrs
 from apps.rpc.node_mgmt import NodeMgmt
 
 # 推送联动与拉同步共用身份后，默认允许拉取；紧急硬关可改回 True。
@@ -68,6 +69,17 @@ class NodeMgmtSyncError(RuntimeError):
         super().__init__(message)
         self.source_pulled = source_pulled
         self.source_reported = source_reported
+
+
+# 旧区域任务的原始数据量从实际行重算。完整快照另外汇总各区域保留和丢弃的计数。
+_CHANGE_COUNTERS = (
+    "all", "add", "update", "delete", "association",
+    "add_error", "add_success", "update_error", "update_success",
+    "delete_error", "delete_success", "association_error", "association_success",
+)
+_RAW_COUNTERS = ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained")
+_DISPLAY_COUNTERS = _CHANGE_COUNTERS + _RAW_COUNTERS
+_DETAIL_BUCKETS = ("add", "update", "delete", "relation", "raw_data")
 
 
 class NodeMgmtSyncService:
@@ -100,6 +112,13 @@ class NodeMgmtSyncService:
         NodeMgmtSyncRun.STATUS_WAITING_SYNC,
         NodeMgmtSyncRun.STATUS_SUBMITTED,
     )
+    COLLECT_CHILD_TERMINAL_STATUSES: ClassVar[dict[int, str]] = {
+        CollectRunStatusType.SUCCESS: NodeMgmtSyncRun.STATUS_SUCCESS,
+        CollectRunStatusType.PARTIAL_SUCCESS: NodeMgmtSyncRun.STATUS_PARTIAL_SUCCESS,
+        CollectRunStatusType.ERROR: NodeMgmtSyncRun.STATUS_FAILED,
+        CollectRunStatusType.TIME_OUT: NodeMgmtSyncRun.STATUS_FAILED,
+        CollectRunStatusType.FORCE_STOP: NodeMgmtSyncRun.STATUS_FAILED,
+    }
     SYNC_PERIODIC_TASK_NAME = "cmdb_node_mgmt_sync_hosts"
     COLLECT_PERIODIC_TASK_NAME = "cmdb_node_mgmt_collect_hosts"
     SYNC_TASK = "apps.cmdb.tasks.celery_tasks.sync_node_mgmt_hosts"
@@ -153,39 +172,12 @@ class NodeMgmtSyncService:
 
     @staticmethod
     def _empty_display_message() -> dict[str, Any]:
-        return {
-            "all": 0,
-            "add": 0,
-            "update": 0,
-            "delete": 0,
-            "association": 0,
-            "add_error": 0,
-            "add_success": 0,
-            "update_error": 0,
-            "update_success": 0,
-            "delete_error": 0,
-            "delete_success": 0,
-            "association_error": 0,
-            "association_success": 0,
-            "raw_total": 0,
-            "raw_host": 0,
-            "raw_process": 0,
-            "raw_dropped": 0,
-            "raw_retained": 0,
-            "raw_truncated": False,
-            "message": "",
-        }
+        return {**dict.fromkeys(_DISPLAY_COUNTERS, 0), "raw_truncated": False, "message": ""}
 
     @staticmethod
     def _empty_display_detail() -> dict[str, Any]:
-        return {
-            "add": {"data": [], "count": 0},
-            "update": {"data": [], "count": 0},
-            "delete": {"data": [], "count": 0},
-            "relation": {"data": [], "count": 0},
-            "raw_data": {"data": [], "count": 0},
-            "todo": [],
-        }
+        buckets = {key: {"data": [], "count": 0} for key in _DETAIL_BUCKETS}
+        return {**buckets, "todo": []}
 
     @staticmethod
     def _safe_count(value: Any) -> int:
@@ -217,10 +209,6 @@ class NodeMgmtSyncService:
     def _sanitize_raw_data_item(cls, item: dict[str, Any]) -> dict[str, Any]:
         return sanitize_node_mgmt_raw_data_item(item)
 
-    @staticmethod
-    def _sanitize_raw_text(value: str, *, limit: int) -> str:
-        return sanitize_node_mgmt_raw_text(value, limit=limit)
-
     @classmethod
     def _normalize_display_message(cls, summary: dict[str, Any] | None) -> dict[str, Any]:
         summary = summary or {}
@@ -248,7 +236,7 @@ class NodeMgmtSyncService:
             message["message"] = str(present_collect_digest(summary).get("message") or "")
         if summary.get("last_time"):
             message["last_time"] = str(summary.get("last_time") or "")
-        for key in ("raw_total", "raw_host", "raw_process", "raw_dropped", "raw_retained"):
+        for key in _RAW_COUNTERS:
             message[key] = cls._safe_count(summary.get(key))
         message["raw_truncated"] = summary.get("raw_truncated") is True
         if summary.get("source_unchanged") is True:
@@ -343,9 +331,7 @@ class NodeMgmtSyncService:
     @classmethod
     def _has_display_data(cls, detail: dict[str, Any] | None) -> bool:
         detail = detail or {}
-        return any(cls._safe_count((detail.get(key) or {}).get("count")) for key in ("add", "update", "delete", "relation", "raw_data")) or bool(
-            detail.get("todo")
-        )
+        return any(cls._safe_count((detail.get(key) or {}).get("count")) for key in _DETAIL_BUCKETS) or bool(detail.get("todo"))
 
     @staticmethod
     def _merge_detail_bucket(target: dict[str, Any], bucket: dict[str, Any]) -> None:
@@ -555,16 +541,10 @@ class NodeMgmtSyncService:
             "message": task.reconcile_error_message,
         }
         return {
-            "id": task.id,
-            "name": task.name,
-            "is_builtin": task.is_builtin,
-            "auto_sync_enabled": task.auto_sync_enabled,
-            "auto_collect_enabled": task.auto_collect_enabled,
-            "sync_interval_minutes": task.sync_interval_minutes,
-            "collect_interval_minutes": task.collect_interval_minutes,
-            "version": task.version,
-            "schedule_status": task.schedule_status,
-            "node_config_status": task.node_config_status,
+            **pick_attrs(
+                task, "id", "name", "is_builtin", "auto_sync_enabled", "auto_collect_enabled", "sync_interval_minutes",
+                "collect_interval_minutes", "version", "schedule_status", "node_config_status",
+            ),
             "last_reconciled_at": cls._serialize_dt(task.last_reconciled_at),
             "reconcile_error_code": task.reconcile_error_code,
             "reconcile_error_message": task.reconcile_error_message,
@@ -598,11 +578,7 @@ class NodeMgmtSyncService:
         message = cls._normalize_display_message(run.summary_json or {})
         detail = cls._normalize_display_detail(run.detail_json or {})
         return {
-            "id": run.id,
-            "task_id": run.task_id,
-            "run_type": run.run_type,
-            "status": run.status,
-            "reason_code": run.reason_code,
+            **pick_attrs(run, "id", "task_id", "run_type", "status", "reason_code"),
             "started_at": cls._serialize_dt(run.started_at),
             "submitted_at": cls._serialize_dt(run.submitted_at),
             "finished_at": cls._serialize_dt(run.finished_at),
@@ -822,11 +798,7 @@ class NodeMgmtSyncService:
                 snapshot = getattr(state, "snapshot", None)
                 if snapshot is not None and snapshot.capture_status == NodeMgmtSyncRegionSnapshot.CAPTURE_COMPLETE:
                     continue
-                state.status = NodeMgmtSyncRun.STATUS_FAILED
-                state.reason_code = cls.REASON_TIMEOUT
-                state.error_message = ""
-                state.finished_at = current_time
-                state.save(update_fields=["status", "reason_code", "error_message", "finished_at", "updated_at"])
+                cls._save_region_terminal(state, NodeMgmtSyncRun.STATUS_FAILED, cls.REASON_TIMEOUT, current_time)
                 cls._capture_placeholder_snapshot(
                     state,
                     status=NodeMgmtSyncRun.STATUS_FAILED,
@@ -887,10 +859,7 @@ class NodeMgmtSyncService:
 
     @staticmethod
     def _safe_int(value: Any) -> int | None:
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)
 
     @classmethod
     def _extract_nodes(cls, payload: Any) -> list[dict[str, Any]]:
@@ -2205,7 +2174,7 @@ class NodeMgmtSyncService:
             task_digest = collect_task.collect_digest if isinstance(collect_task.collect_digest, dict) else {}
             task_instances = collect_task.instances if isinstance(collect_task.instances, list) else []
 
-            for key in ("add", "update", "delete", "relation", "raw_data"):
+            for key in _DETAIL_BUCKETS:
                 bucket = task_info.get(key, {"data": [], "count": 0})
                 cls._merge_detail_bucket(detail[key], cls._normalize_detail_bucket(bucket))
 
@@ -2215,21 +2184,7 @@ class NodeMgmtSyncService:
                 if fallback_rows:
                     cls._merge_detail_bucket(detail["raw_data"], {"data": fallback_rows, "count": len(fallback_rows)})
 
-            for key in (
-                "all",
-                "add",
-                "update",
-                "delete",
-                "association",
-                "add_error",
-                "add_success",
-                "update_error",
-                "update_success",
-                "delete_error",
-                "delete_success",
-                "association_error",
-                "association_success",
-            ):
+            for key in _CHANGE_COUNTERS:
                 message[key] += cls._safe_count(task_digest.get(key))
             if task_digest.get("last_time"):
                 collect_times.append(task_digest["last_time"])
@@ -2288,34 +2243,6 @@ class NodeMgmtSyncService:
             "run": run,
         }
 
-    @classmethod
-    def _display_payload_from_collect_task(cls, task: CollectModels, source: str) -> dict[str, Any]:
-        message = cls._normalize_display_message(task.collect_digest if isinstance(task.collect_digest, dict) else {})
-        detail = cls._normalize_display_detail(task.info if isinstance(task.info, dict) else {})
-        # Legacy safety net for already-persisted tasks that predate raw_data backfilling.
-        if detail["raw_data"]["count"] == 0 and message.get("all"):
-            fallback_rows = cls._fallback_collect_raw_data(task)
-            detail["raw_data"] = {"data": fallback_rows, "count": len(fallback_rows)}
-        return {
-            "display_source": source,
-            "display_schema": "host_collect",
-            "message": message,
-            "summary": message,
-            "detail": detail,
-            "run": {
-                "id": task.id,
-                "task_id": cls.get_task().id,
-                "run_type": NodeMgmtSyncRun.RUN_TYPE_COLLECT,
-                "status": cls._collect_status_to_text(task.exec_status),
-                "started_at": cls._serialize_dt(task.exec_time),
-                "finished_at": cls._serialize_dt(task.updated_at),
-                "message": message,
-                "summary": message,
-                "detail": detail,
-                "error_message": (task.collect_digest or {}).get("message", "") if isinstance(task.collect_digest, dict) else "",
-            },
-        }
-
     @staticmethod
     def _collect_status_to_text(status: int | None) -> str:
         status_map = {
@@ -2365,52 +2292,43 @@ class NodeMgmtSyncService:
         return max(parsed_values).strftime("%Y-%m-%d %H:%M:%S%z")
 
     @classmethod
-    def _list_collect_items(cls) -> list[dict[str, Any]]:
-        items: list[dict[str, Any]] = []
-        for task in cls._list_region_collect_tasks():
-            info = task.info if isinstance(task.info, dict) else {}
-            for bucket in ("add", "update", "delete"):
-                bucket_data = (info.get(bucket) or {}).get("data", []) if isinstance(info.get(bucket), dict) else []
-                for item in bucket_data if isinstance(bucket_data, list) else []:
-                    if not isinstance(item, dict):
-                        continue
-                    payload = dict(item)
-                    payload.setdefault("model_id", "host")
-                    payload.setdefault("_status", cls._collect_status_to_text(task.exec_status))
-                    payload.setdefault("_error", "")
-                    items.append(payload)
-        return items
-
-    @classmethod
     def _display_payload_from_sync_run(cls, run: NodeMgmtSyncRun, source: str) -> dict[str, Any]:
-        message = cls._normalize_display_message(run.summary_json or {})
-        detail = cls._normalize_display_detail(run.detail_json or {})
+        serialized_run = cls.serialize_run(run)
         return {
             "display_source": source,
             "display_schema": "host_collect_v2" if run.snapshot_schema_version == 2 else "host_collect",
-            "message": message,
-            "summary": message,
-            "detail": detail,
-            "run": cls.serialize_run(run),
+            "message": serialized_run["message"],
+            "summary": serialized_run["summary"],
+            "detail": serialized_run["detail"],
+            "run": serialized_run,
         }
 
     @classmethod
     def _build_empty_display_payload(cls, source: str | None = None) -> dict[str, Any]:
         task = cls.get_task()
+        serialized_run = cls.serialize_run(None)
         return {
             "task": cls.serialize_task(task),
             "display_source": source or cls.DISPLAY_SOURCE_NONE,
             "display_schema": "host_collect",
-            "message": cls._empty_display_message(),
-            "summary": cls._empty_display_message(),
-            "detail": cls._empty_display_detail(),
-            "run": cls.serialize_run(None),
+            "message": serialized_run["message"],
+            "summary": serialized_run["summary"],
+            "detail": serialized_run["detail"],
+            "run": serialized_run,
         }
 
     @classmethod
     def get_display_payload(cls) -> dict[str, Any]:
         task = cls.get_task()
-        if task.auto_collect_enabled:
+        payload = cls._select_display_payload(task)
+        payload["task"] = cls.serialize_task(task)
+        return payload
+
+    @classmethod
+    def _select_display_payload(cls, task: NodeMgmtSyncConfig) -> dict[str, Any]:
+        auto_collect = task.auto_collect_enabled
+        pending_collect = None
+        if auto_collect:
             latest_complete_run = (
                 NodeMgmtSyncRun.objects.filter(
                     task=task,
@@ -2423,46 +2341,26 @@ class NodeMgmtSyncService:
                 .first()
             )
             if latest_complete_run is not None:
-                payload = cls._display_payload_from_sync_run(
-                    latest_complete_run,
-                    cls.DISPLAY_SOURCE_COLLECT,
-                )
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            collect_payload = cls._build_collect_display_payload(cls.DISPLAY_SOURCE_COLLECT)
-            collect_has_data = bool(collect_payload and cls._has_display_data(collect_payload.get("detail")))
-            collect_status = (collect_payload.get("run") or {}).get("status") if collect_payload else None
-            if collect_has_data and collect_status != "unexecuted":
-                payload = collect_payload
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            latest_collect_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_COLLECT, task=task)
-            if latest_collect_run and (latest_collect_run.detail_json or latest_collect_run.summary_json):
-                payload = cls._display_payload_from_sync_run(latest_collect_run, cls.DISPLAY_SOURCE_COLLECT)
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            latest_sync_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
-            if latest_sync_run:
-                payload = cls._display_payload_from_sync_run(latest_sync_run, cls.DISPLAY_SOURCE_SYNC_FALLBACK)
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            if collect_has_data:
-                payload = collect_payload
-                payload["task"] = cls.serialize_task(task)
-                return payload
-            payload = cls._build_empty_display_payload(cls.DISPLAY_SOURCE_COLLECT)
-            payload["task"] = cls.serialize_task(task)
-            return payload
+                return cls._display_payload_from_sync_run(latest_complete_run, cls.DISPLAY_SOURCE_COLLECT)
 
-        latest_sync_run = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
-        if latest_sync_run:
-            payload = cls._display_payload_from_sync_run(latest_sync_run, cls.DISPLAY_SOURCE_SYNC)
-            payload["task"] = cls.serialize_task(task)
-            return payload
+            collect = cls._build_collect_display_payload(cls.DISPLAY_SOURCE_COLLECT)
+            if collect and cls._has_display_data(collect.get("detail")):
+                if (collect.get("run") or {}).get("status") != "unexecuted":
+                    return collect
+                # 未执行的区域任务也可能保存主机列表，仅在两类历史结果均不可用时展示。
+                pending_collect = collect
 
-        payload = cls._build_empty_display_payload(cls.DISPLAY_SOURCE_SYNC)
-        payload["task"] = cls.serialize_task(task)
-        return payload
+            latest_collect = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_COLLECT, task=task)
+            if latest_collect and (latest_collect.detail_json or latest_collect.summary_json):
+                return cls._display_payload_from_sync_run(latest_collect, cls.DISPLAY_SOURCE_COLLECT)
+
+        latest_sync = cls.get_latest_run(NodeMgmtSyncRun.RUN_TYPE_SYNC, task=task)
+        if latest_sync:
+            source = cls.DISPLAY_SOURCE_SYNC_FALLBACK if auto_collect else cls.DISPLAY_SOURCE_SYNC
+            return cls._display_payload_from_sync_run(latest_sync, source)
+        if pending_collect:
+            return pending_collect
+        return cls._build_empty_display_payload(cls.DISPLAY_SOURCE_COLLECT if auto_collect else cls.DISPLAY_SOURCE_SYNC)
 
     @classmethod
     def get_snapshot_rows(
@@ -2754,7 +2652,7 @@ class NodeMgmtSyncService:
                 detail["todo"].append({"operation": "relation", "error": f"RELATION_RECONCILE_FAILED: {type(relation_exc).__name__}"})
                 logger.error("[NodeMgmtSync] 关联对账调度失败, error_type=%s", type(relation_exc).__name__)
 
-        for key in ("add", "update", "delete", "relation", "raw_data"):
+        for key in _DETAIL_BUCKETS:
             detail[key]["count"] = len(detail[key]["data"])
         message["all"] = detail["raw_data"]["count"]
         message["delete_success"] = message["delete"]
@@ -2919,9 +2817,7 @@ class NodeMgmtSyncService:
             snapshot, created = NodeMgmtSyncRegionSnapshot.objects.select_for_update().get_or_create(
                 region_state=state,
                 defaults={
-                    "run": state.run,
-                    "cloud_region_id": state.cloud_region_id,
-                    "child_execution_id": state.child_execution_id,
+                    **pick_attrs(state, "run", "cloud_region_id", "child_execution_id"),
                     "status": status,
                 },
             )
@@ -2954,21 +2850,17 @@ class NodeMgmtSyncService:
             snapshot.save()
             return snapshot
 
-    @classmethod
-    def _mark_collect_region_blocked(cls, state: NodeMgmtSyncRegionState, reason_code: str) -> None:
-        state.status = NodeMgmtSyncRun.STATUS_BLOCKED
+    @staticmethod
+    def _save_region_terminal(state: NodeMgmtSyncRegionState, status: str, reason_code: str, finished_at: datetime) -> None:
+        state.status = status
         state.reason_code = reason_code
         state.error_message = ""
-        state.finished_at = now()
-        state.save(
-            update_fields=[
-                "status",
-                "reason_code",
-                "error_message",
-                "finished_at",
-                "updated_at",
-            ]
-        )
+        state.finished_at = finished_at
+        state.save(update_fields=["status", "reason_code", "error_message", "finished_at", "updated_at"])
+
+    @classmethod
+    def _mark_collect_region_blocked(cls, state: NodeMgmtSyncRegionState, reason_code: str) -> None:
+        cls._save_region_terminal(state, NodeMgmtSyncRun.STATUS_BLOCKED, reason_code, now())
         cls._capture_placeholder_snapshot(
             state,
             status=NodeMgmtSyncRun.STATUS_BLOCKED,
@@ -3054,6 +2946,28 @@ class NodeMgmtSyncService:
         )
         return retained, summary, retained_bytes
 
+    @staticmethod
+    def _lock_capture_context(state: NodeMgmtSyncRegionState):
+        # 领取和提交快照时保持同一锁顺序，两段事务之间不持锁。
+        collect_task = CollectModels.objects.select_for_update().get(pk=state.collect_task_id)
+        run = NodeMgmtSyncRun.objects.select_for_update().get(pk=state.run_id)
+        region = NodeMgmtSyncRegionState.objects.select_for_update().get(pk=state.pk)
+        return collect_task, run, region
+
+    @classmethod
+    def _capture_context_error(cls, state, collect_task, locked_run, locked_state, at: datetime) -> str:
+        if (
+            locked_run.generation != state.run.generation
+            or locked_run.status != NodeMgmtSyncRun.STATUS_SUBMITTED
+            or locked_run.active_scope != cls.COLLECT_ACTIVE_SCOPE
+            or locked_run.deadline_at is None
+            or locked_run.deadline_at <= at
+        ):
+            return "RUN_NOT_ACTIVE"
+        if locked_state.status != NodeMgmtSyncRun.STATUS_SUBMITTED or str(collect_task.task_id or "") != locked_state.child_execution_id:
+            return "COLLECT_EXECUTION_SUPERSEDED"
+        return ""
+
     @classmethod
     def _capture_terminal_region(
         cls,
@@ -3065,38 +2979,29 @@ class NodeMgmtSyncService:
         current_time = now()
         capture_token = uuid.uuid4().hex
         with transaction.atomic():
-            collect_task = CollectModels.objects.select_for_update().get(pk=state.collect_task_id)
-            locked_run = NodeMgmtSyncRun.objects.select_for_update().get(pk=state.run_id)
-            locked_state = NodeMgmtSyncRegionState.objects.select_for_update().get(pk=state.pk)
-            if (
-                locked_run.generation != state.run.generation
-                or locked_run.status != NodeMgmtSyncRun.STATUS_SUBMITTED
-                or locked_run.active_scope != cls.COLLECT_ACTIVE_SCOPE
-                or locked_run.deadline_at is None
-                or locked_run.deadline_at <= current_time
-            ):
-                raise NodeMgmtSyncError("RUN_NOT_ACTIVE")
-            if locked_state.status != NodeMgmtSyncRun.STATUS_SUBMITTED or str(collect_task.task_id or "") != locked_state.child_execution_id:
-                raise NodeMgmtSyncError("COLLECT_EXECUTION_SUPERSEDED")
+            collect_task, locked_run, locked_state = cls._lock_capture_context(state)
+            error = cls._capture_context_error(state, collect_task, locked_run, locked_state, current_time)
+            if error:
+                raise NodeMgmtSyncError(error)
 
             row_quota, byte_quota = cls._region_snapshot_quota(locked_state)
+            capture = {
+                "status": status,
+                "reason_code": reason_code,
+                "capture_status": NodeMgmtSyncRegionSnapshot.CAPTURE_CAPTURING,
+                "capture_token": capture_token,
+                "capture_deadline": min(locked_run.deadline_at, current_time + timedelta(seconds=cls.SNAPSHOT_CAPTURE_LEASE_SECONDS)),
+                "capture_attempt": 1,
+                "row_quota": row_quota,
+                "byte_quota": byte_quota,
+            }
             snapshot, created = NodeMgmtSyncRegionSnapshot.objects.get_or_create(
                 region_state=locked_state,
                 defaults={
                     "run": locked_run,
                     "cloud_region_id": locked_state.cloud_region_id,
                     "child_execution_id": locked_state.child_execution_id,
-                    "status": status,
-                    "reason_code": reason_code,
-                    "capture_status": NodeMgmtSyncRegionSnapshot.CAPTURE_CAPTURING,
-                    "capture_token": capture_token,
-                    "capture_deadline": min(
-                        locked_run.deadline_at,
-                        current_time + timedelta(seconds=cls.SNAPSHOT_CAPTURE_LEASE_SECONDS),
-                    ),
-                    "capture_attempt": 1,
-                    "row_quota": row_quota,
-                    "byte_quota": byte_quota,
+                    **capture,
                 },
             )
             if not created and snapshot.capture_status == NodeMgmtSyncRegionSnapshot.CAPTURE_COMPLETE:
@@ -3110,30 +3015,10 @@ class NodeMgmtSyncService:
             ):
                 return locked_state
             if not created:
-                snapshot.status = status
-                snapshot.reason_code = reason_code
-                snapshot.capture_status = NodeMgmtSyncRegionSnapshot.CAPTURE_CAPTURING
-                snapshot.capture_token = capture_token
-                snapshot.capture_deadline = min(
-                    locked_run.deadline_at,
-                    current_time + timedelta(seconds=cls.SNAPSHOT_CAPTURE_LEASE_SECONDS),
-                )
-                snapshot.capture_attempt += 1
-                snapshot.row_quota = row_quota
-                snapshot.byte_quota = byte_quota
-                snapshot.save(
-                    update_fields=[
-                        "status",
-                        "reason_code",
-                        "capture_status",
-                        "capture_token",
-                        "capture_deadline",
-                        "capture_attempt",
-                        "row_quota",
-                        "byte_quota",
-                        "updated_at",
-                    ]
-                )
+                capture["capture_attempt"] = snapshot.capture_attempt + 1
+                for field, value in capture.items():
+                    setattr(snapshot, field, value)
+                snapshot.save(update_fields=[*capture, "updated_at"])
 
         retained, summary, retained_bytes = cls._snapshot_row_payloads(
             run=locked_run,
@@ -3144,21 +3029,13 @@ class NodeMgmtSyncService:
         )
 
         with transaction.atomic():
-            collect_task = CollectModels.objects.select_for_update().get(pk=state.collect_task_id)
-            locked_run = NodeMgmtSyncRun.objects.select_for_update().get(pk=state.run_id)
-            locked_state = NodeMgmtSyncRegionState.objects.select_for_update().get(pk=state.pk)
+            collect_task, locked_run, locked_state = cls._lock_capture_context(state)
             snapshot = NodeMgmtSyncRegionSnapshot.objects.select_for_update().get(region_state=locked_state)
             committed_at = now()
             if (
                 snapshot.capture_status != NodeMgmtSyncRegionSnapshot.CAPTURE_CAPTURING
                 or snapshot.capture_token != capture_token
-                or locked_run.generation != state.run.generation
-                or locked_run.status != NodeMgmtSyncRun.STATUS_SUBMITTED
-                or locked_run.active_scope != cls.COLLECT_ACTIVE_SCOPE
-                or locked_run.deadline_at is None
-                or locked_run.deadline_at <= committed_at
-                or locked_state.status != NodeMgmtSyncRun.STATUS_SUBMITTED
-                or str(collect_task.task_id or "") != locked_state.child_execution_id
+                or cls._capture_context_error(state, collect_task, locked_run, locked_state, committed_at)
             ):
                 return locked_state
 
@@ -3232,11 +3109,7 @@ class NodeMgmtSyncService:
                     "updated_at",
                 ]
             )
-            locked_state.status = status
-            locked_state.reason_code = reason_code
-            locked_state.error_message = ""
-            locked_state.finished_at = current_time
-            locked_state.save(update_fields=["status", "reason_code", "error_message", "finished_at", "updated_at"])
+            cls._save_region_terminal(locked_state, status, reason_code, current_time)
             return locked_state
 
     @classmethod
@@ -3320,26 +3193,7 @@ class NodeMgmtSyncService:
         errors = []
         for snapshot in snapshots:
             summary = snapshot.summary_json if isinstance(snapshot.summary_json, dict) else {}
-            for key in (
-                "all",
-                "add",
-                "update",
-                "delete",
-                "association",
-                "add_error",
-                "add_success",
-                "update_error",
-                "update_success",
-                "delete_error",
-                "delete_success",
-                "association_error",
-                "association_success",
-                "raw_total",
-                "raw_host",
-                "raw_process",
-                "raw_dropped",
-                "raw_retained",
-            ):
+            for key in _DISPLAY_COUNTERS:
                 message[key] += cls._safe_count(summary.get(key))
             message["raw_truncated"] = message["raw_truncated"] or summary.get("raw_truncated") is True
             if summary.get("last_time"):
@@ -3656,6 +3510,10 @@ class NodeMgmtSyncService:
             )
             return run
 
+        def block_submission(task, region, reason):
+            detail["failed"].append({"task_id": task.id, "reason_code": reason})
+            cls._mark_collect_region_blocked(region, reason)
+
         for collect_task, state, valid_region in task_states:
             cls.heartbeat_run(run)
             message["all"] += 1
@@ -3694,13 +3552,7 @@ class NodeMgmtSyncService:
                 collect_task.name,
             )
             if not NodeMgmtSyncConfig.objects.filter(pk=task_config.pk, version=task_config.version).exists():
-                detail["failed"].append(
-                    {
-                        "task_id": collect_task.id,
-                        "reason_code": "SYNC_REQUIRED",
-                    }
-                )
-                cls._mark_collect_region_blocked(state, "SYNC_REQUIRED")
+                block_submission(collect_task, state, "SYNC_REQUIRED")
                 break
             try:
                 cls.heartbeat_run(run)
@@ -3710,13 +3562,7 @@ class NodeMgmtSyncService:
                     config_version=task_config.version,
                 )
                 if not claim_token:
-                    detail["failed"].append(
-                        {
-                            "task_id": collect_task.id,
-                            "reason_code": "SYNC_REQUIRED",
-                        }
-                    )
-                    cls._mark_collect_region_blocked(state, "SYNC_REQUIRED")
+                    block_submission(collect_task, state, "SYNC_REQUIRED")
                     break
                 try:
                     fenced, response = cls._execute_collect_task_with_claim(
@@ -3729,13 +3575,7 @@ class NodeMgmtSyncService:
                 finally:
                     cls._release_collect_dispatch_claim(task_config.pk, claim_token)
                 if not fenced:
-                    detail["failed"].append(
-                        {
-                            "task_id": collect_task.id,
-                            "reason_code": "SYNC_REQUIRED",
-                        }
-                    )
-                    cls._mark_collect_region_blocked(state, "SYNC_REQUIRED")
+                    block_submission(collect_task, state, "SYNC_REQUIRED")
                     break
                 submitted_execution_id = cls._submitted_execution_id(response)
                 cls.heartbeat_run(run)
@@ -3757,22 +3597,10 @@ class NodeMgmtSyncService:
                 cls._mark_collect_region_blocked(state, "COLLECT_SUBMIT_FAILED")
                 continue
             if not cls._collect_response_accepted(response):
-                detail["failed"].append(
-                    {
-                        "task_id": collect_task.id,
-                        "reason_code": "COLLECT_ALREADY_RUNNING",
-                    }
-                )
-                cls._mark_collect_region_blocked(state, "COLLECT_ALREADY_RUNNING")
+                block_submission(collect_task, state, "COLLECT_ALREADY_RUNNING")
                 continue
             if not submitted_execution_id:
-                detail["failed"].append(
-                    {
-                        "task_id": collect_task.id,
-                        "reason_code": "COLLECT_EXECUTION_ID_MISSING",
-                    }
-                )
-                cls._mark_collect_region_blocked(state, "COLLECT_EXECUTION_ID_MISSING")
+                block_submission(collect_task, state, "COLLECT_EXECUTION_ID_MISSING")
                 continue
 
             state.status = NodeMgmtSyncRun.STATUS_SUBMITTED
@@ -3833,6 +3661,26 @@ class NodeMgmtSyncService:
         return run
 
     @classmethod
+    def _refresh_submitted_region(cls, state: NodeMgmtSyncRegionState) -> None:
+        task = state.collect_task
+        if task is not None:
+            task.refresh_from_db(fields=("task_id", "exec_status"))
+        if task is None:
+            blocked_reason = "COLLECT_TASK_MISSING"
+        elif str(task.task_id or "") != state.child_execution_id:
+            blocked_reason = "COLLECT_EXECUTION_SUPERSEDED"
+        else:
+            status = cls.COLLECT_CHILD_TERMINAL_STATUSES.get(task.exec_status)
+            if status is not None:
+                reason = "" if status == NodeMgmtSyncRun.STATUS_SUCCESS else "COLLECT_CHILD_FAILED"
+                cls._capture_terminal_region(state, status=status, reason_code=reason)
+            return
+
+        # 子任务丢失或已被新一轮替换时，仍先生成占位快照，再按提交时的执行 ID 条件写入。
+        cls._capture_placeholder_snapshot(state, status=NodeMgmtSyncRun.STATUS_BLOCKED, reason_code=blocked_reason)
+        cls._cas_collect_region_terminal(state, status=NodeMgmtSyncRun.STATUS_BLOCKED, reason_code=blocked_reason)
+
+    @classmethod
     def refresh_collect_run(cls, run_id: int) -> NodeMgmtSyncRun:
         run = NodeMgmtSyncRun.objects.get(pk=run_id, run_type=NodeMgmtSyncRun.RUN_TYPE_COLLECT)
         if run.status != NodeMgmtSyncRun.STATUS_SUBMITTED:
@@ -3848,56 +3696,9 @@ class NodeMgmtSyncService:
             if expected_status is not None and run.status == expected_status:
                 return run
             raise
-        terminal_states = []
         for state in run.region_states.select_related("collect_task").all():
-            if state.status != NodeMgmtSyncRun.STATUS_SUBMITTED:
-                terminal_states.append(state.status)
-                continue
-            collect_task = state.collect_task
-            if collect_task is None:
-                cls._capture_placeholder_snapshot(
-                    state,
-                    status=NodeMgmtSyncRun.STATUS_BLOCKED,
-                    reason_code="COLLECT_TASK_MISSING",
-                )
-                state = cls._cas_collect_region_terminal(
-                    state,
-                    status=NodeMgmtSyncRun.STATUS_BLOCKED,
-                    reason_code="COLLECT_TASK_MISSING",
-                )
-                terminal_states.append(state.status)
-                continue
-            collect_task.refresh_from_db(fields=("task_id", "exec_status"))
-            if str(collect_task.task_id or "") != state.child_execution_id:
-                cls._capture_placeholder_snapshot(
-                    state,
-                    status=NodeMgmtSyncRun.STATUS_BLOCKED,
-                    reason_code="COLLECT_EXECUTION_SUPERSEDED",
-                )
-                state = cls._cas_collect_region_terminal(
-                    state,
-                    status=NodeMgmtSyncRun.STATUS_BLOCKED,
-                    reason_code="COLLECT_EXECUTION_SUPERSEDED",
-                )
-                terminal_states.append(state.status)
-                continue
-
-            status_map = {
-                CollectRunStatusType.SUCCESS: NodeMgmtSyncRun.STATUS_SUCCESS,
-                CollectRunStatusType.PARTIAL_SUCCESS: NodeMgmtSyncRun.STATUS_PARTIAL_SUCCESS,
-                CollectRunStatusType.ERROR: NodeMgmtSyncRun.STATUS_FAILED,
-                CollectRunStatusType.TIME_OUT: NodeMgmtSyncRun.STATUS_FAILED,
-                CollectRunStatusType.FORCE_STOP: NodeMgmtSyncRun.STATUS_FAILED,
-            }
-            child_status = status_map.get(collect_task.exec_status)
-            if child_status is None:
-                continue
-            state = cls._capture_terminal_region(
-                state,
-                status=child_status,
-                reason_code=("" if child_status == NodeMgmtSyncRun.STATUS_SUCCESS else "COLLECT_CHILD_FAILED"),
-            )
-            terminal_states.append(state.status)
+            if state.status == NodeMgmtSyncRun.STATUS_SUBMITTED:
+                cls._refresh_submitted_region(state)
 
         if run.region_states.filter(status=NodeMgmtSyncRun.STATUS_SUBMITTED).exists():
             run.refresh_from_db()

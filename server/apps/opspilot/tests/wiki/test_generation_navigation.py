@@ -85,3 +85,20 @@ def test_enhance_generation_overviews_soft_fails_when_llm_truncated_empty(monkey
     assert "wiki semantic overview LLM 失败" in caplog.text
     assert "generation_id=99" in caplog.text
     assert "error_type=BuildOutputInvalid" in caplog.text
+
+
+def test_directory_overviews_preserve_index_order_and_stop_at_inactive_or_repeated_parents():
+    from apps.opspilot.services.wiki.generation_navigation_service import _entries_by_directory
+
+    directories = [SimpleNamespace(pk=pk, parent_id=parent) for pk, parent in [(1, 2), (2, 1), (3, 2), (4, 9), (5, None)]]
+    entries = [SimpleNamespace(directory_id=directory, page_id=page) for page, directory in enumerate([3, 1, 9, 4, 2])]
+
+    scopes = _entries_by_directory(directories, entries)
+
+    assert {directory: [row.page_id for row in rows] for directory, rows in scopes.items()} == {
+        1: [0, 1, 4],
+        2: [0, 1, 4],
+        3: [0],
+        4: [3],
+        5: [],
+    }

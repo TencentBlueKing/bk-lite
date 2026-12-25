@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.protocol import ProtocolCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.protocol.base import BaseProtocolCollectionPlugin
 
 
@@ -9,15 +10,8 @@ class InfluxdbCollectionPlugin(BaseProtocolCollectionPlugin):
     metric_names = ("influxdb_info_gauge",)
     field_mapping = {
         "inst_name": ProtocolCollectMetrics.get_inst_name,
-        "ip_addr": "ip_addr",
-        "port": "port",
-        "version": "version",
-        "data_dir": "data_dir",
-        "wal_dir": "wal_dir",
-        "meta_dir": "meta_dir",
-        "engine": "engine",
-        "http_bind_address": "http_bind_address",
-        "auth_enabled": "auth_enabled",
-        "https_enabled": "https_enabled",
-        "max_concurrent_queries": "max_concurrent_queries",
+        **direct_fields(
+            "ip_addr", "port", "version", "data_dir", "wal_dir", "meta_dir", "engine", "http_bind_address", "auth_enabled",
+            "https_enabled", "max_concurrent_queries",
+        ),
     }

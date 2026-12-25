@@ -6,7 +6,7 @@ import { CloseCircleFilled, CloudUploadOutlined, CopyOutlined, DownloadOutlined,
 import ExcelJS from 'exceljs';
 import OperateModal from '@/components/operate-modal';
 import { useUserApi } from '@/app/system-manager/api/user';
-import { LOCALE_OPTIONS, ZONEINFO_OPTIONS } from '@/app/system-manager/constants/userDropdowns';
+import { LOCALE_OPTIONS, ZONEINFO_OPTIONS } from '@/constants/userPreferences';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import type { UserImportFailure, UserImportResult } from '@/app/system-manager/types/user';

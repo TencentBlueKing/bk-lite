@@ -1,9 +1,19 @@
 """内容格式化工具"""
 import json
 import re
-from typing import Dict, Any
+from typing import Any, Dict
+
 from bs4 import BeautifulSoup
 from markdownify import markdownify as md
+
+from apps.opspilot.metis.llm.tools.fetch.utils import clean_html_tags
+
+
+def _parse_document(html: str) -> BeautifulSoup:
+    soup = BeautifulSoup(html, "html.parser")
+    for element in soup(["script", "style"]):
+        element.decompose()
+    return soup
 
 
 def html_to_text(html: str) -> str:
@@ -17,11 +27,7 @@ def html_to_text(html: str) -> str:
         str: 纯文本内容
     """
     try:
-        soup = BeautifulSoup(html, 'html.parser')
-
-        # 移除script和style标签
-        for script in soup(['script', 'style']):
-            script.decompose()
+        soup = _parse_document(html)
 
         # 获取文本
         text = soup.get_text()
@@ -33,9 +39,9 @@ def html_to_text(html: str) -> str:
         text = '\n'.join(chunk for chunk in chunks if chunk)
 
         return text
-    except Exception as e:
+    except Exception:
         # 如果BeautifulSoup解析失败，使用简单的正则清理
-        return _simple_html_clean(html)
+        return clean_html_tags(html)
 
 
 def html_to_markdown(html: str) -> str:
@@ -49,11 +55,7 @@ def html_to_markdown(html: str) -> str:
         str: Markdown格式文本
     """
     try:
-        soup = BeautifulSoup(html, 'html.parser')
-
-        # 移除script和style标签
-        for script in soup(['script', 'style']):
-            script.decompose()
+        soup = _parse_document(html)
 
         # 转换为Markdown
         markdown = md(str(soup), heading_style="ATX")
@@ -62,46 +64,9 @@ def html_to_markdown(html: str) -> str:
         markdown = re.sub(r'\n{3,}', '\n\n', markdown)
 
         return markdown.strip()
-    except Exception as e:
+    except Exception:
         # 如果转换失败，返回纯文本
         return html_to_text(html)
-
-
-def _simple_html_clean(html: str) -> str:
-    """
-    简单的HTML清理（备用方法）
-
-    Args:
-        html: HTML字符串
-
-    Returns:
-        str: 清理后的文本
-    """
-    # 移除script和style标签及其内容
-    html = re.sub(r'<script[^>]*>.*?</script>', '',
-                  html, flags=re.DOTALL | re.IGNORECASE)
-    html = re.sub(r'<style[^>]*>.*?</style>', '', html,
-                  flags=re.DOTALL | re.IGNORECASE)
-
-    # 移除HTML注释
-    html = re.sub(r'<!--.*?-->', '', html, flags=re.DOTALL)
-
-    # 移除所有HTML标签
-    html = re.sub(r'<[^>]+>', '', html)
-
-    # 转换HTML实体
-    html = html.replace('&nbsp;', ' ')
-    html = html.replace('&lt;', '<')
-    html = html.replace('&gt;', '>')
-    html = html.replace('&amp;', '&')
-    html = html.replace('&quot;', '"')
-    html = html.replace('&#39;', "'")
-
-    # 清理多余空白
-    html = re.sub(r'\n\s*\n', '\n\n', html)
-    html = re.sub(r' +', ' ', html)
-
-    return html.strip()
 
 
 def parse_json(content: str) -> Dict[str, Any]:

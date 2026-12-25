@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Alert, Drawer, Tag, Button, Modal, message, Tooltip } from 'antd';
 import { DisconnectOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -94,15 +95,13 @@ const RoomFloorPlan: React.FC<Props> = ({
     });
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!modelId || !instUuid) return;
-    let cancelled = false;
     setLoading(true);
     getRoomLayout(modelId, instUuid)
-      .then((res: RoomLayoutData) => !cancelled && setData(res))
-      .catch(() => !cancelled && setData(null))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .then((res: RoomLayoutData) => isCurrent() && setData(res))
+      .catch(() => isCurrent() && setData(null))
+      .finally(() => isCurrent() && setLoading(false));
      
   }, [modelId, instUuid, reloadNonce]);
 

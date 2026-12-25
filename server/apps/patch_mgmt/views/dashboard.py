@@ -8,6 +8,7 @@ from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.projection import pick_items
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.constants import ComplianceStatus, GovernanceTaskStatus, PatchSeverity, RiskCompliance
 from apps.patch_mgmt.models import BaselineRequirement, GovernanceTask, GovernanceTaskHost, HostBaselineBinding, Patch
@@ -179,11 +180,7 @@ class PatchDashboardViewSet(AuthViewSet):
         ).data
         recent_tasks = [
             {
-                "id": task["id"],
-                "name": task["name"],
-                "task_type": task["task_type"],
-                "task_type_display": task["task_type_display"],
-                "execution_mode": task["execution_mode"],
+                **pick_items(task, "id", "name", "task_type", "task_type_display", "execution_mode"),
                 "execution_window_start": task["execution_window_start"],
                 "execution_window_end": task["execution_window_end"],
                 "status": task["record_status_display"],

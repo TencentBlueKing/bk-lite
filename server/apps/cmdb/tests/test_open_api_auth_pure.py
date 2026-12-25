@@ -84,3 +84,35 @@ def test_require_feature_other_app_admin_still_denied():
     with pytest.raises(CMDBOpenAPIError) as exc:
         ctx.require_feature("model_management-View")
     assert exc.value.code == "cmdb.permission.denied"
+
+
+@pytest.mark.parametrize("teams", [[None, "invalid"], [999]])
+def test_gateway_rejects_missing_active_teams_before_loading_user(teams):
+    with (
+        patch("apps.system_mgmt.utils.group_utils.GroupUtils.active_queryset") as groups,
+        patch("apps.base.models.User.objects.get") as lookup,
+        pytest.raises(CMDBOpenAPIError) as error,
+    ):
+        groups.return_value.values_list.return_value = [team for team in teams if team in (1, 2)]
+        CMDBOpenAPIContext.from_gateway(user_info={"user": "viewer"}, team_ids=teams)
+    assert (error.value.code, error.value.status_code) == ("cmdb.auth.invalid_team", 400)
+    lookup.assert_not_called()
+
+
+def test_gateway_preserves_active_team_order_but_loads_only_acting_team_permissions():
+    user = SimpleNamespace()
+    with (
+        patch("apps.system_mgmt.utils.group_utils.GroupUtils.active_queryset") as groups,
+        patch("apps.base.models.User.objects.get", return_value=user),
+        patch("apps.core.backends.APISecretAuthBackend._populate_user_permissions") as populate,
+    ):
+        groups.return_value.values_list.return_value = [1, 2]
+        context = CMDBOpenAPIContext.from_gateway(
+            user_info={"user": "viewer", "include_children": True}, team_ids=[999, "2", 1, 2]
+        )
+    groups.assert_called_once_with(id__in=[999, 2, 1])
+    populate.assert_called_once_with(user, 2)
+    assert context.team_id == user._api_secret_team == 2
+    assert context.org_ids == (2, 1)
+    assert context.include_children is True
+    assert context.user_groups == user.group_list == [{"id": 2}, {"id": 1}]

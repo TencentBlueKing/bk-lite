@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 from django.core.management import call_command
 
+from apps.alerts.constants.constants import LevelType
 from apps.alerts.constants.init_data import DEFAULT_LEVEL, SYSTEM_SETTINGS
 from apps.alerts.models.alert_operator import AlarmStrategy
 from apps.alerts.models.alert_source import AlertSource
@@ -21,6 +22,12 @@ def test_init_alert_levels_creates_then_is_idempotent():
     call_command("init_alert_levels", stdout=out)
     assert f"成功初始化 {len(DEFAULT_LEVEL)} 个告警级别" in out.getvalue()
     assert Level.objects.filter(built_in=True).count() == len(DEFAULT_LEVEL)
+
+    common = [(0, "Critical"), (1, "Error"), (2, "Warning")]
+    for kind in (LevelType.EVENT, LevelType.ALERT, LevelType.INCIDENT):
+        rows = Level.objects.filter(level_type=kind, built_in=True).order_by("level_id")
+        expected = common + [(3, "Info")] if kind == LevelType.EVENT else common
+        assert list(rows.values_list("level_id", "level_name")) == expected
 
     out = StringIO()
     call_command("init_alert_levels", stdout=out)

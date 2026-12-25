@@ -2,7 +2,7 @@ import datetime
 
 import pytest
 
-from apps.cmdb.models.change_record import UPDATE_INST, ChangeRecord
+from apps.cmdb.models.change_record import CREATE_INST, CREATE_INST_ASST, DELETE_INST, UPDATE_INST, ChangeRecord
 from apps.cmdb.nats import nats as N
 
 
@@ -133,3 +133,37 @@ def test_get_change_trend_includes_current_day_update_in_user_timezone():
 
     assert result["result"] is True
     assert result["data"]["修改"][-1] == ["2026-08-03T00:00:00+08:00", 1]
+
+
+@pytest.mark.django_db
+def test_get_change_trend_groups_operations_in_one_query(django_assert_num_queries):
+    start = datetime.datetime(2026, 8, 3, 0, 0, tzinfo=datetime.UTC)
+    for minute, model, operation in (
+        (0, "host", CREATE_INST),
+        (0, "host", UPDATE_INST),
+        (0, "host", UPDATE_INST),
+        (1, "host", DELETE_INST),
+        (1, "host", CREATE_INST_ASST),
+        (1, "switch", CREATE_INST),
+        (2, "host", DELETE_INST),
+    ):
+        record = ChangeRecord.objects.create(model_id=model, label="instance", type=operation)
+        ChangeRecord.objects.filter(pk=record.pk).update(created_at=start.replace(minute=minute))
+
+    with django_assert_num_queries(1):
+        result = N.get_change_trend(
+            time=["2026-08-03T00:00:00Z", "2026-08-03T00:02:00Z"],
+            user_info={"timezone": "UTC"},
+            model_id="host",
+        )
+
+    first, second = "2026-08-03T00:00:00+00:00", "2026-08-03T00:01:00+00:00"
+    assert result == {
+        "result": True,
+        "data": {
+            "创建": [[first, 1], [second, 0]],
+            "修改": [[first, 2], [second, 0]],
+            "删除": [[first, 0], [second, 1]],
+        },
+        "message": "",
+    }

@@ -1,6 +1,9 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Drawer,
@@ -48,11 +51,7 @@ const CronTaskPage = () => {
   const [loading, setLoading] = useState(true);
   const [searchKey, setSearchKey] = useState('');
   const [togglingIds, setTogglingIds] = useState<Set<number>>(new Set());
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
   const [recordsTask, setRecordsTask] = useState<ScheduledTask | null>(null);
   const [records, setRecords] = useState<JobRecord[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(false);
@@ -99,26 +98,14 @@ const CronTaskPage = () => {
     }
   }, [pagination.current, pagination.pageSize]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const recordsId = searchParams.get('records');
     if (isApiReady || !recordsId || !/^\d+$/.test(recordsId)) {
       return;
     }
-    let cancelled = false;
     void getScheduledTaskDetail(Number(recordsId))
-      .then((task) => {
-        if (!cancelled) {
-          void loadRecords(task, 1);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRecordsFailed(true);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((task) => { void loadRecords(task, 1); }))
+      .catch(guard(() => { setRecordsFailed(true); }));
   }, [isApiReady, searchParams]);
 
   const handleSearch = useCallback((value: string) => {
@@ -250,38 +237,26 @@ const CronTaskPage = () => {
   };
 
   const recordColumns: ColumnItem[] = [
-    {
-      title: t('job.executionTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('job.executionTime'), {
       width: 190,
       render: (text: string) => <span>{formatTime(text)}</span>,
-    },
-    {
-      title: t('job.triggerMethod'),
-      dataIndex: 'trigger_source',
-      key: 'trigger_source',
+    }),
+    tableColumn('trigger_source', t('job.triggerMethod'), {
       width: 160,
       render: (_: unknown, record: JobRecord) => <span>{getTriggerLabel(record)}</span>,
-    },
-    {
-      title: t('job.executionStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('job.executionStatus'), {
       width: 120,
       render: (value: JobRecordStatus) => (
         <ExecutionStatusBadge status={value} label={getExecutionStatusLabel(value)} />
       ),
-    },
+    }),
   ];
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.taskName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.taskName'), {
       width: 200,
-    },
+    }),
     {
       title: t('job.jobType'),
       dataIndex: 'job_type_display',
@@ -296,13 +271,10 @@ const CronTaskPage = () => {
         return <Tag color={colorMap[record.job_type] || 'default'}>{text}</Tag>;
       },
     },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    tableColumn('team_name', t('job.organization'), {
       width: getOrganizationColumnWidth(data),
       render: (_: unknown, record: ScheduledTask) => <OrganizationTags names={record.team_name} />,
-    },
+    }),
     {
       title: t('job.executionStrategy'),
       dataIndex: 'cron_expression',
@@ -322,10 +294,7 @@ const CronTaskPage = () => {
         );
       },
     },
-    {
-      title: t('job.enableStatus'),
-      dataIndex: 'is_enabled',
-      key: 'is_enabled',
+    tableColumn('is_enabled', t('job.enableStatus'), {
       width: 80,
       render: (value: boolean, record: ScheduledTask) => (
         <Permission requiredPermissions={['Edit']}>
@@ -338,11 +307,8 @@ const CronTaskPage = () => {
           />
         </Permission>
       ),
-    },
-    {
-      title: t('job.lastExecution'),
-      dataIndex: 'last_execution_at',
-      key: 'last_execution_at',
+    }),
+    tableColumn('last_execution_at', t('job.lastExecution'), {
       width: 260,
       render: (_: string | null, record: ScheduledTask) => {
         if (!record.last_execution_at) {
@@ -360,21 +326,15 @@ const CronTaskPage = () => {
           </div>
         );
       },
-    },
-    {
-      title: t('job.nextRunTime'),
-      dataIndex: 'next_run_at',
-      key: 'next_run_at',
+    }),
+    tableColumn('next_run_at', t('job.nextRunTime'), {
       width: 180,
       render: (text: string | null, record: ScheduledTask) => {
         if (!record.is_enabled) return <span>-</span>;
         return <span>{formatTime(text)}</span>;
       },
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: 280,
       fixed: 'right',
       render: (_: unknown, record: ScheduledTask) => (
@@ -419,7 +379,7 @@ const CronTaskPage = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (

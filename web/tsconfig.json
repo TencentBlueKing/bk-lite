@@ -31,6 +31,14 @@
       }
     ],
     "paths": {
+      "@bk-lite/monitor-navigation": [
+        "./src/app/monitor/navigation.ts",
+        "./src/app/module-link/withoutMonitor.ts"
+      ],
+      "@/app/*/capability": [
+        "./src/app/*/capability.ts",
+        "./src/context/appCapabilities/unavailable.ts"
+      ],
       "@/*": [
         "./src/*"
       ],
@@ -47,6 +55,10 @@
       ],
       "@/app/system-manager/api/sensitive_info": [
         "./src/app/system-manager/(enterprise)/api/sensitive_info"
+      ],
+      "@/app/alarm/(enterprise)/incidents/im-group": [
+        "./src/app/alarm/(enterprise)/incidents/im-group",
+        "./src/lib/incidentCollaborationStub.ts"
       ],
       "@/app/alarm/(enterprise)/*": [
         "./src/app/alarm/(enterprise)/*",

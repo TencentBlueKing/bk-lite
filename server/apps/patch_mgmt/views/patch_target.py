@@ -13,6 +13,8 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.core.utils.drf_response import drf_coded_message
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.constants import ConnectivityStatus, GovernanceTaskStatus
 from apps.patch_mgmt.filters.patch_target import PatchTargetFilter
@@ -152,15 +154,13 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
             target_id=target.id,
             task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
         ).exists():
-            return Response(
-                {
-                    "code": "target_has_active_task",
-                    "message": patch_message(
-                        request,
-                        "error.target_has_active_task",
-                        "This target has an unfinished task. Wait for it to finish or cancel it before deleting the target",
-                    ),
-                },
+            return drf_coded_message(
+                "target_has_active_task",
+                patch_message(
+                    request,
+                    "error.target_has_active_task",
+                    "This target has an unfinished task. Wait for it to finish or cancel it before deleting the target",
+                ),
                 status=status.HTTP_409_CONFLICT,
             )
 
@@ -169,15 +169,13 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
             pending_reboot_count__gt=0,
         ).exists()
         if has_pending_reboot:
-            return Response(
-                {
-                    "code": "target_pending_reboot",
-                    "message": patch_message(
-                        request,
-                        "error.target_pending_reboot",
-                        "This target has patches pending reboot. Complete reboot remediation before deleting the target",
-                    ),
-                },
+            return drf_coded_message(
+                "target_pending_reboot",
+                patch_message(
+                    request,
+                    "error.target_pending_reboot",
+                    "This target has patches pending reboot. Complete reboot remediation before deleting the target",
+                ),
                 status=status.HTTP_409_CONFLICT,
             )
 
@@ -189,15 +187,13 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
                     "Failed to delete SSH key while deleting patch target target_id=%s",
                     target.id,
                 )
-                return Response(
-                    {
-                        "code": "target_key_cleanup_failed",
-                        "message": patch_message(
-                            request,
-                            "error.target_key_cleanup_failed",
-                            "Failed to clean up the target SSH key. Try again later",
-                        ),
-                    },
+                return drf_coded_message(
+                    "target_key_cleanup_failed",
+                    patch_message(
+                        request,
+                        "error.target_key_cleanup_failed",
+                        "Failed to clean up the target SSH key. Try again later",
+                    ),
                     status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 )
 
@@ -269,11 +265,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
         return Response(
             {
                 "connectivity_status": (ConnectivityStatus.CONNECTED if result.reachable else ConnectivityStatus.FAILED),
-                "port": result.port,
-                "detail": result.detail,
-                "transport": result.transport,
-                "stage": result.stage,
-                "reason_code": result.reason_code,
+                **pick_attrs(result, "port", "detail", "transport", "stage", "reason_code"),
             }
         )
 
@@ -312,11 +304,7 @@ class PatchTargetViewSet(TargetRootedResourceMixin, AuthViewSet):
             {
                 "target_id": target.id,
                 "connectivity_status": target.connectivity_status,
-                "port": result.port,
-                "detail": result.detail,
-                "transport": result.transport,
-                "stage": result.stage,
-                "reason_code": result.reason_code,
+                **pick_attrs(result, "port", "detail", "transport", "stage", "reason_code"),
             }
         )
 

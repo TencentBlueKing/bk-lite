@@ -106,9 +106,9 @@ describe.each(layouts)('%s screen mode', (_label, Layout) => {
     );
 
     expect(await screen.findByRole('link', { name: /配置/ })).not.toBeNull();
-    expect(screen.getByRole('link', { name: /配置/ }).className).toContain('text-sm');
+    expect(screen.getByRole('link', { name: /配置/ }).className).toContain('text-[14.5px]');
     expect(screen.getByRole('link', { name: /指标/ })).not.toBeNull();
-    expect(screen.getByRole('link', { name: /指标/ }).className).toContain('text-sm');
+    expect(screen.getByRole('link', { name: /指标/ }).className).toContain('text-[14.5px]');
     expect(screen.getByRole('link', { name: /指标/ }).className).toContain('font-normal');
     if (_label === 'sub-layout') {
       expect(screen.getByRole('link', { name: /配置/ }).className).toContain('font-medium');

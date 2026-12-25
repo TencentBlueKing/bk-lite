@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { DownloadOutlined, SettingFilled } from '@ant-design/icons';
 import { Alert, Button, Empty, Select, Spin, Table, Tag, message } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
@@ -327,9 +328,8 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
     String(dashboard.monitorObjectId || '')
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const names = INTERFACE_TREND_METRICS.flatMap((item) => item.names).join(',');
-    let cancelled = false;
     getMonitorMetrics({
       monitor_object_id: dashboard.monitorObjectId,
       name_in: names,
@@ -337,19 +337,11 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       is_ifmib: true,
       page: 1,
       page_size: 50
-    }).then((page) => {
-      if (!cancelled) setCatalog(page?.items || []);
-    }).catch(() => {
-      if (!cancelled) setCatalog([]);
-    });
-    return () => {
-      cancelled = true;
-    };
+    }).then(guard((page) => { setCatalog(page?.items || []); })).catch(guard(() => { setCatalog([]); }));
   }, [dashboard.monitorObjectId, getMonitorMetrics]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!dashboard.instanceId || !dashboard.monitorObjectId) return undefined;
-    let cancelled = false;
     setListLoading(true);
     setListError('');
     const applyRows = (items: InterfaceBoardRow[]) => {
@@ -363,20 +355,13 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       oper_statuses: operStatuses,
       order_by: 'in_rate',
       order_dir: 'desc'
-    }).then((data: { items?: InterfaceBoardRow[] }) => {
-      if (cancelled) return;
+    }).then(guard((data: { items?: InterfaceBoardRow[] }) => {
       const items = applyRows(Array.isArray(data?.items) ? data.items : []);
       setSelectedKeys((current) => current.filter((key) => items.some((row) => row.if_index === key)));
-    }).catch((error: Error) => {
-      if (cancelled) return;
+    })).catch(guard((error: Error) => {
       setRows([]);
       setListError(error?.message || '接口清单查询失败');
-    }).finally(() => {
-      if (!cancelled) setListLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).finally(guard(() => { setListLoading(false); }));
   }, [
     appliedKeyword,
     dashboard.instanceId,
@@ -390,7 +375,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
     ? INTERFACE_TREND_METRICS.filter((item) => compareKeys.includes(item.key))
     : [];
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const now = Date.now();
     const start = dashboard.timeValues?.timeRange?.[0] || now - 15 * 60 * 1000;
     const end = dashboard.timeValues?.timeRange?.[1] || now;
@@ -402,7 +387,6 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       setCharts({});
       return undefined;
     }
-    let cancelled = false;
     setChartLoading(true);
     setChartError('');
     const indexes = picked.map((row) => row.if_index);
@@ -419,7 +403,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
         filters: indexFilter(indexes),
         source_unit: metric.unit,
         auto_convert_unit: true
-      });
+      }, { metricRequestSlot: true });
       const series = payload?.data?.result || [];
       const data = renderChart(series, [{
         dimensions: metric.dimensions || [],
@@ -429,8 +413,7 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
         title: spec.title
       }]);
       return [spec.key, { data, metric }] as const;
-    })).then((entries) => {
-      if (cancelled) return;
+    })).then(guard((entries) => {
       const next: Record<string, { data: ChartData[]; metric: MetricItem }> = {};
       entries.forEach(([key, value]) => {
         if (value) next[key] = value;
@@ -439,16 +422,10 @@ export default function InterfaceBoard({ dashboard, styles }: InterfaceBoardProp
       if (!entries.some(([, value]) => value)) {
         setChartError('当前对象还没有这些接口指标');
       }
-    }).catch((error: Error) => {
-      if (cancelled) return;
+    })).catch(guard((error: Error) => {
       setCharts({});
       setChartError(error?.message || '接口趋势查询失败');
-    }).finally(() => {
-      if (!cancelled) setChartLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).finally(guard(() => { setChartLoading(false); }));
   }, [
     catalog,
     compareKeys,

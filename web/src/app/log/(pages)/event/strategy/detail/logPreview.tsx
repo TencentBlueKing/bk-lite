@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin } from 'antd';
 import { v4 as uuidv4 } from 'uuid';
@@ -76,20 +77,15 @@ const LogPreview: React.FC<LogPreviewProps> = ({
 
   const columns = fields.map((field) => {
     if (field === 'timestamp') {
-      return {
-        title: 'timestamp',
-        dataIndex: '_time',
-        key: '_time',
+      return tableColumn('_time', 'timestamp', {
         width: 160,
         render: (value: string) =>
           value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss') : '--'
-      };
+      });
     }
     if (field === 'message') {
       return {
-        title: 'message',
-        dataIndex: 'message',
-        key: 'message',
+        ...tableColumn('message', 'message'),
         width: 260,
         ellipsis: true
       };

@@ -428,30 +428,19 @@ def test_generation_rollback_execute_creates_new_active_row_and_freezes_restore_
     _assert_invalid(SchemaName.GENERATION_ROLLBACK_EXECUTE_REQUEST, forged_snapshot)
 
 
-@pytest.mark.parametrize("action", ["retire", "archive"])
-def test_directory_operation_preview_allows_target_only_for_merge(action):
-    merge = {
+@pytest.mark.parametrize("action", ["merge", "retire", "archive"])
+def test_directory_operation_preview_requires_target_only_for_migration(action):
+    payload = {
         "structure_version": 3,
         "base_generation_id": 41,
-        "action": "merge",
+        "action": action,
         "source": _directory_ref(12, "dir_source"),
-        "target": _directory_ref(13, "dir_target"),
     }
-    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, merge)
-
-    missing_target = deepcopy(merge)
-    missing_target.pop("target")
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, missing_target)
-
-    non_merge = deepcopy(merge)
-    non_merge["action"] = action
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, non_merge)
-    non_merge.pop("target")
-    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, non_merge)
-
-    injected_kb = deepcopy(merge)
-    injected_kb["knowledge_base_id"] = 7
-    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, injected_kb)
+    with_target = {**payload, "target": _directory_ref(13, "dir_target")}
+    valid, invalid = (payload, with_target) if action == "archive" else (with_target, payload)
+    _validate(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, valid)
+    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, invalid)
+    _assert_invalid(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST, {**valid, "knowledge_base_id": 7})
 
 
 def test_directory_operation_preview_response_echoes_complete_single_use_binding():
@@ -599,6 +588,12 @@ def test_import_preflight_response_aggregates_issues_and_complete_binding():
     _validate(SchemaName.IMPORT_PREFLIGHT_RESPONSE, payload)
     assert {issue["code"] for issue in payload["issues"]} == set(issue_codes)
 
+    preview = deepcopy(payload)
+    preview["structure_preview"].pop("create_directories_from_folders")
+    _validate(SchemaName.IMPORT_PREFLIGHT_RESPONSE, preview)
+    preview["structure_preview"].pop("create_directory_count")
+    _assert_invalid(SchemaName.IMPORT_PREFLIGHT_RESPONSE, preview)
+
     for missing in (
         "archive_hash",
         "knowledge_base_id",
@@ -658,3 +653,30 @@ def test_import_execute_response_returns_accepted_build_and_generation():
         "generation": {"id": 42, "status": "preparing"},
     }
     _validate(SchemaName.IMPORT_EXECUTE_RESPONSE, payload)
+
+
+@pytest.mark.parametrize("request_side", [True, False])
+@pytest.mark.parametrize(
+    "service, exception, request_code, response_code",
+    [
+        ("structure_service", "StructureServiceError", "structure_request_invalid", "structure_response_contract_invalid"),
+        ("directory_operation_service", "DirectoryServiceError", "directory_operation_request_invalid", "directory_operation_response_invalid"),
+        ("rollback_service", "RollbackServiceError", "generation_rollback_request_invalid", "generation_rollback_response_invalid"),
+    ],
+)
+def test_governance_contract_preserves_issue_order_and_limits(service, exception, request_code, response_code, request_side):
+    from importlib import import_module
+
+    module = import_module(f"apps.opspilot.services.wiki.{service}")
+    schema = {"type": "array", "items": {"type": "integer"}}
+    with pytest.raises(getattr(module, exception)) as caught:
+        module._validate_contract(["item"] * 25, schema, request=request_side)
+    error = caught.value
+    assert error.code == (request_code if request_side else response_code)
+    assert error.status_code == (400 if request_side else 500)
+    assert error.retryable is False
+    assert [issue["path"] for issue in error.details["issues"]] == sorted(str(i) for i in range(25))[:20]
+
+    with pytest.raises(getattr(module, exception)) as root_error:
+        module._validate_contract(None, schema, request=request_side)
+    assert root_error.value.details["issues"][0]["path"] == "$"

@@ -271,35 +271,44 @@ def test_memory_atoms_validate_limits_and_bind_entity_scope(mocker, monkeypatch)
         atoms.execute_memory_write({"memory_space_id": 2, "content": "x", "__bklite_context": _context()})
 
 
-def test_opspilot_models_imports_when_installed(monkeypatch, mocker):
+def _mock_resources(mocker):
     mocker.patch.object(atoms.django_apps, "is_installed", return_value=True)
-    models_mod = types.ModuleType("apps.opspilot.models")
-    models_mod.LLMModel = object()
-    models_mod.LLMSkill = object()
-    models_mod.MemorySpace = object()
-    monkeypatch.setitem(sys.modules, "apps.opspilot.models", models_mod)
+    models = types.ModuleType("apps.opspilot.models")
+    models.LLMModel = mocker.Mock()
+    models.LLMSkill = mocker.Mock()
+    models.MemorySpace = mocker.Mock()
+    mocker.patch.dict(sys.modules, {"apps.opspilot.models": models})
+    membership = mocker.patch.object(atoms._opspilot_resources(), "build_json_membership_query")
+    return models.LLMModel, models.LLMSkill, models.MemorySpace, membership
 
-    assert atoms._opspilot_models() == (models_mod.LLMModel, models_mod.LLMSkill, models_mod.MemorySpace)
+
+def test_opspilot_resources_reapply_team_scope_and_primary_key(mocker):
+    model, skill, space, membership = _mock_resources(mocker)
+    resources = atoms._opspilot_resources()
+    for query, queryset, field in [
+        (resources.models, model.objects.filter.return_value, "team"),
+        (resources.skills, skill.objects.filter.return_value, "usage_team"),
+        (resources.memory_spaces, space.objects.all.return_value, "team"),
+    ]:
+        query(7)
+        membership.assert_called_with(queryset, field, [7])
+        queryset.filter.assert_called_with(membership.return_value)
+        query(8, pk=None)
+        membership.assert_called_with(queryset, field, [8])
+        queryset.filter.assert_called_with(membership.return_value, pk=None)
 
 
 def test_scoped_lookups_require_opspilot_and_team_membership(mocker):
     mocker.patch.object(atoms.django_apps, "is_installed", return_value=False)
     with pytest.raises(ValueError, match="OpsPilot 应用未启用"):
-        atoms._opspilot_models()
+        atoms._opspilot_resources()
 
-    llm_model = mocker.Mock()
-    llm_skill = mocker.Mock()
-    memory_space = mocker.Mock()
+    llm_model, llm_skill, memory_space, _ = _mock_resources(mocker)
     empty_qs = mocker.Mock()
     empty_qs.filter.return_value.first.return_value = None
     llm_model.objects.filter.return_value = empty_qs
     llm_skill.objects.filter.return_value = empty_qs
     memory_space.objects.all.return_value = empty_qs
-    mocker.patch.object(atoms, "_opspilot_models", return_value=(llm_model, llm_skill, memory_space))
-    mocker.patch(
-        "apps.workflow.services.opspilot_atoms.build_json_membership_query",
-        return_value=mocker.Mock(),
-    )
 
     with pytest.raises(ValueError, match="指定模型在当前组织不可用"):
         atoms._scoped_model(1, 7)
@@ -324,15 +333,7 @@ def test_materialize_opspilot_options_fills_enum_fields(mocker):
     atoms.materialize_opspilot_options(catalog, 7)
     assert "enum" not in catalog["bklite_agent"]["input_schema"]["properties"]["agent_id"]
 
-    mocker.patch.object(atoms.django_apps, "is_installed", return_value=True)
-    llm_model = mocker.Mock()
-    llm_skill = mocker.Mock()
-    memory_space = mocker.Mock()
-    mocker.patch.object(atoms, "_opspilot_models", return_value=(llm_model, llm_skill, memory_space))
-    mocker.patch(
-        "apps.workflow.services.opspilot_atoms.build_json_membership_query",
-        return_value=mocker.Mock(),
-    )
+    llm_model, llm_skill, memory_space, _ = _mock_resources(mocker)
 
     models_qs = mocker.Mock()
     models_qs.filter.return_value.order_by.return_value.values_list.return_value = [(3, "model-a")]

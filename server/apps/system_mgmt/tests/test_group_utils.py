@@ -169,3 +169,20 @@ class TestBuildGroupPaths:
         groups = Group.objects.filter(id__in=tree.values())
         paths = GroupUtils.build_group_paths(groups, user_groups=[999999])
         assert paths == []
+
+
+def test_projection_does_not_confuse_role_inheritance_visibility_and_membership(tree):
+    from apps.system_mgmt.nats.common import _collect_ancestor_group_ids
+
+    allowed = [tree["root"], tree["g"]]
+    # 只读树要展示路径；路径上的父节点不会因此获得授权。
+    groups = Group.objects.filter(id__in=tree.values()).prefetch_related("roles")
+    root, = GroupUtils.build_group_tree(groups, user_groups=allowed)
+    parent, = root["subGroups"]
+    assert parent["id"] == tree["a"] and not parent["hasAuth"]
+    assert parent["subGroups"][0]["hasAuth"]
+    assert set(GroupUtils.get_user_authorized_child_groups(allowed, tree["root"], True)) == set(allowed)
+    # 归档中间组织会截断两种方向的活动投影。
+    Group.objects.filter(pk=tree["a"]).update(is_delete=True)
+    assert _collect_ancestor_group_ids([tree["g"]]) == {tree["g"]}
+    assert GroupUtils.get_user_authorized_child_groups(allowed, tree["root"], True) == [tree["root"]]

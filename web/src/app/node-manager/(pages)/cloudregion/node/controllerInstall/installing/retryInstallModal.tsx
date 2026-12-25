@@ -17,6 +17,7 @@ import {
   Switch
 } from 'antd';
 const { Option } = Select;
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -213,12 +214,7 @@ const RetryInstallModal = forwardRef<ModalRef, RetryInstallModalProps>(
           <Form.Item
             name="username"
             label={t('node-manager.cloudregion.node.loginAccount')}
-            rules={[
-              {
-                required: true,
-                message: t('common.required'),
-              },
-            ]}
+            rules={required(t('common.required'))}
           >
             <Input placeholder={t('common.inputTip')} />
           </Form.Item>
@@ -300,7 +296,7 @@ const RetryInstallModal = forwardRef<ModalRef, RetryInstallModalProps>(
             <Form.Item
               name="auth_type"
               label={t('node-manager.cloudregion.node.authType')}
-              rules={[{ required: true, message: t('common.required') }]}
+              rules={required(t('common.required'))}
             >
               <Select
                 value={authType}
@@ -327,12 +323,7 @@ const RetryInstallModal = forwardRef<ModalRef, RetryInstallModalProps>(
             <Form.Item
               name="password"
               label={t('node-manager.cloudregion.node.loginPassword')}
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required'),
-                },
-              ]}
+              rules={required(t('common.required'))}
             >
               <Input.Password placeholder={t('common.inputTip')} />
             </Form.Item>

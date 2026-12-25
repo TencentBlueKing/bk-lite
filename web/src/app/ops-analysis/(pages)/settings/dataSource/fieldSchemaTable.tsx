@@ -1,6 +1,8 @@
 "use client";
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useImperativeHandle } from "react";
+import { useSourceRows } from "./useSourceRows";
 import { Button, Input, Select } from "antd";
 import {
   MinusCircleOutlined,
@@ -32,10 +34,8 @@ const FieldSchemaTable = React.forwardRef<
   FieldSchemaTableProps
 >(({ schemaFields, onChange, readOnly = false }, ref) => {
   const { t } = useTranslation();
-  const [duplicateFieldKeys, setDuplicateFieldKeys] = React.useState<string[]>(
-    [],
-  );
-  const [emptyFieldKeys, setEmptyFieldKeys] = React.useState<string[]>([]);
+  const { validation, validate, clearValidation, edit, commit, addAfter, remove, replaceAndValidate } =
+    useSourceRows(schemaFields, onChange, createDefaultSchemaField, validateSchemaFields);
 
   const valueTypeOptions = [
     { label: t("dataSource.valueTypes.string"), value: "string" },
@@ -44,63 +44,13 @@ const FieldSchemaTable = React.forwardRef<
     { label: t("dataSource.valueTypes.datetime"), value: "datetime" },
   ];
 
-  const clearValidation = () => {
-    setDuplicateFieldKeys([]);
-    setEmptyFieldKeys([]);
-  };
-
-  const applyValidation = (fields: SchemaField[]) => {
-    const result = validateSchemaFields(fields);
-    setDuplicateFieldKeys(result.duplicateFieldKeys);
-    setEmptyFieldKeys(result.emptyFieldKeys);
-    return result.isValid;
-  };
-
   useImperativeHandle(ref, () => ({
-    validate: () => applyValidation(schemaFields),
+    validate: () => validate().isValid,
     clearValidation,
   }));
 
-  const handleSchemaFieldChange = (
-    id: string,
-    fieldName: keyof ResponseFieldDefinition,
-    value: string | string[] | undefined,
-  ) => {
-    const newFields = schemaFields.map((field) =>
-      field.id === id ? { ...field, [fieldName]: value } : field,
-    );
-    onChange(newFields);
-    if (fieldName === "key") {
-      applyValidation(newFields);
-    }
-  };
-
-  const handleAddSchemaField = (index: number) => {
-    const newField = createDefaultSchemaField();
-    const newFields = [...schemaFields];
-    newFields.splice(index + 1, 0, newField);
-    onChange(newFields);
-  };
-
-  const handleDeleteSchemaField = (id: string) => {
-    const newFields = schemaFields.filter((field) => field.id !== id);
-    onChange(newFields);
-    applyValidation(newFields);
-  };
-
-  const handleSchemaFieldDragEnd = (targetTableData: SchemaField[]) => {
-    const nextFields = (targetTableData || []).map((field) => ({
-      ...field,
-    }));
-    onChange(nextFields);
-    applyValidation(nextFields);
-  };
-
   const schemaFieldColumns = [
-    {
-      title: t("dataSource.fieldKey"),
-      dataIndex: "key",
-      key: "key",
+    tableColumn("key", t("dataSource.fieldKey"), {
       width: 140,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -108,22 +58,17 @@ const FieldSchemaTable = React.forwardRef<
           disabled={readOnly}
           value={record.key}
           placeholder={t("dataSource.fieldKey")}
-          onChange={(e) =>
-            handleSchemaFieldChange(record.id, "key", e.target.value)
-          }
+          onChange={(e) => commit(record.id, { key: e.target.value })}
           status={
-            duplicateFieldKeys.includes(record.key) ||
-            emptyFieldKeys.includes(record.id)
+            validation.duplicateFieldKeys.includes(record.key) ||
+            validation.emptyFieldKeys.includes(record.id)
               ? "error"
               : undefined
           }
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldTitle"),
-      dataIndex: "title",
-      key: "title",
+    }),
+    tableColumn("title", t("dataSource.fieldTitle"), {
       width: 140,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -131,16 +76,11 @@ const FieldSchemaTable = React.forwardRef<
           disabled={readOnly}
           value={record.title}
           placeholder={t("dataSource.fieldTitle")}
-          onChange={(e) =>
-            handleSchemaFieldChange(record.id, "title", e.target.value)
-          }
+          onChange={(e) => edit(record.id, { title: e.target.value })}
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldValueType"),
-      dataIndex: "value_type",
-      key: "value_type",
+    }),
+    tableColumn("value_type", t("dataSource.fieldValueType"), {
       width: 120,
       render: (_: unknown, record: SchemaField) => (
         <Select
@@ -149,20 +89,11 @@ const FieldSchemaTable = React.forwardRef<
           value={record.value_type}
           options={valueTypeOptions}
           style={{ width: "100%" }}
-          onChange={(val) =>
-            handleSchemaFieldChange(
-              record.id,
-              "value_type",
-              val as ResponseFieldDefinition["value_type"],
-            )
-          }
+          onChange={(value_type: ResponseFieldDefinition["value_type"]) => edit(record.id, { value_type })}
         />
       ),
-    },
-    {
-      title: t("dataSource.fieldDescription"),
-      dataIndex: "description",
-      key: "description",
+    }),
+    tableColumn("description", t("dataSource.fieldDescription"), {
       width: 160,
       render: (_: unknown, record: SchemaField) => (
         <Input
@@ -170,12 +101,10 @@ const FieldSchemaTable = React.forwardRef<
           disabled={readOnly}
           value={record.description || ""}
           placeholder={t("dataSource.fieldDescription")}
-          onChange={(e) =>
-            handleSchemaFieldChange(record.id, "description", e.target.value)
-          }
+          onChange={(e) => edit(record.id, { description: e.target.value })}
         />
       ),
-    },
+    }),
     ...(readOnly
       ? []
       : [
@@ -195,14 +124,14 @@ const FieldSchemaTable = React.forwardRef<
                   type="text"
                   size="small"
                   icon={<PlusCircleOutlined />}
-                  onClick={() => handleAddSchemaField(index)}
+                  onClick={() => addAfter(index)}
                   style={{ border: "none", padding: "4px" }}
                 />
                 <Button
                   type="text"
                   size="small"
                   icon={<MinusCircleOutlined />}
-                  onClick={() => handleDeleteSchemaField(record.id)}
+                  onClick={() => remove(record.id)}
                   style={{ border: "none", padding: "4px" }}
                 />
               </div>
@@ -227,10 +156,10 @@ const FieldSchemaTable = React.forwardRef<
         }}
         rowDraggable={!readOnly && schemaFields.length > 0}
         onRowDragEnd={(targetTableData) =>
-          handleSchemaFieldDragEnd((targetTableData || []) as SchemaField[])
+          replaceAndValidate((targetTableData || []).map((field) => ({ ...field })))
         }
       />
-      {duplicateFieldKeys.length > 0 && (
+      {validation.duplicateFieldKeys.length > 0 && (
         <div
           style={{
             color: "var(--color-fail)",
@@ -240,7 +169,7 @@ const FieldSchemaTable = React.forwardRef<
           }}
         >
           {t("dataSource.duplicateFieldKeys")}
-          {duplicateFieldKeys.join("、")}
+          {validation.duplicateFieldKeys.join("、")}
         </div>
       )}
     </div>

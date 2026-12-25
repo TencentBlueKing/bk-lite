@@ -155,3 +155,54 @@ def test_file_injection_truncates_inside_knowledge_budget_and_keeps_derived_budg
     chat_kwargs, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
     assert "文件已截断" in chat_kwargs["user_message"]
     assert chat_kwargs["extra_config"]["input_working_tokens"] == 186_000
+
+
+@pytest.mark.parametrize("skill_type", [SkillTypeChoices.BASIC_TOOL, SkillTypeChoices.KNOWLEDGE_TOOL])
+def test_chat_context_keeps_runtime_fields_and_excludes_raw_content_from_logs(skill_type, mocker, caplog):
+    import logging
+
+    sentinel = "CHAT_PRIVATE_SENTINEL"
+    model = LLMModel.objects.create(name="chat-private", vendor=_vendor(), model="gpt-4", context_window_tokens=200_000)
+    kwargs = _kwargs([])
+    kwargs.update(
+        user_message=sentinel,
+        skill_type=skill_type,
+        wiki_kb_ids=[1],
+        thread_id=11,
+        execution_id=31,
+        flow_id=7,
+        node_id="node",
+        entry_type="workflow",
+        trigger_type="timer",
+        matched_skill_packages=[{"key": sentinel}],
+        skill_package_capabilities=[sentinel],
+        enabled_skill_packages=["other"],
+    )
+    mocker.patch("apps.opspilot.services.chat_service.should_skip_wiki_retrieval", return_value=True)
+    retrieve = mocker.patch("apps.opspilot.services.chat_service.augment_prompt_with_trace")
+    with caplog.at_level(logging.DEBUG, logger="opspilot"):
+        chat, _, _ = ChatService.format_chat_server_kwargs(kwargs, model)
+
+    retrieve.assert_not_called()
+    extra = chat["extra_config"]
+    assert chat["thread_id"] == "11"
+    assert chat["user_message"] == sentinel
+    assert extra["execution_id"] == 31
+    assert extra["wiki_budget"]["overview_status"] == "skipped_chitchat"
+    assert extra["matched_skill_packages"] == [{"key": sentinel}]
+    assert extra["skill_package_capabilities"] == [sentinel]
+    assert extra["enabled_skill_packages"] == ["other"]
+    assert (extra["node_id"], extra["entry_type"], extra["trigger_type"]) == ("node", "workflow", "timer")
+    if skill_type == SkillTypeChoices.BASIC_TOOL:
+        assert extra["flow_id"] == 7
+    else:
+        assert "flow_id" not in extra
+
+    records = [r for r in caplog.records if str(r.msg).startswith(("wiki_chat_retrieval_skipped", "chat_skill_packages"))]
+    assert [(r.msg, r.args) for r in records] == [
+        ("wiki_chat_retrieval_skipped reason=chitchat", ()),
+        ("chat_skill_packages matched_count=%s", (1,)),
+    ]
+    assert "chat_skill_packages matched_count=1" in caplog.text
+    assert sentinel not in caplog.text
+    assert not any(r.exc_info for r in records)

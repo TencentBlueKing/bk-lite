@@ -12,6 +12,7 @@ from typing import Any, Iterable
 from django.db.models import Q
 
 from apps.core.logger import patch_mgmt_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.patch_mgmt.constants import (
     ComplianceStatus,
     GovernanceTaskStatus,
@@ -61,26 +62,11 @@ class RiskItem:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "host_id": self.host_id,
-            "host_name": self.host_name,
-            "host_ip": self.host_ip,
-            "patch_id": self.patch_id,
-            "patch_title": self.patch_title,
-            "patch_severity": self.patch_severity,
-            "baseline_id": self.baseline_id,
-            "baseline_name": self.baseline_name,
-            "compliance": self.compliance,
-            "remediation": self.remediation,
-            "in_other_task": self.in_other_task,
-            "condition": self.condition,
-            "os_type": self.os_type,
-            "kb_number": self.kb_number,
-            "pkg_name": self.pkg_name,
-            "pkg_version": self.pkg_version,
-            "version": self.version,
-            "arch": self.arch,
-            "deps": self.deps,
-            "install_impact": self.install_impact,
+            **pick_attrs(
+                self, "host_id", "host_name", "host_ip", "patch_id", "patch_title", "patch_severity", "baseline_id", "baseline_name",
+                "compliance", "remediation", "in_other_task", "condition", "os_type", "kb_number", "pkg_name", "pkg_version",
+                "version", "arch", "deps", "install_impact",
+            ),
             "evaluated_at": self.evaluated_at.isoformat() if self.evaluated_at else None,
             "can_remediate": self.can_remediate,
             "can_reboot": self.can_reboot,

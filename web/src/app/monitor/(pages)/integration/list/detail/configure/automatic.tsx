@@ -1,8 +1,8 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Cookies from 'js-cookie';
-import { Alert, Form, Button, Input, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
+import { Alert, Form, Button, message, Spin, Dropdown, Modal, Radio, Tag, Select, Switch, Tooltip } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
-import type { MenuProps } from 'antd';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -24,31 +24,26 @@ import useMonitorApi from '@/app/monitor/api';
 import useEventApi from '@/app/monitor/api/event';
 import { fetchAllMonitorMetrics } from '@/app/monitor/api/fetchMetricCatalogPages';
 import useMonitorUserHabitApi from '@/app/monitor/api/userHabit';
-import FieldGuideTip from '@/components/field-guide-tip';
-import type { PolicyTemplateItem } from '@/app/monitor/(pages)/event/template/templateBulkUtils';
-import type { ChannelItem } from '@/app/monitor/types/event';
 import {
-  ALERT_CENTER_NATS_METHOD,
+  COLLECTION_POLICY_NAME_PREFIX,
   COLLECTION_POLICY_ALERT_CENTER_FIELD,
   COLLECTION_POLICY_CONTROL_WIDTH,
   COLLECTION_POLICY_FIELD,
   COLLECTION_POLICY_NAME_PREFIX_FIELD,
-  buildCollectionPolicyApplyPayload,
   collectionPolicyHabitKey,
   collectionPolicyHabitValue,
-  extractCollectInstanceIds,
   resolveAccessCmdbFollowUp,
   isCollectionPolicyUiField,
   omitCollectionPolicyField,
   parseRememberedPushAlertCenter,
   parseRememberedTemplateKeys,
-  pickAlertCenterChannelIds,
-  policyTemplateSelectOptions,
   resolvePolicyTemplateList,
-  resolveRememberedTemplateKeys,
-  selectedPolicyTemplates
+  resolveRememberedTemplateKeys
 } from './automaticPolicyApply';
-import { COLLECTION_POLICY_BULK_CONFIG_DEFAULTS } from '@/app/monitor/(pages)/event/template/templateBulkUtils';
+import {
+  ALERT_CENTER_NATS_METHOD,
+  type PolicyTemplateItem
+} from '@/app/monitor/(pages)/event/template/templateBulkUtils';
 import { policyGroupAccessNotes } from './policyGroupAccessNotes';
 import { TableDataItem } from '@/app/monitor/types';
 import {
@@ -58,10 +53,15 @@ import {
 import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useModuleLinkApi } from '@/app/module-link/api';
-import { monitorToCmdbFollowUpTitleKey } from '@/app/cmdb/utils/systemLinkage';
+import { monitorToCmdbFollowUpTitleKey } from '@/app/module-link/monitorCmdb';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { fillOptionalFormFields, usePluginFromJson } from '@/app/monitor/hooks/integration/usePluginFromJson';
+import {
+  type CollectionColumn,
+  findDuplicateCollectionValue,
+  validateCollectionCell
+} from '@/app/monitor/hooks/integration/tableValidation';
 import { useConfigRenderer } from '@/app/monitor/hooks/integration/useConfigRenderer';
 import { cloudRegionProviderFromPlugin, useCloudRegionOptions } from '@/app/monitor/hooks/integration/useQcloudRegionOptions';
 import { CloudRegionFormProvider } from '@/app/monitor/hooks/integration/cloudRegionFormContext';
@@ -86,6 +86,7 @@ import {
   collectDetectAlertType,
   collectDetectMaxRetries,
   CollectDetectMode,
+  type CollectDetectState,
   resolveCollectDetectTimeoutSeconds,
   getCollectDetectOutputBlocks as buildCollectDetectOutputBlocks,
   getCollectDetectResultPresentation,
@@ -107,10 +108,9 @@ import {
   getIfmibDeploymentPatch
 } from './ifmibDeploymentState';
 import { getSnmpInterfaceFilterModePatch } from '@/app/monitor/hooks/integration/snmpInterfaceFilterMode';
-import {
-  countAccessAssets,
-  mergeImportedAssetRows
-} from './automaticAssetCount';
+import { countAccessAssets } from '@/utils/assetRows';
+import { mergeImportedAssetRows } from './automaticAssetCount';
+import { useCollectionRows } from '@/components/collection-rows/useCollectionRows';
 import {
   applyNodeIdToEmptyRows,
   buildAgentRowsFromNodes,
@@ -123,9 +123,7 @@ import {
   mapCmdbAccessDraftRows,
   projectCmdbDraftRowOntoTable,
 } from '@/app/monitor/utils/cmdbAccessDraft';
-import ScriptTrialRunArea, {
-  scriptTrialBlocksMetricActions
-} from './scriptTrialRunArea';
+import ScriptTrialRunArea from './scriptTrialRunArea';
 import { applyScriptCollectSubmit, isScriptCollectConfig, syncScriptRunAsForOs } from './scriptCollectForm';
 import { scriptTimeoutFromInterval, SCRIPT_DETECT_TIMEOUT_MARGIN_SECONDS } from './scriptCollectTimeout';
 import { hydrateScriptCollectFormValues } from './scriptCollectHydrate';
@@ -152,19 +150,13 @@ import {
   SCRIPT_METRIC_DRAFT_QUERY,
   writeScriptMetricEditCarry
 } from './scriptMetricEditCarry';
-import { BusinessMetricItem } from './scriptMetricsParser';
+import { BusinessMetricItem, readScriptTrial } from './scriptMetricsParser';
 const { confirm } = Modal;
 
 const OVERWRITE_NAME_PREVIEW = 8;
 
-type ScriptMetricWriteMode = ScriptMetricPersistMode;
-
 interface PendingScriptMetricWrite {
   params: Record<string, any>;
-  templatesToApply: PolicyTemplateItem[];
-  namePrefix?: string;
-  pushAlertCenter: boolean;
-  alertCenterChannelIds: Array<string | number>;
   staleDeletes: CatalogMetricRef[];
 }
 
@@ -215,22 +207,7 @@ const ScriptMetricOverwriteContent = ({
   );
 };
 
-interface CollectDetectState {
-  status: 'pending' | 'running' | 'success' | 'failed' | 'warning' | 'stopped';
-  warning_type?: 'no_permission' | 'rate_limit';
-  fingerprint?: string;
-  result?: Record<string, any>;
-  error_message?: string;
-  started_at?: string | null;
-  finished_at?: string | null;
-  debug_timeout?: number;
-  wait_stopped?: boolean;
-}
-
-interface IntegrationTableColumnConfig {
-  name: string;
-  label: string;
-  is_only?: boolean;
+interface IntegrationTableColumnConfig extends CollectionColumn {
   dependency?: FormFieldDependency;
   [key: string]: unknown;
 }
@@ -261,11 +238,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     updateNodeChildConfig,
     getPluginChildConfig
   } = useIntegrationApi();
-  const {
-    getPolicyTemplate,
-    bulkCreatePoliciesFromTemplates,
-    getSystemChannelList
-  } = useEventApi();
+  const { getPolicyTemplate, getSystemChannelList } = useEventApi();
   const { getUserHabit, saveUserHabit } = useMonitorUserHabitApi();
   const { getMonitorMetrics, getInstanceList, getMonitorObject } = useMonitorApi();
   const getMonitorMetricsRef = useRef(getMonitorMetrics);
@@ -319,14 +292,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [scriptValuesApplied, setScriptValuesApplied] = useState(false);
   const [currentConfig, setCurrentConfig] = useState<any>(null);
   const [configLoading, setConfigLoading] = useState<boolean>(false);
-  const [policyTemplates, setPolicyTemplates] = useState<PolicyTemplateItem[]>(
-    []
-  );
   const [policyTemplatesLoading, setPolicyTemplatesLoading] =
     useState<boolean>(false);
-  const [alertCenterChannels, setAlertCenterChannels] = useState<ChannelItem[]>(
-    []
-  );
   const [policyGroups, setPolicyGroups] = useState<
     Array<{
       id: number;
@@ -344,7 +311,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [pluginMetricNames, setPluginMetricNames] = useState<string[]>([]);
   const policyGroupJoin = Form.useWatch('policy_group_join', form);
   const policyGroupId = Form.useWatch('policy_group_id', form);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
   const [activeTrialRowKey, setActiveTrialRowKey] = useState<string>('');
   const [collectDetectTasks, setCollectDetectTasks] = useState<
     Record<string, CollectDetectState>
@@ -353,8 +319,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     Record<string, ReturnType<typeof setTimeout>>
   >({});
   const activeCollectDetectFingerprintRef = useRef<Record<string, string>>({});
-  const batchEditModalRef = useRef<any>(null);
-  const excelImportModalRef = useRef<any>(null);
 
   const clearCollectDetectState = () => {
     Object.values(collectDetectTimersRef.current).forEach(clearTimeout);
@@ -400,23 +364,18 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     setDataSource(next);
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (isLoading || !objectId) return;
-    let cancelled = false;
     const collectTypeParam = String(currentConfig?.collect_type || '').trim();
     getPolicyGroups({
       monitor_object_id: objectId,
       ...(pluginId ? { plugin_id: pluginId } : {}),
       ...(collectTypeParam ? { collect_type: collectTypeParam } : {})
     })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         setPolicyGroups(Array.isArray(data) ? data : []);
-      })
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [getPolicyGroups, isLoading, objectId, pluginId, currentConfig?.collect_type]);
 
   useEffect(() => {
@@ -451,19 +410,22 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     }
   }, [pluginId, jsonConfig.getPluginConfig]);
 
-  useEffect(() => {
-    if (isLoading || !pluginId || !objectName) {
-      setPolicyTemplates([]);
-      setPolicyTemplatesLoading(false);
+  useCurrentEffect(({ guard, isCurrent }) => {
+    const fillPolicyFields = (templates: PolicyTemplateItem[] = [], habit?: unknown) => {
       form.setFieldsValue({
-        [COLLECTION_POLICY_FIELD]: [],
-        [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-          COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-        [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
+        [COLLECTION_POLICY_FIELD]: resolveRememberedTemplateKeys(
+          templates,
+          parseRememberedTemplateKeys(habit)
+        ),
+        [COLLECTION_POLICY_NAME_PREFIX_FIELD]: COLLECTION_POLICY_NAME_PREFIX,
+        [COLLECTION_POLICY_ALERT_CENTER_FIELD]: parseRememberedPushAlertCenter(habit) === true
       });
+    };
+    if (isLoading || !pluginId || !objectName) {
+      setPolicyTemplatesLoading(false);
+      fillPolicyFields();
       return;
     }
-    let cancelled = false;
     setPolicyTemplatesLoading(true);
     const habitKey = collectionPolicyHabitKey(pluginId);
     Promise.all([
@@ -476,63 +438,21 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         : Promise.resolve(null)
     ])
       .then(([data, habit]) => {
-        if (cancelled) return;
-        const templates = resolvePolicyTemplateList(data, pluginId);
-        setPolicyTemplates(templates);
-        form.setFieldsValue({
-          [COLLECTION_POLICY_FIELD]: resolveRememberedTemplateKeys(
-            templates,
-            parseRememberedTemplateKeys(habit)
-          ),
-          [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-            COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-          [COLLECTION_POLICY_ALERT_CENTER_FIELD]:
-            parseRememberedPushAlertCenter(habit) === true
-        });
+        if (!isCurrent()) return;
+        fillPolicyFields(resolvePolicyTemplateList(data, pluginId), habit);
       })
-      .catch(() => {
-        if (cancelled) return;
-        setPolicyTemplates([]);
-        form.setFieldsValue({
-          [COLLECTION_POLICY_FIELD]: [],
-          [COLLECTION_POLICY_NAME_PREFIX_FIELD]:
-            COLLECTION_POLICY_BULK_CONFIG_DEFAULTS.name_prefix,
-          [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
-        });
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setPolicyTemplatesLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => { fillPolicyFields(); }))
+      .finally(guard(() => { setPolicyTemplatesLoading(false); }));
     // 模板列表只随当前插件/对象切换；getPolicyTemplate 引用变化不应冲掉用户选择。
   }, [isLoading, pluginId, objectName, form]);
 
   useEffect(() => {
-    if (isLoading) {
-      setAlertCenterChannels([]);
-      return;
-    }
-    let cancelled = false;
-    getSystemChannelList({
+    if (isLoading) return;
+    // 保留接入时的通道查询和请求层错误提示，只有模板批量应用需要通道列表。
+    void getSystemChannelList({
       channel_type: 'nats',
       channel_method: ALERT_CENTER_NATS_METHOD
-    })
-      .then((data) => {
-        if (cancelled) return;
-        setAlertCenterChannels(Array.isArray(data) ? data : []);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setAlertCenterChannels([]);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+    }).catch(() => undefined);
   }, [isLoading]);
 
   // 获取基础配置（不依赖 dataSource）
@@ -567,15 +487,21 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     [regionOptions, loadingRegions, refreshRegions, regionMultiple]
   );
 
-  // 获取表单配置
+  // 表单配置与行数据分离，表格编辑时保留表单节点。
   const formConfig = useMemo(() => {
     if (!baseConfig || !pluginId) {
-      return { formItems: null, defaultForm: {}, initTableItems: {} };
+      return {
+        formItems: null,
+        defaultForm: {},
+        initTableItems: {},
+        collect_type: '',
+        instance_type: '',
+        getParams: () => ({})
+      };
     }
-    const cfg = jsonConfig.buildPluginUI(pluginId, {
+    return jsonConfig.buildPluginUI(pluginId, {
       mode: 'auto',
       dataSource: [],
-      onTableDataChange,
       form,
       externalOptions: {
         node_ids_option: nodeList,
@@ -589,11 +515,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         },
       },
     });
-    return {
-      formItems: cfg.formItems,
-      defaultForm: cfg.defaultForm,
-      initTableItems: cfg.initTableItems
-    };
   }, [
     baseConfig,
     pluginId,
@@ -606,39 +527,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     jsonConfig.buildPluginUI,
   ]);
 
-  // 获取动态配置（依赖 dataSource）
-  const configsInfo = useMemo(() => {
-    if (!baseConfig || !pluginId) {
-      return {
-        collect_type: '',
-        config_type: [],
-        collector: '',
-        instance_type: '',
-        object_name: '',
-        getParams: () => ({})
-      };
-    }
-    return jsonConfig.buildPluginUI(pluginId, {
-      mode: 'auto',
-      dataSource,
-      onTableDataChange,
-      form,
-      externalOptions: {
-        node_ids_option: nodeList
-      }
-    });
-  }, [
-    baseConfig,
-    pluginId,
-    dataSource,
-    form,
-    nodeList,
-    jsonConfig.buildPluginUI
-  ]);
-
-  const collectType = useMemo(() => {
-    return configsInfo?.collect_type || '';
-  }, [configsInfo]);
+  const collectType = formConfig.collect_type || '';
 
   const supportCollectDetect = !!currentConfig?.support_collect_detect;
   const templateType = searchParams.get('template_type') || '';
@@ -665,13 +554,12 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     });
   }, [form, isScriptTemplate, policyGroups]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!isScriptTemplate || configLoading || !objectId) {
       setScriptAttachBlock(null);
       setAttachOptions([]);
       return;
     }
-    let cancelled = false;
     (async () => {
       try {
         const objects = await getMonitorObject();
@@ -679,7 +567,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           (item: { id?: string | number }) => String(item.id) === String(objectId)
         );
         if (!isSingleKeyInstanceObject(current)) {
-          if (!cancelled) {
+          if (isCurrent()) {
             setAttachOptions([]);
             setScriptAttachBlock('unsupported');
           }
@@ -707,32 +595,27 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           node_name: item.node_name || '',
           interval: item.interval
         }));
-        if (!cancelled) {
+        if (isCurrent()) {
           setAttachOptions(options);
           setScriptAttachBlock(options.length ? null : 'empty');
         }
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           setAttachOptions([]);
           setScriptAttachBlock('empty');
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [configLoading, getInstanceList, getMonitorObject, isScriptTemplate, objectId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!pluginId || configLoading) return;
     if (!isScriptTemplate) {
       setStoredScriptForm((prev) => (prev === undefined ? {} : prev));
       return;
     }
-    let cancelled = false;
     getPluginChildConfig({ monitor_plugin_id: pluginId })
-      .then((content) => {
-        if (cancelled) return;
+      .then(guard((content) => {
         setStoredScriptForm(
           hydrateScriptCollectFormValues(
             currentConfig?.form_fields,
@@ -740,15 +623,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
             currentConfig?.collect_type || 'script'
           )
         );
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setStoredScriptForm({});
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setStoredScriptForm({}); }));
   }, [
     pluginId,
     isScriptTemplate,
@@ -769,8 +645,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     return collectDetectTasks[activeRecord.key as string];
   }, [activeRecord, collectDetectTasks]);
 
-  const scriptTrialFailed =
-    isScriptTemplate && scriptTrialBlocksMetricActions(activeTrialTask);
+  const scriptTrial = useMemo(
+    () => readScriptTrial(isScriptTemplate ? activeTrialTask : undefined),
+    [isScriptTemplate, activeTrialTask]
+  );
 
   const activeTrialInstanceName = useMemo(() => {
     if (!activeRecord) return undefined;
@@ -802,7 +680,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   const [scriptCatalogBlocking, setScriptCatalogBlocking] = useState(false);
   const [scriptCatalogError, setScriptCatalogError] = useState(false);
   const [scriptWriteMode, setScriptWriteMode] =
-    useState<ScriptMetricWriteMode>(SCRIPT_METRIC_PERSIST_MODE_ADD);
+    useState<ScriptMetricPersistMode>(SCRIPT_METRIC_PERSIST_MODE_ADD);
   const [scriptWriteChoice, setScriptWriteChoice] =
     useState<PendingScriptMetricWrite | null>(null);
   const [duplicateDisplayNameWarning, setDuplicateDisplayNameWarning] =
@@ -861,23 +739,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     scriptDebugHasBusinessMetrics &&
     !hasReservedScriptError &&
     !selectedScriptMetrics.length;
-
-  const persistSelectedScriptMetrics = async (
-    targetPluginId: string | number,
-    targetObjectId: string | number,
-    metricsToPersist: BusinessMetricItem[],
-    staleDeletes: CatalogMetricRef[] = [],
-    mode: ScriptMetricPersistMode = SCRIPT_METRIC_PERSIST_MODE_ADD
-  ) => {
-    await persistScriptMetrics({
-      pluginId: targetPluginId,
-      objectId: targetObjectId,
-      metrics: excludeSelfMonitorMetrics(metricsToPersist),
-      staleDeletes,
-      mode,
-      client: { get, post, patch, t }
-    });
-  };
 
   const [formSnapshot, setFormSnapshot] = useState<Record<string, any>>({});
   const tableDependencyFields = useMemo(
@@ -975,8 +836,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       {
         ...formValues,
         ...rowValues,
-        instance_type: configsInfo?.instance_type || formValues.instance_type,
-        collect_type: configsInfo?.collect_type || formValues.collect_type,
+        instance_type: formConfig.instance_type || formValues.instance_type,
+        collect_type: formConfig.collect_type || formValues.collect_type,
         monitor_plugin_id: Number(pluginId) || formValues.monitor_plugin_id,
         plugin_id: formValues.plugin_id || pluginId
       },
@@ -1335,7 +1196,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     }
     const selectedRows = getRowsForBatchCollectDetect(
       dataSource,
-      selectedRowKeys
+      batch.selectedRowKeys
     );
     const runnableRows = selectedRows.filter((row) => getRowNodeId(row));
     if (!runnableRows.length) {
@@ -1618,29 +1479,25 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     setScriptValuesApplied(false);
   }, [pluginId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!cmdbDraftId) {
       setDraftRows(null);
       setDraftPrefillDone(true);
       return;
     }
     if (isLoading) return;
-    let cancelled = false;
     setDraftPrefillDone(false);
     (async () => {
       try {
         const data = await get(`/module_link/api/access_drafts/${cmdbDraftId}/`);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setDraftRows(mapCmdbAccessDraftRows(data?.rows, groupId));
       } catch {
-        if (!cancelled) setDraftRows(null);
+        if (isCurrent()) setDraftRows(null);
       } finally {
-        if (!cancelled) setDraftPrefillDone(true);
+        if (isCurrent()) setDraftPrefillDone(true);
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [cmdbDraftId, isLoading, get, groupId]);
 
   useEffect(() => {
@@ -1739,6 +1596,26 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     storedScriptForm
   ]);
 
+  const batch = useCollectionRows({
+    rows: dataSource,
+    setRows: setDataSource,
+    rowKey: 'key',
+    initialRow: initTableItems,
+    columns: visibleTableColumns,
+    nodeList,
+    pluginName: pluginDisplayName,
+    groupIds: groupId,
+    extraBatchAction: supportCollectDetect && !isScriptTemplate
+      ? {
+        key: 'batchCollectDetect',
+        label: t('monitor.integrations.collectDetectBatch'),
+        onClick: handleBatchCollectDetect
+      }
+      : undefined,
+    mergeImportedRows: (existing, imported) =>
+      mergeImportedAssetRows(existing, imported, visibleTableColumns, initTableItems)
+  });
+
   const handleAdd = (key: string) => {
     const index = dataSource.findIndex((item) => item.key === key);
     const newData = {
@@ -1762,80 +1639,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     const updatedData = dataSource.filter((item) => item.key !== key);
     setDataSource(updatedData);
     // 同步清理已删除行的选中状态
-    setSelectedRowKeys((prev) => prev.filter((k) => k !== key));
-  };
-
-  const handleBatchDelete = () => {
-    confirm({
-      title: t('common.prompt'),
-      content: t('monitor.integrations.batchDeleteConfirm'),
-      centered: true,
-      onOk() {
-        const updatedData = dataSource.filter(
-          (item) => !selectedRowKeys.includes(item.key as string)
-        );
-        // 如果删除后为空，保留一条空行
-        if (updatedData.length === 0) {
-          const newData = {
-            ...initTableItems,
-            key: uuidv4()
-          };
-          setDataSource([newData]);
-        } else {
-          setDataSource(updatedData);
-        }
-        setSelectedRowKeys([]);
-      }
-    });
-  };
-
-  const handleBatchEdit = () => {
-    const selectedRows = dataSource.filter((item) =>
-      selectedRowKeys.includes(item.key as string)
-    );
-    batchEditModalRef.current?.showModal({
-      columns: visibleTableColumns,
-      selectedRows,
-      nodeList
-    });
-  };
-
-  const handleBatchEditSuccess = (editedFields: any) => {
-    const updatedData = dataSource.map((item) => {
-      if (selectedRowKeys.includes(item.key as string)) {
-        return {
-          ...item,
-          ...editedFields
-        };
-      }
-      return item;
-    });
-    setDataSource(updatedData);
-  };
-
-  const handleImport = () => {
-    excelImportModalRef.current?.showModal({
-      title: t('monitor.integrations.importData'),
-      columns: visibleTableColumns,
-      nodeList,
-      pluginName: pluginDisplayName
-    });
-  };
-
-  const handleImportSuccess = (importedData: any[]) => {
-    const newRows = importedData.map((row) => ({
-      ...row,
-      key: uuidv4(),
-      group_ids: row.group_ids || groupId
-    }));
-    setDataSource(
-      mergeImportedAssetRows(
-        dataSource,
-        newRows,
-        visibleTableColumns,
-        initTableItems
-      )
-    );
+    batch.setSelectedRowKeys((prev) => prev.filter((k) => k !== key));
   };
 
   const handleAddUnusedAgentNodes = () => {
@@ -1865,43 +1669,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         );
       }
     });
-  };
-
-  const batchMenuItems: MenuProps['items'] = [
-    ...(supportCollectDetect && !isScriptTemplate
-      ? [
-        {
-          key: 'batchCollectDetect',
-          label: t('monitor.integrations.collectDetectBatch')
-        }
-      ]
-      : []),
-    {
-      key: 'batchEdit',
-      label: t('common.batchEdit')
-    },
-    {
-      key: 'batchDelete',
-      label: t('common.batchDelete'),
-      disabled: dataSource.length === 1
-    }
-  ];
-
-  const handleBatchMenuClick: MenuProps['onClick'] = (e) => {
-    if (e.key === 'batchCollectDetect') {
-      handleBatchCollectDetect();
-    } else if (e.key === 'batchEdit') {
-      handleBatchEdit();
-    } else if (e.key === 'batchDelete') {
-      handleBatchDelete();
-    }
-  };
-
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (newSelectedRowKeys: React.Key[]) => {
-      setSelectedRowKeys(newSelectedRowKeys);
-    }
   };
 
   const getNodeList = async () => {
@@ -1953,69 +1720,26 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       }
       return result.values as IntegrationMonitoredObject;
     });
-    const newData = [...normalizedData];
-    // 先清除所有字段的错误状态
-    newData.forEach((row, index) => {
-      visibleTableColumns.forEach((column: any) => {
-        const { name } = column;
-        newData[index] = {
-          ...newData[index],
-          [`${name}_error`]: null,
-          [`${name}_warning`]: null
-        };
-      });
+    // 每行只复制一次。先清除旧提示，再按列次序保留本轮错误和警告。
+    const newData = normalizedData.map((row) => {
+      const next = { ...row };
+      for (const { name } of visibleTableColumns) {
+        next[`${name}_error`] = null;
+        next[`${name}_warning`] = null;
+      }
+      return next;
     });
-    // 验证所有字段
-    visibleTableColumns.forEach((column: any) => {
-      const { name, rules = [], required = false } = column;
+    for (const column of visibleTableColumns) {
+      const { name } = column;
       normalizedData.forEach((row, index) => {
-        const value = row[name];
-        let errorMsg: string | null = null;
-        let warningMsg: string | null = null;
-        // 如果字段标记为required，进行必填验证
-        if (required) {
-          if (
-            value === undefined ||
-            value === null ||
-            value === '' ||
-            (typeof value === 'string' && !value.trim()) ||
-            (Array.isArray(value) && value.length === 0)
-          ) {
-            errorMsg = t('common.required');
-          }
-        }
-        // 如果有rules配置，按照rules验证（只支持pattern类型）
-        if (rules.length > 0 && !errorMsg) {
-          for (const rule of rules) {
-            // 正则验证（只在有值时验证）
-            if (rule.type === 'pattern') {
-              if (value !== undefined && value !== null && value !== '') {
-                const regex = new RegExp(rule.pattern);
-                if (!regex.test(String(value))) {
-                  const msg = rule.message || t('common.required');
-                  if (rule.warningOnly) {
-                    warningMsg = warningMsg || msg;
-                  } else {
-                    errorMsg = msg;
-                    break;
-                  }
-                }
-              }
-            }
-          }
-        }
-        if (errorMsg || warningMsg) {
-          if (errorMsg) {
-            hasError = true;
-          }
-          newData[index] = {
-            ...newData[index],
-            [`${name}_error`]: errorMsg,
-            [`${name}_warning`]: warningMsg
-          };
+        const { error, warning } = validateCollectionCell(column, row[name], t);
+        if (error || warning) {
+          if (error) hasError = true;
+          newData[index][`${name}_error`] = error;
+          newData[index][`${name}_warning`] = warning;
         }
       });
-    });
+    }
     // 更新数据源以显示错误状态
     setDataSource(newData);
     if (hasError) {
@@ -2047,7 +1771,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
     if (isScriptTemplate && hasReservedScriptError) {
       return;
     }
-    if (isScriptTemplate && scriptTrialBlocksMetricActions(activeTrialTask)) {
+    if (scriptTrial.blocksMetricActions) {
       return;
     }
     if (
@@ -2094,7 +1818,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         delete row.policy_group_join;
         delete row.policy_group_id;
         const params =
-          configsInfo?.getParams?.(row, {
+          formConfig.getParams(row, {
             dataSource: tableValidation.data,
             nodeList,
             objectId
@@ -2128,10 +1852,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           setScriptWriteMode(SCRIPT_METRIC_PERSIST_MODE_ADD);
           setScriptWriteChoice({
             params,
-            templatesToApply: [],
-            namePrefix: undefined,
-            pushAlertCenter: false,
-            alertCenterChannelIds: [],
             staleDeletes
           });
           return;
@@ -2144,11 +1864,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
   };
 
   const addNodesConfig = async (
-    params: Record<string, any> = {},
-    templatesToApply: PolicyTemplateItem[] = [],
-    namePrefix?: string,
-    pushAlertCenter = false,
-    alertCenterChannelIds: Array<string | number> = [],
+    params: Record<string, any>,
     staleDeletes: CatalogMetricRef[] = [],
     persistMode: ScriptMetricPersistMode = SCRIPT_METRIC_PERSIST_MODE_ADD
   ) => {
@@ -2193,13 +1909,14 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
         scriptDebugHasBusinessMetrics &&
         selectedScriptMetrics.length > 0
       ) {
-        await persistSelectedScriptMetrics(
+        await persistScriptMetrics({
           pluginId,
           objectId,
-          excludeSelfMonitorMetrics(selectedScriptMetrics),
+          metrics: selectedScriptMetrics,
           staleDeletes,
-          persistMode
-        );
+          mode: persistMode,
+          client: { get, post, patch, t }
+        });
         didPersistMetrics = true;
       }
       const goIntegrationList = () => {
@@ -2219,44 +1936,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           `/monitor/integration/list/detail/metric?${metricSearch.toString()}`
         );
       };
-      if (templatesToApply.length) {
-        const policyPayload = buildCollectionPolicyApplyPayload({
-          monitorObjectId: objectId,
-          templates: templatesToApply,
-          instanceIds: extractCollectInstanceIds(collectResult, params),
-          namePrefix,
-          pushAlertCenter,
-          alertCenterChannelIds
-        });
-        if (!policyPayload) {
-          notifySaved();
-          message.error(
-            t('monitor.integrations.policyCreateFailed', '', {
-              error: t('common.operationFailed')
-            })
-          );
-        } else {
-          try {
-            const result = await bulkCreatePoliciesFromTemplates(policyPayload);
-            notifySaved();
-            message.success(
-              t('monitor.events.bulkCreateSuccess', '', {
-                count: result?.created_count ?? templatesToApply.length
-              })
-            );
-          } catch (policyError: any) {
-            notifySaved();
-            message.error(
-              t('monitor.integrations.policyCreateFailed', '', {
-                error:
-                  policyError?.response?.data?.message ||
-                  policyError?.message ||
-                  t('common.operationFailed')
-              })
-            );
-          }
-        }
-      } else if (didPersistMetrics) {
+      if (didPersistMetrics) {
         message.success(
           t('monitor.integrations.scriptMetricsPersistSuccess', '指标已保存')
         );
@@ -2361,7 +2041,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
       initialValues={{
         [COLLECTION_POLICY_NAME_PREFIX_FIELD]: t(
           'monitor.integrations.collectionNamePrefixDefault',
-          '接入批量'
+          COLLECTION_POLICY_NAME_PREFIX
         ),
         [COLLECTION_POLICY_ALERT_CENTER_FIELD]: false
       }}
@@ -2569,16 +2249,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           <Button
             icon={<UploadOutlined />}
             type="primary"
-            onClick={handleImport}
+            onClick={batch.openImport}
           >
             {t('common.import')}
           </Button>
           <Dropdown
-            menu={{
-              items: batchMenuItems,
-              onClick: handleBatchMenuClick
-            }}
-            disabled={!selectedRowKeys.length}
+            menu={batch.menu}
+            disabled={!batch.selectedRowKeys.length}
           >
             <Button>
               {t('monitor.integrations.batchOperation')}
@@ -2596,40 +2273,10 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               if (!dataSource.length) {
                 return Promise.reject(new Error(t('common.required')));
               }
-              // 校验值得唯一性
-              if (visibleTableColumns.length) {
-                const uniqueFields = visibleTableColumns.filter(
-                  (col: any) => col.is_only === true
-                );
-                for (const field of uniqueFields) {
-                  const fieldName = field.name;
-                  const fieldLabel = field.label;
-                  const valueSet = new Set<string>();
-                  for (const row of dataSource) {
-                    const value = row[fieldName];
-                    // 跳过空值
-                    if (
-                      value === null ||
-                      value === undefined ||
-                      value === ''
-                    ) {
-                      continue;
-                    }
-                    const valueStr = String(value);
-                    if (valueSet.has(valueStr)) {
-                      const errorMsg = t(
-                        'monitor.integrations.duplicateFieldError',
-                        '',
-                        {
-                          field: fieldLabel,
-                          value: valueStr
-                        }
-                      );
-                      return Promise.reject(new Error(errorMsg));
-                    }
-                    valueSet.add(valueStr);
-                  }
-                }
+              const duplicate = findDuplicateCollectionValue(visibleTableColumns, dataSource);
+              if (duplicate) {
+                const message = t('monitor.integrations.duplicateFieldError', '', duplicate);
+                return Promise.reject(new Error(message));
               }
               return Promise.resolve();
             }
@@ -2642,20 +2289,16 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           columns={columns}
           rowKey="key"
           pagination={false}
-          rowSelection={rowSelection}
+          rowSelection={batch.rowSelection}
         />
       </Form.Item>
       {isScriptTemplate && (
         <ScriptTrialRunArea
-          task={activeTrialTask}
-          spinning={['pending', 'running'].includes(activeTrialTask?.status || '')}
+          trial={scriptTrial}
           onTrialRun={() => {
-            const target =
-              dataSource.find((row) => row.key === activeTrialRowKey) ||
-              dataSource[0];
-            if (target) {
-              setActiveTrialRowKey(target.key as string);
-              handleCollectDetect(target);
+            if (activeRecord) {
+              setActiveTrialRowKey(activeRecord.key as string);
+              handleCollectDetect(activeRecord);
             }
           }}
           onStopWaiting={() => {
@@ -2699,7 +2342,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
                     confirmLoading ||
                     isAnyTrialRunning ||
                     hasReservedScriptError ||
-                    scriptTrialFailed ||
+                    scriptTrial.blocksMetricActions ||
                     scriptCatalogBlocking ||
                     (isScriptTemplate && scriptAttachBlock != null)
                   }
@@ -2768,22 +2411,14 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
               ? choice.staleDeletes
               : [];
           setScriptWriteChoice(null);
-          void addNodesConfig(
-            choice.params,
-            choice.templatesToApply,
-            choice.namePrefix,
-            choice.pushAlertCenter,
-            choice.alertCenterChannelIds,
-            staleDeletes,
-            scriptWriteMode
-          );
+          void addNodesConfig(choice.params, staleDeletes, scriptWriteMode);
         }}
       >
         <Radio.Group
           className="flex w-full flex-col gap-3"
           value={scriptWriteMode}
           onChange={(event) =>
-            setScriptWriteMode(event.target.value as ScriptMetricWriteMode)
+            setScriptWriteMode(event.target.value as ScriptMetricPersistMode)
           }
         >
           <Radio value={SCRIPT_METRIC_PERSIST_MODE_ADD} className="whitespace-normal">
@@ -2861,14 +2496,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = ({}) => {
           </p>
         )}
       </Modal>
-      <BatchEditModal
-        ref={batchEditModalRef}
-        onSuccess={handleBatchEditSuccess}
-      />
-      <ExcelImportModal
-        ref={excelImportModalRef}
-        onSuccess={handleImportSuccess}
-      />
+      <BatchEditModal {...batch.editModalProps} />
+      <ExcelImportModal {...batch.importModalProps} />
     </Spin>
   );
 };

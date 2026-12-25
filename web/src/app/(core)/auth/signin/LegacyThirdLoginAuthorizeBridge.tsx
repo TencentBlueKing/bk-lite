@@ -7,7 +7,7 @@ import { requestLegacyThirdLoginAuthorize } from '@/utils/legacyThirdLogin';
 import { useTranslation } from '@/utils/i18n';
 import { PORTAL_HOME_PATH } from '@/utils/route';
 import { isScreenModeEnabled, withScreenQuery } from '@/console-layout';
-import { resolvePostLoginHref } from '@/app/ops-analysis/utils/homepageLanding';
+import { resolvePostLoginHref } from '@/app/module-link/homepage/landing';
 import SigninPageFrame from './login-auth/SigninPageFrame';
 import SigninClient from './SigninClient';
 

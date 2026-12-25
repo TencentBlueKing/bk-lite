@@ -1,6 +1,7 @@
 'use client';
 
 import { Fragment, Suspense, useCallback, useEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { Dialog, InfiniteScroll, Popup, Tabs, Toast } from 'antd-mobile';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
@@ -60,8 +61,7 @@ function TodoAlertDetailContent() {
   const [submitting, setSubmitting] = useState(false);
   const eventGenerationRef = useRef(0);
   const eventControllerRef = useRef<AbortController | null>(null);
-  const assigneeRequestId = useRef(0);
-  const assigneeController = useRef<AbortController | null>(null);
+  const [assigneeRequest] = useState(createLatestRequest);
   const preferences = { locale: userInfo?.locale || 'en', timezone: userInfo?.timezone || 'Asia/Shanghai' };
   const levelMap = useMemo(() => new Map(levels.map((level) => [String(level.levelId), level])), [levels]);
 
@@ -73,9 +73,8 @@ function TodoAlertDetailContent() {
     setAssignees([]);
     setAssigneeCount(0);
     setAssigneePage(0);
-    assigneeRequestId.current += 1;
-    assigneeController.current?.abort();
-  }, []);
+    assigneeRequest.cancel();
+  }, [assigneeRequest]);
 
   const dismissPicker = useCallback(() => {
     if (!pickerAction || submitting) return false;
@@ -147,32 +146,28 @@ function TodoAlertDetailContent() {
   }, [activeTab, changeStatus, eventState.status, loadChanges, loadEvents]);
 
   const loadAssignees = useCallback(async (search: string, targetPage = 1, append = false) => {
-    const currentId = ++assigneeRequestId.current;
-    assigneeController.current?.abort();
-    const controller = new AbortController();
-    assigneeController.current = controller;
+    const signal = assigneeRequest.start();
     if (!append) setAssigneeLoading(true);
     try {
-      const result = await listAssignees(search, targetPage, controller.signal);
-      if (currentId !== assigneeRequestId.current || controller.signal.aborted) return;
+      const result = await listAssignees(search, targetPage, signal);
+      if (signal.aborted) return;
       setAssignees((current) => append
         ? mergePage(current, result.items, (item) => item.username)
         : result.items);
       setAssigneeCount(result.count);
       setAssigneePage(targetPage);
     } catch {
-      if (controller.signal.aborted || currentId !== assigneeRequestId.current) return;
+      if (signal.aborted) return;
       if (!append) setAssignees([]);
       Toast.show({ icon: 'fail', content: t('todo.assigneeLoadFailed') });
     } finally {
-      if (currentId === assigneeRequestId.current) setAssigneeLoading(false);
+      if (!signal.aborted) setAssigneeLoading(false);
     }
-  }, [t]);
+  }, [assigneeRequest, t]);
 
   useEffect(() => () => {
-    assigneeRequestId.current += 1;
-    assigneeController.current?.abort();
-  }, []);
+    assigneeRequest.cancel();
+  }, [assigneeRequest]);
 
   const submitAssigneeSearch = (value: string) => {
     const next = value.trim();

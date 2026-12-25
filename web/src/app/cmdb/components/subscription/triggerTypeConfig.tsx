@@ -6,6 +6,7 @@ import type {
   TriggerType,
 } from '@/app/cmdb/types/subscription';
 import { isInstanceLifecycleTrigger } from '@/app/cmdb/utils/subscriptionLifecycle';
+import { defaultWatchFields, readRelatedModels, writeRelatedModels } from './triggerFields';
 
 interface TriggerTypeConfigProps {
   value: TriggerType[];
@@ -19,14 +20,6 @@ interface TriggerTypeConfigProps {
 }
 
 const TYPES: TriggerType[] = ['instance_added', 'attribute_change', 'instance_deleted', 'relation_change', 'expiration', 'config_file'];
-const ATTRIBUTE_CHANGE_EXCLUDED_FIELD_IDS = new Set([
-  'inst_name',
-  'organization',
-  'collect_task',
-  'update_time',
-  'updated_time',
-  'is_collect_task',
-]);
 
 interface SelectAllDropdownProps {
   menu: React.ReactElement;
@@ -93,35 +86,14 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
   errors = {},
 }) => {
   const { t } = useTranslation();
-  const attributeChangeDefaultFields = useMemo(
-    () => modelFields
-      .filter((field) => !ATTRIBUTE_CHANGE_EXCLUDED_FIELD_IDS.has(field.id))
-      .map((field) => field.id),
-    [modelFields]
-  );
   const attributeChangeAllFields = useMemo(
     () => modelFields.map((field) => field.id),
     [modelFields]
   );
-  const normalizeRelationChangeModels = useMemo(() => {
-    const relationChange = triggerConfig.relation_change;
-    const byNewShape = relationChange?.related_models;
-    if (Array.isArray(byNewShape) && byNewShape.length > 0) {
-      return byNewShape
-        .filter((item) => !!item?.related_model)
-        .map((item) => ({
-          related_model: item.related_model,
-          fields: Array.isArray(item.fields) ? item.fields : [],
-        }));
-    }
-    if (relationChange?.related_model) {
-      return [{
-        related_model: relationChange.related_model,
-        fields: Array.isArray(relationChange.fields) ? relationChange.fields : [],
-      }];
-    }
-    return [];
-  }, [triggerConfig.relation_change]);
+  const relationChangeModels = useMemo(
+    () => readRelatedModels(triggerConfig.relation_change),
+    [triggerConfig.relation_change]
+  );
 
   const titleMap = {
     instance_added: t('subscription.triggerTypeInstanceAdded'),
@@ -147,7 +119,7 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
     const nextConfig: TriggerConfig = { ...triggerConfig };
     if (!checked) {
       if (isInstanceLifecycleTrigger(type) && !nextConfig.attribute_change) {
-        nextConfig.attribute_change = { fields: attributeChangeDefaultFields };
+        nextConfig.attribute_change = { fields: defaultWatchFields(attributeChangeAllFields) };
       }
       if (type === 'relation_change' && !nextConfig.relation_change) {
         nextConfig.relation_change = { related_models: [] };
@@ -215,7 +187,7 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
 
     if (type === 'relation_change') {
       const hasModelError = !!errors['relation_change.related_models'];
-      const selectedModelIds = normalizeRelationChangeModels.map((item) => item.related_model);
+      const selectedModelIds = relationChangeModels.map((item) => item.related_model);
 
       return (
         <div>
@@ -229,19 +201,13 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
               value={selectedModelIds}
               onChange={(related_model_ids: string[]) => {
                 const existingMap = new Map(
-                  normalizeRelationChangeModels.map((item) => [item.related_model, item.fields])
+                  relationChangeModels.map((item) => [item.related_model, item.fields])
                 );
                 const nextRelatedModels = related_model_ids.map((related_model) => ({
                   related_model,
                   fields: existingMap.get(related_model) || [],
                 }));
-                updateConfig({
-                  relation_change: {
-                    related_models: nextRelatedModels,
-                    related_model: nextRelatedModels[0]?.related_model,
-                    fields: nextRelatedModels[0]?.fields || [],
-                  },
-                });
+                updateConfig({ relation_change: writeRelatedModels(nextRelatedModels) });
               }}
               options={relatedModels.map((i) => ({ label: i.name, value: i.id }))}
               maxTagCount="responsive"
@@ -252,10 +218,16 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
               </div>
             )}
           </div>
-          {normalizeRelationChangeModels.map((item) => {
+          {relationChangeModels.map((item) => {
             const relationFields = relationFieldsByModel[item.related_model] || [];
             const relationChangeAllFields = relationFields.map((field) => field.id);
             const selectedFields = item.fields || [];
+            const setFields = (fields: string[]) => {
+              const models = relationChangeModels.map((current) => (
+                current.related_model === item.related_model ? { ...current, fields } : current
+              ));
+              updateConfig({ relation_change: writeRelatedModels(models) });
+            };
             const allSelected = relationChangeAllFields.length > 0
               && selectedFields.length === relationChangeAllFields.length;
             const noneSelected = selectedFields.length === 0;
@@ -274,20 +246,7 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
                     status={modelFieldsError ? 'error' : undefined}
                     placeholder={t('common.selectMsg')}
                     value={selectedFields}
-                    onChange={(fields) => {
-                      const nextRelatedModels = normalizeRelationChangeModels.map((current) => (
-                        current.related_model === item.related_model
-                          ? { ...current, fields }
-                          : current
-                      ));
-                      updateConfig({
-                        relation_change: {
-                          related_models: nextRelatedModels,
-                          related_model: nextRelatedModels[0]?.related_model,
-                          fields: nextRelatedModels[0]?.fields || [],
-                        },
-                      });
-                    }}
+                    onChange={setFields}
                     options={relationFields.map((field) => ({ label: field.name, value: field.id }))}
                     maxTagCount="responsive"
                     popupRender={(menu) => (
@@ -295,34 +254,8 @@ const TriggerTypeConfigComp: React.FC<TriggerTypeConfigProps> = ({
                         menu={menu}
                         allSelected={allSelected}
                         noneSelected={noneSelected}
-                        onSelectAll={() => {
-                          const nextRelatedModels = normalizeRelationChangeModels.map((current) => (
-                            current.related_model === item.related_model
-                              ? { ...current, fields: relationChangeAllFields }
-                              : current
-                          ));
-                          updateConfig({
-                            relation_change: {
-                              related_models: nextRelatedModels,
-                              related_model: nextRelatedModels[0]?.related_model,
-                              fields: nextRelatedModels[0]?.fields || [],
-                            },
-                          });
-                        }}
-                        onDeselectAll={() => {
-                          const nextRelatedModels = normalizeRelationChangeModels.map((current) => (
-                            current.related_model === item.related_model
-                              ? { ...current, fields: [] }
-                              : current
-                          ));
-                          updateConfig({
-                            relation_change: {
-                              related_models: nextRelatedModels,
-                              related_model: nextRelatedModels[0]?.related_model,
-                              fields: nextRelatedModels[0]?.fields || [],
-                            },
-                          });
-                        }}
+                        onSelectAll={() => setFields(relationChangeAllFields)}
+                        onDeselectAll={() => setFields([])}
                         selectAllText={t('common.selectAll')}
                         deselectAllText={t('common.deselectAll')}
                       />

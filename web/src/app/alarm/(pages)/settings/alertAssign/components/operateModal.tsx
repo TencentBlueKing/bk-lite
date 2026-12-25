@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useEffect, useState } from 'react';
@@ -330,23 +331,14 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
         layout="vertical"
         onFinish={onFinish}
       >
-        <Form.Item
-          name="name"
-          label={t('settings.assignName')}
-          rules={[
-            {
-              required: true,
-              message: t('common.inputTip'),
-            },
-          ]}
-        >
+        <Form.Item name="name" label={t('settings.assignName')} rules={required(t('common.inputTip'))}>
           <Input placeholder={t('common.inputTip')} />
         </Form.Item>
         <Form.Item
           initialValue="all"
           name="match_type"
           label={t('settings.assignStrategy.formMatchingRules')}
-          rules={[{ required: true, message: t('common.inputTip') }]}
+          rules={required(t('common.inputTip'))}
         >
           <Radio.Group className="mt-1">
             <Radio value="all">{t('settings.assignStrategy.ruleAll')}</Radio>
@@ -385,7 +377,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
           label={t('settings.assignStrategy.priority')}
           initialValue={100}
           extra={t('settings.assignStrategy.priorityHelp')}
-          rules={[{ required: true, message: t('common.inputTip') }]}
+          rules={required(t('common.inputTip'))}
         >
           <InputNumber
             aria-label={t('settings.assignStrategy.priority')}
@@ -406,11 +398,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
           required
         >
           <div>
-            <Form.Item
-              name="notify_channels"
-              noStyle
-              rules={[{ required: true, message: t('common.selectTip') }]}
-            >
+            <Form.Item name="notify_channels" noStyle rules={required(t('common.selectTip'))}>
               <Checkbox.Group options={notifyOptions} disabled={channelLoading} />
             </Form.Item>
             {channelLoading && (
@@ -510,7 +498,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
               name="config"
               initialValue={defaultEffectiveTime}
               label={t('settings.assignStrategy.effectiveTime')}
-              rules={[{ required: true, message: t('common.selectTip') }]}
+              rules={required(t('common.selectTip'))}
             >
               <EffectiveTime open={open} />
             </Form.Item>
@@ -518,7 +506,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
               name="notification_scenario"
               label={t('settings.assignStrategy.notificationScenario')}
               initialValue={['assignment']}
-              rules={[{ required: true, message: t('common.selectTip') }]}
+              rules={required(t('common.selectTip'))}
             >
               <Checkbox.Group
                 options={[

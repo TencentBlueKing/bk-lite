@@ -79,6 +79,7 @@ def test_execute_preserves_minimal_legacy_node_shape(monkeypatch):
     workflow = SimpleNamespace(
         id=3763,
         bot_id=1,
+        bot=SimpleNamespace(name="legacy"),
         flow_json={"nodes": [{"id": "entry", "type": "compat_echo"}], "edges": []},
     )
     engine = ChatFlowEngine(workflow)
@@ -156,3 +157,46 @@ def test_validate_flow_rejects_ambiguous_graph_references(flow_json, expected_er
     workflow = SimpleNamespace(id=3763, flow_json=flow_json)
 
     assert expected_error in ChatFlowEngine(workflow).validate_flow()
+
+
+@pytest.mark.parametrize("protocol", ["openai", "agui"])
+def test_stream_preserves_tool_events_and_records_only_text(protocol, monkeypatch):
+    flow = {
+        "nodes": [{"id": "entry", "type": protocol}, {"id": "agent", "type": "agents", "data": {"config": {"outputParams": "reply"}}}],
+        "edges": [{"source": "entry", "target": "agent"}],
+    }
+    engine = ChatFlowEngine(SimpleNamespace(id=42, bot_id=2, bot=SimpleNamespace(name="legacy"), flow_json=flow))
+    events = [
+        {"type": "TOOL_CALL_START", "toolCallId": "t"},
+        {"type": "TEXT_MESSAGE_CONTENT", "delta": "answer"} if protocol == "agui" else {"choices": [{"delta": {"content": "answer"}}]},
+    ]
+    chunks = [f"data: {json.dumps(event)}\n\n" for event in events] + ["data: [DONE]\n\n"]
+    observations = []
+
+    async def generate():
+        for chunk in chunks:
+            yield chunk
+
+    def stream(node_id, node, data):
+        assert data["last_message"] == "routed"
+        return generate()
+
+    def record(node_id, context):
+        assert engine.execution_contexts[node_id] is context
+        observations.append((node_id, context.status.name))
+
+    executor = SimpleNamespace(**{"agui_execute" if protocol == "agui" else "sse_execute": stream})
+    monkeypatch.setattr(engine, "_get_node_executor", lambda node_type: executor)
+    monkeypatch.setattr(engine, "_ensure_execution_result_started", lambda *args: None)
+    monkeypatch.setattr(engine, "_record_conversation_history", lambda *args: None)
+    monkeypatch.setattr(engine, "_record_execution_result", lambda *args, **kwargs: None)
+    monkeypatch.setattr(engine, "_record_node_execution_result", record)
+    monkeypatch.setattr(engine, "_check_interrupt_requested", lambda: False)
+    monkeypatch.setattr(engine, "_check_interrupt_requested_async", lambda: asyncio.sleep(0, result=False))
+    engine.variable_manager.set_variable("intent_previous_output", "routed")
+
+    response = engine.sse_execute({"last_message": "question", "user_id": "tester"})
+    assert asyncio.run(_stream_content(response)) == "".join(chunks)
+    assert engine.variable_manager.get_variable("intent_previous_output") is None
+    assert engine.execution_contexts["agent"].output_data == {"reply": "answer"}
+    assert observations[-2:] == [("agent", "RUNNING"), ("agent", "COMPLETED")]

@@ -205,6 +205,7 @@ const SearchView: React.FC = () => {
           params,
           {
             signal: abortController.signal,
+            metricRequestSlot: true,
             // 自动刷新沿用上一次查询。失败时拦截器已经在手动搜索时提示过，
             // 定时重试不再每分钟弹一次。
             suppressErrorNotification: type === 'timer'

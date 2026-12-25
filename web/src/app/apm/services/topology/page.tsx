@@ -4,6 +4,7 @@ import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
 import { Alert, Button, InputNumber, Segmented, Select } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useApmApi from '@/app/apm/api';
 import ApmRouteShell, { ApmSurface } from '@/app/apm/components/apm-route-shell';
 import CatalogState, { catalogErrorKind, type CatalogStateKind } from '@/app/apm/components/catalog-state';
@@ -133,7 +134,7 @@ export default function ApmTopologyPage() {
     return undefined;
   }, [selection, visibleGraph.nodes]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!sampleNode || selectedSamples.length) {
       setTraces([]);
       setTracesLoading(false);
@@ -144,7 +145,6 @@ export default function ApmTopologyPage() {
       setTracesLoading(false);
       return;
     }
-    let active = true;
     setTracesLoading(true);
     getTraces({
       service_namespace: sampleNode.service_namespace,
@@ -155,18 +155,9 @@ export default function ApmTopologyPage() {
       min_duration_ms: slice.min_duration_ms,
       limit: 5,
     })
-      .then((page) => {
-        if (active) setTraces(page.items);
-      })
-      .catch(() => {
-        if (active) setTraces([]);
-      })
-      .finally(() => {
-        if (active) setTracesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((page) => { setTraces(page.items); }))
+      .catch(guard(() => { setTraces([]); }))
+      .finally(guard(() => { setTracesLoading(false); }));
   }, [getTraces, range.endedAt, range.startedAt, sampleNode, selectedSamples.length, slice.min_duration_ms]);
 
   return (

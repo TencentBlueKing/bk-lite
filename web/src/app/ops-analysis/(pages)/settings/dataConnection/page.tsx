@@ -1,10 +1,12 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import type { TablePaginationConfig } from 'antd/es/table';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useState } from 'react';
+import { useSettingsList } from '../useSettingsList';
 import OperateModal from './operateModal';
 import PermissionWrapper from '@/components/permission';
-import { Button, message, Modal, Switch } from 'antd';
+import { message, Modal, Switch } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import OpsAnalysisSettingsListShell from '@/app/ops-analysis/components/ops-analysis-settings-list-shell';
 import { useTranslation } from '@/utils/i18n';
@@ -22,72 +24,23 @@ const DataConnectionPage: React.FC = () => {
     testDataConnection,
     getDataConnectionReferences,
   } = useDataConnectionApi();
-  const [searchKey, setSearchKey] = useState('');
-  const [searchValue, setSearchValue] = useState('');
-  const [filteredList, setFilteredList] = useState<DataConnectionItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const { listProps, reload, setRows, confirmDelete } = useSettingsList<DataConnectionItem>({
+    list: getDataConnectionList,
+    resource: 'dataConnection',
+    searchField: 'search',
+    remove: deleteDataConnection,
+    deleteError: 'dataConnection.operationFailed',
+  });
   const [testingId, setTestingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
   const [currentRow, setCurrentRow] = useState<DataConnectionItem | undefined>();
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
 
   const typeLabels: Record<string, string> = {
     mysql: 'MySQL',
     postgresql: 'PostgreSQL',
     rest_api: 'REST API',
     elasticsearch: 'Elasticsearch',
-  };
-
-  const fetchList = async (
-    searchKeyParam?: string,
-    paginationParam?: { current?: number; pageSize?: number },
-  ) => {
-    try {
-      setLoading(true);
-      const currentPagination = paginationParam || pagination;
-      const params: any = {
-        page: currentPagination.current || pagination.current,
-        page_size: currentPagination.pageSize || pagination.pageSize,
-      };
-      const currentSearchKey =
-        searchKeyParam !== undefined ? searchKeyParam : searchKey;
-      if (currentSearchKey && currentSearchKey.trim()) {
-        params.search = currentSearchKey.trim();
-      }
-      const { items, count } = await getDataConnectionList(params);
-      if (items && Array.isArray(items)) {
-        setFilteredList(items);
-        setPagination((prev) => ({
-          ...prev,
-          current: currentPagination.current || prev.current,
-          pageSize: currentPagination.pageSize || prev.pageSize,
-          total: count || 0,
-        }));
-      }
-    } catch (error) {
-      console.error('获取连接库列表失败:', error);
-      setFilteredList([]);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchList();
-  }, [pagination.current, pagination.pageSize]);
-
-  const handleFilter = (value?: string) => {
-    const key = value !== undefined ? value : searchValue;
-    setSearchKey(key);
-    setSearchValue(key);
-    const newPagination = { current: 1, pageSize: pagination.pageSize };
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchList(key, newPagination);
   };
 
   const handleEdit = (type: 'add' | 'edit', row?: DataConnectionItem) => {
@@ -119,31 +72,7 @@ const DataConnectionPage: React.FC = () => {
       // 后端删除仍会 PROTECT，继续走确认即可
     }
 
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
-      onOk: async () => {
-        try {
-          await deleteDataConnection(row.id);
-          message.success(t('opsAnalysis.successfullyDeleted'));
-          if (pagination.current > 1 && filteredList.length === 1) {
-            setPagination((prev) => ({ ...prev, current: prev.current - 1 }));
-            fetchList(searchKey, {
-              current: pagination.current - 1,
-              pageSize: pagination.pageSize,
-            });
-          } else {
-            fetchList();
-          }
-        } catch (error: any) {
-          message.error(error?.message || t('dataConnection.operationFailed'));
-        }
-      },
-    });
+    confirmDelete(row);
   };
 
   const handleToggleActive = async (
@@ -153,7 +82,7 @@ const DataConnectionPage: React.FC = () => {
     try {
       setTogglingId(row.id);
       await updateDataConnection(row.id, { is_active: checked });
-      setFilteredList((prev) =>
+      setRows((prev) =>
         prev.map((item) =>
           item.id === row.id ? { ...item, is_active: checked } : item,
         ),
@@ -178,51 +107,24 @@ const DataConnectionPage: React.FC = () => {
     }
   };
 
-  const handleTableChange = (pg: TablePaginationConfig) => {
-    const newPagination = {
-      current: pg.current || 1,
-      pageSize: pg.pageSize || 20,
-    };
-    setPagination((prev) => ({
-      ...prev,
-      ...newPagination,
-    }));
-    fetchList(undefined, newPagination);
-  };
-
   const columns = [
-    {
-      title: t('dataConnection.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('dataConnection.name'), {
       width: 180,
-    },
-    {
-      title: t('dataConnection.type'),
-      dataIndex: 'connection_type',
-      key: 'connection_type',
+    }),
+    tableColumn('connection_type', t('dataConnection.type'), {
       width: 140,
       render: (value: string) => typeLabels[value] || value || '-',
-    },
-    {
-      title: t('dataConnection.endpoint'),
-      dataIndex: 'endpoint_summary',
-      key: 'endpoint_summary',
+    }),
+    tableColumn('endpoint_summary', t('dataConnection.endpoint'), {
       width: 220,
       ellipsis: true,
       render: (value: string) => value || '-',
-    },
-    {
-      title: t('dataConnection.references'),
-      dataIndex: 'reference_count',
-      key: 'reference_count',
+    }),
+    tableColumn('reference_count', t('dataConnection.references'), {
       width: 100,
       render: (value: number) => value ?? 0,
-    },
-    {
-      title: t('dataConnection.enabled'),
-      dataIndex: 'is_active',
-      key: 'is_active',
+    }),
+    tableColumn('is_active', t('dataConnection.enabled'), {
       width: 100,
       render: (value: boolean, row: DataConnectionItem) => (
         <PermissionWrapper requiredPermissions={['Edit']}>
@@ -235,22 +137,16 @@ const DataConnectionPage: React.FC = () => {
           />
         </PermissionWrapper>
       ),
-    },
-    {
-      title: t('dataConnection.describe'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    tableColumn('description', t('dataConnection.describe'), {
       width: 200,
       ellipsis: true,
       render: (value: string) => value || '-',
-    },
-    {
-      title: t('dataConnection.createdTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('dataConnection.createdTime'), {
       width: 180,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'operation',
@@ -258,36 +154,30 @@ const DataConnectionPage: React.FC = () => {
       fixed: 'right' as const,
       render: (_: unknown, row: DataConnectionItem) => (
         <div className="space-x-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              loading={testingId === row.id}
-              disabled={testingId !== null && testingId !== row.id}
-              onClick={() => handleTest(row)}
-            >
-              {t('dataSource.testConnection')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() => handleDelete(row)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            loading={testingId === row.id}
+            disabled={testingId !== null && testingId !== row.id}
+            onClick={() => handleTest(row)}
+          >
+            {t('dataSource.testConnection')}
+          </PermissionButton>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            onClick={() => handleEdit('edit', row)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Delete"
+            type="link"
+            size="small"
+            danger
+            onClick={() => handleDelete(row)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </div>
       ),
     },
@@ -297,28 +187,18 @@ const DataConnectionPage: React.FC = () => {
     <OpsAnalysisSettingsListShell
       introTitle={t('dataConnection.introTitle')}
       introDescription={t('dataConnection.introMsg')}
-      searchValue={searchValue}
+      {...listProps}
       searchPlaceholder={t('common.search')}
-      onSearchValueChange={setSearchValue}
-      onSearch={(value) => handleFilter(value)}
-      onSearchClear={() => handleFilter('')}
       actions={(
-        <PermissionWrapper requiredPermissions={['Add']}>
-          <Button
-            type="primary"
-            icon={<PlusOutlined />}
-            onClick={() => handleEdit('add')}
-          >
-            {t('common.new')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Add"
+          type="primary"
+          icon={<PlusOutlined />}
+          onClick={() => handleEdit('add')}
+        >
+          {t('common.new')}
+        </PermissionButton>
       )}
       columns={columns}
-      dataSource={filteredList}
-      rowKey="id"
-      pagination={pagination}
-      tableLoading={loading}
-      tableProps={{ onChange: handleTableChange }}
       modal={(
         <OperateModal
           open={modalVisible}
@@ -326,7 +206,7 @@ const DataConnectionPage: React.FC = () => {
           onClose={() => setModalVisible(false)}
           onSuccess={() => {
             setModalVisible(false);
-            fetchList();
+            reload();
           }}
         />
       )}

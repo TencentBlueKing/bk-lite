@@ -1,26 +1,20 @@
 import type { DatasourceItem, ParamItem } from '@/app/ops-analysis/types/dataSource';
 import type {
-  FilterBindings,
-  FilterValue,
   UnifiedFilterDefinition,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
 import type {
   ReportSection,
   ReportViewSets,
 } from '@/app/ops-analysis/types/report';
-import { validateDateRangeValue } from './dateRange';
 import { isChartTypeSupportedOnSurface } from './chartTypeSurface';
 import { normalizeStoredFilterDefinitions } from './unifiedFilterState';
-import { findReusableFilterDefinition } from './scanUnifiedFilterParams';
+import { buildCanvasFilterDefinitions } from './buildCanvasFilterDefinitions';
 import {
   bindDiscoveredQueryRefs,
-  buildDefaultFilterBindings,
   discoverFollowedFilterParams,
-  preserveUnfollowedFilterBindings,
 } from './widgetDataTransform';
-import { rewriteParamQueryRefs } from './optionsQueryParamRefs';
+import { canvasFilterSource, createCanvasFilterSync } from './canvasFilterSource';
 import { sanitizeComponentSwitchParams } from './componentParamSwitch';
 import { logStringParamMigrationWarnings } from './stringParamMultipleMigrate';
 
@@ -214,26 +208,6 @@ export const reorderReportSection = (
   return { ...viewSets, sections };
 };
 
-const resolveSectionDataSource = (
-  dataSourceId: WidgetConfig['dataSource'],
-  dataSources: DatasourceItem[],
-) => {
-  if (dataSourceId === undefined) return undefined;
-  const id = typeof dataSourceId === 'string' ? parseInt(dataSourceId, 10) : dataSourceId;
-  return dataSources.find((source) => source.id === id);
-};
-
-const resolveSectionBindableParams = (
-  valueConfig: WidgetConfig,
-  dataSource?: DatasourceItem,
-) => {
-  const widgetParams = valueConfig.dataSourceParams;
-  if (Array.isArray(widgetParams) && widgetParams.length > 0) {
-    return widgetParams;
-  }
-  return dataSource?.params;
-};
-
 export const buildFiltersFromReportSections = (
   sections: ReportSection[],
   previousDefinitions: UnifiedFilterDefinition[],
@@ -241,75 +215,16 @@ export const buildFiltersFromReportSections = (
   confirmedSectionId?: string,
 ): UnifiedFilterDefinition[] => {
   const discoveredParams = discoverFollowedFilterParams(
-    sections.map((section) => {
-      const dataSource = resolveSectionDataSource(section.valueConfig.dataSource, dataSources);
-      const rawId = section.valueConfig.dataSource;
-      const normalizedId = typeof rawId === 'string' ? parseInt(rawId, 10) : rawId;
-      const dataSourceId = typeof normalizedId === 'number' && Number.isFinite(normalizedId)
-        ? normalizedId
-        : undefined;
-      return {
-        confirmed: section.id === confirmedSectionId,
-        params: resolveSectionBindableParams(section.valueConfig, dataSource),
-        filterBindings: section.valueConfig.filterBindings,
-        sourceLabel: dataSource?.name || dataSource?.rest_api,
-        dataSourceId,
-        catalogParams: dataSource?.params,
-      };
-    }),
+    sections.map((section) =>
+      canvasFilterSource('report', section.valueConfig, dataSources, section.id === confirmedSectionId),
+    ),
     previousDefinitions,
   );
 
-  const maxExistingOrder = previousDefinitions.reduce(
-    (maxOrder, definition) => Math.max(maxOrder, definition.order ?? -1),
-    -1,
+  return bindDiscoveredQueryRefs(
+    buildCanvasFilterDefinitions(discoveredParams, previousDefinitions),
+    discoveredParams,
   );
-  let nextOrder = maxExistingOrder + 1;
-
-  return bindDiscoveredQueryRefs(Array.from(discoveredParams.entries())
-    .map(([id, param]) => {
-      const existing = findReusableFilterDefinition(previousDefinitions, {
-        id,
-        key: param.name,
-        type: param.type,
-        inputConfig: param.inputConfig,
-        inputMode: param.inputMode,
-      });
-
-      let defaultValue: FilterValue | undefined = existing?.defaultValue;
-      if (defaultValue === undefined && param.value !== undefined && param.value !== null) {
-        defaultValue =
-          param.type === 'timeRange' && typeof param.value === 'number'
-            ? { selectValue: param.value }
-            : (param.value as FilterValue);
-      }
-      if (defaultValue === undefined) {
-        defaultValue = null;
-      }
-      if (param.type === 'dateRange') {
-        defaultValue = validateDateRangeValue(defaultValue).valid && defaultValue !== null
-          ? { ...(defaultValue as DateRangeValue) }
-          : null;
-      }
-
-      return {
-        id,
-        key: param.name,
-        name: existing?.name || param.suggestedName || param.alias_name || param.name,
-        type: param.type,
-        defaultValue,
-        order: existing?.order ?? nextOrder++,
-        enabled: existing?.enabled ?? true,
-        inputMode: existing?.inputMode,
-        options: existing?.options,
-        inputConfig: existing?.inputConfig ?? param.inputConfig,
-      };
-    })
-    .sort((left, right) => {
-      const orderDiff = (left.order ?? 0) - (right.order ?? 0);
-      if (orderDiff !== 0) return orderDiff;
-      return left.id.localeCompare(right.id);
-    }), discoveredParams);
 };
 
 export const syncReportFiltersFromSections = (
@@ -323,36 +238,10 @@ export const syncReportFiltersFromSections = (
     dataSources,
     confirmedSectionId,
   );
-  const allowedIds = new Set(filters.map((definition) => definition.id));
+  const sync = createCanvasFilterSync('report', filters, dataSources);
   const sections = viewSets.sections.map((section) => {
-    const rewrittenParams = rewriteParamQueryRefs(section.valueConfig.dataSourceParams, allowedIds);
-    const paramsChanged = rewrittenParams !== section.valueConfig.dataSourceParams;
-    const dataSource = resolveSectionDataSource(section.valueConfig.dataSource, dataSources);
-    const params = resolveSectionBindableParams(section.valueConfig, dataSource);
-    const nextBindings = Object.entries(
-      buildDefaultFilterBindings(params, filters, section.valueConfig.filterBindings) || {},
-    ).reduce<FilterBindings>((bindings, [filterId, enabled]) => {
-      if (allowedIds.has(filterId)) {
-        bindings[filterId] = enabled;
-      }
-      return bindings;
-    }, {});
-    const filterBindings = preserveUnfollowedFilterBindings(section.valueConfig.filterBindings, params, nextBindings);
-    if (
-      !paramsChanged
-      && JSON.stringify(section.valueConfig.filterBindings ?? {}) ===
-      JSON.stringify(filterBindings ?? {})
-    ) {
-      return section;
-    }
-    return {
-      ...section,
-      valueConfig: {
-        ...section.valueConfig,
-        ...(paramsChanged ? { dataSourceParams: rewrittenParams } : {}),
-        filterBindings,
-      },
-    };
+    const valueConfig = sync(section.valueConfig);
+    return valueConfig === section.valueConfig ? section : { ...section, valueConfig };
   });
 
   return {

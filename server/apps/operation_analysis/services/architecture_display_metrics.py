@@ -1,15 +1,14 @@
 from rest_framework.exceptions import ValidationError
 
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.core.logger import operation_analysis_logger as logger
 from apps.core.logger import safe_exception_info
-from apps.monitor.services.display_metric_snapshot import DISPLAY_METRICS_INSTANCE_CAP
 from apps.operation_analysis.common.get_nats_source_data import build_nats_user_info
 from apps.operation_analysis.services.architecture_node_status import MAX_INST_UUIDS, _normalize_inst_uuids
 from apps.operation_analysis.services.monitor_batches import chunks
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.rpc.cmdb import CMDB
 from apps.rpc.monitor import Monitor
+from apps.rpc.topology_limits import DISPLAY_METRICS_INSTANCE_CAP, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 
 _CMDB_CHUNK = NETWORK_STATUS_TOPOLOGY_MAX_NODES
 

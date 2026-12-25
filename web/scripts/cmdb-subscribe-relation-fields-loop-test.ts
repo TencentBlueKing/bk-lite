@@ -20,10 +20,6 @@ const subscriptionFormPath = resolve(
   here,
   '../src/app/cmdb/components/subscription/subscriptionRuleForm.tsx',
 );
-const drawerFormPath = resolve(
-  here,
-  '../src/app/cmdb/components/cmdb-subscription-drawer/subscriptionRuleForm.tsx',
-);
 
 const REPRO_COPY = {
   menu: ['资产', '基础信息'],
@@ -116,9 +112,7 @@ async function main() {
   );
 
   const subscriptionSource = readFileSync(subscriptionFormPath, 'utf8');
-  const drawerSource = readFileSync(drawerFormPath, 'utf8');
   assertFormUsesSharedPrune(subscriptionSource, 'subscription/subscriptionRuleForm');
-  assertFormUsesSharedPrune(drawerSource, 'cmdb-subscription-drawer/subscriptionRuleForm');
 
   const utilSource = readFileSync(utilPath, 'utf8');
   assert.match(utilSource, /export function pruneRelationFieldsCache/, '必须导出 pruneRelationFieldsCache');

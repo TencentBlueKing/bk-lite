@@ -1,6 +1,9 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmAssignModal from './assignModal';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -143,7 +146,7 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
   const logInvolved = Boolean(sourcePreview?.log_involved) || logFromRows;
   const sourceInvolved = monitorInvolved || logInvolved;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!closeVisible || from !== 'alarm' || !idList.length) {
       return;
     }
@@ -153,28 +156,12 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
       setPreviewLoading(false);
       return;
     }
-    let cancelled = false;
     setSourcePreview(null);
     setPreviewLoading(true);
     previewSourceClose(idList.map(String))
-      .then((data) => {
-        if (!cancelled) {
-          setSourcePreview(data || {});
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setSourcePreview({});
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setPreviewLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((data) => { setSourcePreview(data || {}); }))
+      .catch(guard(() => { setSourcePreview({}); }))
+      .finally(guard(() => { setPreviewLoading(false); }));
   }, [closeVisible, from, idList.join(','), monitorFromRows, logFromRows]);
 
   const resetCloseModal = () => {
@@ -290,12 +277,9 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
       return;
     }
     const fromLabel = `${from === 'alarm' ? t('alarms.alert') : t('alarms.incident')}`;
-    Modal.confirm({
+    confirmCentered(t, {
       title: `${t(`alarms.${type}`)}${fromLabel}`,
       content: `${t('common.confirm')}${t(`alarms.${type}`)}${fromLabel}？`,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         const fallback = `${t(`alarms.${type}`)}${t(`alarms.alert`)}${t('alarmCommon.partialFailure')}`;
         try {
@@ -435,17 +419,15 @@ const AlarmAction: React.FC<AlarmActionProps> = ({
     return {
       key: idx.toString(),
       label: (
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button
-            type="text"
-            size="small"
-            disabled={disabled}
-            onClick={() => handleOperate(type)}
-            className="w-full text-left"
-          >
-            {t(`alarms.${type}`)}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit"
+          type="text"
+          size="small"
+          disabled={disabled}
+          onClick={() => handleOperate(type)}
+          className="w-full text-left"
+        >
+          {t(`alarms.${type}`)}
+        </PermissionButton>
       ),
     };
   });

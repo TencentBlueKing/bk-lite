@@ -155,3 +155,20 @@ async def test_new_object_failure_is_best_effort_and_does_not_break_collection()
     assert out["success"] is True                       # 整次采集仍成功
     assert out["result"]["hwcloud_ecs"][0]["resource_id"] == "ecs-001"  # 存量不受影响
     assert out["result"]["hwcloud_vpc"] == [] and out["result"]["hwcloud_evs"] == []
+
+
+@pytest.mark.parametrize("region,expected", [(None, "cn-north-4"), ("", "cn-north-4"), (0, "0"), ("cn-other", "cn-other")])
+def test_vpc_labels_keep_model_order_zero_false_and_region_fallback(region, expected):
+    manager = _make_manager()
+    source = {"resource_id": 0, "region": region, "is_default": False, "cidr": None, "extra": "ignored"}
+    with patch.object(manager, "_fetch", return_value=[source]) as fetch:
+        result = manager.get_vpc()
+    fetch.assert_called_once_with("list_vpcs")
+    assert list(result[0].items()) == [
+        ("resource_name", ""),
+        ("resource_id", "0"),
+        ("status", ""),
+        ("cidr", ""),
+        ("is_default", "False"),
+        ("region", expected),
+    ]

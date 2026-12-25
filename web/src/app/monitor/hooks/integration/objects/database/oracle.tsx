@@ -1,10 +1,5 @@
-export const useOracleConfig = () => {
-  return {
-    instance_type: 'oracle',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Oracle-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useOracleConfig = basicObjectConfig('oracle', {
+  'Oracle-Exporter': 'exporter',
+});

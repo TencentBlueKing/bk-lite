@@ -1,14 +1,11 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Tabs } from 'antd';
-import useMonitorApi from '@/app/monitor/api';
+import { useDatabaseAlerts } from '../../common/use-database-alerts';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
-import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
-import { overviewHostAlertParams } from '../../host/layered/host-alert-list';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
-import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import type { PreparedSummaryCard } from '../../common/simple-dashboard-core';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import layered from '../../host/layered/layered.module.scss';
@@ -59,34 +56,8 @@ export default function RedisCategoryLayout({
   metricMap
 }: RedisCategoryLayoutProps) {
   const { t } = useDashboardText();
-  const { getMonitorAlert } = useMonitorApi();
   const text = (key: RedisCategoryCopyKey) => redisCategoryText(t, key);
   const [tab, setTab] = useState<RedisContentTab>('overview');
-  const [alertCount, setAlertCount] = useState<number | null>(null);
-  const [alertEvents, setAlertEvents] = useState<HostAlertRailEvent[]>([]);
-  const [eventsPhase, setEventsPhase] = useState<'loading' | 'ready'>('loading');
-  const eventsScopeRef = useRef<string | null>(null);
-  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
-  const alertDrawerOpenRef = useRef(false);
-  alertDrawerOpenRef.current = alertDrawerOpen;
-  const [alertRefreshKey, setAlertRefreshKey] = useState(0);
-  const [focusAlertId, setFocusAlertId] = useState('');
-  const instanceKey = String(instanceId || '');
-  const [seenInstance, setSeenInstance] = useState(instanceKey);
-  if (instanceKey !== seenInstance) {
-    setSeenInstance(instanceKey);
-    setAlertCount(null);
-    setAlertEvents([]);
-    setFocusAlertId('');
-  }
-  const chartWindow = useMemo(
-    () => selectProChartWindow(timeValues, queryTimeRange),
-    [queryTimeRange, timeValues]
-  );
-  const chartWindowKey = chartWindow ? `${chartWindow.startSec}|${chartWindow.endSec}` : '';
-  const eventsScope = `${instanceKey}|${
-    chartWindow ? Math.round(chartWindow.endSec - chartWindow.startSec) : ''
-  }`;
   const kpiLoading = (loading && pendingMetricNames.size === 0)
     || summaryCards.some((card) => pendingMetricNames.has(card.card.metric));
   const booting = loading && pendingMetricNames.size === 0;
@@ -96,56 +67,21 @@ export default function RedisCategoryLayout({
     booting
   });
   const showCluster = redisArchitectureView({
-    instanceKey,
+    instanceKey: String(instanceId || ''),
     metricMap,
     pending: pendingMetricNames,
     booting
   }).kind === 'cluster';
-  const openAlerts = useCallback(() => {
-    setFocusAlertId('');
-    setAlertDrawerOpen(true);
-    setAlertRefreshKey((key) => key + 1);
-  }, []);
   const visibleTabs = TABS.filter((item) => item.key !== 'cluster' || showCluster);
   const activeTab = visibleTabs.some((item) => item.key === tab) ? tab : 'overview';
 
-  useEffect(() => {
-    if (eventsScopeRef.current === eventsScope) return;
-    const first = eventsScopeRef.current == null;
-    eventsScopeRef.current = eventsScope;
-    if (first) return;
-    setAlertEvents([]);
-    setEventsPhase('loading');
-  }, [eventsScope]);
-
-  useEffect(() => {
-    if (tab !== 'overview') return undefined;
-    if (!instanceKey) {
-      setAlertCount(null);
-      setAlertEvents([]);
-      setEventsPhase('ready');
-      return undefined;
-    }
-    let active = true;
-    getMonitorAlert(overviewHostAlertParams(instanceKey))
-      .then((data) => {
-        if (!active) return;
-        setAlertEvents(hostAlertRailEvents(data?.results));
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) {
-          setAlertCount(typeof data?.count === 'number' ? data.count : 0);
-        }
-      })
-      .catch(() => {
-        if (!active) return;
-        setAlertEvents([]);
-        setEventsPhase('ready');
-        if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [chartWindowKey, getMonitorAlert, instanceKey, tab]);
+  const alerts = useDatabaseAlerts({
+    instanceId,
+    tab,
+    timeValues,
+    queryTimeRange,
+    clearSelectionOnInstanceChange: true
+  });
 
   useEffect(() => {
     if (tab === 'cluster' && !showCluster) setTab('overview');
@@ -160,7 +96,7 @@ export default function RedisCategoryLayout({
       <div
         className={layered.root}
         data-redis-pro="category"
-        data-redis-alert-count={alertCount ?? undefined}
+        data-redis-alert-count={alerts.overview.alertCount ?? undefined}
         data-redis-replication-mode={replicationMode}
         data-redis-cluster-tab={showCluster ? 'show' : 'hide'}
       >
@@ -198,16 +134,8 @@ export default function RedisCategoryLayout({
               loading={kpiLoading}
               metricMap={metricMap}
               pendingMetricNames={pendingMetricNames}
-              alertCount={alertCount}
-              alertsOpen={alertDrawerOpen}
-              alertEvents={alertEvents}
-              eventsLoading={eventsPhase === 'loading'}
-              onOpenAlerts={openAlerts}
-              onFocusAlert={(alertId) => {
-                setFocusAlertId(alertId);
-                setAlertDrawerOpen(true);
-                setAlertRefreshKey((key) => key + 1);
-              }}
+              {...alerts.overview}
+              eventsLoading={alerts.eventsLoading}
               onOpen={(next) => setTab(topicTab(next))}
             />
           ) : null}
@@ -233,13 +161,8 @@ export default function RedisCategoryLayout({
           ) : null}
         </div>
         <HostAlertDrawer
-          open={alertDrawerOpen}
-          refreshKey={alertRefreshKey}
-          instanceId={instanceKey}
+          {...alerts.drawer}
           monitorObjectId={monitorObjectId}
-          focusAlertId={focusAlertId}
-          onClose={() => setAlertDrawerOpen(false)}
-          onCount={setAlertCount}
           title={text('alertTitle')}
           footerHint={text('alertFooter')}
           emptyCopy={text('alertEmpty')}

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useRouter, useSearchParams } from 'next/navigation';
 import useMonitorApi from '@/app/monitor/api';
 import { DashboardShell } from '../common/dashboard-components';
@@ -100,17 +101,11 @@ export default function HostDashboardPage() {
     enabled: categorySystem,
     queries: HOST_GPU_ENTITY_QUERIES
   });
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     resolveHostProcessMetricsTarget({
       getMonitorObject: (params) => apiRef.current.getMonitorObject(params),
       getMonitorPlugin: (params) => apiRef.current.getMonitorPlugin(params)
-    }).then((target) => {
-      if (active) setProcessReady(Boolean(target));
-    });
-    return () => {
-      active = false;
-    };
+    }).then(guard((target) => { setProcessReady(Boolean(target)); }));
   }, [monitorObjectId]);
 
   const onLayoutChange = (mode: string) => {

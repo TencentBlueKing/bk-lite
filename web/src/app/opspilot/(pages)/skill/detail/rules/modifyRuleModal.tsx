@@ -4,6 +4,7 @@ import React, { useRef, useState, useEffect } from 'react';
 import { Form, Input, Select, Button, Space, Row, Col, message } from 'antd';
 import { MinusCircleFilled, PlusOutlined } from '@ant-design/icons';
 import { useSearchParams } from 'next/navigation';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import styles from './index.module.scss';
 import OperateModal from '@/components/operate-modal';
@@ -112,18 +113,10 @@ const ModifyRuleModal: React.FC<ModifyRuleModalProps> = ({ visible, onCancel, on
           action: 0
         }}
       >
-        <Form.Item
-          name="name"
-          label={t('common.name')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="name" label={t('common.name')} rules={required(t('common.inputRequired'))}>
           <Input />
         </Form.Item>
-        <Form.Item
-          name="description"
-          label={t('skill.rules.description')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="description" label={t('skill.rules.description')} rules={required(t('common.inputRequired'))}>
           <Input.TextArea rows={4} />
         </Form.Item>
 
@@ -158,20 +151,12 @@ const ModifyRuleModal: React.FC<ModifyRuleModalProps> = ({ visible, onCancel, on
                             align="baseline"
                             className={`flex items-center relative ${styles.conditionRow}`}
                           >
-                            <Form.Item
-                              {...restField}
-                              name={[name, 'obj']}
-                              rules={[{ required: true, message: t('common.inputRequired') }]}
-                            >
+                            <Form.Item {...restField} name={[name, 'obj']} rules={required(t('common.inputRequired'))}>
                               <Select style={{ width: '100px' }} defaultValue="user" placeholder={`${t('skill.rules.questioner')}`}>
                                 <Option value="user">User</Option>
                               </Select>
                             </Form.Item>
-                            <Form.Item
-                              {...restField}
-                              name={[name, 'type']}
-                              rules={[{ required: true, message: t('common.inputRequired') }]}
-                            >
+                            <Form.Item {...restField} name={[name, 'type']} rules={required(t('common.inputRequired'))}>
                               <Select style={{ width: '150px' }} defaultValue="ding_talk" placeholder={`${t('common.inputMsg')}${t('skill.rules.type')}`}>
                                 <Option value="ding_talk">Ding Talk</Option>
                                 <Option value="enterprise_wechat">Enterprise Wechat</Option>
@@ -185,11 +170,7 @@ const ModifyRuleModal: React.FC<ModifyRuleModalProps> = ({ visible, onCancel, on
                                 <Option value="include">Include</Option>
                               </Select>
                             </Form.Item>
-                            <Form.Item
-                              {...restField}
-                              name={[name, 'value']}
-                              rules={[{ required: true, message: t('common.inputRequired') }]}
-                            >
+                            <Form.Item {...restField} name={[name, 'value']} rules={required(t('common.inputRequired'))}>
                               <Input className="w-30" placeholder={`${t('common.inputMsg')}${t('skill.rules.value')}`} />
                             </Form.Item>
                             <MinusCircleFilled
@@ -218,11 +199,7 @@ const ModifyRuleModal: React.FC<ModifyRuleModalProps> = ({ visible, onCancel, on
             </Button>
           </section>
         </Form.Item>
-        <Form.Item
-          name="action"
-          label={t('skill.rules.action')}
-          rules={[{ required: true, message: t('common.inputRequired') }]}
-        >
+        <Form.Item name="action" label={t('skill.rules.action')} rules={required(t('common.inputRequired'))}>
           <Select rootClassName='mb-5' placeholder={t('skill.rules.action')} className="w-full" defaultValue={0}>
             <Option value={0}>Use defined prompt</Option>
           </Select>

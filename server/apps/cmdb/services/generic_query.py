@@ -13,6 +13,7 @@ from apps.cmdb.services.generic_query_limits import DETAIL_PAGE_SIZE_MAX, INSTAN
 from apps.cmdb.services.instance import InstanceManage
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.utils.condition_group import ConditionGroupError, parse_condition_group
+from apps.core.utils.generic_query_params import QueryError, QueryParams, filled, slice_distribution
 from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 
 INSTANCE_MODES = ("detail", "count", "distribution", "aggregate")
@@ -32,26 +33,11 @@ _ENUM_ATTR_TYPES = {"enum"}
 _NUMBER_ATTR_TYPES = {"int", "integer", "float", "number", "long", "double"}
 
 
-class GenericQueryError(Exception):
-    def __init__(self, message: str, *, status: str = "failed"):
-        super().__init__(message)
-        self.message = message
-        self.status = status
+class GenericQueryError(QueryError):
+    pass
 
 
-def _filled(value) -> bool:
-    if value is None or value == "":
-        return False
-    if isinstance(value, (list, dict)) and not value:
-        return False
-    return True
-
-
-def _reject_unused(mode: str, checks: list[tuple[Any, str, tuple[str, ...]]]) -> None:
-    """当前分析方式用不到、但请求里写了值的参数直接拒绝。空值视为没填。"""
-    blocked = [label for value, label, allowed in checks if mode not in allowed and _filled(value)]
-    if blocked:
-        raise GenericQueryError("当前分析方式不支持" + "、".join(blocked))
+_query = QueryParams(GenericQueryError)
 
 
 def ensure_payload_limit(data: Any) -> None:
@@ -74,7 +60,7 @@ def query_models(
     两个都填则分页。只填一边失败。不分页超过上限直接失败。
     """
     public = _public_model_rows(models, instance_counts, classification_id, model_ids)
-    window = _model_page(page, page_size)
+    window = _query.optional_page(page, page_size, DETAIL_PAGE_SIZE_MAX)
     if window is None:
         if len(public) > MODEL_LIST_MAX:
             raise GenericQueryError(f"模型超过 {MODEL_LIST_MAX} 条，请缩小范围或填写分页")
@@ -120,8 +106,8 @@ def query_instances(
 ) -> dict:
     if not str(model_id or "").strip():
         raise GenericQueryError("模型不能为空")
-    mode = _mode(analysis_mode, INSTANCE_MODES)
-    _reject_unused(
+    mode = _query.mode(analysis_mode, INSTANCE_MODES)
+    _query.reject_unused(
         mode,
         [
             (group_by, "分布属性", ("distribution",)),
@@ -130,22 +116,17 @@ def query_instances(
             (order_by if str(order_by or "").strip() else order_dir, "排序", ("detail", "distribution")),
         ],
     )
-    distribution_limit = _distribution_window(mode, page, page_size) if mode == "distribution" else None
+    distribution_limit = _query.distribution_limit(page, page_size, DETAIL_PAGE_SIZE_MAX) if mode == "distribution" else None
     if mode in {"count", "aggregate"}:
-        _parse_page(page, page_size, enabled=False)
+        _query.reject_paging(page, page_size)
     base_params = [{"field": "model_id", "type": "str=", "value": str(model_id)}]
     logic, condition_params = _attribute_filters(attr_types, filters)
     if mode == "detail":
-        field, desc = _resolve_sort(
-            order_by,
-            order_dir,
-            set(attr_types) | {"inst_name", "inst_uuid"},
-            empty=("inst_uuid", False),
-        )
+        field, desc = _query.checked_sort(order_by, order_dir, set(attr_types) | {"inst_name", "inst_uuid"}) or ("inst_uuid", False)
         _validate_sort_field(field)
         order_text = f"-{field}" if desc else field
         hidden = sensitive_hidden_keys(attr_types)
-        window = _model_page(page, page_size)
+        window = _query.optional_page(page, page_size, DETAIL_PAGE_SIZE_MAX)
         if window is None:
             _probe, total = _instance_page(
                 model_id,
@@ -223,14 +204,9 @@ def query_instances(
     items = _distribution_items(group_field, grouped_counts, group_labels)
     if distribution_limit is None:
         _ensure_groups(len(items))
-    field, desc = _resolve_sort(
-        order_by,
-        order_dir,
-        {group_field, "instance_count"},
-        empty=("instance_count", True),
-    )
+    field, desc = _query.checked_sort(order_by, order_dir, {group_field, "instance_count"}) or ("instance_count", True)
     items.sort(key=lambda item: (item.get(field) is None, item.get(field)), reverse=desc)
-    shown = _slice_distribution(items, distribution_limit)
+    shown = slice_distribution(items, distribution_limit)
     return _category_payload(shown)
 
 
@@ -249,9 +225,9 @@ def query_instance_value(
     page_size=None,
 ) -> dict:
     """一个数。聚合属性和聚合方式都空时是实例数，两个都填时是聚合值，只填一个失败。"""
-    if _filled(group_by):
+    if filled(group_by):
         raise GenericQueryError("当前查询不支持分布属性")
-    if _filled(order_by) or _filled(order_dir):
+    if filled(order_by) or filled(order_dir):
         raise GenericQueryError("当前查询不支持排序")
     if page not in (None, "") or page_size not in (None, ""):
         raise GenericQueryError("当前查询不支持分页")
@@ -275,13 +251,13 @@ def query_instance_value(
 
 def one_hop_query_plan(analysis_mode: str | None, page, page_size) -> dict:
     """定下图查询要取的那一块。明细按起点、终点名称翻页，分布按关联数取前几名。"""
-    mode = _mode(analysis_mode, ONE_HOP_MODES)
+    mode = _query.mode(analysis_mode, ONE_HOP_MODES)
     if mode == "count":
-        _parse_page(page, page_size, enabled=False)
+        _query.reject_paging(page, page_size)
         return {"part": "count"}
     if mode == "distribution":
-        return {"part": "distribution", "limit": _distribution_window(mode, page, page_size)}
-    window = _model_page(page, page_size)
+        return {"part": "distribution", "limit": _query.distribution_limit(page, page_size, DETAIL_PAGE_SIZE_MAX)}
+    window = _query.optional_page(page, page_size, DETAIL_PAGE_SIZE_MAX)
     if window is None:
         return {"part": "detail", "skip": 0, "limit": None}
     page_no, size = window
@@ -297,10 +273,10 @@ def query_one_hop_relations(
     association_names: dict | None = None,
 ) -> dict:
     """一跳关联：计数是对应关系条数，分布是每个起点的关联数量。"""
-    mode = _mode(analysis_mode, ONE_HOP_MODES)
-    distribution_limit = _distribution_window(mode, page, page_size) if mode == "distribution" else None
+    mode = _query.mode(analysis_mode, ONE_HOP_MODES)
+    distribution_limit = _query.distribution_limit(page, page_size, DETAIL_PAGE_SIZE_MAX) if mode == "distribution" else None
     if mode == "count":
-        _parse_page(page, page_size, enabled=False)
+        _query.reject_paging(page, page_size)
     graph_result = graph_result or {}
     pair_count = int(graph_result.get("pair_count") or 0)
     if mode == "count":
@@ -318,7 +294,7 @@ def query_one_hop_relations(
         if distribution_limit is None:
             _ensure_groups(total)
         items.sort(key=lambda item: (-(item.get("relation_count") or 0), item.get("start_uuid") or ""))
-        shown = items if "group_count" in graph_result else _slice_distribution(items, distribution_limit)
+        shown = items if "group_count" in graph_result else slice_distribution(items, distribution_limit)
         return _category_payload(shown)
     labels = {str(key): str(value or "") for key, value in (association_names or {}).items()}
     rows = [_one_hop_detail_row(item, labels) for item in graph_result.get("pairs") or []]
@@ -557,15 +533,6 @@ def _attr_kind(attr_types: dict[str, str], field: str) -> str:
     return "string"
 
 
-def _mode(value: str | None, allowed: tuple[str, ...]) -> str:
-    mode = str(value or "").strip()
-    if not mode:
-        raise GenericQueryError("分析方式不能为空")
-    if mode not in allowed:
-        raise GenericQueryError("分析方式不受支持")
-    return mode
-
-
 def _ensure_scan(scanned: int) -> None:
     if scanned > SCAN_INSTANCE_MAX:
         raise GenericQueryError(f"统计范围超过 {SCAN_INSTANCE_MAX} 个实例")
@@ -574,51 +541,6 @@ def _ensure_scan(scanned: int) -> None:
 def _ensure_groups(count: int) -> None:
     if count > STAT_GROUP_MAX:
         raise GenericQueryError(f"统计分组超过 {STAT_GROUP_MAX} 组")
-
-
-def _sort_request(order_by, order_dir) -> tuple[str, bool] | None:
-    """两个都空表示没指定排序。只填一个直接报错，不补另一个。"""
-    field = "" if order_by in (None, "") else str(order_by).strip()
-    direction = "" if order_dir in (None, "") else str(order_dir).strip()
-    if not field and not direction:
-        return None
-    if not field or not direction:
-        raise GenericQueryError("排序和排序方式必须同时填写")
-    if direction not in {"asc", "desc"}:
-        raise GenericQueryError("排序方式不受支持")
-    return field, direction == "desc"
-
-
-def _resolve_sort(order_by, order_dir, allowed: set[str], *, empty: tuple[str, bool]) -> tuple[str, bool]:
-    requested = _sort_request(order_by, order_dir)
-    if requested is None:
-        return empty
-    field, descending = requested
-    if field not in allowed:
-        raise GenericQueryError(f"不支持的排序字段: {field}")
-    return field, descending
-
-
-def _distribution_window(mode: str, page, page_size) -> int | None:
-    """分布不接受页码。返回条数空着表示全部，写了就取排序后的前几条。"""
-    del mode
-    if page not in (None, ""):
-        raise GenericQueryError("当前分析方式不支持页码")
-    return _distribution_return_limit(page_size)
-
-
-def _slice_distribution(items: list, limit: int | None) -> list:
-    return items if limit is None else items[:limit]
-
-
-def _distribution_return_limit(page_size) -> int | None:
-    """分布只看返回条数。页码不读。空条数表示全部，显式条数仍受每页上限约束。"""
-    if page_size in (None, ""):
-        return None
-    size = _as_int(page_size, "page_size")
-    if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
-        raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
-    return size
 
 
 def _collect_instance_pages(
@@ -672,31 +594,8 @@ def _instance_page(model_id, order_text, permission_map, condition_params, logic
     )
 
 
-def _model_page(page, page_size) -> tuple[int, int] | None:
-    """模型明细两个都空时返回全部。只填一个不补另一个。"""
-    if page in (None, "") and page_size in (None, ""):
-        return None
-    return _parse_page(page, page_size, enabled=True)
-
-
-def _parse_page(page, page_size, *, enabled: bool) -> tuple[int, int]:
-    if not enabled:
-        if page not in (None, "") or page_size not in (None, ""):
-            raise GenericQueryError("当前分析方式不支持分页")
-        return 1, DETAIL_PAGE_SIZE_MAX
-    if page in (None, "") or page_size in (None, ""):
-        raise GenericQueryError("页码和每页条数必须同时填写")
-    page_no = _as_int(page, "page")
-    size = _as_int(page_size, "page_size")
-    if page_no < 1:
-        raise GenericQueryError("page 必须大于 0")
-    if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
-        raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
-    return page_no, size
-
-
 def _page_payload(rows: list, page, page_size, *, count: int | None = None) -> dict:
-    page_no, size = _parse_page(page, page_size, enabled=True)
+    page_no, size = _query.page(page, page_size, DETAIL_PAGE_SIZE_MAX)
     total = len(rows) if count is None else count
     if count is None:
         start = (page_no - 1) * size
@@ -747,15 +646,6 @@ def _has_display_text(value) -> bool:
     if isinstance(value, str):
         return bool(value.strip())
     return bool(value)
-
-
-def _as_int(value, name: str) -> int:
-    try:
-        if isinstance(value, bool):
-            raise ValueError
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise GenericQueryError(f"{name} 必须是整数") from exc
 
 
 def _as_number(value):

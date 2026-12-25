@@ -6,8 +6,8 @@ from rest_framework.exceptions import PermissionDenied
 
 import nats_client
 from apps.operation_analysis.constants.constants import PERMISSION_DATASOURCE, PERMISSION_DIRECTORY
-from apps.operation_analysis.nats.auth import verify_dashboard_request, verify_module_data_request
 from apps.operation_analysis.services.directory_service import DictDirectoryService
+from apps.rpc.operation_analysis_auth import verify_dashboard_request, verify_module_data_request
 from apps.rpc.system_mgmt import SystemMgmt
 
 MAX_DASHBOARD_REQUIREMENTS = 64

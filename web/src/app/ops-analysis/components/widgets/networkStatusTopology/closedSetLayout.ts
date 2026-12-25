@@ -1,10 +1,10 @@
-import { layoutNetworkTopology } from '@/app/cmdb/components/networkTopology';
+import { layoutNetworkTopology } from '@/components/network-topology';
 import type {
   NetworkTopologyLayoutMode,
   NetworkTopologyLayoutResult,
   NetworkTopologyLink,
   NetworkTopologyNode,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 
 const COMPONENT_GAP = 160;
 const ISLAND_GAP_X = 180;

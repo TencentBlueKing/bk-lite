@@ -10,6 +10,7 @@ import yaml
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import LLMSkill, SkillPackage, SkillTools
 from apps.opspilot.services.asset_tags import normalize_user_tags
 from apps.opspilot.services.skill_package.importer import SkillPackageImporter
@@ -746,12 +747,7 @@ def _package_label(binding: dict, row) -> str:
 
 def _package_binding(row: SkillPackage) -> dict:
     return {
-        "id": row.id,
-        "package_id": row.package_id,
-        "name": row.name,
-        "version": row.version,
-        "description": row.description,
-        "category": row.category,
+        **pick_attrs(row, "id", "package_id", "name", "version", "description", "category"),
         "required_tools": row.required_tools or [],
         "triggers": row.triggers or [],
     }

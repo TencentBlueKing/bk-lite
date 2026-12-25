@@ -15,8 +15,7 @@ from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.constants.monitor_object import MonitorObjConstants
 from apps.monitor.constants.plugin import PluginConstants
 from apps.monitor.models import CollectConfig, Metric, MonitorInstance, MonitorInstanceOrganization, MonitorObject, MonitorPlugin
-from apps.monitor.services.host_container_asset_ip import fill_missing_host_container_asset_ips
-from apps.monitor.services.list_asset_ip import present_list_asset_ips
+from apps.monitor.services.list_asset_ip import fill_missing_host_container_asset_ips, present_list_asset_ips
 from apps.monitor.services.monitor_object import MonitorObjectService
 from apps.monitor.utils.alert_name_variables import summary_facts_with_model_ip
 from apps.monitor.utils.dimension import parse_instance_id
@@ -1109,34 +1108,24 @@ class InstanceSearch:
             host_q |= Q(id__startswith=f"('{parts[0]}',")
         return host_q if matched else None
 
-    def get_objs(self):
+    def _filtered_instances(self):
         qs = self.qs.filter(
             monitor_object_id=self.monitor_obj.id,
             is_deleted=False,
             is_active=True,
         )
         qs = InstanceSearch.apply_keyword_search(qs, self.monitor_obj, self.query_data.get("name"))
-        qs = self._apply_process_filters(qs)
+        return self._apply_process_filters(qs)
 
-        # 去除重复，并按创建时间倒序，避免无 ORDER BY 时分页顺序漂移。
-        qs = order_monitor_instances(qs.distinct())
-
-        objs_map = {i.id: i for i in self._project_instance_identity(qs)}
-        return objs_map
+    def get_objs(self):
+        qs = order_monitor_instances(self._filtered_instances().distinct())
+        return {i.id: i for i in self._project_instance_identity(qs)}
 
     def get_objs_v2(self):
-        qs = self.qs.filter(
-            monitor_object_id=self.monitor_obj.id,
-            is_deleted=False,
-            is_active=True,
-        )
-        qs = InstanceSearch.apply_keyword_search(qs, self.monitor_obj, self.query_data.get("name"))
-        qs = self._apply_process_filters(qs)
+        qs = self._filtered_instances()
         from apps.monitor.services.collect_config_update import CollectConfigUpdateService
 
         qs = CollectConfigUpdateService.filter_instance_qs(qs, self.query_data)
-
-        # 去除重复，并按创建时间倒序，避免无 ORDER BY 时分页顺序漂移。
         qs = order_monitor_instances(qs.distinct())
         # 名称和可升级已经收窄。超过 500 仍拒绝，不截断。
         if str(self.query_data.get("chain_problem") or "").lower() in {"1", "true", "yes"}:

@@ -5,9 +5,11 @@
 """
 
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     CheckItem,
@@ -21,9 +23,7 @@ from apps.opspilot.models import (
 )
 from apps.opspilot.services.llm_context_budget import window_tokens_for_model_id
 from apps.opspilot.services.wiki import decision_service
-from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
-from apps.opspilot.services.wiki.cascade_service import cascade
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
+from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError, validate_frozen_generation_identity
 from apps.opspilot.services.wiki.material_build_queue_service import QUEUE_ITEM_TRIGGER
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
@@ -34,7 +34,7 @@ BUSY_MATERIAL_DELETE_STATUSES = frozenset({"queued", "parsing", "building"})
 
 def affected_pages(material):
     """返回引用了该资料的有效页面。"""
-    page_ids = list(PageEvidence.objects.filter(material=material).values_list("page_id", flat=True).distinct())
+    page_ids = PageEvidence.objects.filter(material=material).values("page_id")
     return list(KnowledgePage.objects.filter(id__in=page_ids, status="active").order_by("id"))
 
 
@@ -42,20 +42,9 @@ def _material_evidence_page_ids(material_id):
     return list(PageEvidence.objects.filter(material_id=material_id).values_list("page_id", flat=True).distinct().order_by("page_id"))
 
 
-def _material_evidence_pages(material, *, for_update=False):
-    page_ids = _material_evidence_page_ids(material.id)
-    pages = KnowledgePage.objects.filter(knowledge_base_id=material.knowledge_base_id, id__in=page_ids).order_by("id")
-    if for_update:
-        pages = pages.select_for_update()
-    return list(pages)
-
-
 def _page_impact_payload(page, reason):
     return {
-        "id": page.id,
-        "title": page.title,
-        "page_type": page.page_type,
-        "status": page.status,
+        **pick_attrs(page, "id", "title", "page_type", "status"),
         "reason": reason,
     }
 
@@ -64,33 +53,42 @@ def _version_impact_payload(version):
     if not version:
         return None
     return {
-        "id": version.id,
-        "content_hash": version.content_hash,
-        "content_locator": version.content_locator,
+        **pick_attrs(version, "id", "content_hash", "content_locator"),
         "created_at": version.created_at.isoformat() if version.created_at else None,
     }
 
 
-def _deletion_impact(pages, protected_page_ids):
-    """按「选中资料之外是否还有来源」划分删除影响。"""
-    active_pages = [page for page in pages if page.status == "active"]
-    archived_pages = [page for page in pages if page.status == "archived"]
-    will_lose_reason = "此页面唯一来源,删除后会变 source_invalid"
-    shared_reason = "此页面共享来源,删除后来源失效但页面保留"
-    archived_reason = "页面仍保持归档且可恢复，但被删除的资料来源将永久失去"
-    inactive_reason = "页面保持当前状态，但被删除的资料来源将永久失去"
-
-    def impact_reason(page):
+def _deletion_impact(knowledge_base_id, selected_sources):
+    """按选中集合外是否仍有来源划分删除影响，同一页面的多条证据只预览一次。"""
+    selected = PageEvidence.objects.filter(selected_sources).values("page_id")
+    remaining = PageEvidence.objects.filter(page_id=OuterRef("pk")).exclude(selected_sources)
+    pages = (
+        KnowledgePage.objects.filter(knowledge_base_id=knowledge_base_id, id__in=selected)
+        .only("title", "page_type", "status")
+        .annotate(has_other_source=Exists(remaining))
+        .order_by("id")
+    )
+    affected = []
+    will_be_source_invalid = []
+    shared_source_protected = []
+    archived_recoverable = []
+    for page in pages:
         if page.status == "archived":
-            return archived_reason
-        if page.status != "active":
-            return inactive_reason
-        return shared_reason if page.id in protected_page_ids else will_lose_reason
-
-    affected = [_page_impact_payload(page, impact_reason(page)) for page in pages]
-    will_be_source_invalid = [_page_impact_payload(page, will_lose_reason) for page in active_pages if page.id not in protected_page_ids]
-    shared_source_protected = [_page_impact_payload(page, shared_reason) for page in active_pages if page.id in protected_page_ids]
-    archived_recoverable = [_page_impact_payload(page, archived_reason) for page in archived_pages]
+            group = archived_recoverable
+            reason = "页面仍保持归档且可恢复，但被删除的资料来源将永久失去"
+        elif page.status != "active":
+            group = None
+            reason = "页面保持当前状态，但被删除的资料来源将永久失去"
+        elif page.has_other_source:
+            group = shared_source_protected
+            reason = "此页面共享来源,删除后来源失效但页面保留"
+        else:
+            group = will_be_source_invalid
+            reason = "此页面唯一来源,删除后会变 source_invalid"
+        item = _page_impact_payload(page, reason)
+        affected.append(item)
+        if group is not None:
+            group.append(item.copy())
     return {
         "affected_count": len(affected),
         "will_be_source_invalid_count": len(will_be_source_invalid),
@@ -105,15 +103,10 @@ def _deletion_impact(pages, protected_page_ids):
 
 def preview_material_deletion(material):
     """预览物理删除影响；归档页面可恢复，但被删资料来源不可恢复。"""
-    pages = _material_evidence_pages(material)
-    page_ids = [page.id for page in pages]
-    protected_page_ids = set(
-        PageEvidence.objects.filter(page_id__in=page_ids).exclude(material=material).values_list("page_id", flat=True).distinct()
-    )
     return {
         "material_id": material.id,
         "material_name": material.name,
-        **_deletion_impact(pages, protected_page_ids),
+        **_deletion_impact(material.knowledge_base_id, Q(material=material)),
     }
 
 
@@ -121,27 +114,12 @@ def preview_materials_deletion(materials):
     """预览批量删除。页面只在选中集合之外仍有来源时视为共享保护。"""
     ordered = list(materials)
     selected_ids = [material.id for material in ordered]
-    if not selected_ids:
-        return {
-            "material_ids": [],
-            "material_count": 0,
-            "materials": [],
-            **_deletion_impact([], set()),
-        }
-    knowledge_base_id = ordered[0].knowledge_base_id
-    page_ids = list(PageEvidence.objects.filter(material_id__in=selected_ids).values_list("page_id", flat=True).distinct())
-    pages = list(KnowledgePage.objects.filter(knowledge_base_id=knowledge_base_id, id__in=page_ids).order_by("id"))
-    protected_page_ids = set(
-        PageEvidence.objects.filter(page_id__in=[page.id for page in pages])
-        .exclude(material_id__in=selected_ids)
-        .values_list("page_id", flat=True)
-        .distinct()
-    )
+    knowledge_base_id = ordered[0].knowledge_base_id if ordered else None
     return {
         "material_ids": selected_ids,
         "material_count": len(selected_ids),
         "materials": [{"id": material.id, "name": material.name} for material in ordered],
-        **_deletion_impact(pages, protected_page_ids),
+        **_deletion_impact(knowledge_base_id, Q(material_id__in=selected_ids)),
     }
 
 
@@ -241,71 +219,6 @@ def _default_generator(
     ).strip()
 
 
-_GENERATION_IDENTITY_FIELDS = (
-    "base_generation_id",
-    "structure_revision_id",
-    "structure_version",
-    "structure_fingerprint",
-    "pipeline_version",
-    "source_fingerprints",
-    "classification_root_id",
-)
-
-
-def _validate_frozen_generation_identity(
-    knowledge_base,
-    frozen_identity,
-    *,
-    source_fingerprints,
-    classification_root_id=None,
-    context=None,
-):
-    from apps.opspilot.services.wiki.build_generation_service import PIPELINE_VERSION, BuildGenerationError
-
-    incomplete_sources = [
-        fingerprint
-        for fingerprint in source_fingerprints
-        if not fingerprint.get("material_version_id")
-        or not str(fingerprint.get("content_hash") or "").strip()
-        or not str(fingerprint.get("source_identity") or "").strip()
-    ]
-    if incomplete_sources:
-        raise BuildGenerationError(
-            "source_identity_incomplete",
-            "generation 更新任务缺少完整资料来源身份",
-            details={"source_fingerprints": incomplete_sources},
-        )
-    if frozen_identity is None:
-        return
-    if not isinstance(frozen_identity, dict):
-        raise ValueError("frozen_identity 必须为对象")
-    missing = [field for field in _GENERATION_IDENTITY_FIELDS if field not in frozen_identity]
-    if missing:
-        raise ValueError(f"generation task identity 缺少字段: {', '.join(missing)}")
-    revision = knowledge_base.active_structure_revision
-    expected = {
-        "base_generation_id": context.base_generation_id if context is not None else knowledge_base.active_generation_id,
-        "structure_revision_id": context.structure_revision_id if context is not None else getattr(revision, "pk", None),
-        "structure_version": context.structure_version if context is not None else getattr(revision, "revision_no", None),
-        "structure_fingerprint": context.structure_fingerprint if context is not None else getattr(revision, "fingerprint", ""),
-        "pipeline_version": context.pipeline_version if context is not None else PIPELINE_VERSION,
-        "source_fingerprints": list(source_fingerprints),
-        "classification_root_id": classification_root_id,
-    }
-    mismatches = {
-        field: {"expected": expected[field], "actual": frozen_identity.get(field)}
-        for field in _GENERATION_IDENTITY_FIELDS
-        if frozen_identity.get(field) != expected[field]
-    }
-    if mismatches:
-        raise BuildGenerationError(
-            "frozen_generation_identity_mismatch",
-            "任务固定身份与当前 generation 上下文不一致",
-            retryable=True,
-            details={"mismatches": mismatches},
-        )
-
-
 def _base_generation_members_for_material(context, material):
     page_ids = _material_evidence_page_ids(material.pk)
     if not page_ids:
@@ -318,47 +231,6 @@ def _base_generation_members_for_material(context, material):
         )
         .select_related("page", "page_version", "directory")
         .order_by("page_id")
-    )
-
-
-def _generation_body_candidate(page, member, material, build, context, candidate_body, operator):
-    from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError, material_fingerprint
-    from apps.opspilot.services.wiki.candidate_adapter_contract import CandidateParticipant, DjangoKnowledgeCandidateAdapter, body_conflict_key
-    from apps.opspilot.services.wiki.decision_service import build_participants_from_page_evidence
-
-    participants = []
-    for item in build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=material_fingerprint(material),
-    ):
-        material_id = item.get("material_id")
-        content_hash = str(item.get("content_hash") or "").strip()
-        if type(material_id) is not int or material_id <= 0 or not content_hash:
-            raise BuildGenerationError(
-                "source_identity_incomplete",
-                "human/mixed 正文候选缺少完整来源身份",
-                details={"page_id": page.pk, "participant": item},
-            )
-        participants.append(
-            CandidateParticipant(
-                material_id=material_id,
-                content_hash=content_hash,
-            )
-        )
-    conflict = body_conflict_key(
-        knowledge_base_id=page.knowledge_base_id,
-        page_id=page.pk,
-        locked_current_version_id=member.page_version_id,
-        content_contract_fingerprint=context.structure_fingerprint,
-        participants=participants,
-    )
-    return DjangoKnowledgeCandidateAdapter().create_body_conflict(
-        conflict_key=conflict,
-        candidate_body=candidate_body,
-        build_record_id=build.pk,
-        generation_id=context.candidate_generation_id,
-        reason="资料更新产生了不同知识结论，保持当前正文并等待人工决策",
-        created_by=operator or "",
     )
 
 
@@ -377,13 +249,13 @@ def _propose_update_generation(
         fail_build_generation,
         finalize_build_generation,
         material_fingerprint,
+        replay_body_conflict,
         stage_ai_page,
+        stage_body_candidate,
     )
-    from apps.opspilot.services.wiki.build_service import _canonical_title, _invoke_llm
-    from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
+    from apps.opspilot.services.wiki.build_service import _invoke_llm
     from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
-    from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
-    from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
+    from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, material_overview_hook, save_published_build
 
     kb = WikiKnowledgeBase.objects.select_related("active_structure_revision").get(pk=material.knowledge_base_id)
     material = Material.objects.select_related("current_version", "knowledge_base").get(pk=material.pk, knowledge_base=kb)
@@ -391,7 +263,7 @@ def _propose_update_generation(
     source_fingerprints = [frozen_material_fingerprint]
     if frozen_identity is not None:
         classification_root_id = frozen_identity.get("classification_root_id")
-    _validate_frozen_generation_identity(
+    validate_frozen_generation_identity(
         kb,
         frozen_identity,
         source_fingerprints=source_fingerprints,
@@ -420,7 +292,7 @@ def _propose_update_generation(
             source_fingerprints=source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,
@@ -433,7 +305,6 @@ def _propose_update_generation(
         page_actions = []
         directory_trace = []
         evidence_records = []
-        pending_material_ids_by_page = {}
         enrichment_page_ids = set()
         source_trace = {"page_actions": []}
         for member in _base_generation_members_for_material(context, material):
@@ -488,16 +359,8 @@ def _propose_update_generation(
                 )
                 enrichment_page_ids.add(staged.page_id)
                 action = "updated" if staged.action == "update" else "unchanged"
-                counts[action] += 1
-                action_item = {
-                    "page_id": staged.page_id,
-                    "page_version_id": staged.page_version_id,
-                    "title": staged.title,
-                    "action": staged.action,
-                    "material_id": material.pk,
-                    "directory_id": staged.directory_id,
-                    "assignment_mode": staged.assignment_mode,
-                }
+                evidence_page_id = staged.page_id
+                action_item = staged.as_material_action(material.pk)
                 directory_item = assignment.as_build_trace()
                 directory_item.update(
                     {
@@ -507,18 +370,9 @@ def _propose_update_generation(
                     }
                 )
                 directory_trace.append(directory_item)
-                pending_material_ids_by_page.setdefault(staged.page_id, set()).add(material.pk)
-                evidence_records.append(
-                    {
-                        "page_id": staged.page_id,
-                        "material": material,
-                        "material_version": material.current_version,
-                        "locator": "",
-                    }
-                )
             elif new_body == current_body.strip():
                 action = "unchanged"
-                counts[action] += 1
+                evidence_page_id = page.pk
                 action_item = {
                     "page_id": page.pk,
                     "page_version_id": member.page_version_id,
@@ -527,17 +381,11 @@ def _propose_update_generation(
                     "material_id": material.pk,
                     "contribution": contribution,
                 }
-                pending_material_ids_by_page.setdefault(page.pk, set()).add(material.pk)
-                evidence_records.append(
-                    {
-                        "page_id": page.pk,
-                        "material": material,
-                        "material_version": material.current_version,
-                        "locator": "",
-                    }
-                )
+            elif action_item := replay_body_conflict(page, member, material, new_body):
+                action = "unchanged"
+                evidence_page_id = None
             else:
-                handle = _generation_body_candidate(
+                handle = stage_body_candidate(
                     page,
                     member,
                     material,
@@ -545,9 +393,10 @@ def _propose_update_generation(
                     context,
                     new_body,
                     operator,
+                    full_rebuild=False,
                 )
                 action = "pending_review"
-                counts[action] += 1
+                evidence_page_id = None
                 action_item = {
                     "page_id": page.pk,
                     "page_version_id": member.page_version_id,
@@ -561,35 +410,31 @@ def _propose_update_generation(
                     "blocks_generation_activation": handle.blocks_generation_activation,
                 }
 
+            counts[action] += 1
+            if evidence_page_id is not None:
+                evidence_records.append(
+                    {
+                        "page_id": evidence_page_id,
+                        "material": material,
+                        "material_version": material.current_version,
+                        "locator": "",
+                    }
+                )
             affected.append(page.pk)
             page_actions.append(action_item)
             source_trace["page_actions"].append(action_item)
 
-        enrichment_results = enrich_generation_pages_wikilinks(
-            context.candidate_generation_id,
-            enrichment_page_ids,
-            None,
-            _invoke_llm,
-            build_record=build,
+        enrich_staged_pages(
+            kb,
+            context,
+            build,
+            page_ids=enrichment_page_ids,
+            page_actions=page_actions,
+            source_trace=source_trace,
             operator=operator,
-            canonicalize=lambda value: _canonical_title(kb, value),
-            alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-                kb,
-                value,
-            ),
-        )
-        apply_generation_wikilink_trace(page_actions, enrichment_results)
-        apply_generation_wikilink_trace(
-            source_trace["page_actions"],
-            enrichment_results,
-        )
-        source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-            context.candidate_generation_id,
-            enrichment_page_ids,
             llm_model_id=llm_model_id,
             invoke_llm=_invoke_llm,
             budget=budget,
-            llm_when="if_empty",
         )
 
         published_build = None
@@ -608,8 +453,6 @@ def _propose_update_generation(
                     retryable=True,
                     details={"material_id": material.pk},
                 )
-            locked_build.counts = counts
-            locked_build.affected_pages = list(dict.fromkeys(affected))
             locked_build.inputs = {
                 **(locked_build.inputs or {}),
                 "source_trace": source_trace,
@@ -619,51 +462,23 @@ def _propose_update_generation(
                 **(locked_build.maintenance or {}),
                 "generation_relations": relation_result,
             }
-            locked_build.budget_trace = budget.trace()
-            locked_build.errors = []
-            locked_build.stage = "done"
-            locked_build.status = "success"
-            locked_build.progress = 100
-            locked_build.save(
-                update_fields=[
-                    "counts",
-                    "affected_pages",
-                    "inputs",
-                    "maintenance",
-                    "budget_trace",
-                    "errors",
-                    "stage",
-                    "status",
-                    "progress",
-                    "updated_at",
-                ]
-            )
+            save_published_build(locked_build, counts=counts, affected_page_ids=affected, skipped=None, budget_trace=budget.trace())
             locked_material.status = "built"
             locked_material.save(update_fields=["status", "updated_at"])
             published_build = locked_build
-
-        def pre_activation_hook(candidate):
-            from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
-
-            result = enhance_generation_overviews(
-                candidate.pk,
-                llm_model_id=llm_model_id,
-                budget=budget,
-                invoke_llm=_invoke_llm,
-            )
-            source_trace["semantic_overview"] = result
 
         finalize_build_generation(
             context,
             build_record=build,
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
-            pre_activation_hook=pre_activation_hook,
+            pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
         )
-        return published_build or build
+        result = published_build or build
+        result.refresh_from_db()
+        return result
     except Exception as exc:
         logger.exception("wiki generation 资料更新失败 material=%s", material.pk)
         if context is not None:
@@ -673,30 +488,11 @@ def _propose_update_generation(
         build.stage = "budget_exhausted" if is_budget_error else "failed"
         build.status = "budget_exhausted" if is_budget_error else "failed"
         build.budget_trace = budget.trace()
-        build.errors = (
-            [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
-            if is_budget_error
-            else [str(exc)]
-        )
-        build.checkpoint = (
-            {
-                "stopped_stage": exc.details.get("next_stage") or "budget_exhausted",
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get(
-                    "completed_map_calls",
-                    0,
-                ),
-            }
-            if is_budget_error
-            else build.checkpoint
-        )
+        if is_budget_error:
+            build.errors = [exc.build_error()]
+            build.checkpoint = exc.checkpoint()
+        else:
+            build.errors = [str(exc)]
         build.save(
             update_fields=[
                 "stage",
@@ -708,82 +504,6 @@ def _propose_update_generation(
             ]
         )
         raise
-
-
-_MATERIAL_DELETE_METRIC_KEYS = (
-    "relations",
-    "indexed_pages",
-    "indexed_chunks",
-    "cleared_pages",
-    "auto_resolved",
-    "pruned_checks",
-    "pruned_build_records",
-)
-
-
-def _combine_material_delete_stage(invalidated_stage, shared_stage):
-    components = {
-        name: dict(stage)
-        for name, stage in (
-            ("invalidated", invalidated_stage),
-            ("shared", shared_stage),
-        )
-        if isinstance(stage, dict)
-    }
-    if len(components) == 1:
-        return dict(next(iter(components.values())))
-    statuses = {stage.get("status") for stage in components.values()}
-    status = "failed" if "failed" in statuses else "success" if "success" in statuses else "skipped"
-    result = {
-        "status": status,
-        "count": sum(stage.get("count", 0) for stage in components.values()),
-        "components": components,
-    }
-    errors = [stage.get("error") for stage in components.values() if stage.get("error")]
-    if errors:
-        result["error"] = "; ".join(errors)
-    return result
-
-
-def _combine_material_delete_maintenance(
-    invalidated_maintenance,
-    shared_maintenance,
-    invalidated_page_ids,
-    shared_page_ids,
-    *,
-    event="material_delete",
-):
-    """汇总失效页清理与共享来源页重建，并保留各自可重试上下文。"""
-    invalidated_maintenance = dict(invalidated_maintenance or {})
-    shared_maintenance = dict(shared_maintenance or {})
-    invalidated_stages = invalidated_maintenance.get("stages") if isinstance(invalidated_maintenance.get("stages"), dict) else {}
-    shared_stages = shared_maintenance.get("stages") if isinstance(shared_maintenance.get("stages"), dict) else {}
-    stages = {
-        stage: _combine_material_delete_stage(
-            invalidated_stages.get(stage),
-            shared_stages.get(stage),
-        )
-        for stage in dict.fromkeys([*invalidated_stages, *shared_stages])
-    }
-    maintenance_items = [item for item in (invalidated_maintenance, shared_maintenance) if item]
-    maintenance_statuses = {item.get("status") for item in maintenance_items}
-    has_failure = bool({"partial", "failed"}.intersection(maintenance_statuses)) or any(stage.get("status") == "failed" for stage in stages.values())
-    status = "partial" if has_failure else "pending" if {"pending", "running"}.intersection(maintenance_statuses) else "success"
-    result = {
-        "status": status,
-        "event": event,
-        "affected_page_ids": list(dict.fromkeys([*invalidated_page_ids, *shared_page_ids])),
-        "stages": stages,
-    }
-    if invalidated_maintenance:
-        result["invalidated"] = invalidated_maintenance
-    if shared_maintenance:
-        result["shared"] = shared_maintenance
-    for key in _MATERIAL_DELETE_METRIC_KEYS:
-        values = [item.get(key) for item in maintenance_items if isinstance(item.get(key), (int, float))]
-        if values:
-            result[key] = sum(values)
-    return result
 
 
 def _related_keys(value):
@@ -850,77 +570,6 @@ def _auto_resolve_material_deletion_checks(
     return resolved
 
 
-def _pending_material_delete_maintenance(page_ids, event):
-    return {
-        "status": "partial",
-        "event": event,
-        "affected_page_ids": list(page_ids),
-        "stages": {},
-    }
-
-
-def _run_material_delete_cascade(knowledge_base, page_ids, event):
-    page_ids = list(page_ids)
-    if not page_ids:
-        return {}
-    try:
-        return cascade(knowledge_base, page_ids, event)
-    except Exception as exc:
-        logger.exception(
-            "wiki 资料删除级联维护异常 kb=%s event=%s",
-            knowledge_base.id,
-            event,
-        )
-        error = humanize_maintenance_error(exc)
-        return {
-            "status": "partial",
-            "event": event,
-            "affected_page_ids": page_ids,
-            "stages": {"cascade": {"status": "failed", "error": error}},
-            "error": error,
-        }
-
-
-def _finalize_material_delete_maintenance(
-    build,
-    knowledge_base,
-    maintenance_prune_page_ids,
-    shared_page_ids,
-):
-    """Run derived maintenance only after the deleting transaction commits."""
-    invalidated_maintenance = _run_material_delete_cascade(
-        knowledge_base,
-        maintenance_prune_page_ids,
-        "material_delete",
-    )
-    shared_maintenance = _run_material_delete_cascade(
-        knowledge_base,
-        shared_page_ids,
-        "build",
-    )
-    maintenance = _combine_material_delete_maintenance(
-        invalidated_maintenance,
-        shared_maintenance,
-        maintenance_prune_page_ids,
-        shared_page_ids,
-    )
-    build.maintenance = maintenance
-    build.errors = _maintenance_errors(maintenance)
-    build.stage = "done"
-    build.status = maintenance.get("status", "success")
-    build.progress = 100
-    build.save(
-        update_fields=[
-            "maintenance",
-            "errors",
-            "stage",
-            "status",
-            "progress",
-            "updated_at",
-        ]
-    )
-
-
 def _handle_material_deletion_generation(
     material,
     operator="",
@@ -937,6 +586,7 @@ def _handle_material_deletion_generation(
         finalize_build_generation,
         material_fingerprint,
     )
+    from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
     from apps.opspilot.services.wiki.generation_service import GENERATION_PAGE_ACTIONS_KEY, remove_generation_member
 
     knowledge_base_id = material.knowledge_base_id
@@ -950,7 +600,7 @@ def _handle_material_deletion_generation(
     frozen_evidence_page_ids = _material_evidence_page_ids(material_id)
     if frozen_identity is not None:
         classification_root_id = frozen_identity.get("classification_root_id")
-    _validate_frozen_generation_identity(
+    validate_frozen_generation_identity(
         kb,
         frozen_identity,
         source_fingerprints=source_fingerprints,
@@ -977,7 +627,7 @@ def _handle_material_deletion_generation(
             source_fingerprints=source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             kb,
             frozen_identity,
             source_fingerprints=source_fingerprints,
@@ -1003,6 +653,12 @@ def _handle_material_deletion_generation(
 
         with transaction.atomic():
             locked_kb = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base_id)
+            archived_recoverable_page_ids = list(
+                KnowledgePage.objects.filter(pk__in=frozen_evidence_page_ids, status="archived")
+                .exclude(pk__in=member_page_ids)
+                .order_by("pk")
+                .values_list("pk", flat=True)
+            )
             # 可空 FK（current_version）不可与 FOR UPDATE 联表，否则 PG/部分信创库会报错。
             # 先锁资料行，版本再单独读取（通用写法，避免 of=("self",) 等方言参数）。
             locked_material = Material.objects.select_for_update().get(pk=material_id, knowledge_base=locked_kb)
@@ -1054,6 +710,14 @@ def _handle_material_deletion_generation(
                 "shared_page_ids": shared_page_ids,
                 "rules_revoked": rules_revoked,
                 "source_loss": "被删除的资料来源不可恢复",
+                **(
+                    {
+                        "archived_recoverable_page_ids": archived_recoverable_page_ids,
+                        "archived_source_loss": "页面可恢复，但被删除的资料来源不可恢复",
+                    }
+                    if archived_recoverable_page_ids
+                    else {}
+                ),
             }
             build.save(update_fields=["maintenance", "inputs", "updated_at"])
 
@@ -1069,7 +733,10 @@ def _handle_material_deletion_generation(
                 build_record=build,
                 page_actions=page_actions,
                 directory_trace=[],
+                run_embedding_index=False,
             )
+            # 删除只使失去全部来源的页面退出检索，无需调用外部模型重建索引。
+            clear_page_vectors(invalidated_page_ids)
             build.refresh_from_db()
             build.inputs = {
                 **(build.inputs or {}),
@@ -1080,6 +747,7 @@ def _handle_material_deletion_generation(
                 "updated": len(invalidated_page_ids),
                 "unchanged": len(shared_page_ids),
                 "pending_review": 0,
+                **({"archived_recoverable": len(archived_recoverable_page_ids)} if archived_recoverable_page_ids else {}),
             }
             build.affected_pages = frozen_evidence_page_ids
             build.maintenance = {

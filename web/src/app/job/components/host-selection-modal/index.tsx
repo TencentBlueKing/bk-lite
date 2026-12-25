@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { Button } from 'antd';
 import CustomTable from '@/components/custom-table';
@@ -219,41 +220,26 @@ const JobHostSelectionModal: React.FC<JobHostSelectionModalProps> = ({
   };
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.hostName'),
-      dataIndex: 'hostName',
-      key: 'hostName',
+    tableColumn('hostName', t('job.hostName'), {
       width: 160,
-    },
-    {
-      title: t('job.ipAddress'),
-      dataIndex: 'ipAddress',
-      key: 'ipAddress',
+    }),
+    tableColumn('ipAddress', t('job.ipAddress'), {
       width: 140,
-    },
-    {
-      title: t('job.cloudRegion'),
-      dataIndex: 'cloudRegion',
-      key: 'cloudRegion',
+    }),
+    tableColumn('cloudRegion', t('job.cloudRegion'), {
       width: 100,
-    },
-    {
-      title: t('job.osType'),
-      dataIndex: 'osType',
-      key: 'osType',
+    }),
+    tableColumn('osType', t('job.osType'), {
       width: 100,
-    },
+    }),
     ...(source === 'target_manager'
       ? [
-        {
-          title: t('job.currentDriver'),
-          dataIndex: 'currentDriver',
-          key: 'currentDriver',
+        tableColumn('currentDriver', t('job.currentDriver'), {
           width: 130,
           render: (_: unknown, record: HostItem) => (
               <JobDriverBadge driver={record.currentDriver} />
           ),
-        },
+        }),
       ]
       : []),
   ];

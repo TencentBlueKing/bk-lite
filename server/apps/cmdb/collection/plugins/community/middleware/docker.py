@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -19,11 +20,7 @@ class DockerCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "inst_name": MiddlewareCollectMetrics.get_docker_inst_name,
         "ip_addr": MiddlewareCollectMetrics.get_ip_addr,
         "port": format_port,
-        "container_id": "container_id",
-        "status": "status",
-        "command": "command",
-        "created": "created",
-        "image": "image",
+        **direct_fields("container_id", "status", "command", "created", "image"),
         "networks": format_networks,
         "ports": "ports",
         "mounts": format_mounts,

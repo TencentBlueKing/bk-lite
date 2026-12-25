@@ -10,6 +10,7 @@ from apps.node_mgmt.constants.database import CloudRegionConstants, EnvVariableC
 from apps.node_mgmt.management.services.node_init.cloud_init import cloud_init
 from apps.node_mgmt.models.cloud_region import CloudRegion, CloudRegionService, SidecarEnv
 from apps.node_mgmt.utils import s3
+from apps.rpc import object_store
 
 pytestmark = pytest.mark.unit
 
@@ -52,7 +53,7 @@ class _FakeJetStream:
 @pytest.fixture
 def fake_jetstream(monkeypatch):
     _FakeJetStream.instances.clear()
-    monkeypatch.setattr(s3, "JetStreamService", _FakeJetStream)
+    monkeypatch.setattr(object_store, "JetStreamService", _FakeJetStream)
     return _FakeJetStream.instances
 
 

@@ -1,13 +1,14 @@
 'use client';
 
 import React, { useRef, useState, useEffect } from 'react';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import WithSideMenuLayout from '@/components/sub-layout';
-import ModelModal from '../list/modelModal';
-import CopyModelModal from '../list/copyModelModal';
+import ModelModal, { type ModelModalRef } from '../list/modelModal';
+import CopyModelModal, { type CopyModelModalRef } from '../list/copyModelModal';
 import attrLayoutStyle from './layout.module.scss';
 import useApiClient from '@/utils/request';
 import PermissionWrapper from '@/components/permission';
-import { Button, Modal, message, Tooltip } from 'antd';
+import { Modal, message } from 'antd';
 import { useScreenAwareRouter } from '@/console-layout';
 import TopSection from '@/components/top-section';
 import ModelIcon from '@/app/cmdb/components/model-icon';
@@ -35,8 +36,8 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
   const searchParams = useSearchParams();
   const modelId: string = searchParams.get('model_id') || '';
   const isPre = searchParams.get('is_pre') === 'true';
-  const modelRef = useRef<any>(null);
-  const copyModelRef = useRef<any>(null);
+  const modelRef = useRef<ModelModalRef>(null);
+  const copyModelRef = useRef<CopyModelModalRef>(null);
   const [groupList, setGroupList] = useState<ClassificationItem[]>([]);
   const [modelDetail, setModelDetail] = useState<any>({});
 
@@ -232,61 +233,49 @@ const AboutLayout = ({ children }: { children: React.ReactNode }) => {
               requiredPermissions={['Edit Model']}
               instPermissions={modelDetail.permission || []}
             >
-              <Tooltip title={t('common.edit')}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t('common.edit')}
-                  icon={<EditOutlined />}
-                  onClick={() =>
-                    shoModelModal('edit', {
-                      model_name: modelDetail.model_name || '',
-                      model_id: modelId,
-                      classification_id:
-                        modelDetail.classification_id || '',
-                      icn: modelDetail.icn || '',
-                      group: modelDetail.group,
-                      app_topo_layer: modelDetail.app_topo_layer,
-                      is_pre: modelDetail.is_pre,
-                    })
-                  }
-                />
-              </Tooltip>
+              <TooltipIconButton
+                label={t('common.edit')}
+                icon={<EditOutlined />}
+                onClick={() =>
+                  shoModelModal('edit', {
+                    model_name: modelDetail.model_name || '',
+                    model_id: modelId,
+                    classification_id:
+                      modelDetail.classification_id || '',
+                    icn: modelDetail.icn || '',
+                    group: modelDetail.group,
+                    app_topo_layer: modelDetail.app_topo_layer,
+                    is_pre: modelDetail.is_pre,
+                  })
+                }
+              />
             </PermissionWrapper>
             {!isPre && (
               <PermissionWrapper
                 requiredPermissions={['Delete Model']}
                 instPermissions={modelDetail.permission || []}
               >
-                <Tooltip title={t('common.delete')}>
-                  <Button
-                    type="text"
-                    size="small"
-                    danger
-                    aria-label={t('common.delete')}
-                    icon={<DeleteOutlined />}
-                    onClick={() =>
-                      showDeleteConfirm({
-                        model_id: modelId,
-                      })
-                    }
-                  />
-                </Tooltip>
+                <TooltipIconButton
+                  label={t('common.delete')}
+                  danger
+                  icon={<DeleteOutlined />}
+                  onClick={() =>
+                    showDeleteConfirm({
+                      model_id: modelId,
+                    })
+                  }
+                />
               </PermissionWrapper>
             )}
             <PermissionWrapper
               requiredPermissions={['Add Model']}
               instPermissions={modelDetail.permission || []}
             >
-              <Tooltip title={t('Model.copyModel')}>
-                <Button
-                  type="text"
-                  size="small"
-                  aria-label={t('Model.copyModel')}
-                  icon={<CopyOutlined />}
-                  onClick={showCopyModelModal}
-                />
-              </Tooltip>
+              <TooltipIconButton
+                label={t('Model.copyModel')}
+                icon={<CopyOutlined />}
+                onClick={showCopyModelModal}
+              />
             </PermissionWrapper>
           </div>
         </div>

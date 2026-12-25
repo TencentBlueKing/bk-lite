@@ -43,6 +43,7 @@ const pagePath = resolve(
   here,
   '../src/app/log/(pages)/event/alert/page.tsx'
 );
+const listHookPath = resolve(here, '../src/hooks/useAlertList.ts');
 
 function toQueryFields(state: AlertRefreshQueryState) {
   return {
@@ -175,10 +176,12 @@ async function main() {
     /extra\?\.filtersConfig \|\| filters/,
     '源码定时路径不得直接闭包旧 filters'
   );
-  assert.match(page, /alertAbortControllerRef/, '须保留告警列表 abort');
-  assert.match(page, /alertRequestIdRef/, '须保留告警列表序号');
-  assert.match(page, /chartAbortControllerRef/, '须保留分布图 abort');
-  assert.match(page, /chartRequestIdRef/, '须保留分布图序号');
+  assert.match(page, /useAlertList/, '告警页须使用共享列表请求状态');
+  const listHook = readFileSync(listHookPath, 'utf8');
+  assert.match(listHook, /table\.cancel\(\)/, '须保留告警列表取消');
+  assert.match(listHook, /chart\.cancel\(\)/, '须保留分布图取消');
+  assert.match(listHook, /activeRequest\.current\?\.abort\(\)/, '须取消上一个请求');
+  assert.match(listHook, /controller === activeRequest\.current\) apply\(/, '只提交当前请求的响应');
 
   console.log('log-alert-refresh-query validation passed');
 }

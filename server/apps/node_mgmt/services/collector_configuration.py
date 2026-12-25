@@ -1,7 +1,45 @@
-from apps.node_mgmt.models.sidecar import Node, CollectorConfiguration
+from apps.core.constants import CONTAINER_NODE_TYPE
+from apps.node_mgmt.models.sidecar import CollectorConfiguration, Node
 
 
 class CollectorConfigurationService:
+    @staticmethod
+    def container_telegraf_configs(cloud_region_id):
+        return list(
+            CollectorConfiguration.objects.filter(
+                cloud_region_id=cloud_region_id,
+                collector__name="Telegraf",
+                is_pre=True,
+                nodes__cloud_region_id=cloud_region_id,
+                nodes__node_type=CONTAINER_NODE_TYPE,
+            )
+            .distinct()
+            .order_by("id")
+        )
+
+    @staticmethod
+    def apply_flow_env(config, env_patch, *, cloud_region_id):
+        config.env_config = {**(config.env_config or {}), **env_patch}
+        config.save(update_fields=["env_config"])
+
+        from apps.core.logger import monitor_logger as logger
+        from apps.node_mgmt.services.sidecar import Sidecar
+        from apps.node_mgmt.tasks.action_task import converge_collector_action_task_for_node
+
+        nodes = config.nodes.filter(
+            cloud_region_id=cloud_region_id,
+            node_type=CONTAINER_NODE_TYPE,
+        ).order_by("id")
+        for node in nodes:
+            try:
+                Sidecar.create_default_config(node, [CONTAINER_NODE_TYPE])
+            except Exception:  # noqa: BLE001 - 重建失败仍需下发收敛任务
+                logger.exception("刷新 Flow Telegraf 基础配置后重建预置配置失败: node_id=%s", node.id)
+            try:
+                converge_collector_action_task_for_node.delay(node.id)
+            except Exception:  # noqa: BLE001 - 单节点下发失败不阻断其余节点
+                logger.exception("刷新 Flow Telegraf 基础配置后下发收敛任务失败: node_id=%s", node.id)
+
     @staticmethod
     def apply_to_node(node_id, collector_configuration_id):
         """将采集器配置应用到指定节点"""

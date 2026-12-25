@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
 from typing import Any
 
 from django.db.models import Count, OuterRef, Subquery
@@ -11,6 +11,7 @@ from django.db.models.functions import Coalesce
 from apps.alerts.constants.constants import AlertStatus, EventLevel, EventStatus
 from apps.alerts.models.models import Event
 from apps.alerts.services.generic_query_limits import ALERT_CENTER_LIST_MAX, DETAIL_PAGE_SIZE_MAX, RANGE_MAX_SECONDS, STAT_GROUP_MAX
+from apps.core.utils.generic_query_params import QueryError, QueryParams, slice_distribution
 from apps.core.utils.nats_reply_budget import NATS_REPLY_BODY_MAX_BYTES, REPLY_TOO_LARGE_MESSAGE, ReplyBodyBudget, json_size
 
 LEVEL_LABELS = dict(EventLevel.CHOICES)
@@ -31,11 +32,11 @@ EVENT_SORT_FIELDS = EVENT_TIME_FIELDS | {"level", "status", "event_id"}
 KEYWORD_MAX_LENGTH = 200
 
 
-class GenericQueryError(Exception):
-    def __init__(self, message: str, *, status: str = "failed"):
-        super().__init__(message)
-        self.message = message
-        self.status = status
+class GenericQueryError(QueryError):
+    pass
+
+
+_query = QueryParams(GenericQueryError)
 
 
 def ensure_payload_limit(data: Any) -> None:
@@ -82,27 +83,23 @@ def query_alert_center(
     target = str(query_object or "").strip()
     if target not in QUERY_OBJECTS:
         raise GenericQueryError("查询对象必须是告警或事件")
-    mode = str(analysis_mode or "").strip()
-    if not mode:
-        raise GenericQueryError("分析方式不能为空")
-    if mode not in MODES:
-        raise GenericQueryError("分析方式不受支持")
-    _reject_unused(
+    mode = _query.mode(analysis_mode, MODES)
+    _query.reject_unused(
         mode,
         [
             (group_by, "分组", ("distribution",)),
             (order_by if str(order_by or "").strip() else order_dir, "排序", ("detail", "distribution")),
         ],
     )
-    distribution_limit = _distribution_window(page, page_size) if mode == "distribution" else None
+    distribution_limit = _query.distribution_limit(page, page_size, DETAIL_PAGE_SIZE_MAX) if mode == "distribution" else None
     if mode == "count":
-        _reject_paging(page, page_size)
+        _query.reject_paging(page, page_size)
     if time_range in (None, "", [], {}):
         raise GenericQueryError("时间范围不能为空")
     time_fields = ALERT_TIME_FIELDS if target == "alert" else EVENT_TIME_FIELDS
     if time_field not in time_fields:
         raise GenericQueryError("时间字段不受支持")
-    start, end = _parse_range(time_range)
+    start, end = _query.time_range(time_range)
     if (end - start).total_seconds() > RANGE_MAX_SECONDS:
         raise GenericQueryError("告警中心时间范围最长 90 天")
     queryset = queryset.filter(**{f"{time_field}__gte": start, f"{time_field}__lt": end})
@@ -134,16 +131,16 @@ def query_alert_center(
         if distribution_limit is None and grouped.count() > STAT_GROUP_MAX:
             raise GenericQueryError(f"统计分组超过 {STAT_GROUP_MAX} 组")
         items = [{field: _choice_label(row[value_key], target, field), "record_count": row["record_count"]} for row in grouped]
-        sort_key, descending = _distribution_order(order_by, order_dir, field)
+        sort_key, descending = _query.checked_sort(order_by, order_dir, {field, "record_count"}) or ("record_count", True)
         items.sort(key=lambda item: (item.get(sort_key) is None, item.get(sort_key)), reverse=descending)
-        shown = _slice_distribution(items, distribution_limit)
+        shown = slice_distribution(items, distribution_limit)
         return {
             "items": shown,
         }
     sort_fields = ALERT_SORT_FIELDS if target == "alert" else EVENT_SORT_FIELDS
     order_text = _detail_order(order_by, order_dir, sort_fields)
     total = queryset.count()
-    paging = _optional_detail_page(page, page_size)
+    paging = _query.optional_page(page, page_size, DETAIL_PAGE_SIZE_MAX)
     if paging is None:
         if total > ALERT_CENTER_LIST_MAX:
             label = "告警" if target == "alert" else "事件"
@@ -277,116 +274,9 @@ def _value(value) -> dict:
     }
 
 
-def _filled(value) -> bool:
-    if value is None or value == "":
-        return False
-    if isinstance(value, (list, dict)) and not value:
-        return False
-    return True
-
-
-def _reject_unused(mode: str, checks: list[tuple[Any, str, tuple[str, ...]]]) -> None:
-    blocked = [label for value, label, allowed in checks if mode not in allowed and _filled(value)]
-    if blocked:
-        raise GenericQueryError("当前分析方式不支持" + "、".join(blocked))
-
-
-def _distribution_window(page, page_size) -> int | None:
-    if page not in (None, ""):
-        raise GenericQueryError("当前分析方式不支持页码")
-    if page_size in (None, ""):
-        return None
-    size = _as_int(page_size, "page_size")
-    if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
-        raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
-    return size
-
-
-def _slice_distribution(items: list, limit: int | None) -> list:
-    return items if limit is None else items[:limit]
-
-
-def _reject_paging(page, page_size) -> None:
-    if page not in (None, "") or page_size not in (None, ""):
-        raise GenericQueryError("当前分析方式不支持分页")
-
-
-def _optional_detail_page(page, page_size) -> tuple[int, int] | None:
-    if page in (None, "") and page_size in (None, ""):
-        return None
-    return _parse_page(page, page_size)
-
-
-def _parse_page(page, page_size) -> tuple[int, int]:
-    if page in (None, "") or page_size in (None, ""):
-        raise GenericQueryError("页码和每页条数必须同时填写")
-    page_no = _as_int(page, "page")
-    size = _as_int(page_size, "page_size")
-    if page_no < 1:
-        raise GenericQueryError("page 必须大于 0")
-    if size < 1 or size > DETAIL_PAGE_SIZE_MAX:
-        raise GenericQueryError(f"每页最多 {DETAIL_PAGE_SIZE_MAX} 条")
-    return page_no, size
-
-
-def _sort_request(order_by, order_dir) -> tuple[str, bool] | None:
-    """两个都空表示没指定排序。只填一个直接报错，不补另一个。"""
-    field = "" if order_by in (None, "") else str(order_by).strip()
-    direction = "" if order_dir in (None, "") else str(order_dir).strip()
-    if not field and not direction:
-        return None
-    if not field or not direction:
-        raise GenericQueryError("排序和排序方式必须同时填写")
-    if direction not in {"asc", "desc"}:
-        raise GenericQueryError("排序方式不受支持")
-    return field, direction == "desc"
-
-
-def _distribution_order(order_by, order_dir, group_field: str) -> tuple[str, bool]:
-    requested = _sort_request(order_by, order_dir)
-    if requested is None:
-        return "record_count", True
-    field, descending = requested
-    if field not in {group_field, "record_count"}:
-        raise GenericQueryError(f"不支持的排序字段: {field}")
-    return field, descending
-
-
 def _detail_order(order_by, order_dir, allowed: set[str]) -> str:
-    requested = _sort_request(order_by, order_dir)
-    if requested is None:
-        return "id"
-    field, descending = requested
-    if field not in allowed:
-        raise GenericQueryError(f"不支持的排序字段: {field}")
+    field, descending = _query.checked_sort(order_by, order_dir, allowed) or ("id", False)
     return f"-{field}" if descending else field
-
-
-def _parse_range(value) -> tuple[datetime, datetime]:
-    if isinstance(value, (list, tuple)) and len(value) == 2:
-        start_raw, end_raw = value
-    elif isinstance(value, dict) and value.get("start") and value.get("end"):
-        start_raw, end_raw = value["start"], value["end"]
-    else:
-        raise GenericQueryError("时间范围格式错误")
-    start = _parse_dt(start_raw)
-    end = _parse_dt(end_raw)
-    if start >= end:
-        raise GenericQueryError("开始时间必须小于结束时间")
-    return start, end
-
-
-def _parse_dt(value) -> datetime:
-    if isinstance(value, datetime):
-        return value if value.tzinfo else value.replace(tzinfo=timezone.utc)
-    text = str(value or "").strip()
-    if text.endswith("Z"):
-        text = text[:-1] + "+00:00"
-    try:
-        parsed = datetime.fromisoformat(text)
-    except ValueError as exc:
-        raise GenericQueryError("时间格式错误") from exc
-    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
 
 
 def _iso(value) -> str:
@@ -395,12 +285,3 @@ def _iso(value) -> str:
     if isinstance(value, datetime):
         return value.isoformat()
     return str(value)
-
-
-def _as_int(value, name: str) -> int:
-    try:
-        if isinstance(value, bool):
-            raise ValueError
-        return int(value)
-    except (TypeError, ValueError) as exc:
-        raise GenericQueryError(f"{name} 必须是整数") from exc

@@ -1,10 +1,5 @@
-export const useHaproxyConfig = () => {
-  return {
-    instance_type: 'haproxy',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      Haproxy: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useHaproxyConfig = basicObjectConfig('haproxy', {
+  Haproxy: 'middleware',
+});

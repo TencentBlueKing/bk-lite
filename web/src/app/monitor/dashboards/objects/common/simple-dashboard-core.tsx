@@ -1,23 +1,25 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import dayjs, { Dayjs } from 'dayjs';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ChartData, Dimension, MetricItem, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import useMonitorApi from '@/app/monitor/api';
+import {
+  dashboardInstanceHref,
+  useDashboardInstances,
+  type DashboardInstanceRow
+} from './use-dashboard-instances';
 import useViewApi from '@/app/monitor/api/view';
 import {
   normalizeDisplayText,
   resolveDashboardInstanceIdentity,
   resolveDashboardInstanceIdValues,
-  encodeInstanceIdValuesParam,
   isInstanceOptionForIdentity,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   formatEnumValue,
   formatMetricValue,
   formatSamplingRate,
-  buildSearchParams,
   getLatestChartValue,
   mergeChartSeries,
   resolveUnavailableSentinelLabel,
@@ -26,7 +28,6 @@ import {
   freezeTimeValues,
   getPeriodCompare,
   runWithConcurrency,
-  toMetricSeries,
   buildMetricItem,
   getCollectionStatus,
   buildCollectionStatusTimeline,
@@ -36,8 +37,6 @@ import {
   buildClusterFilterOptions,
   filterInstanceOptionsByCluster,
   selectFirstInstanceInCluster,
-  DashboardInstanceOption,
-  fetchDashboardInstancePages,
   readOptionalInstanceText
 } from '../../shared/utils';
 import {
@@ -52,6 +51,7 @@ import {
   getDashboardDisplayModeFromParams,
   setDashboardDisplayModeInParams
 } from '../../shared/utils/display-mode-route';
+import { createDashboardQueries, METRIC_QUERY_CONCURRENCY } from '../../shared/utils/dashboard-queries';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import { resolveCapability, type ObjectType } from '../../shared/capability-matrix';
 import {
@@ -97,7 +97,16 @@ export interface MetricSeries extends SimpleMetricConfig {
   loadState: 'success' | 'error';
 }
 
-type InstanceOption = DashboardInstanceOption & { searchTokens: string[] };
+const readInstanceFacts = (item: DashboardInstanceRow) => {
+  const facts = item.summary_facts && typeof item.summary_facts === 'object' ? item.summary_facts : {};
+  return {
+    operatingSystem: String(item.operating_system || '').trim().toLowerCase() || undefined,
+    nodeId: String(item.node_id || '').trim(),
+    ip: readOptionalInstanceText(item.ip || facts['asset.ip']),
+    version: readOptionalInstanceText(item.version ?? facts.version),
+    port: readOptionalInstanceText(item.port ?? facts.port)
+  };
+};
 
 export interface SummaryFieldConfig {
   label: string;
@@ -219,24 +228,6 @@ export interface BarPanelConfig {
   emptyDescription?: string;
 }
 
-/** A binary/flag signal shown as a status row (dot + state badge) rather than a value bar.
- *  By default any non-zero value is treated as "firing" (alarm tone); an enumMap supplies
- *  state labels. Set `invertTone` for "1 = healthy" flags (e.g. Consul passing), where a
- *  positive value is the OK state and zero is the alarm state. */
-export interface StatusItemConfig {
-  label: string;
-  metric: string;
-  enumMap?: MetricEnumMap;
-  invertTone?: boolean;
-}
-
-export interface StatusPanelConfig {
-  title: string;
-  subtitle: string;
-  guide: GuideItem[];
-  items: StatusItemConfig[];
-}
-
 export interface SimpleDashboardConfig {
   routeKey: string;
   pageTitle: string;
@@ -254,7 +245,6 @@ export interface SimpleDashboardConfig {
   charts: ChartConfig[];
   ringPanels?: RingPanelConfig[];
   barPanels?: BarPanelConfig[];
-  statusPanels?: StatusPanelConfig[];
   details: DetailPanelConfig[];
   clusterFilter?: boolean;
 }
@@ -302,11 +292,6 @@ export interface PreparedBarPanel {
   emptyDescription?: string;
 }
 
-export interface PreparedStatusPanel {
-  panel: StatusPanelConfig;
-  items: Array<{ label: string; state: string; tone: 'ok' | 'alarm' | 'unknown' }>;
-}
-
 export type DetailRowViz = 'bar' | 'spark' | 'none';
 
 export interface PreparedDetailRow {
@@ -330,8 +315,6 @@ export interface PreparedDetailPanel {
   rows: PreparedDetailRow[];
   hasData: boolean;
 }
-
-const METRIC_QUERY_CONCURRENCY = 4;
 
 export const countRestartsInRange = (data: ChartData[] = []): number => {
   const points = data
@@ -424,7 +407,6 @@ export function useSimpleDashboardData(
     []
   );
   const searchParams = useSearchParams();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [pendingMetricNames, setPendingMetricNames] = useState<ReadonlySet<string>>(() => new Set());
@@ -449,12 +431,10 @@ export function useSimpleDashboardData(
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({ timeRange: [], originValue: 15 });
   const [timeDefaultValue, setTimeDefaultValue] = useState<TimeSelectorDefaultValue>({ selectValue: 15, rangePickerVaule: null });
   const [frequence, setFrequence] = useState<number>(0);
-  const [series, setSeries] = useState<Record<string, MetricSeries>>({});
-  const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
+  const [metricMap, setSeries] = useState<Record<string, MetricSeries>>({});
+  const [previousMetricMap, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
   const [clusterNameById, setClusterNameById] = useState<Record<string, string>>({});
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   // 每次 loadMetrics(含静默自动刷新)递增,供 bespoke 取数面板(如 ES/PG 的 TopN)
@@ -493,61 +473,23 @@ export function useSimpleDashboardData(
     router.replace(`?${params.toString()}`, { scroll: false });
   }, [router, searchParams]);
 
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      return;
-    }
-    let active = true;
-    const loadInstances = async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(getInstanceList, monitorObjectId);
-        if (!active) return;
-        const uniqueOptions = new Map<string, InstanceOption>();
-        (data.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || uniqueOptions.has(value)) return;
-          const label = buildInstanceDisplayName(item);
-          const facts = item.summary_facts && typeof item.summary_facts === 'object' ? item.summary_facts : {};
-          uniqueOptions.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined,
-            operatingSystem: String(item.operating_system || '').trim().toLowerCase() || undefined,
-            nodeId: String(item.node_id || '').trim(),
-            ip: readOptionalInstanceText(item.ip || facts['asset.ip']),
-            version: readOptionalInstanceText(item.version ?? facts.version),
-            port: readOptionalInstanceText(item.port ?? facts.port)
-          });
-        });
-        setInstanceOptions(Array.from(uniqueOptions.values()));
-      } catch {
-        if (active) setInstanceOptions([]);
-      } finally {
-        if (active) setInstanceLoading(false);
-      }
-    };
-    loadInstances();
-    return () => {
-      active = false;
-    };
-  }, [getInstanceList, monitorObjectId]);
+  const { instanceOptions, instanceLoading } = useDashboardInstances(
+    monitorObjectId,
+    getInstanceList,
+    readInstanceFacts
+  );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!config.clusterFilter || !monitorObjectName) {
       setClusterNameById({});
       return;
     }
-    let active = true;
     const loadClusterNames = async () => {
       try {
         const enumData = await getInstanceQueryParams(monitorObjectName, {
           monitor_object_id: monitorObjectId || undefined
         });
-        if (!active) return;
+        if (!isCurrent()) return;
         const clusters = Array.isArray(enumData?.cluster) ? enumData.cluster : [];
         const next: Record<string, string> = {};
         clusters.forEach((item: { id?: unknown; name?: unknown }) => {
@@ -558,13 +500,10 @@ export function useSimpleDashboardData(
         });
         setClusterNameById(next);
       } catch {
-        if (active) setClusterNameById({});
+        if (isCurrent()) setClusterNameById({});
       }
     };
     loadClusterNames();
-    return () => {
-      active = false;
-    };
   }, [config.clusterFilter, getInstanceQueryParams, monitorObjectId, monitorObjectName]);
 
   const idValuesKey = useMemo(() => JSON.stringify(idValues), [idValues]);
@@ -674,21 +613,11 @@ export function useSimpleDashboardData(
     [visibleSummaryCards]
   );
 
-  const loadSingleMetric = useCallback(
-    (metric: SimpleMetricConfig, tv: TimeValuesProps) =>
-      getInstanceQuery(buildSearchParams(
-        metric.query,
-        metric.unit,
-        idValues,
-        instanceIdKeys,
-        tv,
-        undefined,
-        false,
-        currentInstanceInterval,
-        { monitorObjectId, instanceId },
-      ))
-        .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-        .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const),
+  const queries = useMemo(
+    () => createDashboardQueries({
+      getInstanceQuery, idValues, instanceIdKeys, currentInstanceInterval,
+      monitorObjectId, instanceId, resolvedInstanceName
+    }),
     [currentInstanceInterval, getInstanceQuery, idValues, instanceId, instanceIdKeys, monitorObjectId, resolvedInstanceName]
   );
 
@@ -815,21 +744,11 @@ export function useSimpleDashboardData(
             let series: MetricSeries | undefined;
             try {
               const result = await getInstanceQuery(
-                buildSearchParams(
-                  metric.query,
-                  metric.unit,
-                  idValues,
-                  instanceIdKeys,
-                  frozenTimeValues,
-                  undefined,
-                  false,
-                  currentInstanceInterval,
-                  { monitorObjectId, instanceId }
-                ),
+                queries.params(metric, frozenTimeValues),
                 { signal }
               );
               if (signal.aborted || nameEpochRef.current.get(metric.name) !== epoch || !loadSequence.isCurrent(loadSeq)) return;
-              series = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+              series = queries.toSeries(metric, result);
             } catch {
               if (signal.aborted || nameEpochRef.current.get(metric.name) !== epoch || !loadSequence.isCurrent(loadSeq)) return;
               series = { ...metric, viewData: [], loadState: 'error' };
@@ -867,56 +786,18 @@ export function useSimpleDashboardData(
         const summaryResultsPromise = runWithConcurrency(
           summaryMetrics,
           METRIC_QUERY_CONCURRENCY,
-          (metric) => loadSingleMetric(metric, frozenTimeValues)
+          (metric) => queries.loadMetric(metric, frozenTimeValues)
         );
-        const collectionStatusPromise: Promise<MetricSeries> = getInstanceQuery(
-          buildSearchParams(
-            config.collectionStatusQuery,
-            'counts',
-            idValues,
-            instanceIdKeys,
-            frozenTimeValues,
-            undefined,
-            false,
-            currentInstanceInterval,
-            { monitorObjectId, instanceId },
-          )
-        )
-          .then((result) =>
-            toMetricSeries(
-              {
-                name: `${config.routeKey}_collection_status`,
-                display_name: '采集状态',
-                description: `${config.objectFallbackName} 监控探针采集状态。`,
-                unit: 'counts',
-                query: config.collectionStatusQuery,
-                color: '#27c274'
-              },
-              result,
-              instanceId,
-              resolvedInstanceName,
-              idValues,
-              instanceIdKeys
-            )
-          )
-          .catch(
-            () =>
-              ({
-                name: `${config.routeKey}_collection_status`,
-                display_name: '采集状态',
-                description: `${config.objectFallbackName} 监控探针采集状态。`,
-                unit: 'counts',
-                query: config.collectionStatusQuery,
-                color: '#27c274',
-                viewData: [],
-                loadState: 'error' as const
-              }) satisfies MetricSeries
-          );
+        const collectionStatusPromise: Promise<MetricSeries> = queries.loadStatus({
+          name: `${config.routeKey}_collection_status`,
+          description: `${config.objectFallbackName} 监控探针采集状态。`,
+          query: config.collectionStatusQuery
+        }, frozenTimeValues);
         const previousMetricResultsPromise = previousTimeValues
           ? runWithConcurrency(
             compareMetrics,
             METRIC_QUERY_CONCURRENCY,
-            (metric) => loadSingleMetric(metric, previousTimeValues)
+            (metric) => queries.loadMetric(metric, previousTimeValues)
           )
           : Promise.resolve([] as Array<readonly [string, MetricSeries]>);
 
@@ -944,7 +825,7 @@ export function useSimpleDashboardData(
         // ── Group 2: trend/chart metrics — loaded async in background ──
         // 同一实例刷新先留着旧曲线，全部返回后再换成这一轮的结果，避免中途被清空。
         if (trendMetrics.length > 0) {
-          runWithConcurrency(trendMetrics, METRIC_QUERY_CONCURRENCY, (metric) => loadSingleMetric(metric, frozenTimeValues))
+          runWithConcurrency(trendMetrics, METRIC_QUERY_CONCURRENCY, (metric) => queries.loadMetric(metric, frozenTimeValues))
             .then((trendResults) => {
               if (!loadSequence.isCurrent(loadSeq)) return;
               const summaryMap = Object.fromEntries(summaryResults);
@@ -967,7 +848,7 @@ export function useSimpleDashboardData(
     } catch {
       if (loadSequence.isCurrent(loadSeq) && !silent) setLoading(false);
     }
-  }, [activeMetrics, config, currentInstanceInterval, displayMode, getInstanceQuery, idValues, idValuesKey, instanceId, instanceIdKeys, loadSequence, loadSingleMetric, metricNamesProvided, metricScopeKey, resolvedInstanceName, reuseLoadedSeries, summaryMetricNames, timeValues, visibleSummaryCards]);
+  }, [activeMetrics, config, currentInstanceInterval, displayMode, getInstanceQuery, idValues, idValuesKey, instanceId, instanceIdKeys, loadSequence, queries, metricNamesProvided, metricScopeKey, resolvedInstanceName, reuseLoadedSeries, summaryMetricNames, timeValues, visibleSummaryCards]);
 
   const refetchMetricNames = useCallback((names: string[]) => {
     const wanted = names
@@ -1001,21 +882,11 @@ export function useSimpleDashboardData(
       let series: MetricSeries;
       try {
         const result = await getInstanceQuery(
-          buildSearchParams(
-            metric.query,
-            metric.unit,
-            idValues,
-            instanceIdKeys,
-            frozenTimeValues,
-            undefined,
-            false,
-            currentInstanceInterval,
-            { monitorObjectId, instanceId }
-          ),
+          queries.params(metric, frozenTimeValues),
           signal ? { signal } : undefined
         );
         if (signal?.aborted || nameEpochRef.current.get(metric.name) !== epoch) return;
-        series = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+        series = queries.toSeries(metric, result);
       } catch {
         if (signal?.aborted || nameEpochRef.current.get(metric.name) !== epoch) return;
         series = { ...metric, viewData: [], loadState: 'error' };
@@ -1029,7 +900,7 @@ export function useSimpleDashboardData(
         return next;
       });
     });
-  }, [activeMetricByName, currentInstanceInterval, getInstanceQuery, idValues, instanceId, instanceIdKeys, monitorObjectId, resolvedInstanceName, timeValues]);
+  }, [activeMetricByName, getInstanceQuery, queries, timeValues]);
 
   useEffect(() => {
     if (displayMode === 'dashboard') {
@@ -1045,23 +916,11 @@ export function useSimpleDashboardData(
   }, [loadMetrics]);
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (frequence > 0 && displayMode === 'dashboard') {
-      timerRef.current = setInterval(() => loadMetrics(true), frequence);
-    }
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!(displayMode === 'dashboard' && frequence > 0)) return;
+    const timer = setInterval(() => loadMetrics(true), frequence);
+    return () => clearInterval(timer);
   }, [displayMode, frequence, loadMetrics]);
 
-  const metricMap = useMemo(() => series, [series]);
-  const previousMetricMap = useMemo(() => previousSeries, [previousSeries]);
 
   const getLatest = useCallback((name: string) => getLatestChartValue(metricMap[name]?.viewData || []), [metricMap]);
   const hasMetricData = useCallback((name: string) => {
@@ -1329,25 +1188,6 @@ export function useSimpleDashboardData(
     })
   ), [config.barPanels, getLatest, hasMetricData, metricMap]);
 
-  const statusPanels = useMemo<PreparedStatusPanel[]>(() => (
-    (config.statusPanels || []).map((panel) => ({
-      panel,
-      items: panel.items.map((item) => {
-        if (!hasMetricData(item.metric)) {
-          return { label: item.label, state: '--', tone: 'unknown' as const };
-        }
-        const value = Math.round(getLatest(item.metric));
-        const isOk = item.invertTone ? value > 0 : value <= 0;
-        const tone = isOk ? ('ok' as const) : ('alarm' as const);
-        const mapped = item.enumMap?.[value];
-        // Map known enum states directly; otherwise fall back to tone-based wording so
-        // a non-boolean reading (e.g. 835) still reads as "告警" rather than a raw number.
-        const state = mapped ? mapped.label : tone === 'ok' ? '正常' : '告警';
-        return { label: item.label, state, tone };
-      })
-    }))
-  ), [config.statusPanels, getLatest, hasMetricData]);
-
   const detailPanels = useMemo<PreparedDetailPanel[]>(() => (
     config.details.map((panel) => {
       const rows: PreparedDetailRow[] = panel.rows
@@ -1442,16 +1282,10 @@ export function useSimpleDashboardData(
     setTimeValues({ timeRange: [start, end], originValue: 0 });
   };
   const onInstanceChange = (value: string) => {
-    const target = instanceOptions.find((item) => item.value === value);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('instance_id', value);
-    params.set('instance_name', String(target?.label || normalizedInstanceName || resolvedInstanceName || ''));
-    params.set('instance_id_values', encodeInstanceIdValuesParam(
-      target?.instanceIdValues?.length
-        ? target.instanceIdValues
-        : resolveDashboardInstanceIdValues({ instance_id: value }),
+    router.push(dashboardInstanceHref(
+      config.routeKey, searchParams.toString(), instanceOptions, value,
+      normalizedInstanceName || resolvedInstanceName || ''
     ));
-    router.push(`/monitor/view/dashboard/${config.routeKey}?${params.toString()}`);
   };
   const onClusterFilterChange = (cluster: string) => {
     if (cluster === activeCluster) return;
@@ -1502,7 +1336,6 @@ export function useSimpleDashboardData(
     chartPanels,
     ringPanels,
     barPanels,
-    statusPanels,
     detailPanels,
     onTimeChange,
     onRefresh,

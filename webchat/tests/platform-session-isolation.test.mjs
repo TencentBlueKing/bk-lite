@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { webcrypto } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -8,6 +9,7 @@ import React from 'react';
 import { act, create } from 'react-test-renderer';
 import { build } from 'esbuild';
 
+globalThis.crypto ??= webcrypto;
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const output = fs.mkdtempSync(path.join(root, '.test-session-isolation-'));
 process.on('exit', () => fs.rmSync(output, { recursive: true, force: true }));

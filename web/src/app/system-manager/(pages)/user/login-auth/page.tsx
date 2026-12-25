@@ -1,6 +1,8 @@
 // Route: /system-manager/user/login-auth
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -75,11 +77,7 @@ const LoginAuthPage: React.FC = () => {
   const [providers, setProviders] = useState<ProviderManifest[]>([]);
   const watchedIntegrationInstance = Form.useWatch('integration_instance', form);
   const watchedUnmatchedUserAction = Form.useWatch('unmatched_user_action', form);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
   const fetchBindings = async (page = pagination.current, pageSize = pagination.pageSize) => {
     try {
       setLoading(true);
@@ -400,17 +398,15 @@ const LoginAuthPage: React.FC = () => {
         const builtin = isBuiltinBinding(record);
         return (
           <Space>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="link"
-                size="small"
-                icon={<EditOutlined />}
-                disabled={builtin}
-                onClick={builtin ? undefined : () => handleEdit(record)}
-              >
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit"
+              type="link"
+              size="small"
+              icon={<EditOutlined />}
+              disabled={builtin}
+              onClick={builtin ? undefined : () => handleEdit(record)}
+            >
+              {t('common.edit')}
+            </PermissionButton>
             <PermissionWrapper requiredPermissions={['Delete']}>
               {builtin ? (
                 <Button
@@ -454,11 +450,9 @@ const LoginAuthPage: React.FC = () => {
               <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing}>
                 {t('common.refresh')}
               </Button>
-              <PermissionWrapper requiredPermissions={['Add']}>
-                <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                  {t('common.new')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                {t('common.new')}
+              </PermissionButton>
             </div>
             <SystemManagerFillTable>
               <CustomTable

@@ -1,10 +1,11 @@
 'use client';
 
+import { useAuditLogTable } from '@/app/system-manager/hooks/useAuditLogTable';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import dayjs from 'dayjs';
 import { Button, Drawer, Descriptions, Input, message, Select, Typography } from 'antd';
 import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
-import type { TableRowSelection } from 'antd/es/table/interface';
 import { useSecurityApi } from '@/app/system-manager/api/security';
 import CustomTable from '@/components/custom-table';
 import FilterToolbar from '@/components/filter-toolbar';
@@ -52,20 +53,11 @@ const ErrorLogsPage: React.FC = () => {
   const { convertToLocalizedTime } = useLocalizedTime();
   const { clientData } = useClientData();
   const { selectedGroup } = useUserInfoContext();
-  const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [dataSource, setDataSource] = useState<ErrorLog[]>([]);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    pageSize: 20,
-    total: 0,
-  });
+  const table = useAuditLogTable<ErrorLog>(20, t);
+  const { pagination, detailRecord } = table;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [timeRange, setTimeRange] = useState<number[]>(lastSevenDays);
   const [timeSelectorKey, setTimeSelectorKey] = useState(0);
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [detailRecord, setDetailRecord] = useState<ErrorLog | null>(null);
 
   const { getErrorLogs, exportErrorLogs } = useSecurityApi();
   const unrecorded = t('system.security.outcomeUnrecorded');
@@ -73,48 +65,38 @@ const ErrorLogsPage: React.FC = () => {
 
   const formatRecorded = (value?: string) => (value ? value : unrecorded);
 
-  const fetchErrorLogs = async (
+  const buildErrorFilters = (nextFilters = filters, nextTimeRange = timeRange) => {
+    const params: Record<string, string> = {};
+    if (nextFilters.keyword) {
+      params.keyword = nextFilters.keyword;
+    }
+    if (nextFilters.username) {
+      params.username = nextFilters.username;
+    }
+    if (nextFilters.app && nextFilters.app.length > 0) {
+      params.app = nextFilters.app.join(',');
+    }
+    if (nextTimeRange && nextTimeRange.length === 2) {
+      params.time_start = dayjs(nextTimeRange[0]).toISOString();
+      params.time_end = dayjs(nextTimeRange[1]).toISOString();
+    }
+    return params;
+  };
+
+  const fetchErrorLogs = (
     page = 1,
     pageSize = pagination.pageSize,
     nextFilters = filters,
     nextTimeRange = timeRange,
-  ) => {
-    setLoading(true);
-    try {
-      const params: Record<string, string | number> = {
-        page,
-        page_size: pageSize,
-      };
-
-      if (nextFilters.keyword) {
-        params.keyword = nextFilters.keyword;
-      }
-      if (nextFilters.username) {
-        params.username = nextFilters.username;
-      }
-      if (nextFilters.app && nextFilters.app.length > 0) {
-        params.app = nextFilters.app.join(',');
-      }
-      if (nextTimeRange && nextTimeRange.length === 2) {
-        params.time_start = dayjs(nextTimeRange[0]).toISOString();
-        params.time_end = dayjs(nextTimeRange[1]).toISOString();
-      }
-
-      const response = await getErrorLogs(params);
-      setDataSource(response.items || []);
-      setPagination((prev) => ({
-        ...prev,
-        current: page,
-        pageSize,
-        total: response.count || 0,
-      }));
-    } catch (error) {
+  ) => table.loadPage(
+    page,
+    pageSize,
+    () => getErrorLogs({ page, page_size: pageSize, ...buildErrorFilters(nextFilters, nextTimeRange) }),
+    (error) => {
       message.error(t('common.fetchFailed'));
       console.error('Failed to fetch error logs:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
+    },
+  );
 
   useEffect(() => {
     if (!selectedGroup?.id) {
@@ -140,77 +122,18 @@ const ErrorLogsPage: React.FC = () => {
     setTimeRange(range);
   };
 
-  const buildExportFilters = () => {
-    const params: Record<string, string> = {};
-    if (filters.keyword) {
-      params.keyword = filters.keyword;
-    }
-    if (filters.username) {
-      params.username = filters.username;
-    }
-    if (filters.app && filters.app.length > 0) {
-      params.app = filters.app.join(',');
-    }
-    if (timeRange && timeRange.length === 2) {
-      params.time_start = dayjs(timeRange[0]).toISOString();
-      params.time_end = dayjs(timeRange[1]).toISOString();
-    }
-    return params;
-  };
-
-  const handleExport = async () => {
-    try {
-      setExporting(true);
-      const payload =
-        selectedRowKeys.length > 0
-          ? { selected_ids: selectedRowKeys }
-          : buildExportFilters();
-      const blob = await exportErrorLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `error_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-      message.success(t('common.exportSuccess'));
-    } catch (error) {
-      console.error('Export failed:', error);
-      message.error(t('system.security.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const handleOpenDetail = (record: ErrorLog) => {
-    setDetailRecord(record);
-    setDetailVisible(true);
-  };
-
-  const handleCloseDetail = () => {
-    setDetailVisible(false);
-    setDetailRecord(null);
-  };
-
-  const rowSelection: TableRowSelection<ErrorLog> = {
-    selectedRowKeys,
-    onChange: (keys: React.Key[]) => setSelectedRowKeys(keys),
-  };
+  const handleExport = () =>
+    table.exportRows(exportErrorLogs, buildErrorFilters, 'error_logs');
 
   const columns = [
-    {
-      title: t('system.security.operationTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('system.security.operationTime'), {
       width: 180,
       render: (time: string) => convertToLocalizedTime(time),
-    },
-    {
-      title: t('system.security.businessModule'),
-      dataIndex: 'app_name',
-      key: 'app_name',
+    }),
+    tableColumn('app_name', t('system.security.businessModule'), {
       width: 160,
       render: (_: string, record: ErrorLog) => record.app_name || record.app,
-    },
+    }),
     {
       title: t('system.security.errorInfo'),
       key: 'error_info',
@@ -223,7 +146,7 @@ const ErrorLogsPage: React.FC = () => {
             <button
               type="button"
               className="group w-full text-left rounded p-1 hover:bg-[var(--color-fill-1)]/50 transition-colors"
-              onClick={() => handleOpenDetail(record)}
+              onClick={() => table.openDetail(record)}
             >
               <div className="truncate font-medium text-[var(--color-text-1)] group-hover:text-[var(--color-primary)]">
                 {formatRecorded(record.reason)}
@@ -236,26 +159,23 @@ const ErrorLogsPage: React.FC = () => {
           <button
             type="button"
             className="w-full truncate text-left rounded p-1 hover:bg-[var(--color-fill-1)]/50 transition-colors hover:text-[var(--color-primary)]"
-            onClick={() => handleOpenDetail(record)}
+            onClick={() => table.openDetail(record)}
           >
             {record.recorded_text}
           </button>
         );
       },
     },
-    {
-      title: t('system.security.relatedUser'),
-      dataIndex: 'username',
-      key: 'username',
+    tableColumn('username', t('system.security.relatedUser'), {
       width: 140,
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'detail',
       width: 100,
       fixed: 'right' as const,
       render: (_: unknown, record: ErrorLog) => (
-        <Button type="link" size="small" onClick={() => handleOpenDetail(record)}>
+        <Button type="link" size="small" onClick={() => table.openDetail(record)}>
           {t('common.detail')}
         </Button>
       ),
@@ -312,7 +232,7 @@ const ErrorLogsPage: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
             {t('common.export')}
           </Button>
         </div>
@@ -321,20 +241,15 @@ const ErrorLogsPage: React.FC = () => {
       <SystemManagerFillTable>
         <CustomTable
           columns={columns}
-          dataSource={dataSource}
-          loading={loading}
+          dataSource={table.rows}
+          loading={table.loading}
           rowKey="id"
-          rowSelection={rowSelection}
+          rowSelection={table.rowSelection}
           pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `${t('common.total')} ${total} ${t('common.items')}`,
+            ...pagination,
             onChange: (page: number, pageSize?: number) => {
               const nextPageSize = pageSize || pagination.pageSize;
-              setPagination((prev) => ({ ...prev, current: page, pageSize: nextPageSize }));
+              table.setPage(page, nextPageSize);
               fetchErrorLogs(page, nextPageSize);
             },
           }}
@@ -345,8 +260,8 @@ const ErrorLogsPage: React.FC = () => {
       <Drawer
         title={t('common.detail')}
         width={720}
-        open={detailVisible}
-        onClose={handleCloseDetail}
+        open={detailRecord !== null}
+        onClose={table.closeDetail}
         destroyOnHidden
       >
         {detailRecord && (

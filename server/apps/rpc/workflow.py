@@ -1,5 +1,6 @@
 """携带已认证调用者身份的编排中心 NATS 客户端。"""
 
+from django.conf import settings
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.utils.internal_event_auth import sign_internal_event
@@ -15,9 +16,15 @@ MANAGED_NATS_TRIGGER_SCOPE = "workflow.trigger_nats.managed_channel"
 MANAGED_NATS_ACTOR = "managed-nats-channel"
 
 
+def build_nats_trigger_subject(workflow_id: int, node_key: str) -> str:
+    """Return the stable, platform-owned subject for one published NATS trigger."""
+    namespace = str(getattr(settings, "NATS_NAMESPACE", "bklite") or "bklite").strip(".")
+    return f"{namespace}.workflow.{workflow_id}.{node_key}"
+
+
 def invoke_nats_workflow(request, *, trigger_id, subject, event):
     """在已认证的服务端请求中调用；事件正文不参与用户和组织的选择。"""
-    from apps.opspilot.services.caller_identity import capture_caller_identity
+    from apps.core.utils.caller_identity import capture_caller_identity
 
     identity = capture_caller_identity(request)
     permissions = getattr(request.user, "permission", set())

@@ -1,9 +1,14 @@
 """企业微信 ChatFlow 公共入口的消息解析、分片、校验和投递契约。"""
 
+import logging
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
+from apps.opspilot.services import wechat_official_chat_flow_utils as official
+from apps.opspilot.services.skill_channel_wechat import SkillChannelWechatUtils
+from apps.opspilot.services.skill_channel_wechat_official import SkillChannelWechatOfficialUtils
 from apps.opspilot.utils import wechat_chat_flow_utils as wechat_module
 from apps.opspilot.utils.wechat_chat_flow_utils import WechatChatFlowUtils
 
@@ -14,6 +19,27 @@ pytestmark = pytest.mark.unit
 @pytest.fixture
 def utils():
     return WechatChatFlowUtils(bot_id=17)
+
+
+@pytest.mark.parametrize(
+    ("flow", "module", "channel"),
+    [
+        (WechatChatFlowUtils, wechat_module, "企业微信"),
+        (SkillChannelWechatUtils, wechat_module, "企业微信"),
+        (official.WechatOfficialChatFlowUtils, official, "微信公众号"),
+        (SkillChannelWechatOfficialUtils, official, "微信公众号"),
+    ],
+)
+def test_missing_image_id_keeps_platform_error_message(monkeypatch, flow, module, channel):
+    client = Mock()
+    client.media.upload.return_value = {}
+    monkeypatch.setattr(module, "WeChatClient", lambda *_: client)
+    image = SimpleNamespace(alt="diagram", content=b"image")
+    config = dict(agent_id="a", corp_id="c", appid="app", secret="test")
+    with pytest.raises(RuntimeError) as error:
+        flow(17).send_image_reply(image, "user", config)
+    assert str(error.value) == f"{channel}图片上传未返回 media_id"
+    client.message.send_image.assert_not_called()
 
 
 def test_send_message_chunks_ignores_empty_content(monkeypatch, utils):
@@ -283,3 +309,54 @@ def test_handle_message_contains_decryption_failure(utils):
         {},
     )
     assert response.content == b"success"
+
+
+@pytest.mark.parametrize("use_official", [False, True])
+@pytest.mark.parametrize("stage", ["verify_url", "dispatch", "send_reply"])
+def test_wechat_failures_keep_protocol_and_one_safe_traceback(use_official, stage, caplog, monkeypatch):
+    flow = official.WechatOfficialChatFlowUtils(17) if use_official else WechatChatFlowUtils(17)
+    sentinel = "sensitive-test-value"
+    error = RuntimeError(sentinel)
+    failure = Mock(side_effect=error)
+    config = {key: sentinel for key in ("appid", "aes_key", "corp_id", "agent_id", "secret")}
+    caplog.set_level(logging.DEBUG, logger="opspilot")
+
+    if stage == "verify_url":
+        if use_official:
+            monkeypatch.setattr(official, "check_signature", failure)
+            response = flow.handle_url_verification(sentinel, "1", sentinel, sentinel, sentinel, sentinel, sentinel)
+        else:
+            response = flow.handle_url_verification(SimpleNamespace(check_signature=failure), sentinel, "1", sentinel, sentinel)
+        assert response.content == b"fail"
+    elif stage == "dispatch":
+        request = _request()
+        request.body = b"<xml><Encrypt>test</Encrypt></xml>"
+        message = SimpleNamespace(type="text", content=sentinel, source=sentinel, id="m-1")
+        deduplicate = Mock(return_value=False)
+        monkeypatch.setattr(flow, "is_message_processed", deduplicate)
+        if use_official:
+            monkeypatch.setattr(flow, "decrypt", lambda *_: b"xml")
+            monkeypatch.setattr(official, "parse_message", lambda _: message)
+            monkeypatch.setattr(official.process_wechat_official_message, "delay", failure)
+            response = flow.handle_wechat_message(request, config, SimpleNamespace())
+        else:
+            monkeypatch.setattr(flow, "parse_message", lambda _: message)
+            monkeypatch.setattr("apps.opspilot.tasks.process_wechat_message.delay", failure)
+            response = flow.handle_wechat_message(request, SimpleNamespace(decrypt_message=lambda *_: b"xml"), SimpleNamespace(), config)
+        deduplicate.assert_called_once_with("m-1")
+        assert response.content == b"success"
+    else:
+        monkeypatch.setattr(flow, "send_message_chunks", failure)
+        assert flow.send_reply(sentinel, sentinel, config) is None
+
+    failure.assert_called_once()
+    records = [record for record in caplog.records if record.name == "opspilot"]
+    failures = [record for record in records if record.levelno >= logging.ERROR or record.exc_info]
+    assert len(failures) == 1
+    record = failures[0]
+    assert record.msg == "event=wechat_flow_failed channel=%s bot_id=%s failed_stage=%s error_type=%s"
+    assert record.args == (flow.channel_code, 17, stage, "RuntimeError")
+    assert record.exc_info[2] is error.__traceback__
+    formatted = "\n".join(logging.Formatter().format(item) for item in records)
+    assert record.msg % record.args in formatted
+    assert sentinel not in formatted

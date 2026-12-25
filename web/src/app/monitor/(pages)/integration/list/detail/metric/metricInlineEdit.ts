@@ -1,49 +1,11 @@
-import { HandledRequestError } from '@/utils/request';
-import { MetricItem } from '@/app/monitor/types';
-import { isSelfMetricName } from '../configure/scriptMetricsParser';
-import { resolveCatalogUnitId } from '../configure/scriptMetricPersist';
+import type { MetricItem } from '@/app/monitor/types';
+import { HIDDEN_PLATFORM_TAG_KEYS, isSelfMetricName } from '../configure/scriptMetricsParser';
 
-/** 脚本插件隐藏并在合并时原样保留的平台维度。前后端同内容。 */
-export const PRESERVED_METRIC_DIMENSION_KEYS = [
-  'instance_id',
-  'agent_id',
-  'plugin_id',
-  'instance_type',
-  'collect_type',
-  'config_id',
-  'config_type',
-  'host',
-  'script',
-  'bklite_script_reserved_keys'
-] as const;
-
-const PRESERVED_METRIC_DIMENSION_KEY_SET = new Set(
-  PRESERVED_METRIC_DIMENSION_KEYS.map((key) => key.toLowerCase())
-);
-const PRESERVED_METRIC_DIMENSION_PREFIX = 'bklite_script_';
-
-export const isPreservedMetricDimensionName = (name: string): boolean => {
-  const text = String(name || '').trim();
-  if (!text) {
-    return false;
-  }
-  const lower = text.toLowerCase();
-  return (
-    PRESERVED_METRIC_DIMENSION_KEY_SET.has(lower) ||
-    lower.startsWith(PRESERVED_METRIC_DIMENSION_PREFIX)
-  );
+// 行内编辑按大小写不敏感的目录规则保留平台维度，展示层仍按原始键过滤。
+const isPreservedMetricDimensionName = (name: string): boolean => {
+  const lower = name.toLowerCase();
+  return HIDDEN_PLATFORM_TAG_KEYS.has(lower) || lower.startsWith('bklite_script_');
 };
-
-export const METRIC_INLINE_EDIT_FIELDS = [
-  'display_name',
-  'metric_group',
-  'unit',
-  'data_type',
-  'description',
-  'dimensions'
-] as const;
-
-export type MetricInlineEditField = (typeof METRIC_INLINE_EDIT_FIELDS)[number];
 
 export interface MetricInlineDraft {
   display_name: string;
@@ -62,44 +24,22 @@ export interface MetricInlineItemError {
   code?: string;
 }
 
-export interface MetricBatchUpdateItem {
-  id: number;
-  display_name?: string;
-  metric_group?: number;
-  unit?: string;
-  data_type?: string;
-  description?: string;
-  dimensions?: string[];
-}
+type MetricBatchUpdateItem = { id: number } & Partial<MetricInlineDraft>;
 
 const asRecord = (value: unknown): Record<string, unknown> | null =>
   value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : null;
 
-const hasBkliteScriptMetricPrefix = (name: string): boolean => {
-  const lower = String(name || '').toLowerCase();
-  return (
-    lower.startsWith('bklite_script_') || lower.startsWith('bklite_script.')
-  );
-};
-
 export const isMetricInlineReadonly = (
-  metric: {
-    id?: unknown;
-    is_pre?: unknown;
-    name?: unknown;
-  },
+  metric: { is_pre?: unknown; name?: unknown },
   isScriptPlugin: boolean
 ): boolean => {
-  if (metric.is_pre === true) {
-    return true;
-  }
+  if (metric.is_pre === true) return true;
   const name = String(metric.name || '');
-  if (isScriptPlugin) {
-    return isSelfMetricName(name);
-  }
-  return hasBkliteScriptMetricPrefix(name);
+  if (isScriptPlugin) return isSelfMetricName(name);
+  const lower = name.toLowerCase();
+  return lower.startsWith('bklite_script_') || lower.startsWith('bklite_script.');
 };
 
 export const catalogEditableDimensionNames = (
@@ -108,12 +48,7 @@ export const catalogEditableDimensionNames = (
 ): string[] =>
   (dims || [])
     .map((item) => String(item?.name || '').trim())
-    .filter((name) => {
-      if (!name) {
-        return false;
-      }
-      return !(isScriptPlugin && isPreservedMetricDimensionName(name));
-    });
+    .filter((name) => name && !(isScriptPlugin && isPreservedMetricDimensionName(name)));
 
 export const normalizeInlineDimensionNames = (names: string[] | undefined): string[] =>
   (names || []).map((name) => String(name || '').trim()).filter(Boolean);
@@ -145,14 +80,10 @@ export const snapshotMetricInlineDraft = (
 ): MetricInlineDraft => {
   const dataType =
     String(metric.data_type || 'Number') === 'Enum' ? 'Enum' : 'Number';
-  const rawUnit = String(metric.unit || '');
   return {
     display_name: String(metric.display_name || metric.name || '').trim(),
     metric_group: Number(metric.metric_group) || 0,
-    unit:
-      dataType === 'Enum'
-        ? rawUnit
-        : resolveCatalogUnitId(rawUnit) || rawUnit,
+    unit: String(metric.unit || ''),
     data_type: dataType,
     description: String(
       (typeof metric.description === 'string' ? metric.description : '') ||
@@ -177,109 +108,51 @@ export const normalizeMetricInlineDraft = (
   dimensions: normalizeInlineDimensionNames(draft.dimensions)
 });
 
-export const isInlineFieldDirty = (
-  draft: MetricInlineDraft | undefined,
-  baseline: MetricInlineDraft | undefined,
-  field: MetricInlineEditField
-): boolean => {
-  if (!draft || !baseline) {
-    return false;
-  }
-  const next = normalizeMetricInlineDraft(draft);
-  const prev = normalizeMetricInlineDraft(baseline);
-  if (
-    field === 'unit' &&
-    next.data_type === 'Enum' &&
-    prev.data_type === 'Enum'
-  ) {
-    return false;
-  }
-  if (field === 'dimensions') {
-    return !sameDimensionNames(next.dimensions, prev.dimensions);
-  }
-  return next[field] !== prev[field];
-};
-
-export const countDirtyInlineFields = (
+// 高亮和计数使用原始差异。请求中枚举不带单位，切回数字时必须带上单位。
+export const collectInlineChanges = (
   drafts: Record<number, MetricInlineDraft>,
   baseline: Record<number, MetricInlineDraft>,
-  readonlyIds?: Set<number>
-): number => {
-  let count = 0;
-  Object.keys(drafts).forEach((key) => {
-    const id = Number(key);
-    if (readonlyIds?.has(id) || !baseline[id]) {
-      return;
-    }
-    METRIC_INLINE_EDIT_FIELDS.forEach((field) => {
-      if (isInlineFieldDirty(drafts[id], baseline[id], field)) {
-        count += 1;
-      }
-    });
-  });
-  return count;
-};
-
-export const buildMetricBatchUpdateItem = (
-  id: number,
-  draft: MetricInlineDraft,
-  baseline: MetricInlineDraft
-): MetricBatchUpdateItem | null => {
-  const next = normalizeMetricInlineDraft(draft);
-  const prev = normalizeMetricInlineDraft(baseline);
-  const item: MetricBatchUpdateItem = { id };
-  let changed = false;
-  if (next.display_name !== prev.display_name) {
-    item.display_name = next.display_name;
-    changed = true;
-  }
-  if (next.metric_group !== prev.metric_group) {
-    item.metric_group = next.metric_group;
-    changed = true;
-  }
-  if (next.data_type !== prev.data_type) {
-    item.data_type = next.data_type;
-    changed = true;
-  }
-  if (next.data_type !== 'Enum' && next.unit !== prev.unit) {
-    item.unit = next.unit || 'none';
-    changed = true;
-  } else if (
-    next.data_type === 'Number' &&
-    prev.data_type === 'Enum' &&
-    item.data_type === 'Number'
-  ) {
-    item.unit = next.unit || 'none';
-    changed = true;
-  }
-  if (next.description !== prev.description) {
-    item.description = next.description;
-    changed = true;
-  }
-  if (!sameDimensionNames(next.dimensions, prev.dimensions)) {
-    item.dimensions = next.dimensions;
-    changed = true;
-  }
-  return changed ? item : null;
-};
-
-export const collectDirtyBatchItems = (
-  drafts: Record<number, MetricInlineDraft>,
-  baseline: Record<number, MetricInlineDraft>,
-  readonlyIds?: Set<number>
-): MetricBatchUpdateItem[] => {
+  readonlyIds: Set<number>
+) => {
+  const dirty: Record<number, Partial<MetricInlineDraft>> = {};
   const items: MetricBatchUpdateItem[] = [];
-  Object.keys(drafts).forEach((key) => {
+  let count = 0;
+  for (const key of Object.keys(drafts)) {
     const id = Number(key);
-    if (!Number.isFinite(id) || id <= 0 || readonlyIds?.has(id) || !baseline[id]) {
-      return;
+    if (!drafts[id] || !baseline[id] || drafts[id] === baseline[id]) continue;
+
+    const next = normalizeMetricInlineDraft(drafts[id]);
+    const prev = normalizeMetricInlineDraft(baseline[id]);
+    const changes: Partial<MetricInlineDraft> = {};
+    if (next.display_name !== prev.display_name) changes.display_name = next.display_name;
+    if (next.metric_group !== prev.metric_group) changes.metric_group = next.metric_group;
+    if (next.data_type !== prev.data_type) changes.data_type = next.data_type;
+    if (next.unit !== prev.unit && (next.data_type !== 'Enum' || prev.data_type !== 'Enum')) {
+      changes.unit = next.unit;
     }
-    const item = buildMetricBatchUpdateItem(id, drafts[id], baseline[id]);
-    if (item) {
-      items.push(item);
+    if (next.description !== prev.description) changes.description = next.description;
+    if (!sameDimensionNames(next.dimensions, prev.dimensions)) {
+      changes.dimensions = next.dimensions;
     }
-  });
-  return items;
+
+    const changed = Object.keys(changes).length;
+    if (!changed) continue;
+    dirty[id] = changes;
+    if (readonlyIds.has(id)) continue;
+    count += changed;
+    if (!Number.isFinite(id) || id <= 0) continue;
+    const { description, dimensions, ...fields } = changes;
+    const item: MetricBatchUpdateItem = { id, ...fields };
+    if (next.data_type === 'Enum') {
+      delete item.unit;
+    } else if (changes.unit !== undefined || prev.data_type === 'Enum') {
+      item.unit = next.unit || 'none';
+    }
+    if (description !== undefined) item.description = description;
+    if (dimensions !== undefined) item.dimensions = dimensions;
+    items.push(item);
+  }
+  return { dirty, count, items };
 };
 
 export const applySuccessfulItemsToBaseline = (
@@ -294,17 +167,6 @@ export const applySuccessfulItemsToBaseline = (
     }
   });
   return next;
-};
-
-export const chunkMetricBatchItems = <T>(
-  items: T[],
-  size: number
-): T[][] => {
-  const chunks: T[][] = [];
-  for (let offset = 0; offset < items.length; offset += size) {
-    chunks.push(items.slice(offset, offset + size));
-  }
-  return chunks;
 };
 
 const parseErrorEntry = (value: unknown): MetricInlineItemError | null => {
@@ -332,32 +194,14 @@ const parseErrorEntry = (value: unknown): MetricInlineItemError | null => {
   };
 };
 
-const extractErrorsList = (payload: Record<string, unknown> | null): unknown => {
-  if (!payload) {
-    return null;
-  }
-  const data = asRecord(payload.data);
-  if (Array.isArray(payload.errors)) {
-    return payload.errors;
-  }
-  if (data && Array.isArray(data.errors)) {
-    return data.errors;
-  }
-  return null;
-};
-
 export const parseMetricBatchUpdateErrors = (
   error: unknown
 ): MetricInlineItemError[] => {
-  const fromHandled =
-    error instanceof HandledRequestError ? asRecord(error.payload) : null;
   const record = asRecord(error);
-  const payload =
-    fromHandled ||
-    asRecord(record?.payload) ||
-    asRecord(asRecord(record?.response)?.data) ||
-    record;
-  const list = extractErrorsList(payload);
+  const payload = asRecord(record?.payload) || asRecord(asRecord(record?.response)?.data) || record;
+  const list = Array.isArray(payload?.errors)
+    ? payload.errors
+    : asRecord(payload?.data)?.errors;
   if (!Array.isArray(list)) {
     return [];
   }
@@ -368,7 +212,7 @@ export const parseMetricBatchUpdateErrors = (
 
 export const fieldErrorMessage = (
   errors: MetricInlineItemError[] | undefined,
-  field: MetricInlineEditField | 'id'
+  field: keyof MetricInlineDraft
 ): string => {
   if (!errors?.length) {
     return '';
@@ -382,14 +226,4 @@ export const fieldErrorMessage = (
     return rowLevel?.message || '';
   }
   return '';
-};
-
-export const groupErrorsByMetricId = (
-  errors: MetricInlineItemError[]
-): Record<number, MetricInlineItemError[]> => {
-  const grouped: Record<number, MetricInlineItemError[]> = {};
-  errors.forEach((item) => {
-    grouped[item.id] = [...(grouped[item.id] || []), item];
-  });
-  return grouped;
 };

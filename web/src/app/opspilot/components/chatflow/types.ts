@@ -1,7 +1,8 @@
 import type { Node } from '@xyflow/react';
 
-/** 节点类型定义 */
-export type NodeType = 'celery' | 'nats' | 'restful' | 'openai' | 'agents' | 'agui' | 'embedded_chat' | 'web_chat' | 'mobile' | 'condition' | 'http' | 'notification' | 'enterprise_wechat' | 'enterprise_wechat_aibot' | 'dingtalk' | 'wechat_official' | 'intent_classification' | 'memory_read' | 'memory_write';
+import type { NodeType } from '@/app/opspilot/constants/chatflow';
+
+export type { NodeType } from '@/app/opspilot/constants/chatflow';
 
 /** 基础节点配置 */
 interface BaseNodeConfig {

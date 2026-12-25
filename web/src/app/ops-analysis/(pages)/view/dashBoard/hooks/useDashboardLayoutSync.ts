@@ -3,23 +3,18 @@ import { useTranslation } from '@/utils/i18n';
 
 import type {
   DashboardLayoutItem,
-  DashboardWidgetLayoutItem,
   FilterBindings,
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import type { DateRangeValue } from '@/app/ops-analysis/types/dateRange';
-import { validateDateRangeValue } from '@/app/ops-analysis/utils/dateRange';
 import {
   bindDiscoveredQueryRefs,
-  buildDefaultFilterBindings,
   dataVariableFilterSources,
   discoverFollowedFilterParams,
-  preserveUnfollowedFilterBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
-import { rewriteParamQueryRefs } from '@/app/ops-analysis/utils/optionsQueryParamRefs';
-import { findReusableFilterDefinition } from '@/app/ops-analysis/utils/scanUnifiedFilterParams';
+import { canvasFilterSource, createCanvasFilterSync } from '@/app/ops-analysis/utils/canvasFilterSource';
+import { buildCanvasFilterDefinitions } from '@/app/ops-analysis/utils/buildCanvasFilterDefinitions';
 import {
   syncFilterValuesWithDefinitions as syncFilterValuesForDefinitions,
 } from '@/app/ops-analysis/utils/unifiedFilterState';
@@ -39,19 +34,6 @@ import {
   applyQuerySourcePatch,
   readWidgetQuerySources,
 } from '@/app/ops-analysis/composedLineBar/querySources';
-
-export const resolveWidgetBindableParams = (
-  valueConfig: DashboardWidgetLayoutItem['valueConfig'] | undefined,
-  dataSource?: DatasourceItem,
-) => {
-  const widgetParams = valueConfig?.dataSourceParams;
-
-  if (Array.isArray(widgetParams) && widgetParams.length > 0) {
-    return widgetParams;
-  }
-
-  return dataSource?.params;
-};
 
 interface UseDashboardLayoutSyncOptions {
   dataSources: DatasourceItem[];
@@ -83,93 +65,18 @@ export const buildFiltersFromDashboardLayout = ({
   const discoveredParams = discoverFollowedFilterParams(
     [
       ...layout.filter(isDashboardWidgetItem).flatMap((item) => (
-        readWidgetQuerySources(item.valueConfig).map((querySource) => {
-          const dataSourceId = querySource.dataSource;
-          const normalizedId = typeof dataSourceId === 'string'
-            ? parseInt(dataSourceId, 10)
-            : dataSourceId;
-          const dataSource = dataSources.find(
-            (source) => source.id === normalizedId,
-          );
-          const resolvedSourceId = typeof normalizedId === 'number' && Number.isFinite(normalizedId)
-            ? normalizedId
-            : undefined;
-          const sourceConfig = {
-            dataSource: querySource.dataSource,
-            dataSourceParams: querySource.dataSourceParams,
-            filterBindings: querySource.filterBindings,
-          };
-          return {
-            confirmed: item.i === confirmedWidgetId,
-            params: resolveWidgetBindableParams(sourceConfig, dataSource),
-            filterBindings: querySource.filterBindings,
-            sourceLabel: dataSource?.name || dataSource?.rest_api,
-            dataSourceId: resolvedSourceId,
-            catalogParams: dataSource?.params,
-          };
-        })
+        readWidgetQuerySources(item.valueConfig).map((source) =>
+          canvasFilterSource('dashboard', source, dataSources, item.i === confirmedWidgetId),
+        )
       )),
       ...dataVariableFilterSources(dataVariables, dataSources),
     ],
     previousDefinitions,
   );
 
-  const maxExistingOrder = previousDefinitions.reduce(
-    (maxOrder, definition) => Math.max(maxOrder, definition.order ?? -1),
-    -1,
-  );
-  let nextOrder = maxExistingOrder + 1;
-
-  const rebuiltDefinitions = Array.from(discoveredParams.entries()).map(
-    ([id, param]) => {
-      const existing = findReusableFilterDefinition(previousDefinitions, {
-        id,
-        key: param.name,
-        type: param.type,
-        inputConfig: param.inputConfig,
-        inputMode: param.inputMode,
-      });
-
-      let defaultValue: FilterValue = null;
-      if (existing?.defaultValue !== undefined) {
-        defaultValue = existing.defaultValue;
-      } else if (param.value !== undefined && param.value !== null) {
-        if (param.type === 'timeRange' && typeof param.value === 'number') {
-          defaultValue = { selectValue: param.value };
-        } else {
-          defaultValue = param.value as FilterValue;
-        }
-      }
-
-      if (param.type === 'dateRange') {
-        defaultValue = validateDateRangeValue(defaultValue).valid
-          && defaultValue !== null
-          ? { ...(defaultValue as DateRangeValue) }
-          : null;
-      }
-
-      return {
-        id,
-        key: param.name,
-        name: existing?.name || param.suggestedName || param.alias_name || param.name,
-        type: param.type,
-        defaultValue,
-        order: existing?.order ?? nextOrder++,
-        enabled: existing?.enabled ?? true,
-        inputMode: existing?.inputMode,
-        options: existing?.options,
-        inputConfig: existing?.inputConfig ?? param.inputConfig,
-      };
-    },
-  );
-
   return bindDiscoveredQueryRefs(
     ensureApplicationTopologyCanvasFilter(
-      rebuiltDefinitions.sort((a, b) => {
-        const orderDiff = (a.order ?? 0) - (b.order ?? 0);
-        if (orderDiff !== 0) return orderDiff;
-        return a.id.localeCompare(b.id);
-      }),
+      buildCanvasFilterDefinitions(discoveredParams, previousDefinitions),
       layout as Parameters<typeof ensureApplicationTopologyCanvasFilter>[1],
       previousDefinitions,
     ),
@@ -182,131 +89,25 @@ export const syncDashboardLayoutFilterBindings = (
   definitions: UnifiedFilterDefinition[],
   dataSources: DatasourceItem[],
 ): DashboardLayoutItem[] => {
-  const allowedIds = new Set(
-    definitions.map((definition) => definition.id),
-  );
+  const sync = createCanvasFilterSync('dashboard', definitions, dataSources);
+  const topologyBinding = (chartType?: string, sceneType?: string) =>
+    (bindings: FilterBindings | undefined) => bindings && withApplicationTopologyFilterBinding(
+      chartType,
+      sceneType,
+      Object.keys(bindings).length ? bindings : undefined,
+      definitions,
+    );
 
   return nextLayout.map((item) => {
-    if (!isDashboardWidgetItem(item)) {
-      return item;
+    if (!isDashboardWidgetItem(item)) return item;
+    const config = item.valueConfig;
+    const sources = readWidgetQuerySources(config);
+    if (sources.some((source) => source.slot !== 'only')) {
+      const patches = sources.map((source) => sync(source, topologyBinding(source.chartType)));
+      return { ...item, valueConfig: applyQuerySourcePatch(config, patches) };
     }
-
-    const querySources = readWidgetQuerySources(item.valueConfig);
-    if (querySources.some((source) => source.slot !== 'only')) {
-      const patches = querySources.map((source) => {
-        const synced = syncDashboardLayoutFilterBindings(
-          [{
-            ...item,
-            valueConfig: {
-              chartType: source.chartType,
-              dataSource: source.dataSource,
-              dataSourceParams: source.dataSourceParams,
-              filterBindings: source.filterBindings,
-            },
-          }],
-          definitions,
-          dataSources,
-        )[0];
-        const valueConfig = synced && 'valueConfig' in synced ? synced.valueConfig : undefined;
-        return {
-          slot: source.slot,
-          dataSourceParams: valueConfig?.dataSourceParams,
-          filterBindings: valueConfig?.filterBindings,
-        };
-      });
-      return {
-        ...item,
-        valueConfig: applyQuerySourcePatch(item.valueConfig, patches),
-      };
-    }
-
-    const rewrittenParams = rewriteParamQueryRefs(
-      item.valueConfig?.dataSourceParams,
-      allowedIds,
-    );
-    const paramsChanged = rewrittenParams !== item.valueConfig?.dataSourceParams;
-    const existingBindings = item.valueConfig?.filterBindings;
-    const dataSourceId = item.valueConfig?.dataSource;
-    const normalizedId =
-      typeof dataSourceId === 'string'
-        ? parseInt(dataSourceId, 10)
-        : dataSourceId;
-    const dataSource = dataSources.find(
-      (source) => source.id === normalizedId,
-    );
-    const currentParams = resolveWidgetBindableParams(
-      item.valueConfig,
-      dataSource,
-    );
-
-    const autoBindings = buildDefaultFilterBindings(
-      currentParams,
-      definitions,
-      existingBindings,
-    );
-
-    if (!autoBindings) {
-      const preserved = preserveUnfollowedFilterBindings(
-        existingBindings,
-        currentParams,
-        undefined,
-      );
-      if (
-        !paramsChanged
-        && JSON.stringify(existingBindings ?? undefined) === JSON.stringify(preserved)
-      ) {
-        return item;
-      }
-      return {
-        ...item,
-        valueConfig: {
-          ...item.valueConfig,
-          ...(paramsChanged ? { dataSourceParams: rewrittenParams } : {}),
-          filterBindings: preserved,
-        },
-      };
-    }
-
-    const prunedBindings = Object.entries(autoBindings).reduce<FilterBindings>(
-      (acc, [filterId, enabled]) => {
-        if (allowedIds.has(filterId)) {
-          acc[filterId] = enabled;
-        }
-        return acc;
-      },
-      {},
-    );
-
-    const boundBindings = withApplicationTopologyFilterBinding(
-      item.valueConfig?.chartType,
-      item.valueConfig?.sceneWidgetType,
-      Object.keys(prunedBindings).length ? prunedBindings : undefined,
-      definitions,
-    );
-
-    const newBindings = preserveUnfollowedFilterBindings(
-      existingBindings,
-      currentParams,
-      boundBindings && Object.keys(boundBindings).length
-        ? boundBindings
-        : undefined,
-    );
-
-    if (
-      !paramsChanged
-      && JSON.stringify(existingBindings ?? undefined) === JSON.stringify(newBindings)
-    ) {
-      return item;
-    }
-
-    return {
-      ...item,
-      valueConfig: {
-        ...item.valueConfig,
-        ...(paramsChanged ? { dataSourceParams: rewrittenParams } : {}),
-        filterBindings: newBindings,
-      },
-    };
+    const valueConfig = sync(config, topologyBinding(config?.chartType, config?.sceneWidgetType));
+    return valueConfig === config ? item : { ...item, valueConfig };
   });
 };
 

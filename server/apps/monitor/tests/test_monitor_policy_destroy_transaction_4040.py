@@ -72,14 +72,14 @@ def superuser_client(db, mocker):
 @pytest.fixture
 def stub_notifier(mocker):
     """stub AlertLifecycleNotifier to avoid NATS push side effects."""
-    return mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+    return mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
 
 
 @pytest.fixture
 def stub_baseline_service(mocker):
     """stub PolicyBaselineService.clear to avoid real VM queries (which is already safe,
     but we still stub to assert call counts)."""
-    return mocker.patch("apps.monitor.views.monitor_policy.PolicyBaselineService")
+    return mocker.patch("apps.monitor.services.policy_lifecycle.PolicyBaselineService")
 
 
 def _make_policy(name="p_4040"):
@@ -193,12 +193,12 @@ class TestDestroyRollbackOnFailure:
         org = PolicyOrganization.objects.create(policy=policy, organization=1)
         policy_id = policy.id
 
-        from apps.monitor.views import monitor_policy as policy_view_mod
+        from apps.monitor.services import policy_lifecycle
 
         def fake_policy_delete(self):
             raise IntegrityError("simulated policy.delete failure")
 
-        monkeypatch.setattr(policy_view_mod.MonitorPolicy, "delete", fake_policy_delete)
+        monkeypatch.setattr(policy_lifecycle.MonitorPolicy, "delete", fake_policy_delete)
 
         resp = superuser_client.delete(f"{BASE}/api/monitor_policy/{policy_id}/")
         # DRF 把异常转 5xx
@@ -232,9 +232,9 @@ class TestDestroyRollbackOnFailure:
         PolicyOrganization.objects.create(policy=policy, organization=1)
         policy_id = policy.id
 
-        from apps.monitor.views import monitor_policy as policy_view_mod
+        from apps.monitor.services import policy_lifecycle
 
-        original_filter = policy_view_mod.PolicyOrganization.objects.filter
+        original_filter = policy_lifecycle.PolicyOrganization.objects.filter
 
         def patched_filter(*args, **kwargs):
             qs = original_filter(*args, **kwargs)
@@ -246,7 +246,7 @@ class TestDestroyRollbackOnFailure:
             qs.delete = fail_delete
             return qs
 
-        monkeypatch.setattr(policy_view_mod.PolicyOrganization.objects, "filter", patched_filter)
+        monkeypatch.setattr(policy_lifecycle.PolicyOrganization.objects, "filter", patched_filter)
 
         resp = superuser_client.delete(f"{BASE}/api/monitor_policy/{policy_id}/")
         # DRF 把 IntegrityError 转 5xx

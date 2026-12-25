@@ -502,6 +502,24 @@ def test_legacy_tasks_only_show_canonical_snapshot_hosts(region, monkeypatch):
     assert _data(_remote(region, team="2", superuser=True))["items"][0]["os"] == "windows"
 
 
+def test_remote_page_includes_empty_tasks_without_per_task_queries(region, package, django_assert_max_num_queries):
+    for _ in range(12):
+        _task(region, package_id=package.id)
+    populated = _task(region, package_id=package.id)
+    _node(populated, status="success")
+
+    with django_assert_max_num_queries(7):
+        page = _data(_remote(region))
+
+    assert page["count"] == len(page["items"]) == 13
+    assert page["items"][0]["success_count"] == 1
+    for item in page["items"][1:]:
+        assert item["success_count"] == item["failure_count"] == item["running_count"] == 0
+        assert item["os"] == ""
+        assert item["package_version"] == package.version
+    _clean(page)
+
+
 def test_remote_page_filters_retries_and_hides_credentials(region, package, caplog, monkeypatch):
     caplog.set_level(logging.INFO, logger="node")
     calls = []

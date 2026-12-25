@@ -34,12 +34,26 @@ const dashboardCanvasSource = readFileSync(
   'utf8',
 );
 
+const runtimeFrameSource = readFileSync(
+  new URL('../src/app/ops-analysis/components/widgets/shared/tableFrame.tsx', import.meta.url),
+  'utf8',
+);
+
 for (const [name, source] of [
   ['运行时表格', runtimeTableSource],
-  ['组件展示表格', showcaseTableSource],
   ['运行时事件表', runtimeEventSource],
-  ['组件展示事件表', showcaseEventSource],
 ] as const) {
+  assert.match(source, /<WidgetTableFrame\b/, `${name}要复用测高和滚动槽位`);
+  assert.doesNotMatch(source, /<CustomTable\b/, `${name}不能绕开测高直接渲染表格`);
+}
+
+const measuredTables = [
+  ['运行时表格与事件表', runtimeFrameSource],
+  ['组件展示表格', showcaseTableSource],
+  ['组件展示事件表', showcaseEventSource],
+] as const;
+
+for (const [name, source] of measuredTables) {
   assert.match(source, /useTableBodyScrollY\(/, `${name}要用槽位量到的表体高度`);
   assert.match(source, /y:\s*tableScrollY/, `${name}要把数字高度交给 CustomTable`);
   assert.doesNotMatch(
@@ -67,12 +81,7 @@ assert.match(scrollHookCode, /ant-table-header/, '测高必须能读到拆分后
 assert.match(scrollHookCode, /ant-pagination/, '测高必须能读到分页');
 assert.match(scrollHookCode, /setContainer/, '槽位晚挂载时要重新测量');
 assert.doesNotMatch(scrollHookCode, /\b47\b|\b56\b/, '不能再按固定 47/56 预留');
-for (const [name, source] of [
-  ['运行时表格', runtimeTableSource],
-  ['组件展示表格', showcaseTableSource],
-  ['运行时事件表', runtimeEventSource],
-  ['组件展示事件表', showcaseEventSource],
-] as const) {
+for (const [name, source] of measuredTables) {
   assert.match(source, /opsTableScroll/, `${name}的滚动口必须留在卡片 flex 槽里`);
 }
 const tableScrollStyle = readFileSync(

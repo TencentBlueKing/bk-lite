@@ -2,26 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any, Iterable
+from typing import Any
 
 from django.apps import apps as django_apps
 
-
-def _walk_definition_tasks(tasks: Iterable[Any]):
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("loopOver", "defaultCase"):
-            nested = task.get(key)
-            if isinstance(nested, list):
-                yield from _walk_definition_tasks(nested)
-        for branch in (task.get("decisionCases") or {}).values():
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
-        for branch in task.get("forkTasks", []) or []:
-            if isinstance(branch, list):
-                yield from _walk_definition_tasks(branch)
+from apps.workflow.services.definition_tasks import iter_task_nodes
 
 
 def collect_file_distribute_keys(definition: dict[str, Any] | None) -> list[str]:
@@ -29,7 +14,7 @@ def collect_file_distribute_keys(definition: dict[str, Any] | None) -> list[str]
         return []
     keys: list[str] = []
     seen: set[str] = set()
-    for task in _walk_definition_tasks(definition.get("tasks") or []):
+    for task in iter_task_nodes(definition.get("tasks") or []):
         if task.get("name") != "bklite_file_distribute":
             continue
         params = task.get("inputParameters") if isinstance(task.get("inputParameters"), dict) else {}

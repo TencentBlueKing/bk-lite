@@ -11,67 +11,11 @@ from apps.alerts.common.source_adapter.cloud_guide import callback_origin, cloud
 from apps.alerts.constants.constants import AlertStatus, EventAction
 from apps.core.logger import alert_logger as logger
 
-_LOOKUP_LIMIT = 5
 _UNRECOGNIZED = "Unrecognized cloud event payload."
 
 
 def _log_token(value, limit=120):
     return str(value or "").replace("\r", " ").replace("\n", " ")[:limit]
-
-
-def _lookup_cloud_instance_impl(model_id, resource_id, organization_ids):
-    """按模型属性 resource_id 在事件所属组织里找实例。
-
-    返回 (inst_uuid 或 None, outcome)。零条、多条或无法证明唯一时不返回 UUID。
-    """
-    if not model_id or not resource_id or not organization_ids:
-        return None, "empty"
-    from apps.cmdb.constants.constants import INSTANCE
-    from apps.cmdb.graph.drivers.graph_client import GraphClient
-
-    wanted = {str(item) for item in organization_ids if item is not None and str(item) != ""}
-    permission = {item: [] for item in organization_ids if item is not None and str(item) != ""}
-    with GraphClient() as client:
-        result = client.query_entity(
-            INSTANCE,
-            [
-                {"field": "model_id", "type": "str=", "value": model_id},
-                {"field": "resource_id", "type": "str=", "value": resource_id},
-            ],
-            format_permission_dict=permission,
-            page={"skip": 0, "limit": _LOOKUP_LIMIT},
-            include_count=True,
-            fields=["inst_uuid", "organization", "resource_id"],
-        )
-    if isinstance(result, tuple):
-        rows = result[0] or []
-        count = result[1] if len(result) > 1 and isinstance(result[1], int) else len(rows)
-    else:
-        rows = result or []
-        count = len(rows)
-    matched = []
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        organization = row.get("organization")
-        if isinstance(organization, (list, tuple, set)):
-            orgs = {str(item) for item in organization}
-        elif organization is None:
-            orgs = set()
-        else:
-            orgs = {str(organization)}
-        if wanted.intersection(orgs) and row.get("inst_uuid"):
-            matched.append(str(row["inst_uuid"]))
-    if count > len(rows):
-        return None, "ambiguous"
-    if len(matched) == 1:
-        return matched[0], "matched"
-    if not matched:
-        return None, "empty"
-    return None, "ambiguous"
-
-
-lookup_cloud_instance = _lookup_cloud_instance_impl
 
 
 class CloudResourceEventAdapter(AlertSourceAdapter):
@@ -184,10 +128,12 @@ class CloudResourceEventAdapter(AlertSourceAdapter):
     def _attach_cmdb(self, event, parsed, event_type):
         model_id = parsed.get("cmdb_model")
         resource_id = parsed.get("cmdb_resource_id")
-        if not model_id or not resource_id:
+        if not model_id or not resource_id or not self.resolved_team:
             return
         try:
-            inst_uuid, outcome = lookup_cloud_instance(model_id, resource_id, self.resolved_team or [])
+            from apps.cmdb.services.cloud_instance_lookup import lookup_cloud_instance
+
+            inst_uuid, outcome = lookup_cloud_instance(model_id, resource_id, self.resolved_team)
         except Exception as exc:
             logger.warning(
                 "cloud cmdb lookup failed source_id=%s event_type=%s failed_stage=%s outcome=%s error_type=%s",

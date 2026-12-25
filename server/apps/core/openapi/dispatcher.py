@@ -169,7 +169,7 @@ def _write_declared_operation_log(identity: CallerIdentity, endpoint: Endpoint, 
     spec = getattr(endpoint, "operation_log", None)
     if spec is None:
         return None
-    from apps.system_mgmt.models.operation_log import OperationLog
+    from apps.core.operation_log import OperationOutcome
     from apps.system_mgmt.utils.operation_log_utils import persist_operation_log, record_operation_log_failure
 
     try:
@@ -197,7 +197,7 @@ def _write_declared_operation_log(identity: CallerIdentity, endpoint: Endpoint, 
             target_id=described.get("target_id") or "",
             target_name=described.get("target_name") or "",
             detail=detail,
-            outcome=OperationLog.OUTCOME_SUCCESS,
+            outcome=OperationOutcome.SUCCESS,
         )
     except Exception as exc:
         record_operation_log_failure(exc)

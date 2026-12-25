@@ -10,19 +10,27 @@ def _kb():
 
 
 def _material(kb, name="m"):
-    from apps.opspilot.models import Material
+    from apps.opspilot.models import Material, MaterialVersion
 
-    return Material.objects.create(knowledge_base=kb, name=name, material_type="text", text_content="x")
+    material = Material.objects.create(
+        knowledge_base=kb,
+        name=name,
+        material_type="text",
+        text_content="x",
+        status="done",
+        source_identity=f"text:{name}",
+        content_hash="a" * 64,
+    )
+    version = MaterialVersion.objects.create(material=material, content_hash=material.content_hash)
+    material.current_version = version
+    material.save(update_fields=["current_version", "updated_at"])
+    return material
 
 
 def _page(kb, title="A"):
-    from apps.opspilot.models import KnowledgePage, PageVersion
+    from apps.opspilot.services.wiki.page_service import create_manual_page
 
-    page = KnowledgePage.objects.create(knowledge_base=kb, page_type="concept", title=title, contribution="ai")
-    v = PageVersion.objects.create(page=page, no=1, body="b", change_type="ai_create", is_current=True)
-    page.current_version = v
-    page.save(update_fields=["current_version"])
-    return page
+    return create_manual_page(kb, page_type="concept", title=title, body="b", created_by="u")
 
 
 @pytest.mark.django_db(transaction=True)
@@ -112,7 +120,11 @@ def test_deleting_only_source_invalidates_without_user_review_and_clears_index()
     assert chunk.embedding == []
     assert build.counts == {"new": 0, "updated": 1, "unchanged": 0, "pending_review": 0}
     assert build.affected_pages == [page.id]
-    assert build.maintenance["invalidated"]["event"] == "material_delete"
+    assert build.maintenance["generation_page_actions"] == [
+        {"page_id": page.id, "action": "source_invalid", "target_status": "source_invalid", "material_id": mat.id}
+    ]
+    kb.refresh_from_db()
+    assert not kb.active_generation.page_members.filter(page=page).exists()
     assert stale_source_check.status == "auto_resolved"
     assert obsolete_conflict.status == "auto_resolved"
     assert CheckItem.objects.filter(knowledge_base=kb).count() == initial_check_count
@@ -148,7 +160,9 @@ def test_page_with_remaining_source_stays_active_and_keeps_index():
     assert chunk.embedding == [0.3, 0.4]
     assert PageEvidence.objects.filter(page=page, material=m2).exists()
     assert build.counts == {"new": 0, "updated": 0, "unchanged": 1, "pending_review": 0}
-    assert build.maintenance["shared"]["event"] == "build"
+    kb.refresh_from_db()
+    assert build.maintenance["generation_relations"]["generation_id"] == kb.active_generation_id
+    assert kb.active_generation.page_members.filter(page=page).exists()
     assert not CheckItem.objects.filter(knowledge_base=kb, check_type="source_invalid").exists()
 
 
@@ -279,7 +293,7 @@ def test_material_deletion_closes_checks_for_invalidated_pages_but_keeps_shared_
     assert invalidated_check.status == "auto_resolved"
     assert shared_check.status == "open"
     assert build.counts["pending_review"] == 0
-    assert not CheckItem.objects.filter(status="open", related__pages__contains=[invalidated.id]).exists()
+    assert all(invalidated.id not in (check.related or {}).get("pages", []) for check in CheckItem.objects.filter(status="open"))
 
 
 @pytest.mark.django_db(transaction=True)
@@ -291,8 +305,15 @@ def test_material_deletion_previews_and_audits_archived_recoverable_page_source_
     material = _material(kb)
     active = _page(kb, "active")
     archived = _page(kb, "archived")
-    archived.status = "archived"
-    archived.save(update_fields=["status", "updated_at"])
+    from apps.opspilot.services.wiki.directory_service import archive_pages
+
+    kb.refresh_from_db()
+    archive_pages(
+        kb,
+        page_ids=[archived.id],
+        base_generation_id=kb.active_generation_id,
+        structure_version=kb.active_structure_revision.revision_no,
+    )
     PageEvidence.objects.create(page=active, material=material)
     PageEvidence.objects.create(page=archived, material=material)
 
@@ -316,13 +337,14 @@ def test_material_deletion_previews_and_audits_archived_recoverable_page_source_
     assert build.inputs["archived_source_loss"] == "页面可恢复，但被删除的资料来源不可恢复"
     assert build.counts["archived_recoverable"] == 1
     assert build.affected_pages == [active.id, archived.id]
-    assert build.maintenance["invalidated"]["affected_page_ids"] == [active.id, archived.id]
+    assert [action["page_id"] for action in build.maintenance["generation_page_actions"]] == [active.id]
+    kb.refresh_from_db()
+    assert not kb.active_generation.page_members.filter(page_id__in=[active.id, archived.id]).exists()
 
 
 @pytest.mark.django_db(transaction=True)
 def test_deleting_shared_material_recomputes_remaining_shared_source_relation():
     from apps.opspilot.models import PageEvidence, PageRelation
-    from apps.opspilot.services.wiki.relation_service import rebuild_relations
     from apps.opspilot.services.wiki.update_service import handle_material_deletion
 
     kb = _kb()
@@ -334,15 +356,17 @@ def test_deleting_shared_material_recomputes_remaining_shared_source_relation():
     PageEvidence.objects.create(page=right, material=removed)
     PageEvidence.objects.create(page=left, material=remaining)
     PageEvidence.objects.create(page=right, material=remaining)
-    rebuild_relations(kb)
-    rel = PageRelation.objects.get(from_page=left, to_page=right, relation_type="shared_source")
+    _page(kb, "publish shared sources")
+    kb.refresh_from_db()
+    rel = PageRelation.objects.get(generation=kb.active_generation, from_page=left, to_page=right, relation_type="shared_source")
     assert rel.weight == 2
     assert rel.via_material_id == removed.id
 
     build = handle_material_deletion(removed, operator="sys")
 
     assert build.counts["pending_review"] == 0
-    rel = PageRelation.objects.get(from_page=left, to_page=right, relation_type="shared_source")
+    kb.refresh_from_db()
+    rel = PageRelation.objects.get(generation=kb.active_generation, from_page=left, to_page=right, relation_type="shared_source")
     assert rel.weight == 1
     assert rel.via_material_id == remaining.id
 
@@ -414,7 +438,7 @@ class TestDeleteView:
         assert data["status"] in {"success", "partial"}
         assert data["counts"]["updated"] == 1
         assert data["build_record_id"]
-        assert data["maintenance"]["event"] == "material_delete"
+        assert [action["page_id"] for action in data["maintenance"]["generation_page_actions"]] == [page.id]
         assert page.status == "source_invalid"
         assert not CheckItem.objects.filter(knowledge_base=kb, status="open").exists()
         assert not Material.objects.filter(id=material_id).exists()
@@ -1019,7 +1043,7 @@ def test_delete_knowledge_base_parsed_markdown_handles_object_items_delete_failu
 
 
 @pytest.mark.django_db(transaction=True)
-def test_material_delete_defers_cascade_until_outer_transaction_commits(monkeypatch):
+def test_material_delete_publishes_generation_inside_outer_transaction(monkeypatch):
     from django.db import transaction
 
     from apps.opspilot.models import BuildRecord, PageEvidence
@@ -1028,10 +1052,12 @@ def test_material_delete_defers_cascade_until_outer_transaction_commits(monkeypa
     kb = _kb()
     material = _material(kb)
     page = _page(kb)
+    kb.refresh_from_db()
+    old_generation_id = kb.active_generation_id
     PageEvidence.objects.create(page=page, material=material)
     calls = []
 
-    def fake_cascade(cascade_kb, page_ids, event):
+    def fake_cascade(cascade_kb, page_ids, event, *, stages=None):
         calls.append((cascade_kb.id, list(page_ids), event))
         return {
             "status": "success",
@@ -1040,55 +1066,52 @@ def test_material_delete_defers_cascade_until_outer_transaction_commits(monkeypa
             "stages": {},
         }
 
-    monkeypatch.setattr(update_service, "cascade", fake_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", fake_cascade)
 
     with transaction.atomic():
         build = update_service.handle_material_deletion(material, operator="admin")
         assert calls == []
-        assert build.status == "partial"
+        assert build.status == "success"
         assert build.stage == "done"
         assert build.progress == 100
-        assert build.maintenance["status"] == "partial"
+        kb.refresh_from_db()
+        assert kb.active_generation_id != old_generation_id
+        assert not kb.active_generation.page_members.filter(page=page).exists()
 
     build.refresh_from_db()
-    assert calls == [(kb.id, [page.id], "material_delete")]
+    assert calls == []
     assert build.status == "success"
     assert BuildRecord.objects.filter(pk=build.pk).exists()
 
 
 @pytest.mark.django_db(transaction=True)
-def test_material_delete_partial_cascade_persists_stage_errors(monkeypatch):
-    from apps.opspilot.models import PageEvidence
+def test_material_delete_generation_failure_preserves_material_and_active_snapshot(monkeypatch):
+    from apps.opspilot.models import BuildRecord, Material, PageEvidence
+    from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
     from apps.opspilot.services.wiki import update_service
 
     kb = _kb()
     material = _material(kb, "partial-cascade")
     page = _page(kb, "partial-cascade-page")
     PageEvidence.objects.create(page=page, material=material)
+    kb.refresh_from_db()
+    old_generation_id = kb.active_generation_id
 
     monkeypatch.setattr(
-        update_service,
-        "cascade",
-        lambda cascade_kb, page_ids, event: {
-            "status": "partial",
-            "event": event,
-            "affected_page_ids": list(page_ids),
-            "stages": {
-                "relations": {
-                    "status": "failed",
-                    "error": "relations unavailable",
-                }
-            },
-        },
+        "apps.opspilot.services.wiki.build_generation_service.finalize_build_generation",
+        lambda *args, **kwargs: (_ for _ in ()).throw(BuildGenerationError("relations_unavailable", "relations unavailable")),
     )
 
-    build = update_service.handle_material_deletion(material, operator="admin")
+    with pytest.raises(BuildGenerationError, match="relations unavailable"):
+        update_service.handle_material_deletion(material, operator="admin")
 
-    build.refresh_from_db()
-    assert build.status == "partial"
-    assert build.stage == "done"
-    assert build.progress == 100
-    assert build.errors == ["relations unavailable"]
+    kb.refresh_from_db()
+    page.refresh_from_db()
+    assert kb.active_generation_id == old_generation_id
+    assert page.status == "active"
+    assert Material.objects.filter(pk=material.pk).exists()
+    assert PageEvidence.objects.filter(page=page, material=material).exists()
+    assert BuildRecord.objects.filter(knowledge_base=kb, trigger="material_delete", status="failed", errors=["relations unavailable"]).exists()
 
 
 @pytest.mark.django_db(transaction=True)
@@ -1106,8 +1129,7 @@ def test_material_delete_outer_rollback_does_not_run_cascade(monkeypatch):
     calls = []
 
     monkeypatch.setattr(
-        update_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: calls.append((args, kwargs)),
     )
 
@@ -1121,3 +1143,30 @@ def test_material_delete_outer_rollback_does_not_run_cascade(monkeypatch):
     assert Material.objects.filter(pk=material_id).exists()
     assert not BuildRecord.objects.filter(pk=build.pk).exists()
     assert PageEvidence.objects.filter(page=page, material_id=material_id).exists()
+
+
+@pytest.mark.django_db
+def test_material_impact_routes_reject_foreign_sources_and_keep_duplicate_evidence_read_only(wiki_factory, api_client):
+    from apps.opspilot.models import PageEvidence
+
+    kb = wiki_factory.bootstrapped_knowledge_base(team=[1])
+    own = wiki_factory.material(knowledge_base=kb, status="done")
+    foreign = wiki_factory.material(knowledge_base=wiki_factory.knowledge_base(team=[2]), status="done")
+    page = wiki_factory.page(knowledge_base=kb, title="已归档", status="archived")
+    for locator in ("1", "2"):
+        PageEvidence.objects.create(page=page, material=own, locator=locator)
+    endpoint = "/api/v1/opspilot/wiki_mgmt/material/"
+    for action in ("update_impact", "delete_impact"):
+        assert api_client.get(f"{endpoint}{foreign.pk}/{action}/").status_code == 403
+    response = api_client.post(
+        f"{endpoint}batch_delete_impact/",
+        {"knowledge_base": kb.id, "material_ids": [own.pk, foreign.pk]},
+        format="json",
+    )
+    assert response.status_code == 403
+
+    data = api_client.get(f"{endpoint}{own.pk}/delete_impact/").json()["data"]
+    assert data["affected_count"] == data["archived_recoverable_count"] == 1
+    assert data["archived_recoverable"][0]["id"] == page.id
+    assert data["will_be_source_invalid"] == data["shared_source_protected"] == []
+    assert PageEvidence.objects.filter(page=page, material=own).count() == 2

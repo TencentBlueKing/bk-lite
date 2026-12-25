@@ -19,15 +19,15 @@ def test_feishu_im_group_helpers_have_single_definitions():
     helper_names = {
         "_validate_group_members",
         "_extract_feishu_scope_names",
-        "_fetch_feishu_application_info",
+        "_feishu_application_error",
         "_missing_feishu_im_group_scope_requirements",
-        "_fetch_feishu_bot_info",
+        "_fetch_feishu_capability_info",
         "_log_feishu_group_request",
         "_sanitize_external_log_value",
         "_execute_feishu_group_request",
     }
 
-    assert {name for name in helper_names if function_names.count(name) > 1} == set()
+    assert {name for name in helper_names if function_names.count(name) != 1} == set()
 
 
 class FakeResponse:
@@ -218,7 +218,9 @@ def test_connection_is_ready_only_after_scope_and_bot_verification():
 
     assert result.success is True
     assert result.payload == {"external_request_id": "req-bot"}
+    assert get.call_count == 2
     assert get.call_args_list[0].kwargs["params"] == {"lang": "zh_cn"}
+    assert "params" not in get.call_args_list[1].kwargs
 
 
 def test_connection_exposes_feishu_field_validation_failure():

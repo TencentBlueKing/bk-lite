@@ -13,12 +13,12 @@ import pytest
 from apps.cmdb.collection.metrics_cannula import MetricsCannula, collection_match_keys
 from apps.cmdb.collection.plugins.community.cloud.volcengine import VolcengineAccountCollectionPlugin
 from apps.cmdb.constants.constants import DataCleanupStrategy
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.cmdb.models import CollectModels
 from apps.cmdb.node_configs.config_factory import NodeParamsFactory
 from apps.cmdb.services.app_topo_layer import default_app_topo_layer
 from apps.cmdb.tests.test_vmware_collection_ownership_service import Graph
 from apps.module_link.constants import is_platform_tree_model
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 
 REPO = Path(__file__).resolve().parents[4]
 XLSX = Path(__file__).resolve().parents[1] / "support-files" / "model_config.xlsx"

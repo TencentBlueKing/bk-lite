@@ -22,6 +22,7 @@ from django.utils.dateparse import parse_datetime
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import celery_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.log.constants.alert_policy import AlertConstants
 from apps.log.constants.database import DatabaseConstants
 from apps.log.constants.web import WebConstants
@@ -50,7 +51,7 @@ from apps.log.services.policy_condition import (
 from apps.log.services.search import SearchService
 from apps.log.tasks.utils.policy import period_to_seconds
 from apps.log.utils.query_log import VictoriaMetricsAPI
-from apps.monitor.utils.system_mgmt_api import SystemMgmtUtils
+from apps.rpc.system_mgmt import SystemMgmt
 
 
 class LogPolicyScan:
@@ -155,10 +156,7 @@ class LogPolicyScan:
     def _get_keyword_sample_limit(self, alert_condition):
         """样本条数：缺省 5，读取时钳到 1..SAMPLE_LIMIT_MAX。"""
         limit = alert_condition.get("limit", 5) if isinstance(alert_condition, dict) else 5
-        try:
-            limit = int(limit)
-        except (TypeError, ValueError):
-            limit = 5
+        limit = int_or_default(limit, 5)
         return min(max(limit, 1), AlertConstants.SAMPLE_LIMIT_MAX)
 
     def _normalize_group_by(self, group_by):
@@ -2046,7 +2044,7 @@ class LogPolicyScan:
         last_result = None
         for attempt in range(1, max_attempts + 1):
             try:
-                result = SystemMgmtUtils.send_msg_with_channel(self.policy.notice_type_id, title, content, self.policy.notice_users)
+                result = SystemMgmt().send_msg_with_channel(self.policy.notice_type_id, title, content, self.policy.notice_users)
                 # 检查发送结果
                 if result.get("result") is False:
                     last_result = result

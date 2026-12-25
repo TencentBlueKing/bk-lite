@@ -3,15 +3,11 @@ import { nginxCollectionIntervalSeconds } from '../rate-window';
 import { NGINX_LINE } from './series-color';
 import type { ChartData } from '@/app/monitor/types';
 import {
-  byteScale,
   COLLECTION_OK,
   EMPTY_READING,
-  formatBytesPerSecond,
   formatCount,
   formatDuration,
-  formatDurationValue,
   formatDecimal,
-  formatPercent,
   formatPerSecond,
   NOT_ONBOARDED,
   pickDurationUnit,
@@ -19,14 +15,11 @@ import {
   type DurationUnit
 } from './format';
 import {
-  busyRatio,
   collectionKind,
   droppedRate,
   freshLimitSeconds,
-  handledRatio,
   isStale,
   mergeSourceTime,
-  waitingRatio,
   type CollectionKind
 } from './freshness';
 import type { NginxQueryPhase } from './query-phase';
@@ -244,60 +237,26 @@ export interface FilterTableRow {
 
 export interface NginxDashboardModel {
   collection: { kind: CollectionKind; label: string; tone?: string };
-  request: string;
-  accepts: string;
-  handledRate: string;
-  active: string;
-  dropped: string;
-  handled: string;
-  busy: string;
-  waiting: string;
-  alertReady: boolean;
   requestPoints: Point[];
   acceptPoints: Point[];
   handledPoints: Point[];
   droppedPoints: Point[];
   connSeries: NginxSeriesItem[];
   busyPoints: Point[];
-  waitingPoints: Point[];
   ring: { active: number | null; reading: number | null; writing: number | null; waiting: number | null };
-  requestTotal: string | null;
-  showRequestTime: boolean;
-  requestTime: string;
   requestTimePoints: Point[];
   requestTimeUnit: DurationUnit;
-  focus: {
-    requestValue: string;
-    requestDetail: string;
-    requestTab: 'sites' | null;
-    connectionValue: string;
-    connectionDetail: string;
-    dropValue: string;
-    dropDetail: string;
-    fourthTitle: string;
-    fourthValue: string;
-    fourthDetail: string;
-    fourthTab: 'sites' | 'upstream' | 'connections';
-  };
   tabs: { sites: boolean; upstream: boolean };
   showFilter: boolean;
   zoneRequest: NginxSeriesItem[];
-  zoneStatus: NginxSeriesItem[];
-  zoneBytes: NginxSeriesItem[];
-  zoneTime: NginxSeriesItem[];
   zoneTimeUnit: DurationUnit;
-  byteScaleDiv: number;
-  byteSuffix: string;
   zoneRows: ZoneTableRow[];
   zoneSummary: ZoneTableRow | null;
-  upstreamRequest: NginxSeriesItem[];
-  upstreamStatus: NginxSeriesItem[];
   upstreamRequestTime: NginxSeriesItem[];
   upstreamResponseTime: NginxSeriesItem[];
   upstreamTimeUnit: DurationUnit;
   upstreamGroups: UpstreamGroupRow[];
   upstreamDownOnly: boolean;
-  filterRequest: NginxSeriesItem[];
   filterRows: FilterTableRow[];
   board: NginxBoard;
 }
@@ -313,22 +272,17 @@ export interface NginxRankRow {
 }
 
 export interface NginxBoard {
-  collectionSub: string;
   requestFigure: string;
   requestSub: string;
   activeFigure: string;
   activeSub: string;
-  readingFigure: string;
-  writingFigure: string;
   waitingFigure: string;
   waitingSub: string;
   busyFigure: string;
-  busyShare: number | null;
   droppedFigure: string;
   droppedCountFigure: string;
   droppedCountSub: string;
   droppedCountHot: boolean;
-  handledFigure: string;
   focusRequestSub: string;
   focusThirdTitle: string;
   focusThirdFigure: string;
@@ -339,15 +293,9 @@ export interface NginxBoard {
   count4xx: string;
   count5xx: string;
   count5xxHot: boolean;
-  avgTime: string;
   upRate: string;
   up5xx: string;
-  up5xxHot: boolean;
   up5xxSub: string;
-  upTime: string;
-  upTimeUnit: DurationUnit;
-  upOnline: string;
-  upDown: number;
   statusSteps: NginxSeriesItem[];
   statusParts: NginxStatusPart[];
   trafficSeries: NginxSeriesItem[];
@@ -361,22 +309,17 @@ export interface NginxBoard {
 }
 
 const EMPTY_BOARD: NginxBoard = {
-  collectionSub: '',
   requestFigure: EMPTY_READING,
   requestSub: '',
   activeFigure: EMPTY_READING,
   activeSub: '',
-  readingFigure: EMPTY_READING,
-  writingFigure: EMPTY_READING,
   waitingFigure: EMPTY_READING,
   waitingSub: '',
   busyFigure: EMPTY_READING,
-  busyShare: null,
   droppedFigure: EMPTY_READING,
   droppedCountFigure: EMPTY_READING,
   droppedCountSub: '',
   droppedCountHot: false,
-  handledFigure: EMPTY_READING,
   focusRequestSub: '',
   focusThirdTitle: '连接结构',
   focusThirdFigure: EMPTY_READING,
@@ -387,15 +330,9 @@ const EMPTY_BOARD: NginxBoard = {
   count4xx: EMPTY_READING,
   count5xx: EMPTY_READING,
   count5xxHot: false,
-  avgTime: EMPTY_READING,
   upRate: EMPTY_READING,
   up5xx: EMPTY_READING,
-  up5xxHot: false,
   up5xxSub: '',
-  upTime: EMPTY_READING,
-  upTimeUnit: 'ms',
-  upOnline: EMPTY_READING,
-  upDown: 0,
   statusSteps: [],
   statusParts: [],
   trafficSeries: [],
@@ -407,64 +344,28 @@ const EMPTY_BOARD: NginxBoard = {
   upstreamStatusParts: []
 };
 
-const EMPTY_FOCUS = {
-  requestValue: EMPTY_READING,
-  requestDetail: '窗口内的请求速率',
-  requestTab: null as 'sites' | null,
-  connectionValue: EMPTY_READING,
-  connectionDetail: '读取、写入和等待的结构',
-  dropValue: EMPTY_READING,
-  dropDetail: '丢弃速率和完成率',
-  fourthTitle: '等待连接占比',
-  fourthValue: EMPTY_READING,
-  fourthDetail: '空闲等待占活跃连接的比例',
-  fourthTab: 'connections' as const
-};
-
 const emptyModel = (kind: CollectionKind, label: string): NginxDashboardModel => ({
   collection: { kind, label },
-  request: EMPTY_READING,
-  accepts: EMPTY_READING,
-  handledRate: EMPTY_READING,
-  active: EMPTY_READING,
-  dropped: EMPTY_READING,
-  handled: EMPTY_READING,
-  busy: EMPTY_READING,
-  waiting: EMPTY_READING,
-  alertReady: true,
   requestPoints: [],
   acceptPoints: [],
   handledPoints: [],
   droppedPoints: [],
   connSeries: [],
   busyPoints: [],
-  waitingPoints: [],
   ring: { active: null, reading: null, writing: null, waiting: null },
-  requestTotal: null,
-  showRequestTime: false,
-  requestTime: EMPTY_READING,
   requestTimePoints: [],
   requestTimeUnit: 'ms',
-  focus: EMPTY_FOCUS,
   tabs: { sites: false, upstream: false },
   showFilter: false,
   zoneRequest: [],
-  zoneStatus: [],
-  zoneBytes: [],
-  zoneTime: [],
   zoneTimeUnit: 'ms',
-  byteScaleDiv: 1,
-  byteSuffix: 'Bytes/s',
   zoneRows: [],
   zoneSummary: null,
-  upstreamRequest: [],
-  upstreamStatus: [],
   upstreamRequestTime: [],
   upstreamResponseTime: [],
   upstreamTimeUnit: 'ms',
   upstreamGroups: [],
   upstreamDownOnly: false,
-  filterRequest: [],
   filterRows: [],
   board: EMPTY_BOARD
 });
@@ -520,17 +421,6 @@ const alignBinary = (
     if (value == null || !Number.isFinite(value)) return [];
     return [{ time: point.time, value }];
   });
-};
-
-const requestShape = (points: readonly Point[], stale: boolean) => {
-  const finite = points.filter((point): point is Point & { value: number } => point.value != null && Number.isFinite(point.value));
-  if (stale || finite.length < 2) return 'empty' as const;
-  const latest = finite[finite.length - 1].value;
-  const earlier = finite.slice(0, -1);
-  const average = earlier.reduce((sum, point) => sum + point.value, 0) / earlier.length;
-  if (average > 0 && latest >= average * 2 && latest - average >= 1) return 'up' as const;
-  if (average >= 1 && latest <= average * 0.5) return 'down' as const;
-  return 'steady' as const;
 };
 
 const seriesItem = (
@@ -689,7 +579,6 @@ export const buildNginxDashboard = ({
   const collectionLabel = kind === 'success'
     ? COLLECTION_OK
     : EMPTY_READING;
-  const collectionSub = kind === 'expired' ? staleNote(true, activeSource) : '';
 
   const conn = data.range.conn ?? [];
   const gauge = (status: string) => pointsOf(byLabel(conn, 'status', status));
@@ -712,7 +601,6 @@ export const buildNginxDashboard = ({
   const requestStale = namedFresh(stubFresh, nowSeconds, limit, 'nginx_requests');
   const acceptStale = namedFresh(stubFresh, nowSeconds, limit, 'nginx_accepts');
   const handledStale = namedFresh(stubFresh, nowSeconds, limit, 'nginx_handled');
-  const requestNow = freshValue(latestPoint(requestPoints), requestStale);
   const acceptNow = freshValue(latestPoint(acceptPoints), acceptStale);
   const handledNow = freshValue(latestPoint(handledPoints), handledStale);
   const rateStale = acceptStale || handledStale;
@@ -722,11 +610,6 @@ export const buildNginxDashboard = ({
   const busyCount = readingStale || writingStale || readingNow == null || writingNow == null
     ? null
     : readingNow + writingNow;
-  const handledShare = handledRatio(acceptNow, handledNow, rateStale);
-  const busyNow = busyRatio(activeNow, readingNow, writingNow, activeStale || readingStale || writingStale);
-  const waitingShare = waitingRatio(activeNow, waitingNow, activeStale || waitingStale);
-  const totalPoints = pointsOf(data.range.requestsTotal?.[0]);
-  const totalNow = freshValue(latestPoint(totalPoints), requestStale);
 
   const alignStep = alignStepSeconds(stepSeconds, intervalSeconds, [
     acceptPoints,
@@ -744,9 +627,6 @@ export const buildNginxDashboard = ({
       if (active?.value == null || active.value === 0) return [];
       return [{ time: sum.time, value: (sum.value / active.value) * 100 }];
     });
-  const waitingRatioPoints = alignBinary(waitingPoints, activePoints, alignStep, (waiting, active) => (
-    active === 0 ? null : (waiting / active) * 100
-  ));
 
   const connSeries: NginxSeriesItem[] = [
     ['active', '活跃连接', NGINX_LINE.active, activePoints, activeNow, '个'],
@@ -793,48 +673,6 @@ export const buildNginxDashboard = ({
     return seriesItem(zone, zone, colorAt(index), item.points, value == null ? EMPTY_READING : formatPerSecond(value, '次'));
   });
 
-  const statusOrder = ['1xx', '2xx', '3xx', '4xx', '5xx'];
-  const zoneStatus = sumByCode(data.range.zoneStatusRate ?? [])
-    .sort((left, right) => statusOrder.indexOf(left.code) - statusOrder.indexOf(right.code))
-    .map((item) => {
-      const parts = (data.range.zoneStatusRate ?? []).filter((series) => labelOf(series.labels, 'code') === item.code);
-      const stale = parts.some((series) => !zoneFresh(`nginx_vts_server_response_${item.code}_count`, labelOf(series.labels, 'zone')));
-      const value = stale ? null : latestPoint(item.points);
-      return seriesItem(
-        item.code,
-        item.code,
-        CODE_COLORS[item.code] || colorAt(0),
-        item.points,
-        value == null ? EMPTY_READING : formatPerSecond(value, '次')
-      );
-    });
-
-  const bytePeak = (data.range.zoneBytes ?? []).reduce((peak, item) => (
-    Math.max(peak, ...item.points.map((point) => magnitude(point.value)))
-  ), 0);
-  const scale = byteScale(bytePeak);
-  const zoneBytes = (data.range.zoneBytes ?? [])
-    .filter((item) => labelOf(item.labels, 'zone') && labelOf(item.labels, 'zone') !== '*')
-    .map((item) => ({
-      zone: labelOf(item.labels, 'zone'),
-      direction: labelOf(item.labels, 'direction'),
-      points: item.points
-    }))
-    .sort((left, right) => `${left.zone}${left.direction}`.localeCompare(`${right.zone}${right.direction}`))
-    .map((item, index) => {
-      const freshMetric = item.direction === 'out' ? 'nginx_vts_server_out_bytes' : 'nginx_vts_server_in_bytes';
-      const fresh = zoneFresh(freshMetric, item.zone);
-      const value = fresh ? latestPoint(item.points) : null;
-      const directionLabel = item.direction === 'out' ? '出站' : '入站';
-      return seriesItem(
-        `${item.zone}|${item.direction}`,
-        `${item.zone} ${directionLabel}`,
-        colorAt(index),
-        item.points,
-        value == null ? EMPTY_READING : formatBytesPerSecond(value, scale)
-      );
-    });
-
   const timeRows = (data.range.zoneTime ?? [])
     .filter((item) => labelOf(item.labels, 'zone') && labelOf(item.labels, 'zone') !== '*')
     .map((item) => ({
@@ -846,10 +684,8 @@ export const buildNginxDashboard = ({
     .sort((left, right) => left.label.localeCompare(right.label));
   const zoneTimePeak = timeRows.reduce((peak, item) => Math.max(peak, ...item.points.map((point) => magnitude(point.value))), 0);
   const zoneTimeUnit = pickDurationUnit(zoneTimePeak);
-  const zoneTime = durationItems(timeRows, zoneTimeUnit);
 
   const starTime = data.range.starTime ?? [];
-  const showRequestTime = starTime.some((item) => item.points.length > 0);
   const starTimePoints = starTime[0]?.points ?? [];
   const starTimeFresh = zoneFresh('nginx_vts_server_request_time', '*');
   const requestTimeUnit = pickDurationUnit(Math.max(...starTimePoints.map((point) => magnitude(point.value)), 0));
@@ -1062,34 +898,6 @@ export const buildNginxDashboard = ({
       .sort((left, right) => sortNullLast(left.windowCodes?.['5xx'] ?? left.codes['5xx'], right.windowCodes?.['5xx'] ?? right.codes['5xx']) || sortNullLast(left.responseMs, right.responseMs))
   })).sort((left, right) => left.upstream.localeCompare(right.upstream, 'zh'));
 
-  const upstreamRequest = (data.range.upRequestRate ?? [])
-    .filter((item) => labelOf(item.labels, 'code') === 'total' || labelOf(item.labels, 'code') === '')
-    .map((item, index) => {
-      const upstreamName = labelOf(item.labels, 'upstream');
-      const address = labelOf(item.labels, 'upstream_address');
-      const fresh = memberFresh('nginx_vts_upstream_requests', upstreamName, address);
-      const value = fresh ? latestPoint(item.points) : null;
-      const label = shownAddress(address) ? `${upstreamName} ${shownAddress(address)}` : upstreamName;
-      return seriesItem(`${upstreamName}|${address}`, label, colorAt(index), item.points, value == null ? EMPTY_READING : formatPerSecond(value, '次'));
-    });
-  const upstreamStatus = sumByCode(data.range.upStatusRate ?? [])
-    .sort((left, right) => statusOrder.indexOf(left.code) - statusOrder.indexOf(right.code))
-    .map((item) => {
-      const parts = (data.range.upStatusRate ?? []).filter((series) => labelOf(series.labels, 'code') === item.code);
-      const stale = parts.some((series) => !memberFresh(
-        `nginx_vts_upstream_response_${item.code}_count`,
-        labelOf(series.labels, 'upstream'),
-        labelOf(series.labels, 'upstream_address')
-      ));
-      const value = stale ? null : latestPoint(item.points);
-      return seriesItem(
-        item.code,
-        item.code,
-        CODE_COLORS[item.code] || colorAt(0),
-        item.points,
-        value == null ? EMPTY_READING : formatPerSecond(value, '次')
-      );
-    });
   const upstreamTimeRows = (key: 'upRequestTime' | 'upResponseTime', metric: string) => (
     (data.range[key] ?? []).map((item) => {
       const upstreamName = labelOf(item.labels, 'upstream');
@@ -1177,14 +985,6 @@ export const buildNginxDashboard = ({
     row.windowBytesIn = sampleValue(data.instant.filterWindowBytes, (labels) => matchFilter(labels) && labelOf(labels, 'direction') === 'in');
     row.windowBytesOut = sampleValue(data.instant.filterWindowBytes, (labels) => matchFilter(labels) && labelOf(labels, 'direction') === 'out');
   });
-  const filterRequest = (data.range.filterRequestRate ?? []).map((item, index) => {
-    const filterName = labelOf(item.labels, 'filter_name');
-    const filterKey = labelOf(item.labels, 'filter_key');
-    const fresh = filterFreshEnough('nginx_vts_filter_requests', filterName, filterKey);
-    const value = fresh ? latestPoint(item.points) : null;
-    const label = filterKey ? `${filterName} ${filterKey}` : filterName;
-    return seriesItem(`${filterName}|${filterKey}`, label, colorAt(index), item.points, value == null ? EMPTY_READING : formatPerSecond(value, '次'));
-  });
 
   const codeSteps = (series: readonly RangeSeries[]) => sumByCode(series)
     .sort((left, right) => CODE_ORDER.indexOf(left.code) - CODE_ORDER.indexOf(right.code))
@@ -1252,16 +1052,8 @@ export const buildNginxDashboard = ({
   const upFive = sampleValue(data.instant.upWindow5xx, () => true);
   const up5xxCount = upTotal == null || upTotal === 0 ? null : (upFive ?? 0);
   const up5xx = up5xxCount == null ? EMPTY_READING : countFigure(up5xxCount);
-  const up5xxHot = (up5xxCount ?? 0) > 0;
   const up5xxSub = upTotal == null || upTotal === 0 ? '窗口内上游没有请求' : '';
-  const responseSamples = shownMembers.flatMap((member) => (member.responseMs == null ? [] : [member]));
-  const responseWeight = responseSamples.reduce((sum, member) => sum + Math.max(member.windowRequests ?? 0, 0), 0);
-  const responseAvg = responseSamples.length === 0
-    ? null
-    : responseWeight > 0
-      ? responseSamples.reduce((sum, member) => sum + (member.responseMs ?? 0) * Math.max(member.windowRequests ?? 0, 0), 0) / responseWeight
-      : responseSamples.reduce((sum, member) => sum + (member.responseMs ?? 0), 0) / responseSamples.length;
-  const upTimeUnit = pickUpstreamDurationUnit(Math.abs(responseAvg ?? 0));
+
   const groupRateTotal = upstreamGroups.reduce((sum, group) => sum + (group.requestRate ?? 0), 0);
   const groupRateKnown = upstreamGroups.some((group) => group.requestRate != null);
   const upstreamRateSpark = mergePoints(data.range.upRequestSum ?? []);
@@ -1298,22 +1090,17 @@ export const buildNginxDashboard = ({
   const acceptSource = sourceTime(stubFresh, nowSeconds, (labels) => matchesMetric(labels, 'nginx_accepts'));
   const handledSource = sourceTime(stubFresh, nowSeconds, (labels) => matchesMetric(labels, 'nginx_handled'));
   const board: NginxBoard = {
-    collectionSub,
     requestFigure: rangeKpiText(requestPoints, formatDecimal, requestStale),
     requestSub: noteOf(requestStale, requestSource, requestPoints),
     activeFigure: rangeKpiText(activePoints, (value) => formatCount(value, ''), activeStale),
     activeSub: noteOf(activeStale, activeSource, activePoints),
-    readingFigure: countFigure(readingNow),
-    writingFigure: countFigure(writingNow),
     waitingFigure: rangeKpiText(waitingPoints, (value) => formatCount(value, ''), waitingStale),
     waitingSub: noteOf(waitingStale, waitingSource, waitingPoints),
     busyFigure: countFigure(busyCount),
-    busyShare: busyNow == null ? null : busyNow * 100,
     droppedFigure: figureOf(droppedNow),
     droppedCountFigure: countFigure(droppedCount),
     droppedCountSub: noteOf(rateStale, newerTime(acceptSource, handledSource), droppedPoints),
     droppedCountHot: (droppedCount ?? 0) > 0,
-    handledFigure: formatPercent(handledShare),
     focusRequestSub: '',
     focusThirdTitle: focusThird.title,
     focusThirdFigure: focusThird.figure,
@@ -1324,15 +1111,9 @@ export const buildNginxDashboard = ({
     count4xx: windowCountFigure(starCode('4xx'), starWindowTotal),
     count5xx: windowCountFigure(starCode('5xx'), starWindowTotal),
     count5xxHot: (starCode('5xx') ?? 0) > 0 && (starWindowTotal ?? 0) > 0,
-    avgTime: showRequestTime && starTimeFresh ? formatDurationValue(latestPoint(starTimePoints) ?? Number.NaN, requestTimeUnit) : EMPTY_READING,
     upRate: groupRateKnown ? figureOf(groupRateTotal) : EMPTY_READING,
     up5xx,
-    up5xxHot,
     up5xxSub,
-    upTime: responseAvg == null ? EMPTY_READING : formatDurationValue(responseAvg, upTimeUnit),
-    upTimeUnit,
-    upOnline: shownMembers.length ? `${shownMembers.filter((member) => member.down !== 1).length} / ${shownMembers.length}` : EMPTY_READING,
-    upDown,
     statusSteps,
     statusParts,
     trafficSeries,
@@ -1344,90 +1125,37 @@ export const buildNginxDashboard = ({
     upstreamStatusParts
   };
 
-  const has5xx = zoneRows.some((row) => (row.codes['5xx'] ?? 0) > 0) || (zoneSummary?.codes['5xx'] ?? 0) > 0;
-  const shape = requestShape(requestPoints, requestStale);
-  const requestDetail = shape === 'up' ? '窗口后段明显高于前段' : shape === 'down' ? '窗口后段明显低于前段' : shape === 'steady' ? '窗口内变化不大' : '当前窗口没有可比的速率';
-  let fourthTitle = '等待连接占比';
-  let fourthValue = formatPercent(waitingShare);
-  let fourthDetail = '空闲等待占活跃连接的比例';
-  let fourthTab: 'sites' | 'upstream' | 'connections' = 'connections';
-  if (upstream && upstreamDownOnly) {
-    fourthTitle = '站点/上游异常';
-    fourthValue = '有后端下线';
-    fourthDetail = '上游成员被标记为下线';
-    fourthTab = 'upstream';
-  } else if (sites && has5xx) {
-    fourthTitle = '站点/上游异常';
-    fourthValue = '有 5xx';
-    fourthDetail = '站点响应里出现 5xx';
-    fourthTab = 'sites';
-  }
-
   return {
     collection: {
       kind,
       label: collectionLabel,
       tone: kind === 'success' ? 'var(--color-success)' : undefined
     },
-    request: requestNow == null ? EMPTY_READING : formatPerSecond(requestNow, '次'),
-    accepts: acceptNow == null ? EMPTY_READING : formatPerSecond(acceptNow, '次'),
-    handledRate: handledNow == null ? EMPTY_READING : formatPerSecond(handledNow, '次'),
-    active: activeNow == null ? EMPTY_READING : formatCount(activeNow, '个'),
-    dropped: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '次'),
-    handled: formatPercent(handledShare),
-    busy: formatPercent(busyNow),
-    waiting: formatPercent(waitingShare),
-    alertReady: true,
     requestPoints,
     acceptPoints,
     handledPoints,
     droppedPoints,
     connSeries,
     busyPoints,
-    waitingPoints: waitingRatioPoints,
     ring: {
       active: activeNow,
       reading: readingNow,
       writing: writingNow,
       waiting: waitingNow
     },
-    requestTotal: totalNow == null ? null : formatCount(totalNow, '次'),
-    showRequestTime,
-    requestTime: showRequestTime && starTimeFresh ? formatDuration(latestPoint(starTimePoints) ?? Number.NaN, requestTimeUnit) : EMPTY_READING,
     requestTimePoints: starTimePoints,
     requestTimeUnit,
-    focus: {
-      requestValue: requestNow == null ? EMPTY_READING : formatPerSecond(requestNow, '次'),
-      requestDetail,
-      requestTab: sites ? 'sites' : null,
-      connectionValue: busyNow == null ? EMPTY_READING : formatPercent(busyNow),
-      connectionDetail: waitingShare == null ? '等待占比暂无数据' : `等待占比 ${formatPercent(waitingShare)}`,
-      dropValue: droppedNow == null ? EMPTY_READING : formatPerSecond(droppedNow, '次'),
-      dropDetail: handledShare == null ? '完成率暂无数据' : `完成率 ${formatPercent(handledShare)}`,
-      fourthTitle,
-      fourthValue,
-      fourthDetail,
-      fourthTab
-    },
     tabs: { sites, upstream },
     showFilter,
     zoneRequest,
-    zoneStatus,
-    zoneBytes,
-    zoneTime,
     zoneTimeUnit,
-    byteScaleDiv: scale.div,
-    byteSuffix: scale.suffix,
     zoneRows,
     zoneSummary,
-    upstreamRequest,
-    upstreamStatus,
     upstreamRequestTime,
     upstreamResponseTime,
     upstreamTimeUnit,
     upstreamGroups,
     upstreamDownOnly,
-    filterRequest,
     filterRows,
     board
   };

@@ -10,12 +10,12 @@ import json
 from unittest.mock import MagicMock, patch
 
 import pydantic.root_model  # noqa
-import pytest
 from mysql.connector import Error
 
 from apps.opspilot.metis.llm.tools.mysql import analysis as ana
 from apps.opspilot.metis.llm.tools.mysql import monitoring as mon
 from apps.opspilot.metis.llm.tools.mysql import optimization as opt
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 
 # 单实例 legacy 配置 -> normalize_credentials 产生单 item, single 模式直接 unwrap
 CONFIG = {"configurable": {"host": "127.0.0.1", "port": 3306, "user": "root", "database": "appdb"}}
@@ -111,7 +111,7 @@ class TestDatabaseMetrics:
             "Slow_queries": "3",
         }
         conn = self._conn(status)
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_database_metrics.invoke({"config": CONFIG}))
         assert out["QPS"] == 20.0  # 2000/100
         assert out["TPS"] == 0.4  # (10+20+10)/100
@@ -128,14 +128,14 @@ class TestDatabaseMetrics:
                                    "Bytes_received", "Bytes_sent", "Slow_queries"]}
         status["Threads_connected"] = "N/A"
         conn = self._conn(status)
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_database_metrics.invoke({"config": CONFIG}))
         assert out["Threads_connected"] == "N/A"
 
     def test_error_translated(self):
         conn = MagicMock()
         conn.cursor.side_effect = Error("connection refused")
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_database_metrics.invoke({"config": CONFIG}))
         assert out["error"] == "connection refused"
         conn.close.assert_called_once()
@@ -159,7 +159,7 @@ class TestInnodbStats:
             "Innodb_row_lock_time": "1500",
         }
         conn = FakeConn([(lambda s: "GLOBAL STATUS" in s, (_desc("k", "v"), list(status.items())))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_innodb_stats.invoke({"config": CONFIG}))
         assert out["buffer_pool_hit_ratio"] == "99.0%"  # 990/1000
         assert out["buffer_pool_usage"] == "80.0%"  # 800/1000
@@ -173,7 +173,7 @@ class TestInnodbStats:
             "Innodb_rows_read", "Innodb_rows_inserted", "Innodb_rows_updated",
             "Innodb_rows_deleted", "Innodb_row_lock_waits", "Innodb_row_lock_time"]}
         conn = FakeConn([(lambda s: "GLOBAL STATUS" in s, (_desc("k", "v"), list(status.items())))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_innodb_stats.invoke({"config": CONFIG}))
         assert out["buffer_pool_hit_ratio"] == "100.0%"
         assert out["buffer_pool_usage"] == "0.0%"
@@ -190,7 +190,7 @@ class TestTableMetrics:
         desc = _desc("TABLE_NAME", "ENGINE", "TABLE_ROWS", "DATA_LENGTH",
                      "INDEX_LENGTH", "DATA_FREE", "AUTO_INCREMENT", "CREATE_TIME", "UPDATE_TIME")
         conn = FakeConn([(lambda s: "information_schema.TABLES" in s, (desc, rows))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_table_metrics.invoke({"database": "shop", "config": CONFIG}))
         assert out["database"] == "shop"
         assert out["table_count"] == 1
@@ -203,7 +203,7 @@ class TestTableMetrics:
     def test_explicit_database_used_over_item_config(self):
         # 显式传 database 参数优先于 item 配置
         conn = FakeConn([(lambda s: "information_schema.TABLES" in s, (_desc("TABLE_NAME"), []))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_table_metrics.invoke({"database": "explicit_db", "config": CONFIG}))
         assert out["database"] == "explicit_db"
         assert out["table_count"] == 0
@@ -215,7 +215,7 @@ class TestTableMetrics:
 class TestReplicationStatus:
     def test_not_configured(self):
         conn = FakeConn([(lambda s: "REPLICA STATUS" in s, (_desc("x"), []))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.check_replication_status.invoke({"config": CONFIG}))
         assert out["replication_configured"] is False
         assert out["message"] == "未配置复制"
@@ -227,7 +227,7 @@ class TestReplicationStatus:
             "Seconds_Behind_Source": 0, "Relay_Log_Space": 4096,
         }
         conn = FakeConn([(lambda s: "REPLICA STATUS" in s, (_desc("dummy"), [row]))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.check_replication_status.invoke({"config": CONFIG}))
         assert out["replication_configured"] is True
         assert out["source_host"] == "10.0.0.1"
@@ -248,7 +248,7 @@ class TestReplicationStatus:
                 return c
 
         conn = RepConn([])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.check_replication_status.invoke({"config": CONFIG}))
         assert out["replication_configured"] is True
         assert out["source_host"] == "db-old"
@@ -282,7 +282,7 @@ class TestProcesslist:
             {"Id": 2, "User": "app", "Host": "h", "db": "d", "Command": "Query", "Time": 1, "State": "executing", "Info": "SELECT 1"},
         ]
         conn = FakeConn([(lambda s: "PROCESSLIST" in s, (_desc("x"), rows))])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.get_processlist.invoke({"config": CONFIG}))
         assert out["active_process_count"] == 1
         assert out["processes"][0]["id"] == 2
@@ -323,7 +323,7 @@ class TestBinaryLog:
                 return BinlogCursor(dictionary)
 
         conn = C([])
-        with _patch_conn(mon, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(mon.check_binary_log_status.invoke({"config": CONFIG}))
         assert out["log_bin"] == "ON"
         assert out["binlog_format"] == "ROW"
@@ -347,7 +347,7 @@ class TestBufferPoolAnalysis:
             "Innodb_buffer_pool_read_requests": "10000",
             "Innodb_buffer_pool_reads": "100",
         }
-        with _patch_conn(ana, self._conn(status)):
+        with _patch_conn(my_utils, self._conn(status)):
             out = json.loads(ana.analyze_buffer_pool_usage.invoke({"config": CONFIG}))
         assert out["hit_ratio_percent"] == 99.0  # (10000-100)/10000
         assert out["dirty_ratio_percent"] == 5.0
@@ -364,7 +364,7 @@ class TestBufferPoolAnalysis:
             "Innodb_buffer_pool_read_requests": "100",
             "Innodb_buffer_pool_reads": "50",  # 命中率 50%
         }
-        with _patch_conn(ana, self._conn(status)):
+        with _patch_conn(my_utils, self._conn(status)):
             out = json.loads(ana.analyze_buffer_pool_usage.invoke({"config": CONFIG}))
         assert out["hit_ratio_percent"] == 50.0
         assert "innodb_buffer_pool_size" in out["recommendation"]
@@ -492,7 +492,7 @@ class TestConfigTuning:
             (lambda s: "VARIABLES" in s, (_desc("Variable_name", "Value"), list(variables.items()))),
             (lambda s: "STATUS" in s, (_desc("Variable_name", "Value"), list(status.items()))),
         ])
-        with _patch_conn(opt, conn):
+        with _patch_conn(my_utils, conn):
             out = json.loads(opt.check_configuration_tuning.invoke({"config": CONFIG}))
         recs = {r["variable"]: r for r in out["recommendations"]}
         assert recs["max_connections"]["usage_percent"] == 90.0

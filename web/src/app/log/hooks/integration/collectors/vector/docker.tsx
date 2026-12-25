@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
 import { useDockerVectorFormItems } from '../../common/dockerVectorFormItems';
@@ -5,14 +6,11 @@ import {
   getVectorDockerDefaultForm,
   getVectorDockerParams
 } from './dockerDefaults';
+import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useDockerVectorFormItems();
-  const pluginConfig = {
-    collector: 'Vector',
-    collect_type: 'docker',
-    icon: 'mm-docker_Docker'
-  };
+  const pluginConfig = getPluginConfig('docker');
 
   return {
     getConfig: (extra: {
@@ -45,7 +43,6 @@ export const useVectorConfig = () => {
           columns: [],
           getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
             // auto 模式保留旧实现：构造 configs: [params] 数组项，与 edit 不同。
-            const dataSource = config.dataSource || [];
             const formData = { ...row };
 
             // 处理容器过滤开关
@@ -86,17 +83,7 @@ export const useVectorConfig = () => {
                 formData.multiline?.timeout_ms || 1000;
             }
 
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [params],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
+            return getAutoParams(pluginConfig, params, config, 'shallow');
           }
         },
         edit: {
@@ -110,20 +97,12 @@ export const useVectorConfig = () => {
           getDefaultForm: getVectorDockerDefaultForm,
           getParams: getVectorDockerParams
         },
-        manual: {
-          defaultForm: {},
-          formItems: commonFormItems.getCommonFormItems({
+        manual: getManualConfig(
+          commonFormItems.getCommonFormItems({
             hiddenFormItems: {},
             disabledFormItems: {}
-          }),
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+          })
+        )
       };
       return {
         ...pluginConfig,

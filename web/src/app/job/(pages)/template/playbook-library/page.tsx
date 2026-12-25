@@ -1,5 +1,8 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useMemo } from 'react';
 import {
   Button,
@@ -198,14 +201,7 @@ const PlaybookLibrary = () => {
   const handleDownload = async (record: Playbook) => {
     try {
       const blob = await downloadPlaybook(record.id);
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', record.file_name || `${record.name}.zip`);
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(new Blob([blob]), () => record.file_name || `${record.name}.zip`);
     } catch {
       message.error(t('job.downloadFailed'));
     }
@@ -214,14 +210,7 @@ const PlaybookLibrary = () => {
   const handleDownloadTemplate = async () => {
     try {
       const blob = await downloadPlaybookTemplate();
-      const url = window.URL.createObjectURL(new Blob([blob]));
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', 'playbook-template.zip');
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.URL.revokeObjectURL(url);
+      triggerBlobDownload(new Blob([blob]), 'playbook-template.zip');
     } catch {
       message.error(t('job.downloadFailed'));
     }
@@ -383,26 +372,17 @@ const PlaybookLibrary = () => {
               pagination={false}
               size="small"
               columns={[
-                {
-                  title: t('job.parameterName'),
-                  dataIndex: 'name',
-                  key: 'name',
+                recordColumn('name', t('job.parameterName'), {
                   render: (text: string) => (
                     <span className="font-mono text-[var(--color-primary)]">{text}</span>
                   ),
-                },
-                {
-                  title: t('job.defaultVal'),
-                  dataIndex: 'default',
-                  key: 'default',
+                }),
+                recordColumn('default', t('job.defaultVal'), {
                   render: (text: string) => text || '-',
-                },
-                {
-                  title: t('job.paramDesc'),
-                  dataIndex: 'description',
-                  key: 'description',
+                }),
+                recordColumn('description', t('job.paramDesc'), {
                   render: (text: string) => text || '-',
-                },
+                }),
               ]}
             />
           ) : (
@@ -436,50 +416,29 @@ const PlaybookLibrary = () => {
   const organizationColumnWidth = getOrganizationColumnWidth(data);
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.playbookName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('job.playbookName'), {
       width: 200,
-    },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    }),
+    tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Playbook) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    tableColumn('created_by', t('job.creator'), {
       width: 120,
-    },
-    {
-      title: t('job.version'),
-      dataIndex: 'current_revision_label',
-      key: 'current_revision_label',
+    }),
+    tableColumn('current_revision_label', t('job.version'), {
       width: 160,
       render: (value: string) => <VersionBadge value={value} fallback="--" />,
-    },
-    {
-      title: t('job.updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('job.updateTime'), {
       width: 180,
       render: (_: unknown, record: Playbook) => <span>{formatTime(record.updated_at)}</span>,
-    },
-    {
-      title: t('job.playbookDescription'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    tableColumn('description', t('job.playbookDescription'), {
       width: 200,
       ellipsis: true,
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: 260,
       fixed: 'right',
       render: (_: unknown, record: Playbook) => (
@@ -528,7 +487,7 @@ const PlaybookLibrary = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (

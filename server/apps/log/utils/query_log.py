@@ -14,6 +14,7 @@ import requests.adapters
 from requests.auth import HTTPBasicAuth
 
 from apps.core.logger import log_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 
 TAIL_IDLE = object()
@@ -27,10 +28,7 @@ _SCAN_TIMEOUT_CEILING = 55
 
 def _read_scan_timeout() -> int:
     raw = os.getenv("VICTORIALOGS_SCAN_TIMEOUT_SECONDS", "45")
-    try:
-        value = int(raw)
-    except (TypeError, ValueError):
-        value = 45
+    value = int_or_default(raw, 45)
     return min(_SCAN_TIMEOUT_CEILING, max(10, value))
 
 

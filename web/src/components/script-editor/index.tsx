@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import ReactAce from 'react-ace';
 import { Button, Table, Tooltip, message } from 'antd';
@@ -267,24 +268,18 @@ const ScriptEditor: React.FC<ScriptEditorProps> = ({
   ), [activeLang, variablePanel?.variables]);
 
   const columns = useMemo<ColumnsType<VariableRow>>(() => [
-    {
-      title: t('common.variableName'),
-      dataIndex: 'token',
-      key: 'token',
+    tableColumn('token', t('common.variableName'), {
       width: 168,
       render: (token: string) => (
         <span className="whitespace-nowrap font-mono text-[var(--color-primary)]">{token}</span>
       ),
-    },
-    {
-      title: t('common.description'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    tableColumn('description', t('common.description'), {
       width: 84,
       render: (description: string) => (
         <span className="whitespace-nowrap">{description}</span>
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'action',

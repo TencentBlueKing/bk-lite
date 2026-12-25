@@ -5,9 +5,9 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.module_link.constants import BATCH_LIMIT, ITEM_NEEDS_OBJECT, ITEM_NOT_FOUND, STATUS_CANCELLED
 from apps.module_link.models import ModuleLinkModelMap, MonitorAccessDraft, MonitorLinkTask, MonitorLinkTaskItem
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.module_link.services.cmdb_monitor import CmdbMonitorTaskService, can_see_task, resolved_current_team, serialize_draft, serialize_task
 
 pytestmark = pytest.mark.django_db

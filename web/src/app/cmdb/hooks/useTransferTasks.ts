@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTransferApi } from '@/app/cmdb/api/transfer';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
@@ -10,14 +11,11 @@ export function useTransferTasks(open: boolean, onImportFinished: (task: Transfe
   const [loading, setLoading] = useState(false);
   const activeLimit = useRef(5);
   const previous = useRef<Map<string, string>>(new Map());
-  const finished = useRef(onImportFinished);
-  finished.current = onImportFinished;
-  const fetchList = useRef(api.list);
-  fetchList.current = api.list;
+  const finished = useLatestRef(onImportFinished);
+  const fetchList = useLatestRef(api.list);
   const generation = useRef(0);
   const mounted = useRef(true);
-  const enabledRef = useRef(enabled);
-  enabledRef.current = enabled;
+  const enabledRef = useLatestRef(enabled);
   const identity = api.identity;
 
   const refresh = useCallback(async () => {

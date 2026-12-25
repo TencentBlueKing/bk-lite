@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useMemo } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { Button } from 'antd';
@@ -39,22 +40,13 @@ const useColumns = ({
 
   const columns = useMemo(
     (): TableColumnsType<TableDataItem> => [
-      {
-        title: t('node-manager.cloudregion.node.ip'),
-        dataIndex: 'ip',
-        key: 'ip',
+      tableColumn('ip', t('node-manager.cloudregion.node.ip'), {
         width: 120
-      },
-      {
-        title: t('node-manager.cloudregion.node.nodeName'),
-        dataIndex: 'name',
-        key: 'name',
+      }),
+      tableColumn('name', t('node-manager.cloudregion.node.nodeName'), {
         width: 120
-      },
-      {
-        title: t('node-manager.cloudregion.node.group'),
-        dataIndex: 'organization',
-        key: 'organization',
+      }),
+      tableColumn('organization', t('node-manager.cloudregion.node.group'), {
         width: 120,
         render: (_, { organization }) => (
           <EllipsisWithTooltip
@@ -66,11 +58,8 @@ const useColumns = ({
             }
           />
         )
-      },
-      {
-        title: t('node-manager.cloudregion.node.lastReportTime'),
-        dataIndex: 'updated_at',
-        key: 'updated_at',
+      }),
+      tableColumn('updated_at', t('node-manager.cloudregion.node.lastReportTime'), {
         width: 188,
         onCell: () => ({
           style: {
@@ -81,7 +70,7 @@ const useColumns = ({
         render: (text: string) => {
           return text ? convertToLocalizedTime(text) : '--';
         }
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'action',

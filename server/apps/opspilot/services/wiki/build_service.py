@@ -8,24 +8,24 @@ Stage2 生成页面:依据 Purpose 与固定 Structure Schema 从事实生成互
 import json
 import os
 import re
+from functools import partial
 
 import json_repair
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.logger import safe_log_value
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import BuildRecord, KnowledgePage, LLMModel, PageEvidence, PageVersion, WikiKnowledgeBase
 from apps.opspilot.services.llm_context_budget import derive_llm_working_budget, window_tokens_for_model_id, working_budget_for_model
-from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.check_service import create_candidate
 from apps.opspilot.services.wiki.colloquial_alias_service import COLLOQUIAL_ALIAS_CONTRACT, ground_aliases, seed_aliases_from_tags
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
+from apps.opspilot.services.wiki.material_contacts import MaterialContacts
 from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens, split_text_for_llm
 from apps.opspilot.services.wiki.title_service import canonical_title as _canonical_title
-from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, estimate_tokens
+from apps.opspilot.services.wiki.wiki_budget_service import TokenEstimate, WikiBudgetExceeded, estimate_tokens
 
 _split_text_for_llm = split_text_for_llm
 _WIKI_LLM_TIMEOUT_SECONDS = 300.0
@@ -48,7 +48,7 @@ def _material_window_limits(llm_model_id):
 
 
 _DERIVED_SYSTEM_PAGE_TYPES = frozenset({"index", "overview", "log"})
-_PARSE_LOG_PREVIEW_CHARS = 400
+_PARSE_ERROR_PREVIEW_CHARS = 400
 _WIKI_LLM_TEMPERATURE = 0.0
 _GENERATE_OUTPUT_MAX_ATTEMPTS = 2
 _RETRYABLE_BUILD_OUTPUT_MARKERS = (
@@ -86,15 +86,6 @@ _TITLE_SCOPE_RULES = (
     "标题必须来自当前资料中的章节或对象名；" "现有页面清单只用于当前资料确实在讲同一对象时复用。" "不得套用现有页面清单中当前资料未出现的标题；" "若现有标题未在当前资料正文中出现，existing_page_id 必须为 null，并改用资料内章节名。\n"
 )
 _HEADING_RE = re.compile(r"^\s{0,3}#{1,6}\s+(.+)$", re.MULTILINE)
-_CONTACT_LABEL_RE = re.compile(
-    r"(?P<label>联系人|联系电话|电话|手机|内线|分机|邮箱|E-?mail|Email)\s*[:：]?\s*"
-    r"(?P<value>.+?)"
-    r"(?=(?:\s{1,6}(?:联系人|联系电话|电话|手机|内线|分机|邮箱|E-?mail|Email)\s*[:：])|$)",
-    re.IGNORECASE,
-)
-_PHONE_RE = re.compile(r"(?<!\d)(?:\+?86[-\s]?)?1[3-9]\d{9}(?!\d)|(?<!\d)0\d{2,3}-?\d{7,8}(?!\d)")
-_CONTACT_SECTION_TITLE = "## 联系方式"
-_CONTACT_TARGET_HINTS = ("联系", "指引", "管理", "安全", "通讯", "值班", "热线")
 
 
 class BuildOutputInvalid(ValueError):
@@ -146,13 +137,6 @@ def _wiki_llm_timeout():
     except (TypeError, ValueError):
         return _WIKI_LLM_TIMEOUT_SECONDS
     return max(timeout, 1.0)
-
-
-def _normalize_wiki_llm_model_id(model_name):
-    name = str(model_name or "").strip().lower()
-    if "/" in name:
-        name = name.rsplit("/", 1)[-1]
-    return name
 
 
 def _wiki_llm_log_flag(value):
@@ -287,7 +271,13 @@ def _invoke_llm(
     except Exception as exc:
         if budget is not None and reservation is not None:
             budget.record_call(reservation, "")
-        logger.exception("wiki LLM 调用失败 stage=%s", stage)
+        logger.error(
+            "wiki_build_llm_failed model_id=%s failed_stage=%s error_type=%s",
+            llm_model_id,
+            stage,
+            type(exc).__name__,
+            exc_info=safe_exception_info(exc),
+        )
         if budget is not None:
             raise BuildOutputInvalid(f"build_output_llm_error: stage={stage} {type(exc).__name__}: {exc}") from exc
         return ""
@@ -475,189 +465,16 @@ def _ground_page_aliases(page, *, extra_keep=None):
     return page
 
 
-def _normalize_contact_token(value):
-    return re.sub(r"\s+", "", str(value or "").strip().casefold())
-
-
-def _extract_contact_facts(source_text):
-    """从原文抽取联系方式类可核验事实（姓名/电话/内线等）。"""
-    text = str(source_text or "")
-    if not text.strip():
-        return []
-    facts = []
-    seen = set()
-
-    def add_fact(kind, value, *, line=""):
-        cleaned = str(value or "").strip().strip("。.;；,，")
-        if not cleaned:
-            return
-        key = (kind, _normalize_contact_token(cleaned))
-        if not key[1] or key in seen:
-            return
-        seen.add(key)
-        facts.append({"kind": kind, "value": cleaned, "line": (line or "").strip()})
-
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
-            continue
-        for match in _CONTACT_LABEL_RE.finditer(line):
-            label = (match.group("label") or "").casefold()
-            value = (match.group("value") or "").strip()
-            if "联系人" in label:
-                # 同行可能还有电话/内线，先取姓名片段
-                name = re.split(r"[；;|,，\s]{2,}|\s{2,}|联系电话|电话|内线|分机", value, maxsplit=1)[0].strip()
-                add_fact("name", name or value, line=line)
-            elif "内线" in label or "分机" in label:
-                add_fact("extension", value, line=line)
-            elif "邮箱" in label or "mail" in label:
-                add_fact("email", value, line=line)
-            else:
-                add_fact("phone", value, line=line)
-        for phone in _PHONE_RE.findall(line):
-            add_fact("phone", phone, line=line)
-        # 形如：联系人：张三  联系电话：0757-xxx   内线：3013
-        if "联系人" in line and ("电话" in line or "内线" in line or "分机" in line):
-            add_fact("line", line, line=line)
-    return facts
-
-
-def _contact_facts_missing(pages, facts):
-    bodies = "\n".join(str((page or {}).get("body") or "") for page in pages or [])
-    normalized_body = _normalize_contact_token(bodies)
-    missing = []
-    for fact in facts or []:
-        token = _normalize_contact_token(fact.get("value"))
-        if token and token not in normalized_body:
-            missing.append(fact)
-    return missing
-
-
-def _pick_contact_target_page(pages):
-    pages = [page for page in (pages or []) if isinstance(page, dict)]
-    if not pages:
-        return None
-    scored = []
-    for index, page in enumerate(pages):
-        title = str(page.get("title") or "")
-        body = str(page.get("body") or "")
-        page_type = str(page.get("page_type") or "")
-        score = 0
-        blob = f"{title}\n{body}"
-        for hint in _CONTACT_TARGET_HINTS:
-            if hint in blob:
-                score += 3
-        if page_type == "source":
-            score += 1
-        if page_type in {"concept", "entity"}:
-            score += 2
-        scored.append((score, index, page))
-    scored.sort(key=lambda item: (-item[0], item[1]))
-    return scored[0][2]
-
-
-def _format_contact_section(facts):
-    lines_by_key = []
-    seen_lines = set()
-    for fact in facts or []:
-        line = str(fact.get("line") or "").strip()
-        value = str(fact.get("value") or "").strip()
-        content = line or value
-        key = _normalize_contact_token(content)
-        if not content or key in seen_lines:
-            continue
-        seen_lines.add(key)
-        lines_by_key.append(f"- {content}")
-    if not lines_by_key:
-        return ""
-    return "\n".join([_CONTACT_SECTION_TITLE, "", *lines_by_key, ""])
-
-
-def _insert_contact_section(body, section):
-    """把联系方式小节插到正文靠前位置，避免仅出现在页末被检索摘录截断。"""
-    section = (section or "").strip()
-    if not section:
-        return body
-    text = str(body or "").rstrip()
-    if not text:
-        return section + "\n"
-    lines = text.splitlines()
-    if lines and lines[0].lstrip().startswith("#"):
-        rest = "\n".join(lines[1:]).lstrip("\n")
-        if rest:
-            return f"{lines[0]}\n\n{section}\n\n{rest}\n"
-        return f"{lines[0]}\n\n{section}\n"
-    return f"{section}\n\n{text}\n"
-
-
-def _append_contact_facts_to_page(page, missing_facts):
-    """把缺失联系方式幂等追加到单页正文。"""
-    section = _format_contact_section(missing_facts)
-    if not section:
-        return False
-    body = str(page.get("body") or "").rstrip()
-    if _CONTACT_SECTION_TITLE in body and all(
-        _normalize_contact_token(fact.get("value")) in _normalize_contact_token(body) for fact in missing_facts if fact.get("value")
-    ):
-        return False
-    if _CONTACT_SECTION_TITLE in body:
-        existing = _normalize_contact_token(body)
-        extra_lines = []
-        for fact in missing_facts:
-            content = str(fact.get("line") or fact.get("value") or "").strip()
-            token = _normalize_contact_token(content)
-            if content and token and token not in existing:
-                extra_lines.append(f"- {content}")
-        if not extra_lines:
-            return False
-        page["body"] = f"{body}\n" + "\n".join(extra_lines) + "\n"
-        return True
-    page["body"] = _insert_contact_section(body, section)
-    return True
-
-
 def ensure_contact_facts_preserved(source_text, pages):
-    """若生成页缺失原文联系方式，幂等追加到主题页与 source 页。
-
-    主题页可能因冲突进入待审批而不生效；source 页通常会直接入库，
-    因此两边都补，避免检索只能看到无联系方式的生效页。
-    """
-    page_list = [dict(page) for page in (pages or []) if isinstance(page, dict)]
-    facts = _extract_contact_facts(source_text)
-    if not facts or not page_list:
-        return page_list
-
-    targets = []
-    best = _pick_contact_target_page(page_list)
-    if best is not None:
-        targets.append(best)
-    for page in page_list:
-        if page.get("page_type") == "source" and page not in targets:
-            targets.append(page)
-    if not targets:
-        return page_list
-
-    for target in targets:
-        missing = _contact_facts_missing([target], facts)
-        if missing:
-            _append_contact_facts_to_page(target, missing)
-    return page_list
+    return MaterialContacts(source_text).preserve(pages)
 
 
 def prepare_page_data_with_contact_facts(source_text, page_data):
-    """入库/候选写入前，确保单页正文保留原文联系方式。
-
-    生成定稿阶段已做一次全量补漏；这里再按「即将写入的单页」补一次，
-    防止主题页进待审批后，唯一生效的 source 页仍然缺少联系方式。
-    """
-    page = dict(page_data or {})
-    return ensure_contact_facts_preserved(source_text, [page])[0]
+    return MaterialContacts(source_text).prepare(page_data)
 
 
 def published_pages_missing_contact_facts(source_text, pages):
-    """返回已准备写入的页面集合中，仍缺失的联系方式事实。"""
-    page_list = [dict(page) for page in (pages or []) if isinstance(page, dict)]
-    return _contact_facts_missing(page_list, _extract_contact_facts(source_text))
+    return MaterialContacts(source_text).missing_from(pages)
 
 
 def _knowledge_root_directory_key(structure_revision, page_type):
@@ -706,43 +523,21 @@ def _promote_source_pages(source_pages, *, kb, source_title):
     return promoted
 
 
-def _pages_preview_for_log(pages, *, limit=8):
-    preview = []
-    for page in list(pages or [])[:limit]:
-        preview.append(
-            {
-                "title": str((page or {}).get("title") or "")[:80],
-                "page_type": (page or {}).get("page_type"),
-                "body_chars": len(str((page or {}).get("body") or "")),
-            }
-        )
-    return preview
-
-
-def _resolve_page_type(page, *, source_metadata=None, allowed_page_types=None, kb=None):
-    """Fill missing page_type instead of failing the whole material build."""
-    page_type = str((page or {}).get("page_type") or "").strip().casefold()
-    if page_type and page_type != "source":
-        return page_type, False
-
-    allowed = set(allowed_page_types or [])
-    if not allowed or "concept" in allowed:
-        return "concept", True
-    for candidate in ("entity", "query", "comparison", "synthesis"):
+def _default_page_type(allowed):
+    for candidate in ("concept", "entity", "query", "comparison", "synthesis"):
         if candidate in allowed:
-            return candidate, True
-    non_source = sorted(item for item in allowed if item != "source")
-    if non_source:
-        return non_source[0], True
-    return "concept", True
+            return candidate
+    return min(allowed, default="concept")
 
 
 def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=None, source_text=None):
     snapshot = getattr(structure_revision, "structure_snapshot", None) or {}
     allowed_page_types = {str(item).strip().casefold() for item in snapshot.get("page_types") or [] if str(item).strip()} - {"source"}
+    default_type = _default_page_type(allowed_page_types)
+    kb_id = getattr(kb, "pk", None)
     normalized = []
     source_candidates = []
-    for raw in pages:
+    for index, raw in enumerate(pages, start=1):
         page = dict(raw or {})
         raw_type = str(page.get("page_type") or "").strip().casefold()
         body = str(page.get("body") or "").strip()
@@ -750,31 +545,18 @@ def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=N
             if body:
                 source_candidates.append({**page, "page_type": "source", "body": body})
             continue
-        page_type, coerced = _resolve_page_type(
-            page,
-            source_metadata=source_metadata,
-            allowed_page_types=allowed_page_types,
-            kb=kb,
-        )
-        if coerced:
-            logger.warning(
-                "wiki_build_coerced_page_type title=%s inferred=%s raw=%r",
-                page.get("title"),
-                page_type,
-                page.get("page_type"),
-            )
-        if page_type in _DERIVED_SYSTEM_PAGE_TYPES or page_type == "source":
-            logger.warning("wiki_build_dropped_derived_page type=%s title=%s", page_type, page.get("title"))
+        page_type = raw_type or default_type
+        if not raw_type:
+            logger.warning("wiki_build_coerced_page_type kb_id=%s page_index=%s", kb_id, index)
+        if page_type in _DERIVED_SYSTEM_PAGE_TYPES:
+            logger.warning("wiki_build_dropped_derived_page kb_id=%s page_index=%s", kb_id, index)
             continue
         if allowed_page_types and page_type not in allowed_page_types:
-            page_type = "concept" if "concept" in allowed_page_types else sorted(allowed_page_types)[0]
+            # A missing type follows the topic preference; an unknown type uses schema order by name.
+            page_type = "concept" if "concept" in allowed_page_types else min(allowed_page_types)
             page["directory_key"] = None
         if source_metadata is not None and not body:
-            logger.warning(
-                "wiki_build_dropped_empty_body_page title=%s page_type=%s",
-                page.get("title"),
-                page_type,
-            )
+            logger.warning("wiki_build_dropped_empty_body_page kb_id=%s page_index=%s", kb_id, index)
             continue
         page["page_type"] = page_type
         page["body"] = body
@@ -785,20 +567,11 @@ def _finalize_material_pages(pages, *, kb, structure_revision, source_metadata=N
     if source_metadata is not None and not normalized:
         source_title = str((source_metadata or {}).get("source_title") or "").strip()
         promoted = _promote_source_pages(source_candidates, kb=kb, source_title=source_title)
-        if promoted:
-            logger.warning(
-                "wiki_build_promoted_source_to_topic count=%s titles=%s",
-                len(promoted),
-                [item.get("title") for item in promoted],
-            )
-            normalized = promoted
-
-    if source_metadata is not None and not normalized:
-        logger.warning(
-            "wiki_build_finalize_empty_pages preview=%s",
-            _pages_preview_for_log(pages),
-        )
-        raise BuildOutputInvalid("build_output_empty_pages: 资料未生成任何有效知识页面")
+        if not promoted:
+            logger.warning("wiki_build_finalize_empty_pages kb_id=%s source_candidates=%s", kb_id, len(source_candidates))
+            raise BuildOutputInvalid("build_output_empty_pages: 资料未生成任何有效知识页面")
+        logger.warning("wiki_build_promoted_source_to_topic kb_id=%s count=%s", kb_id, len(promoted))
+        normalized = promoted
 
     finalized = _assign_knowledge_root_keys(_merge_pages(normalized, kb=kb), structure_revision)
     for page in finalized:
@@ -975,8 +748,13 @@ def _material_map_prompt(chunk, index, total):
     )
 
 
+def _reduce_item(index, value):
+    separator = "\n\n" if index > 1 else ""
+    return f"{separator}## Fact batch {index}\n{value}"
+
+
 def _format_reduce_items(items):
-    return "\n\n".join(f"## Fact batch {index}\n{value}" for index, value in enumerate(items, start=1))
+    return "".join(_reduce_item(index, value) for index, value in enumerate(items, start=1))
 
 
 def _material_compact_prompt(source, round_index, group_index, group_count):
@@ -993,13 +771,15 @@ def _material_compact_prompt(source, round_index, group_index, group_count):
 def _group_reduce_items(items, max_tokens):
     groups = []
     current = []
+    estimate = TokenEstimate()
     for item in items:
-        candidate = [*current, item]
-        if current and estimate_tokens(_format_reduce_items(candidate)) > max_tokens:
+        estimate.add(_reduce_item(len(current) + 1, item))
+        if current and estimate.tokens > max_tokens:
             groups.append(current)
-            current = [item]
-        else:
-            current = candidate
+            current = []
+            estimate = TokenEstimate()
+            estimate.add(_reduce_item(1, item))
+        current.append(item)
     if current:
         groups.append(current)
     return groups
@@ -1015,7 +795,8 @@ def _compact_mapped_outputs(
 ):
     current = list(mapped)
     round_index = 0
-    while estimate_tokens(_format_reduce_items(current)) > final_source_limit:
+    previous_tokens = estimate_tokens(_format_reduce_items(current))
+    while previous_tokens > final_source_limit:
         round_index += 1
         if round_index > _MATERIAL_MAX_REDUCE_ROUNDS:
             raise WikiBudgetExceeded(
@@ -1034,7 +815,6 @@ def _compact_mapped_outputs(
             empty_prompt,
         )
         groups = _group_reduce_items(current, compact_source_limit)
-        previous_tokens = estimate_tokens(_format_reduce_items(current))
         compacted = []
         for group_index, group in enumerate(groups, start=1):
             prompt = _material_compact_prompt(
@@ -1049,9 +829,8 @@ def _compact_mapped_outputs(
                 budget=budget,
                 stage=f"material_reduce_compact_{round_index}_{group_index}",
                 output_reserve=reduce_output,
-                force_json=True,
-                on_budget_exceeded=lambda error: _attach_map_checkpoint(error, current, chunk_count),
-                skip_after_retry=False,
+                mapped=current,
+                chunk_count=chunk_count,
             )
             if output:
                 compacted.append(output)
@@ -1071,6 +850,7 @@ def _compact_mapped_outputs(
                 ),
             )
         current = compacted
+        previous_tokens = compacted_tokens
     return current
 
 
@@ -1086,9 +866,8 @@ def _invoke_llm_retryable(
     budget,
     stage,
     output_reserve,
-    force_json=False,
-    on_budget_exceeded=None,
-    skip_after_retry=False,
+    mapped,
+    chunk_count,
     skipped=None,
 ):
     """Retry once on retryable empty/invalid LLM output.
@@ -1105,17 +884,16 @@ def _invoke_llm_retryable(
                 budget=budget,
                 stage=attempt_stage,
                 output_reserve=output_reserve,
-                force_json=force_json,
+                force_json=True,
             ).strip()
         except WikiBudgetExceeded as error:
-            if on_budget_exceeded is not None:
-                on_budget_exceeded(error)
+            _attach_map_checkpoint(error, mapped, chunk_count)
             raise
         except BuildOutputInvalid as exc:
             if not _is_retryable_build_output_error(exc):
                 raise
             if attempt >= _GENERATE_OUTPUT_MAX_ATTEMPTS:
-                if not skip_after_retry:
+                if skipped is None:
                     raise
                 logger.warning(
                     "wiki_build_llm_skip stage=%s attempt=%s/%s error_type=%s",
@@ -1124,8 +902,7 @@ def _invoke_llm_retryable(
                     _GENERATE_OUTPUT_MAX_ATTEMPTS,
                     type(exc).__name__,
                 )
-                if skipped is not None:
-                    skipped.append(_map_skip_record(stage, exc))
+                skipped.append(_map_skip_record(stage, exc))
                 return ""
             logger.warning(
                 "wiki_build_llm_retry stage=%s attempt=%s/%s error_type=%s",
@@ -1196,14 +973,35 @@ def _generate_and_finalize_pages(
             if attempt >= _GENERATE_OUTPUT_MAX_ATTEMPTS or not _is_retryable_build_output_error(exc):
                 raise
             logger.warning(
-                "wiki_build_generate_retry stage=%s attempt=%s/%s error=%s",
+                "wiki_build_generate_retry stage=%s attempt=%s/%s error_type=%s",
                 stage,
                 attempt,
                 _GENERATE_OUTPUT_MAX_ATTEMPTS,
-                exc,
+                type(exc).__name__,
             )
             current_prompt = _retry_correction_prompt(prompt, exc)
     raise last_error
+
+
+def _map_material(source, llm_model_id, *, budget, primary, map_output, skipped):
+    # Keep semantic windows stable across prompt edits while respecting context limits.
+    prompt_limit = _source_token_limit(primary.input_working_tokens, _material_map_prompt("", 99999, 99999))
+    chunks = split_text_by_estimated_tokens(source, max_tokens=min(prompt_limit, primary.build_chunk_tokens))
+    mapped = []
+    for index, chunk in enumerate(chunks, start=1):
+        output = _invoke_llm_retryable(
+            llm_model_id,
+            _material_map_prompt(chunk, index, len(chunks)),
+            budget=budget,
+            stage=f"material_map_{index}",
+            output_reserve=map_output,
+            mapped=mapped,
+            chunk_count=len(chunks),
+            skipped=skipped,
+        )
+        if output:
+            mapped.append(output)
+    return mapped, len(chunks)
 
 
 def generate_material_pages_with_budget(
@@ -1242,197 +1040,93 @@ def generate_material_pages_with_budget(
         return _finish([])
 
     primary, map_output, _reduce_output = _material_window_limits(llm_model_id)
-    empty_generation_prompt = _bounded_generation_prompt(
+    render_prompt = partial(
+        _bounded_generation_prompt,
         kb,
-        "",
         structure_revision=structure_revision,
         classification_root_id=classification_root_id,
         source_metadata=source_metadata,
     )
-    final_source_limit = _source_token_limit(
-        primary.input_working_tokens,
-        empty_generation_prompt,
-    )
-    if estimate_tokens(source) <= final_source_limit:
-        prompt = _bounded_generation_prompt(
-            kb,
-            source,
-            structure_revision=structure_revision,
-            classification_root_id=classification_root_id,
-            source_metadata=source_metadata,
+    final_source_limit = _source_token_limit(primary.input_working_tokens, render_prompt(""))
+    mapped = None
+    source_for_prompt = source
+    if estimate_tokens(source) > final_source_limit:
+        mapped, chunk_count = _map_material(
+            source, llm_model_id, budget=budget, primary=primary, map_output=map_output, skipped=skipped
         )
-        return _finish(
-            _generate_and_finalize_pages(
+        if mapped:
+            mapped = _compact_mapped_outputs(
+                mapped,
                 llm_model_id=llm_model_id,
-                prompt=prompt,
                 budget=budget,
-                stage="material_generate",
-                output_reserve=primary.output_reserve_tokens,
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
+                final_source_limit=final_source_limit,
+                chunk_count=chunk_count,
             )
-        )
-
-    empty_map_prompt = _material_map_prompt("", 99999, 99999)
-    map_source_limit = _source_token_limit(
-        primary.input_working_tokens,
-        empty_map_prompt,
-    )
-    # Keep semantic source windows stable when prompt wording changes. Context
-    # safety is still enforced above; this cap is based on source size alone.
-    map_source_limit = min(map_source_limit, primary.build_chunk_tokens)
-    chunks = split_text_by_estimated_tokens(
-        source,
-        max_tokens=map_source_limit,
-    )
-    mapped = []
-    for index, chunk in enumerate(chunks, start=1):
-        prompt = _material_map_prompt(chunk, index, len(chunks))
-        output = _invoke_llm_retryable(
-            llm_model_id,
-            prompt,
-            budget=budget,
-            stage=f"material_map_{index}",
-            output_reserve=map_output,
-            force_json=True,
-            on_budget_exceeded=lambda error, mapped=mapped, chunk_count=len(chunks): _attach_map_checkpoint(error, mapped, chunk_count),
-            skip_after_retry=True,
-            skipped=skipped,
-        )
-        if output:
-            mapped.append(output)
-    if not mapped:
-        return _finish(
-            _finalize_material_pages(
-                [],
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
+        if not mapped:
+            return _finish(
+                _finalize_material_pages(
+                    [], kb=kb, structure_revision=structure_revision, source_metadata=source_metadata, source_text=source
+                )
             )
-        )
+        source_for_prompt = _format_reduce_items(mapped)
 
-    mapped = _compact_mapped_outputs(
-        mapped,
-        llm_model_id=llm_model_id,
-        budget=budget,
-        final_source_limit=final_source_limit,
-        chunk_count=len(chunks),
-    )
-    if not mapped:
-        return _finish(
-            _finalize_material_pages(
-                [],
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
-            )
-        )
-
-    prompt = _bounded_generation_prompt(
-        kb,
-        _format_reduce_items(mapped),
-        structure_revision=structure_revision,
-        classification_root_id=classification_root_id,
-        source_metadata=source_metadata,
-    )
+    prompt = render_prompt(source_for_prompt)
     try:
-        return _finish(
-            _generate_and_finalize_pages(
-                llm_model_id=llm_model_id,
-                prompt=prompt,
-                budget=budget,
-                stage="material_reduce_generate",
-                output_reserve=primary.output_reserve_tokens,
-                kb=kb,
-                structure_revision=structure_revision,
-                source_metadata=source_metadata,
-                source_text=source,
-            )
+        pages = _generate_and_finalize_pages(
+            llm_model_id=llm_model_id,
+            prompt=prompt,
+            budget=budget,
+            stage="material_generate" if mapped is None else "material_reduce_generate",
+            output_reserve=primary.output_reserve_tokens,
+            kb=kb,
+            structure_revision=structure_revision,
+            source_metadata=source_metadata,
+            source_text=source,
         )
     except WikiBudgetExceeded as error:
-        _attach_map_checkpoint(error, mapped, len(chunks))
+        if mapped is not None:
+            _attach_map_checkpoint(error, mapped, chunk_count)
         raise
+    return _finish(pages)
 
 
-def _log_text_preview(text, *, head=_PARSE_LOG_PREVIEW_CHARS, tail=_PARSE_LOG_PREVIEW_CHARS):
+def _parse_error_preview(text, *, head=_PARSE_ERROR_PREVIEW_CHARS, tail=_PARSE_ERROR_PREVIEW_CHARS):
     value = str(text or "").replace("\r\n", "\n")
     if len(value) <= head + tail + 32:
         return value
     return f"{value[:head]}\n...({len(value)} chars total)...\n{value[-tail:]}"
 
 
+_JSON_PUNCTUATION = str.maketrans("｛｝［］“”‘’", "{}[]\"\"''")
+
+
 def _normalize_jsonish_text(raw):
     """Strip reasoning wrappers and normalize common fullwidth JSON punctuation."""
-    text = str(raw or "").strip()
-    if not text:
-        return ""
-    text = _THINK_BLOCK_RE.sub("", text)
-    text = text.translate(
-        str.maketrans(
-            {
-                "｛": "{",
-                "｝": "}",
-                "［": "[",
-                "］": "]",
-                "“": '"',
-                "”": '"',
-                "‘": "'",
-                "’": "'",
-            }
-        )
-    )
-    return text.strip()
+    text = _THINK_BLOCK_RE.sub("", str(raw or "").strip())
+    return text.translate(_JSON_PUNCTUATION).strip()
 
 
 def _extract_json_candidate(raw):
-    """Pick the most likely JSON object/array from mixed LLM prose."""
+    """Prefer leading arrays, then objects containing pages, then any object or array."""
     text = _normalize_jsonish_text(raw)
-    if not text:
-        return ""
+    blocks = [block.strip() for block in _CODE_FENCE_RE.findall(text) if block.strip()]
+    if blocks:
+        preferred = [block for block in blocks if '"pages"' in block or "'pages'" in block or block.startswith(("{", "["))]
+        text = max(preferred or blocks, key=len)
 
-    fence_blocks = [block.strip() for block in _CODE_FENCE_RE.findall(text) if block.strip()]
-    preferred = [block for block in fence_blocks if '"pages"' in block or "'pages'" in block or block.lstrip()[:1] in {"{", "["}]
-    if preferred:
-        text = max(preferred, key=len)
-    elif fence_blocks:
-        text = max(fence_blocks, key=len)
-
-    stripped = text.lstrip()
-    if stripped.startswith("["):
-        start = text.find("[")
-        end = text.rfind("]")
-        if start != -1 and end > start:
-            return text[start : end + 1]
+    array_start, array_end = text.find("["), text.rfind("]")
+    array = text[array_start : array_end + 1] if 0 <= array_start < array_end else ""
+    if array_start == 0 and array:
+        return array
 
     pages_idx = text.find('"pages"')
     if pages_idx == -1:
         pages_idx = text.find("'pages'")
-    if pages_idx != -1:
-        start = text.rfind("{", 0, pages_idx + 1)
-        end = text.rfind("}")
-        if start != -1 and end > start:
-            return text[start : end + 1]
-
-    if stripped.startswith("{"):
-        start = text.find("{")
-        end = text.rfind("}")
-        if start != -1 and end > start:
-            return text[start : end + 1]
-
-    start = text.find("{")
+    start = text.rfind("{", 0, pages_idx + 1)
     end = text.rfind("}")
-    if start != -1 and end > start:
-        return text[start : end + 1]
-
-    start = text.find("[")
-    end = text.rfind("]")
-    if start != -1 and end > start:
-        return text[start : end + 1]
-    return ""
+    if not 0 <= start < end:
+        start = text.find("{")
+    return text[start : end + 1] if 0 <= start < end else array
 
 
 def _parse_pages(
@@ -1451,14 +1145,27 @@ def _parse_pages(
     original = (content or "").strip()
     loc = f"chunk={chunk_index}/{total_chunks}" if chunk_index is not None else "chunk=?"
     candidate = _extract_json_candidate(original)
-    if not candidate:
-        err = f"_parse_pages 失败 [{loc}]: 未找到匹配的 {{...}} 区间, " f"output_chars={len(original)}, preview={_log_text_preview(original)!r}"
-        logger.warning(err)
+
+    def invalid(reason, detail, cause=None):
+        logger.warning(
+            "wiki_build_output_invalid %s reason=%s output_chars=%s candidate_chars=%s",
+            loc,
+            reason,
+            len(original),
+            len(candidate),
+        )
+        error = f"_parse_pages 失败 [{loc}]: {detail}, preview={_parse_error_preview(original)!r}"
         if errors_collector is not None:
-            errors_collector.append(err)
+            errors_collector.append(error)
         if strict:
-            raise BuildOutputInvalid(f"build_output_invalid_json: {err}")
+            failure = BuildOutputInvalid(f"build_output_invalid_json: {error}")
+            if cause is not None:
+                raise failure from cause
+            raise failure
         return []
+
+    if not candidate:
+        return invalid("missing_json", f"未找到匹配的 {{...}} 区间, output_chars={len(original)}")
 
     try:
         data = json.loads(candidate)
@@ -1466,22 +1173,16 @@ def _parse_pages(
         try:
             data = json_repair.loads(candidate)
         except Exception as repair_exc:  # noqa: BLE001 - 保留原始 JSON 异常作为业务错误
-            err = (
-                f"_parse_pages 失败 [{loc}]: JSON 解析异常 {type(exc).__name__}: {exc}; "
-                f"本地修复失败 {type(repair_exc).__name__}: {repair_exc}, "
-                f"output_chars={len(original)}, candidate_chars={len(candidate)}, "
-                f"preview={_log_text_preview(original)!r}"
+            return invalid(
+                "repair_failed",
+                f"JSON 解析异常 {type(exc).__name__}: {exc}; 本地修复失败 {type(repair_exc).__name__}: {repair_exc}, "
+                f"output_chars={len(original)}, candidate_chars={len(candidate)}",
+                exc,
             )
-            logger.warning(err)
-            if errors_collector is not None:
-                errors_collector.append(err)
-            if strict:
-                raise BuildOutputInvalid(f"build_output_invalid_json: {err}") from exc
-            return []
         logger.warning(
-            "wiki_build_output_json_repaired %s original_error=%s output_chars=%s candidate_chars=%s",
+            "wiki_build_output_json_repaired %s error_type=%s output_chars=%s candidate_chars=%s",
             loc,
-            exc,
+            type(exc).__name__,
             len(original),
             len(candidate),
         )
@@ -1489,13 +1190,7 @@ def _parse_pages(
     if isinstance(data, list):
         data = {"pages": data}
     if not isinstance(data, dict) or not isinstance(data.get("pages"), list):
-        err = f"_parse_pages 失败 [{loc}]: JSON 缺少 pages 数组, " f"output_chars={len(original)}, preview={_log_text_preview(original)!r}"
-        logger.warning(err)
-        if errors_collector is not None:
-            errors_collector.append(err)
-        if strict:
-            raise BuildOutputInvalid(f"build_output_invalid_json: {err}")
-        return []
+        return invalid("missing_pages", f"JSON 缺少 pages 数组, output_chars={len(original)}")
     pages = data["pages"]
     valid_pages = [p for p in pages if isinstance(p, dict) and p.get("title")]
     if strict and pages and not valid_pages:
@@ -1511,10 +1206,16 @@ def _normalize_page_data_title(kb, page_data):
     return data
 
 
+def _directory_confidence(page):
+    try:
+        return float(page.get("directory_confidence"))
+    except (TypeError, ValueError):
+        return -1.0
+
+
 def _merge_pages(pages, kb=None):
     """Merge duplicate titles produced by different chunks of the same material."""
     merged = {}
-    order = []
     for page in pages:
         title = _canonical_title(kb, page.get("title")) if kb else (page.get("title") or "").strip()
         if not title:
@@ -1540,7 +1241,6 @@ def _merge_pages(pages, kb=None):
             if page.get("existing_page_id") is not None:
                 merged_page["existing_page_id"] = page["existing_page_id"]
             merged[key] = merged_page
-            order.append(key)
             continue
         current = merged[key]
         current["tags"] = list(dict.fromkeys([*current.get("tags", []), *tags]))
@@ -1548,25 +1248,16 @@ def _merge_pages(pages, kb=None):
             current["existing_page_id"] = page["existing_page_id"]
         if body and body not in current.get("body", ""):
             current["body"] = "\n\n".join(part for part in [current.get("body", ""), body] if part)
-        try:
-            current_confidence = float(current.get("directory_confidence"))
-        except (TypeError, ValueError):
-            current_confidence = -1.0
-        try:
-            incoming_confidence = float(page.get("directory_confidence"))
-        except (TypeError, ValueError):
-            incoming_confidence = -1.0
-        if incoming_confidence > current_confidence and page.get("directory_key"):
+        if _directory_confidence(page) > _directory_confidence(current) and page.get("directory_key"):
             current["directory_key"] = page.get("directory_key")
             current["directory_confidence"] = page.get("directory_confidence")
             current["directory_reason"] = page.get("directory_reason") or ""
         current["directory_schema_mismatch"] = bool(current.get("directory_schema_mismatch") or page.get("directory_schema_mismatch"))
         if not current.get("summary") and page.get("summary"):
             current["summary"] = str(page.get("summary") or "").strip()[:800]
-        current["keywords"] = list(dict.fromkeys([*(current.get("keywords") or []), *(page.get("keywords") or [])]))[:32]
-        current["entities"] = list(dict.fromkeys([*(current.get("entities") or []), *(page.get("entities") or [])]))[:32]
-        current["aliases"] = list(dict.fromkeys([*(current.get("aliases") or []), *(page.get("aliases") or [])]))[:32]
-    return [merged[key] for key in order]
+        for field in ("keywords", "entities", "aliases"):
+            current[field] = list(dict.fromkeys([*current[field], *(page.get(field) or [])]))[:32]
+    return list(merged.values())
 
 
 def _title_key(title, kb=None):
@@ -1577,34 +1268,6 @@ def _title_key(title, kb=None):
 def _next_version_no(page):
     last = page.page_versions.order_by("-no").first()
     return (last.no + 1) if last else 1
-
-
-def _existing_pages_by_title(kb):
-    pages = KnowledgePage.objects.filter(knowledge_base=kb).select_related("current_version").order_by("id")
-    result = {}
-    for page in pages:
-        key = _title_key(page.title, kb)
-        if key and key not in result:
-            result[key] = page
-    return result
-
-
-def _existing_page_by_id(kb, page_id):
-    try:
-        page_id = int(page_id)
-    except (TypeError, ValueError):
-        return None
-    if page_id <= 0:
-        return None
-    return (
-        KnowledgePage.objects.filter(
-            id=page_id,
-            knowledge_base=kb,
-            status__in=["active", "source_invalid"],
-        )
-        .select_related("current_version")
-        .first()
-    )
 
 
 def _source_chunks_with_offsets(text):
@@ -1626,63 +1289,50 @@ def _source_chunks_with_offsets(text):
     return result
 
 
-def _locator_score(chunk_text, page_data):
-    chunk = (chunk_text or "").lower()
-    if not chunk:
-        return 0
-    score = 0
-    title = (page_data.get("title") or "").strip().lower()
-    if title and title in chunk:
-        score += 50
-    for tag in page_data.get("tags", []) or []:
-        tag = (tag or "").strip().lower()
-        if tag and tag in chunk:
-            score += 10
-    body = page_data.get("body", "") or ""
-    for line in body.splitlines():
-        line = line.strip().lower()
-        if len(line) < 8:
-            continue
-        if line in chunk:
-            score += max(5, min(len(line), 80))
-            continue
-        for part in _locator_text_parts(line):
-            part = part.strip()
-            if len(part) >= 8 and part in chunk:
-                score += max(5, min(len(part), 40))
-    return score
+def _locator_parts(line):
+    for separator in ("。", ".", "，", ",", "；", ";", "：", ":", " ", "\t"):
+        line = line.replace(separator, "\n")
+    return [part.strip() for part in line.splitlines() if len(part.strip()) >= 8]
 
 
-def _locator_terms(page_data):
-    terms = []
+def _best_source_chunk(chunks, page_data):
+    """每页只拆一次匹配条件。评分按出现次数加权，摘录按原文词长稳定选取。"""
     title = (page_data.get("title") or "").strip()
-    if title:
-        terms.append(title)
-    terms.extend((tag or "").strip() for tag in page_data.get("tags", []) or [] if (tag or "").strip())
-    body = page_data.get("body", "") or ""
-    for line in body.splitlines():
-        line = line.strip()
+    tags = [(tag or "").strip() for tag in page_data.get("tags") or []]
+    terms = [term for term in (title, *tags) if term]
+    weighted = [(title.lower(), 50)] if title else []
+    weighted.extend((tag.lower(), 10) for tag in tags if tag)
+    lines = []
+    for raw_line in (page_data.get("body") or "").splitlines():
+        line = raw_line.strip()
         if len(line) >= 8:
             terms.append(line)
-        for part in _locator_text_parts(line):
-            part = part.strip()
-            if len(part) >= 8:
-                terms.append(part)
-    return list(dict.fromkeys(term for term in terms if term))
+            terms.extend(_locator_parts(line))
+        # 小写化可能改变 Unicode 长度，评分和摘录各自按原来的顺序判断长度。
+        lowered = line.lower()
+        if len(lowered) >= 8:
+            lines.append((lowered, _locator_parts(lowered)))
+
+    def score(item):
+        text = (item["text"] or "").lower()
+        points = sum(weight for token, weight in weighted if token in text)
+        for line, parts in lines:
+            if line in text:
+                points += min(len(line), 80)
+            else:
+                for part in parts:
+                    if part in text:
+                        points += min(len(part), 40)
+        return points, item["index"] == 0
+
+    return max(chunks, key=score), terms
 
 
-def _locator_text_parts(text):
-    normalized = text
-    for separator in ("。", ".", "，", ",", "；", ";", "：", ":", " ", "\t"):
-        normalized = normalized.replace(separator, "\n")
-    return normalized.splitlines()
-
-
-def _locator_snippet(chunk_text, page_data):
+def _locator_snippet(chunk_text, terms):
     chunk = chunk_text or ""
     lowered = chunk.lower()
     match_at = 0
-    for term in sorted(_locator_terms(page_data), key=len, reverse=True):
+    for term in sorted(dict.fromkeys(terms), key=len, reverse=True):
         pos = lowered.find(term.lower())
         if pos != -1:
             match_at = pos
@@ -1736,7 +1386,7 @@ def _source_locator_for_page(material, source_text, page_data, chunks=None):
     chunks = chunks if chunks is not None else _source_chunks_with_offsets(source_text)
     if not chunks:
         return ""
-    best = max(chunks, key=lambda item: (_locator_score(item["text"], page_data), item["index"] == 0))
+    best, terms = _best_source_chunk(chunks, page_data)
     locator = {
         "kind": "material_chunk",
         "material_version_id": material.current_version_id,
@@ -1745,7 +1395,7 @@ def _source_locator_for_page(material, source_text, page_data, chunks=None):
         "chunk_count": len(chunks),
         "start": best["start"],
         "end": best["end"],
-        "snippet": _locator_snippet(best["text"], page_data),
+        "snippet": _locator_snippet(best["text"], terms),
     }
     return json.dumps(locator, ensure_ascii=False)
 
@@ -1782,30 +1432,6 @@ def _ensure_evidence(page, material, locator="", material_version=_CURRENT_MATER
     return False
 
 
-def _create_ai_page(kb, material, build, page_data, update_method="ai_create", change_type="ai_create", operator="", locator=""):
-    page = KnowledgePage.objects.create(
-        knowledge_base=kb,
-        page_type=page_data.get("page_type", "concept"),
-        title=page_data["title"],
-        tags=page_data.get("tags", []) or [],
-        contribution="ai",
-        update_method=update_method,
-    )
-    version = PageVersion.objects.create(
-        page=page,
-        no=1,
-        body=page_data.get("body", "") or "",
-        change_type=change_type,
-        is_current=True,
-        build_record=build,
-        created_by=operator or "",
-    )
-    page.current_version = version
-    page.save(update_fields=["current_version"])
-    PageEvidence.objects.create(page=page, material=material, material_version=material.current_version, locator=locator or "")
-    return page
-
-
 def _merged_body_for_material(page, material, incoming_body):
     current_body = page.current_version.body if page.current_version_id else ""
     body = (incoming_body or "").strip()
@@ -1819,87 +1445,6 @@ def _merged_body_for_material(page, material, incoming_body):
     if not current_body:
         return body
     return "\n\n".join([current_body, body])
-
-
-def _classify_page_change(page, page_data, llm_model_id):
-    """判断新旧正文是否为同一主题，以及属于无变化、补充还是事实冲突。"""
-    current_body = page.current_version.body if page.current_version_id else ""
-    incoming_body = (page_data.get("body") or "").strip()
-    if not current_body.strip() or not incoming_body:
-        logger.info(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=skipped_empty_body",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-        )
-        return None
-    if current_body.strip() == incoming_body:
-        logger.info(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=deterministic_equal same_subject=true relation=unchanged",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-        )
-        return {"same_subject": True, "relation": "unchanged", "reason": ""}
-
-    prompt = (
-        "你是企业知识冲突检测助手。请比较当前知识与新知识，只判断事实结论是否互相矛盾。\n"
-        "同一主题下新增不矛盾的细节属于 supplement；事实结论相同属于 unchanged；"
-        "同一条件下数值、责任人、状态、步骤或规则互斥才属于 conflict。\n"
-        '只输出 JSON：{"same_subject":true或false,"relation":"unchanged|supplement|conflict","reason":"简短原因"}。\n\n'
-        f"# 当前知识\n标题：{page.title}\n正文：\n{current_body}\n\n"
-        f"# 新知识\n标题：{page_data.get('title') or ''}\n正文：\n{incoming_body}\n"
-    )
-    raw = (_invoke_llm(llm_model_id, prompt) or "").strip()
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end == -1:
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_json output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    try:
-        result = json.loads(raw[start : end + 1])
-    except (TypeError, ValueError):
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=json_parse_failed output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    if not isinstance(result, dict) or not isinstance(result.get("same_subject"), bool):
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_schema output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    if result.get("relation") not in {"unchanged", "supplement", "conflict"}:
-        logger.warning(
-            "wiki_conflict_compare kb_id=%s page_id=%s model_id=%s status=invalid_relation output_chars=%s",
-            page.knowledge_base_id,
-            page.id,
-            llm_model_id,
-            len(raw),
-        )
-        return None
-    return {
-        "same_subject": result["same_subject"],
-        "relation": result["relation"],
-        "reason": str(result.get("reason") or "").strip(),
-    }
-
-
-def _has_other_material_source(page, material):
-    return PageEvidence.objects.filter(page=page).exclude(material=material).exists()
 
 
 def _merge_ai_page(page, material, build, page_data, operator="", update_method="ai_merge", change_type="ai_merge", locator=""):
@@ -1954,16 +1499,6 @@ def _merge_ai_page(page, material, build, page_data, operator="", update_method=
     return "unchanged"
 
 
-def _incoming_material_snapshot(material, material_version=_CURRENT_MATERIAL_VERSION):
-    if material_version is _CURRENT_MATERIAL_VERSION:
-        material_version = getattr(material, "current_version", None)
-    return {
-        "material_id": getattr(material, "id", None),
-        "material_version_id": getattr(material_version, "id", None),
-        "content_hash": (getattr(material_version, "content_hash", "") or getattr(material, "content_hash", "") or ""),
-    }
-
-
 def resolve_knowledge_conflict(
     page,
     material,
@@ -1980,15 +1515,13 @@ def resolve_knowledge_conflict(
     from apps.opspilot.services.wiki.decision_service import (
         build_participants_from_page_evidence,
         compute_schema_fingerprint,
+        material_participant,
         replay_decision,
         subject_key_for_page,
     )
 
     incoming_material_version = getattr(material, "current_version", None)
-    incoming_snapshot = _incoming_material_snapshot(
-        material,
-        material_version=incoming_material_version,
-    )
+    incoming_snapshot = material_participant(material, incoming_material_version)
     with transaction.atomic():
         locked_kb = WikiKnowledgeBase.objects.select_for_update().get(pk=page.knowledge_base_id)
         locked_page = KnowledgePage.objects.select_for_update().get(
@@ -2060,31 +1593,6 @@ def _create_review_candidate(page, material, build, page_data, operator="", loca
         related={"pages": [page.id], "materials": [material.id]},
         locator=locator,
     )
-
-
-def _maintenance_errors(maintenance):
-    errors = []
-    if maintenance.get("error"):
-        errors.append(maintenance["error"])
-    for stage in (maintenance.get("stages") or {}).values():
-        if isinstance(stage, dict) and stage.get("error"):
-            errors.append(stage["error"])
-    return list(dict.fromkeys(errors))
-
-
-def _run_build_cascade(knowledge_base, affected_page_ids):
-    try:
-        return cascade(knowledge_base, affected_page_ids, "build")
-    except Exception as exc:
-        logger.exception("wiki 构建级联维护异常 kb=%s", knowledge_base.id)
-        error = humanize_maintenance_error(exc)
-        return {
-            "status": "partial",
-            "event": "build",
-            "affected_page_ids": list(affected_page_ids),
-            "stages": {"cascade": {"status": "failed", "error": error}},
-            "error": error,
-        }
 
 
 def build_from_material(

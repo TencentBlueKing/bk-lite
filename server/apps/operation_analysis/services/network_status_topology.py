@@ -2,10 +2,10 @@ from typing import Any
 
 from rest_framework.exceptions import ValidationError
 
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.operation_analysis.common.get_nats_source_data import build_nats_user_info
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.rpc.cmdb import CMDB
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 
 
 class NetworkStatusTopologyService:

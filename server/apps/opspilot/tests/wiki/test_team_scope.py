@@ -100,7 +100,8 @@ def test_wiki_lists_and_details_are_limited_to_intersecting_teams(api_client, te
     ]
 
     for resource, own_id, foreign_id in endpoints:
-        listed = api_client.get(f"/api/v1/opspilot/wiki_mgmt/{resource}/")
+        params = {"knowledge_base": objects["own_kb"].pk} if resource == "page" else {}
+        listed = api_client.get(f"/api/v1/opspilot/wiki_mgmt/{resource}/", params)
         retrieved = api_client.get(f"/api/v1/opspilot/wiki_mgmt/{resource}/{foreign_id}/")
 
         assert listed.status_code == 200, listed.content
@@ -223,30 +224,42 @@ def test_check_serializer_does_not_expose_cross_kb_candidate_body(api_client, te
 
 
 @pytest.mark.django_db
-def test_decide_auto_resolves_cross_kb_candidate_without_modifying_foreign_page(team_scoped_objects):
+@pytest.mark.parametrize("action", ["keep_current", "use_new", "keep_all"])
+@pytest.mark.parametrize("consistent", [False, True])
+def test_decide_auto_resolves_cross_kb_candidate_without_modifying_foreign_page(team_scoped_objects, wiki_factory, consistent, action):
+    from apps.opspilot.models import KnowledgePage, PageEvidence, WikiDecisionRule
     from apps.opspilot.services.wiki.check_service import create_candidate, decide_check
 
-    own_material = team_scoped_objects["own_material"]
-    own_material.content_hash = "own-v1"
-    own_material.save(update_fields=["content_hash", "updated_at"])
+    kb = team_scoped_objects["own_kb"]
+    original = wiki_factory.ready_material(knowledge_base=kb, name="original", content_hash="a" * 64)
+    PageEvidence.objects.create(page=team_scoped_objects["own_page"], material=original, material_version=original.current_version)
+    own_material = wiki_factory.ready_material(knowledge_base=kb, name="incoming", content_hash="b" * 64)
     own_check = create_candidate(
         team_scoped_objects["own_page"],
         body="own candidate",
         reason="cross-kb guard",
         check_type="cannot_merge",
         incoming_material=own_material,
+        incoming_material_version=own_material.current_version,
     )
     foreign_page = team_scoped_objects["foreign_page"]
     foreign_version_id = foreign_page.current_version_id
     own_check.candidate_version = foreign_page.current_version
-    own_check.save(update_fields=["candidate_version", "updated_at"])
+    if consistent:
+        own_check.decision_context["alternatives"][0]["candidate_version_id"] = foreign_version_id
+        own_check.decision_context["candidate_version_id"] = foreign_version_id
+    own_check.save(update_fields=["candidate_version", "decision_context", "updated_at"])
 
-    assert decide_check(own_check, action="keep_current", operator="reviewer") is None
+    before = list(KnowledgePage.objects.filter(knowledge_base=kb).order_by("id").values_list("pk", "current_version_id"))
+    assert decide_check(own_check, action=action, operator="reviewer") is None
+    assert not WikiDecisionRule.objects.filter(source_check=own_check).exists()
+    assert list(KnowledgePage.objects.filter(knowledge_base=kb).order_by("id").values_list("pk", "current_version_id")) == before
 
     own_check.refresh_from_db()
     foreign_page.refresh_from_db()
     assert own_check.status == "auto_resolved"
-    assert own_check.related["resolution"]["reason"] == "decision_context_stale"
+    expected = "decision_context_stale" if consistent else "decision_context_incomplete"
+    assert own_check.related["resolution"]["reason"] == expected
     assert foreign_page.current_version_id == foreign_version_id
 
 
@@ -306,7 +319,7 @@ def test_cross_team_creates_and_team_reassignment_are_rejected(api_client, team_
     foreign_kb = objects["foreign_kb"]
     own_kb = objects["own_kb"]
     monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_material_view.ingest_material",
+        "apps.opspilot.viewsets.wiki_material_view.WikiMaterialViewSet._enqueue_ingest",
         lambda *args, **kwargs: pytest.fail("foreign material must not be ingested"),
     )
     monkeypatch.setattr(

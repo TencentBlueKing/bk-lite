@@ -1,3 +1,4 @@
+import { cleanLabel, isHidden, normalizedPathname } from '@/components/ai-page-context/domSnapshot';
 import type { ChartSnapshot } from '@/components/chart-snapshot';
 import type {
   AiContextSection,
@@ -25,18 +26,6 @@ const KPI_VALUE_SELECTOR = '.text-2xl.font-bold.tabular-nums';
 const HEADING_SELECTOR = 'strong, h1, h2, h3, h4, .ant-typography';
 const OPERATION_HEADER = /^(操作|Actions?)$/i;
 
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
-
-const isHidden = (element: Element | null): boolean => {
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    if (!(node instanceof HTMLElement)) continue;
-    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return true;
-    const display = node.style.display || (typeof getComputedStyle === 'function' ? getComputedStyle(node).display : '');
-    if (display === 'none') return true;
-  }
-  return false;
-};
-
 const visibleText = (node: Element | null): string => {
   if (!node) return '';
   const pieces: string[] = [];
@@ -59,9 +48,6 @@ const sanitizeLine = (value: string): string => {
 };
 
 const sanitizeNode = (node: Element | null): string => sanitizeLine(visibleText(node));
-
-const normalizedPathname = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) =>
-  pathname.endsWith('/') ? pathname : `${pathname}/`;
 
 const serviceIdFromPath = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) => {
   const match = normalizedPathname(pathname).match(/\/apm\/services\/([^/]+)\//);

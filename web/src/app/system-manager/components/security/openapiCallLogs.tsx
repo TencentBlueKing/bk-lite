@@ -1,11 +1,12 @@
 'use client';
 
+import { useAuditLogTable } from '@/app/system-manager/hooks/useAuditLogTable';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useRef, useState } from 'react';
 import { Button, Descriptions, Drawer, Input, Select, Tag, Typography, message } from 'antd';
 import { DownloadOutlined, SearchOutlined, ReloadOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
 import type { ColumnsType } from 'antd/es/table';
-import type { TableRowSelection } from 'antd/es/table/interface';
 import CustomTable from '@/components/custom-table';
 import FilterToolbar from '@/components/filter-toolbar';
 import SystemManagerFillTable from '@/app/system-manager/components/system-manager-fill-table';
@@ -65,20 +66,11 @@ const OpenApiCallLogs: React.FC = () => {
   const { convertToLocalizedTime } = useLocalizedTime();
   const { getOpenApiCallLogs, exportOpenApiCallLogs } = useSecurityApi();
   const timeSelectorRef = useRef<TimeSelectorHandle>(null);
-  const [loading, setLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [logs, setLogs] = useState<OpenApiCallLogRow[]>([]);
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    pageSize: 10,
-    total: 0,
-  });
+  const table = useAuditLogTable<OpenApiCallLogRow>(10, t);
+  const { pagination, detailRecord } = table;
   const [filters, setFilters] = useState(EMPTY_FILTERS);
   const [timeSelectorKey, setTimeSelectorKey] = useState(0);
   const [timeRange, setTimeRange] = useState<number[]>(freshDefaultRange);
-  const [detailVisible, setDetailVisible] = useState(false);
-  const [detailRecord, setDetailRecord] = useState<OpenApiCallLogRow | null>(null);
 
   const apiKindLabel = (value?: string) => {
     const option = API_KIND_OPTIONS.find((item) => item.value === value);
@@ -120,28 +112,22 @@ const OpenApiCallLogs: React.FC = () => {
     return params;
   };
 
-  const fetchLogs = async (
+  const fetchLogs = (
     page = 1,
     pageSize = pagination.pageSize,
     next?: { filters?: typeof EMPTY_FILTERS; timeRange?: number[] },
   ) => {
     const nextFilters = next?.filters ?? filters;
     const nextRange = next?.timeRange ?? timeRange;
-    try {
-      setLoading(true);
-      const response = await getOpenApiCallLogs(buildParams(page, pageSize, nextFilters, nextRange));
-      setLogs(response.items || []);
-      setPagination({
-        current: page,
-        pageSize,
-        total: response.count || 0,
-      });
-    } catch (error) {
-      console.error('Failed to fetch openapi call logs:', error);
-      message.error(t('common.fetchFailed'));
-    } finally {
-      setLoading(false);
-    }
+    return table.loadPage(
+      page,
+      pageSize,
+      () => getOpenApiCallLogs(buildParams(page, pageSize, nextFilters, nextRange)),
+      (error) => {
+        console.error('Failed to fetch openapi call logs:', error);
+        message.error(t('common.fetchFailed'));
+      },
+    );
   };
 
   useEffect(() => {
@@ -170,67 +156,27 @@ const OpenApiCallLogs: React.FC = () => {
     fetchLogs(1, pagination.pageSize, { filters: EMPTY_FILTERS, timeRange: range });
   };
 
-  const handleExport = async () => {
-    try {
-      setExporting(true);
-      const payload =
-        selectedRowKeys.length > 0
-          ? { selected_ids: selectedRowKeys }
-          : buildParams();
-      const blob = await exportOpenApiCallLogs(payload);
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `openapi_call_logs_${dayjs().format('YYYYMMDD_HHmmss')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
-      message.success(t('common.exportSuccess'));
-    } catch (error) {
-      console.error('Export failed:', error);
-      message.error(t('system.security.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
-
-  const rowSelection: TableRowSelection<OpenApiCallLogRow> = {
-    selectedRowKeys,
-    onChange: (keys: React.Key[]) => setSelectedRowKeys(keys),
-  };
+  const handleExport = () =>
+    table.exportRows(exportOpenApiCallLogs, buildParams, 'openapi_call_logs');
 
   const columns: ColumnsType<OpenApiCallLogRow> = [
-    {
-      title: t('system.security.operationTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    recordColumn('created_at', t('system.security.operationTime'), {
       width: 148,
       render: (text: string) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('system.security.callAccount'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    recordColumn('username', t('system.security.callAccount'), {
       width: 140,
       render: (text: string) => text || '',
-    },
-    {
-      title: t('system.security.sourceIp'),
-      dataIndex: 'source_ip',
-      key: 'source_ip',
+    }),
+    recordColumn('source_ip', t('system.security.sourceIp'), {
       width: 108,
       render: (text: string) => text || '--',
-    },
-    {
-      title: t('system.security.apiCallMethod'),
-      dataIndex: 'method',
-      key: 'method',
+    }),
+    recordColumn('method', t('system.security.apiCallMethod'), {
       width: 88,
       render: (method: string) => (method ? <HttpMethodBadge method={method} /> : '--'),
-    },
-    {
-      title: t('system.security.apiCallRequest'),
-      dataIndex: 'path',
-      key: 'path',
+    }),
+    recordColumn('path', t('system.security.apiCallRequest'), {
       width: 520,
       ellipsis: true,
       render: (path: string) =>
@@ -245,7 +191,7 @@ const OpenApiCallLogs: React.FC = () => {
         ) : (
           '--'
         ),
-    },
+    }),
     {
       title: t('system.security.apiCallResult'),
       key: 'result',
@@ -256,10 +202,7 @@ const OpenApiCallLogs: React.FC = () => {
         </Tag>
       ),
     },
-    {
-      title: t('system.security.httpStatus'),
-      dataIndex: 'http_status',
-      key: 'http_status',
+    recordColumn('http_status', t('system.security.httpStatus'), {
       width: 120,
       render: (status?: number) =>
         status == null ? (
@@ -267,7 +210,7 @@ const OpenApiCallLogs: React.FC = () => {
         ) : (
           <span className="font-mono text-xs">{status}</span>
         ),
-    },
+    }),
     {
       title: t('system.security.errorCode'),
       key: 'error_code',
@@ -283,10 +226,7 @@ const OpenApiCallLogs: React.FC = () => {
       width: 100,
       fixed: 'right',
       render: (_: unknown, record: OpenApiCallLogRow) => (
-        <Button type="link" size="small" onClick={() => {
-          setDetailRecord(record);
-          setDetailVisible(true);
-        }}>
+        <Button type="link" size="small" onClick={() => table.openDetail(record)}>
           {t('common.detail')}
         </Button>
       ),
@@ -388,7 +328,7 @@ const OpenApiCallLogs: React.FC = () => {
           <Button icon={<ReloadOutlined />} onClick={handleReset}>
             {t('common.reset')}
           </Button>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+          <Button icon={<DownloadOutlined />} loading={table.exporting} onClick={handleExport}>
             {t('common.export')}
           </Button>
         </div>
@@ -396,18 +336,13 @@ const OpenApiCallLogs: React.FC = () => {
       <SystemManagerFillTable>
         <CustomTable
           columns={columns}
-          dataSource={logs}
-          loading={loading}
+          dataSource={table.rows}
+          loading={table.loading}
           rowKey="id"
-          rowSelection={rowSelection}
+          rowSelection={table.rowSelection}
           scroll={{ x: 'max-content' }}
           pagination={{
-            current: pagination.current,
-            pageSize: pagination.pageSize,
-            total: pagination.total,
-            showSizeChanger: true,
-            showQuickJumper: true,
-            showTotal: (total) => `${t('common.total')} ${total} ${t('common.items')}`,
+            ...pagination,
             onChange: fetchLogs,
             onShowSizeChange: fetchLogs,
           }}
@@ -416,11 +351,8 @@ const OpenApiCallLogs: React.FC = () => {
       <Drawer
         title={t('common.detail')}
         width={600}
-        open={detailVisible}
-        onClose={() => {
-          setDetailVisible(false);
-          setDetailRecord(null);
-        }}
+        open={detailRecord !== null}
+        onClose={table.closeDetail}
         destroyOnHidden
       >
         {detailRecord && (

@@ -6,30 +6,27 @@ import React, {
   useImperativeHandle,
   useRef,
   useMemo,
-  useCallback,
-  useEffect
+  useCallback
 } from 'react';
 import { Button, Tag, Tabs, Spin } from 'antd';
-import VirtualList from 'rc-virtual-list';
+import AlertEventTimeline from '@/components/alert-event-timeline';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import { ModalRef, ModalConfig, TableDataItem, TabItem } from '@/app/log/types';
 import { HeatMapDataItem } from '@/types';
 import { AlertOutlined } from '@ant-design/icons';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
-import { HeatMapCellClickPayload } from '@/components/heat-map';
+import { HeatMapCellClickPayload } from '@/app/log/components/heat-map';
 import { useAlertDetailTabs, useEventActionMap, useLevelList, useStateMap } from '@/app/log/hooks/event';
 import useLogEventApi from '@/app/log/api/event';
 import Information from './information';
 import EventDetail from './eventDetail';
 import { LEVEL_MAP } from '@/app/log/constants';
-import EventHeatMap, { getHeatMapCellColor } from '@/components/heat-map';
+import EventHeatMap, { getHeatMapCellColor } from '@/app/log/components/heat-map';
 import type { ListRef } from 'rc-virtual-list';
 import { isLogHitEvent } from './alertHandlerUtils';
 import { aggregateDetailRows, readEventAggregateResult } from '@/app/log/components/aggregateConditionHit';
 import type { AggregateResultHit } from '@/app/log/components/public/alertRawLogEvidence';
-
-const TIMELINE_ITEM_HEIGHT = 48;
 
 type AlertEventItem = TableDataItem & HeatMapDataItem;
 
@@ -43,7 +40,6 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
     const EVENT_ACTION_MAP = useEventActionMap();
     const eventDetailRef = useRef<ModalRef>(null);
     const timelineRef = useRef<ListRef | null>(null);
-    const timelineContainerRef = useRef<HTMLDivElement | null>(null);
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
     const [formData, setFormData] = useState<TableDataItem>({});
     const [title, setTitle] = useState<string>('');
@@ -55,19 +51,6 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
     const tabs: TabItem[] = useAlertDetailTabs();
     const [eventData, setEventData] = useState<AlertEventItem[]>([]);
     const [timelineHeight, setTimelineHeight] = useState(200);
-
-    useEffect(() => {
-      const container = timelineContainerRef.current;
-      if (!container) return;
-      const observer = new ResizeObserver((entries) => {
-        for (const entry of entries) {
-          const h = Math.floor(entry.contentRect.height);
-          if (h > 0) setTimelineHeight(h);
-        }
-      });
-      observer.observe(container);
-      return () => observer.disconnect();
-    }, [activeTab, groupVisible]);
 
     const hitEvents = useMemo(
       () => eventData.filter((item) => isLogHitEvent(item)),
@@ -190,61 +173,6 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
         );
       },
       [EVENT_ACTION_MAP, convertToLocalizedTime, formData.metric, openEventDetail, t]
-    );
-
-    const renderTimelineItem = useCallback(
-      (
-        item: AlertEventItem,
-        _index: number,
-        props: { style: React.CSSProperties }
-      ) => {
-        const dotColor = eventDotColors[_index] || 'var(--color-text-4)';
-        const isLast = _index === eventData.length - 1;
-        return (
-          <div style={props.style} className="relative">
-            {/* Tail line */}
-            {!isLast && (
-              <div
-                className="absolute"
-                style={{
-                  insetInlineStart: 7,
-                  top: 16,
-                  bottom: 0,
-                  width: 2,
-                  background: 'rgba(5, 5, 5, 0.06)'
-                }}
-              />
-            )}
-            {/* Dot */}
-            <div
-              style={{
-                position: 'absolute',
-                width: 10,
-                height: 10,
-                top: 6,
-                insetInlineStart: 3,
-                borderRadius: '50%',
-                border: `3px solid ${dotColor}`,
-                backgroundColor: '#fff',
-                boxSizing: 'border-box'
-              }}
-            />
-            {/* Content */}
-            <div
-              style={{
-                marginInlineStart: 26,
-                paddingBottom: isLast ? 0 : 20,
-                wordBreak: 'break-word',
-                fontSize: 14,
-                lineHeight: '22px'
-              }}
-            >
-              {renderTimelineContent(item)}
-            </div>
-          </div>
-        );
-      },
-      [eventData.length, eventDotColors, renderTimelineContent]
     );
 
     const handleCancel = () => {
@@ -383,24 +311,15 @@ const AlertDetail = forwardRef<ModalRef, ModalConfig>(
                         />
                       </Spin>
                     </div>
-                    <div
-                      ref={timelineContainerRef}
-                      className="flex-1 min-h-0 pl-[4px] pt-[10px] overflow-hidden"
-                    >
-                      <Spin spinning={eventLoading}>
-                        <VirtualList
-                          ref={timelineRef}
-                          data={eventData}
-                          height={timelineHeight - 10}
-                          itemHeight={TIMELINE_ITEM_HEIGHT}
-                          itemKey={(item) =>
-                            item.id || item.event_time || item.content
-                          }
-                        >
-                          {renderTimelineItem}
-                        </VirtualList>
-                      </Spin>
-                    </div>
+                    <AlertEventTimeline
+                      timelineRef={timelineRef}
+                      data={eventData}
+                      loading={eventLoading}
+                      renderContent={renderTimelineContent}
+                      dotColor={(index) => eventDotColors[index] || 'var(--color-text-4)'}
+                      height={timelineHeight}
+                      onHeightChange={setTimelineHeight}
+                    />
                   </div>
                 )}
               </div>

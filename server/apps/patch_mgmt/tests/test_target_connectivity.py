@@ -27,7 +27,7 @@ class TestProbeTargetData:
     def test_manual_linux_uses_regional_nats_executor_ssh(self, mocker):
         region = CloudRegion.objects.create(name="region-a")
         mocker.patch(
-            "apps.patch_mgmt.services.target_execution_route.RegionService.get_region_service_instance_id",
+            "apps.node_mgmt.services.cloudregion.RegionService.get_region_service_instance_id",
             return_value="region-nats-executor",
         )
         executor = mocker.patch(
@@ -61,7 +61,7 @@ class TestProbeTargetData:
     def test_manual_windows_uses_regional_ansible_executor_win_ping(self, mocker):
         region = CloudRegion.objects.create(name="region-b")
         mocker.patch(
-            "apps.patch_mgmt.services.target_execution_route.AnsibleExecutorResolver.resolve",
+            "apps.node_mgmt.services.windows_remote_bootstrap.AnsibleExecutorResolver.resolve",
             return_value="ansible-node",
         )
         executor = mocker.patch(
@@ -179,7 +179,7 @@ class TestProbeTarget:
             ssh_password=credentials["ssh_password"],
         )
         mocker.patch(
-            "apps.patch_mgmt.services.target_execution_route.RegionService.get_region_service_instance_id",
+            "apps.node_mgmt.services.cloudregion.RegionService.get_region_service_instance_id",
             return_value="region-executor",
         )
         executor = mocker.patch(
@@ -255,7 +255,7 @@ class TestProbeTarget:
 
     def test_missing_ansible_executor_is_explicitly_reported(self, mocker):
         mocker.patch(
-            "apps.patch_mgmt.services.target_execution_route.AnsibleExecutorResolver.resolve",
+            "apps.node_mgmt.services.windows_remote_bootstrap.AnsibleExecutorResolver.resolve",
             side_effect=RuntimeError("not found"),
         )
 

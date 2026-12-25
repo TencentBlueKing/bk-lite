@@ -7,13 +7,14 @@ import {
 } from '../widgets';
 
 describe('public widget keys', () => {
-  it('declares the ten stable keys and maps them to sold apps', () => {
+  it('declares the stable keys and maps them to sold apps', () => {
     expect([...APP_WIDGET_KEYS]).toEqual([
       'monitor.monitorView',
       'monitor.alertList',
       'monitor.monitorPolicy',
       'cmdb.baseInfo',
       'cmdb.assetChange',
+      'ops-analysis.homepage',
       'ops-analysis.relatedTopology',
       'log.alertRawLog',
       'node.nodeStatus',
@@ -25,6 +26,7 @@ describe('public widget keys', () => {
     expect(appNameForWidgetKey('monitor.monitorPolicy')).toBe('monitor');
     expect(appNameForWidgetKey('cmdb.baseInfo')).toBe('cmdb');
     expect(appNameForWidgetKey('cmdb.assetChange')).toBe('cmdb');
+    expect(appNameForWidgetKey('ops-analysis.homepage')).toBe('ops-analysis');
     expect(appNameForWidgetKey('ops-analysis.relatedTopology')).toBe(
       'ops-analysis',
     );

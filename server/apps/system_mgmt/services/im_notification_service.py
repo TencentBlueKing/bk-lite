@@ -1,11 +1,9 @@
 import os
 import re
 from collections import defaultdict
-from datetime import timedelta
 from threading import Event, Thread
 
-from django.db import IntegrityError, close_old_connections, connection, transaction
-from django.db.utils import OperationalError
+from django.db import IntegrityError, close_old_connections, transaction
 from django.utils import timezone
 
 from apps.core.logger import safe_exception_info
@@ -23,6 +21,7 @@ from apps.system_mgmt.models import (
     User,
 )
 from apps.system_mgmt.providers import RuntimeApplicationService
+from apps.system_mgmt.services import sync_run_lease
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
 
 CHANNEL_STATUS_PENDING_SYNC = IMNotificationChannelStatusChoices.PENDING_SYNC
@@ -91,99 +90,21 @@ def _get_im_account_association_sync_stale_timeout_seconds() -> int:
     return max(timeout_seconds, 60)
 
 
-def _supports_im_notification_sync_row_locks() -> bool:
-    return connection.features.has_select_for_update
-
-
-def _supports_im_notification_sync_skip_locked() -> bool:
-    return connection.features.has_select_for_update_skip_locked
-
-
-def _release_stale_im_notification_sync_runs(association: IMAccountAssociation) -> int:
-    if not _supports_im_notification_sync_row_locks():
-        now = timezone.now()
-        stale_before = now - timedelta(seconds=_get_im_account_association_sync_stale_timeout_seconds())
-        try:
-            # SQLite 等无行锁数据库依靠条件 UPDATE 竞争写锁。活跃心跳持有写锁时，
-            # 回收遇到锁竞争则 fail closed，避免误杀仍在拉取的 run。
-            return IMNotificationSyncRun.objects.filter(
-                account_association=association,
-                status=SYNC_RUN_STATUS_RUNNING,
-                updated_at__lt=stale_before,
-            ).update(
-                status=SYNC_RUN_STATUS_FAILED,
-                summary=STALE_RELEASE_SUMMARY,
-                finished_at=now,
-                updated_at=now,
-            )
-        except OperationalError as error:
-            if "locked" in str(error).lower() or "busy" in str(error).lower():
-                logger.info(
-                    "Skipped stale IM account association sync release because the database is busy: association_id=%s",
-                    association.id,
-                )
-                return 0
-            raise
-
-    with transaction.atomic():
-        select_for_update_kwargs = {}
-        if _supports_im_notification_sync_skip_locked():
-            select_for_update_kwargs["skip_locked"] = True
-        locked_association = IMAccountAssociation.objects.select_for_update(**select_for_update_kwargs).filter(pk=association.pk).first()
-        # 落库阶段持有 association 行锁。SKIP LOCKED 立即跳过；其余数据库等该事务提交后
-        # 再用最新 heartbeat 判断，两种都不会把仍在写的 run 收掉。
-        if locked_association is None:
-            return 0
-        now = timezone.now()
-        stale_before = now - timedelta(seconds=_get_im_account_association_sync_stale_timeout_seconds())
-        stale_run_ids = list(
-            IMNotificationSyncRun.objects.select_for_update()
-            .filter(
-                account_association=association,
-                status=SYNC_RUN_STATUS_RUNNING,
-                updated_at__lt=stale_before,
-            )
-            .values_list("id", flat=True)
-        )
-        if not stale_run_ids:
-            return 0
-        return IMNotificationSyncRun.objects.filter(
-            id__in=stale_run_ids,
-            status=SYNC_RUN_STATUS_RUNNING,
-            updated_at__lt=stale_before,
-        ).update(
-            status=SYNC_RUN_STATUS_FAILED,
-            summary=STALE_RELEASE_SUMMARY,
-            finished_at=now,
-            updated_at=now,
-        )
-
-
 class IMNotificationSyncRunExpired(RuntimeError):
     pass
 
 
-def _lock_running_im_notification_sync_run(run_id: int) -> IMNotificationSyncRun:
-    if not _supports_im_notification_sync_row_locks():
-        updated_count = IMNotificationSyncRun.objects.filter(
-            pk=run_id,
-            status=SYNC_RUN_STATUS_RUNNING,
-        ).update(updated_at=timezone.now())
-        if not updated_count:
-            raise IMNotificationSyncRunExpired("IM account association update expired before applying provider result")
-        return IMNotificationSyncRun.objects.get(pk=run_id)
-
-    run = IMNotificationSyncRun.objects.select_for_update().get(pk=run_id)
-    if run.status != SYNC_RUN_STATUS_RUNNING:
-        raise IMNotificationSyncRunExpired("IM account association update expired before applying provider result")
-    return run
-
-
-def _touch_running_im_notification_sync_run(run_id: int) -> IMNotificationSyncRun:
-    run = _lock_running_im_notification_sync_run(run_id)
-    run.updated_at = timezone.now()
-    run.save(update_fields=["updated_at"])
-    return run
+_sync_lease = sync_run_lease.SyncRunLease(
+    run_model=IMNotificationSyncRun,
+    owner_model=IMAccountAssociation,
+    owner_field="account_association",
+    statuses=IMNotificationSyncRunStatusChoices,
+    timeout_seconds=_get_im_account_association_sync_stale_timeout_seconds,
+    expired_error=IMNotificationSyncRunExpired,
+    expired_message="IM account association update expired before applying provider result",
+    stale_summary=STALE_RELEASE_SUMMARY,
+    busy_log="Skipped stale IM account association sync release because the database is busy: association_id=%s",
+)
 
 
 def _get_im_account_association_sync_heartbeat_interval_seconds() -> float:
@@ -198,7 +119,7 @@ def _heartbeat_im_notification_sync_run(run_id: int, stop_event: Event, interval
         while not stop_event.wait(interval_seconds):
             try:
                 with transaction.atomic():
-                    _touch_running_im_notification_sync_run(run_id)
+                    _sync_lease.touch(run_id)
             except IMNotificationSyncRunExpired:
                 return
             except Exception as error:
@@ -250,7 +171,7 @@ def create_account_association_sync_run(association_id: int, trigger_mode: str =
         )
         return {"result": False, "message": "IM notification capability is not ready"}
 
-    released_count = _release_stale_im_notification_sync_runs(association)
+    released_count = _sync_lease.release_stale(association)
     if released_count:
         logger.warning(STALE_RELEASE_WARNING, released_count, association.id)
 

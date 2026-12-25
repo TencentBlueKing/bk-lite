@@ -3,17 +3,17 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppstoreFilled, ExportOutlined, RightOutlined } from '@ant-design/icons';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
-import { useHomepageApi } from '@/app/ops-analysis/api/homepage';
-import { useHomepagePreference } from '@/app/ops-analysis/context/homepagePreference';
+import { useHomepageApi } from '@/app/module-link/homepage/api';
+import { useHomepagePreference } from '@/app/module-link/homepage/preference';
 import {
   homepagePreferenceNavigationTarget,
-} from '@/app/ops-analysis/utils/homepageLanding';
+} from '@/app/module-link/homepage/landing';
 import { hasAppAccess } from '@/context/appCapabilities/access';
 import { useClientData } from '@/context/client';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import { message } from 'antd';
-import { buildOpsAnalysisViewHref } from '@/app/ops-analysis/utils/viewHref';
+import { buildOpsAnalysisViewHref } from '@/app/module-link/homepage/viewHref';
 import {
   OPS_ANALYSIS_APP,
   OPS_ANALYSIS_VIEW_PATH,

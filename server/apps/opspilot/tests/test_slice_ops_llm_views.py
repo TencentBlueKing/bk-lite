@@ -432,6 +432,25 @@ class TestConnectionActions:
         assert resp.status_code == 400
         assert _body(resp)["result"] is False
 
+    def test_redis_url_takes_precedence_over_host(self, mocker):
+        validate = mocker.patch(f"{LLM_MOD}.SSRFValidator.validate")
+        mocker.patch(f"{LLM_MOD}.normalize_redis_instance", return_value="inst")
+        mocker.patch(f"{LLM_MOD}.test_redis_instance", side_effect=TypeError("invalid instance"))
+        data = {"url": "https://redis.example.com", "host": "fallback.example.com"}
+        response = _dispatch(SkillToolsViewSet, "test_redis_connection", "post", data=data)
+        validate.assert_called_once_with(data["url"])
+        assert response.status_code == 400
+        assert _body(response) == {"result": False, "message": "Redis connection test failed: invalid instance"}
+
+    def test_redis_unexpected_driver_error_propagates(self, mocker):
+        mocker.patch(f"{LLM_MOD}.SSRFValidator.validate")
+        mocker.patch(f"{LLM_MOD}.normalize_redis_instance", return_value="inst")
+        error = RuntimeError("unexpected")
+        mocker.patch(f"{LLM_MOD}.test_redis_instance", side_effect=error)
+        with pytest.raises(RuntimeError) as caught:
+            _dispatch(SkillToolsViewSet, "test_redis_connection", "post", data={"host": "redis.example.com"})
+        assert caught.value is error
+
     def test_mysql_成功(self, mocker):
         mocker.patch(f"{LLM_MOD}.SSRFValidator.validate", return_value=None)
         mocker.patch(f"{LLM_MOD}.normalize_mysql_instance", return_value="inst")

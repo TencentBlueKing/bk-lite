@@ -34,29 +34,18 @@ class DangerousRuleCreateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = DangerousRule
-        fields = [
+        fields = (
             "name",
             "description",
             "pattern",
             "level",
             "is_enabled",
             "team",
-        ]
+        )
 
 
-class DangerousRuleUpdateSerializer(serializers.ModelSerializer):
+class DangerousRuleUpdateSerializer(DangerousRuleCreateSerializer):
     """危险规则更新序列化器"""
 
     name = serializers.CharField(required=False)
     pattern = serializers.CharField(required=False)
-
-    class Meta:
-        model = DangerousRule
-        fields = [
-            "name",
-            "description",
-            "pattern",
-            "level",
-            "is_enabled",
-            "team",
-        ]

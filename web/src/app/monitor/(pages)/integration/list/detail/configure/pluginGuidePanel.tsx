@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useTranslation } from '@/utils/i18n';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import MarkdownRenderer from '@/components/markdown';
@@ -29,28 +30,15 @@ const PluginGuidePanel: React.FC<PluginGuidePanelProps> = ({
   const [visible, setVisible] = useState(false);
   const [guide, setGuide] = useState<PluginGuideDoc | null>(null);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!pluginId) {
       setGuide(null);
       return;
     }
 
-    let cancelled = false;
     getPluginGuide(pluginId)
-      .then((data) => {
-        if (!cancelled) {
-          setGuide(data);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setGuide(null);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((data) => { setGuide(data); }))
+      .catch(guard(() => { setGuide(null); }));
   }, [pluginId, getPluginGuide]);
 
   const openGuide = useCallback(() => {

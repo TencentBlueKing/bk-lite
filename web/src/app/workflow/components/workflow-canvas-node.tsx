@@ -2,9 +2,10 @@
 
 import { CheckOutlined, CloseOutlined, DeleteOutlined, EditOutlined, EyeOutlined, LoadingOutlined, PlayCircleOutlined } from '@ant-design/icons';
 import { Handle, NodeToolbar, Position, useNodeConnections, type Node, type NodeProps } from '@xyflow/react';
-import { Button, Tooltip } from 'antd';
+
 import type { ReactNode } from 'react';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { useTranslation } from '@/utils/i18n';
 import type { WorkflowCanvasNodeData } from '../lib/canvas-dsl';
 import { joinLaneStatusPresentation } from '../lib/join-dsl';
@@ -70,7 +71,19 @@ function NodeExecutionBadge({ state }: { state: WorkflowCanvasNodeTestState | un
 }
 
 function ToolbarButton({ label, icon, danger, operation, onClick }: { label: string; icon: ReactNode; danger?: boolean; operation: 'View' | 'Edit' | 'Execute'; onClick: () => void }) {
-  return <WorkflowPermission operation={operation}><Tooltip title={label}><Button className={`h-7! w-7! min-w-7! rounded-sm! p-0! text-xs! text-[var(--color-text-1)]! hover:bg-[var(--color-bg-hover)]! ${danger ? 'hover:text-[var(--color-fail)]!' : ''}`} aria-label={label} type="text" size="small" icon={icon} onClick={(event) => { event.stopPropagation(); onClick(); }} /></Tooltip></WorkflowPermission>;
+  return (
+    <WorkflowPermission operation={operation}>
+      <TooltipIconButton
+        label={label}
+        className={`h-7! w-7! min-w-7! rounded-sm! p-0! text-xs! text-[var(--color-text-1)]! hover:bg-[var(--color-bg-hover)]! ${danger ? 'hover:text-[var(--color-fail)]!' : ''}`}
+        icon={icon}
+        onClick={(event) => {
+          event.stopPropagation();
+          onClick();
+        }}
+      />
+    </WorkflowPermission>
+  );
 }
 
 const BRANCH_PITCH = 32;

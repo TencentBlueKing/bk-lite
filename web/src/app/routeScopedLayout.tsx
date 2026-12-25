@@ -11,8 +11,8 @@ import { ClientProvider } from '@/context/client';
 import { MenusProvider } from '@/context/menus';
 import { PermissionsProvider } from '@/context/permissions';
 import { isDashboardExecutionRenderRoute, isScreenDisplayPath } from '@/app/routeScope';
-import { EffectiveHomepageProvider } from '@/app/ops-analysis/context/effectiveHomepage';
-import { HomepagePreferenceProvider } from '@/app/ops-analysis/context/homepagePreference';
+import { EffectiveHomepageProvider } from '@/app/module-link/homepage/effective';
+import { HomepagePreferenceProvider } from '@/app/module-link/homepage/preference';
 
 const Loader = () => <Spin fullscreen />;
 

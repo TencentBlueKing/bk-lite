@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import {
   Alert as AntAlert,
@@ -18,7 +19,6 @@ import { getRecentTimeRange } from '@/app/log/utils/common';
 import {
   ColumnItem,
   ModalRef,
-  Pagination,
   TableDataItem,
   UserItem,
   TabItem,
@@ -35,7 +35,7 @@ import Collapse from '@/components/collapse';
 import StackedBarChart from '@/app/log/components/charts/stackedBarChart';
 import AlertDetail from './alertDetail';
 import AlertHandlerActions from './alertHandlerActions';
-import { formatAlertHandlers } from './alertHandlerUtils';
+import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
 import {
   createAlertRefreshQuerySnapshot,
   resolveAlertRefreshQuery,
@@ -53,6 +53,7 @@ import useLogIntegrationApi from '@/app/log/api/integration';
 import { cloneDeep } from 'lodash';
 import UserAvatar from '@/components/user-avatar';
 import { useHabitExpanded } from '@/hooks/useHabitExpanded';
+import { useAlertList, type AlertRefresh, type AlertRefreshOptions } from '@/hooks/useAlertList';
 import useLogUserHabitApi, {
   LOG_ALERT_CHART_HABIT_KEY
 } from '@/app/log/api/userHabit';
@@ -70,24 +71,14 @@ const Alert: React.FC = () => {
   const tabs: TabItem[] = useAlarmTabs();
   const { convertToLocalizedTime } = useLocalizedTime();
   const commonContext = useCommon();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const detailRef = useRef<ModalRef>(null);
-  const alertAbortControllerRef = useRef<AbortController | null>(null);
-  const alertRequestIdRef = useRef<number>(0);
-  const chartAbortControllerRef = useRef<AbortController | null>(null);
-  const chartRequestIdRef = useRef<number>(0);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
-  const [appliedSearch, setAppliedSearch] = useState<string>('');
-  const [tableLoading, setTableLoading] = useState<boolean>(false);
-  const [listLoadError, setListLoadError] = useState(false);
-  const [chartLoading, setChartLoading] = useState<boolean>(false);
-  const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const {
+    tableData, setTableData, chartData, setChartData,
+    tableLoading, chartLoading, pagination, setPagination, runTable, runChart, listLoadError, cancelAllRequests
+  } = useAlertList<TableDataItem, Record<string, any>>();
   const [frequence, setFrequence] = useState<number>(0);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
@@ -115,7 +106,6 @@ const Alert: React.FC = () => {
     filters,
     myAlert
   });
-  const [chartData, setChartData] = useState<Record<string, any>[]>([]);
   const loadChartHabit = useCallback(
     () => getUserHabit(LOG_ALERT_CHART_HABIT_KEY),
     [getUserHabit]
@@ -134,9 +124,7 @@ const Alert: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('log.event.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('log.event.level')),
       render: (_, { level }) => (
         <Tag icon={<AlertOutlined />} color={LEVEL_MAP[level] as string}>
           {LEVEL_LIST.find((item) => item.value === level)?.label || '--'}
@@ -144,23 +132,15 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       sorter: (a: any, b: any) => a.id - b.id,
       render: (_, { updated_at }) => (
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
       )
     },
+    tableColumn('alert_name', t('log.event.alertName')),
     {
-      title: t('log.event.alertName'),
-      dataIndex: 'alert_name',
-      key: 'alert_name'
-    },
-    {
-      title: t('log.event.alertType'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
+      ...tableColumn('alert_type', t('log.event.alertType')),
       render: (_, { alert_type }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -173,9 +153,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('log.event.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('log.event.state')),
       render: (_, { status }) => (
         <Tag
           color={
@@ -191,17 +169,12 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('log.event.notify'),
-      dataIndex: 'notify',
-      key: 'notify',
+      ...tableColumn('notify', t('log.event.notify')),
       render: (_, record) => (
         <>{t(`log.event.${record.notice ? 'notified' : 'unnotified'}`)}</>
       )
     },
-    {
-      title: t('log.event.handler'),
-      dataIndex: 'handlers',
-      key: 'handlers',
+    tableColumn('handlers', t('log.event.handler'), {
       render: (_: unknown, record: TableDataItem) => {
         const text = formatAlertHandlers(
           record.handlers,
@@ -214,7 +187,7 @@ const Alert: React.FC = () => {
           <>--</>
         );
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',
@@ -245,17 +218,12 @@ const Alert: React.FC = () => {
   }, [activeTab]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getAssetInsts('timer');
       getChartData('timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     timeValues,
@@ -279,11 +247,7 @@ const Alert: React.FC = () => {
     getObjects();
   }, [isLoading]);
 
-  useEffect(() => {
-    return () => {
-      cancelAllRequests();
-    };
-  }, []);
+  useEffect(() => cancelAllRequests, []);
 
   const changeTab = (val: string) => {
     clearData();
@@ -300,7 +264,7 @@ const Alert: React.FC = () => {
       filters: filtersConfig,
       myAlert
     });
-    getAssetInsts('refresh', { tab: val, filtersConfig, text: 'clear' });
+    getAssetInsts('refresh', { tab: val, filtersConfig, text: '' });
     getChartData('refresh', { tab: val, filtersConfig });
   };
 
@@ -313,18 +277,15 @@ const Alert: React.FC = () => {
     }
   };
 
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => {
+  const getParams = (extra?: AlertRefreshOptions) => {
+    const { activeTab: tab, filters: filtersMap, myAlert: mine } =
+      resolveAlertRefreshQuery(querySnapshotRef, extra);
     const recentTimeRange = getRecentTimeRange(timeValues);
     const isActive = tab === 'activeAlarms';
     const params = {
       status: isActive ? 'new' : 'closed,recovered',
       levels: filtersMap.level.join(','),
-      content: appliedSearch || '',
+      content: extra?.text ?? appliedSearch,
       page: pagination.current,
       page_size: pagination.pageSize,
       end_event_time: isActive ? '' : dayjs(recentTimeRange[0]).toISOString(),
@@ -334,108 +295,31 @@ const Alert: React.FC = () => {
     return params;
   };
 
-  const handleTableChange = (pagination: any) => {
-    setPagination(pagination);
-  };
+  const getAssetInsts = (type: AlertRefresh, extra?: AlertRefreshOptions) => runTable(
+    type,
+    () => getParams(extra),
+    (params, signal) => getLogAlert(params, { signal }),
+    (data) => ({ rows: data.items || [], total: data.count })
+  );
 
-  const getAssetInsts = async (
-    type: string,
-    extra?: {
-      text?: string;
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    alertAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    alertAbortControllerRef.current = abortController;
-    const currentRequestId = ++alertRequestIdRef.current;
-    const { activeTab: tab, filters: filtersMap, myAlert: mine } =
-      resolveAlertRefreshQuery(querySnapshotRef, extra);
-    const params: any = getParams(tab, filtersMap, mine);
-    if (extra?.text === 'clear') {
-      params.content = '';
-    } else if (typeof extra?.text === 'string') {
-      params.content = extra.text;
-    }
-    try {
-      setTableLoading(type !== 'timer');
-      if (type !== 'timer') setListLoadError(false);
-      const data = await getLogAlert(params, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== alertRequestIdRef.current) return;
-      setTableData(data.items || []);
-      setListLoadError(false);
-      setPagination((pre) => ({
-        ...pre,
-        total: data.count
-      }));
-    } catch (error: any) {
-      if (currentRequestId !== alertRequestIdRef.current) return;
-      if (
-        error?.name === 'CanceledError' ||
-        error?.code === 'ERR_CANCELED' ||
-        abortController.signal.aborted
-      ) {
-        return;
-      }
-      setListLoadError(true);
-    } finally {
-      if (currentRequestId === alertRequestIdRef.current) {
-        setTableLoading(false);
-      }
-    }
-  };
-
-  const getChartData = async (
-    type: string,
-    extra?: {
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    chartAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    chartAbortControllerRef.current = abortController;
-    const currentRequestId = ++chartRequestIdRef.current;
-    const { activeTab: tab, filters: filtersMap, myAlert: mine } =
-      resolveAlertRefreshQuery(querySnapshotRef, extra);
-    const params = getParams(tab, filtersMap, mine);
-    const chartParams: any = cloneDeep(params);
-    delete chartParams.page;
-    delete chartParams.page_size;
-    chartParams.content = '';
-    try {
-      setChartLoading(type !== 'timer');
-      const data = await getLogAlertStats(chartParams, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== chartRequestIdRef.current) return;
-      const chartList = (data.time_series || []).map((item: TableDataItem) => {
-        const levels = {
-          critical: 0,
-          warning: 0,
-          error: 0
-        };
-        return {
-          ...Object.assign(levels, item.levels),
-          time: convertToLocalizedTime(item.time_start)
-        };
-      });
-      setChartData(chartList);
-    } finally {
-      if (currentRequestId === chartRequestIdRef.current) {
-        setChartLoading(false);
-      }
-    }
-  };
-
-  const onFrequenceChange = (val: number) => {
-    setFrequence(val);
-  };
+  const getChartData = (type: AlertRefresh, extra?: AlertRefreshOptions) => runChart(
+    type,
+    () => {
+      const chartParams: any = cloneDeep(getParams(extra));
+      delete chartParams.page;
+      delete chartParams.page_size;
+      chartParams.content = '';
+      return chartParams;
+    },
+    (params, signal) => getLogAlertStats(params, { signal }),
+    (data) => (data.time_series || []).map((item: TableDataItem) => {
+      const levels = { critical: 0, warning: 0, error: 0 };
+      return {
+        ...Object.assign(levels, item.levels),
+        time: convertToLocalizedTime(item.time_start)
+      };
+    })
+  );
 
   const onRefresh = () => {
     getAssetInsts('refresh');
@@ -483,17 +367,12 @@ const Alert: React.FC = () => {
       }));
       return;
     }
-    getAssetInsts('refresh', { text: text || 'clear' });
+    getAssetInsts('refresh', { text });
   };
 
   const clearData = () => {
     setTableData([]);
     setChartData([]);
-  };
-
-  const cancelAllRequests = () => {
-    alertAbortControllerRef.current?.abort();
-    chartAbortControllerRef.current?.abort();
   };
 
   return (
@@ -541,7 +420,7 @@ const Alert: React.FC = () => {
                 defaultValue={timeDefaultValue}
                 onlyRefresh={isActiveAlarm}
                 onChange={onTimeChange}
-                onFrequenceChange={onFrequenceChange}
+                onFrequenceChange={setFrequence}
                 onRefresh={onRefresh}
               />
             </div>
@@ -630,7 +509,7 @@ const Alert: React.FC = () => {
               pagination={pagination}
               loading={tableLoading}
               rowKey="id"
-              onChange={handleTableChange}
+              onChange={(next: typeof pagination) => setPagination(next)}
             />
             )}
           </div>

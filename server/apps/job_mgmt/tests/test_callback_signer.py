@@ -1,4 +1,4 @@
-"""job_mgmt.utils.callback_signer 生产规格测试。
+"""rpc.job_callback 生产规格测试。
 
 规格（HMAC-SHA256 回调签名，接收方据此验证来源）：
 - sign_callback 对相同 payload+timestamp 稳定，且与 key 顺序无关（sort_keys）；
@@ -11,7 +11,7 @@ import time
 
 import pytest
 
-from apps.job_mgmt.utils.callback_signer import (
+from apps.rpc.job_callback import (
     get_signed_headers,
     sign_callback,
     verify_callback_signature,

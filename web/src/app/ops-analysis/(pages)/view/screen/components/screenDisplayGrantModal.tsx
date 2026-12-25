@@ -1,6 +1,8 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { confirmCentered } from '@/utils/confirmCentered';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useLocale } from '@/context/locale';
 import { Button, Modal, Select, Spin, Tag, message } from 'antd';
 import {
@@ -50,28 +52,19 @@ const ScreenDisplayGrantModal = ({
   const [reloadKey, setReloadKey] = useState(0);
   const [acting, setActing] = useState(false);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || screenId == null) {
       return;
     }
-    let cancelled = false;
     setLoading(true);
     setLoadFailed(false);
     api.getGrant(screenId)
-      .then((next) => {
-        if (cancelled) return;
+      .then(guard((next) => {
         setGrant(next);
         setDurationDays(next.duration_days || 30);
-      })
-      .catch(() => {
-        if (!cancelled) setLoadFailed(true);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setLoadFailed(true); }))
+      .finally(guard(() => { setLoading(false); }));
   }, [api.getGrant, open, screenId, reloadKey]);
 
   const absoluteUrl = grant?.url ? displayUrl(grant.url, locale) : '';
@@ -116,12 +109,9 @@ const ScreenDisplayGrantModal = ({
 
   const confirmRegenerate = () => {
     if (screenId == null) return;
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('opsAnalysis.screen.displayRegenerateConfirmTitle'),
       content: t('opsAnalysis.screen.displayRegenerateConfirm'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: () => run(
         () => api.regenerateGrant(screenId, durationDays),
         t('opsAnalysis.screen.displayRegenerated'),

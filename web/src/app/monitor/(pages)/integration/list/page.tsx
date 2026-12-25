@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import './register-list-pilot';
 import React, { useEffect, useState, useRef } from 'react';
 import {
@@ -63,13 +64,13 @@ import {
   buildIntegrationConfigureUrl,
   resolveIntegrationEntryContext
 } from '@/app/monitor/utils/integrationEntryContext';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import {
   resolveCustomTemplateTypeKey,
   resolvePluginSourceBadge,
   type CustomPluginTemplateType
 } from '@/app/monitor/utils/pluginSourceBadge';
-import { downloadPluginConfig } from './exportDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
 const CUSTOM_TEMPLATE_TYPE_LABEL: Record<
   Exclude<CustomPluginTemplateType, 'script'>,
@@ -173,11 +174,7 @@ const Integration = () => {
   const [objectType, setObjectType] = useState<string>(
     initialSelection.objectType
   );
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   // objects 与 plugins 并行:plugins 不再等 objects 就绪
   useEffect(() => {
@@ -373,7 +370,7 @@ const Integration = () => {
       const blob = new Blob([JSON.stringify(json.data, null, 2)], {
         type: 'application/json'
       });
-      downloadPluginConfig(blob, `${selectedApp.display_name}.json`);
+      downloadBlobFile(blob, `${selectedApp.display_name}.json`);
       message.success(t('common.successfullyExported'));
     } catch (error) {
       message.error(error as string);

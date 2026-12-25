@@ -79,132 +79,57 @@ class IncidentOperator:
             }
 
     def _acknowledge_incident(self, incident_id: str, data: dict) -> dict:
-        """确认事故 - 从待响应变为处理中"""
-        with transaction.atomic():
-            incident = self.get_incident(incident_id)
-            if not isinstance(incident, Incident):
-                return incident
-
-            if incident.status != IncidentStatus.PENDING:
-                return {
-                    "result": False,
-                    "message": f"事故当前状态为{incident.get_status_display()}，无法确认",
-                    "data": {}
-                }
-
-            incident.status = IncidentStatus.PROCESSING
-            incident.operate = IncidentOperate.ACKNOWLEDGE
-            incident.updated_at = timezone.now()
-            incident.updated_by = self.user
-            incident.save()
-
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.INCIDENT,
-                "operator": self.user,
-                "operator_object": "事故处理-确认",
-                "target_id": incident.incident_id,
-                "overview": f"事故确认, 事故[{incident.title}]状态变更: {self.status_map[IncidentStatus.PENDING]} -> {self.status_map[IncidentStatus.PROCESSING]}"
-            }
-            self.operator_log(log_data)
-
-            return {
-                "result": True,
-                "message": "事故确认成功",
-                "data": {
-                    "incident_id": incident_id,
-                    "status": incident.status,
-                    "operator": incident.operator,
-                    "updated_at": timezone.localtime(incident.updated_at).strftime("%Y-%m-%d %H:%M:%S")
-                }
-            }
+        return self._transition(incident_id, IncidentStatus.PENDING, IncidentStatus.PROCESSING, IncidentOperate.ACKNOWLEDGE, "确认")
 
     def _close_incident(self, incident_id: str, data: dict) -> dict:
-        """关闭事故 - 从处理中变为已关闭"""
-        with transaction.atomic():
-            incident = self.get_incident(incident_id)
-            if not isinstance(incident, Incident):
-                return incident
-
-            if incident.status != IncidentStatus.PROCESSING:
-                return {
-                    "result": False,
-                    "message": f"事故当前状态为{incident.get_status_display()}，无法关闭",
-                    "data": {}
-                }
-
-            incident.status = IncidentStatus.CLOSED
-            incident.operate = IncidentOperate.CLOSE
-            incident.updated_at = timezone.now()
-            incident.updated_by = self.user
-            incident.save()
-
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.INCIDENT,
-                "operator": self.user,
-                "operator_object": "事故处理-关闭",
-                "target_id": incident.incident_id,
-                "overview": f"事故关闭, 事故[{incident.title}]状态变更: {self.status_map[IncidentStatus.PROCESSING]} -> {self.status_map[IncidentStatus.CLOSED]}"
-            }
-            self.operator_log(log_data)
-            transaction.on_commit(
-                lambda incident_id=incident.id: incident_extensions.incident_closed(incident_id)
-            )
-
-            return {
-                "result": True,
-                "message": "事故关闭成功",
-                "data": {
-                    "incident_id": incident_id,
-                    "status": incident.status,
-                    "operator": incident.operator,
-                    "updated_at": timezone.localtime(incident.updated_at).strftime("%Y-%m-%d %H:%M:%S")
-                }
-            }
+        return self._transition(incident_id, IncidentStatus.PROCESSING, IncidentStatus.CLOSED, IncidentOperate.CLOSE, "关闭")
 
     def _reopen_incident(self, incident_id: str, data: dict) -> dict:
-        """重新打开事故 - 从已关闭变为处理中"""
+        # 重新打开沿用历史存储的 reassign 操作码。
+        return self._transition(incident_id, IncidentStatus.CLOSED, IncidentStatus.PROCESSING, IncidentOperate.REASSIGN, "重新打开")
+
+    def _transition(self, incident_id: str, source: str, target: str, operation: str, label: str) -> dict:
         with transaction.atomic():
             incident = self.get_incident(incident_id)
             if not isinstance(incident, Incident):
                 return incident
-
-            if incident.status != IncidentStatus.CLOSED:
+            if incident.status != source:
                 return {
                     "result": False,
-                    "message": f"事故当前状态为{incident.get_status_display()}，无法重新打开",
-                    "data": {}
+                    "message": f"事故当前状态为{incident.get_status_display()}，无法{label}",
+                    "data": {},
                 }
 
-            incident.status = IncidentStatus.PROCESSING
-            incident.operate = IncidentOperate.REASSIGN
+            incident.status = target
+            incident.operate = operation
             incident.updated_at = timezone.now()
             incident.updated_by = self.user
             incident.save()
 
-            log_data = {
-                "action": LogAction.MODIFY,
-                "target_type": LogTargetType.INCIDENT,
-                "operator": self.user,
-                "operator_object": "事故处理-重新打开",
-                "target_id": incident.incident_id,
-                "overview": f"事故重新打开, 事故[{incident.title}]状态变更: {self.status_map[IncidentStatus.CLOSED]} -> {self.status_map[IncidentStatus.PROCESSING]}"
-            }
-            self.operator_log(log_data)
-            transaction.on_commit(
-                lambda incident_id=incident.id: incident_extensions.incident_reopened(incident_id)
+            self.operator_log(
+                {
+                    "action": LogAction.MODIFY,
+                    "target_type": LogTargetType.INCIDENT,
+                    "operator": self.user,
+                    "operator_object": f"事故处理-{label}",
+                    "target_id": incident.incident_id,
+                    "overview": f"事故{label}, 事故[{incident.title}]状态变更: {self.status_map[source]} -> {self.status_map[target]}",
+                }
             )
+            if operation == IncidentOperate.CLOSE:
+                transaction.on_commit(lambda incident_id=incident.id: incident_extensions.incident_closed(incident_id))
+            elif operation == IncidentOperate.REASSIGN:
+                transaction.on_commit(lambda incident_id=incident.id: incident_extensions.incident_reopened(incident_id))
 
             return {
                 "result": True,
-                "message": "事故重新打开成功",
+                "message": f"事故{label}成功",
                 "data": {
                     "incident_id": incident_id,
                     "status": incident.status,
                     "operator": incident.operator,
-                    "updated_at": timezone.localtime(incident.updated_at).strftime("%Y-%m-%d %H:%M:%S")
-                }
+                    "updated_at": timezone.localtime(incident.updated_at).strftime("%Y-%m-%d %H:%M:%S"),
+                },
             }
 
     @staticmethod

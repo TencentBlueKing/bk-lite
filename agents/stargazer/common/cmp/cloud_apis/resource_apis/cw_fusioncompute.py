@@ -315,6 +315,14 @@ class CwFusionCompute(object):
             return "", ""
 
 
+def _resource_detail(driver, urn, uri_key, params=None):
+    url = get_resource_uri(driver.basic_url, urn_transform_uri(urn))[uri_key]
+    response = requests.get(url=url, headers=driver.cw_headers, params=params, verify=VERIFY_SSL)
+    if response.status_code < 300:
+        return {"result": True, "data": response.json()}
+    return {"result": False, "message": response.text}
+
+
 class FusionComputeTest(PrivateCloudManage):
     """
     This class providing all operations on fusioncompute plcatform.
@@ -1920,12 +1928,7 @@ class FusionComputeTest(PrivateCloudManage):
         :param subnet_urn: PortGroup Uniform Resource Name(urn).
         :rtype: dict
         """
-        port_group_uri = get_resource_uri(self.basic_url, urn_transform_uri(subnet_urn))["resource_uri"]
-        res = requests.get(url=port_group_uri, headers=self.cw_headers, params=None, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, subnet_urn, "resource_uri")
 
     def create_subnet(self, **kwargs):
         """
@@ -2039,7 +2042,7 @@ class FusionComputeTest(PrivateCloudManage):
         resource_id = kwargs.get("resourceId", "")
         resource_id_list = resource_id.split(",")
 
-        metric_list = ("cpu_usage", "mem_usage", "disk_usage")
+        metric_fields = {"cpu_usage": "cpu_data", "mem_usage": "memory_data", "disk_usage": "disk_data"}
         interval = "300"
         time_difference = character_conversion_timestamp(
             kwargs.get("EndTime", now_time)
@@ -2057,11 +2060,11 @@ class FusionComputeTest(PrivateCloudManage):
                         "objectmetric_curvedata"
                     ]
                     args = []
-                    for i in metric_list:
+                    for metric_id in metric_fields:
                         args.append(
                             {
                                 "urn": vm_id,
-                                "metricId": i,
+                                "metricId": metric_id,
                                 "startTime": str(character_conversion_timestamp(kwargs.get("StartTime", hour_time))),
                                 "endTime": str(character_conversion_timestamp(kwargs.get("EndTime", now_time))),
                                 "interval": interval,
@@ -2073,23 +2076,15 @@ class FusionComputeTest(PrivateCloudManage):
                         break
                     else:
                         logger.error(resp)
-                res = {resource_id: {}}
-                cpu_data = []
-                memory_data = []
-                disk_data = []
-                for i in items:
-                    if i["metricId"] == "cpu_usage":
-                        for metricValue in i["metricValue"]:
-                            cpu_data.append([metricValue["time"], float("%.2f" % (float(metricValue["value"])))])
-                    if i["metricId"] == "mem_usage":
-                        for metricValue in i["metricValue"]:
-                            memory_data.append([metricValue["time"], float("%.2f" % (float(metricValue["value"])))])
-                    if i["metricId"] == "disk_usage":
-                        for metricValue in i["metricValue"]:
-                            disk_data.append([metricValue["time"], float("%.2f" % (float(metricValue["value"])))])
-                res[resource_id].update({"cpu_data": cpu_data})
-                res[resource_id].update({"memory_data": memory_data})
-                res[resource_id].update({"disk_data": disk_data})
+                samples = {key: [] for key in metric_fields.values()}
+                for item in items:
+                    metric_id = item["metricId"]
+                    if not isinstance(metric_id, str) or metric_id not in metric_fields:
+                        continue
+                    values = samples[metric_fields[metric_id]]
+                    for point in item["metricValue"]:
+                        values.append([point["time"], float("%.2f" % float(point["value"]))])
+                res = {resource_id: samples}
             res["result"] = True
             return res
         except Exception as e:
@@ -2163,12 +2158,7 @@ class FusionComputeTest(PrivateCloudManage):
         :param host_urn: Host Uniform Resource Name(urn).
         :rtype: dict
         """
-        host_uri = get_resource_uri(self.basic_url, urn_transform_uri(host_urn))["resource_uri"]
-        res = requests.get(url=host_uri, headers=self.cw_headers, params=None, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, host_urn, "resource_uri")
 
     def __get_site_clusters(self, site_urn):
         """
@@ -2210,12 +2200,7 @@ class FusionComputeTest(PrivateCloudManage):
         :param cluster_urn: Cluster Uniform Resource Name(urn).
         :rtype: dict
         """
-        cluster_uri = get_resource_uri(self.basic_url, urn_transform_uri(cluster_urn))["resource_uri"]
-        res = requests.get(url=cluster_uri, headers=self.cw_headers, params=None, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, cluster_urn, "resource_uri")
 
     # ------------***** private cloud storage *****-------------
     def __get_resource_storages(self, site_urn, **kwargs):
@@ -2391,12 +2376,7 @@ class FusionComputeTest(PrivateCloudManage):
         params = None
         if kwargs.get("scope"):
             params = {"scope": kwargs.get("scope")}
-        host_statistics_uri = get_resource_uri(self.basic_url, urn_transform_uri(site_urn))["host_statistics_uri"]
-        res = requests.get(url=host_statistics_uri, headers=self.cw_headers, params=params, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, site_urn, "host_statistics_uri", params=params)
 
     def get_cluster_compute_resource(self, cluster_urn):
         """
@@ -2404,14 +2384,7 @@ class FusionComputeTest(PrivateCloudManage):
         :param cluster_urn: Cluster Uniform Resource Name(urn).
         :rtype: dict
         """
-        cluster_compute_resource_uri = get_resource_uri(self.basic_url, urn_transform_uri(cluster_urn))[
-            "cluster_compute_resource_uri"
-        ]
-        res = requests.get(url=cluster_compute_resource_uri, headers=self.cw_headers, params=None, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, cluster_urn, "cluster_compute_resource_uri")
 
     def get_cluster_all_vm_compute_resource(self, cluster_urn):
         """
@@ -2419,14 +2392,7 @@ class FusionComputeTest(PrivateCloudManage):
         :param cluster_urn: Cluster Uniform Resource Name(urn).
         :rtype: dict
         """
-        cluster_all_vm_compute_resource_uri = get_resource_uri(self.basic_url, urn_transform_uri(cluster_urn))[
-            "cluster_all_vm_compute_resource_uri"
-        ]
-        res = requests.get(url=cluster_all_vm_compute_resource_uri, headers=self.cw_headers, params=None, verify=VERIFY_SSL)
-        if res.status_code < 300:
-            return {"result": True, "data": res.json()}
-        else:
-            return {"result": False, "message": res.text}
+        return _resource_detail(self, cluster_urn, "cluster_all_vm_compute_resource_uri")
 
     def get_folder_list(self, site):
         """
@@ -2466,6 +2432,16 @@ class FusionComputeTest(PrivateCloudManage):
         return return_data
 
 
+def _pool_resources(driver, url, key):
+    try:
+        response = requests.get(url=url, headers=driver.cw_headers, verify=VERIFY_SSL)
+        if response.status_code < 300:
+            return {"result": True, "data": response.json().get(key, [])}
+        return {"result": False, "message": response.json()}
+    except Exception as exc:
+        return {"result": False, "message": str(exc)}
+
+
 class FusionComputeNew(PrivateCloudManage):
     """
     FusionCompute 8.0.3.
@@ -2501,7 +2477,6 @@ class FusionComputeNew(PrivateCloudManage):
         self.project_id = kwargs.get("project_id", "")
         self.host = kwargs.get("host", "")
         self.pool_id = kwargs.get("domain_id", "")  # 资源池ID
-        self.host = kwargs.get("host", "")
         self.account = kwargs.get("account", "")
         self.user_id = kwargs.get("user_id", "")
 
@@ -2587,17 +2562,6 @@ class FusionComputeNew(PrivateCloudManage):
         url_par = f"https://sc.{self.host}/v3/auth/projects"
         res = requests.get(url=url_par, headers=self.cw_headers)
         return self._handle_result(res, "list_project")
-
-    def list_clusters(self, **kwargs):
-        """查询集群"""
-        url_par = (
-            f"https://sc.{self.host}/rest/orchestration/v3.0/fcserviceaccess/clusters?cloud_infra_id={self.pool_id}"
-        )
-        res = requests.get(url=url_par, headers=self.cw_headers)
-        if res.status_code < 300:
-            resource = res.json()
-            return resource["clusters"]
-        return {"result": False, "message": "查询集群失败"}
 
     def list_order_resource(self, order_id, resource_name):
         """查询订单中的资源列表(都是走的单个)"""
@@ -4269,45 +4233,18 @@ class FusionComputeNew(PrivateCloudManage):
     def list_dv_swtich(self, **kwargs):
         """获取分布式交换机"""
         url_par = f"https://sc.{self.host}/rest/orchestration/v3.0/fcvpc/dvswitchs?cloud_infra_id={self.pool_id}"
-        try:
-            get_res = requests.get(url=url_par, headers=self.cw_headers, verify=VERIFY_SSL)
-            if get_res.status_code < 300:
-                data_dict = get_res.json()
-                dv_switch_list = data_dict.get("dvSwitchs", [])
-                return {"result": True, "data": dv_switch_list}
-            else:
-                return {"result": False, "message": get_res.json()}
-        except Exception as e:
-            return {"result": False, "message": str(e)}
+        return _pool_resources(self, url_par, "dvSwitchs")
 
     def list_datastores(self, **kwargs):
         """获取存储列表"""
         url_par = f"https://sc.{self.host}/rest/orchestration/v3.0/fcevs/datastores?cloud_infra_id={self.pool_id}"
-        try:
-            get_res = requests.get(url=url_par, headers=self.cw_headers, verify=VERIFY_SSL)
-            if get_res.status_code < 300:
-                data_dict = get_res.json()
-                datastore_list = data_dict.get("datastores", [])
-                return {"result": True, "data": datastore_list}
-            else:
-                return {"result": False, "message": get_res.json()}
-        except Exception as e:
-            return {"result": False, "message": str(e)}
+        return _pool_resources(self, url_par, "datastores")
 
-    def list_clusters(self, **kwargs):  # noqa
+    def list_clusters(self, **kwargs):
         url_par = (
             f"https://sc.{self.host}/rest/orchestration/v3.0/fcserviceaccess/clusters" f"?cloud_infra_id={self.pool_id}"
         )
-        try:
-            get_res = requests.get(url=url_par, headers=self.cw_headers, verify=VERIFY_SSL)
-            if get_res.status_code < 300:
-                data_dict = get_res.json()
-                datastore_list = data_dict.get("clusters", [])
-                return {"result": True, "data": datastore_list}
-            else:
-                return {"result": False, "message": get_res.json()}
-        except Exception as e:
-            return {"result": False, "message": str(e)}
+        return _pool_resources(self, url_par, "clusters")
 
     # ------------------***** 文件存储 *****---------------
 

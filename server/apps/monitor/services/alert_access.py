@@ -3,9 +3,12 @@
 from django.db.models import Q
 
 from apps.core.constants import DEFAULT_PERMISSION
+from apps.core.utils.current_team_scope import resolve_current_team_data_scope
+from apps.core.utils.permission_utils import get_instance_permissions, get_permissions_rules
 from apps.core.utils.permission_utils import grant_team_ids
 from apps.core.utils.viewset_utils import build_json_membership_query
-from apps.monitor.models.monitor_policy import MonitorPolicy
+from apps.monitor.constants.permission import PermissionConstants
+from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy
 
 
 def snapshot_policy_organization_ids(policy) -> list[int]:
@@ -78,3 +81,66 @@ def visible_monitor_alerts(queryset, *, organization_ids, is_superuser, permissi
             require_operate=require_operate,
         )
     ).distinct()
+
+
+def accessible_monitor_policies(request, *, scope=None, require_operate=False):
+    """策略按当前组织归属与对象权限求交集。"""
+    scope = scope if scope is not None else resolve_current_team_data_scope(request)
+    policy_qs = (
+        MonitorPolicy.objects.filter(policyorganization__organization__in=list(scope.data_team_ids))
+        .select_related("monitor_object")
+        .prefetch_related("policyorganization_set")
+        .distinct()
+    )
+    if request.user.is_superuser:
+        return policy_qs
+
+    permissions_result = get_permissions_rules(
+        request.user,
+        scope.current_team,
+        "monitor",
+        PermissionConstants.POLICY_MODULE,
+        include_children=scope.include_children,
+    )
+    if not isinstance(permissions_result, dict):
+        return policy_qs.none()
+    policy_permissions = permissions_result.get("data", {})
+    cur_team = permissions_result.get("team", [])
+    if not isinstance(policy_permissions, dict) or not isinstance(cur_team, list):
+        return policy_qs.none()
+
+    if "all" not in policy_permissions:
+        known_object_type_ids = [int(key) for key in policy_permissions if str(key).isdigit()]
+        policy_qs = policy_qs.filter(monitor_object_id__in=known_object_type_ids)
+
+    accessible_policy_ids = []
+    for policy in policy_qs:
+        teams = {org.organization for org in policy.policyorganization_set.all()}
+        permissions = get_instance_permissions(
+            str(policy.monitor_object_id), policy.id, teams, policy_permissions, cur_team
+        )
+        if permissions and (not require_operate or "Operate" in permissions):
+            accessible_policy_ids.append(policy.id)
+    return policy_qs.filter(id__in=accessible_policy_ids)
+
+
+def visible_monitor_alerts_for_request(request, *, scope=None, require_operate=False):
+    """告警按生成时组织快照与对象权限求交集。"""
+    scope = scope if scope is not None else resolve_current_team_data_scope(request)
+    permissions_data = None
+    if not request.user.is_superuser:
+        permissions_result = get_permissions_rules(
+            request.user,
+            scope.current_team,
+            "monitor",
+            PermissionConstants.POLICY_MODULE,
+            include_children=scope.include_children,
+        )
+        permissions_data = permissions_result.get("data") if isinstance(permissions_result, dict) else None
+    return visible_monitor_alerts(
+        MonitorAlert.objects.all(),
+        organization_ids=list(scope.data_team_ids),
+        is_superuser=request.user.is_superuser,
+        permissions_data=permissions_data,
+        require_operate=require_operate,
+    )

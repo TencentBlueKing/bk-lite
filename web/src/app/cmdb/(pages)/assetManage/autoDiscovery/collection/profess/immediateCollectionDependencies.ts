@@ -1,4 +1,4 @@
-import { listNodeHostedCollectors } from '@/app/node-manager/utils/collectorConfig';
+import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
 import type { ImmediateRun, ImmediateTaskView } from './immediateCollectionProgress';
 
 export type DependencyTone = 'normal' | 'abnormal' | 'warning' | 'muted';

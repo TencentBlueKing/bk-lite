@@ -6,34 +6,46 @@ export type DisplayColumnRow = TableColumnConfigItem & {
   isDefault?: boolean;
 };
 
-/**
- * Check if a field key should be displayed by default
- * Excludes fields starting with underscore
- */
 export const isDisplayableDefaultField = (key: string): boolean => {
   const normalized = (key || '').trim();
-  if (!normalized) {
-    return false;
-  }
-  return !normalized.startsWith('_');
+  return Boolean(normalized) && !normalized.startsWith('_');
 };
 
-/**
- * Build display columns from schema field definitions
- */
+const defaultColumn = (key: string, title: string, order: number, source: 'schema' | 'detected'): DisplayColumnRow => ({
+  id: `column_${source}_${Date.now()}_${order}`,
+  key,
+  title: title || key,
+  visible: true,
+  order,
+  isDefault: true,
+});
+
 export const buildDisplayColumnsFromSchema = (
   fields: ResponseFieldDefinition[],
+): DisplayColumnRow[] => (fields || [])
+  .filter((field) => isDisplayableDefaultField(field.key))
+  .map((field, index) => defaultColumn(field.key, field.title || field.key, index, 'schema'));
+
+/** 自定义标题优先，其次是字段定义，最后才用探测结果。隐藏字段可恢复标题，但不自动勾选。 */
+export const restoreDisplayColumns = (
+  stored: TableColumnConfigItem[],
+  schema: ResponseFieldDefinition[],
+  probed: DisplayColumnRow[],
 ): DisplayColumnRow[] => {
-  return (fields || [])
-    .filter((field) => isDisplayableDefaultField(field.key))
-    .map((field, idx) => ({
-      id: `column_schema_${Date.now()}_${idx}`,
-      key: field.key,
-      title: field.title || field.key,
-      visible: true,
-      order: idx,
-      isDefault: true,
-    }));
+  const titles = new Map(schema.filter(field => field.key).map(field => [field.key, field.title || field.key]));
+  const defaults = new Set([...titles.keys()].filter(isDisplayableDefaultField));
+  for (const { key, title } of probed) {
+    defaults.add(key);
+    if (key && !titles.has(key)) titles.set(key, title || key);
+  }
+  return stored.map((column, index) => ({
+    ...column,
+    id: `column_${index}_${Date.now()}`,
+    title: column.title && column.title !== column.key
+      ? column.title
+      : titles.get(column.key) || column.title || column.key,
+    isDefault: defaults.has(column.key),
+  }));
 };
 
 /**
@@ -79,14 +91,7 @@ export const mergeDetectedFieldsWithSchema = (
 
   return detectedFieldKeys
     .filter((key) => isDisplayableDefaultField(key))
-    .map((key, idx) => ({
-      id: `column_detected_${Date.now()}_${idx}`,
-      key,
-      title: schemaTitleMap.get(key) || key,
-      visible: true,
-      order: idx,
-      isDefault: true,
-    }));
+    .map((key, index) => defaultColumn(key, schemaTitleMap.get(key) || key, index, 'detected'));
 };
 
 /**

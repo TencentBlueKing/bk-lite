@@ -6,10 +6,11 @@ dashboard_widget_capabilities.json，不从用户原话里的词推断允许改�
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
-_CAPABILITY_PATH = Path(__file__).with_name("dashboard_widget_capabilities.json")
+from apps.operation_analysis.services.dashboard_widget_capabilities import (
+    grid_columns,
+    load_widget_capabilities as load_widget_capabilities,
+    widget_specs,
+)
 
 SCALAR_METHODS = frozenset({"count", "avg", "max", "min", "sum", "latest"})
 ICON_SIZES = frozenset({"small", "medium", "large"})
@@ -38,31 +39,8 @@ _CATEGORIES = (
 )
 
 
-def load_widget_capabilities() -> dict:
-    with _CAPABILITY_PATH.open(encoding="utf-8") as handle:
-        payload = json.load(handle)
-    if not isinstance(payload, dict):
-        raise ValueError("dashboard widget capabilities must be an object")
-    return payload
-
-
-def widget_specs() -> dict[str, dict]:
-    specs = {}
-    for item in load_widget_capabilities().get("widgets") or []:
-        if isinstance(item, dict) and item.get("type"):
-            specs[str(item["type"])] = item
-    return specs
-
-
 def widget_chart_types() -> frozenset[str]:
     return frozenset(widget_specs())
-
-
-def grid_columns() -> int:
-    raw = load_widget_capabilities().get("gridColumns")
-    if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
-        return raw
-    return 24
 
 
 CAPABILITY_INDEX = (

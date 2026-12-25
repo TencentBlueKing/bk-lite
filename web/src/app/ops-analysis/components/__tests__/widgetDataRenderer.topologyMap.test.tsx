@@ -23,7 +23,8 @@ vi.mock('@/app/ops-analysis/context/common', () => ({
   useOpsAnalysis: () => ({ canvasDataSourceLookupStatus: 'ready', dataSources: [] }),
 }));
 
-vi.mock('@/app/ops-analysis/api/dataSource', () => ({
+vi.mock('@/app/ops-analysis/api/dataSource', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/app/ops-analysis/api/dataSource')>(),
   useDataSourceApi: () => ({
     getSourceDataByApiId: vi.fn(),
     getDataSourceList: vi.fn(),

@@ -1,5 +1,6 @@
 from rest_framework.viewsets import ModelViewSet
 
+from apps.core.operation_log import OperationAction
 from apps.core.utils.permission_utils import get_instance_permission_map, grant_team_ids, permission_for_listed_instance
 from apps.core.utils.web_utils import WebUtils
 from apps.log.constants.permission import PermissionConstants
@@ -8,7 +9,6 @@ from apps.log.models.log_group import LogGroup, LogGroupOrganization
 from apps.log.operation_log import log_log
 from apps.log.serializers.log_group import LogGroupSerializer
 from apps.log.services.access_scope import LogAccessScopeService
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class LogGroupViewSet(ModelViewSet):
@@ -87,7 +87,7 @@ class LogGroupViewSet(ModelViewSet):
         log_group = serializer.save()
         log_log(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增日志分组",
             target_type="log_group",
             target_id=log_group.id,
@@ -134,7 +134,7 @@ class LogGroupViewSet(ModelViewSet):
         log_group = serializer.save()
         log_log(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑日志分组",
             target_type="log_group",
             target_id=log_group.id,
@@ -158,7 +158,7 @@ class LogGroupViewSet(ModelViewSet):
         instance.delete()
         log_log(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除日志分组",
             target_type="log_group",
             target_id=group_id,

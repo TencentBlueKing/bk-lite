@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useRouter } from 'next/navigation';
 import { Alert, Button, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
@@ -40,14 +41,14 @@ export default function SkillTemplatesPage() {
   const [search, setSearch] = useState('');
   const [submittingId, setSubmittingId] = useState<number | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     setCatalog({ status: 'loading' });
     apiRef.current.fetchSkillTemplates().then(
-      (templates) => { if (!cancelled) setCatalog({ status: 'ready', templates }); },
-      () => { if (!cancelled) setCatalog({ status: 'error' }); },
+      guard((templates) => {
+        setCatalog({ status: 'ready', templates });
+      }),
+      () => { if (isCurrent()) setCatalog({ status: 'error' }); },
     );
-    return () => { cancelled = true; };
   }, [refreshKey]);
 
   const templates = useMemo(() => {

@@ -1,6 +1,8 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type Key } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import { useCallback, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import type { TimeValuesProps } from '@/app/monitor/types';
@@ -66,8 +68,7 @@ const unitOf = (key: string): string => {
 export function useDockerPro(args: DockerProArgs): DockerProState {
   const { getInstanceQuery, getInstanceInstantQuery } = useViewApi();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const clockRef = useRef(convertToLocalizedTime);
-  clockRef.current = convertToLocalizedTime;
+  const clockRef = useLatestRef(convertToLocalizedTime);
   const [attempt, setAttempt] = useState(0);
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
   const scope = [
@@ -83,8 +84,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     String(args.queryTimeRange?.startMs ?? ''),
     String(args.queryTimeRange?.endMs ?? '')
   ].join('|');
-  const argsRef = useRef(args);
-  argsRef.current = args;
+  const argsRef = useLatestRef(args);
   const [state, setState] = useState<{ phase: 'loading' | 'ready'; view: DockerProView | null; scope: string }>({
     phase: 'loading',
     view: null,
@@ -94,7 +94,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
     setState({ phase: 'loading', view: null, scope });
   }
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     const current = argsRef.current;
     const hasInstance = Boolean(current.instanceId) && current.idValues.length > 0 && Boolean(current.monitorObjectId);
     const timeValues = pinDockerQueryWindow(current.timeValues);
@@ -155,7 +155,6 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
       });
       return undefined;
     }
-    let active = true;
     const context = {
       monitorObjectId: String(current.monitorObjectId),
       instanceId: String(current.instanceId)
@@ -238,7 +237,7 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
       runWithConcurrency([...POINT_RANGE_KEYS], 4, loadPoints),
       loadStatus()
     ]).then(([instantRows, namedRows, pointRows, statusSeries]) => {
-      if (!active) return;
+      if (!isCurrent()) return;
       const probeOf = (key: typeof INSTANT_KEYS[number]): Probe => (
         instantRows.find((row) => row.key === key)?.probe ?? { kind: 'error', samples: [] }
       );
@@ -299,9 +298,6 @@ export function useDockerPro(args: DockerProArgs): DockerProState {
         })
       });
     });
-    return () => {
-      active = false;
-    };
   }, [getInstanceInstantQuery, getInstanceQuery, scope]);
 
   return state.phase === 'ready' && state.view

@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import type {
   BusinessTemplate,
   ProviderManifest,
@@ -267,11 +268,7 @@ export function shouldFetchDepartmentOptions(input: {
 
 function buildExistingSourcePayload(source: UserSyncSource): Partial<UserSyncSource> {
   return {
-    name: source.name,
-    integration_instance: source.integration_instance,
-    enabled: source.enabled,
-    description: source.description,
-    root_group_name: source.root_group_name,
+    ...copyFields(source, ['name', 'integration_instance', 'enabled', 'description', 'root_group_name']),
     field_mapping: { ...(source.field_mapping || {}) },
     schedule_config: source.schedule_config ? { ...source.schedule_config } : { mode: 'disabled', timezone: 'Asia/Shanghai' },
     business_config: { ...(source.business_config || {}) },

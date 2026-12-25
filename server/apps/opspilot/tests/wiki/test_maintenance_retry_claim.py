@@ -237,3 +237,50 @@ def test_retry_uses_actual_maintenance_scope_and_clears_old_errors(
     record.refresh_from_db()
     assert record.affected_pages == [page.id]
     assert record.errors == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("first", "second", "event", "expected_status", "stage_status", "error"),
+    [
+        ("archive", "generated", "page_delete", "success", "pending", "same"),
+        ("invalidated", "shared", "material_delete", "partial", "success", "same; same"),
+    ],
+)
+def test_retry_preserves_historical_partition_rules(monkeypatch, first, second, event, expected_status, stage_status, error):
+    from apps.opspilot.models import BuildRecord, WikiKnowledgeBase
+    from apps.opspilot.viewsets import wiki_page_view
+
+    kb = WikiKnowledgeBase.objects.create(name="retry", team=[1])
+    record = BuildRecord.objects.create(
+        knowledge_base=kb,
+        trigger="rebuild" if first == "archive" else "material_delete",
+        status="partial",
+        affected_pages=[1, 2, 3],
+        maintenance={first: {"affected_page_ids": [1, 2], "deleted_titles": ["old"]}, second: {"affected_page_ids": [2, 3]}},
+    )
+    calls = []
+
+    def retry(knowledge_base, ids, name, **kwargs):
+        calls.append((knowledge_base.id, ids, name, kwargs))
+        return {
+            "status": "failed" if name == event else "success",
+            "relations": len(ids),
+            "stages": {"relations": {"status": "running" if name == event else "success", "count": len(ids), "error": "same"}},
+        }
+
+    monkeypatch.setattr(wiki_page_view, "cascade", retry)
+    wiki_page_view._run_claimed_maintenance_retry(record)
+    record.refresh_from_db()
+    first_kwargs = {"deleted_titles": ["old"]} if first == "archive" else {}
+    assert calls == [(kb.id, [1, 2], event, first_kwargs), (kb.id, [2, 3], "maintenance_retry", {})]
+    assert record.affected_pages == [1, 2, 3]
+    assert record.status == expected_status
+    assert record.maintenance["relations"] == 4
+    stage = record.maintenance["stages"]["relations"]
+    assert (stage["count"], stage["status"], stage["error"]) == (4, stage_status, error)
+    assert stage["components"] == {
+        first: {"status": "running", "count": 2, "error": "same"},
+        second: {"status": "success", "count": 2, "error": "same"},
+    }
+    assert wiki_page_view._MAINTENANCE_RETRY_CLAIM_KEY not in record.inputs

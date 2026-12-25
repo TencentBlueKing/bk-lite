@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Alert, Button, message, Popconfirm } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
@@ -37,11 +39,7 @@ const Grouping = () => {
   const organizationList: Organization[] =
     commonContext?.authOrganizations || [];
   const instanceRef = useRef<ModalRef>(null);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [listLoadError, setListLoadError] = useState(false);
   const [pageLoading, setPageLoading] = useState<boolean>(false);
@@ -54,15 +52,9 @@ const Grouping = () => {
     useState<LogGroupFieldSource>('fallback');
 
   const columns: ColumnItem[] = [
+    tableColumn('name', t('common.name')),
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('log.integration.ruleDes'),
-      dataIndex: 'rule',
-      key: 'rule',
+      ...tableColumn('rule', t('log.integration.ruleDes')),
       render: (_, { rule }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -71,9 +63,7 @@ const Grouping = () => {
       )
     },
     {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organizations',
-      key: 'organizations',
+      ...tableColumn('organizations', t('common.belongingGroup')),
       render: (_, { organizations }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -81,18 +71,13 @@ const Grouping = () => {
         />
       )
     },
-    {
-      title: t('common.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('common.createTime'), {
       render: (val: any) => {
         return <>{convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss')}</>;
       }
-    },
+    }),
     {
-      title: t('common.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+      ...tableColumn('created_by', t('common.creator')),
       render: (_, { created_by }) =>
         created_by ? (
           <UserAvatar {...userAvatarIdentity(created_by, userList)} />

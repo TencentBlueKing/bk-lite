@@ -80,6 +80,15 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     def _is_model_visible(model_id: str) -> bool:
         return BusinessModelVisibility.is_visible(ModelManage.search_model_info(model_id))
 
+    def _readable_instance(self, request, inst_uuid, *, require_visible_model=False):
+        """关联入口先隐藏不可见模型，其余视图沿用实例级查看授权。"""
+        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
+        if not instance or (require_visible_model and not self._is_instance_model_visible(instance)):
+            return None, WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+
+        error = self.require_instance_permission(request, instance, operator=VIEW)
+        return (None, error) if error else (instance, None)
+
     def _k8s_resource_context(self, request, cluster_uuid):
         instance = InstanceManage.query_entity_by_uuid(cluster_uuid)
         if not instance:
@@ -139,7 +148,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             raise BaseAppException("抱歉！您没有该组织的权限或组织选择无效")
         return allowed_org_ids
 
-    def _layout_user_groups(self, request):
+    def _write_user_groups(self, request):
         current_team = get_current_team_from_request(request)
         include_children = request.COOKIES.get("include_children") == "1"
         if include_children:
@@ -425,7 +434,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         return WebUtils.response_success(self._transport_instance(instance))
 
     def _can_operate_instance(self, request, instance) -> bool:
-        """与 push_to_monitor 一致的实例编辑权判定。"""
+        """创建者须在组织范围内，其他用户须同时满足组织与对象操作权限。"""
         if self.check_creator_and_organizations(request, instance):
             return True
         organizations = self.organizations(request, instance)
@@ -471,14 +480,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @action(methods=["post"], detail=True, url_path="push_to_monitor")
     def push_to_monitor(self, request, pk=None):
         """显式推送到监控：无级联，带 causation。"""
-        if str(pk).isdigit():
-            return WebUtils.response_error("请使用 inst_uuid 定位实例，不再支持数字 ID", status_code=status.HTTP_400_BAD_REQUEST)
-        instance = InstanceManage.query_entity_by_uuid(pk)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        if not self._can_operate_instance(request, instance):
-            return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
+        _, error = self._editable_instance_or_error(request, pk)
+        if error is not None:
+            return error
 
         actor_scope = build_cmdb_push_actor_scope(request)
         try:
@@ -816,29 +820,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
     @HasPermission("asset_info-Delete")
     def destroy(self, request, pk: str):
-        if str(pk).isdigit():
-            return WebUtils.response_error("请使用 inst_uuid 定位实例，不再支持数字 ID", status_code=status.HTTP_400_BAD_REQUEST)
-        instance = InstanceManage.query_entity_by_uuid(pk)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+        _, error = self._editable_instance_or_error(request, pk)
+        if error is not None:
+            return error
 
-        if not self.check_creator_and_organizations(request, instance):
-            organizations = self.organizations(request, instance)
-            # 再次确认用户所在的组织
-            if not organizations:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-            has_permission = self.check_instance_permission(request, instance, operator=OPERATE)
-            if not has_permission:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-        current_team = get_current_team_from_request(request)
-        include_children = request.COOKIES.get("include_children") == "1"
-        if include_children:
-            team_ids = get_organization_and_children_ids(tree_data=request.user.group_tree, target_id=current_team)
-            user_groups = format_groups_params(team_ids)
-        else:
-            user_groups = format_group_params(current_team)
+        user_groups = self._write_user_groups(request)
 
         InstanceManage.instance_batch_delete_by_uuids(
             user_groups,
@@ -849,6 +835,32 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         )
         return WebUtils.response_success()
 
+    def _batch_write_permission_error(self, request, instances):
+        """批量写入先验证全部模型可见，再逐项校验组织和操作权限，任一失败则整批拒绝。"""
+        if any(not self._is_instance_model_visible(instance) for instance in instances):
+            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+
+        model_id = instances[0]["model_id"]
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id)
+        for instance in instances:
+            if not self.organizations(request, instance):
+                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
+            if self.check_creator_and_organizations(request, instance):
+                continue
+            if not CmdbRulesFormatUtil.has_object_permission(
+                obj_type=PERMISSION_INSTANCES,
+                operator=OPERATE,
+                model_id=model_id,
+                permission_instances_map=permissions_map,
+                instance=instance,
+            ):
+                return WebUtils.response_error(
+                    response_data=[],
+                    error_message=f"抱歉！您没有此实例[{instance['inst_name']}]的权限",
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+        return None
+
     @HasPermission("asset_info-Delete")
     @action(detail=False, methods=["post"], url_path="batch_delete")
     def instance_batch_delete(self, request):
@@ -858,40 +870,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         instances = InstanceManage.query_entity_by_uuids(inst_uuids)
         if not instances:
             return WebUtils.response_error(error_message="实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-        if any(not self._is_instance_model_visible(instance) for instance in instances):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+        error = self._batch_write_permission_error(request, instances)
+        if error is not None:
+            return error
 
-        model_id = instances[0]["model_id"]
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id)
-        for instance in instances:
-            organizations = self.organizations(request, instance)
-            # 再次确认用户所在的组织
-            if not organizations:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-            if not self.check_creator_and_organizations(request, instance):
-                has_permission = CmdbRulesFormatUtil.has_object_permission(
-                    obj_type=PERMISSION_INSTANCES,
-                    operator=OPERATE,
-                    model_id=model_id,
-                    permission_instances_map=permissions_map,
-                    instance=instance,
-                )
-
-                if not has_permission:
-                    return WebUtils.response_error(
-                        response_data=[],
-                        error_message=f"抱歉！您没有此实例[{instance['inst_name']}]的权限",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                    )
-
-        current_team = get_current_team_from_request(request)
-        include_children = request.COOKIES.get("include_children") == "1"
-        if include_children:
-            team_ids = get_organization_and_children_ids(tree_data=request.user.group_tree, target_id=current_team)
-            user_groups = format_groups_params(team_ids)
-        else:
-            user_groups = format_group_params(current_team)
+        user_groups = self._write_user_groups(request)
 
         try:
             InstanceManage.instance_batch_delete_by_uuids(
@@ -908,15 +891,10 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @HasPermission("asset_info-Edit")
     @action(methods=["post"], detail=True, url_path="restore_collect")
     def restore_collect(self, request, pk: str):
-        if str(pk).isdigit():
-            return WebUtils.response_error("请使用 inst_uuid 定位实例，不再支持数字 ID", status_code=status.HTTP_400_BAD_REQUEST)
-        instance = InstanceManage.query_entity_by_uuid(pk)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-        if not self.check_creator_and_organizations(request, instance):
-            organizations = self.organizations(request, instance)
-            if not organizations or not self.check_instance_permission(request, instance, operator=OPERATE):
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
+        instance, error = self._editable_instance_or_error(request, pk)
+        if error is not None:
+            return error
+
         fields = request.data.get("fields") if isinstance(request.data, dict) else None
         updated = InstanceManage.restore_auto_collect(instance["_id"], fields)
         return WebUtils.response_success(self._transport_instance(updated))
@@ -927,30 +905,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
 
         from apps.cmdb.services.operation_service import OperationConflict, OperationService
 
-        if str(pk).isdigit():
-            return WebUtils.response_error("请使用 inst_uuid 定位实例，不再支持数字 ID", status_code=status.HTTP_400_BAD_REQUEST)
-        instance = InstanceManage.query_entity_by_uuid(pk)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+        instance, error = self._editable_instance_or_error(request, pk)
+        if error is not None:
+            return error
 
-        if not self.check_creator_and_organizations(request, instance):
-            # 如果是自己创建的实例，直接执行更新
-            organizations = self.organizations(request, instance)
-            # 再次确认用户所在的组织
-            if not organizations:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-            has_permission = self.check_instance_permission(request, instance, operator=OPERATE)
-            if not has_permission:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-        current_team = get_current_team_from_request(request)
-        include_children = request.COOKIES.get("include_children") == "1"
-        if include_children:
-            team_ids = get_organization_and_children_ids(tree_data=request.user.group_tree, target_id=current_team)
-            user_groups = format_groups_params(team_ids)
-        else:
-            user_groups = format_group_params(current_team)
+        user_groups = self._write_user_groups(request)
         allowed_org_ids = self._get_allowed_org_ids(request)
 
         from apps.cmdb.services.module_ingest import strip_system_link_fields
@@ -1012,40 +971,11 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         instances = InstanceManage.query_entity_by_uuids(inst_uuids)
         if not instances:
             return WebUtils.response_success()
-        if any(not self._is_instance_model_visible(instance) for instance in instances):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+        error = self._batch_write_permission_error(request, instances)
+        if error is not None:
+            return error
 
-        model_id = instances[0]["model_id"]
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=model_id)
-        for instance in instances:
-            organizations = self.organizations(request, instance)
-            # 再次确认用户所在的组织
-            if not organizations:
-                return WebUtils.response_error("抱歉！您没有此实例的权限", status_code=status.HTTP_403_FORBIDDEN)
-
-            if not self.check_creator_and_organizations(request, instance):
-                has_permission = CmdbRulesFormatUtil.has_object_permission(
-                    obj_type=PERMISSION_INSTANCES,
-                    operator=OPERATE,
-                    model_id=model_id,
-                    permission_instances_map=permissions_map,
-                    instance=instance,
-                )
-
-                if not has_permission:
-                    return WebUtils.response_error(
-                        response_data=[],
-                        error_message=f"抱歉！您没有此实例[{instance['inst_name']}]的权限",
-                        status_code=status.HTTP_403_FORBIDDEN,
-                    )
-
-        current_team = get_current_team_from_request(request)
-        include_children = request.COOKIES.get("include_children") == "1"
-        if include_children:
-            team_ids = get_organization_and_children_ids(tree_data=request.user.group_tree, target_id=current_team)
-            user_groups = format_groups_params(team_ids)
-        else:
-            user_groups = format_group_params(current_team)
+        user_groups = self._write_user_groups(request)
         allowed_org_ids = self._get_allowed_org_ids(request)
 
         try:
@@ -1075,31 +1005,10 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if not dst_inst or not self._is_instance_model_visible(dst_inst):
             return WebUtils.response_error("目标实例不存在", status_code=status.HTTP_404_NOT_FOUND)
 
-        # 检查源实例权限
-        if not self.check_creator_and_organizations(request, src_inst):
-            organizations = self.organizations(request, src_inst)
-            if not organizations:
+        for endpoint in (src_inst, dst_inst):
+            if not self._can_operate_instance(request, endpoint):
                 return WebUtils.response_error(
-                    f"抱歉！您没有此实例[{src_inst['inst_name']}]的权限",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
-            if not self.check_instance_permission(request, src_inst, operator=OPERATE):
-                return WebUtils.response_error(
-                    f"抱歉！您没有此实例[{src_inst['inst_name']}]的权限",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
-
-        # 检查目标实例权限
-        if not self.check_creator_and_organizations(request, dst_inst):
-            organizations = self.organizations(request, dst_inst)
-            if not organizations:
-                return WebUtils.response_error(
-                    f"抱歉！您没有此实例[{dst_inst['inst_name']}]的权限",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
-            if not self.check_instance_permission(request, dst_inst, operator=OPERATE):
-                return WebUtils.response_error(
-                    f"抱歉！您没有此实例[{dst_inst['inst_name']}]的权限",
+                    f"抱歉！您没有此实例[{endpoint['inst_name']}]的权限",
                     status_code=status.HTTP_403_FORBIDDEN,
                 )
 
@@ -1133,14 +1042,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                     f"{endpoint_label}实例不存在",
                     status_code=status.HTTP_404_NOT_FOUND,
                 )
-            if self.check_creator_and_organizations(request, endpoint_inst):
-                continue
-            if not self.organizations(request, endpoint_inst):
-                return WebUtils.response_error(
-                    f"抱歉！您没有此实例[{endpoint_inst.get('inst_name')}]的权限",
-                    status_code=status.HTTP_403_FORBIDDEN,
-                )
-            if not self.check_instance_permission(request, endpoint_inst, operator=OPERATE):
+            if not self._can_operate_instance(request, endpoint_inst):
                 return WebUtils.response_error(
                     f"抱歉！您没有此实例[{endpoint_inst.get('inst_name')}]的权限",
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -1164,17 +1066,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def instance_association_instance_list(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(
-            request,
-            instance,
-            operator=VIEW,
-        )
-        if permission_error:
-            return permission_error
+        _, error = self._readable_instance(request, inst_uuid, require_visible_model=True)
+        if error:
+            return error
 
         summary = request.GET.get("summary") in {"1", "true", "True"}
         model_asst_id = request.GET.get("model_asst_id") or None
@@ -1210,13 +1104,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def instance_association(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance or not self._is_instance_model_visible(instance):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        _, error = self._readable_instance(request, inst_uuid, require_visible_model=True)
+        if error:
+            return error
 
         # 返回关联边列表（非关联实例分组）
         asso_edges = InstanceManage.instance_association_by_uuid(
@@ -1491,13 +1381,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def topo_search(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
         result = InstanceManage.topo_search_lite_by_uuid(
@@ -1530,13 +1416,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         if not isinstance(parent_uuids, list):
             parent_uuids = [parent_uuids]
 
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
         try:
@@ -1558,13 +1440,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def topo_search_test_config(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        _, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         result = InstanceManage.topo_search_test_config_by_uuid(inst_uuid, model_id)
         return WebUtils.response_success(result)
@@ -1738,13 +1616,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def application_resource_topology(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         serializer = ApplicationResourceTopologyQuerySerializer(data=request.query_params)
         serializer.is_valid(raise_exception=True)
@@ -1768,13 +1642,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def application_resource_resources(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
         result = ApplicationResourceOverviewService.build_application_resources(
@@ -1785,6 +1655,26 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         )
         return WebUtils.response_success(result)
 
+    def _application_resource_selection(self, request, inst_uuid):
+        """实例分组与导出共用同一组授权范围，不能悄悄丢弃缺失节点。"""
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return None, error
+
+        node_uuids = request.data.get("node_uuids")
+        if not isinstance(node_uuids, list):
+            return None, WebUtils.response_error("node_uuids 必须是数组", status_code=status.HTTP_400_BAD_REQUEST)
+        nodes = InstanceManage.query_entity_by_uuids(node_uuids) if node_uuids else []
+        if node_uuids and len(nodes) != len({str(v) for v in node_uuids}):
+            return None, WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
+
+        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
+        return {
+            "node_ids": [item["_id"] for item in nodes],
+            "permission_map": permissions_map,
+            "user": request.user,
+        }, None
+
     @action(
         detail=False,
         methods=["post"],
@@ -1792,27 +1682,10 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def application_resource_instances(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
-
-        node_uuids = request.data.get("node_uuids")
-        if not isinstance(node_uuids, list):
-            return WebUtils.response_error("node_uuids 必须是数组", status_code=status.HTTP_400_BAD_REQUEST)
-        nodes = InstanceManage.query_entity_by_uuids(node_uuids) if node_uuids else []
-        if node_uuids and len(nodes) != len({str(v) for v in node_uuids}):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
-        result = ApplicationResourceOverviewService.build_topology_instance_groups(
-            node_ids=[item["_id"] for item in nodes],
-            permission_map=permissions_map,
-            user=request.user,
-        )
+        selection, error = self._application_resource_selection(request, inst_uuid)
+        if error:
+            return error
+        result = ApplicationResourceOverviewService.build_topology_instance_groups(**selection)
         return WebUtils.response_success(result)
 
     @action(
@@ -1822,27 +1695,10 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     )
     @HasPermission("asset_info-View")
     def application_resource_export(self, request, model_id: str, inst_uuid: str):
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
-
-        node_uuids = request.data.get("node_uuids")
-        if not isinstance(node_uuids, list):
-            return WebUtils.response_error("node_uuids 必须是数组", status_code=status.HTTP_400_BAD_REQUEST)
-        nodes = InstanceManage.query_entity_by_uuids(node_uuids) if node_uuids else []
-        if node_uuids and len(nodes) != len({str(v) for v in node_uuids}):
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
-        content = ApplicationResourceOverviewService.export_topology_instance_groups_excel(
-            node_ids=[item["_id"] for item in nodes],
-            permission_map=permissions_map,
-            user=request.user,
-        )
+        selection, error = self._application_resource_selection(request, inst_uuid)
+        if error:
+            return error
+        content = ApplicationResourceOverviewService.export_topology_instance_groups_excel(**selection)
         response = HttpResponse(
             content,
             content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -1869,13 +1725,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         """子网 IP 视图数据：容量/利用率/状态计数/落库 IP 列表。"""
         from apps.cmdb.services.ipam_view import build_ipam_view
 
-        subnet = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not subnet:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, subnet, operator=VIEW)
-        if permission_error:
-            return permission_error
+        subnet, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         data = build_ipam_view(subnet)
         for ip in data.get("ips") or []:
@@ -1939,13 +1791,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
             if permission_error:
                 return permission_error
 
-        current_team = get_current_team_from_request(request)
-        include_children = request.COOKIES.get("include_children") == "1"
-        if include_children:
-            team_ids = get_organization_and_children_ids(tree_data=request.user.group_tree, target_id=current_team)
-            user_groups = format_groups_params(team_ids)
-        else:
-            user_groups = format_group_params(current_team)
+        user_groups = self._write_user_groups(request)
 
         try:
             allowed_org_ids = self._get_allowed_org_ids(request)
@@ -1988,13 +1834,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
         depth 查询参数控制展开层数（默认 2，钳制到 [1, NETWORK_TOPO_MAX_HOP]）；
         前端首屏传 depth=2，点击对端增量展开传 depth=1。节点上限 100 由服务层兜底。
         """
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         try:
             depth = int(request.query_params.get("depth", NETWORK_TOPO_DEFAULT_HOP))
@@ -2074,13 +1916,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @HasPermission("asset_info-View")
     def room_layout(self, request, model_id: str, inst_uuid: str):
         """机房俯视平面图：返回该机房下机柜的 row/col/类型/U 占用率，供平面图布局。"""
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
         # rack/room 服务尚未切 UUID：桥接图内部 ID
@@ -2100,13 +1938,9 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
     @HasPermission("asset_info-View")
     def rack_layout(self, request, model_id: str, inst_uuid: str):
         """机柜正视 U 图：返回机柜 u_count 及其 contains 设备的 U 位排布。"""
-        instance = InstanceManage.query_entity_by_uuid(inst_uuid)
-        if not instance:
-            return WebUtils.response_error("实例不存在", status_code=status.HTTP_404_NOT_FOUND)
-
-        permission_error = self.require_instance_permission(request, instance, operator=VIEW)
-        if permission_error:
-            return permission_error
+        instance, error = self._readable_instance(request, inst_uuid)
+        if error:
+            return error
 
         permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request=request, model_id=instance["model_id"])
         result = get_rack_layout(instance["_id"], permission_map=permissions_map, user=request.user)
@@ -2167,7 +2001,7 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                 container=container,
                 operator=request.user.username,
                 allowed_org_ids=self._get_allowed_org_ids(request),
-                user_groups=self._layout_user_groups(request),
+                user_groups=self._write_user_groups(request),
                 roles=request.user.roles,
                 existing=existing,
                 instance_info=request.data.get("instance_info") or None,

@@ -8,6 +8,7 @@ import {
   InputNumber,
   FormInstance
 } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import {
   SegmentedItem,
@@ -198,7 +199,7 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
               {t('monitor.events.collectionTemplate')}
             </span>
           }
-          rules={[{ required: true, message: t('common.required') }]}
+          rules={required(t('common.required'))}
         >
           <Select
             style={{ width: '100%' }}
@@ -226,12 +227,7 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
             <Form.Item<StrategyFields>
               label={<span className="w-[100px]">PromQL</span>}
               name="query"
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required')
-                }
-              ]}
+              rules={required(t('common.required'))}
             >
               <TextArea
                 placeholder={t('monitor.events.promQLPlaceholder')}
@@ -320,16 +316,7 @@ const MetricDefinitionForm: React.FC<MetricDefinitionFormProps> = ({
           </span>
         }
       >
-        <Form.Item
-          name="period"
-          noStyle
-          rules={[
-            {
-              required: true,
-              message: t('common.required')
-            }
-          ]}
-        >
+        <Form.Item name="period" noStyle rules={required(t('common.required'))}>
           <InputNumber
             className="w-full"
             min={SCHEDULE_UNIT_MAP[`${periodUnit}Min`]}

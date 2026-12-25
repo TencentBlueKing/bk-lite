@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Button,
   Drawer,
@@ -76,18 +77,16 @@ const SceneEditorDrawer: React.FC<SceneEditorDrawerProps> = ({
     });
   }, [form, open, scene]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open) return;
     const ids = (modelIds || []).filter(Boolean);
     if (!ids.length) {
       setTagOptions([]);
       return;
     }
-    let cancelled = false;
     setTagLoading(true);
     getSceneTagOptions(ids)
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         const tags = data?.tags || [];
         setTagOptions(tags);
         const selected = (form.getFieldValue('tags') as string[]) || [];
@@ -95,16 +94,9 @@ const SceneEditorDrawer: React.FC<SceneEditorDrawerProps> = ({
         if (next.length !== selected.length) {
           form.setFieldValue('tags', next);
         }
-      })
-      .catch(() => {
-        if (!cancelled) setTagOptions([]);
-      })
-      .finally(() => {
-        if (!cancelled) setTagLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setTagOptions([]); }))
+      .finally(guard(() => { setTagLoading(false); }));
   }, [form, getSceneTagOptions, modelIds, open]);
 
   return (

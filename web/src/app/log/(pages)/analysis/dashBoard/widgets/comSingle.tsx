@@ -1,15 +1,10 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import React, { useEffect, useState, useRef } from 'react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { formatNumericValue } from '@/app/log/utils/common';
 
-interface ComSingleProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const ComSingle: React.FC<ComSingleProps> = ({
+const ComSingle: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

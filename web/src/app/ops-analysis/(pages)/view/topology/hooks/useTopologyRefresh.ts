@@ -7,7 +7,7 @@ import type {
   FilterValue,
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { TopologyNodeData } from '@/app/ops-analysis/types/topology';
+import type { TopologyNodeQuery, TopologyNodeRefresh } from './useGraphData';
 import { collectTopologyNamespaceIds } from '@/app/ops-analysis/utils/canvasResources';
 import {
   buildFiltersFromNodes,
@@ -30,17 +30,9 @@ interface NamespaceOption {
   value: number;
 }
 
-interface PostMutationPayload {
-  definitions: UnifiedFilterDefinition[];
-  appliedValues: Record<string, FilterValue>;
-  dataSources: DatasourceItem[];
-  namespaceId: number | undefined;
-}
-
 interface UseTopologyRefreshControllerParams {
   graphInstance: Graph | null;
   namespaceOptions: NamespaceOption[];
-  refreshTimerRef: React.MutableRefObject<NodeJS.Timeout | null>;
   dataSources: DatasourceItem[];
   definitions: UnifiedFilterDefinition[];
   filterValues: Record<string, FilterValue>;
@@ -56,28 +48,7 @@ interface UseTopologyRefreshControllerParams {
   setNamespaceDraftId: (value: number | undefined) => void;
   setNodeChangeKey: React.Dispatch<React.SetStateAction<number>>;
   syncTopologyCanvasResources: () => Promise<DatasourceItem[] | null>;
-  refreshAllSingleValueNodes: (
-    values?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    namespaceId?: number,
-    dataSources?: DatasourceItem[],
-    shouldRefreshNode?: (
-      nodeData: TopologyNodeData,
-      dataSource?: DatasourceItem,
-    ) => boolean,
-    options?: { silent?: boolean },
-  ) => void;
-  refreshAllChartNodes: (
-    values?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    dataSources?: DatasourceItem[],
-    namespaceId?: number,
-    shouldRefreshNode?: (
-      nodeData: TopologyNodeData,
-      dataSource?: DatasourceItem,
-    ) => boolean,
-    options?: { silent?: boolean },
-  ) => void;
+  refreshDataNodes: (request: TopologyNodeRefresh) => void;
   updateDefinitions: (definitions: UnifiedFilterDefinition[]) => void;
   organizationId?: string | number | null;
 }
@@ -85,7 +56,6 @@ interface UseTopologyRefreshControllerParams {
 export const useTopologyRefresh = ({
   graphInstance,
   namespaceOptions,
-  refreshTimerRef,
   dataSources,
   definitions,
   filterValues,
@@ -99,8 +69,7 @@ export const useTopologyRefresh = ({
   setNamespaceDraftId,
   setNodeChangeKey,
   syncTopologyCanvasResources,
-  refreshAllSingleValueNodes,
-  refreshAllChartNodes,
+  refreshDataNodes,
   updateDefinitions,
   organizationId,
 }: UseTopologyRefreshControllerParams) => {
@@ -111,15 +80,9 @@ export const useTopologyRefresh = ({
       nextDefinitions = definitions,
       nextNamespaceId = appliedNamespaceId,
     ) => {
-      let shouldRefreshNode:
-        | ((nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean)
-        | undefined;
-
+      let shouldRefreshNode: TopologyNodeRefresh['shouldRefreshNode'];
       if (scope !== 'reload' && scope !== 'periodic' && scope !== 'visibility') {
-        shouldRefreshNode = (
-          nodeData: TopologyNodeData,
-          dataSource?: DatasourceItem,
-        ) => {
+        shouldRefreshNode = (nodeData, dataSource) => {
           const bindings = buildDefaultFilterBindings(
             nodeData.valueConfig?.dataSourceParams?.length
               ? nodeData.valueConfig.dataSourceParams
@@ -147,31 +110,17 @@ export const useTopologyRefresh = ({
       }
 
       const silent = scope === 'periodic' || scope === 'visibility';
-      refreshAllSingleValueNodes(
-        nextValues,
-        nextDefinitions,
-        nextNamespaceId,
+      refreshDataNodes({
+        phase: 'refresh',
+        appliedValues: nextValues,
+        definitions: nextDefinitions,
+        namespaceId: nextNamespaceId,
         dataSources,
         shouldRefreshNode,
-        silent ? { silent: true } : undefined,
-      );
-      refreshAllChartNodes(
-        nextValues,
-        nextDefinitions,
-        dataSources,
-        nextNamespaceId,
-        shouldRefreshNode,
-        silent ? { silent: true } : undefined,
-      );
+        options: silent ? { silent: true } : undefined,
+      });
     },
-    [
-      appliedFilterValues,
-      appliedNamespaceId,
-      dataSources,
-      definitions,
-      refreshAllChartNodes,
-      refreshAllSingleValueNodes,
-    ],
+    [appliedFilterValues, appliedNamespaceId, dataSources, definitions, refreshDataNodes],
   );
 
   useEffect(() => {
@@ -202,13 +151,6 @@ export const useTopologyRefresh = ({
     setAppliedNamespaceId,
     setNamespaceDraftId,
   ]);
-
-  const clearRefreshTimer = useCallback(() => {
-    if (refreshTimerRef.current) {
-      clearInterval(refreshTimerRef.current);
-      refreshTimerRef.current = null;
-    }
-  }, [refreshTimerRef]);
 
   const handleRefresh = useCallback(() => {
     setAppliedFilterValues(filterValues);
@@ -293,7 +235,7 @@ export const useTopologyRefresh = ({
   );
 
   const scheduleTopologyPostMutation = useCallback(
-    (callback?: (payload: PostMutationPayload) => void, confirmedNodeId?: string) => {
+    (callback?: (payload: TopologyNodeQuery) => void, confirmedNodeId?: string) => {
       setTimeout(() => {
         const newDefinitions = buildFiltersFromNodes(
           graphInstance,
@@ -340,22 +282,16 @@ export const useTopologyRefresh = ({
     ],
   );
 
-  const scheduleTopologyInitialization = useCallback((callback: () => void) => {
-    setTimeout(callback, 100);
-  }, []);
-
   const rebuildFiltersFromNodes = useCallback(() => {
     scheduleTopologyPostMutation();
   }, [scheduleTopologyPostMutation]);
 
   return {
-    clearRefreshTimer,
     handleFilterConfigConfirm,
     handleFilterSearch,
     handleRefresh,
     rebuildFiltersFromNodes,
     refreshTopologyNodes,
-    scheduleTopologyInitialization,
     scheduleTopologyPostMutation,
   };
 };

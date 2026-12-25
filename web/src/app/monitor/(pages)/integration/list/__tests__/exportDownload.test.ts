@@ -2,9 +2,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadPluginConfig } from '../exportDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
-describe('downloadPluginConfig', () => {
+describe('downloadBlobFile', () => {
   const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();
   const revokeObjectURL = vi.fn<(url: string) => void>();
 
@@ -29,7 +29,7 @@ describe('downloadPluginConfig', () => {
       .mockImplementation(() => undefined);
     const blob = new Blob(['config']);
 
-    downloadPluginConfig(blob, 'plugin.json');
+    downloadBlobFile(blob, 'plugin.json');
 
     expect(createObjectURL).toHaveBeenCalledWith(blob);
     expect(click).toHaveBeenCalledOnce();
@@ -43,7 +43,7 @@ describe('downloadPluginConfig', () => {
       throw new Error('download blocked');
     });
 
-    expect(() => downloadPluginConfig(new Blob(['config']), 'plugin.json'))
+    expect(() => downloadBlobFile(new Blob(['config']), 'plugin.json'))
       .toThrow('download blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -54,7 +54,7 @@ describe('downloadPluginConfig', () => {
       throw new Error('append blocked');
     });
 
-    expect(() => downloadPluginConfig(new Blob(['config']), 'plugin.json'))
+    expect(() => downloadBlobFile(new Blob(['config']), 'plugin.json'))
       .toThrow('append blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -65,7 +65,7 @@ describe('downloadPluginConfig', () => {
       throw new Error('href blocked');
     });
 
-    expect(() => downloadPluginConfig(new Blob(['config']), 'plugin.json'))
+    expect(() => downloadBlobFile(new Blob(['config']), 'plugin.json'))
       .toThrow('href blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -78,7 +78,7 @@ describe('downloadPluginConfig', () => {
       });
     });
 
-    expect(() => downloadPluginConfig(new Blob(['config']), 'plugin.json'))
+    expect(() => downloadBlobFile(new Blob(['config']), 'plugin.json'))
       .toThrow('remove blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();

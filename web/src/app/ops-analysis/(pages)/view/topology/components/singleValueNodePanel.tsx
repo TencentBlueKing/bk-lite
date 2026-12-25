@@ -24,6 +24,8 @@ import { initThresholdColors } from '@/app/ops-analysis/utils/thresholdUtils';
 import { canEnableCompare } from '@/app/ops-analysis/utils/compareQuery';
 import { SingleValueSettingsSection } from '@/app/ops-analysis/components/singleValueSettingsSection';
 import { requiredParamsMessage } from '@/app/ops-analysis/utils/requiredParams';
+import NodePanelFooter from './nodePanelFooter';
+import { ColorField, PixelField } from './topologyStyleFields';
 import { useTranslation } from '@/utils/i18n';
 import DataSourceParamsConfig from '@/app/ops-analysis/components/paramsConfig';
 import DataSourceSelect from '@/app/ops-analysis/components/dataSourceSelect';
@@ -36,11 +38,8 @@ import { computePreviewDefinitions } from '@/app/ops-analysis/components/widgetC
 import {
   Form,
   Input,
-  InputNumber,
   Spin,
-  Button,
   Drawer,
-  ColorPicker,
   message,
 } from 'antd';
 
@@ -368,14 +367,6 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
     t,
   ]);
 
-  const handleCancel = () => {
-    if (onCancel) {
-      onCancel();
-    } else if (onClose) {
-      onClose();
-    }
-  };
-
   return (
     <Drawer
       title={title || t('topology.nodeTitles.single-value')}
@@ -385,18 +376,11 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
       destroyOnHidden
       onClose={onClose}
       footer={
-        <div className="flex justify-end space-x-2">
-          {!readonly && (
-            <Button type="primary" onClick={handleConfirm}>
-              {t('topology.nodeConfig.confirm')}
-            </Button>
-          )}
-          <Button onClick={handleCancel}>
-            {readonly
-              ? t('topology.nodeConfig.close')
-              : t('topology.nodeConfig.cancel')}
-          </Button>
-        </div>
+        <NodePanelFooter
+          readonly={readonly}
+          onConfirm={handleConfirm}
+          onCancel={onCancel ?? onClose}
+        />
       }
     >
       <Form form={form} layout="vertical">
@@ -478,79 +462,12 @@ const SingleValueNodePanel: React.FC<NodeConfPanelProps> = ({
           <div className="font-bold text-(--color-text-1) mb-4">
             {t('topology.styleSettings')}
           </div>
-          <Form.Item label={t('topology.nodeConfig.fontSize')} name="fontSize">
-            <InputNumber
-              min={10}
-              max={48}
-              step={1}
-              addonAfter="px"
-              disabled={readonly}
-              placeholder={t('common.inputMsg')}
-              style={{ width: '120px' }}
-            />
-          </Form.Item>
-          <Form.Item
-            label={t('topology.nodeConfig.textColor')}
-            name="textColor"
-          >
-            <ColorPicker
-              disabled={readonly}
-              size="small"
-              showText
-              allowClear
-              format="hex"
-            />
-          </Form.Item>
-          <Form.Item
-            label={t('topology.nodeConfig.nameFontSize')}
-            name="nameFontSize"
-          >
-            <InputNumber
-              min={10}
-              max={40}
-              step={1}
-              addonAfter="px"
-              disabled={readonly}
-              placeholder={t('common.inputMsg')}
-              style={{ width: '120px' }}
-            />
-          </Form.Item>
-          <Form.Item
-            label={t('topology.nodeConfig.nameColor')}
-            name="nameColor"
-          >
-            <ColorPicker
-              disabled={readonly}
-              size="small"
-              showText
-              allowClear
-              format="hex"
-            />
-          </Form.Item>
-          <Form.Item
-            label={t('topology.nodeConfig.backgroundColor')}
-            name="backgroundColor"
-          >
-            <ColorPicker
-              disabled={readonly}
-              size="small"
-              showText
-              allowClear
-              format="hex"
-            />
-          </Form.Item>
-          <Form.Item
-            label={t('topology.nodeConfig.borderColor')}
-            name="borderColor"
-          >
-            <ColorPicker
-              disabled={readonly}
-              size="small"
-              showText
-              allowClear
-              format="hex"
-            />
-          </Form.Item>
+          <PixelField name="fontSize" min={10} max={48} readonly={readonly} />
+          <ColorField name="textColor" readonly={readonly} />
+          <PixelField name="nameFontSize" min={10} max={40} readonly={readonly} />
+          <ColorField name="nameColor" readonly={readonly} />
+          <ColorField name="backgroundColor" readonly={readonly} />
+          <ColorField name="borderColor" readonly={readonly} />
         </div>
       </Form>
     </Drawer>

@@ -41,6 +41,11 @@ def test_range_metric_type_rejects_unknown():
         validate_range_metric_type("health")
 
 
+def test_range_metric_orders_keep_iowait_positions():
+    assert list(RANGE_METRIC_SPECS).index("iowait") == 5
+    assert SUPPORTED_RANGE_METRIC_TYPES.index("iowait") == 14
+
+
 def test_added_host_trend_metrics_fold_to_one_line():
     assert set(RANGE_METRIC_SPECS) == set(SUPPORTED_RANGE_METRIC_TYPES)
     identity = {

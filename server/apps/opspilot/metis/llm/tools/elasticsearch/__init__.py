@@ -3,8 +3,13 @@
 这个模块提供 Elasticsearch 相关的内置工具集，包含集群健康、索引、文档、搜索、mapping 等能力。
 """
 
-from apps.opspilot.metis.llm.tools.elasticsearch.aliases import es_alias_exists, es_get_alias, es_update_aliases
-from apps.opspilot.metis.llm.tools.elasticsearch.cat import (
+
+from .aliases import (
+    es_alias_exists,
+    es_get_alias,
+    es_update_aliases,
+)
+from .cat import (
     es_cat_aliases,
     es_cat_allocation,
     es_cat_indices,
@@ -12,8 +17,15 @@ from apps.opspilot.metis.llm.tools.elasticsearch.cat import (
     es_cat_recovery,
     es_cat_shards,
 )
-from apps.opspilot.metis.llm.tools.elasticsearch.cluster import es_cluster_health, es_cluster_stats, es_info, es_nodes_info, es_nodes_stats, es_ping
-from apps.opspilot.metis.llm.tools.elasticsearch.documents import (
+from .cluster import (
+    es_cluster_health,
+    es_cluster_stats,
+    es_info,
+    es_nodes_info,
+    es_nodes_stats,
+    es_ping,
+)
+from .documents import (
     es_bulk,
     es_delete_document,
     es_get_document,
@@ -21,7 +33,7 @@ from apps.opspilot.metis.llm.tools.elasticsearch.documents import (
     es_multi_get,
     es_update_document,
 )
-from apps.opspilot.metis.llm.tools.elasticsearch.indices import (
+from .indices import (
     es_close_index,
     es_create_index,
     es_delete_index,
@@ -33,9 +45,20 @@ from apps.opspilot.metis.llm.tools.elasticsearch.indices import (
     es_open_index,
     es_refresh_index,
 )
-from apps.opspilot.metis.llm.tools.elasticsearch.ingest import es_delete_pipeline, es_get_pipeline, es_put_pipeline, es_simulate_pipeline
-from apps.opspilot.metis.llm.tools.elasticsearch.mappings import es_field_caps, es_get_mapping, es_get_settings, es_put_mapping, es_put_settings
-from apps.opspilot.metis.llm.tools.elasticsearch.search import (
+from .ingest import (
+    es_delete_pipeline,
+    es_get_pipeline,
+    es_put_pipeline,
+    es_simulate_pipeline,
+)
+from .mappings import (
+    es_field_caps,
+    es_get_mapping,
+    es_get_settings,
+    es_put_mapping,
+    es_put_settings,
+)
+from .search import (
     es_count,
     es_explain,
     es_knn_search,
@@ -44,7 +67,7 @@ from apps.opspilot.metis.llm.tools.elasticsearch.search import (
     es_search_template,
     es_validate_query,
 )
-from apps.opspilot.metis.llm.tools.elasticsearch.snapshots import (
+from .snapshots import (
     es_create_snapshot,
     es_create_snapshot_repository,
     es_get_snapshot_repositories,

@@ -3,6 +3,7 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.mssql.utils import execute_readonly_query, format_size, safe_json_dumps
 
 
@@ -75,6 +76,7 @@ def diagnose_slow_queries(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def diagnose_lock_conflicts(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     检测锁冲突和阻塞
@@ -123,15 +125,13 @@ def diagnose_lock_conflicts(config: RunnableConfig = None, instance_name: str = 
     WHERE r.blocking_session_id > 0;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        return safe_json_dumps({"total_blocked_queries": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_blocked_queries": len(results), "lock_conflicts": results, "has_conflicts": len(results) > 0}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def diagnose_connection_issues(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     诊断连接池问题
@@ -193,35 +193,31 @@ def diagnose_connection_issues(config: RunnableConfig = None, instance_name: str
     ORDER BY r.total_elapsed_time DESC;
     """  # noqa
 
-    try:
-        max_conn = execute_readonly_query(max_conn_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        connections = execute_readonly_query(connections_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        long_running = execute_readonly_query(long_running_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    max_conn = execute_readonly_query(max_conn_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    connections = execute_readonly_query(connections_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    long_running = execute_readonly_query(long_running_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 计算总连接数
-        total_connections = sum(row["connection_count"] for row in connections)
-        max_connections = max_conn[0]["max_connections"] if max_conn[0]["max_connections"] > 0 else 32767
-        usage_percent = round((total_connections / max_connections) * 100, 2)
+    # 计算总连接数
+    total_connections = sum(row["connection_count"] for row in connections)
+    max_connections = max_conn[0]["max_connections"] if max_conn[0]["max_connections"] > 0 else 32767
+    usage_percent = round((total_connections / max_connections) * 100, 2)
 
-        # 格式化长时间运行的查询时间戳
-        for row in long_running:
-            row["start_time"] = str(row["start_time"]) if row["start_time"] else None
+    # 格式化长时间运行的查询时间戳
+    for row in long_running:
+        row["start_time"] = str(row["start_time"]) if row["start_time"] else None
 
-        return safe_json_dumps(
-            {
-                "max_connections": max_connections,
-                "current_connections": total_connections,
-                "usage_percent": usage_percent,
-                "is_near_limit": usage_percent > 80,
-                "connections_by_state": connections,
-                "long_running_queries": long_running,
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "max_connections": max_connections,
+        "current_connections": total_connections,
+        "usage_percent": usage_percent,
+        "is_near_limit": usage_percent > 80,
+        "connections_by_state": connections,
+        "long_running_queries": long_running,
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_database_health(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     整体数据库健康检查
@@ -280,76 +276,71 @@ def check_database_health(config: RunnableConfig = None, instance_name: str = No
     WHERE database_id = DB_ID();
     """
 
-    try:
-        stats = execute_readonly_query(stats_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
-        db_statuses = execute_readonly_query(db_status_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        disk_space = execute_readonly_query(disk_space_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    stats = execute_readonly_query(stats_query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+    db_statuses = execute_readonly_query(db_status_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    disk_space = execute_readonly_query(disk_space_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 计算健康评分
-        issues = []
-        health_score = 100
+    # 计算健康评分
+    issues = []
+    health_score = 100
 
-        # 连接数检查
-        max_conn = stats["max_connections"] if stats["max_connections"] > 0 else 32767
-        conn_usage = (stats["current_connections"] / max_conn) * 100
-        if conn_usage > 90:
-            issues.append("连接数超过90%")
-            health_score -= 20
-        elif conn_usage > 80:
-            issues.append("连接数超过80%")
-            health_score -= 10
+    # 连接数检查
+    max_conn = stats["max_connections"] if stats["max_connections"] > 0 else 32767
+    conn_usage = (stats["current_connections"] / max_conn) * 100
+    if conn_usage > 90:
+        issues.append("连接数超过90%")
+        health_score -= 20
+    elif conn_usage > 80:
+        issues.append("连接数超过80%")
+        health_score -= 10
 
-        # 阻塞检查
-        if stats["blocked_queries"] > 0:
-            issues.append(f"存在{stats['blocked_queries']}个被阻塞的查询")
-            health_score -= 15
+    # 阻塞检查
+    if stats["blocked_queries"] > 0:
+        issues.append(f"存在{stats['blocked_queries']}个被阻塞的查询")
+        health_score -= 15
 
-        # 长时间运行查询检查
-        if stats["long_running_queries"] > 0:
-            issues.append(f"存在{stats['long_running_queries']}个长时间运行的查询(>1小时)")
-            health_score -= 15
+    # 长时间运行查询检查
+    if stats["long_running_queries"] > 0:
+        issues.append(f"存在{stats['long_running_queries']}个长时间运行的查询(>1小时)")
+        health_score -= 15
 
-        # 数据库状态检查
-        offline_dbs = [db for db in db_statuses if db["state"] != "ONLINE"]
-        if offline_dbs:
-            issues.append(f"存在{len(offline_dbs)}个非ONLINE状态的数据库")
-            health_score -= 20
+    # 数据库状态检查
+    offline_dbs = [db for db in db_statuses if db["state"] != "ONLINE"]
+    if offline_dbs:
+        issues.append(f"存在{len(offline_dbs)}个非ONLINE状态的数据库")
+        health_score -= 20
 
-        # 确定健康状态
-        if health_score >= 90:
-            health_status = "healthy"
-        elif health_score >= 70:
-            health_status = "warning"
-        else:
-            health_status = "critical"
+    # 确定健康状态
+    if health_score >= 90:
+        health_status = "healthy"
+    elif health_score >= 70:
+        health_status = "warning"
+    else:
+        health_status = "critical"
 
-        # 格式化磁盘空间
-        for row in disk_space:
-            row["used_formatted"] = format_size(row["used_mb"] * 1024 * 1024) if row["used_mb"] else "N/A"
-            row["free_formatted"] = format_size(row["free_mb"] * 1024 * 1024) if row["free_mb"] else "N/A"
+    # 格式化磁盘空间
+    for row in disk_space:
+        row["used_formatted"] = format_size(row["used_mb"] * 1024 * 1024) if row["used_mb"] else "N/A"
+        row["free_formatted"] = format_size(row["free_mb"] * 1024 * 1024) if row["free_mb"] else "N/A"
 
-        return safe_json_dumps(
-            {
-                "health_status": health_status,
-                "health_score": health_score,
-                "statistics": stats,
-                "issues": issues,
-                "database_statuses": db_statuses,
-                "disk_space": disk_space,
-                "recommendations": [
-                    item
-                    for item in [
-                        "定期监控连接数使用情况" if conn_usage > 70 else None,
-                        "排查并解决阻塞问题" if stats["blocked_queries"] > 0 else None,
-                        "分析长时间运行的查询" if stats["long_running_queries"] > 0 else None,
-                        "检查非ONLINE数据库的状态" if offline_dbs else None,
-                    ]
-                    if item
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "health_status": health_status,
+        "health_score": health_score,
+        "statistics": stats,
+        "issues": issues,
+        "database_statuses": db_statuses,
+        "disk_space": disk_space,
+        "recommendations": [
+            item
+            for item in [
+                "定期监控连接数使用情况" if conn_usage > 70 else None,
+                "排查并解决阻塞问题" if stats["blocked_queries"] > 0 else None,
+                "分析长时间运行的查询" if stats["long_running_queries"] > 0 else None,
+                "检查非ONLINE数据库的状态" if offline_dbs else None,
+            ]
+            if item
+        ],
+    }
 
 
 @tool()

@@ -1,6 +1,7 @@
 from celery import shared_task
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info, safe_log_value
 from apps.opspilot.tasks._common import _get_bot_chat_flow, _run_channel_message, _run_in_native_thread
 
 
@@ -273,58 +274,84 @@ def process_skill_channel_aibot_reply(self, channel_id, msg_id, response_url, co
         raise self.retry(exc=e)
 
 
-@shared_task(
-    bind=True, max_retries=3, default_retry_delay=60, name="apps.opspilot.tasks.process_skill_channel_wechat_message", queue="opspilot_channel"
-)
-def process_skill_channel_wechat_message(self, channel_id, msg_id, message, sender_id, config):
-    """智能体企微应用：异步单 Agent 执行并 API 回覆。"""
+def _run_skill_channel_reply(task, handler_cls, channel_type, channel_id, msg_id, message, sender_id, config, **delivery_options):
+    """在原生线程中完成一次渠道回复，投递成功后再标记完成。"""
     from apps.opspilot.models import SkillChannel
     from apps.opspilot.services.skill_channel_chat_service import execute_skill_channel_im_sync
     from apps.opspilot.services.skill_channel_im_media import deliver_skill_channel_im_reply
-    from apps.opspilot.services.skill_channel_wechat import SkillChannelWechatUtils
+
+    label = "wechat" if channel_type == "enterprise_wechat" else channel_type
 
     def _execute():
-        handler = SkillChannelWechatUtils(channel_id)
+        handler = handler_cls(channel_id)
+        stage = "load_channel"
         try:
-            channel = (
-                SkillChannel.objects.filter(
-                    id=channel_id,
-                    channel_type="enterprise_wechat",
-                    enabled=True,
-                )
-                .select_related("skill")
-                .first()
-            )
+            channel = SkillChannel.objects.filter(id=channel_id, channel_type=channel_type, enabled=True).select_related("skill").first()
             if not channel:
-                logger.info("skill wechat 跳过：渠道不存在或已下线 channel_id=%s", channel_id)
+                logger.info("skill %s 跳过：渠道不存在或已下线 channel_id=%s", label, channel_id)
+                stage = "mark_failed"
                 handler.mark_message_failed(msg_id)
                 return {"skipped": True}
 
+            stage = "execute"
+            session_id = None
+            chat_options = {}
+            reply_config = config or {}
+            if channel_type == "feishu":
+                reply_config = dict(reply_config)
+                session_id = reply_config.pop("message_session_id", None)
+                chat_options["feishu_text_choice"] = session_id is not None
             reply_text = execute_skill_channel_im_sync(
                 channel=channel,
                 user_message=message or "",
                 external_user_id=sender_id or "",
-                session_id=sender_id or None,
+                session_id=session_id or sender_id or None,
+                **chat_options,
             )
-            deliver_skill_channel_im_reply(
-                channel_type="enterprise_wechat",
-                handler=handler,
-                reply_text=reply_text,
-                sender_id=sender_id or "",
-                config=config or {},
-            )
+
+            stage = "deliver"
+            if channel_type == "feishu":
+                reply_config["message_id"] = msg_id
+            if channel_type != "feishu" or reply_text:
+                deliver_skill_channel_im_reply(
+                    channel_type=channel_type,
+                    handler=handler,
+                    reply_text=reply_text,
+                    sender_id=sender_id or "",
+                    config=reply_config,
+                    **delivery_options,
+                )
+            stage = "mark_completed"
             handler.mark_message_completed(msg_id)
-            logger.info("skill wechat 处理完成 channel_id=%s msg_id=%s", channel_id, msg_id)
+            logger.info("skill %s 处理完成 channel_id=%s msg_id=%s", label, channel_id, safe_log_value(msg_id))
             return {"accepted": True, "channel_id": channel_id, "msg_id": msg_id}
-        except Exception:
-            logger.exception("skill wechat 消息处理失败 channel_id=%s msg_id=%s", channel_id, msg_id)
+        except Exception as error:
+            logger.error(
+                "skill %s 消息处理失败 channel_id=%s msg_id=%s failed_stage=%s error_type=%s",
+                label,
+                channel_id,
+                safe_log_value(msg_id),
+                stage,
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
             handler.mark_message_failed(msg_id)
             raise
 
     try:
         return _run_in_native_thread(_execute)
-    except Exception as e:
-        raise self.retry(exc=e)
+    except Exception as error:
+        raise task.retry(exc=error)
+
+
+@shared_task(
+    bind=True, max_retries=3, default_retry_delay=60, name="apps.opspilot.tasks.process_skill_channel_wechat_message", queue="opspilot_channel"
+)
+def process_skill_channel_wechat_message(self, channel_id, msg_id, message, sender_id, config):
+    """智能体企微应用：异步单 Agent 执行并 API 回覆。"""
+    from apps.opspilot.services.skill_channel_wechat import SkillChannelWechatUtils
+
+    return _run_skill_channel_reply(self, SkillChannelWechatUtils, "enterprise_wechat", channel_id, msg_id, message, sender_id, config)
 
 
 @shared_task(
@@ -336,53 +363,9 @@ def process_skill_channel_wechat_message(self, channel_id, msg_id, message, send
 )
 def process_skill_channel_wechat_official_message(self, channel_id, msg_id, message, sender_id, config):
     """智能体微信公众号：异步单 Agent 执行并客服消息回覆。"""
-    from apps.opspilot.models import SkillChannel
-    from apps.opspilot.services.skill_channel_chat_service import execute_skill_channel_im_sync
-    from apps.opspilot.services.skill_channel_im_media import deliver_skill_channel_im_reply
     from apps.opspilot.services.skill_channel_wechat_official import SkillChannelWechatOfficialUtils
 
-    def _execute():
-        handler = SkillChannelWechatOfficialUtils(channel_id)
-        try:
-            channel = (
-                SkillChannel.objects.filter(
-                    id=channel_id,
-                    channel_type="wechat_official",
-                    enabled=True,
-                )
-                .select_related("skill")
-                .first()
-            )
-            if not channel:
-                logger.info("skill wechat_official 跳过：渠道不存在或已下线 channel_id=%s", channel_id)
-                handler.mark_message_failed(msg_id)
-                return {"skipped": True}
-
-            reply_text = execute_skill_channel_im_sync(
-                channel=channel,
-                user_message=message or "",
-                external_user_id=sender_id or "",
-                session_id=sender_id or None,
-            )
-            deliver_skill_channel_im_reply(
-                channel_type="wechat_official",
-                handler=handler,
-                reply_text=reply_text,
-                sender_id=sender_id or "",
-                config=config or {},
-            )
-            handler.mark_message_completed(msg_id)
-            logger.info("skill wechat_official 处理完成 channel_id=%s msg_id=%s", channel_id, msg_id)
-            return {"accepted": True, "channel_id": channel_id, "msg_id": msg_id}
-        except Exception:
-            logger.exception("skill wechat_official 消息处理失败 channel_id=%s msg_id=%s", channel_id, msg_id)
-            handler.mark_message_failed(msg_id)
-            raise
-
-    try:
-        return _run_in_native_thread(_execute)
-    except Exception as e:
-        raise self.retry(exc=e)
+    return _run_skill_channel_reply(self, SkillChannelWechatOfficialUtils, "wechat_official", channel_id, msg_id, message, sender_id, config)
 
 
 @shared_task(
@@ -390,54 +373,11 @@ def process_skill_channel_wechat_official_message(self, channel_id, msg_id, mess
 )
 def process_skill_channel_dingtalk_message(self, channel_id, msg_id, text_content, sender_id, webhook_url, config):
     """智能体钉钉 HTTP：异步单 Agent 执行并 webhook markdown 回覆。"""
-    from apps.opspilot.models import SkillChannel
-    from apps.opspilot.services.skill_channel_chat_service import execute_skill_channel_im_sync
     from apps.opspilot.services.skill_channel_dingtalk import SkillChannelDingtalkUtils
-    from apps.opspilot.services.skill_channel_im_media import deliver_skill_channel_im_reply
 
-    def _execute():
-        handler = SkillChannelDingtalkUtils(channel_id)
-        try:
-            channel = (
-                SkillChannel.objects.filter(
-                    id=channel_id,
-                    channel_type="dingtalk",
-                    enabled=True,
-                )
-                .select_related("skill")
-                .first()
-            )
-            if not channel:
-                logger.info("skill dingtalk 跳过：渠道不存在或已下线 channel_id=%s", channel_id)
-                handler.mark_message_failed(msg_id)
-                return {"skipped": True}
-
-            reply_text = execute_skill_channel_im_sync(
-                channel=channel,
-                user_message=text_content or "",
-                external_user_id=sender_id or "",
-                session_id=sender_id or None,
-            )
-            deliver_skill_channel_im_reply(
-                channel_type="dingtalk",
-                handler=handler,
-                reply_text=reply_text,
-                sender_id=sender_id or "",
-                config=config or {},
-                webhook_url=webhook_url,
-            )
-            handler.mark_message_completed(msg_id)
-            logger.info("skill dingtalk 处理完成 channel_id=%s msg_id=%s", channel_id, msg_id)
-            return {"accepted": True, "channel_id": channel_id, "msg_id": msg_id}
-        except Exception:
-            logger.exception("skill dingtalk 消息处理失败 channel_id=%s msg_id=%s", channel_id, msg_id)
-            handler.mark_message_failed(msg_id)
-            raise
-
-    try:
-        return _run_in_native_thread(_execute)
-    except Exception as e:
-        raise self.retry(exc=e)
+    return _run_skill_channel_reply(
+        self, SkillChannelDingtalkUtils, "dingtalk", channel_id, msg_id, text_content, sender_id, config, webhook_url=webhook_url
+    )
 
 
 @shared_task(
@@ -445,55 +385,6 @@ def process_skill_channel_dingtalk_message(self, channel_id, msg_id, text_conten
 )
 def process_skill_channel_feishu_message(self, channel_id, msg_id, text_content, sender_id, config):
     """智能体飞书：异步单 Agent 执行，并用消息 ID 回复。"""
-    from apps.opspilot.models import SkillChannel
-    from apps.opspilot.services.skill_channel_chat_service import execute_skill_channel_im_sync
     from apps.opspilot.services.skill_channel_feishu import SkillChannelFeishuUtils
-    from apps.opspilot.services.skill_channel_im_media import deliver_skill_channel_im_reply
 
-    def _execute():
-        handler = SkillChannelFeishuUtils(channel_id)
-        try:
-            channel = (
-                SkillChannel.objects.filter(
-                    id=channel_id,
-                    channel_type="feishu",
-                    enabled=True,
-                )
-                .select_related("skill")
-                .first()
-            )
-            if not channel:
-                logger.info("skill feishu 跳过：渠道不存在或已下线 channel_id=%s", channel_id)
-                handler.mark_message_failed(msg_id)
-                return {"skipped": True}
-
-            reply_config = dict(config or {})
-            session_id = reply_config.pop("message_session_id", None)
-            reply_text = execute_skill_channel_im_sync(
-                channel=channel,
-                user_message=text_content or "",
-                external_user_id=sender_id or "",
-                session_id=session_id or sender_id or None,
-                feishu_text_choice=session_id is not None,
-            )
-            reply_config["message_id"] = msg_id
-            if reply_text:
-                deliver_skill_channel_im_reply(
-                    channel_type="feishu",
-                    handler=handler,
-                    reply_text=reply_text,
-                    sender_id=sender_id or "",
-                    config=reply_config,
-                )
-            handler.mark_message_completed(msg_id)
-            logger.info("skill feishu 处理完成 channel_id=%s msg_id=%s", channel_id, msg_id)
-            return {"accepted": True, "channel_id": channel_id, "msg_id": msg_id}
-        except Exception:
-            logger.exception("skill feishu 消息处理失败 channel_id=%s msg_id=%s", channel_id, msg_id)
-            handler.mark_message_failed(msg_id)
-            raise
-
-    try:
-        return _run_in_native_thread(_execute)
-    except Exception as e:
-        raise self.retry(exc=e)
+    return _run_skill_channel_reply(self, SkillChannelFeishuUtils, "feishu", channel_id, msg_id, text_content, sender_id, config)

@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, {
   useState,
   useRef,
@@ -16,6 +17,7 @@ import {
   Tag,
   Alert
 } from 'antd';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
 import { useTranslation } from '@/utils/i18n';
@@ -320,15 +322,12 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
       }
     };
 
-    const getConfigData = async () => {
-      setConfigListLoading(true);
-      try {
-        const data = await getConfiglist({ cloud_region_id: cloudId });
-        setConfigList(data);
-      } finally {
-        setConfigListLoading(false);
-      }
-    };
+    const getConfigData = () =>
+      runWithLoading(
+        setConfigListLoading,
+        () => getConfiglist({ cloud_region_id: cloudId }),
+        (data) => setConfigList(data),
+      );
 
     //关闭用户的弹窗(取消和确定事件)
     const handleCancel = () => {
@@ -608,16 +607,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           colon={false}
           initialValues={{ type: selectedType }}
         >
-          <Form.Item
-            name="type"
-            label={t('common.type')}
-            rules={[
-              {
-                required: true,
-                message: t('common.required')
-              }
-            ]}
-          >
+          <Form.Item name="type" label={t('common.type')} rules={required(t('common.required'))}>
             <Radio.Group onChange={(e) => handleTypeChange(e.target.value)}>
               {typeOptions.map((option) => (
                 <Radio key={option.value} value={option.value}>
@@ -629,12 +619,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
           <Form.Item
             name="collector"
             label={t('node-manager.cloudregion.node.collector')}
-            rules={[
-              {
-                required: true,
-                message: t('common.required')
-              }
-            ]}
+            rules={required(t('common.required'))}
           >
             <Select
               showSearch
@@ -691,12 +676,7 @@ const CollectorModal = forwardRef<ModalRef, ModalSuccess>(
             <Form.Item
               name="version"
               label={t('node-manager.cloudregion.node.version')}
-              rules={[
-                {
-                  required: true,
-                  message: t('common.required')
-                }
-              ]}
+              rules={required(t('common.required'))}
             >
               <Select
                 showSearch

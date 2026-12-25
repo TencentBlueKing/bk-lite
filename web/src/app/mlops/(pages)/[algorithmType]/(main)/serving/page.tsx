@@ -1,4 +1,7 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useRef, useEffect } from "react";
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
@@ -61,24 +64,13 @@ const ServingPage = () => {
   const [tableData, setTableData] = useState<TableData[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [searchName, setSearchName] = useState<string>('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [selectedServing, setSelectedServing] = useState<TableData | null>(null);
 
   const columns: ColumnItem[] = [
-    {
-      title: t(`model-release.modelName`),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('model-release.modelVersion'),
-      dataIndex: 'model_version',
-      key: 'model_version',
+    tableColumn('name', t(`model-release.modelName`)),
+    tableColumn('model_version', t('model-release.modelVersion'), {
       width: 120,
       render: (_: unknown, record: TableData) => {
         const version = record.model_version;
@@ -87,11 +79,9 @@ const ServingPage = () => {
         }
         return <span>{`Version_${version}` || '--'}</span>;
       }
-    },
+    }),
     {
-      title: t(`mlops-common.containerStatus`),
-      dataIndex: 'container_info',
-      key: 'container_info',
+      ...tableColumn('container_info', t(`mlops-common.containerStatus`)),
       width: 80,
       render: (_, record) => {
         if (record.is_builtin) {
@@ -109,9 +99,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`mlops-common.port`),
-      dataIndex: 'port',
-      key: 'port',
+      ...tableColumn('port', t(`mlops-common.port`)),
       width: 80,
       render: (_, record) => {
         const port = record.container_info?.port || '';
@@ -154,9 +142,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t('mlops-common.organizations'),
-      dataIndex: 'team',
-      key: 'team',
+      ...tableColumn('team', t('mlops-common.organizations')),
       width: 180,
       render: (_, record: TableData) => {
         const organizationText = formatGroupNames(record.team, groupNameDirectory);
@@ -169,34 +155,22 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`common.actions`),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t(`common.actions`)),
       width: 240,
       fixed: 'right',
       render: (_, record: TableData) => {
         const { state } = record.container_info || {};
         return (
           <>
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</PermissionButton>
             {record.is_builtin ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             ) : (
             <>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             {state !== 'running' && state !== 'unknown' ?
-              <PermissionWrapper requiredPermissions={['Start']}>
-                <Button type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</Button>
-              </PermissionWrapper> :
-              <PermissionWrapper requiredPermissions={['Stop']}>
-                <Button type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Start" type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</PermissionButton> :
+              <PermissionButton permission="Stop" type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</PermissionButton>
             }
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
@@ -342,9 +316,7 @@ const ServingPage = () => {
             placeholder={t('model-release.searchText')}
             onSearch={onSearch}
           />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</PermissionButton>
           <PermissionWrapper requiredPermissions={['View']}>
             <ReloadOutlined onClick={onRefresh} />
           </PermissionWrapper>

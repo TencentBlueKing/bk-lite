@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { FolderOpenOutlined, SaveOutlined } from '@ant-design/icons';
 import { App, Button, Form, Input, Popconfirm, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -133,12 +134,9 @@ export function AtomConfigTemplateActions({
   };
 
   const columns: ColumnsType<AtomConfigTemplateRecord> = [
-    {
-      title: t('workflowOrchestration.editor.configTemplateName', '模板名称'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('workflowOrchestration.editor.configTemplateName', '模板名称'), {
       ellipsis: true,
-    },
+    }),
     {
       title: t('workflowOrchestration.editor.configTemplateUpdatedBy', '更新人'),
       key: 'updated_by',
@@ -146,13 +144,10 @@ export function AtomConfigTemplateActions({
       ellipsis: true,
       render: (_: unknown, template) => template.updated_by || template.created_by || '--',
     },
-    {
-      title: t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    tableColumn('updated_at', t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'), {
       width: 160,
       render: (value: string | null | undefined) => (value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--'),
-    },
+    }),
     {
       title: t('common.actions', '操作'),
       key: 'actions',

@@ -13,7 +13,7 @@ import type {
   NetworkNodeModel,
 } from '@/app/ops-analysis/types/networkTopology';
 import { useTranslation } from '@/utils/i18n';
-import { getIconUrl } from '@/app/cmdb/utils/common';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import { buildNetworkNodeClientId } from '../utils/networkTopologyUtils';
 
 const MODEL_TAG_ACCENTS: Record<string, string> = {

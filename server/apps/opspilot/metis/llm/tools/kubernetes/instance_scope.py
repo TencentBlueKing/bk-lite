@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
+from functools import wraps
+from inspect import signature
 
 from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes.connection import get_kubernetes_instances_from_configurable, resolve_kubernetes_instance
@@ -123,6 +126,26 @@ def prepare_point_instance(config: RunnableConfig | None, instance_name=None) ->
     if error:
         return None, error
     return bind_known_or_keep_bound(config, instance_name)
+
+
+def point_tool(func):
+    """注册单集群工具。先选定实例，失败时不进入工具或建立集群连接。"""
+    tool_signature = signature(func)
+
+    @wraps(func)
+    def wrapped(*args, **kwargs):
+        try:
+            bound = tool_signature.bind(*args, **kwargs)
+        except TypeError:
+            # 参数不匹配时由原函数签名抛出原生 TypeError，函数体不会执行。
+            return func(*args, **kwargs)
+        config, error = prepare_point_instance(bound.arguments.get("config"), bound.arguments.get("instance_name"))
+        if error:
+            return error
+        bound.arguments["config"] = config
+        return func(*bound.args, **bound.kwargs)
+
+    return tool()(wrapped)
 
 
 def scan_instances(config: RunnableConfig | None, instance_name=None) -> list[dict] | None:

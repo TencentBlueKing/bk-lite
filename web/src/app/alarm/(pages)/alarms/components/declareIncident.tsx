@@ -1,9 +1,10 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect } from 'react';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
-import PermissionWrapper from '@/components/permission';
-import { Form, Radio, Input, Select, message, Button } from 'antd';
+import { Form, Radio, Input, Select, message } from 'antd';
 import { useCommon } from '@/app/alarm/context/common';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { useTranslation } from '@/utils/i18n';
@@ -113,18 +114,16 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
 
   return (
     <>
-      <PermissionWrapper requiredPermissions={['Edit']}>
-        <Button
-          size={buttonSize}
-          color="danger"
-          type="dashed"
-          variant="solid"
-          disabled={rowData.length === 0}
-          onClick={handleDeclare}
-        >
-          {t('alarms.linkIncident')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit"
+        size={buttonSize}
+        color="danger"
+        type="dashed"
+        variant="solid"
+        disabled={rowData.length === 0}
+        onClick={handleDeclare}
+      >
+        {t('alarms.linkIncident')}
+      </PermissionButton>
       <OperateModal
         open={visible}
         title={t('alarms.linkIncident')}
@@ -153,19 +152,11 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
 
           {mode === 'create' ? (
             <>
-              <Form.Item
-                name="title"
-                label={t('alarms.title')}
-                rules={[{ required: true, message: t('common.inputTip') }]}
-              >
+              <Form.Item name="title" label={t('alarms.title')} rules={required(t('common.inputTip'))}>
                 <Input placeholder={t('common.inputTip')} />
               </Form.Item>
 
-              <Form.Item
-                name="level"
-                label={t('alarms.level')}
-                rules={[{ required: true, message: t('common.selectTip') }]}
-              >
+              <Form.Item name="level" label={t('alarms.level')} rules={required(t('common.selectTip'))}>
                 <Radio.Group>
                   {levelListIncident.map((item) => (
                     <Radio key={item.level_id} value={String(item.level_id)}>
@@ -175,11 +166,7 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
                 </Radio.Group>
               </Form.Item>
 
-              <Form.Item
-                name="assignee"
-                label={t('alarms.assignee')}
-                rules={[{ required: true, message: t('common.selectTip') }]}
-              >
+              <Form.Item name="assignee" label={t('alarms.assignee')} rules={required(t('common.selectTip'))}>
                 <Select
                   mode="multiple"
                   allowClear
@@ -195,11 +182,7 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
                 />
               </Form.Item>
 
-              <Form.Item
-                name="team"
-                label={t('incidents.team')}
-                rules={[{ required: true, message: t('incidents.teamRequired') }]}
-              >
+              <Form.Item name="team" label={t('incidents.team')} rules={required(t('incidents.teamRequired'))}>
                 <GroupTreeSelect
                   placeholder={t('incidents.selectTeam')}
                   multiple={true}
@@ -208,11 +191,7 @@ const DeclareModal: React.FC<DeclareModalProps> = ({
               </Form.Item>
             </>
           ) : (
-            <Form.Item
-              name="incidentId"
-              label={t('alarms.incident')}
-              rules={[{ required: true, message: t('common.selectTip') }]}
-            >
+            <Form.Item name="incidentId" label={t('alarms.incident')} rules={required(t('common.selectTip'))}>
               <Select
                 allowClear
                 showSearch

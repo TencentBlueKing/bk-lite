@@ -2,6 +2,7 @@
 
 import os
 
+from django.apps import apps
 from django.db.models import Q
 
 from apps.core.logger import job_logger as logger
@@ -49,7 +50,6 @@ from apps.job_mgmt.services.param_crypto import ParamCrypto
 from apps.job_mgmt.services.target_list_v2 import query_target_list_v2, target_page_size_max, visible_targets
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized, normalize_team
-from apps.node_mgmt.models import Node
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
 
@@ -460,6 +460,10 @@ def _manual_hits(visible, keyword, os_type, page_size, cursor):
 
 
 def _node_hits(visible, keyword, os_type, page_size, cursor):
+    if not apps.is_installed("apps.node_mgmt"):
+        return []
+    from apps.node_mgmt.models import Node
+
     queryset = Node.objects.filter(nodeorganization__organization__in=visible).distinct()
     if keyword:
         queryset = queryset.filter(Q(name__icontains=keyword) | Q(ip__icontains=keyword))

@@ -8,6 +8,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet, LanguageViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.models import LLMSkill, SkillChannel
 from apps.opspilot.serializers.skill_channel_serializer import SkillChannelSerializer
 from apps.opspilot.services.history_analysis import channel_types_field
@@ -46,20 +47,14 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
         current_team = get_current_team(request, "0")
         include_children = request.COOKIES.get("include_children", "0") == "1"
         if not helper.get_has_permission(request.user, skill, current_team, include_children=include_children):
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": user_message(request, "error.no_skill_channel_permission", "无权管理该智能体渠道", self.loader),
-                },
-                status=403,
-            )
+            return json_failure(user_message(request, "error.no_skill_channel_permission", "无权管理该智能体渠道", self.loader), status=403)
         return skill
 
     @HasPermission("skill_setting-View")
     def list(self, request, *args, **kwargs):
         skill_id = request.query_params.get("skill_id")
         if not skill_id:
-            return JsonResponse({"result": False, "message": "skill_id 必填"}, status=400)
+            return json_failure("skill_id 必填", status=400)
         managed = self._get_managed_skill(request, skill_id)
         if isinstance(managed, JsonResponse):
             return managed
@@ -71,7 +66,7 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
     def create(self, request, *args, **kwargs):
         skill_id = request.data.get("skill")
         if not skill_id:
-            return JsonResponse({"result": False, "message": "skill 必填"}, status=400)
+            return json_failure("skill 必填", status=400)
         managed = self._get_managed_skill(request, skill_id)
         if isinstance(managed, JsonResponse):
             return managed
@@ -144,11 +139,11 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
     def admin_conversations(self, request):
         skill_id = request.query_params.get("skill_id")
         if not skill_id:
-            return JsonResponse({"result": False, "message": "skill_id 必填"}, status=400)
+            return json_failure("skill_id 必填", status=400)
         try:
             skill_id_int = int(skill_id)
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "skill_id 无效"}, status=400)
+            return json_failure("skill_id 无效", status=400)
         managed = self._get_managed_skill(request, skill_id_int)
         if isinstance(managed, JsonResponse):
             return managed
@@ -172,9 +167,9 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
                 page_size=page_size,
             )
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "分页参数无效"}, status=400)
+            return json_failure("分页参数无效", status=400)
         except SkillChannelChatError as exc:
-            return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+            return json_failure(exc.message, status=exc.status)
         logger.info(
             "event=skill_admin_conversations_listed skill_id=%s channel_id=%s has_person=%s has_title=%s has_time=%s page=%s page_size=%s count=%s",
             skill_id_int,
@@ -193,11 +188,11 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
     def admin_conversation_messages(self, request):
         session_id = request.query_params.get("session_id") or ""
         if not session_id:
-            return JsonResponse({"result": False, "message": "session_id 必填"}, status=400)
+            return json_failure("session_id 必填", status=400)
         try:
             conversation = get_skill_conversation_for_admin(session_id=session_id)
         except SkillChannelChatError as exc:
-            return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+            return json_failure(exc.message, status=exc.status)
         managed = self._get_managed_skill(request, conversation.skill_id)
         if isinstance(managed, JsonResponse):
             return managed
@@ -205,7 +200,7 @@ class SkillChannelViewSet(HistoryAnalysisActions, LanguageViewSet):
             anchor = self._parse_optional_int(request.query_params.get("message_id"), "message_id")
             messages = serialize_skill_session_messages(conversation, from_message_id=anchor)
         except SkillChannelChatError as exc:
-            return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
+            return json_failure(exc.message, status=exc.status)
         logger.info(
             "event=skill_admin_conversation_messages_read skill_id=%s channel_id=%s session_id=%s",
             conversation.skill_id,

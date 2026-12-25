@@ -2,10 +2,12 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import execute_readonly_query, format_size, safe_json_dumps
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_current_database_info(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取当前连接的数据库信息
@@ -36,23 +38,19 @@ def get_current_database_info(config: RunnableConfig = None, instance_name: str 
         (SELECT string_agg(nspname, ', ') FROM pg_namespace WHERE nspname = ANY(current_schemas(false))) as search_path
     """
 
-    try:
-        result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+    result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
 
-        return safe_json_dumps(
-            {
-                "current_database": result["database_name"],
-                "current_user": result["username"],
-                "postgres_version": result["pg_version"],
-                "current_schema": result["current_schema"],
-                "search_path": result["search_path"],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "current_database": result["database_name"],
+        "current_user": result["username"],
+        "postgres_version": result["pg_version"],
+        "current_schema": result["current_schema"],
+        "search_path": result["search_path"],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def list_postgres_databases(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     列出所有数据库及其基本信息
@@ -98,19 +96,17 @@ def list_postgres_databases(config: RunnableConfig = None, instance_name: str = 
     ORDER BY pg_database_size(d.datname) DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化大小
-        for row in results:
-            row["size"] = format_size(row["size_bytes"])
+    # 格式化大小
+    for row in results:
+        row["size"] = format_size(row["size_bytes"])
 
-        return safe_json_dumps({"total_databases": len(results), "databases": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_databases": len(results), "databases": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def list_postgres_tables(
     database: str = None, schema_name: str = "public", config: RunnableConfig = None, instance_name: str = None, instance_id: str = None
 ):
@@ -157,21 +153,18 @@ def list_postgres_tables(
     ORDER BY pg_total_relation_size(quote_ident(t.schemaname)||'.'||quote_ident(t.tablename)) DESC;
     """
 
-    try:
-        results = execute_readonly_query(
-            query, params=(schema_name,), config=config, database=database, instance_name=instance_name, instance_id=instance_id
-        )
+    results = execute_readonly_query(
+        query, params=(schema_name,), config=config, database=database, instance_name=instance_name, instance_id=instance_id
+    )
 
-        # 格式化大小
-        for row in results:
-            row["total_size"] = format_size(row["total_size_bytes"])
-            row["table_size"] = format_size(row["table_size_bytes"])
-            row["indexes_size"] = format_size(row["indexes_size_bytes"])
-            row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
+    # 格式化大小
+    for row in results:
+        row["total_size"] = format_size(row["total_size_bytes"])
+        row["table_size"] = format_size(row["table_size_bytes"])
+        row["indexes_size"] = format_size(row["indexes_size_bytes"])
+        row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
 
-        return safe_json_dumps({"schema": schema_name, "database": database or "current", "total_tables": len(results), "tables": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"schema": schema_name, "database": database or "current", "total_tables": len(results), "tables": results}
 
 
 @tool()
@@ -256,6 +249,7 @@ def list_postgres_indexes(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def list_postgres_schemas(database: str = None, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     列出所有Schema
@@ -287,15 +281,13 @@ def list_postgres_schemas(database: str = None, config: RunnableConfig = None, i
     ORDER BY nspname;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, database=database, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, database=database, instance_name=instance_name, instance_id=instance_id)
 
-        return safe_json_dumps({"database": database or "current", "total_schemas": len(results), "schemas": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"database": database or "current", "total_schemas": len(results), "schemas": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_table_structure(table: str, schema_name: str = "public", config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取表结构详情
@@ -349,20 +341,18 @@ def get_table_structure(table: str, schema_name: str = "public", config: Runnabl
     WHERE tc.table_schema = %s AND tc.table_name = %s;
     """
 
-    try:
-        columns = execute_readonly_query(
-            columns_query, params=(schema_name, table), config=config, instance_name=instance_name, instance_id=instance_id
-        )
-        constraints = execute_readonly_query(
-            constraints_query, params=(schema_name, table), config=config, instance_name=instance_name, instance_id=instance_id
-        )
+    columns = execute_readonly_query(
+        columns_query, params=(schema_name, table), config=config, instance_name=instance_name, instance_id=instance_id
+    )
+    constraints = execute_readonly_query(
+        constraints_query, params=(schema_name, table), config=config, instance_name=instance_name, instance_id=instance_id
+    )
 
-        return safe_json_dumps({"schema": schema_name, "table": table, "columns": columns, "constraints": constraints})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"schema": schema_name, "table": table, "columns": columns, "constraints": constraints}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def list_postgres_extensions(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     列出已安装的PostgreSQL扩展
@@ -389,15 +379,13 @@ def list_postgres_extensions(config: RunnableConfig = None, instance_name: str =
     ORDER BY extname;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        return safe_json_dumps({"total_extensions": len(results), "extensions": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_extensions": len(results), "extensions": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def list_postgres_roles(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     列出数据库角色(用户)信息
@@ -431,19 +419,17 @@ def list_postgres_roles(config: RunnableConfig = None, instance_name: str = None
     ORDER BY rolname;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化日期
-        for row in results:
-            row["valid_until"] = str(row["valid_until"]) if row["valid_until"] else "No expiration"
+    # 格式化日期
+    for row in results:
+        row["valid_until"] = str(row["valid_until"]) if row["valid_until"] else "No expiration"
 
-        return safe_json_dumps({"total_roles": len(results), "roles": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_roles": len(results), "roles": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_database_config(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取数据库配置参数
@@ -484,9 +470,6 @@ def get_database_config(config: RunnableConfig = None, instance_name: str = None
     ORDER BY category, name;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        return safe_json_dumps({"total_settings": len(results), "settings": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_settings": len(results), "settings": results}

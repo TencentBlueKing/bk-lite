@@ -85,7 +85,6 @@ vi.mock('../updateConfig', () => ({ default: () => null }));
 vi.mock('../updateK8sConfig', () => ({ default: () => null }));
 vi.mock('../editInstance', () => ({ default: () => null }));
 vi.mock('../logExtractorDrawer', () => ({ default: () => null }));
-vi.mock('../reassignCollectorModal', () => ({ default: () => null }));
 
 vi.mock('@/components/custom-table', () => ({
   default: ({

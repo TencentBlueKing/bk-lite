@@ -69,7 +69,7 @@ def _load_policy_scan(monkeypatch):
         "apps.log.utils.log_group",
         LogGroupQueryBuilder=types.SimpleNamespace(build_query_with_groups=lambda query, groups: (query, [])),
     )
-    _install_module(monkeypatch, "apps.monitor.utils.system_mgmt_api", SystemMgmtUtils=object)
+    _install_module(monkeypatch, "apps.rpc.system_mgmt", SystemMgmt=object)
     _install_module(monkeypatch, "apps.core.logger", celery_logger=_fake_logger())
 
     module_path = SERVER_DIR / "apps" / "log" / "tasks" / "services" / "policy_scan.py"

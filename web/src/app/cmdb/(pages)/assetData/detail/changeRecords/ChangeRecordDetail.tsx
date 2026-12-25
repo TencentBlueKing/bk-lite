@@ -17,6 +17,75 @@ function snapshotInstName(data?: Record<string, unknown>): string {
   return typeof value === 'string' && value ? value : '';
 }
 
+const sectionTitle = (title: string) => (
+  <div className={styles.sectionTitle}>
+    <span className={styles.sectionBar} />
+    {title}
+  </div>
+);
+
+const infoItem = (label: string, value: React.ReactNode) => (
+  <>
+    <span className={styles.infoLabel}>{label}</span>
+    <span className={styles.infoValue}>{value}</span>
+  </>
+);
+
+function AttributeDiffTable({ rows, compact = false }: {
+  rows: ChangeRecordDiffRow[];
+  compact?: boolean;
+}) {
+  const { t } = useTranslation();
+  const text = 'whitespace-pre-wrap break-words';
+  const normal = 'text-[var(--color-text-1)]';
+  const removed = compact ? normal : 'text-[#F04438] line-through opacity-60';
+  const added = compact ? 'text-[#12B76A]' : 'font-medium text-[#12B76A]';
+  const unchanged = compact ? normal : 'font-normal text-[var(--color-text-1)]';
+  const valueCell = (value: string, tone: string) => compact ? (
+    <td><span className={`${text} ${tone}`}>{value}</span></td>
+  ) : (
+    <td className={`${text} ${tone}`}>{value}</td>
+  );
+
+  return (
+    <div className="overflow-x-auto">
+      <table className={styles.diffTable}>
+        <thead>
+          <tr>
+            <th className="w-[22%]">{compact ? null : t('Model.attribute')}</th>
+            <th>{t('Model.beforeTheChange')}</th>
+            <th>{t('Model.afterTheChange')}</th>
+            <th>{t('Model.changeRecord.current')}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.attrId}>
+              <td className={styles.attrCell}>{row.attr}</td>
+              {row.table ? (
+                <td colSpan={3} className="p-2">
+                  <TableFieldDiffView diff={row.table} compact={compact} />
+                </td>
+              ) : (
+                <>
+                  <td className={`${text} ${row.changed ? removed : normal}`}>
+                    {row.before}
+                  </td>
+                  {valueCell(row.after, row.changed ? added : unchanged)}
+                  {valueCell(row.current, row.currentDiff
+                    ? 'font-medium text-[#F79009]'
+                    : 'font-normal text-[var(--color-text-1)]'
+                  )}
+                </>
+              )}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function ChangeRecordDetail({
   record,
   diffRows,
@@ -53,6 +122,16 @@ export function ChangeRecordDetail({
 
   const instName =
     snapshotInstName(record.after_data) || snapshotInstName(record.before_data);
+
+  const adding = relationInfo?.kind === 'add';
+  const relationMarker = (
+    <span className={`font-semibold ${adding ? 'text-[#12B76A]' : 'text-[#F04438]'}`}>
+      {adding ? '+' : '−'}
+    </span>
+  );
+  const relationLabel = relationInfo && (adding
+    ? t('Model.changeRecord.addRelation')
+    : t('Model.changeRecord.removeRelation'));
 
   return (
     <>
@@ -126,127 +205,34 @@ export function ChangeRecordDetail({
         {activeTab === 'summary' && (
           <>
             <div className={styles.section}>
-              <div className={styles.sectionTitle}>
-                <span className={styles.sectionBar} />
-                {t('Model.baseInfo')}
-              </div>
+              {sectionTitle(t('Model.baseInfo'))}
               <div className={styles.infoGrid}>
-                <span className={styles.infoLabel}>
-                  {t('Model.changeRecord.changeObject')}
-                </span>
-                <span className={styles.infoValue}>
-                  {localizedModelObject(t, record.model_object) || showModelName(record.model_id)}
-                  {instName ? ` / ${instName}` : ''}
-                </span>
-                <span className={styles.infoLabel}>
-                  {t('Model.changeRecord.changeType')}
-                </span>
-                <span className={styles.infoValue}>
-                  {scenarioLabel(record.scenario)}
-                </span>
-                <span className={styles.infoLabel}>
-                  {t('Model.changeRecord.operatorLabel')}
-                </span>
-                <span className={styles.infoValue}>{record.operator}</span>
-                <span className={styles.infoLabel}>
-                  {t('Model.changeRecord.changeTime')}
-                </span>
-                <span className={styles.infoValue}>{record.created_at}</span>
-                {record.message ? (
+                {infoItem(t('Model.changeRecord.changeObject'), (
                   <>
-                    <span className={styles.infoLabel}>
-                      {t('Model.changeRecord.message')}
-                    </span>
-                    <span className={styles.infoValue}>{record.message}</span>
+                    {localizedModelObject(t, record.model_object) || showModelName(record.model_id)}
+                    {instName ? ` / ${instName}` : ''}
                   </>
-                ) : null}
+                ))}
+                {infoItem(t('Model.changeRecord.changeType'), scenarioLabel(record.scenario))}
+                {infoItem(t('Model.changeRecord.operatorLabel'), record.operator)}
+                {infoItem(t('Model.changeRecord.changeTime'), record.created_at)}
+                {record.message ? infoItem(t('Model.changeRecord.message'), record.message) : null}
               </div>
             </div>
 
             {record.label === 'instance' && diffRows.length > 0 ? (
               <div className={styles.section}>
-                <div className={styles.sectionTitle}>
-                  <span className={styles.sectionBar} />
-                  {t('Model.changeRecord.changeSummary')}
-                </div>
-                <div className="overflow-x-auto">
-                  <table className={styles.diffTable}>
-                    <thead>
-                      <tr>
-                        <th className="w-[22%]" />
-                        <th>{t('Model.beforeTheChange')}</th>
-                        <th>{t('Model.afterTheChange')}</th>
-                        <th>{t('Model.changeRecord.current')}</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {diffRows.map((row) =>
-                        row.table ? (
-                          <tr key={row.attrId}>
-                            <td className={styles.attrCell}>{row.attr}</td>
-                            <td colSpan={3} className="p-2">
-                              <TableFieldDiffView diff={row.table} compact />
-                            </td>
-                          </tr>
-                        ) : (
-                          <tr key={row.attrId}>
-                            <td className={styles.attrCell}>{row.attr}</td>
-                            <td className="whitespace-pre-wrap break-words text-[var(--color-text-1)]">
-                              {row.before}
-                            </td>
-                            <td>
-                              <span
-                                className={`whitespace-pre-wrap break-words ${
-                                  row.changed
-                                    ? 'text-[#12B76A]'
-                                    : 'text-[var(--color-text-1)]'
-                                }`}
-                              >
-                                {row.after}
-                              </span>
-                            </td>
-                            <td>
-                              <span
-                                className={`whitespace-pre-wrap break-words ${
-                                  row.currentDiff
-                                    ? 'font-medium text-[#F79009]'
-                                    : 'font-normal text-[var(--color-text-1)]'
-                                }`}
-                              >
-                                {row.current}
-                              </span>
-                            </td>
-                          </tr>
-                        ),
-                      )}
-                    </tbody>
-                  </table>
-                </div>
+                {sectionTitle(t('Model.changeRecord.changeSummary'))}
+                <AttributeDiffTable rows={diffRows} compact />
               </div>
             ) : null}
 
             {relationInfo ? (
               <div className={styles.section}>
-                <div className={styles.sectionTitle}>
-                  <span className={styles.sectionBar} />
-                  {t('Model.changeRecord.relationSummary')}
-                </div>
+                {sectionTitle(t('Model.changeRecord.relationSummary'))}
                 <div className={styles.relationBox}>
-                  <span
-                    className={`font-semibold ${
-                      relationInfo.kind === 'add'
-                        ? 'text-[#12B76A]'
-                        : 'text-[#F04438]'
-                    }`}
-                  >
-                    {relationInfo.kind === 'add' ? '+' : '−'}
-                  </span>
-                  <span className="font-medium">
-                    {relationInfo.kind === 'add'
-                      ? t('Model.changeRecord.addRelation')
-                      : t('Model.changeRecord.removeRelation')}
-                    ：
-                  </span>
+                  {relationMarker}
+                  <span className="font-medium">{relationLabel}：</span>
                   <span className="text-[var(--color-primary)]">
                     {relationInfo.dst}
                   </span>
@@ -256,10 +242,7 @@ export function ChangeRecordDetail({
 
             {diffRows.length === 0 && !relationInfo ? (
               <div className={styles.section}>
-                <div className={styles.sectionTitle}>
-                  <span className={styles.sectionBar} />
-                  {t('Model.changeRecord.changeSummary')}
-                </div>
+                {sectionTitle(t('Model.changeRecord.changeSummary'))}
                 <div className={styles.emptyTip}>
                   {t('Model.changeRecord.noChangeContent')}
                 </div>
@@ -270,66 +253,9 @@ export function ChangeRecordDetail({
 
         {activeTab === 'attr_diff' && (
           <>
-            <div className={styles.sectionTitle}>
-              <span className={styles.sectionBar} />
-              {t('Model.changeRecord.attrCompare')}
-            </div>
+            {sectionTitle(t('Model.changeRecord.attrCompare'))}
             {diffRows.length > 0 ? (
-              <div className="overflow-x-auto">
-                <table className={styles.diffTable}>
-                  <thead>
-                    <tr>
-                      <th className="w-[22%]">{t('Model.attribute')}</th>
-                      <th>{t('Model.beforeTheChange')}</th>
-                      <th>{t('Model.afterTheChange')}</th>
-                      <th>{t('Model.changeRecord.current')}</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {diffRows.map((row) =>
-                      row.table ? (
-                        <tr key={row.attrId}>
-                          <td className={styles.attrCell}>{row.attr}</td>
-                          <td colSpan={3} className="p-2">
-                            <TableFieldDiffView diff={row.table} />
-                          </td>
-                        </tr>
-                      ) : (
-                        <tr key={row.attrId}>
-                          <td className={styles.attrCell}>{row.attr}</td>
-                          <td
-                            className={`whitespace-pre-wrap break-words ${
-                              row.changed
-                                ? 'text-[#F04438] line-through opacity-60'
-                                : 'text-[var(--color-text-1)]'
-                            }`}
-                          >
-                            {row.before}
-                          </td>
-                          <td
-                            className={`whitespace-pre-wrap break-words ${
-                              row.changed
-                                ? 'font-medium text-[#12B76A]'
-                                : 'font-normal text-[var(--color-text-1)]'
-                            }`}
-                          >
-                            {row.after}
-                          </td>
-                          <td
-                            className={`whitespace-pre-wrap break-words ${
-                              row.currentDiff
-                                ? 'font-medium text-[#F79009]'
-                                : 'font-normal text-[var(--color-text-1)]'
-                            }`}
-                          >
-                            {row.current}
-                          </td>
-                        </tr>
-                      ),
-                    )}
-                  </tbody>
-                </table>
-              </div>
+              <AttributeDiffTable rows={diffRows} />
             ) : (
               <div className={styles.emptyTip}>
                 {t('Model.changeRecord.noAttrDiff')}
@@ -340,28 +266,13 @@ export function ChangeRecordDetail({
 
         {activeTab === 'relation_diff' && (
           <>
-            <div className={styles.sectionTitle}>
-              <span className={styles.sectionBar} />
-              {t('Model.changeRecord.relationCompare')}
-            </div>
+            {sectionTitle(t('Model.changeRecord.relationCompare'))}
             {relationInfo ? (
               <div className={styles.relationBox}>
                 <div>
                   <div className="mb-2 flex items-center gap-2">
-                    <span
-                      className={`font-semibold ${
-                        relationInfo.kind === 'add'
-                          ? 'text-[#12B76A]'
-                          : 'text-[#F04438]'
-                      }`}
-                    >
-                      {relationInfo.kind === 'add' ? '+' : '−'}
-                    </span>
-                    <span>
-                      {relationInfo.kind === 'add'
-                        ? t('Model.changeRecord.addRelation')
-                        : t('Model.changeRecord.removeRelation')}
-                    </span>
+                    {relationMarker}
+                    <span>{relationLabel}</span>
                   </div>
                   <div className="ml-5 text-[var(--color-text-2)]">
                     {relationInfo.src} → {relationInfo.dst}

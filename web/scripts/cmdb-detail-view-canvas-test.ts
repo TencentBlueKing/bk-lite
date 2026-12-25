@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { startAlignTranslateX } from '../src/app/cmdb/components/networkTopology/x6FitView';
+import { startAlignTranslateX } from '../src/components/network-topology/x6FitView';
 import {
   CANVAS_PAD_X,
   LAYOUT_NODE,

@@ -24,6 +24,7 @@ import {
 } from '@ant-design/icons';
 import DOMPurify from 'dompurify';
 import MarkdownIt from 'markdown-it';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import { useTranslation } from '@/utils/i18n';
 import { useWikiApi } from '@/app/opspilot/api/wiki';
 import { useImeEnterGuard } from '@/app/opspilot/utils/imeKeyboard';
@@ -205,16 +206,12 @@ const MessageList: React.FC<{
               {!!m.citations?.length && <WikiCitations citations={m.citations} content={m.text} />}
               {m.role === 'bot' && m.saveable && !m.streaming && (
                 <div className="mt-2 flex justify-end">
-                  <Tooltip title={t('wiki.saveAnswerToWiki')}>
-                    <Button
-                      type="text"
-                      size="small"
-                      icon={<SaveOutlined />}
-                      aria-label={t('wiki.saveAnswerToWiki')}
-                      disabled={m.saved}
-                      onClick={() => onSave(m)}
-                    />
-                  </Tooltip>
+                  <TooltipIconButton
+                    label={t('wiki.saveAnswerToWiki')}
+                    icon={<SaveOutlined />}
+                    disabled={m.saved}
+                    onClick={() => onSave(m)}
+                  />
                 </div>
               )}
             </div>

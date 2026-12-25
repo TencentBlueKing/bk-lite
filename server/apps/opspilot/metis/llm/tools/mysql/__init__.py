@@ -11,17 +11,13 @@
 - connection: 多实例连接管理
 """
 
-# 工具集构造参数元数据
-CONSTRUCTOR_PARAMS = [
-    {"name": "mysql_instances", "type": "string", "required": False, "description": "MySQL多实例JSON配置"},
-    {"name": "mysql_default_instance_id", "type": "string", "required": False, "description": "默认MySQL实例ID"},
-]
 
-# 性能分析工具
-from apps.opspilot.metis.llm.tools.mysql.analysis import analyze_buffer_pool_usage, analyze_query_patterns, analyze_table_statistics  # noqa: E402
-
-# 故障诊断工具
-from apps.opspilot.metis.llm.tools.mysql.diagnostics import (  # noqa: E402
+from .analysis import (
+    analyze_buffer_pool_usage,
+    analyze_query_patterns,
+    analyze_table_statistics,
+)
+from .diagnostics import (
     check_database_health,
     check_replication_lag,
     diagnose_connection_issues,
@@ -30,18 +26,14 @@ from apps.opspilot.metis.llm.tools.mysql.diagnostics import (  # noqa: E402
     diagnose_slow_queries,
     get_failed_queries,
 )
-
-# 动态SQL查询工具
-from apps.opspilot.metis.llm.tools.mysql.dynamic import (  # noqa: E402
+from .dynamic import (
     execute_safe_select,
     explain_query_plan,
     get_sample_data,
     get_table_schema_details,
     search_tables_by_keyword,
 )
-
-# 监控指标采集工具
-from apps.opspilot.metis.llm.tools.mysql.monitoring import (  # noqa: E402
+from .monitoring import (
     check_binary_log_status,
     check_database_size_growth,
     check_replication_status,
@@ -51,17 +43,13 @@ from apps.opspilot.metis.llm.tools.mysql.monitoring import (  # noqa: E402
     get_processlist,
     get_table_metrics,
 )
-
-# 优化建议工具
-from apps.opspilot.metis.llm.tools.mysql.optimization import (  # noqa: E402
+from .optimization import (
     check_configuration_tuning,
     check_table_fragmentation,
     check_unused_indexes,
     recommend_index_optimization,
 )
-
-# 基础资源查询工具
-from apps.opspilot.metis.llm.tools.mysql.resources import (  # noqa: E402
+from .resources import (
     get_current_database_info,
     get_database_config,
     get_table_structure,
@@ -71,9 +59,7 @@ from apps.opspilot.metis.llm.tools.mysql.resources import (  # noqa: E402
     list_mysql_tables,
     list_mysql_users,
 )
-
-# 通用工具函数
-from apps.opspilot.metis.llm.tools.mysql.utils import (  # noqa: E402
+from .utils import (
     calculate_percentage,
     format_duration,
     format_size,
@@ -82,10 +68,13 @@ from apps.opspilot.metis.llm.tools.mysql.utils import (  # noqa: E402
     safe_json_dumps,
 )
 
+CONSTRUCTOR_PARAMS = [
+    {"name": "mysql_instances", "type": "string", "required": False, "description": "MySQL多实例JSON配置"},
+    {"name": "mysql_default_instance_id", "type": "string", "required": False, "description": "默认MySQL实例ID"},
+]
+
 __all__ = [
-    # 构造参数
     "CONSTRUCTOR_PARAMS",
-    # 基础资源查询工具
     "get_current_database_info",
     "list_mysql_databases",
     "list_mysql_tables",
@@ -94,13 +83,11 @@ __all__ = [
     "get_table_structure",
     "list_mysql_users",
     "get_database_config",
-    # 动态SQL查询工具
     "get_table_schema_details",
     "search_tables_by_keyword",
     "execute_safe_select",
     "explain_query_plan",
     "get_sample_data",
-    # 故障诊断工具
     "diagnose_slow_queries",
     "diagnose_lock_conflicts",
     "diagnose_connection_issues",
@@ -108,7 +95,6 @@ __all__ = [
     "check_replication_lag",
     "diagnose_deadlocks",
     "get_failed_queries",
-    # 监控指标采集工具
     "get_database_metrics",
     "get_table_metrics",
     "get_innodb_stats",
@@ -117,16 +103,13 @@ __all__ = [
     "check_replication_status",
     "get_processlist",
     "check_database_size_growth",
-    # 优化建议工具
     "check_unused_indexes",
     "recommend_index_optimization",
     "check_table_fragmentation",
     "check_configuration_tuning",
-    # 性能分析工具
     "analyze_buffer_pool_usage",
     "analyze_query_patterns",
     "analyze_table_statistics",
-    # 通用工具函数
     "prepare_context",
     "format_size",
     "format_duration",

@@ -1,11 +1,13 @@
+from django.apps import apps
 from django.db import IntegrityError
 from rest_framework import mixins, status
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
-from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
+from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import node_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
@@ -18,15 +20,16 @@ from apps.node_mgmt.services.collector_release.errors import PACK_TOO_LARGE, iss
 from apps.node_mgmt.services.collector_release.service import CollectorReleaseService
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.utils.package_permission import require_package_write_permission
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 
 def _build_actor_context_optional(request):
+    if not apps.is_installed("apps.monitor"):
+        return None
     try:
-        from apps.monitor.views.node_mgmt import _build_actor_context
+        from apps.monitor.utils.actor_context import build_actor_context
 
-        return _build_actor_context(request)
+        return build_actor_context(request)
     except Exception:
         logger.exception("event=collect_config_stale_count_failed failed_stage=actor_context error_type=count_error")
         return None
@@ -66,7 +69,7 @@ class PackageMgmtView(
         self.perform_destroy(obj)
         log_node(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除安装包",
             target_type="package",
             target_id=package_id,
@@ -152,23 +155,13 @@ class PackageMgmtView(
         except (TypeError, ValueError):
             content_length = 0
         if content_length > C.MAX_COMPRESSED_BYTES:
-            return WebUtils.response_success(
-                {
-                    "token": "",
-                    "has_errors": True,
-                    "issues": [
-                        issue(
-                            PACK_TOO_LARGE,
-                            f"压缩包超过上限 {C.MAX_COMPRESSED_BYTES // (1024 * 1024)}MB，当前请求约 {content_length / (1024 * 1024):.1f}MB。",
-                            hint="这通常是网关或上传限制，请去掉部分架构后再导入。",
-                            details={"size": content_length, "limit": C.MAX_COMPRESSED_BYTES},
-                        ).to_dict()
-                    ],
-                    "requires_confirm": [],
-                    "keep_local_slots": [],
-                    "pack": None,
-                }
+            error = issue(
+                PACK_TOO_LARGE,
+                f"压缩包超过上限 {C.MAX_COMPRESSED_BYTES // (1024 * 1024)}MB，当前请求约 {content_length / (1024 * 1024):.1f}MB。",
+                hint="这通常是网关或上传限制，请去掉部分架构后再导入。",
+                details={"size": content_length, "limit": C.MAX_COMPRESSED_BYTES},
             )
+            return WebUtils.response_success(CollectorReleaseService.rejected_preview(error))
         uploaded_file = request.FILES.get("file")
         if not uploaded_file:
             return WebUtils.response_error(error_message="请上传文件")
@@ -184,11 +177,9 @@ class PackageMgmtView(
             return WebUtils.response_error(error_message="缺少 preview token")
         try:
             result = CollectorReleaseService.apply(token, confirms, actor_context=_build_actor_context_optional(request))
-        except ValidationAppException as exc:
-            return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
         except BaseAppException as exc:
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
-        log_node(request, OperationLog.ACTION_EXECUTE, "应用安装包发布", target_type="collector_release", detail={})
+        log_node(request, OperationAction.EXECUTE, "应用安装包发布", target_type="collector_release", detail={})
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/discard")
@@ -198,7 +189,7 @@ class PackageMgmtView(
         if not token:
             return WebUtils.response_error(error_message="缺少 preview token")
         result = CollectorReleaseService.discard_staging(token)
-        log_node(request, OperationLog.ACTION_EXECUTE, "丢弃安装包发布", target_type="collector_release", detail={})
+        log_node(request, OperationAction.EXECUTE, "丢弃安装包发布", target_type="collector_release", detail={})
         return WebUtils.response_success(result)
 
     @action(detail=False, methods=["post"], url_path="release/restore")
@@ -216,7 +207,7 @@ class PackageMgmtView(
             return WebUtils.response_error(response_data=exc.data or {}, error_message=exc.message)
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "恢复安装包发布",
             target_type="collector",
             target_id=collector,
@@ -230,7 +221,7 @@ def _package_created(request, payload):
     data = payload if isinstance(payload, dict) else {}
     log_node(
         request,
-        OperationLog.ACTION_CREATE,
+        OperationAction.CREATE,
         "新增安装包",
         target_type="package",
         target_id=data.get("id") or "",

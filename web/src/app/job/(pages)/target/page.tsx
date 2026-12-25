@@ -1,5 +1,9 @@
 'use client';
 
+
+import { createPagination } from '@/utils/pagination';
+import { required } from '@/utils/formRules';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import {
   Button,
@@ -14,17 +18,16 @@ import {
   Alert,
   Upload,
   InputNumber,
-  Modal,
   Typography,
 } from 'antd';
-import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined, CloudUploadOutlined, DownloadOutlined } from '@ant-design/icons';
+import { PlusOutlined, InboxOutlined, CloseOutlined, DownOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import useBatchSelection from '@/app/job/components/use-batch-selection';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useJobApi from '@/app/job/api';
-import useCloudRegionApi from '@/app/node-manager/api/useCloudRegionApi';
+import { listCloudRegions } from '@/app/module-link/cloudRegions';
 import type { TablePaginationConfig, UploadFile } from 'antd';
 import { useUserInfoContext } from '@/context/userInfo';
 import usePermissions from '@/hooks/usePermissions';
@@ -38,7 +41,7 @@ import TopSection from '@/components/top-section';
 import Password from '@/components/password';
 import OrganizationTags, { getOrganizationColumnWidth } from '@/app/job/components/organization-tags';
 import Permission from '@/components/permission';
-import ImportFileModalShell from '@/components/import-file-modal-shell';
+import TargetImportModal from '@/components/target-import-modal';
 
 const { Dragger } = Upload;
 const TARGET_DATA_COLUMN_COUNT = 8;
@@ -75,7 +78,7 @@ const TargetPage = () => {
 
 const TargetWorkspace = () => {
   const { t } = useTranslation();
-  const { isLoading: isApiLoading } = useApiClient();
+  const { get, isLoading: isApiLoading } = useApiClient();
   const {
     getTargetList,
     getTargetSelectionIds,
@@ -88,7 +91,6 @@ const TargetWorkspace = () => {
     downloadTargetImportTemplate,
     importTargets,
   } = useJobApi();
-  const { getCloudList } = useCloudRegionApi();
 
   const [form] = Form.useForm<TargetEditor>();
   const [data, setData] = useState<Target[]>([]);
@@ -101,13 +103,10 @@ const TargetWorkspace = () => {
   const canAdd = hasPermission(['Add']);
   const canEdit = hasPermission(['Edit']);
   const canDelete = hasPermission(['Delete']);
+  const [importOpen, setImportOpen] = useState(false);
   const canImport = canAdd || canEdit;
   const canSelect = canEdit || canDelete;
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   const { selectedIds, selectingAll, selectionVersion, clearSelection, removeFromSelection, rowSelection } = useBatchSelection({
     resource: 'target',
@@ -120,14 +119,6 @@ const TargetWorkspace = () => {
   const batchDisabled = !canSelect || !selectedIds.length || loading || selectingAll;
 
   const [modalOpen, setModalOpen] = useState(false);
-  const [importOpen, setImportOpen] = useState(false);
-  const [importFile, setImportFile] = useState<File | null>(null);
-  const [importLoading, setImportLoading] = useState(false);
-  const [importResult, setImportResult] = useState<{
-    created: Array<{ row: number; id: number; name: string }>;
-    updated: Array<{ row: number; id: number; name: string }>;
-    failed: Array<{ row: number; reason: string; values?: string[] }>;
-  } | null>(null);
   const [modalType, setModalType] = useState<'add' | 'edit'>('add');
   const [editingTarget, setEditingTarget] = useState<Target | null>(null);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -199,7 +190,7 @@ const TargetWorkspace = () => {
 
   const fetchCloudRegions = useCallback(async () => {
     try {
-      const res = await getCloudList();
+      const res = await listCloudRegions(get);
       setCloudRegions(Array.isArray(res) ? res : []);
     } catch {
       // error handled by interceptor
@@ -276,62 +267,6 @@ const TargetWorkspace = () => {
 
   const handleTableChange = (pag: TablePaginationConfig) => {
     setPagination(prev => ({ ...prev, current: pag.current ?? 1, pageSize: pag.pageSize ?? prev.pageSize }));
-  };
-
-  const saveBlob = (blob: Blob, filename: string) => {
-    const url = window.URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = filename;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
-  };
-
-  const handleDownloadTemplate = async () => {
-    try {
-      const blob = await downloadTargetImportTemplate();
-      saveBlob(blob, '目标导入模板.xlsx');
-    } catch {
-      // error handled by interceptor
-    }
-  };
-
-  const handleImportTargets = async () => {
-    if (!importFile) return;
-    setImportLoading(true);
-    try {
-      const result = await importTargets(importFile);
-      setImportOpen(false);
-      setImportFile(null);
-      setImportResult(result);
-      if (result.created.length || result.updated.length) {
-        void fetchData();
-      }
-    } catch {
-      // error handled by interceptor
-    } finally {
-      setImportLoading(false);
-    }
-  };
-
-  const handleDownloadFailures = async () => {
-    if (!importResult?.failed.length) return;
-    const ExcelJS = await import('exceljs');
-    const workbook = new ExcelJS.Workbook();
-    const sheet = workbook.addWorksheet('目标');
-    sheet.addRow([...TARGET_IMPORT_HEADERS, '失败原因']);
-    importResult.failed.forEach((item) => {
-      const values = [...(item.values || [])];
-      while (values.length < TARGET_IMPORT_HEADERS.length) values.push('');
-      sheet.addRow([...values.slice(0, TARGET_IMPORT_HEADERS.length), item.reason]);
-    });
-    const buffer = await workbook.xlsx.writeBuffer();
-    saveBlob(
-      new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
-      '目标导入失败明细.xlsx',
-    );
   };
 
   const getDriverSelectOptions = () => {
@@ -526,52 +461,31 @@ const TargetWorkspace = () => {
   const organizationColumnWidth = getOrganizationColumnWidth(data, targetDataColumnWidth);
 
   const columns: ColumnItem[] = [
-    {
-      title: t('job.targetNumber'),
-      dataIndex: 'id',
-      key: 'id',
+    tableColumn('id', t('job.targetNumber'), {
       width: targetDataColumnWidth,
       render: (value: number) => <Typography.Text copyable>{value}</Typography.Text>,
-    },
-    {
-      title: t('job.targetName'),
-      dataIndex: 'name',
-      key: 'name',
+    }),
+    tableColumn('name', t('job.targetName'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.ipAddress'),
-      dataIndex: 'ip',
-      key: 'ip',
+    }),
+    tableColumn('ip', t('job.ipAddress'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.cloudRegion'),
-      dataIndex: 'cloud_region_name',
-      key: 'cloud_region_name',
+    }),
+    tableColumn('cloud_region_name', t('job.cloudRegion'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.osType'),
-      dataIndex: 'os_type_display',
-      key: 'os_type_display',
+    }),
+    tableColumn('os_type_display', t('job.osType'), {
       width: targetDataColumnWidth,
-    },
-    {
-      title: t('job.currentDriver'),
-      dataIndex: 'driver',
-      key: 'driver',
+    }),
+    tableColumn('driver', t('job.currentDriver'), {
       width: targetDataColumnWidth,
       render: (_: unknown, record: Target) => (
         <span style={{ color: getDriverColor(record.driver) }}>
           {record.driver_display || record.driver}
         </span>
       ),
-    },
-    {
-      title: t('job.credential'),
-      dataIndex: 'credential',
-      key: 'credential',
+    }),
+    tableColumn('credential', t('job.credential'), {
       width: targetDataColumnWidth,
       render: (_: unknown, record: Target) => {
         if (record.credential_source === 'credential') {
@@ -592,18 +506,12 @@ const TargetWorkspace = () => {
           </Tag>
         );
       },
-    },
-    {
-      title: t('job.organization'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    }),
+    tableColumn('team_name', t('job.organization'), {
       width: organizationColumnWidth,
       render: (_: unknown, record: Target) => <OrganizationTags names={record.team_name} />,
-    },
-    {
-      title: t('job.operation'),
-      dataIndex: 'action',
-      key: 'action',
+    }),
+    tableColumn('action', t('job.operation'), {
       width: TARGET_ACTION_COLUMN_WIDTH,
       fixed: 'right',
       render: (_: unknown, record: Target) => (
@@ -632,7 +540,7 @@ const TargetWorkspace = () => {
           </Permission>
         </div>
       ),
-    },
+    }),
   ];
 
   return (
@@ -679,7 +587,7 @@ const TargetWorkspace = () => {
                 </Button>
               </Dropdown>
               {canImport && (
-                <Button onClick={() => { setImportFile(null); setImportOpen(true); }}>
+                <Button onClick={() => setImportOpen(true)}>
                   {t('job.importTargets')}
                 </Button>
               )}
@@ -752,30 +660,18 @@ const TargetWorkspace = () => {
             </span>
           </div>
 
-          <Form.Item
-            name="name"
-            label={t('job.targetName')}
-            rules={[{ required: true, message: t('job.targetNamePlaceholder') }]}
-          >
+          <Form.Item name="name" label={t('job.targetName')} rules={required(t('job.targetNamePlaceholder'))}>
             <Input placeholder={t('job.targetNamePlaceholder')} />
           </Form.Item>
 
-          <Form.Item
-            name="os_type"
-            label={t('job.operatingSystem')}
-            rules={[{ required: true }]}
-          >
+          <Form.Item name="os_type" label={t('job.operatingSystem')} rules={required()}>
             <Radio.Group onChange={() => form.setFieldValue('credentialChoice', MANUAL)}>
               <Radio value="linux">{t('job.linux')}</Radio>
               <Radio value="windows">{t('job.windows')}</Radio>
             </Radio.Group>
           </Form.Item>
 
-          <Form.Item
-            name="cloud_region_id"
-            label={t('job.cloudRegion')}
-            rules={[{ required: true, message: t('job.selectCloudRegion') }]}
-          >
+          <Form.Item name="cloud_region_id" label={t('job.cloudRegion')} rules={required(t('job.selectCloudRegion'))}>
             <Select
               placeholder={t('job.selectCloudRegion')}
               options={cloudRegions.map((r) => ({
@@ -785,19 +681,11 @@ const TargetWorkspace = () => {
             />
           </Form.Item>
 
-          <Form.Item
-            name="ip"
-            label={t('job.ipAddress')}
-            rules={[{ required: true, message: t('job.ipPlaceholder') }]}
-          >
+          <Form.Item name="ip" label={t('job.ipAddress')} rules={required(t('job.ipPlaceholder'))}>
             <Input placeholder={t('job.ipPlaceholder')} />
           </Form.Item>
 
-          <Form.Item
-            name="team"
-            label={t('job.organization')}
-            rules={[{ required: true, message: t('job.organizationPlaceholder') }]}
-          >
+          <Form.Item name="team" label={t('job.organization')} rules={required(t('job.organizationPlaceholder'))}>
             <GroupTreeSelect multiple placeholder={t('job.organizationPlaceholder')} />
           </Form.Item>
 
@@ -809,11 +697,7 @@ const TargetWorkspace = () => {
             </span>
           </div>
 
-          <Form.Item
-            name="driver"
-            label={t('job.executionDriver')}
-            rules={[{ required: true }]}
-          >
+          <Form.Item name="driver" label={t('job.executionDriver')} rules={required()}>
             <Select
               placeholder={t('job.selectDriver')}
               options={getDriverSelectOptions()}
@@ -859,37 +743,21 @@ const TargetWorkspace = () => {
 
           {osType === 'windows' ? (
             <>
-              <Form.Item
-                name="winrm_scheme"
-                label={t('job.protocol')}
-                rules={[{ required: true }]}
-              >
+              <Form.Item name="winrm_scheme" label={t('job.protocol')} rules={required()}>
                 <Select options={winrmSchemeOptions} onChange={handleWinrmSchemeChange} />
               </Form.Item>
 
-              <Form.Item
-                name="winrm_port"
-                label={t('job.port')}
-                rules={[{ required: true }]}
-              >
+              <Form.Item name="winrm_port" label={t('job.port')} rules={required()}>
                 <InputNumber min={1} max={65535} className="w-full" />
               </Form.Item>
 
               {manual && (
                 <>
-                  <Form.Item
-                    name="winrm_user"
-                    label={t('job.username')}
-                    rules={[{ required: true }]}
-                  >
+                  <Form.Item name="winrm_user" label={t('job.username')} rules={required()}>
                     <Input />
                   </Form.Item>
 
-                  <Form.Item
-                    name="winrm_password"
-                    label={t('job.password')}
-                    rules={[{ required: true, message: t('job.passwordPlaceholder') }]}
-                  >
+                  <Form.Item name="winrm_password" label={t('job.password')} rules={required(t('job.passwordPlaceholder'))}>
                     <Password
                       key={`winrm-password-${winrmPasswordVersion}`}
                       placeholder={t('job.passwordPlaceholder')}
@@ -926,11 +794,7 @@ const TargetWorkspace = () => {
 
               {manual && (
                 <>
-                  <Form.Item
-                    name="ssh_user"
-                    label={t('job.sshUser')}
-                    rules={[{ required: true }]}
-                  >
+                  <Form.Item name="ssh_user" label={t('job.sshUser')} rules={required()}>
                     <Input placeholder="root" />
                   </Form.Item>
 
@@ -952,10 +816,7 @@ const TargetWorkspace = () => {
                   </Form.Item>
 
                   {sshCredentialType === 'password' ? (
-                    <Form.Item
-                      name="ssh_password"
-                      rules={[{ required: true, message: t('job.sshPasswordPlaceholder') }]}
-                    >
+                    <Form.Item name="ssh_password" rules={required(t('job.sshPasswordPlaceholder'))}>
                       <Password
                         key={`ssh-password-${sshPasswordVersion}`}
                         placeholder={t('job.sshPasswordPlaceholder')}
@@ -987,7 +848,7 @@ const TargetWorkspace = () => {
                         valuePropName="fileList"
                         getValueFromEvent={(event) => event.fileList}
                         label={t('job.privateKeyFile')}
-                        rules={[{ required: true, message: t('job.selectKeyFile') }]}
+                        rules={required(t('job.selectKeyFile'))}
                       >
                         <Dragger
                           maxCount={1}
@@ -1026,89 +887,28 @@ const TargetWorkspace = () => {
           )}
         </Form>
       </OperateModal>
-      {importOpen && (
-        <ImportFileModalShell
-          title={t('job.importTargetsTitle')}
-          open={importOpen}
-          width={600}
-          confirmLoading={importLoading}
-          confirmText={t('common.confirm')}
-          cancelText={t('job.cancel')}
-          confirmDisabled={!importFile}
-          onConfirm={handleImportTargets}
-          onCancel={() => { setImportOpen(false); setImportFile(null); }}
-          uploadProps={{
-            accept: '.xlsx',
-            maxCount: 1,
-            fileList: importFile
-              ? [{ uid: '-1', name: importFile.name, status: 'done' as const }]
-              : [],
-            beforeUpload: (file) => {
-              if (!file.name.toLowerCase().endsWith('.xlsx')) {
-                message.error(t('job.onlyXlsxAllowed'));
-                return Upload.LIST_IGNORE;
-              }
-              setImportFile(file);
-              return false;
-            },
-            onRemove: () => {
-              setImportFile(null);
-            },
-            icon: <CloudUploadOutlined />,
-            uploadText: (
-              <span className="inline-flex items-center justify-center">
-                {t('job.importTargetsUpload')}
-                <Button type="link">{t('job.importTargetsClickUpload')}</Button>
-              </span>
-            ),
-          }}
-          afterUploadPanel={(
-            <div className="mt-[16px]">
-              <p className="text-[12px] text-[var(--color-text-3)]">
-                {t('job.importTargetsLimitHint')}
-              </p>
-              <Button
-                type="link"
-                className="p-0"
-                icon={<DownloadOutlined />}
-                onClick={handleDownloadTemplate}
-              >
-                {t('job.downloadTargetTemplate')}
-              </Button>
-            </div>
-          )}
-        />
-      )}
-      <Modal
-        title={t('job.importTargetsTitle')}
-        open={importResult !== null}
-        onCancel={() => setImportResult(null)}
-        footer={[
-          importResult?.failed.length ? (
-            <Button key="download" onClick={handleDownloadFailures}>
-              {t('job.downloadFailureDetails')}
-            </Button>
-          ) : null,
-          <Button key="ok" type="primary" onClick={() => setImportResult(null)}>
-            {t('job.confirm')}
-          </Button>,
-        ]}
-      >
-        {importResult && (
-          <div className="space-y-2">
-            <div>
-              {t('job.importTargetsResult', undefined, {
-                created: importResult.created.length,
-                updated: importResult.updated.length,
-                failed: importResult.failed.length,
-              })}
-            </div>
-            {importResult.failed.map((item) => (
-              <div key={item.row}>{t('job.importTargetsRow', undefined, { row: item.row, reason: item.reason })}</div>
-            ))}
-          </div>
-        )}
-      </Modal>
+      <TargetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        labels={{
+          title: t('job.importTargetsTitle'),
+          confirm: t('common.confirm'),
+          resultConfirm: t('job.confirm'),
+          cancel: t('job.cancel'),
+          onlyXlsx: t('job.onlyXlsxAllowed'),
+          upload: t('job.importTargetsUpload'),
+          clickUpload: t('job.importTargetsClickUpload'),
+          limitHint: t('job.importTargetsLimitHint'),
+          downloadTemplate: t('job.downloadTargetTemplate'),
+          downloadFailures: t('job.downloadFailureDetails'),
+          result: counts => t('job.importTargetsResult', undefined, counts),
+          row: (row, reason) => t('job.importTargetsRow', undefined, { row, reason }),
+        }}
+        headers={TARGET_IMPORT_HEADERS}
+        downloadTemplate={downloadTargetImportTemplate}
+        importTargets={importTargets}
+        onImported={() => { void fetchData(); }}
+      />
     </div>
   );
 };

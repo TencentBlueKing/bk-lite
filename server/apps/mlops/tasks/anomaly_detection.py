@@ -5,18 +5,9 @@
 from typing import Any
 
 from celery import shared_task
-from celery.exceptions import SoftTimeLimitExceeded
 
-from apps.core.logger import mlops_logger as logger
-from apps.mlops.tasks.base import (
-    DatasetPublishConfig,
-    DatasetReleaseAttempt,
-    DatasetReleaseBusy,
-    build_base_metadata,
-    count_csv_samples,
-    mark_release_as_failed,
-    publish_dataset_release_base,
-)
+from apps.mlops.tasks.base import DatasetPublishConfig, build_base_metadata, count_csv_samples
+from apps.mlops.tasks.publication import PUBLISH_OPTIONS, publish_dataset
 
 
 def _get_anomaly_count(data_obj: Any) -> int:
@@ -70,12 +61,18 @@ def _build_anomaly_detection_metadata(
     )
 
 
+def _release_model():
+    from apps.mlops.models.anomaly_detection import AnomalyDetectionDatasetRelease
+
+    return AnomalyDetectionDatasetRelease
+
+
 def _get_config() -> DatasetPublishConfig:
     """延迟加载配置，避免循环导入"""
-    from apps.mlops.models.anomaly_detection import AnomalyDetectionDatasetRelease, AnomalyDetectionTrainData
+    from apps.mlops.models.anomaly_detection import AnomalyDetectionTrainData
 
     return DatasetPublishConfig(
-        release_model=AnomalyDetectionDatasetRelease,
+        release_model=_release_model(),
         train_data_model=AnomalyDetectionTrainData,
         task_type="anomaly_detection",
         file_extension="csv",
@@ -85,64 +82,6 @@ def _get_config() -> DatasetPublishConfig:
     )
 
 
-@shared_task(
-    bind=True,
-    max_retries=None,
-    soft_time_limit=3600,  # 60 分钟
-    time_limit=3660,
-    acks_late=True,
-    reject_on_worker_lost=True,
-)
+@shared_task(**PUBLISH_OPTIONS)
 def publish_dataset_release_async(self, release_id: int, train_file_id: int, val_file_id: int, test_file_id: int) -> dict[str, Any]:
-    """
-    异步发布异常检测数据集版本
-
-    Args:
-        release_id: AnomalyDetectionDatasetRelease 的主键
-        train_file_id: 训练数据文件 ID
-        val_file_id: 验证数据文件 ID
-        test_file_id: 测试数据文件 ID
-
-    Returns:
-        dict: 执行结果
-    """
-    attempt = DatasetReleaseAttempt()
-    try:
-        config = _get_config()
-        return publish_dataset_release_base(
-            config,
-            release_id,
-            train_file_id,
-            val_file_id,
-            test_file_id,
-            attempt=attempt,
-        )
-
-    except DatasetReleaseBusy as exc:
-        raise self.retry(exc=exc, countdown=exc.retry_after, max_retries=None)
-
-    except SoftTimeLimitExceeded:
-        logger.error(f"数据集发布超时 - Release ID: {release_id}")
-        if attempt.can_mark_failure():
-            from apps.mlops.models.anomaly_detection import AnomalyDetectionDatasetRelease
-
-            mark_release_as_failed(
-                AnomalyDetectionDatasetRelease,
-                release_id,
-                owner_token=attempt.owner_token,
-                cleanup_owner_token=attempt.candidate_token,
-            )
-        raise
-
-    except Exception:
-        logger.error(f"数据集发布失败 - Release ID: {release_id}", exc_info=True)
-        if attempt.can_mark_failure():
-            from apps.mlops.models.anomaly_detection import AnomalyDetectionDatasetRelease
-
-            mark_release_as_failed(
-                AnomalyDetectionDatasetRelease,
-                release_id,
-                owner_token=attempt.owner_token,
-                cleanup_owner_token=attempt.candidate_token,
-            )
-        raise
+    return publish_dataset(self, _get_config, _release_model, release_id, train_file_id, val_file_id, test_file_id)

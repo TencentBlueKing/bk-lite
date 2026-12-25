@@ -72,7 +72,7 @@ def test_project_application_hosts_exact_asst_and_direction(monkeypatch):
         },
     ]
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.relations.GraphClient",
+        "apps.module_link.services.application_relations.GraphClient",
         lambda: _FakeGraph(edges),
     )
 
@@ -113,7 +113,7 @@ def test_project_system_applications_contains(monkeypatch):
         },
     ]
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.relations.GraphClient",
+        "apps.module_link.services.application_relations.GraphClient",
         lambda: _FakeGraph(edges),
     )
     mapping = project_system_applications(["sys-1", "sys-empty"])
@@ -149,8 +149,28 @@ def test_project_system_applications_fills_model_from_entities(monkeypatch):
             return matched
 
     monkeypatch.setattr(
-        "apps.operation_analysis.services.application3d.relations.GraphClient",
+        "apps.module_link.services.application_relations.GraphClient",
         lambda: _EntityGraph(edges),
     )
     mapping = project_system_applications(["sys-1"])
     assert mapping["sys-1"] == ["app-1"]
+
+
+def test_application_hosts_keeps_batch_order_and_missing_model_fallback(monkeypatch):
+    calls = []
+
+    class Graph(_FakeGraph):
+        def query_edge(self, _label, params, return_entity=True):
+            calls.append((params[1]["field"], list(params[1]["value"])))
+            return [
+                {
+                    "edge": {"src_inst_uuid": "a", "dst_model_id": "host"},
+                    "src": {"model_id": "application"},
+                    "dst": {"inst_uuid": "h"},
+                }
+            ]
+
+    monkeypatch.setattr("apps.module_link.services.application_relations.GraphClient", lambda: Graph([]))
+    ids = ["a"] * 100 + ["b"]
+    assert project_application_hosts(ids) == {"a": ["h"], "b": []}
+    assert calls == [(side, batch) for batch in (ids[:100], ids[100:]) for side in ("src_inst_uuid", "dst_inst_uuid")]

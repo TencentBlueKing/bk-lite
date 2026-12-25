@@ -21,23 +21,20 @@ class NodeMgmt(object):
         :param page_size: 页条目数
         :param group_id: 组ID
         """
-        return_data = self.permission_client.run("get_node_module_data", **kwargs)
-        return return_data
+        return self.permission_client.run("get_node_module_data", **kwargs)
 
     def get_module_list(self, **kwargs):
         """
         :param module: 模块
         :return: 模块的枚举值列表
         """
-        return_data = self.permission_client.run("get_node_module_list", **kwargs)
-        return return_data
+        return self.permission_client.run("get_node_module_list", **kwargs)
 
     def cloud_region_list(self):
         """
         :return: 云区域列表
         """
-        return_data = self.client.run("cloud_region_list")
-        return return_data
+        return self.client.run("cloud_region_list")
 
     def get_cloud_region_proxy_address(self, cloud_region_id, organization_ids=None):
         """获取云区域代理地址。"""
@@ -56,8 +53,7 @@ class NodeMgmt(object):
             "page_size": 10,
         }
         """
-        return_data = self.client.run("node_list", query_data)
-        return return_data
+        return self.client.run("node_list", query_data)
 
     def get_nodes_with_child_config(self, node_ids, collector, collect_type):
         """查询关联了指定采集器子配置的节点 ID。"""
@@ -97,8 +93,7 @@ class NodeMgmt(object):
         :param configs: 配置列表
         :param child_configs: 子配置列表
         """
-        return_data = self.client.run("batch_create_configs_and_child_configs", configs, child_configs)
-        return return_data
+        return self.client.run("batch_create_configs_and_child_configs", configs, child_configs)
 
     def batch_add_node_child_config(self, configs: list):
         """
@@ -113,8 +108,7 @@ class NodeMgmt(object):
             - env_config: 环境变量配置（可选）
             - sort_order: 排序（可选）
         """
-        return_data = self.client.run("batch_add_node_child_config", configs)
-        return return_data
+        return self.client.run("batch_add_node_child_config", configs)
 
     def batch_add_node_config(self, configs: list):
         """
@@ -127,15 +121,13 @@ class NodeMgmt(object):
             - collector_name: 采集器名称
             - env_config: 环境变量配置（可选）
         """
-        return_data = self.client.run("batch_add_node_config", configs)
-        return return_data
+        return self.client.run("batch_add_node_config", configs)
 
     def get_child_configs_by_ids(self, ids):
         """
         :param ids: 子配置ID列表
         """
-        return_data = self.client.run("get_child_configs_by_ids", ids)
-        return return_data
+        return self.client.run("get_child_configs_by_ids", ids)
 
     def run_telegraf_child_configs_once(self, request_id, config_ids, expected_node_id, organization_ids):
         """在配置所属节点上一次性执行已保存的 CMDB Telegraf 子配置。"""
@@ -188,8 +180,7 @@ class NodeMgmt(object):
         """
         :param ids: 配置ID列表
         """
-        return_data = self.client.run("get_configs_by_ids", ids)
-        return return_data
+        return self.client.run("get_configs_by_ids", ids)
 
     def get_config_updated_at_by_ids(self, ids):
         """只读取指定配置的更新时间，不返回配置正文或环境变量。"""
@@ -243,8 +234,7 @@ class NodeMgmt(object):
         payload = {"id": id, "content": content, "env_config": env_config}
         if replace_env:
             payload["replace_env"] = True
-        return_data = self.client.run("update_child_config_content", payload)
-        return return_data
+        return self.client.run("update_child_config_content", payload)
 
     def compare_and_swap_child_config_content_local(self, id, expected_content, content):
         """同进程运维专用：仅当子配置内容仍等于读取快照时更新。"""
@@ -264,38 +254,33 @@ class NodeMgmt(object):
         payload = {"id": id, "content": content, "env_config": env_config}
         if replace_env:
             payload["replace_env"] = True
-        return_data = self.client.run("update_config_content", payload)
-        return return_data
+        return self.client.run("update_config_content", payload)
 
     def delete_child_configs(self, ids):
         """
         :param ids: 子配置ID列表
         """
-        return_data = self.client.run("delete_child_configs", ids)
-        return return_data
+        return self.client.run("delete_child_configs", ids)
 
     def delete_configs(self, ids):
         """
         :param ids: 配置ID列表
         """
-        return_data = self.client.run("delete_configs", ids)
-        return return_data
+        return self.client.run("delete_configs", ids)
 
     def collectors_import(self, collectors: list):
         """
         导入采集器
         :param collectors: 采集器列表
         """
-        return_data = self.client.run("import_collectors", collectors)
-        return return_data
+        return self.client.run("import_collectors", collectors)
 
     def cloudregion_tls_env_by_node_id(self, node_id):
         """
         获取节点对应云区域的TLS配置
         :param node_id: 节点ID
         """
-        return_data = self.client.run("cloudregion_tls_env_by_node_id", node_id)
-        return return_data
+        return self.client.run("cloudregion_tls_env_by_node_id", node_id)
 
     def get_cloud_region_envconfig(self, cloud_region_id):
         """
@@ -303,8 +288,7 @@ class NodeMgmt(object):
         :param cloud_region_id: 云区域 ID
         :return: 环境变量字典
         """
-        return_data = self.client.run("get_cloud_region_envconfig", cloud_region_id)
-        return return_data
+        return self.client.run("get_cloud_region_envconfig", cloud_region_id)
 
     def get_cloud_region_public_config(self, cloud_region_id):
         """获取允许跨业务模块读取的非敏感云区域配置。"""

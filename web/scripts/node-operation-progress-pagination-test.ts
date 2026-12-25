@@ -95,16 +95,16 @@ const apiSource = readFileSync(
   'utf8'
 );
 const collectorInstallFn = apiSource.slice(
-  apiSource.indexOf('const getCollectorNodes'),
-  apiSource.indexOf('const getCollectorOperationNodes')
+  apiSource.indexOf('getCollectorNodes: async'),
+  apiSource.indexOf('getCollectorOperationNodes: async')
 );
 const collectorOperationFn = apiSource.slice(
-  apiSource.indexOf('const getCollectorOperationNodes'),
-  apiSource.indexOf('const batchBindCollector')
+  apiSource.indexOf('getCollectorOperationNodes: async'),
+  apiSource.indexOf('batchBindCollector: async')
 );
 const controllerFn = apiSource.slice(
-  apiSource.indexOf('const getControllerNodes'),
-  apiSource.indexOf('const getCollectorNodes')
+  apiSource.indexOf('getControllerNodes: async'),
+  apiSource.indexOf('getCollectorNodes: async')
 );
 
 assert.match(

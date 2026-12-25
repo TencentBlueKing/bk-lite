@@ -1317,6 +1317,51 @@ def test_conditional_set_matches_collect_sources():
     assert c._graph.last_params["expected_collect_sources"] == '{"fields":{}}'
 
 
+def test_lite_topology_reverse_path_uses_connection_and_preserves_association_name():
+    nodes = [FakeNode(i, ["instance"], {"model_id": "host", "ip_addr": f"10.0.0.{i}"}) for i in range(1, 4)]
+    edges = [FakeRelEdge(i, "connects", {"asst_name": "关联", "_id": 99}, src_node=nodes[i - 1], dest_node=nodes[i]) for i in (1, 2)]
+    result = FakeResultSet([("path", "p")], [[FakeTopoElement(nodes, edges)]])
+
+    tree = _client().format_topo_lite(3, result, entity_is_src=False, depth="2", exclude_ids=[3])
+
+    child = tree["children"][0]
+    assert (child["_id"], child["inst_name"], child["asst_name"]) == (2, "10.0.0.2", "关联")
+    assert child["has_more"] is True
+
+
+@pytest.mark.parametrize("method", ["create_node", "create_node_lite"])
+def test_topology_children_keep_edge_order_and_first_duplicate_entity(method):
+    root = {"_id": 1, "inst_name": "root"}
+    entities = [root, {"_id": 2, "inst_name": "first"}, {"_id": 3, "inst_name": "other"}, {"_id": 2, "inst_name": "last"}]
+    edges = [{"src_inst_id": 1, "dst_inst_id": i} for i in [3, 2, 3]]
+
+    tree = getattr(_client(), method)(root, edges, entities)
+
+    assert [child["inst_name"] for child in tree["children"]] == ["other", "first", "other"]
+
+
+@pytest.mark.parametrize("method", ["full_text", "full_text_stats", "full_text_by_model"])
+def test_fulltext_scope_and_case_sensitive_match_mode(patch_exclude, method):
+    client = _client()
+    bindings = {"allowed": [8], "label": "host-a"}
+    options = {"model_id": "host", "include_count": False} if method == "full_text_by_model" else {}
+    getattr(client, method)(
+        "Host",
+        permission_params="n.organization IN $allowed",
+        inst_name_params="n.inst_name = $label",
+        created="reader",
+        case_sensitive=True,
+        permission_params_dict=bindings,
+        **options,
+    )
+
+    assert "(n.organization IN $allowed OR n.inst_name = $label) AND n._creator = $created_by" in client._graph.last_query
+    expected = "CONTAINS $search_term" if method == "full_text" else "= $search_term"
+    assert expected in client._graph.last_query
+    assert client._graph.last_params["created_by"] == "reader"
+    assert bindings == {"allowed": [8], "label": "host-a"}
+
+
 def test_full_text_pages_count_and_fetch_use_same_scope(patch_exclude):
     calls = []
 

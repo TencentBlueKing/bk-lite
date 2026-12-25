@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, {
   useCallback,
   useEffect,
@@ -7,7 +8,7 @@ import React, {
 } from 'react';
 import type { RefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { Button, Empty, Spin } from 'antd';
+import { Empty, Spin } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import type {
   GridItemHTMLElement,
@@ -30,7 +31,6 @@ import type {
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import { resolveDashboardChrome } from '@/app/ops-analysis/utils/homepageDashboardSurface';
 import { DASHBOARD_GRID_COLS } from '@/app/ops-analysis/utils/dashboardGridColumns';
@@ -39,9 +39,10 @@ import { restoreGridStackMeasurableMinHeight } from '@/app/ops-analysis/utils/pr
 import {
   buildDashboardGridStackLayout,
   buildDashboardGridStackStructureKey,
-  deserializeDashboardGridStackLayout,
+  readDashboardGridStackSnapshot,
   flattenDashboardGridStackLayout,
-  type DashboardGridStackStoredWidget,
+  type DashboardGridStackNode,
+  type DashboardGridStackGroupNode,
 } from '@/app/ops-analysis/utils/dashboardGridStack';
 import {
   createDashboardWidgetHostRegistry,
@@ -91,6 +92,24 @@ const DASHBOARD_EDGE_HANDLE_LINE_LENGTH = 14;
 const DASHBOARD_EDGE_HANDLE_LINE_THICKNESS = 1.8;
 const DASHBOARD_EDGE_HANDLE_LINE_INSET = 1;
 
+const rootGridOptions = (
+  node: DashboardGridStackNode,
+  collapsed: boolean,
+  editing: boolean,
+  preservePosition = false,
+) => {
+  const group = node.kind === 'group';
+  // 标题挂载前高度为零。用整组高度作下限，折叠时只保留标题高度。
+  const height = group && collapsed ? node.item.h : node.h;
+  return {
+    id: node.id,
+    ...(preservePosition ? {} : { x: node.x, y: node.y, w: node.w }),
+    h: height,
+    ...(group ? { minH: height } : {}),
+    sizeToContent: editing && group && !collapsed,
+  };
+};
+
 const acceptOnlyWidgetNodes = (element: Element) =>
   element instanceof HTMLElement && element.dataset.nodeKind === 'widget';
 
@@ -115,10 +134,7 @@ const SchedulerRefBinder = ({
   return null;
 };
 
-interface DashboardWidgetCardProps {
-  item: DashboardWidgetLayoutItem;
-  runtimeActive: boolean;
-  runtimePriority?: RuntimeRequestPriority;
+interface DashboardWidgetInputs {
   isEditMode: boolean;
   dashboardId?: number | string;
   chartTheme: {
@@ -128,14 +144,15 @@ interface DashboardWidgetCardProps {
   filterSearchVersion: number;
   namespaceSearchVersion: number;
   dashboardReloadVersion: number;
-  refreshCause: CanvasRuntimeRefreshCause;
-  widgetReloadVersion: number;
-  dataSourceResolver: DashboardCanvasProps['dataSourceResolver'];
+  refreshCause?: CanvasRuntimeRefreshCause;
+  dataSourceResolver: (
+    dataSource?: string | number,
+  ) => DatasourceItem | undefined;
   appliedFilterValues: Record<string, FilterValue>;
   appliedFilterDefinitions: UnifiedFilterDefinition[];
   appliedNamespaceId: number | undefined;
   selectedDashboardLocked?: boolean;
-  shareMode: boolean;
+  shareMode?: boolean;
   isFullscreen?: boolean;
   onEditWidget: (id: string) => void;
   onCopyWidget?: (id: string) => void;
@@ -143,12 +160,24 @@ interface DashboardWidgetCardProps {
   onOpenMerge?: (initiatorId: string) => void;
   mergeHighlightId?: string | null;
   onSplitWidget?: (id: string) => void;
-  onTopologyLayoutChange?: DashboardCanvasProps['onTopologyLayoutChange'];
-  onWidgetRenderStatus?: DashboardCanvasProps['onWidgetRenderStatus'];
+  onTopologyLayoutChange?: (
+    widgetId: string,
+    next: NonNullable<
+      NonNullable<DashboardWidgetLayoutItem['valueConfig']>['networkStatusTopology']
+    >,
+  ) => void;
   renderMode?: boolean;
   pdfExportPreparing?: boolean;
   exportReadinessProbe?: number;
   csvExportHidden?: boolean;
+  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
+}
+
+interface DashboardWidgetCardProps extends DashboardWidgetInputs {
+  item: DashboardWidgetLayoutItem;
+  runtimeActive: boolean;
+  runtimePriority?: RuntimeRequestPriority;
+  widgetReloadVersion: number;
 }
 
 const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
@@ -161,14 +190,14 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   filterSearchVersion,
   namespaceSearchVersion,
   dashboardReloadVersion,
-  refreshCause,
+  refreshCause = 'manual',
   widgetReloadVersion,
   dataSourceResolver,
   appliedFilterValues,
   appliedFilterDefinitions,
   appliedNamespaceId,
   selectedDashboardLocked,
-  shareMode,
+  shareMode = false,
   isFullscreen = false,
   onEditWidget,
   onCopyWidget,
@@ -331,102 +360,48 @@ const DashboardWidgetCard = React.memo(function DashboardWidgetCard({
   );
 });
 
-interface DashboardCanvasProps {
+interface DashboardCanvasProps extends DashboardWidgetInputs {
   loading: boolean;
-  isEditMode: boolean;
   isDarkTheme: boolean;
-  dashboardId?: number | string;
   layout: DashboardLayoutItem[];
   collapsedGroups: Record<string, true>;
-  chartTheme: {
-    panelBg: string;
-    panelBorderColor: string;
-  };
-  filterSearchVersion: number;
-  namespaceSearchVersion: number;
-  dashboardReloadVersion: number;
-  refreshCause?: CanvasRuntimeRefreshCause;
   widgetReloadVersions: Record<string, number>;
-  dataSourceResolver: (
-    dataSource?: string | number,
-  ) => DatasourceItem | undefined;
-  appliedFilterValues: Record<string, FilterValue>;
-  appliedFilterDefinitions: UnifiedFilterDefinition[];
-  appliedNamespaceId: number | undefined;
-  selectedDashboardLocked?: boolean;
-  shareMode?: boolean;
-  isFullscreen?: boolean;
   onLayoutChange: (newLayout: DashboardLayoutItem[]) => void;
   onOpenAddModal: (groupId?: string) => void;
   onToggleCollapsedGroup: (groupId: string) => void;
   onRenameGroup: (groupId: string) => void;
   onRemoveGroup: (groupId: string) => void;
   onDeleteEntireGroup: (groupId: string) => void;
-  onEditWidget: (id: string) => void;
-  onCopyWidget?: (id: string) => void;
-  onDeleteWidget: (id: string) => void;
-  onOpenMerge?: (initiatorId: string) => void;
-  mergeHighlightId?: string | null;
-  onSplitWidget?: (id: string) => void;
-  onTopologyLayoutChange?: (
-    widgetId: string,
-    next: NonNullable<
-      NonNullable<DashboardWidgetLayoutItem['valueConfig']>['networkStatusTopology']
-    >,
-  ) => void;
-  renderMode?: boolean;
-  pdfExportPreparing?: boolean;
-  exportReadinessProbe?: number;
-  csvExportHidden?: boolean;
   playbackMode?: boolean;
   /** 浅色首页透出系统背景。运营分析模块不走这套。 */
   homepageSurface?: boolean;
   scrollRootRef: RefObject<HTMLDivElement | null>;
-  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
 }
 
 const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
   loading,
-  isEditMode,
   isDarkTheme,
-  dashboardId,
   layout,
   collapsedGroups,
-  chartTheme,
-  filterSearchVersion,
-  namespaceSearchVersion,
-  dashboardReloadVersion,
-  refreshCause = 'manual',
   widgetReloadVersions,
-  dataSourceResolver,
-  appliedFilterValues,
-  appliedFilterDefinitions,
-  appliedNamespaceId,
-  selectedDashboardLocked,
-  shareMode = false,
-  isFullscreen = false,
   onOpenAddModal,
   onLayoutChange,
   onToggleCollapsedGroup,
   onRenameGroup,
   onRemoveGroup,
   onDeleteEntireGroup,
-  onEditWidget,
-  onCopyWidget,
-  onDeleteWidget,
-  onOpenMerge,
-  mergeHighlightId,
-  onSplitWidget,
-  onTopologyLayoutChange,
-  renderMode = false,
-  pdfExportPreparing = false,
-  exportReadinessProbe = 0,
-  csvExportHidden = false,
   playbackMode = false,
   homepageSurface = false,
   scrollRootRef,
-  onWidgetRenderStatus,
+  ...widgetInputs
 }) => {
+  const {
+    dashboardId,
+    isEditMode,
+    selectedDashboardLocked,
+    renderMode = false,
+    pdfExportPreparing = false,
+  } = widgetInputs;
   const { t } = useTranslation();
   const parentCsvRegistry = useWidgetCsvExportRegistry();
   const ownedCsvRegistry = useWidgetCsvExportRegistryState();
@@ -646,10 +621,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
   const createGroupShell = useCallback(
     (
-      node: Extract<
-        (typeof gridStackLayout.topLevelNodes)[number],
-        { kind: 'group' }
-      >,
+      node: DashboardGridStackGroupNode,
     ) => {
       const itemElement = document.createElement('div');
       itemElement.className = 'grid-stack-item';
@@ -702,118 +674,36 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
   const buildCurrentLayout = useCallback((): DashboardLayoutItem[] => {
     const rootGrid = rootGridRef.current;
-    const currentLayout = layoutRef.current;
-    const currentCollapsedGroups = collapsedGroupsRef.current;
+    if (!rootGrid) return layoutRef.current;
 
-    if (!rootGrid) {
-      return currentLayout;
-    }
-
-    const itemById = new Map(currentLayout.map((item) => [item.i, item]));
-    const topLevelWidgets = (rootGrid.save(false, false) ||
-      []) as GridStackWidget[];
-    const storedWidgets: DashboardGridStackStoredWidget[] = [];
-
-    topLevelWidgets.forEach((widget) => {
-      const itemId = String(widget.id ?? '');
-      const item = itemById.get(itemId);
-
-      if (!item) {
-        return;
+    const readChildren = (groupId: string) => {
+      const subGrid = subGridRefs.current.get(groupId);
+      const subGridRoot = subGridRootElementsRef.current.get(groupId);
+      const saved = (subGrid?.save(false, false) || []) as GridStackWidget[];
+      const byId = new Map<string, GridStackWidget>();
+      for (const child of saved) {
+        const id = String(child.id ?? '');
+        if (id) byId.set(id, child);
       }
 
-      const nextX = widget.x ?? item.x;
-      const nextY = Math.max(widget.y ?? item.y, 0);
-      const nextW = widget.w ?? item.w;
-
-      if (item.itemType === 'group') {
-        const subGrid = subGridRefs.current.get(item.i);
-        const subGridRoot = subGridRootElementsRef.current.get(item.i);
-        const savedChildren = (subGrid?.save(false, false) ||
-          []) as GridStackWidget[];
-        const childById = new Map<string, GridStackWidget>();
-
-        savedChildren.forEach((child) => {
-          const childId = String(child.id ?? '');
-          if (childId) {
-            childById.set(childId, child);
-          }
+      // 跨网格拖动时，节点可能已被接收，但还没有出现在 save() 的结果里。
+      subGridRoot
+        ?.querySelectorAll<GridItemHTMLElement>(':scope > .grid-stack-item[data-node-kind="widget"]')
+        .forEach((element) => {
+          const id = element.dataset.nodeId ?? element.getAttribute('gs-id');
+          if (!id || byId.has(id)) return;
+          const node = element.gridstackNode;
+          byId.set(id, { id, x: node?.x, y: node?.y, w: node?.w, h: node?.h });
         });
+      return [...byId.values()];
+    };
 
-        // Fall back to DOM when acceptWidgets has moved a node but save() is
-        // briefly incomplete during cross-grid drop.
-        subGridRoot
-          ?.querySelectorAll<HTMLElement>(':scope > .grid-stack-item[data-node-kind="widget"]')
-          .forEach((element) => {
-            const childId = element.dataset.nodeId ?? element.getAttribute('gs-id');
-            if (!childId || childById.has(childId)) {
-              return;
-            }
-            const node = (element as GridItemHTMLElement).gridstackNode;
-            childById.set(childId, {
-              id: childId,
-              x: node?.x,
-              y: node?.y,
-              w: node?.w,
-              h: node?.h,
-            });
-          });
-
-        const children = [...childById.values()].flatMap((child) => {
-          const childId = String(child.id ?? '');
-          const childItem = itemById.get(childId);
-
-          if (!childItem || childItem.itemType === 'group') {
-            return [];
-          }
-
-          return [
-            {
-              id: childItem.i,
-              x: child.x ?? childItem.x,
-              y: Math.max(child.y ?? 0, 0),
-              w: child.w ?? childItem.w,
-              h: child.h ?? childItem.h,
-              itemType: 'widget' as const,
-              name: childItem.name,
-              description: childItem.description,
-              valueConfig: childItem.valueConfig,
-            } satisfies DashboardGridStackStoredWidget,
-          ];
-        });
-
-        storedWidgets.push({
-          id: item.i,
-          x: nextX,
-          y: nextY,
-          w: nextW,
-          h: widget.h ?? item.h,
-          itemType: 'group',
-          name: item.name,
-          description: item.description,
-          headerH: item.h,
-          sizeToContent: !currentCollapsedGroups[item.i],
-          subGridOpts: {
-            children,
-          },
-        });
-        return;
-      }
-
-      storedWidgets.push({
-        id: item.i,
-        x: nextX,
-        y: nextY,
-        w: nextW,
-        h: widget.h ?? item.h,
-        itemType: 'widget',
-        name: item.name,
-        description: item.description,
-        valueConfig: item.valueConfig,
-      });
-    });
-
-    return deserializeDashboardGridStackLayout(storedWidgets);
+    return readDashboardGridStackSnapshot(
+      layoutRef.current,
+      (rootGrid.save(false, false) || []) as GridStackWidget[],
+      readChildren,
+      collapsedGroupsRef.current,
+    );
   }, []);
 
   const scheduleGridCommit = useCallback((callback: () => void) => {
@@ -856,10 +746,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
   const syncGroupPresentation = useCallback(
     (
-      node: Extract<
-        (typeof gridStackLayout.topLevelNodes)[number],
-        { kind: 'group' }
-      >,
+      node: DashboardGridStackGroupNode,
       options?: { preservePosition?: boolean },
     ) => {
       const rootGrid = rootGridRef.current;
@@ -869,10 +756,6 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
       if (bodyElement) {
         bodyElement.style.display = isCollapsed ? 'none' : '';
-        // bodyElement.style.minHeight =
-        //   visibleChildRows > 0
-        //     ? `${visibleChildRows * DASHBOARD_GRID_ROW_HEIGHT + Math.max(visibleChildRows - 1, 0) * DASHBOARD_GRID_MARGIN[1] + 8}px`
-        //     : '0';
       }
 
       if (!rootGrid || !groupElement) {
@@ -898,61 +781,14 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
         });
       }
 
-      const fitToContent = isEditModeRef.current && !isCollapsed;
-      // 标题是稍后挂进去的。按内容缩高度时标题高度还是 0，格子会被缩到只剩组件，下一组被顶上来。
-      // 下限用已经算好的整组高度，内容更高时仍可以长高。
-      const slotHeight = isCollapsed ? node.item.h : node.h;
-      const nextOptions = options?.preservePosition
-        ? {
-          id: node.id,
-          h: slotHeight,
-          minH: slotHeight,
-          sizeToContent: fitToContent,
-        }
-        : {
-          id: node.id,
-          x: node.x,
-          y: node.y,
-          w: node.w,
-          h: slotHeight,
-          minH: slotHeight,
-          sizeToContent: fitToContent,
-        };
-
+      const nextOptions = rootGridOptions(
+        node, isCollapsed, isEditModeRef.current, options?.preservePosition,
+      );
       rootGrid.update(groupElement, nextOptions);
 
-      if (fitToContent) {
+      if (nextOptions.sizeToContent) {
         rootGrid.resizeToContent(groupElement as GridItemHTMLElement);
       }
-    },
-    [],
-  );
-
-  const syncRootGridNode = useCallback(
-    (node: (typeof gridStackLayout.topLevelNodes)[number]) => {
-      const rootGrid = rootGridRef.current;
-      const element = rootItemElementsRef.current.get(node.id);
-
-      if (!rootGrid || !element) {
-        return;
-      }
-
-      const isCollapsedGroup =
-        node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
-      const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
-
-      rootGrid.update(element, {
-        id: node.id,
-        x: node.x,
-        y: node.y,
-        w: node.w,
-        h: slotHeight,
-        ...(node.kind === 'group' ? { minH: slotHeight } : {}),
-        sizeToContent:
-          isEditModeRef.current &&
-          node.kind === 'group' &&
-          !isCollapsedGroup,
-      });
     },
     [],
   );
@@ -1067,73 +903,43 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       );
 
       nextGridStackLayout.topLevelNodes.forEach((node) => {
-        if (node.kind === 'group') {
-          const itemElement = createGroupShell(node);
-          itemElement.dataset.pdfExportBlock = 'true';
-          rootItemElementsRef.current.set(node.id, itemElement);
-          gridRootRef.current?.appendChild(itemElement);
-          return;
-        }
-
-        const itemElement = createWidgetShell(node.id);
+        const itemElement = node.kind === 'group' ? createGroupShell(node) : createWidgetShell(node.id);
         itemElement.dataset.pdfExportBlock = 'true';
         rootItemElementsRef.current.set(node.id, itemElement);
         gridRootRef.current?.appendChild(itemElement);
       });
 
-      restoreGridStackMeasurableMinHeight(gridRootRef.current);
-      const rootGrid = GridStack.init(
-        {
+      const initGridHost = (host: HTMLDivElement) => {
+        restoreGridStackMeasurableMinHeight(host);
+        // 分组子项与根布局共用列数。子网格若使用 auto，GridStack 会回落到 12 列。
+        return GridStack.init({
           column: DASHBOARD_GRID_COLS,
           cellHeight: DASHBOARD_GRID_ROW_HEIGHT,
           margin: DASHBOARD_GRID_MARGIN[0],
           float: false,
           animate: false,
           ...getDashboardGridInteractionOptions(isEditMode),
-        },
-        gridRootRef.current,
-      );
+        }, host);
+      };
 
+      const rootGrid = initGridHost(gridRootRef.current);
       rootGridRef.current = rootGrid;
 
       nextGridStackLayout.topLevelNodes.forEach((node) => {
         const element = rootItemElementsRef.current.get(node.id);
-        const isCollapsedGroup =
-          node.kind === 'group' && Boolean(collapsedGroupsRef.current[node.id]);
-        const slotHeight = node.kind === 'group' && isCollapsedGroup ? node.item.h : node.h;
-        const groupFloor = node.kind === 'group' ? { minH: slotHeight } : {};
-
-        if (!element) {
-          return;
-        }
-
-        rootGrid.makeWidget(element, {
-          id: node.id,
-          x: node.x,
-          y: node.y,
-          w: node.w,
-          h: slotHeight,
-          ...groupFloor,
-          sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
-          noMove: false,
-          noResize: node.kind === 'group',
-        });
-
-        rootGrid.update(element, {
-          id: node.id,
-          x: node.x,
-          y: node.y,
-          w: node.w,
-          h: slotHeight,
-          ...groupFloor,
-          sizeToContent: isEditModeRef.current && node.kind === 'group' && !isCollapsedGroup,
-        });
+        if (!element) return;
+        const options = rootGridOptions(
+          node, Boolean(collapsedGroupsRef.current[node.id]), isEditModeRef.current,
+        );
+        rootGrid.makeWidget(element, { ...options, noMove: false, noResize: node.kind === 'group' });
+        rootGrid.update(element, options);
       });
+
       const bindGridMutationEvents = (
         grid: GridStackInstance,
         options?: { rootGrid?: boolean },
       ) => {
-        grid.on('dragstop', (_event: Event, element: GridItemHTMLElement) => {
+        const onMutationStop = (_event: Event, element: GridItemHTMLElement) => {
           if ((element as HTMLElement).dataset.nodeKind === 'widget') {
             handleWidgetMutationStopRef.current(element as HTMLElement);
             return;
@@ -1142,23 +948,12 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           if (options?.rootGrid) {
             emitLayoutChangeRef.current();
           }
-        });
+        };
+        grid.on('dragstop', onMutationStop);
         grid.on('resize', () => {
           syncEdgeHandles();
         });
-        grid.on(
-          'resizestop',
-          (_event: Event, element: GridItemHTMLElement) => {
-            if ((element as HTMLElement).dataset.nodeKind === 'widget') {
-              handleWidgetMutationStopRef.current(element as HTMLElement);
-              return;
-            }
-
-            if (options?.rootGrid) {
-              emitLayoutChangeRef.current();
-            }
-          },
-        );
+        grid.on('resizestop', onMutationStop);
         // Cross-grid acceptWidgets may fire added/removed without a reliable
         // dragstop on the destination; commit so React layout.groupId catches up.
         grid.on('added', (_event: Event, items: GridStackNode[]) => {
@@ -1196,21 +991,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           return;
         }
 
-        restoreGridStackMeasurableMinHeight(subGridRoot);
-        const subGrid = GridStack.init(
-          {
-            // 手动 init 时若写 auto，GridStack 会删掉该选项并回落默认 12；
-            // 子项 x/w 已按 DASHBOARD_GRID_COLS 存，必须显式对齐，否则分组内错乱。
-            column: DASHBOARD_GRID_COLS,
-            cellHeight: DASHBOARD_GRID_ROW_HEIGHT,
-            margin: DASHBOARD_GRID_MARGIN[0],
-            float: false,
-            animate: false,
-            ...getDashboardGridInteractionOptions(isEditMode),
-          },
-          subGridRoot,
-        );
-
+        const subGrid = initGridHost(subGridRoot);
         subGridRefs.current.set(node.id, subGrid);
 
         node.children.forEach((child) => {
@@ -1290,15 +1071,13 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       return;
     }
 
-    rootGrid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
-    rootGrid.enableMove(isEditMode);
-    rootGrid.enableResize(isEditMode);
-
-    subGridRefs.current.forEach((subGrid) => {
-      subGrid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
-      subGrid.enableMove(isEditMode);
-      subGrid.enableResize(isEditMode);
-    });
+    const updateInteractions = (grid: GridStackInstance) => {
+      grid.updateOptions(getDashboardGridInteractionOptions(isEditMode));
+      grid.enableMove(isEditMode);
+      grid.enableResize(isEditMode);
+    };
+    updateInteractions(rootGrid);
+    subGridRefs.current.forEach(updateInteractions);
 
     gridStackLayout.groupNodes.forEach((node) => {
       syncGroupPresentation(node, { preservePosition: true });
@@ -1323,7 +1102,10 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           return;
         }
 
-        syncRootGridNode(node);
+        const element = rootItemElementsRef.current.get(node.id);
+        if (element) {
+          rootGridRef.current?.update(element, rootGridOptions(node, false, isEditModeRef.current));
+        }
       });
     });
 
@@ -1331,7 +1113,7 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
       cancelled = true;
       window.cancelAnimationFrame(frameId);
     };
-  }, [gridStackLayout.topLevelNodes, syncGroupPresentation, syncRootGridNode]);
+  }, [gridStackLayout.topLevelNodes, syncGroupPresentation]);
 
   useEffect(() => {
     if (!rootGridRef.current) {
@@ -1379,16 +1161,14 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
           }
         >
           {!playbackMode && (
-            <PermissionWrapper requiredPermissions={['EditChart']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined aria-hidden="true" />}
-                onClick={() => onOpenAddModal()}
-                disabled={selectedDashboardLocked}
-              >
-                {t('dashboard.addView')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="EditChart"
+              type="primary"
+              icon={<PlusOutlined aria-hidden="true" />}
+              onClick={() => onOpenAddModal()}
+              disabled={selectedDashboardLocked}
+            >
+              {t('dashboard.addView')}
+            </PermissionButton>
           )}
         </Empty>
       </div>
@@ -1446,36 +1226,11 @@ const DashboardCanvas: React.FC<DashboardCanvasProps> = ({
 
     return createPortal(
       <DashboardWidgetCard
+        {...widgetInputs}
         item={item}
         runtimeActive={runtimeStates[item.i]?.active ?? Boolean(renderMode)}
         runtimePriority={runtimeStates[item.i]?.priority}
-        isEditMode={isEditMode}
-        dashboardId={dashboardId}
-        chartTheme={chartTheme}
-        filterSearchVersion={filterSearchVersion}
-        namespaceSearchVersion={namespaceSearchVersion}
-        dashboardReloadVersion={dashboardReloadVersion}
-        refreshCause={refreshCause}
         widgetReloadVersion={widgetReloadVersions[item.i] || 0}
-        dataSourceResolver={dataSourceResolver}
-        appliedFilterValues={appliedFilterValues}
-        appliedFilterDefinitions={appliedFilterDefinitions}
-        appliedNamespaceId={appliedNamespaceId}
-        selectedDashboardLocked={selectedDashboardLocked}
-        shareMode={shareMode}
-        isFullscreen={isFullscreen}
-        onEditWidget={onEditWidget}
-        onCopyWidget={onCopyWidget}
-        onDeleteWidget={onDeleteWidget}
-        onOpenMerge={onOpenMerge}
-        mergeHighlightId={mergeHighlightId}
-        onSplitWidget={onSplitWidget}
-        onTopologyLayoutChange={onTopologyLayoutChange}
-        onWidgetRenderStatus={onWidgetRenderStatus}
-        renderMode={renderMode}
-        pdfExportPreparing={pdfExportPreparing}
-        exportReadinessProbe={exportReadinessProbe}
-        csvExportHidden={csvExportHidden}
       />,
       host,
       `widget:${id}`,

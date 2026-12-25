@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, DatePicker, Drawer, Input, InputNumber, Modal, Select, Tag, message } from 'antd';
 import { CloseOutlined } from '@ant-design/icons';
 import styles from './filterBar.module.scss';
 import GroupTreeSelector from '@/components/group-tree-select';
 import dayjs from 'dayjs';
 import { useModelApi } from '@/app/cmdb/api';
-import { useSavedFiltersApi, type AdvancedFilterValue, type SavedFiltersConfigValue } from '@/app/cmdb/api/userConfig';
+import type { AdvancedFilterValue } from '@/app/cmdb/api/userConfig';
+import { useSaveFilter } from './savedFilters';
 import { useAssetDataStore } from '@/app/cmdb/store';
 import type { AssoTypeItem, AttrFieldType, ModelItem, UserItem } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
@@ -29,8 +31,6 @@ import {
   type FilterLabelContext,
   type PathChoice,
 } from './advancedFilter';
-
-const SAVED_FILTERS_CONFIG_KEY = 'cmdb_saved_filters';
 
 interface DraftCondition extends AdvancedCondition {
   key: string;
@@ -179,9 +179,7 @@ export default function AdvancedFilterDrawer({
 }: AdvancedFilterDrawerProps) {
   const { t } = useTranslation();
   const { getModelAttrList } = useModelApi();
-  const { saveFilters } = useSavedFiltersApi();
-  const userConfigs = useAssetDataStore((state) => state.user_configs);
-  const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
+  const { saving, saveFilter } = useSaveFilter(modelId);
   const queryList = useAssetDataStore((state) => state.query_list);
   const [logic, setLogic] = useState<AdvancedLogic>('AND');
   const [drafts, setDrafts] = useState<DraftCondition[]>([]);
@@ -189,7 +187,6 @@ export default function AdvancedFilterDrawer({
   const [attrsByModel, setAttrsByModel] = useState<Record<string, AttrFieldType[]>>({});
   const [saveOpen, setSaveOpen] = useState(false);
   const [saveName, setSaveName] = useState('');
-  const [saving, setSaving] = useState(false);
 
   const choices = useMemo(
     () => buildPathChoices(modelId, edges, relationName(assoTypes), modelName(models)),
@@ -248,32 +245,13 @@ export default function AdvancedFilterDrawer({
   };
 
   const save = async () => {
-    if (!saveName.trim()) {
-      message.warning(t('FilterBar.filterNameRequired'));
-      return;
-    }
-    setSaving(true);
-    try {
-      const allSavedFilters = (userConfigs.cmdb_saved_filters || {}) as SavedFiltersConfigValue;
-      const current = allSavedFilters[modelId] || [];
-      const updated = {
-        ...allSavedFilters,
-        [modelId]: [...current, {
-          id: newKey(),
-          name: saveName.trim(),
-          filters: queryList,
-          advanced_filter: payload(),
-        }],
-      };
-      await saveFilters(SAVED_FILTERS_CONFIG_KEY, updated, !userConfigs.cmdb_saved_filters);
-      updateUserConfig(SAVED_FILTERS_CONFIG_KEY, updated);
-      message.success(t('FilterBar.saveSuccess'));
-      setSaveOpen(false);
-    } catch {
-      message.error(t('FilterBar.saveFailed'));
-    } finally {
-      setSaving(false);
-    }
+    const saved = await saveFilter(saveName, (name) => ({
+      id: newKey(),
+      name,
+      filters: queryList,
+      advanced_filter: payload(),
+    }));
+    if (saved) setSaveOpen(false);
   };
 
   return (
@@ -610,18 +588,12 @@ export function invalidateModelEdgeCache(modelId?: string) {
 function useModelEdges(modelId: string, active: boolean) {
   const { getModelAssociations } = useModelApi();
   const [edges, setEdges] = useState<Record<string, AssocEdge[]>>({});
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!active || !modelId) return undefined;
-    let cancelled = false;
     (async () => {
       const first = ((await loadModelEdges(getModelAssociations, modelId)) || []) as AssocEdge[];
-      if (!cancelled) setEdges((current) => ({ ...current, [modelId]: first }));
-    })().catch(() => {
-      if (!cancelled) setEdges({});
-    });
-    return () => {
-      cancelled = true;
-    };
+      if (isCurrent()) setEdges((current) => ({ ...current, [modelId]: first }));
+    })().catch(guard(() => { setEdges({}); }));
     // getModelAssociations 每次渲染都是新函数，只按模型重新加载。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, modelId]);

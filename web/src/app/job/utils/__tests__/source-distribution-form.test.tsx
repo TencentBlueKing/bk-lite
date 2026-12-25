@@ -5,7 +5,10 @@ import FileDistribution from '../../(pages)/execution/file-dist/page';
 
 const api = vi.hoisted(() => ({ createFileDistribution: vi.fn().mockResolvedValue({ id: 8 }), getEnabledDangerousPaths: vi.fn().mockResolvedValue({}) }));
 vi.mock('@/app/job/api', () => ({ default: () => api }));
-vi.mock('next/navigation', () => ({ useRouter: () => ({ replace: vi.fn() }) }));
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: vi.fn() }),
+  useSearchParams: () => new URLSearchParams(),
+}));
 vi.mock('@/utils/i18n', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/components/permission', () => ({ default: ({ children }: React.PropsWithChildren) => <>{children}</> }));
 vi.mock('@/app/job/components/jobHostSelectionModalRuntime', () => ({

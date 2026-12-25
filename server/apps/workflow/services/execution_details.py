@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from typing import Any
 
+from apps.core.utils.projection import pick_attrs
 from apps.workflow.models import WorkflowExecution, WorkflowInteraction
 from apps.workflow.services.atoms import ATOM_CATALOG
 from apps.workflow.services.data_contracts import mask_secret_envelopes
@@ -266,15 +267,11 @@ def _interaction_payload(interaction: WorkflowInteraction, *, username: str, ter
     return {
         "id": str(interaction.id),
         "type": interaction.interaction_type,
-        "status": interaction.status,
-        "title": interaction.title,
-        "description": interaction.description,
+        **pick_attrs(interaction, "status", "title", "description"),
         "public_context": mask_secret_envelopes(interaction.public_context),
         "candidate_users": interaction.candidate_users,
         "can_act": (not terminal_execution and interaction.status == WorkflowInteraction.Status.PENDING and username in interaction.candidate_users),
-        "operator": interaction.operator,
-        "decision": interaction.decision,
-        "comment": interaction.comment,
+        **pick_attrs(interaction, "operator", "decision", "comment"),
         "created_at": _iso(interaction.created_at),
         "due_at": _iso(interaction.due_at),
         "handled_at": _iso(interaction.handled_at),
@@ -284,12 +281,7 @@ def _interaction_payload(interaction: WorkflowInteraction, *, username: str, ter
 def _artifact_payload(artifact) -> dict[str, Any]:
     return {
         "id": str(artifact.id),
-        "kind": artifact.kind,
-        "format": artifact.format,
-        "filename": artifact.filename,
-        "content_type": artifact.content_type,
-        "size": artifact.size,
-        "summary": artifact.summary,
+        **pick_attrs(artifact, "kind", "format", "filename", "content_type", "size", "summary"),
         "expires_at": _iso(artifact.expires_at),
         "download_url": f"/workflow/api/artifacts/{artifact.id}/download/",
     }
@@ -353,9 +345,7 @@ def build_execution_node_detail(
             "instances": [{"id": START_REFERENCE, "label": "开始"}],
             "selected_instance_id": START_REFERENCE,
             "execution_info": {
-                "status": execution.status,
-                "trigger_type": execution.trigger_type,
-                "started_by": execution.started_by,
+                **pick_attrs(execution, "status", "trigger_type", "started_by"),
                 "started_at": _iso(execution.created_at),
             },
             "inputs": mask_secret_envelopes(workflow_inputs),

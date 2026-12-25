@@ -51,7 +51,7 @@ def test_group_data_rule_list_and_create(cmdb_catalog):
     client = APIClient()
     client.force_authenticate(user=admin)
 
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         create = client.post(
             f"{V}/group_data_rule/",
             {
@@ -135,7 +135,7 @@ def test_group_data_rule_retrieve_disabled(super_client):
 
 def test_group_data_rule_update_and_destroy(super_client, cmdb_catalog):
     rule = GroupDataRule.objects.create(name="r", app="cmdb", group_id=1, group_name="g", rules={})
-    with patch("apps.system_mgmt.viewset.group_data_rule_viewset.log_operation"), patch(
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"), patch(
         "apps.system_mgmt.viewset.group_data_rule_viewset.clear_users_permission_cache"
     ):
         upd = super_client.put(
@@ -273,7 +273,7 @@ def test_group_data_rule_get_app_data_resource_failure_is_client_error(super_cli
 # custom_menu_group
 # ---------------------------------------------------------------------------
 def test_custom_menu_group_list_and_create(super_client):
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         create = super_client.post(
             f"{V}/custom_menu_group/",
             {"display_name": "菜单A", "app": "cmdb", "menus": []},
@@ -307,7 +307,7 @@ def test_custom_menu_group_change_enable(super_client):
     page = [{"name": "search", "url": "/cmdb/search"}]
     other = CustomMenuGroup.objects.create(display_name="老的", app="cmdb", is_enabled=True, is_build_in=False, menus=page)
     grp = CustomMenuGroup.objects.create(display_name="新的", app="cmdb", is_enabled=False, is_build_in=False, menus=page)
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.post(f"{V}/custom_menu_group/{grp.id}/change_enable/", {"is_enabled": True}, format="json")
     assert resp.status_code == 200
     grp.refresh_from_db()
@@ -320,7 +320,7 @@ def test_custom_menu_group_change_enable(super_client):
 def test_custom_menu_group_disable_last_returns_to_builtin(super_client):
     builtin = CustomMenuGroup.objects.create(display_name="内置", app="cmdb", is_enabled=False, is_build_in=True, menus=[])
     custom = CustomMenuGroup.objects.create(display_name="自定义", app="cmdb", is_enabled=True, is_build_in=False, menus=[])
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.post(f"{V}/custom_menu_group/{custom.id}/change_enable/", {"is_enabled": False}, format="json")
     assert resp.status_code == 200
     builtin.refresh_from_db()
@@ -331,7 +331,7 @@ def test_custom_menu_group_disable_last_returns_to_builtin(super_client):
 
 def test_custom_menu_group_copy_rejects_empty_menus(super_client):
     grp = CustomMenuGroup.objects.create(display_name="有菜单", app="cmdb", is_build_in=False, menus=[{"name": "search"}])
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.post(
             f"{V}/custom_menu_group/{grp.id}/copy/",
             {"menus": []},
@@ -366,7 +366,7 @@ SEARCH_PAGE = [{"name": "search", "url": "/cmdb/search"}]
 
 
 def test_custom_menu_group_create_allows_empty_directory_then_edit(super_client):
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         create = super_client.post(
             f"{V}/custom_menu_group/",
             {"display_name": "先建组", "app": "cmdb", "menus": EMPTY_DIRECTORY},
@@ -405,7 +405,7 @@ def test_custom_menu_group_partial_update_rejects_empty_list_and_directory(super
 
 def test_custom_menu_group_copy_rejects_empty_directory(super_client):
     grp = CustomMenuGroup.objects.create(display_name="有菜单", app="cmdb", is_build_in=False, menus=SEARCH_PAGE)
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         sent = super_client.post(
             f"{V}/custom_menu_group/{grp.id}/copy/",
             {"menus": EMPTY_DIRECTORY},
@@ -414,7 +414,7 @@ def test_custom_menu_group_copy_rejects_empty_directory(super_client):
     assert sent.status_code == 400
 
     stored = CustomMenuGroup.objects.create(display_name="只有目录", app="cmdb", is_build_in=False, menus=EMPTY_DIRECTORY)
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         copied = super_client.post(f"{V}/custom_menu_group/{stored.id}/copy/", {}, format="json")
     assert copied.status_code == 400
     assert not CustomMenuGroup.objects.filter(app="cmdb", display_name__endswith="_copy").exists()
@@ -437,7 +437,7 @@ def test_custom_menu_group_directory_with_page_can_be_saved_and_enabled(super_cl
         format="json",
     )
     assert saved.status_code == 200
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         enabled = super_client.post(f"{V}/custom_menu_group/{grp.id}/change_enable/", {"is_enabled": True}, format="json")
     assert enabled.status_code == 200
     grp.refresh_from_db()
@@ -458,7 +458,7 @@ def test_custom_menu_group_copy(super_client):
         is_build_in=False,
         menus=[{"id": 1, "name": "search", "url": "/cmdb/search"}],
     )
-    with patch("apps.system_mgmt.viewset.custom_menu_group_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.post(f"{V}/custom_menu_group/{grp.id}/copy/", {}, format="json")
     assert resp.status_code == 200
     assert CustomMenuGroup.objects.filter(app="cmdb", display_name="原始_copy").exists()
@@ -533,8 +533,15 @@ def test_login_module_sync_data():
 # ---------------------------------------------------------------------------
 # operation_log (GroupFilterMixin -> needs current_team cookie)
 # ---------------------------------------------------------------------------
-def test_operation_log_list(super_client):
-    resp = super_client.get(f"{V}/operation_log/")
+@pytest.fixture
+def log_client(super_client):
+    group = Group.objects.create(name="日志查询组织", parent_id=0)
+    super_client.cookies["current_team"] = str(group.id)
+    return super_client
+
+
+def test_operation_log_list(log_client):
+    resp = log_client.get(f"{V}/operation_log/")
     assert resp.status_code == 200
 
 
@@ -544,8 +551,8 @@ def test_operation_log_retrieve_disabled(super_client):
     assert resp.status_code == 405
 
 
-def test_operation_log_export_excel(super_client):
-    resp = super_client.post(f"{V}/operation_log/export_excel/", {"selected_ids": []}, format="json")
+def test_operation_log_export_excel(log_client):
+    resp = log_client.post(f"{V}/operation_log/export_excel/", {"selected_ids": []}, format="json")
     assert resp.status_code == 200
     assert "spreadsheetml" in resp["Content-Type"]
 
@@ -553,8 +560,8 @@ def test_operation_log_export_excel(super_client):
 # ---------------------------------------------------------------------------
 # error_log
 # ---------------------------------------------------------------------------
-def test_error_log_list(super_client):
-    resp = super_client.get(f"{V}/error_log/")
+def test_error_log_list(log_client):
+    resp = log_client.get(f"{V}/error_log/")
     assert resp.status_code == 200
 
 

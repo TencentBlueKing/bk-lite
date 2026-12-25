@@ -1,27 +1,22 @@
 from django_filters import (
-    FilterSet,
-    CharFilter,
-    DateTimeFilter,
     BooleanFilter,
+    CharFilter,
+    FilterSet,
     NumberFilter,
 )
 
+from apps.mlops.filters.base import DatasetFilter, DatasetReleaseFilter
 from apps.mlops.models.anomaly_detection import (
     AnomalyDetectionDataset,
-    AnomalyDetectionTrainJob,
-    AnomalyDetectionTrainData,
     AnomalyDetectionDatasetRelease,
     AnomalyDetectionServing,
+    AnomalyDetectionTrainData,
+    AnomalyDetectionTrainJob,
 )
 
 
-class AnomalyDetectionDatasetFilter(FilterSet):
+class AnomalyDetectionDatasetFilter(DatasetFilter):
     """异常检测数据集过滤器"""
-
-    name = CharFilter(field_name="name", lookup_expr="icontains", label="数据集名称")
-    created_by = CharFilter(field_name="created_by", lookup_expr="icontains", label="创建者")
-    created_at_start = DateTimeFilter(field_name="created_at", lookup_expr="gte", label="创建时间开始")
-    created_at_end = DateTimeFilter(field_name="created_at", lookup_expr="lte", label="创建时间结束")
 
     class Meta:
         model = AnomalyDetectionDataset
@@ -50,23 +45,15 @@ class AnomalyDetectionTrainDataFilter(FilterSet):
 
     class Meta:
         model = AnomalyDetectionTrainData
-        fields = [
-            "name", "dataset", "dataset_name",
-            "is_train_data", "is_val_data", "is_test_data"
-        ]
+        fields = ["name", "dataset", "dataset_name", "is_train_data", "is_val_data", "is_test_data"]
 
 
-class AnomalyDetectionDatasetReleaseFilter(FilterSet):
+class AnomalyDetectionDatasetReleaseFilter(DatasetReleaseFilter):
     """异常检测数据集发布版本过滤器"""
 
     name = CharFilter(field_name="name", lookup_expr="icontains", label="发布版本名称")
-    version = CharFilter(field_name="version", lookup_expr="icontains", label="版本号")
     status = CharFilter(field_name="status", label="发布状态")
-    dataset__name = CharFilter(field_name="dataset__name", lookup_expr="icontains", label="数据集名称")
     dataset = CharFilter(field_name="dataset", label="数据集ID")
-    created_by = CharFilter(field_name="created_by", lookup_expr="icontains", label="创建者")
-    created_at_start = DateTimeFilter(field_name="created_at", lookup_expr="gte", label="创建时间开始")
-    created_at_end = DateTimeFilter(field_name="created_at", lookup_expr="lte", label="创建时间结束")
 
     class Meta:
         model = AnomalyDetectionDatasetRelease

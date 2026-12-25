@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { Spin } from 'antd';
+import { applyDashboardFilters } from '../dashboardQuery';
 import { useTranslation } from '@/utils/i18n';
 import { BaseWidgetProps } from '@/app/log/types/analysis';
 import useSearchApi from '@/app/log/api/search';
@@ -20,7 +21,6 @@ import ComKpiCard from '../widgets/comKpiCard';
 import ComBarLine from '../widgets/comBarLine';
 import ComScatter from '../widgets/comScatter';
 import {
-  DockerKpiCard,
   DockerAreaChart,
   DockerDualLine,
   DockerDonutChart,
@@ -31,8 +31,6 @@ import {
 } from '../widgets/docker';
 import {
   HttpKpiCard,
-  HttpBarLine,
-  HttpDonut,
   HttpRequestTable,
   HttpRequestTrend,
   HttpStatusCategoryDonut,
@@ -40,160 +38,40 @@ import {
   HttpStatusTrend
 } from '../widgets/http';
 import {
-  FlowKpiCard,
-  FlowTrend,
-  FlowDonut,
-  FlowBar,
-  FlowTable,
-  FlowSankey
-} from '../widgets/flows';
-import {
-  MysqlKpiCard,
-  MysqlBarLine,
-  MysqlDualLine,
   MysqlDonut,
   MysqlSlowTable,
   MysqlDetailTable,
   MysqlInstanceBar
 } from '../widgets/mysql';
 import {
-  RedisKpiCard,
   RedisDonut,
   RedisLogTable,
   RedisInstanceBar,
   RedisTrendLine,
   RedisNodeCompareBar
 } from '../widgets/redis';
-import {
-  MongodbKpiCard,
-  MongodbBarLine,
-  MongodbBar,
-  MongodbPie,
-  MongodbTable,
-  MongodbTrend
-} from '../widgets/mongodb';
-import {
-  KafkaKpiCard,
-  KafkaBarLine,
-  KafkaBar,
-  KafkaPie,
-  KafkaTable,
-  KafkaTrend
-} from '../widgets/kafka';
-import {
-  ElasticsearchKpiCard,
-  ElasticsearchPie,
-  ElasticsearchTable,
-  ElasticsearchTrend
-} from '../widgets/elasticsearch';
+import { MongodbTrend } from '../widgets/mongodb';
+import { KafkaTrend } from '../widgets/kafka';
+import { ElasticsearchTrend } from '../widgets/elasticsearch';
 import {
   SyslogKpiCard,
-  SyslogPie,
-  SyslogTable,
   SyslogTrend
 } from '../widgets/syslog';
-import {
-  ApacheKpiCard,
-  ApachePie,
-  ApacheTable,
-  ApacheTrend
-} from '../widgets/apache';
+import { ApacheTrend } from '../widgets/apache';
 import {
   PostgresqlKpiCard,
-  PostgresqlPie,
-  PostgresqlTable,
   PostgresqlTrend
 } from '../widgets/postgresql';
-import {
-  NginxKpiCard,
-  NginxPie,
-  NginxTable,
-  NginxTrend
-} from '../widgets/nginx';
-import {
-  FileIntegrityKpiCard,
-  FileIntegrityPie,
-  FileIntegrityTable,
-  FileIntegrityTrend
-} from '../widgets/fileIntegrity';
-import {
-  RabbitmqBar,
-  RabbitmqKpiCard,
-  RabbitmqPie,
-  RabbitmqTable,
-  RabbitmqTrend
-} from '../widgets/rabbitmq';
-import {
-  WindowsEventBar,
-  WindowsEventKpiCard,
-  WindowsEventPie,
-  WindowsEventTable,
-  WindowsEventTrend
-} from '../widgets/windowsEvent';
+import { NginxTrend } from '../widgets/nginx';
+import { FileIntegrityTrend } from '../widgets/fileIntegrity';
+import { RabbitmqTrend } from '../widgets/rabbitmq';
+import { WindowsEventTrend } from '../widgets/windowsEvent';
 import { SearchParams } from '@/app/log/types/search';
 import {
   buildNetworkDashboardMock,
   isLogAnalysisMockEnabled,
   isNetworkDashboardChartType
 } from '../networkDashboardMock';
-
-const buildInstanceFilterQuery = (
-  queryText: string,
-  instanceIds?: Array<string | number>
-) => {
-  if (!instanceIds?.length) {
-    return queryText;
-  }
-
-  const instanceFilter =
-    instanceIds.length === 1
-      ? `instance_id:"${String(instanceIds[0])}"`
-      : `(${instanceIds.map((id) => `instance_id:"${String(id)}"`).join(' OR ')})`;
-
-  const separatorIndex = queryText.indexOf('|');
-  const baseFilter =
-    separatorIndex >= 0
-      ? queryText.slice(0, separatorIndex).trim()
-      : queryText.trim();
-  const pipeline =
-    separatorIndex >= 0 ? queryText.slice(separatorIndex).trimStart() : '';
-
-  const mergedFilter =
-    !baseFilter || baseFilter === '*'
-      ? instanceFilter
-      : `(${baseFilter}) AND ${instanceFilter}`;
-
-  return pipeline ? `${mergedFilter} ${pipeline}` : mergedFilter;
-};
-
-const buildContainerFilterQuery = (
-  queryText: string,
-  containerNames?: Array<string | number>
-) => {
-  if (!containerNames?.length) {
-    return queryText;
-  }
-
-  const containerFilter =
-    containerNames.length === 1
-      ? `container_name:"${String(containerNames[0])}"`
-      : `(${containerNames.map((name) => `container_name:"${String(name)}"`).join(' OR ')})`;
-
-  const separatorIndex = queryText.indexOf('|');
-  const baseFilter =
-    separatorIndex >= 0
-      ? queryText.slice(0, separatorIndex).trim()
-      : queryText.trim();
-  const pipeline =
-    separatorIndex >= 0 ? queryText.slice(separatorIndex).trimStart() : '';
-
-  const mergedFilter =
-    !baseFilter || baseFilter === '*'
-      ? containerFilter
-      : `(${baseFilter}) AND ${containerFilter}`;
-
-  return pipeline ? `${mergedFilter} ${pipeline}` : mergedFilter;
-};
 
 const componentMap: Record<string, React.ComponentType<any>> = {
   line: ComLine,
@@ -207,7 +85,7 @@ const componentMap: Record<string, React.ComponentType<any>> = {
   kpiCard: ComKpiCard,
   barLine: ComBarLine,
   scatter: ComScatter,
-  dockerKpiCard: DockerKpiCard,
+  dockerKpiCard: ComKpiCard,
   dockerArea: DockerAreaChart,
   dockerDualLine: DockerDualLine,
   dockerDonut: DockerDonutChart,
@@ -216,77 +94,77 @@ const componentMap: Record<string, React.ComponentType<any>> = {
   dockerBar: DockerBarChart,
   dockerLogTail: DockerLogTail,
   httpKpiCard: HttpKpiCard,
-  httpBarLine: HttpBarLine,
-  httpDonut: HttpDonut,
+  httpBarLine: ComBarLine,
+  httpDonut: DockerDonutChart,
   httpRequestTable: HttpRequestTable,
   httpRequestTrend: HttpRequestTrend,
   httpStatusCategoryDonut: HttpStatusCategoryDonut,
   httpLatencyBar: HttpLatencyBar,
   httpStatusTrend: HttpStatusTrend,
-  flowKpiCard: FlowKpiCard,
-  flowTrend: FlowTrend,
-  flowDonut: FlowDonut,
-  flowBar: FlowBar,
-  flowTable: FlowTable,
-  flowSankey: FlowSankey,
-  mysqlKpiCard: MysqlKpiCard,
-  mysqlBarLine: MysqlBarLine,
-  mysqlDualLine: MysqlDualLine,
+  flowKpiCard: ComKpiCard,
+  flowTrend: ComLine,
+  flowDonut: DockerDonutChart,
+  flowBar: DockerBarChart,
+  flowTable: ComTable,
+  flowSankey: ComSankey,
+  mysqlKpiCard: ComKpiCard,
+  mysqlBarLine: ComBarLine,
+  mysqlDualLine: DockerDualLine,
   mysqlDonut: MysqlDonut,
   mysqlSlowTable: MysqlSlowTable,
   mysqlDetailTable: MysqlDetailTable,
   mysqlInstanceBar: MysqlInstanceBar,
-  redisKpiCard: RedisKpiCard,
+  redisKpiCard: ComKpiCard,
   redisDonut: RedisDonut,
   redisLogTable: RedisLogTable,
   redisInstanceBar: RedisInstanceBar,
   redisTrendLine: RedisTrendLine,
   redisNodeCompareBar: RedisNodeCompareBar,
-  mongodbKpiCard: MongodbKpiCard,
-  mongodbBarLine: MongodbBarLine,
-  mongodbBar: MongodbBar,
-  mongodbPie: MongodbPie,
-  mongodbTable: MongodbTable,
+  mongodbKpiCard: ComKpiCard,
+  mongodbBarLine: ComBarLine,
+  mongodbBar: ComBar,
+  mongodbPie: DockerDonutChart,
+  mongodbTable: ComTable,
   mongodbTrend: MongodbTrend,
-  kafkaKpiCard: KafkaKpiCard,
-  kafkaBarLine: KafkaBarLine,
-  kafkaBar: KafkaBar,
-  kafkaPie: KafkaPie,
-  kafkaTable: KafkaTable,
+  kafkaKpiCard: ComKpiCard,
+  kafkaBarLine: ComBarLine,
+  kafkaBar: ComBar,
+  kafkaPie: DockerDonutChart,
+  kafkaTable: ComTable,
   kafkaTrend: KafkaTrend,
-  elasticsearchKpiCard: ElasticsearchKpiCard,
-  elasticsearchPie: ElasticsearchPie,
-  elasticsearchTable: ElasticsearchTable,
+  elasticsearchKpiCard: ComKpiCard,
+  elasticsearchPie: DockerDonutChart,
+  elasticsearchTable: ComTable,
   elasticsearchTrend: ElasticsearchTrend,
   syslogKpiCard: SyslogKpiCard,
-  syslogPie: SyslogPie,
-  syslogTable: SyslogTable,
+  syslogPie: DockerDonutChart,
+  syslogTable: ComTable,
   syslogTrend: SyslogTrend,
-  apacheKpiCard: ApacheKpiCard,
-  apachePie: ApachePie,
-  apacheTable: ApacheTable,
+  apacheKpiCard: ComKpiCard,
+  apachePie: DockerDonutChart,
+  apacheTable: ComTable,
   apacheTrend: ApacheTrend,
   postgresqlKpiCard: PostgresqlKpiCard,
-  postgresqlPie: PostgresqlPie,
-  postgresqlTable: PostgresqlTable,
+  postgresqlPie: DockerDonutChart,
+  postgresqlTable: ComTable,
   postgresqlTrend: PostgresqlTrend,
-  nginxKpiCard: NginxKpiCard,
-  nginxPie: NginxPie,
-  nginxTable: NginxTable,
+  nginxKpiCard: ComKpiCard,
+  nginxPie: DockerDonutChart,
+  nginxTable: ComTable,
   nginxTrend: NginxTrend,
-  fileIntegrityKpiCard: FileIntegrityKpiCard,
-  fileIntegrityPie: FileIntegrityPie,
-  fileIntegrityTable: FileIntegrityTable,
+  fileIntegrityKpiCard: ComKpiCard,
+  fileIntegrityPie: ComPie,
+  fileIntegrityTable: ComTable,
   fileIntegrityTrend: FileIntegrityTrend,
-  rabbitmqBar: RabbitmqBar,
-  rabbitmqKpiCard: RabbitmqKpiCard,
-  rabbitmqPie: RabbitmqPie,
-  rabbitmqTable: RabbitmqTable,
+  rabbitmqBar: ComBar,
+  rabbitmqKpiCard: ComKpiCard,
+  rabbitmqPie: DockerDonutChart,
+  rabbitmqTable: ComTable,
   rabbitmqTrend: RabbitmqTrend,
-  windowsEventBar: WindowsEventBar,
-  windowsEventKpiCard: WindowsEventKpiCard,
-  windowsEventPie: WindowsEventPie,
-  windowsEventTable: WindowsEventTable,
+  windowsEventBar: ComBar,
+  windowsEventKpiCard: ComKpiCard,
+  windowsEventPie: DockerDonutChart,
+  windowsEventTable: ComTable,
   windowsEventTrend: WindowsEventTrend
 };
 
@@ -474,7 +352,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   ...otherProps
 }) => {
   const { t } = useTranslation();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
   const prevAbortControllerRef = useRef<AbortController | null>(null);
   const globalTimeRangeRef = useRef(globalTimeRange);
@@ -531,20 +408,15 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!otherConfig.frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!otherConfig.frequence) return;
+    const timer = setInterval(() => {
       // Re-derive fresh time range for relative time selections (e.g. "last 15 min")
       if (getLatestTimeRange) {
         globalTimeRangeRef.current = getLatestTimeRange();
       }
       fetchData(true);
     }, otherConfig.frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     otherConfig.frequence,
     config,
@@ -575,11 +447,6 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
     isLoading
   ]);
 
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
   /**
    * 根据当前时间范围计算上一个周期的时间范围
    * 例如当前 [t0, t1]，上一周期为 [t0 - (t1-t0), t0]
@@ -603,8 +470,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
       timeInterval = calculateLogTimeInterval(times[0], times[1]);
       query = query.replace(/\$\{_time\}/g, timeInterval);
     }
-    query = buildInstanceFilterQuery(query, otherConfig.instanceIds);
-    query = buildContainerFilterQuery(query, otherConfig.containerNames);
+    query = applyDashboardFilters(query, otherConfig);
 
     const params: SearchParams = {
       start_time: startTime,
@@ -782,6 +648,7 @@ const WidgetWrapper: React.FC<WidgetWrapperProps> = ({
 
   return (
     <Component
+      key={chartType}
       rawData={rawData}
       prevData={isKpiCard ? prevData : undefined}
       loading={loading}

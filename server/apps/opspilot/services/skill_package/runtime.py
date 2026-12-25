@@ -6,6 +6,7 @@ from typing import Any, Iterable
 import yaml
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.services.skill_package.materialize_cache import cached_materialize_dir, store_materialized_dir
 from apps.opspilot.utils.db_cleanup import run_with_db_cleanup
 
@@ -259,14 +260,7 @@ def hydrate_skill_packages(skill_packages: Any) -> list[dict[str, Any]]:
         snapshot = dict(item)
         snapshot.update(
             {
-                "id": stored.id,
-                "package_id": stored.package_id,
-                "name": stored.name,
-                "version": stored.version,
-                "description": stored.description,
-                "category": stored.category,
-                "required_tools": stored.required_tools,
-                "triggers": stored.triggers,
+                **pick_attrs(stored, "id", "package_id", "name", "version", "description", "category", "required_tools", "triggers"),
                 "capabilities": manifest.get("capabilities", []),
                 "reports": manifest.get("reports", {}),
                 "workflows": manifest.get("workflows", {}),

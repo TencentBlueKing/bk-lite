@@ -5,6 +5,7 @@ from datetime import datetime, time
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 
+from apps.core.utils.projection import pick_attrs
 from apps.system_mgmt.models.user import EmploymentStatus, User
 from apps.system_mgmt.models.user_field import UserFieldDefinition, UserFieldType, UserFieldValue
 from apps.system_mgmt.models.user_sync_source import UserSyncSource
@@ -347,11 +348,7 @@ def custom_field_details(user):
             continue
         rows.append(
             {
-                "key": definition.key,
-                "name": definition.name,
-                "field_type": definition.field_type,
-                "description": definition.description,
-                "is_enabled": definition.is_enabled,
+                **pick_attrs(definition, "key", "name", "field_type", "description", "is_enabled"),
                 "value": value,
             }
         )

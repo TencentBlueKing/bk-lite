@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Modal, Space, Switch, Tag, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -178,12 +179,9 @@ const AutoAssociationRulesPage: React.FC = () => {
   };
 
   const columns: ColumnsType<ModelAutoAssociationRuleItem> = [
-    {
-      title: t('name', 'Name'),
-      dataIndex: 'model_asst_id',
-      key: 'model_asst_id',
+    tableColumn('model_asst_id', t('name', 'Name'), {
       render: (_, record) => getAssociationName(record),
-    },
+    }),
     {
       title: t('Model.sourceModel', 'Source Model'),
       key: 'src_model_id',
@@ -194,12 +192,9 @@ const AutoAssociationRulesPage: React.FC = () => {
       key: 'target_model_id',
       render: (_, record) => getModelName(record.dst_model_id),
     },
-    {
-      title: t('Model.constraint', 'Constraint'),
-      dataIndex: 'mapping',
-      key: 'mapping',
+    tableColumn('mapping', t('Model.constraint', 'Constraint'), {
       render: (_, record) => CONSTRAINT_List.find((item) => item.id === record.mapping)?.name || record.mapping || '--',
-    },
+    }),
     {
       title: t('Model.matchPairs', 'Match Pairs'),
       key: 'match_pairs',

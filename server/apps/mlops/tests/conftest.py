@@ -127,7 +127,7 @@ def create_object_detection_serving(train_job, team, *, status_value="inactive",
     )
 
 
-def attach_mlflow_mocks(monkeypatch, module_path):
+def attach_mlflow_mocks(monkeypatch):
     calls = {"metrics": 0, "history": 0, "run_info": 0, "run_params": 0, "download": 0, "delete_run": 0}
 
     def get_run_metrics(run_id, filter_system=True):
@@ -159,19 +159,19 @@ def attach_mlflow_mocks(monkeypatch, module_path):
         calls["delete_run"] += 1
 
     monkeypatch.setattr(
-        f"{module_path}.mlflow_service.get_experiment_by_name",
+        "apps.mlops.utils.mlflow_service.get_experiment_by_name",
         lambda name: types.SimpleNamespace(experiment_id="experiment-1"),
     )
     monkeypatch.setattr(
-        f"{module_path}.mlflow_service.run_belongs_to_experiment",
+        "apps.mlops.utils.mlflow_service.run_belongs_to_experiment",
         lambda experiment_id, run_id: False,
     )
-    monkeypatch.setattr(f"{module_path}.mlflow_service.get_run_metrics", get_run_metrics)
-    monkeypatch.setattr(f"{module_path}.mlflow_service.get_metric_history", get_metric_history)
-    monkeypatch.setattr(f"{module_path}.mlflow_service.get_run_info", get_run_info)
-    monkeypatch.setattr(f"{module_path}.mlflow_service.get_run_params", get_run_params)
-    monkeypatch.setattr(f"{module_path}.mlflow_service.download_model_artifact", download_model_artifact)
-    monkeypatch.setattr(f"{module_path}.mlflow_service.delete_run", delete_run)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.get_run_metrics", get_run_metrics)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.get_metric_history", get_metric_history)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.get_run_info", get_run_info)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.get_run_params", get_run_params)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.download_model_artifact", download_model_artifact)
+    monkeypatch.setattr("apps.mlops.utils.mlflow_service.delete_run", delete_run)
     return calls
 
 

@@ -597,6 +597,49 @@ def test_batch_update_ok(superuser, monkeypatch):
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("action", "write"),
+    [
+        ("instance_batch_delete", "instance_batch_delete_by_uuids"),
+        ("instance_batch_update", "batch_instance_update_by_uuids"),
+    ],
+)
+@pytest.mark.parametrize("denied_by", ["organization", "object"])
+def test_batch_write_denied_on_second_instance(superuser, monkeypatch, action, write, denied_by):
+    rows = [{"_id": i, "inst_uuid": U(i), "model_id": "host", "inst_name": f"host-{i}"} for i in (1, 2)]
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuids", lambda ids: rows)
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.{write}", lambda *a, **kw: pytest.fail("must not write"))
+    monkeypatch.setattr(InstanceViewSet, "organizations", lambda self, r, row: [] if denied_by == "organization" and row["_id"] == 2 else [1])
+    monkeypatch.setattr(InstanceViewSet, "check_creator_and_organizations", lambda self, r, row: row["_id"] == 1)
+    monkeypatch.setattr(f"{VIEWS}.CmdbRulesFormatUtil.has_object_permission", lambda **kw: denied_by != "object")
+    request = _req("post", superuser, {"inst_uuids": [U(1), U(2)], "update_data": {"name": "test"}})
+
+    response = _call({"post": action}, request)
+
+    assert response.status_code == status.HTTP_403_FORBIDDEN
+    assert ("host-2" in str(_body(response))) == (denied_by == "object")
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("action", "expected"),
+    [("instance_association_create", status.HTTP_404_NOT_FOUND), ("instance_association_delete", status.HTTP_403_FORBIDDEN)],
+)
+def test_association_source_denied_and_destination_missing(superuser, monkeypatch, action, expected):
+    source = {"_id": 1, "inst_uuid": U(1), "model_id": "host", "inst_name": "source"}
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda pk: source if pk == U(1) else None)
+    monkeypatch.setattr(InstanceViewSet, "check_creator_and_organizations", lambda *a: False)
+    monkeypatch.setattr(InstanceViewSet, "check_instance_permission", lambda *a, **kw: False)
+    endpoints = {"src_inst_uuid": U(1), "dst_inst_uuid": U(2), "model_asst_id": "a"}
+    if action == "instance_association_create":
+        response = _call({"post": action}, _req("post", superuser, endpoints))
+    else:
+        response = _call({"delete": action}, _req("delete", superuser), **endpoints)
+
+    assert response.status_code == expected
+
+
+@pytest.mark.django_db
 def test_association_create_src_missing(superuser, monkeypatch):
     monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda pk: {} if pk == U(1) else {"_id": 2, "inst_uuid": pk})
     request = _req("post", superuser, data={"src_inst_uuid": U(1), "dst_inst_uuid": U(2)})

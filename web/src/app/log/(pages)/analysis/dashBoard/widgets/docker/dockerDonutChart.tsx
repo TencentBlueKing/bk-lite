@@ -1,60 +1,20 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
+import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo, useRef, useState, useCallback, useEffect } from 'react';
+import { renderChartLoading } from '../chartBody';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { formatNumericValue } from '@/app/log/utils/common';
 import { createDockerDonutSizeBinder } from './dockerDonutSizeObserver';
 import { useTranslation } from '@/utils/i18n';
-
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
 
 const getDisplayName = (value: unknown, fallback: string) => {
   const text = String(value ?? '').trim();
   return text || fallback;
 };
 
-const formatDonutCenterValue = (value: number): string => {
-  if (!isFinite(value)) return '--';
-
-  const absValue = Math.abs(value);
-
-  if (absValue >= 1_000_000) {
-    return `${trimTrailingZeros((value / 1_000_000).toFixed(absValue >= 10_000_000 ? 1 : 2))}M`;
-  }
-
-  if (absValue >= 1_000) {
-    return `${trimTrailingZeros((value / 1_000).toFixed(absValue >= 100_000 ? 0 : 1))}k`;
-  }
-
-  return Number.isInteger(value)
-    ? String(value)
-    : trimTrailingZeros(value.toFixed(2));
-};
-
-const formatLegendValue = (value: number): string => {
-  if (!isFinite(value)) return '--';
-
-  const absValue = Math.abs(value);
-  if (absValue >= 1_000_000) {
-    return `${trimTrailingZeros((value / 1_000_000).toFixed(absValue >= 10_000_000 ? 1 : 2))}M`;
-  }
-  if (absValue >= 1_000) {
-    return `${trimTrailingZeros((value / 1_000).toFixed(absValue >= 100_000 ? 0 : 1))}k`;
-  }
-
-  return Number.isInteger(value)
-    ? String(value)
-    : trimTrailingZeros(value.toFixed(2));
-};
-
-interface DockerDonutChartProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
+const DockerDonutChart: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config
@@ -146,7 +106,7 @@ const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
                 totalVal > 0
                   ? ((item.value / totalVal) * 100).toFixed(1)
                   : '0.0';
-              return `${name}  ${pct}% (${formatLegendValue(item.value)})`;
+              return `${name}  ${pct}% (${formatCompactNumber(item.value)})`;
             },
             tooltip: {
               show: true,
@@ -159,7 +119,7 @@ const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
                   totalVal > 0
                     ? ((item.value / totalVal) * 100).toFixed(2)
                     : '0.00';
-                return `${params.name}: ${formatLegendValue(item.value)} (${pct}%)`;
+                return `${params.name}: ${formatCompactNumber(item.value)} (${pct}%)`;
               }
             }
           }
@@ -190,25 +150,12 @@ const DockerDonutChart: React.FC<DockerDonutChartProps> = ({
     };
   }, [rawData, config, colors, size]);
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div
-          className="w-5 h-5 rounded-full border-2 border-t-transparent animate-spin"
-          style={{
-            borderColor: `${colors.primary}33`,
-            borderTopColor: 'transparent'
-          }}
-        />
-      </div>
-    );
-  }
-
+  if (loading) return renderChartLoading(colors.primary);
   if (!chartOption) {
     return <ChartEmptyState compact />;
   }
 
-  const centerDisplayValue = formatDonutCenterValue(total);
+  const centerDisplayValue = formatCompactNumber(total);
   const centerFontScale =
     centerDisplayValue.length >= 7
       ? 0.28

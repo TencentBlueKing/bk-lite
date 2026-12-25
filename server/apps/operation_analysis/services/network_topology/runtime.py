@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from django.utils import timezone
 
+from apps.core.utils.projection import pick_optional_items
 from apps.operation_analysis.models.models import NODE_OUTER_COLOR_UNKNOWN  # noqa: F401 — kept for downstream re-use
 from apps.operation_analysis.services.user_messages import oa_message
 
@@ -443,13 +444,7 @@ class NetworkTopologyRuntimeService:
                         "metric_field": (item.get("metric_ref") or {}).get("metric_field"),
                         "result_table_id": (item.get("metric_ref") or {}).get("result_table_id"),
                         "sort_order": item.get("sort_order"),
-                        "value": item.get("value"),
-                        "status": item.get("status"),
-                        "error_code": item.get("error_code"),
-                        "error_message": item.get("error_message"),
-                        "sample_time": item.get("sample_time"),
-                        "stale": item.get("stale"),
-                        "freshness_window": item.get("freshness_window"),
+                        **pick_optional_items(item, "value", "status", "error_code", "error_message", "sample_time", "stale", "freshness_window"),
                         "unit": item.get("unit"),
                         "display_mode": item.get("display_mode"),
                         "aggregate_type": item.get("aggregate_type"),
@@ -467,13 +462,7 @@ class NetworkTopologyRuntimeService:
                     "sort_order": metric.get("sort_order", 0),
                     "display_name": metric.get("display_name") or metric.get("metric_field"),
                     "unit": item.get("unit") or metric.get("unit") or "",
-                    "value": item.get("value"),
-                    "sample_time": item.get("sample_time"),
-                    "stale": item.get("stale"),
-                    "freshness_window": item.get("freshness_window"),
-                    "status": item.get("status"),
-                    "error_code": item.get("error_code"),
-                    "error_message": item.get("error_message"),
+                    **pick_optional_items(item, "value", "sample_time", "stale", "freshness_window", "status", "error_code", "error_message"),
                     "thresholds": metric.get("thresholds") or [],
                     "dimensions": metric.get("dimensions") or {},
                     "condition_filter": metric.get("condition_filter") or [],
@@ -526,12 +515,7 @@ class NetworkTopologyRuntimeService:
                 resolved_interfaces.append(
                     {
                         "endpoint": pair_meta["endpoint"],
-                        "oper_status": interface.get("oper_status"),
-                        "admin_status": interface.get("admin_status"),
-                        "status": interface.get("status"),
-                        "error_code": interface.get("error_code"),
-                        "stale": interface.get("stale"),
-                        "freshness_window": interface.get("freshness_window"),
+                        **pick_optional_items(interface, "oper_status", "admin_status", "status", "error_code", "stale", "freshness_window"),
                         "metrics": cls._filter_interface_metrics(interface.get("metrics") or {}, selected_metrics),
                         "interface_name": (pair_meta["pair"].get(pair_meta["endpoint"] + "_interface") or {}).get("interface_name"),
                         "bk_inst_id": (pair_meta["pair"].get(pair_meta["endpoint"] + "_interface") or {}).get("bk_inst_id"),
@@ -605,10 +589,7 @@ class NetworkTopologyRuntimeService:
 
             results.append(
                 {
-                    "id": node.get("id"),
-                    "bk_obj_id": node.get("bk_obj_id"),
-                    "bk_inst_id": node.get("bk_inst_id"),
-                    "bk_inst_name": node.get("bk_inst_name"),
+                    **pick_optional_items(node, "id", "bk_obj_id", "bk_inst_id", "bk_inst_name"),
                     "outer_color": outer_color,
                     "outer_color_unknown": outer_color is None,
                     "metrics": node_metrics,

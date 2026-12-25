@@ -10,8 +10,9 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, prepare_context
+from apps.core.utils.projection import pick_attrs
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, prepare_point_instance, run_scan_tool
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, list_resource_items, prepare_context
 
 _DEFAULT_LOG_HOURS = 24
 _MAX_LOG_HOURS = 168
@@ -99,7 +100,7 @@ def _finalize_pod_logs(logs, *, pod_name, container, previous: bool, tail: bool,
     return excerpt_pod_logs_for_rca(logs)
 
 
-@tool()
+@point_tool
 def get_kubernetes_namespaces(config: RunnableConfig, instance_name=None):
     """
     列出集群中的所有命名空间
@@ -131,9 +132,6 @@ def get_kubernetes_namespaces(config: RunnableConfig, instance_name=None):
     - 获取namespace后 → 使用 list_kubernetes_pods 查看该空间的Pod
     - 检查资源配额 → 使用 check_kubernetes_resource_quotas
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 
@@ -218,22 +216,16 @@ def _list_kubernetes_pods_on_instance(namespace, config: RunnableConfig = None):
     prepare_context(config)
     core_v1 = client.CoreV1Api()
     try:
-        if namespace:
-            pods = core_v1.list_namespaced_pod(namespace)
-        else:
-            pods = core_v1.list_pod_for_all_namespaces()
+        pods = list_resource_items(core_v1, "pod", namespace)
 
         result = []
-        for pod in pods.items:
+        for pod in pods:
             containers = []
             if pod.status.container_statuses:
                 for container in pod.status.container_statuses:
                     containers.append(
                         {
-                            "name": container.name,
-                            "ready": container.ready,
-                            "restart_count": container.restart_count,
-                            "image": container.image,
+                            **pick_attrs(container, "name", "ready", "restart_count", "image"),
                             "state": str(container.state),
                         }
                     )
@@ -256,12 +248,9 @@ def _list_kubernetes_pods_on_instance(namespace, config: RunnableConfig = None):
         return json.dumps({"error": f"获取Pod列表失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def list_kubernetes_nodes(config: RunnableConfig, instance_name=None):
     """List all nodes and their status"""
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     try:
         prepare_context(config)
@@ -328,12 +317,7 @@ def _list_kubernetes_deployments_on_instance(namespace, limit, offset, config: R
 
     apps_v1 = client.AppsV1Api()
     try:
-        if namespace:
-            deployments = apps_v1.list_namespaced_deployment(namespace)
-        else:
-            deployments = apps_v1.list_deployment_for_all_namespaces()
-
-        all_items = deployments.items
+        all_items = list_resource_items(apps_v1, "deployment", namespace)
         total_count = len(all_items)
         paged_items = all_items[offset : offset + limit]
 
@@ -372,7 +356,7 @@ def _list_kubernetes_deployments_on_instance(namespace, limit, offset, config: R
         return json.dumps({"error": f"获取Deployment列表失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def list_kubernetes_services(namespace=None, config: RunnableConfig = None, instance_name=None):
     """
     List services with optional namespace filter
@@ -393,20 +377,14 @@ def list_kubernetes_services(namespace=None, config: RunnableConfig = None, inst
             - selector (dict): Label selector used by the service
             - creation_time (str): Timestamp when service was created
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
-        if namespace:
-            services = core_v1.list_namespaced_service(namespace)
-        else:
-            services = core_v1.list_service_for_all_namespaces()
+        services = list_resource_items(core_v1, "service", namespace)
 
         result = []
-        for service in services.items:
+        for service in services:
             ports = []
             if service.spec.ports:
                 for port in service.spec.ports:
@@ -478,18 +456,13 @@ def _list_kubernetes_events_on_instance(namespace, config: RunnableConfig = None
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
-        if namespace:
-            events = core_v1.list_namespaced_event(namespace)
-        else:
-            events = core_v1.list_event_for_all_namespaces()
+        events = list_resource_items(core_v1, "event", namespace)
 
         result = []
-        for event in events.items:
+        for event in events:
             result.append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
+                    **pick_attrs(event, "type", "reason", "message"),
                     "object": f"{event.involved_object.kind}/{event.involved_object.name}",
                     "namespace": getattr(event, "namespace", "") or getattr(event.metadata, "namespace", ""),
                     "count": event.count,
@@ -502,7 +475,7 @@ def _list_kubernetes_events_on_instance(namespace, config: RunnableConfig = None
         return json.dumps({"error": f"获取事件列表失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def get_kubernetes_resource_yaml(namespace, resource_type, resource_name, instance_name=None, config: RunnableConfig = None):
     """
     Retrieves the YAML configuration for a specified Kubernetes resource.
@@ -526,9 +499,6 @@ def get_kubernetes_resource_yaml(namespace, resource_type, resource_name, instan
         ApiException: If there is an error communicating with the Kubernetes API
         ValueError: If an unsupported resource type is specified
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
@@ -570,7 +540,7 @@ def get_kubernetes_resource_yaml(namespace, resource_type, resource_name, instan
         return f"获取资源YAML失败: {str(e)}"
 
 
-@tool()
+@point_tool
 def get_kubernetes_pod_logs(
     namespace,
     pod_name,
@@ -633,9 +603,6 @@ def get_kubernetes_pod_logs(
     - 日志显示网络错误 → 使用 trace_service_chain 检查服务链路
     - 需要重启恢复 → 使用 restart_pod
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     lines = _coerce_pod_log_lines(lines)
     tail = coerce_bool(tail, True)
@@ -683,7 +650,7 @@ def get_kubernetes_pod_logs(
         return f"获取Pod日志时发生未知错误: {str(e)}"
 
 
-@tool()
+@point_tool
 def get_kubernetes_previous_pod_logs(
     namespace,
     pod_name,
@@ -719,9 +686,6 @@ def get_kubernetes_previous_pod_logs(
     Returns:
         str: previous 容器日志文本，或错误信息
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     lines = _coerce_pod_log_lines(lines)
     tail = coerce_bool(tail, True)

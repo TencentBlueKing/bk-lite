@@ -739,9 +739,10 @@ def test_one_hop_filters_endpoints_in_graph_and_fails_closed(monkeypatch):
         assert "t.model_id = $end_model_id" not in query
         assert ["host_belong_app", "host_run_app"] in params.values()
         assert "s.model_id = $start_model_id" in query
-        assert "s.inst_name" in query
-        assert "t.inst_name" in query
-        assert "organization" in query
+        where = query.split(" WHERE ", 1)[1].split(" WITH ", 1)[0]
+        for alias in ("s", "t"):
+            assert f"{alias}.inst_uuid IN $" in where
+            assert f"{alias}.organization" in where
         assert ["可见"] in params.values()
         assert [1] in params.values()
     assert "ORDER BY start_name ASC, end_name ASC, start_uuid ASC, end_uuid ASC" in queries[-1][0]
@@ -1025,6 +1026,40 @@ def test_one_hop_loads_associations_after_classification_matches(monkeypatch):
     )
     assert loaded["result"] is True
     assert listed == ["host"]
+
+
+def test_one_hop_split_handlers_bind_positions_and_ignore_retired_fields(monkeypatch):
+    from apps.cmdb.nats import generic_query as handler
+
+    plans = []
+    monkeypatch.setattr(handler, "_visible_models", lambda user_info: _visible_cmdb_models())
+    monkeypatch.setattr(
+        handler,
+        "list_model_association_options",
+        lambda language, model_id: [{"model_asst_id": "host_belong_app", "src_model_id": "host", "dst_model_id": "app"}],
+    )
+    monkeypatch.setattr(handler, "query_one_hop", lambda **kwargs: {"pair_count": 2, "groups": [], "pairs": []})
+    monkeypatch.setattr(
+        handler,
+        "one_hop_query_plan",
+        lambda mode, page, page_size: plans.append((mode, page, page_size)) or {"part": "count"},
+    )
+    monkeypatch.setattr(
+        handler,
+        "query_one_hop_relations",
+        lambda **kwargs: {"record_count": 2} if kwargs["analysis_mode"] == "count" else {"items": []},
+    )
+    args = ("host", "compute", "host_belong_app", None, None, None, {"user": "demo"})
+    counted = handler.query_cmdb_one_hop_counts(*args, mode="detail", start_conditions={"retired": True})
+    assert counted["data"] == [{"record_count": 2}]
+    assert plans[-1] == ("count", None, None)
+    assert handler.query_cmdb_one_hop(*args, mode="count")["data"] == {"items": []}
+    assert plans[-1][0] == "detail"
+    assert handler.query_cmdb_one_hop_distribution("host", "compute", "host_belong_app", page_size=3, mode="detail")["result"] is True
+    assert plans[-1] == ("distribution", None, 3)
+    assert handler.query_cmdb_one_hop_counts("host", page=1)["message"] == "数量不支持分页"
+    assert handler.query_cmdb_one_hop_distribution("host", page=1)["message"] == "排行不支持页码"
+    assert handler.query_cmdb_one_hop("host", analysis_mode="count")["message"] == "当前查询不支持该参数"
 
 
 def test_one_hop_direction_follows_the_side_where_the_start_sits(monkeypatch):
@@ -1390,7 +1425,7 @@ def test_model_count_permission_failure_is_not_reported_as_zero(monkeypatch):
     monkeypatch.setattr("apps.cmdb.nats.generic_query._resolve_nats_cmdb_language", lambda user_info: "zh-Hans")
     monkeypatch.setattr("apps.cmdb.nats.generic_query._build_nats_model_permission_map", lambda user_info: None)
     monkeypatch.setattr(
-        "apps.cmdb.nats.generic_query._build_nats_permission_map",
+        "apps.cmdb.nats.generic_query.build_permission_map",
         lambda user_info: {"7": {"inst_names": ["visible-host"]}},
     )
     monkeypatch.setattr(
@@ -1410,7 +1445,7 @@ def test_model_count_permission_failure_is_not_reported_as_zero(monkeypatch):
         "apps.cmdb.nats.generic_query._build_nats_model_permission_map",
         lambda user_info: {"7": {}},
     )
-    monkeypatch.setattr("apps.cmdb.nats.generic_query._build_nats_permission_map", lambda user_info: None)
+    monkeypatch.setattr("apps.cmdb.nats.generic_query.build_permission_map", lambda user_info: None)
     denied_instances = query_cmdb_models(
         model_id="host",
         user_info={"user": "demo", "team": 7},

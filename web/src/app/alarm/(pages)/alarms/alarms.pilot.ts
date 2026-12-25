@@ -1,3 +1,4 @@
+import { cleanLabel, isHidden, normalizedPathname } from '@/components/ai-page-context/domSnapshot';
 import type {
   AiContextSection,
   AiPageContext,
@@ -8,21 +9,6 @@ import type {
 const TITLE_PREFIX = 'alarm-center:';
 const LIST_TABS = new Set(['activeAlarms', 'historicalAlarms']);
 const EMPTY_HINT = /暂无数据|无数据|No [Dd]ata/;
-
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
-
-const isHidden = (element: Element | null): boolean => {
-  for (let node: Element | null = element; node; node = node.parentElement) {
-    if (!(node instanceof HTMLElement)) continue;
-    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return true;
-    const display = node.style.display || (typeof getComputedStyle === 'function' ? getComputedStyle(node).display : '');
-    if (display === 'none') return true;
-  }
-  return false;
-};
-
-const normalizedPathname = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) =>
-  pathname.endsWith('/') ? pathname : `${pathname}/`;
 
 export const isAlarmCenterListView = (
   pathname = typeof window === 'undefined' ? '' : window.location.pathname,

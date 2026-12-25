@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useDashboardScenePermissionsApi } from '@/app/ops-analysis/api/dashboardScenePermissions';
@@ -108,14 +109,12 @@ export const useDashboardViewAuthSnapshot = ({
 
   const sceneViewAuthSettledRef = useRef(sceneChecks.length === 0);
   const cycleScenePermissionsRef = useRef<Record<string, DashboardScenePermissionCode>>({});
-  const dataSourcesRef = useRef(dataSources);
-  dataSourcesRef.current = dataSources;
+  const dataSourcesRef = useLatestRef(dataSources);
   const dataSourcesLicenseSignature = useMemo(
     () => buildDataSourcesLicenseSignature(dataSources),
     [dataSources],
   );
-  const authorizedAppNamesRef = useRef(authorizedAppNames);
-  authorizedAppNamesRef.current = authorizedAppNames;
+  const authorizedAppNamesRef = useLatestRef(authorizedAppNames);
   const authorizedAppSignature = useMemo(
     () => [...authorizedAppNames].sort().join('|'),
     [authorizedAppNames],

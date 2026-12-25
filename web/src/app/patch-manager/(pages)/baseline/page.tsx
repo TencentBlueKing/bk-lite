@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import React, { useState, useRef, useEffect, useMemo } from 'react';
 import { Table, Tag, Button, Input, Space, Form, Select, Alert, Tooltip, message, Popconfirm, Spin, Modal } from 'antd';
 import PermissionWrapper from '@/components/permission';
@@ -128,13 +129,9 @@ export default function BaselineManagementPage() {
       setComplianceBaseline((current) => {
         if (!current) return current;
         const latest = (res.items || []).find((item: { id: number }) => item.id === current.id);
-        return latest ? {
-          id: latest.id,
-          name: latest.name,
-          bound_host_count: latest.bound_host_count,
-          can_assess: latest.can_assess,
-          assess_disabled_reason: latest.assess_disabled_reason,
-        } : current;
+        return latest ? copyFields(latest, [
+          'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',
+        ]) : current;
       });
       setPagination((p) => ({ ...p, current: page, pageSize, total: res.count || 0 }));
     } catch {
@@ -357,13 +354,9 @@ export default function BaselineManagementPage() {
           type="link"
           size="small"
           className="!px-0"
-          onClick={() => setComplianceBaseline({
-            id: r.id,
-            name: r.name,
-            bound_host_count: r.bound_host_count,
-            can_assess: r.can_assess,
-            assess_disabled_reason: r.assess_disabled_reason,
-          })}
+          onClick={() => setComplianceBaseline(copyFields(r, [
+            'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',
+          ]))}
         >
           {t('patchManager.dashboard.targetCount', undefined, { count: v || 0 })}
         </Button>

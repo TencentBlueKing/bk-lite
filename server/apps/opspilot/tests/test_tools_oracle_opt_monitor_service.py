@@ -13,6 +13,7 @@ sys.modules["oracledb"] = oracledb
 
 from apps.opspilot.metis.llm.tools.oracle import monitoring as mon  # noqa: E402
 from apps.opspilot.metis.llm.tools.oracle import optimization as opt  # noqa: E402
+from apps.opspilot.metis.llm.tools.oracle import utils as oracle_utils  # noqa: E402
 
 OracleError = oracledb.Error
 CONFIG = {"configurable": {"host": "127.0.0.1", "port": 1521, "service_name": "ORCL", "user": "sys", "password": "p"}}
@@ -69,8 +70,8 @@ class FakeConn:
         self.closed = True
 
 
-def _patch(module, fake_conn):
-    return patch.object(module, "get_oracle_connection_from_item", return_value=fake_conn)
+def _patch(fake_conn):
+    return patch.object(oracle_utils, "get_oracle_connection_from_item", return_value=fake_conn)
 
 
 class TestOracleOptimization:
@@ -81,7 +82,7 @@ class TestOracleOptimization:
             ("TEMP", "TEMPORARY", "ONLINE", 1000, 0, 400, "YES"),  # 60% used
         ]
         fc = FakeConn([("dba_data_files", (desc, rows))])
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_tablespace_usage.invoke({"config": CONFIG}))
         assert out["total_count"] == 2
         users = next(ts for ts in out["tablespaces"] if ts["tablespace_name"] == "USERS")
@@ -93,7 +94,7 @@ class TestOracleOptimization:
 
     def test_tablespace_usage_error_is_wrapped(self):
         fc = FakeConn([("dba_data_files", OracleError("ORA-01031"))])
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_tablespace_usage.invoke({"config": CONFIG}))
         assert "ORA-01031" in out["error"]
         assert fc.closed is True
@@ -102,7 +103,7 @@ class TestOracleOptimization:
         desc = _desc("OWNER", "INDEX_NAME", "TABLE_NAME", "INDEX_TYPE", "TOTAL_ACCESS_COUNT", "LAST_USED")
         rows = [("APP", "IDX_UNUSED", "T1", "NORMAL", 0, None)]
         fc = FakeConn([("dba_index_usage", (desc, rows))])
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_unused_indexes.invoke({"config": CONFIG}))
         assert out["total_count"] == 1
         assert out["unused_indexes"][0]["detection_method"] == "dba_index_usage"
@@ -116,7 +117,7 @@ class TestOracleOptimization:
                 ("v$sql_plan", (fallback_desc, [("APP", "IDX2", "T2", "BITMAP")])),
             ]
         )
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_unused_indexes.invoke({"db_schema": "app", "config": CONFIG}))
         assert out["unused_indexes"][0]["detection_method"] == "v$sql_plan_absence"
         assert out["schema_filter"] == "app"
@@ -128,7 +129,7 @@ class TestOracleOptimization:
         # fragmented: actual much larger than estimated
         bad = ("APP", "FRAG_TAB", 100, 50, 10, 5, 100000)
         fc = FakeConn([("dba_tables", (desc, [healthy, bad]))])
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_table_fragmentation.invoke({"config": CONFIG}))
         names = [t["table_name"] for t in out["fragmented_tables"]]
         assert "FRAG_TAB" in names
@@ -157,7 +158,7 @@ class TestOracleOptimization:
                 ("FROM v$process", (proc_desc, [(95,)])),
             ]
         )
-        with _patch(opt, fc):
+        with _patch(fc):
             out = json.loads(opt.check_configuration_tuning.invoke({"config": CONFIG}))
         items = {r["item"]: r for r in out["recommendations"]}
         assert "自动内存管理(AMM)" in items
@@ -181,7 +182,7 @@ class TestOracleMonitoring:
             ("consistent gets", 60),
         ]
         fc = FakeConn([("v$sysstat", (desc, rows))])
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.get_database_metrics.invoke({"config": CONFIG}))
         # (100-10)/100 = 90%
         assert out["buffer_cache_hit_ratio"] == "90.0%"
@@ -199,7 +200,7 @@ class TestOracleMonitoring:
                 ("FROM dba_tables", (info_desc, [(10, 2, 80, None)])),
             ]
         )
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.get_table_metrics.invoke({"table_name": "orders", "db_schema": "sales", "config": CONFIG}))
         assert out["owner"] == "SALES"
         assert out["table_name"] == "ORDERS"
@@ -208,7 +209,7 @@ class TestOracleMonitoring:
         assert out["stale_stats"] == "YES"
 
         fc_err = FakeConn([("dba_segments", OracleError("ORA-00942"))])
-        with _patch(mon, fc_err):
+        with _patch(fc_err):
             err = json.loads(mon.get_table_metrics.invoke({"table_name": "x", "config": CONFIG}))
         assert "ORA-00942" in err["error"]
 
@@ -225,7 +226,7 @@ class TestOracleMonitoring:
                 ("FROM v$sga", (sga_desc, [("Fixed Size", 100), ("Variable Size", 900)])),
             ]
         )
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.get_sga_pga_stats.invoke({"config": CONFIG}))
         assert out["sga_components"]["Total"]
         assert out["pga_stats"]["aggregate PGA target parameter"] == 200
@@ -236,7 +237,7 @@ class TestOracleMonitoring:
         desc = _desc("FILE_NAME", "PHYRDS", "PHYWRTS", "READTIM", "WRITETIM")
         rows = [("/u01/oradata/sys.dbf", 10, 5, 20, 10)]
         fc = FakeConn([("v$filestat", (desc, rows))])
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.get_io_stats.invoke({"config": CONFIG}))
         assert out["datafile_count"] == 1
         assert out["io_stats"][0]["avg_read_time_cs"] == 2.0
@@ -254,7 +255,7 @@ class TestOracleMonitoring:
                 ("v$archived_log", (arch_desc, [])),
             ]
         )
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.check_redo_log_status.invoke({"config": CONFIG}))
         assert out["log_mode"] == "ARCHIVELOG"
         assert len(out["redo_log_groups"]) == 1
@@ -264,7 +265,7 @@ class TestOracleMonitoring:
         desc = _desc("SID", "SERIAL#", "USERNAME", "PROGRAM", "MACHINE", "SQL_ID", "EVENT", "WAIT_CLASS", "SECONDS_IN_WAIT", "STATUS", "TYPE")
         rows = [(1, 2, "APP", "sqlplus", "host", "abc", "db file sequential read", "User I/O", 3, "ACTIVE", "USER")]
         fc = FakeConn([("v$session", (desc, rows))])
-        with _patch(mon, fc):
+        with _patch(fc):
             out = json.loads(mon.get_processlist.invoke({"active_only": True, "config": CONFIG}))
         assert out["session_count"] == 1
         assert out["sessions"][0]["sid"] == 1

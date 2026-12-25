@@ -1,7 +1,9 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useState, useRef } from 'react';
 import { useTranslation } from '@/utils/i18n';
-import { message, Button } from 'antd';
+import { message } from 'antd';
 import CustomTable from '@/components/custom-table';
 import { useDetailColumns } from '@/app/node-manager/hooks';
 import useNodeManagerApi from '@/app/node-manager/api';
@@ -10,18 +12,13 @@ import type { Pagination, TableDataItem } from '@/app/node-manager/types';
 import { resolvePackageListPagination } from '@/app/node-manager/components/sidecar/packageListPagination';
 import CollectorModal from '@/app/node-manager/components/sidecar/collectorModal';
 import { ModalRef } from '@/app/node-manager/types';
-import PermissionWrapper from '@/components/permission';
 
 const Collectordetail = () => {
   const { t } = useTranslation();
   const { getPackageList, deletePackage } = useNodeManagerApi();
   const { isLoading } = useApiClient();
   const modalRef = useRef<ModalRef>(null);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
 
@@ -123,11 +120,9 @@ const Collectordetail = () => {
   return (
     <div className="w-full h-[calc(100vh-230px)]">
       <div className="flex justify-end mb-[10px]">
-        <PermissionWrapper requiredPermissions={['AddPacket']}>
-          <Button type="primary" onClick={openModal}>
-            {t('node-manager.packetManage.uploadPackage')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="AddPacket" type="primary" onClick={openModal}>
+          {t('node-manager.packetManage.uploadPackage')}
+        </PermissionButton>
       </div>
 
       <CustomTable

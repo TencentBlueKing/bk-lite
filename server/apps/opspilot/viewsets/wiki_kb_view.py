@@ -7,8 +7,9 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot import tasks as _opspilot_tasks
-from apps.opspilot.models import BuildRecord, KnowledgePage, Material, WikiKnowledgeBase
+from apps.opspilot.models import BuildRecord, KnowledgePage, WikiKnowledgeBase
 from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, WikiKnowledgeBaseSerializer
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError
 from apps.opspilot.services.wiki.build_generation_service import BuildGenerationError
@@ -37,7 +38,7 @@ from apps.opspilot.services.wiki.material_build_queue_service import has_active_
 from apps.opspilot.services.wiki.okf_export_service import build_okf_export_zip
 from apps.opspilot.services.wiki.overview_service import get_overview
 from apps.opspilot.services.wiki.parsed_media_service import sign_media_locators
-from apps.opspilot.services.wiki.rebuild_service import create_rebuild_record, running_build_record
+from apps.opspilot.services.wiki.rebuild_service import running_build_record
 from apps.opspilot.services.wiki.relation_service import list_relations
 from apps.opspilot.services.wiki.retrieval_service import answer as wiki_answer
 from apps.opspilot.services.wiki.retrieval_service import default_retrieval_mode
@@ -50,6 +51,8 @@ from apps.opspilot.services.wiki.title_service import canonical_title, compact_t
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
 from apps.opspilot.services.wiki.wiki_context_service import build_context
 from apps.opspilot.utils.user_message import user_message
+from apps.opspilot.viewsets.wiki_build_dispatch import compensate_rebuild_failure, prepare_rebuild
+from apps.opspilot.viewsets.wiki_errors import service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 from config.drf.renderers import CustomRenderer, EventStreamRenderer
@@ -97,19 +100,6 @@ def _governance_error(error, status=409):
     )
 
 
-def _rollback_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
-    )
-
-
 class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
     """新 Wiki 知识库 CRUD；新建时 bootstrap 冻结六根。沿用团队权限。"""
 
@@ -136,13 +126,13 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         start = (page - 1) * page_size
         page_items = items[start : start + page_size]
         serializer = self.get_serializer(page_items, many=True)
-        return JsonResponse({"result": True, "data": {"count": total, "items": serializer.data}})
+        return json_success({"count": total, "items": serializer.data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
         instance = self.get_object()
         serializer = self.get_serializer(instance)
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @HasPermission("wiki_list-Add")
     def create(self, request, *args, **kwargs):
@@ -163,7 +153,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         except StructureServiceError as error:
             return _governance_error(error, status=error.status_code)
         log_operation(request, "create", "opspilot", f"新增知识库: {serializer.data.get('name', '')}")
-        return JsonResponse({"result": True, "data": serializer.data}, status=201)
+        return json_success(serializer.data, status=201)
 
     @HasPermission("wiki_list-Edit")
     def update(self, request, *args, **kwargs):
@@ -175,7 +165,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         serializer.is_valid(raise_exception=True)
         self.perform_update(serializer)
         log_operation(request, "update", "opspilot", f"编辑知识库: {serializer.data.get('name', '')}")
-        return JsonResponse({"result": True, "data": serializer.data})
+        return json_success(serializer.data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -187,8 +177,8 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 request.data,
             )
         except RollbackServiceError as error:
-            return _rollback_error(error)
-        return JsonResponse({"result": True, "data": data})
+            return service_error_response(error)
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -202,14 +192,14 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=operator,
             )
         except RollbackServiceError as error:
-            return _rollback_error(error)
+            return service_error_response(error)
         log_operation(
             request,
             "execute",
             "opspilot",
             (f"回退知识库 generation: {knowledge_base.name} " f"-> {data['active_generation']['id']}"),
         )
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -220,7 +210,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             knowledge_base,
             enable_check=enable_check,
         )
-        return JsonResponse({"result": True, "data": readiness.to_dict()})
+        return json_success(readiness.to_dict())
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -256,7 +246,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             "readiness": enabled.readiness.to_dict(),
         }
         log_operation(request, "execute", "opspilot", f"启用知识目录: {knowledge_base.name}")
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     def partial_update(self, request, *args, **kwargs):
@@ -268,7 +258,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         instance = self.get_object()
         if running_build_record(instance):
             message = self.loader.get("error.knowledge_base_build_running") if self.loader else "知识库存在运行中的构建任务,请等待完成后再操作"
-            return JsonResponse({"result": False, "message": message or "知识库存在运行中的构建任务,请等待完成后再操作"}, status=400)
+            return json_failure(message or "知识库存在运行中的构建任务,请等待完成后再操作", status=400)
         knowledge_base_id = instance.id
         name = instance.name
         try:
@@ -294,7 +284,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 status=500,
             )
         log_operation(request, "delete", "opspilot", f"删除知识库: {name}")
-        return JsonResponse({"result": True, "data": {"id": knowledge_base_id}})
+        return json_success({"id": knowledge_base_id})
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -332,7 +322,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         knowledge_base = self.get_object()
         upload = request.FILES.get("file")
         if not upload:
-            return JsonResponse({"result": False, "message": "file 必填"}, status=400)
+            return json_failure("file 必填", status=400)
         operator = getattr(request.user, "username", "") or ""
         raw_options = request.data.get("options") or "{}"
         try:
@@ -357,7 +347,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"预检 OKF 导入: 知识库={knowledge_base.name} file={upload.name}",
         )
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -366,7 +356,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         upload = request.FILES.get("file")
         token = request.data.get("token")
         if not upload:
-            return JsonResponse({"result": False, "message": "file 必填"}, status=400)
+            return json_failure("file 必填", status=400)
         operator = getattr(request.user, "username", "") or ""
         filename = upload.name
         raw_options = request.data.get("options") or "{}"
@@ -401,7 +391,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 "opspilot",
                 f"执行 OKF 导入: 知识库={knowledge_base.name} generation={data.get('generation_id')} build={data.get('build_record_id')}",
             )
-            return JsonResponse({"result": True, "data": data})
+            return json_success(data)
         try:
             _opspilot_tasks.wiki_execute_markdown_import_task.apply_async(
                 kwargs={
@@ -437,7 +427,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"受理 OKF 导入: 知识库={knowledge_base.name} build={dispatch['build_record_id']}",
         )
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -475,7 +465,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 )
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": results})
+        return json_success(results)
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=True)
@@ -490,7 +480,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": results})
+        return json_success(results)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -498,10 +488,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """重建知识库全部有效页面的页面级和 chunk 级索引,并落构建记录供诊断追踪。"""
         kb = self.get_object()
         if not kb.embed_provider_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader), status=400)
         pages = list(KnowledgePage.objects.filter(knowledge_base=kb, status="active").select_related("current_version").order_by("id"))
         record = rebuild_page_indexes(
             kb,
@@ -514,7 +501,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             chunk_index_fn=reindex_page_chunks,
         )
         log_operation(request, "execute", "opspilot", f"重建知识库索引: {kb.name}")
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(record).data})
+        return json_success(BuildRecordSerializer(record).data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=True)
@@ -522,7 +509,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """纯语义检索:基于已存储的页面嵌入做余弦相似检索(需先 reindex 且配置 EmbedProvider)。"""
         kb = self.get_object()
         results = wiki_semantic_search(kb, request.data.get("query", ""), top_k=int(request.data.get("top_k", 5)))
-        return JsonResponse({"result": True, "data": results})
+        return json_success(results)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -530,7 +517,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """构建/刷新分块索引:按标题切分页面正文,块级嵌入入库(细粒度语义检索)。"""
         kb = self.get_object()
         n_pages, n_chunks = wiki_reindex_chunks(kb)
-        return JsonResponse({"result": True, "data": {"pages": n_pages, "chunks": n_chunks}})
+        return json_success({"pages": n_pages, "chunks": n_chunks})
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=True)
@@ -538,7 +525,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """块级语义检索:返回最相关的页面分块(含所属标题),需先 reindex_chunks。"""
         kb = self.get_object()
         results = wiki_chunk_search(kb, request.data.get("query", ""), top_k=int(request.data.get("top_k", 5)))
-        return JsonResponse({"result": True, "data": results})
+        return json_success(results)
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=True)
@@ -554,7 +541,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except (WikiBudgetExceeded, ActiveGenerationReadError) as error:
             return _governance_error(error, status=422)
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-View")
     @action(
@@ -605,7 +592,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """系统检查扫描:发现孤立页面、缺来源等并写入检查事项。"""
         kb = self.get_object()
         created = scan_health(kb)
-        return JsonResponse({"result": True, "data": {"created": len(created)}})
+        return json_success({"created": len(created)})
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True, url_path="preview_merge")
@@ -647,14 +634,11 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                     }
                 )
         merges.sort(key=lambda item: (-len(item["page_ids"]), item["canonical"]))
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "merges": merges,
-                    "total_canonical_groups": len(merges),
-                    "active_page_count": active_pages.count(),
-                },
+                "merges": merges,
+                "total_canonical_groups": len(merges),
+                "active_page_count": active_pages.count(),
             }
         )
 
@@ -678,14 +662,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                         status=400,
                     )
                 release_stale_runner_lease(kb.pk)
-                # 可空 FK 不能和 FOR UPDATE 一起 select_related，PostgreSQL 会拒绝外连接空值边。
-                materials = list(Material.objects.select_for_update().filter(knowledge_base=kb).order_by("id"))
-                task_identity = _opspilot_tasks._freeze_wiki_task_identity(
-                    kb,
-                    materials,
-                )
-                record = create_rebuild_record(kb, operator=operator)
-                _opspilot_tasks._persist_wiki_task_identity(record, task_identity)
+                record, task_args = prepare_rebuild(kb, operator)
         except BuildGenerationError as error:
             return _governance_error(
                 error,
@@ -693,24 +670,9 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
 
         try:
-            _opspilot_tasks.wiki_rebuild_kb_task.delay(
-                kb.id,
-                kb.llm_model_id,
-                operator,
-                record.id,
-                None,
-                task_identity,
-            )
+            _opspilot_tasks.wiki_rebuild_kb_task.delay(*task_args)
         except Exception as error:
-            with transaction.atomic():
-                WikiKnowledgeBase.objects.select_for_update().get(pk=kb.pk)
-                failed = BuildRecord.objects.select_for_update().get(pk=record.pk)
-                _opspilot_tasks._fail_wiki_task_build(
-                    failed,
-                    "task_dispatch_failed",
-                    str(error),
-                    retryable=True,
-                )
+            compensate_rebuild_failure(record, error, retry=False)
             return _governance_error(
                 BuildGenerationError(
                     "task_dispatch_failed",
@@ -719,7 +681,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
                 ),
                 status=503,
             )
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(record).data})
+        return json_success(BuildRecordSerializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -735,14 +697,11 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except BuildGenerationError as error:
             return _governance_error(error, status=409 if error.retryable else 422)
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "generation_id": result["generation_id"],
-                    "relations": result["relations"]["relation_count"],
-                    "build_record_id": result["build_record"].pk,
-                },
+                "generation_id": result["generation_id"],
+                "relations": result["relations"]["relation_count"],
+                "build_record_id": result["build_record"].pk,
             }
         )
 
@@ -755,7 +714,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = list_relations(kb)
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -770,7 +729,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -785,7 +744,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -796,7 +755,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = get_overview(kb)
         except ActiveGenerationReadError as error:
             return _governance_error(error, status=409)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=False)
@@ -804,11 +763,11 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         """多智能体复用:按所选知识库 + 问题取回可注入提示词的上下文 + 引用。"""
         kb_ids = request.data.get("kb_ids") or []
         if not isinstance(kb_ids, list):
-            return JsonResponse({"result": False, "message": "kb_ids 必须为数组"}, status=400)
+            return json_failure("kb_ids 必须为数组", status=400)
         try:
             kb_ids = list(dict.fromkeys(int(kb_id) for kb_id in kb_ids))
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "kb_ids 必须为整数数组"}, status=400)
+            return json_failure("kb_ids 必须为整数数组", status=400)
         self.ensure_knowledge_base_ids_accessible(kb_ids)
         query = request.data.get("query", "")
         top_k = _int_param(request.data, "top_k", 5, minimum=1)
@@ -839,7 +798,7 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except (WikiBudgetExceeded, ActiveGenerationReadError) as error:
             return _governance_error(error, status=422)
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["POST"], detail=True)
@@ -848,6 +807,6 @@ class WikiKnowledgeBaseViewSet(WikiTeamScopeMixin, AuthViewSet):
         kb = self.get_object()
         locators = request.data.get("locators") if isinstance(request.data, dict) else None
         if not isinstance(locators, list):
-            return JsonResponse({"result": False, "message": "locators 必须为列表"}, status=400)
+            return json_failure("locators 必须为列表", status=400)
         urls = sign_media_locators(locators, knowledge_base_id=kb.id)
-        return JsonResponse({"result": True, "data": {"urls": urls}})
+        return json_success({"urls": urls})

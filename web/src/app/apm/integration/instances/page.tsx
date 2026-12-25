@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Input, message, Radio, Select, Tag, Typography, type TableColumnsType } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import dayjs from 'dayjs';
@@ -68,9 +69,8 @@ export default function ApmIntegrationInstancesPage() {
     [flatGroups]
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (authLoading) return;
-    let active = true;
     setState('loading');
     const endedAt = dayjs();
     const range = timeRange === 'all' ? undefined : RANGE_UNITS[timeRange];
@@ -91,19 +91,14 @@ export default function ApmIntegrationInstancesPage() {
       getHealth().catch(() => ({ catalog_reconcile: { status: 'degraded' as const } })),
     ])
       .then(([result, applicationItems, health]) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setInstances(result.items);
         setApplications(applicationItems);
         setTotal(result.count);
         setCatalogDegraded(health.catalog_reconcile.status === 'degraded');
         setState(result.items.length ? 'ready' : 'empty');
       })
-      .catch((error) => {
-        if (active) setState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      .catch(guard((error) => { setState(catalogErrorKind(error)); }));
   }, [
     applicationId,
     appliedKeyword,

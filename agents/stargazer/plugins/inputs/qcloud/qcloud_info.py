@@ -8,7 +8,7 @@ import time
 from functools import cached_property
 from typing import Dict, List
 
-from plugins.base_utils import COLLECTED_TAG_MAX_PAIRS, encode_collected_tag
+from plugins.base_utils import normalize_collected_tags
 from plugins.constants import (
     cfs_status_map,
     cfs_storage_type_map,
@@ -148,22 +148,7 @@ def _serialize_qcloud_tags(tags):
     """云侧 Tags 收成 list[str]（key:value）。没有该字段时返回 None，调用方不要写 tag。"""
     if tags is None or tags == "":
         return None
-    legal = []
-    seen = set()
-    skipped = 0
-    for key, value in _tag_pairs(tags):
-        item = encode_collected_tag(key, value)
-        if not item:
-            skipped += 1
-            continue
-        if item in seen:
-            continue
-        seen.add(item)
-        legal.append(item)
-    truncated = 0
-    if len(legal) > COLLECTED_TAG_MAX_PAIRS:
-        truncated = len(legal) - COLLECTED_TAG_MAX_PAIRS
-        legal = legal[:COLLECTED_TAG_MAX_PAIRS]
+    legal, skipped, truncated = normalize_collected_tags(_tag_pairs(tags))
     if skipped or truncated:
         logger.warning(
             "event=qcloud_tag_normalized skipped=%s truncated=%s",

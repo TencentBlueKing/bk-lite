@@ -1,6 +1,9 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useAuth } from '@/context/auth';
 import { useSession } from 'next-auth/react';
 import ListPageHeader from '@/components/list-page-header';
@@ -43,12 +46,12 @@ import {
   verticalListSortingStrategy,
   arrayMove,
 } from '@dnd-kit/sortable';
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import assetManageStyle from './index.module.scss';
 import ModelIcon from '@/app/cmdb/components/model-icon';
 import GroupModal from './list/groupModal';
-import ModelModal from './list/modelModal';
-import CopyModelModal from './list/copyModelModal';
+import ModelModal, { type ModelModalRef } from './list/modelModal';
+import CopyModelModal, { type CopyModelModalRef } from './list/copyModelModal';
 import PublicEnumLibraryModal, { PublicEnumLibraryModalRef } from './list/publicEnumLibraryModal';
 import ImportModelConfigModal, { ImportModelConfigModalRef } from './list/importModelConfigModal';
 import ExportModelConfigModal, { ExportModelConfigModalRef } from './list/exportModelConfigModal';
@@ -102,8 +105,8 @@ const AssetManage = () => {
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const groupRef = useRef<any>(null);
-  const modelRef = useRef<any>(null);
-  const copyModelRef = useRef<any>(null);
+  const modelRef = useRef<ModelModalRef>(null);
+  const copyModelRef = useRef<CopyModelModalRef>(null);
   const publicEnumLibraryRef = useRef<PublicEnumLibraryModalRef>(null);
   const importModelConfigRef = useRef<ImportModelConfigModalRef>(null);
   const exportModelConfigRef = useRef<ExportModelConfigModalRef>(null);
@@ -159,55 +162,53 @@ const AssetManage = () => {
     setModelGroup(filtered);
   }, [searchText, rawModelGroup]);
 
-  const loadManageLayout = async (isCancelled?: () => boolean) => {
-    setLoading(true);
-    setLoadError(false);
-    try {
-      const [groups, models] = await Promise.all([
-        getClassificationList(true),
-        getModelList(true),
-      ]);
-      if (isCancelled?.()) return;
-      const grouped: DraftClassification[] = groups.map((g: any) => ({
-        classification_id: g.classification_id,
-        classification_name: g.classification_name,
-        is_visible: g.is_visible ?? true,
-        order: g.order ?? 999,
-        models: models
-          .filter((m: any) => m.classification_id === g.classification_id)
-          .map((m: any) => ({
-            model_id: m.model_id,
-            model_name: m.model_name,
-            icn: m.icn,
-            is_pre: m.is_pre,
-            is_custom_reporting: m.is_custom_reporting,
-            is_visible: m.is_visible ?? true,
-            order_id: m.order_id ?? 0,
-          }))
-          .sort((a: any, b: any) => a.order_id - b.order_id),
-      }));
-      grouped.sort((a, b) => a.order - b.order);
-      setDraftLayout(grouped);
-      setSelectedClassificationId(grouped[0]?.classification_id || '');
-      originalLayoutRef.current = JSON.parse(JSON.stringify(grouped));
-      setLayoutDirty(false);
-      setLoadError(false);
-    } catch (error) {
-      if (!isCancelled?.()) {
-        console.error(error);
-        setLoadError(true);
-      }
-    } finally {
-      if (!isCancelled?.()) setLoading(false);
-    }
-  };
-
-  useEffect(() => {
+  const [layoutReloadKey, setLayoutReloadKey] = useState(0);
+  useCurrentEffect(({ isCurrent }) => {
     if (!manageMode) return;
-    let cancelled = false;
-    void loadManageLayout(() => cancelled);
-    return () => { cancelled = true; };
-  }, [manageMode]);
+    const loadManageLayout = async () => {
+      setLoading(true);
+      setLoadError(false);
+      try {
+        const [groups, models] = await Promise.all([
+          getClassificationList(true),
+          getModelList(true),
+        ]);
+        if (!isCurrent()) return;
+        const grouped: DraftClassification[] = groups.map((g: any) => ({
+          classification_id: g.classification_id,
+          classification_name: g.classification_name,
+          is_visible: g.is_visible ?? true,
+          order: g.order ?? 999,
+          models: models
+            .filter((m: any) => m.classification_id === g.classification_id)
+            .map((m: any) => ({
+              model_id: m.model_id,
+              model_name: m.model_name,
+              icn: m.icn,
+              is_pre: m.is_pre,
+              is_custom_reporting: m.is_custom_reporting,
+              is_visible: m.is_visible ?? true,
+              order_id: m.order_id ?? 0,
+            }))
+            .sort((a: any, b: any) => a.order_id - b.order_id),
+        }));
+        grouped.sort((a, b) => a.order - b.order);
+        setDraftLayout(grouped);
+        setSelectedClassificationId(grouped[0]?.classification_id || '');
+        originalLayoutRef.current = JSON.parse(JSON.stringify(grouped));
+        setLayoutDirty(false);
+        setLoadError(false);
+      } catch (error) {
+        if (isCurrent()) {
+          console.error(error);
+          setLoadError(true);
+        }
+      } finally {
+        if (isCurrent()) setLoading(false);
+      }
+    };
+    void loadManageLayout();
+  }, [manageMode, layoutReloadKey]);
 
   useEffect(() => {
     if (!manageMode) {
@@ -486,12 +487,9 @@ const AssetManage = () => {
 
   const handleCancelLayout = () => {
     if (layoutDirty) {
-      Modal.confirm({
+      confirmCentered(t, {
         title: t('common.prompt') || '提示',
         content: t('Model.discardLayoutConfirm') || '当前改动未保存，确认放弃？',
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        centered: true,
         onOk: () => setManageMode(false),
       });
       return;
@@ -691,16 +689,12 @@ const AssetManage = () => {
                 {t('PublicEnumLibrary.manage')}
               </Button>
             )}
-            <PermissionWrapper requiredPermissions={['Add Group']}>
-              <Button onClick={() => showGroupModal('add')}>
-                {t('Model.addGroup')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add Model']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => showModelModal('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add Group" onClick={() => showGroupModal('add')}>
+              {t('Model.addGroup')}
+            </PermissionButton>
+            <PermissionButton permission="Add Model" type="primary" icon={<PlusOutlined />} onClick={() => showModelModal('add')}>
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />
@@ -714,7 +708,7 @@ const AssetManage = () => {
               showIcon
               message={t('common.loadFailed')}
               action={(
-                <Button size="small" onClick={() => void loadManageLayout()}>
+                <Button size="small" onClick={() => setLayoutReloadKey((key) => key + 1)}>
                   {t('common.retry')}
                 </Button>
               )}

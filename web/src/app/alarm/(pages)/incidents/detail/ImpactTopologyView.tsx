@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Empty, Pagination, Spin, Table } from 'antd';
 import { CloseOutlined, FullscreenExitOutlined, FullscreenOutlined, MinusOutlined, PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -179,26 +180,18 @@ const ImpactTopologyView: React.FC<ImpactTopologyViewProps> = ({
     setAlertTotal(0);
     setAlertListError(false);
   }, [selectedId]);
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const load = loadAlertsRef.current;
     if (!selected || selected.kind === 'unbound' || !load) return undefined;
-    let cancelled = false;
     setAlertListLoading(true);
     setAlertListError(false);
-    load(selected.id, alertPage).then((body) => {
-      if (cancelled) return;
+    load(selected.id, alertPage).then(guard((body) => {
       setAlertItems(body.items || []);
       setAlertTotal(Number(body.count || 0));
-    }).catch(() => {
-      if (cancelled) return;
+    })).catch(guard(() => {
       setAlertItems([]);
       setAlertListError(true);
-    }).finally(() => {
-      if (!cancelled) setAlertListLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).finally(guard(() => { setAlertListLoading(false); }));
   }, [selected, alertPage]);
 
   const onCanvasPointerDown = (event: React.PointerEvent<HTMLDivElement>) => {

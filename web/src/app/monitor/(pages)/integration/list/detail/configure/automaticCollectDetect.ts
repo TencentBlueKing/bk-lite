@@ -19,6 +19,15 @@ export interface CollectDetectTaskLike {
   } | null;
 }
 
+export interface CollectDetectState extends CollectDetectTaskLike {
+  fingerprint?: string;
+  result?: Record<string, any>;
+  started_at?: string | null;
+  finished_at?: string | null;
+  debug_timeout?: number;
+  wait_stopped?: boolean;
+}
+
 export const DEFAULT_COLLECT_DETECT_TIMEOUT_SECONDS = 60;
 export const HTTP_COLLECT_DETECT_TIMEOUT_SECONDS = 120;
 export const COLLECT_DETECT_TIMEOUT_MAX_SECONDS = 600;
