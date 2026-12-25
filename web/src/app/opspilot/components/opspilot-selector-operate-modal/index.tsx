@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Spin, Tooltip, Button, Input, Checkbox, Space } from 'antd';
-import { SearchOutlined, ExportOutlined } from '@ant-design/icons';
+import { Spin, Tooltip, Button, Checkbox, Space } from 'antd';
+import { ExportOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
 import Icon from '@/components/icon';
 import OperateModal from '@/components/operate-modal';
@@ -14,6 +14,7 @@ import {
 import AssetTagFilterBar from '@/app/opspilot/components/tool/assetTagFilterBar';
 import { collectTagChips, filterTaggedAssets, type TagChip } from '@/app/opspilot/utils/assetTagFilter';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 interface OpspilotSelectorOperateModalProps {
   visible: boolean;
@@ -175,11 +176,11 @@ const OpspilotSelectorOperateModal: React.FC<
                   </span>
                 )}
               </div>
-              <Input
+              <KeywordSearch
+                live
                 allowClear
-                className="w-64"
+                className="w-60"
                 placeholder={t('common.search')}
-                prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
                 value={searchTerm}
                 onChange={handleSearch}
               />

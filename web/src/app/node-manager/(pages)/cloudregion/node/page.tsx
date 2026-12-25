@@ -870,8 +870,6 @@ const Node = () => {
                       fieldConfigs={searchFieldConfigs}
                       onChange={handleSearchChange}
                     />
-                  </div>
-                  <div className="flex items-center">
                     <CatalogScopeSegmented
                       unassignedOnly={unassignedOnly}
                       onChange={(checked) => {
@@ -881,8 +879,9 @@ const Node = () => {
                         }
                         setPagination((prev) => ({ ...prev, current: 1 }));
                       }}
-                      className="mr-[8px]"
                     />
+                  </div>
+                  <div className="flex items-center">
                     <Dropdown
                       overlayClassName="customMenu"
                       menu={{

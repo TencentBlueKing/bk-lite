@@ -196,6 +196,7 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
     >
       <Spin spinning={loading}>
         <KeywordSearch
+          size="small"
           className="mb-[10px] w-full"
           style={inputStyle}
           placeholder={searchPlaceholder || t('common.search')}

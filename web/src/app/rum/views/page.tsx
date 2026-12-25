@@ -2,8 +2,8 @@
 
 import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { CaretDownOutlined, SearchOutlined, SwapOutlined } from '@ant-design/icons';
-import { Empty, Input, Segmented, Select, type TableColumnsType } from 'antd';
+import { CaretDownOutlined, SwapOutlined } from '@ant-design/icons';
+import { Empty, Segmented, Select, type TableColumnsType } from 'antd';
 
 import {
   useRumQueries,
@@ -12,6 +12,7 @@ import {
 } from '@/app/rum/api';
 import PipelineDegradedBanner, { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import ExportButton from '@/app/rum/components/export-button';
+import KeywordSearch from '@/components/keyword-search';
 import {
   RumDualWorkbench,
   RumFilterBlock,
@@ -500,11 +501,11 @@ export default function RumViewsPage() {
         main={
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
             <div className="flex h-8 shrink-0 flex-wrap items-center justify-end gap-2">
-              <Input
+              <KeywordSearch
+                live
                 allowClear
-                className="!h-8 w-60 !items-center !py-0"
+                className="w-60"
                 placeholder={t('rum.views.searchPlaceholder', '搜索路由')}
-                prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                 value={routeQuery}
                 onChange={(e) => setRouteQuery(e.target.value)}
               />

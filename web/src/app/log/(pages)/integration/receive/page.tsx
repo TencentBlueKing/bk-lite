@@ -776,17 +776,15 @@ const Asset = () => {
       <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-[20px]">
         <ToolbarSplitShell
           leading={(
-            <KeywordSearch
-              allowClear
-              className="w-60"
-              placeholder={t('common.search')}
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
-              onSearch={submitSearch}
-            />
-          )}
-          trailing={(
             <>
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('common.search')}
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                onSearch={submitSearch}
+              />
               <CatalogScopeSegmented
                 unassignedOnly={unassignedOnly}
                 onChange={(checked) => {
@@ -795,6 +793,10 @@ const Asset = () => {
                   setPagination((prev) => ({ ...prev, current: 1 }));
                 }}
               />
+            </>
+          )}
+          trailing={(
+            <>
               <Dropdown
                 overlayClassName="customMenu"
                 menu={assetMenuProps}

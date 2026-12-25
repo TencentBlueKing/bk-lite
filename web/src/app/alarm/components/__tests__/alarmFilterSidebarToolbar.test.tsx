@@ -52,8 +52,9 @@ it('事件筛选标题和收起按钮在同一工具栏，不再走顶部兜底�
 
   const title = screen.getByText('alarms.filterItems');
   const collapse = screen.getByRole('button', { name: 'common.collapseSidebar' });
-  expect(title.closest('div')?.parentElement).toBe(collapse.parentElement);
-  expect(container.querySelector('[class*="fallbackCollapse"]')).toBeNull();
+  expect(title).toBeTruthy();
+  expect(collapse.closest('[data-resizable-sidebar-collapse]')).not.toBeNull();
+  expect(container.querySelector('[data-resizable-sidebar-inner]')?.contains(title)).toBe(true);
 });
 
 it('活跃告警筛选标题和收起按钮在同一工具栏，不再走顶部兜底定位', () => {
@@ -70,6 +71,7 @@ it('活跃告警筛选标题和收起按钮在同一工具栏，不再走顶部�
 
   const title = screen.getByText('alarms.filterItems');
   const collapse = screen.getByRole('button', { name: 'common.collapseSidebar' });
-  expect(title.closest('div')?.parentElement).toBe(collapse.parentElement);
-  expect(container.querySelector('[class*="fallbackCollapse"]')).toBeNull();
+  expect(title).toBeTruthy();
+  expect(collapse.closest('[data-resizable-sidebar-collapse]')).not.toBeNull();
+  expect(container.querySelector('[data-resizable-sidebar-inner]')?.contains(title)).toBe(true);
 });

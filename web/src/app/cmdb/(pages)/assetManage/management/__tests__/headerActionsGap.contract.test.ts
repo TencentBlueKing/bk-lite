@@ -30,6 +30,16 @@ describe('模型管理页头操作间距', () => {
     expect(actionsSource.indexOf("{t('Model.addGroup')}")).toBeLessThan(actionsSource.indexOf("{t('common.new')}"));
   });
 
+  it('管理布局贴齐后右栏仍保留 16px 内边距', () => {
+    const pageSource = readFileSync(resolve(here, '../page.tsx'), 'utf8');
+    const styleSource = readFileSync(resolve(here, '../index.module.scss'), 'utf8');
+    const rightPaneStart = pageSource.indexOf('右栏：选中分类下的模型');
+    const rightPaneSource = pageSource.slice(rightPaneStart, pageSource.indexOf('<CustomTable', rightPaneStart));
+
+    expect(styleSource).toMatch(/\.managementLayout\s*\{[^}]*gap:\s*0;/);
+    expect(rightPaneSource).toContain('p-4');
+  });
+
   it('更多按钮用按钮自己的尾部图标，不再套一层 Space', () => {
     const pageSource = readFileSync(resolve(here, '../page.tsx'), 'utf8');
     const moreStart = pageSource.indexOf("t('seeMore')");

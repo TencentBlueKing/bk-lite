@@ -14,7 +14,7 @@ interface SideMenuShellProps {
   className?: string;
   introClassName?: string;
   navClassName?: string;
-  /** 默认开启。嵌在同一块工作面内：去掉栏间距和内侧圆角，右侧用分割线。独立卡片侧栏传 false。 */
+  /** 默认关闭。模块侧栏与右侧内容是两块工作面，中间留 12px。只有明确要贴齐时才传 true。 */
   flush?: boolean;
 }
 
@@ -28,7 +28,7 @@ const SideMenuShell: React.FC<SideMenuShellProps> = ({
   className = '',
   introClassName = '',
   navClassName = '',
-  flush = true,
+  flush = false,
 }) => {
   const { t } = useTranslation();
   return (

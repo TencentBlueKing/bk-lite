@@ -52,7 +52,8 @@
       "save": "保存",
       "delete": "删除",
       "trend": "趋势",
-      "actions": "操作"
+      "actions": "操作",
+      "sort": "排序"
     },
     "applications": {
       "title": "应用",

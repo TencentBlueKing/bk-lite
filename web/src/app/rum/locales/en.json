@@ -52,7 +52,8 @@
       "save": "Save",
       "delete": "Delete",
       "trend": "Trend",
-      "actions": "Actions"
+      "actions": "Actions",
+      "sort": "Sort"
     },
     "applications": {
       "title": "Applications",

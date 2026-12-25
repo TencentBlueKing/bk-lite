@@ -72,9 +72,9 @@ const AppManageLayout = ({ children }: { children: React.ReactNode }) => {
           onChange={handleSwitchApp}
         />
       </div>
-      <div className="flex min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)]">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {!screenMode && (
-          <SideMenu showBackButton={false} menuItems={menuItems} flush />
+          <SideMenu showBackButton={false} menuItems={menuItems} />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {children}

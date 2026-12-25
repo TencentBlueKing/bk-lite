@@ -180,7 +180,6 @@ const Integration = () => {
         <SearchActionBar
           searchProps={{
             allowClear: true,
-            enterButton: true,
             placeholder: t('log.integration.searchCollectType'),
             onSearch: onTxtPressEnter,
           }}

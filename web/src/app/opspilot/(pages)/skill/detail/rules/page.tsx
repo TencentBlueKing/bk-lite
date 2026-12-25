@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useCallback } from 'react';
-import { Table, Input, Spin, Button, Pagination, Switch, message, Popconfirm } from 'antd';
+import { Table, Spin, Button, Pagination, Switch, message, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -8,8 +8,7 @@ import { useSearchParams } from 'next/navigation';
 import ModifyRuleModal from './modifyRuleModal';
 import PermissionWrapper from '@/components/permission';
 import { useSkillApi } from '@/app/opspilot/api/skill';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface SkillRule {
   key: string;
@@ -194,11 +193,10 @@ const SkillRules: React.FC = () => {
   return (
     <div className='h-full flex flex-col'>
       <div className='mb-[20px] flex items-center justify-end'>
-        <Search
+        <KeywordSearch
           placeholder={t('common.search')}
           allowClear
           onSearch={handleSearch}
-          enterButton
           className='w-60 mr-2'
         />
         <PermissionWrapper

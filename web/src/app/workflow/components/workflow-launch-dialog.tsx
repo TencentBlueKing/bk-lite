@@ -1,12 +1,13 @@
 'use client';
 
-import { ReloadOutlined, SearchOutlined, UploadOutlined } from '@ant-design/icons';
+import { ReloadOutlined, UploadOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Empty, Form, Input, InputNumber, Popconfirm, Select, Spin, Switch, Tabs, Tag, Upload } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { Key } from 'react';
 
 import DualSelector from '@/components/dual-selector';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient, { HandledRequestError } from '@/utils/request';
@@ -239,11 +240,11 @@ export function RuntimeTargetSelector({ field, value, onChange, onBlockingChange
           }))}
         />
         <div className="flex gap-2">
-          <Input.Search
+          <KeywordSearch
             allowClear
+            className="w-60"
             value={queryDraft}
             placeholder={t('workflowOrchestration.launch.searchHost', '搜索主机名或 IP')}
-            enterButton={<SearchOutlined />}
             onChange={(event) => {
               const next = event.target.value;
               setQueryDraft(next);

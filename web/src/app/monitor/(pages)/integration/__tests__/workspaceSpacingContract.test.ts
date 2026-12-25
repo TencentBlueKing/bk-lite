@@ -39,6 +39,19 @@ describe('monitor integration workspace spacing contract', () => {
     expect(source).not.toMatch(/className="p-2"/);
   });
 
+  it('puts refresh, actions, then the primary access button on the asset toolbar', () => {
+    const source = read(root, 'asset/page.tsx');
+    const toolbarStart = source.indexOf('className={assetStyle.search}');
+    const toolbar = source.slice(toolbarStart, source.indexOf('className="min-h-0 min-w-0 flex-1"'));
+    const refreshAt = toolbar.indexOf('<TimeSelector');
+    const actionAt = toolbar.indexOf("t('common.action')");
+    const accessAt = toolbar.indexOf("t('monitor.integrations.access')");
+
+    expect(refreshAt).toBeGreaterThan(-1);
+    expect(actionAt).toBeGreaterThan(refreshAt);
+    expect(accessAt).toBeGreaterThan(actionAt);
+  });
+
   it('keeps the asset page on the same 12/12/16 gutters', () => {
     const source = read(root, 'asset/index.module.scss');
     expect(source).toMatch(/gap:\s*0;/);

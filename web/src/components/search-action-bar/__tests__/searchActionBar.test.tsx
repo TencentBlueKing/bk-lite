@@ -96,10 +96,33 @@ describe('SearchActionBar', () => {
     const groups = container.firstElementChild?.children ?? [];
     expect(groups).toHaveLength(2);
     expect(groups[0]?.textContent).toContain('状态');
-    expect(groups[0]?.querySelector('input')?.getAttribute('placeholder')).toBe('搜索名称');
+    const searchInput = groups[0]?.querySelector('input');
+    const status = Array.from(groups[0]?.querySelectorAll('span') ?? []).find((node) => node.textContent === '状态');
+    expect(searchInput?.getAttribute('placeholder')).toBe('搜索名称');
+    expect(status).toBeTruthy();
+    expect(searchInput && status && (searchInput.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(groups[0]?.className).toContain('gap-2');
     expect(groups[1]?.textContent).toContain('新建');
     expect(groups[1]?.className).toContain('gap-2');
+  });
+
+  it('keeps scope and field selector before keyword search', () => {
+    const { container } = renderBar(
+      <SearchActionBar
+        layout="split"
+        scope={<span>组织</span>}
+        searchProps={{ placeholder: '搜索名称' }}
+        filters={<span>状态</span>}
+        actions={<button type="button">新建</button>}
+      />,
+    );
+
+    const query = container.firstElementChild?.children[0];
+    const scope = Array.from(query?.querySelectorAll('span') ?? []).find((node) => node.textContent === '组织');
+    const searchInput = query?.querySelector('input');
+    const status = Array.from(query?.querySelectorAll('span') ?? []).find((node) => node.textContent === '状态');
+    expect(scope && searchInput && (scope.compareDocumentPosition(searchInput) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(searchInput && status && (searchInput.compareDocumentPosition(status) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
   });
 
   it('forwards clear as the Antd Search source instead of input', async () => {

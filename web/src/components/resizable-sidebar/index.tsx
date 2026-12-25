@@ -3,6 +3,7 @@
 import React, {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -33,6 +34,8 @@ export interface ResizableSidebarProps {
 
 const KEYBOARD_STEP = 16;
 const DEFAULT_EXPAND_TOP = 12;
+const DEFAULT_COLLAPSE_TOP = 8;
+const COLLAPSE_BUTTON_HEIGHT = 26;
 
 const readNumber = (key: string, fallback: number): number => {
   if (typeof window === 'undefined') return fallback;
@@ -59,11 +62,13 @@ const ResizableSidebar: React.FC<ResizableSidebarProps> = ({
   const { t } = useTranslation();
   const isEnd = placement === 'end';
   const wrapRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
   const collapseButtonRef = useRef<HTMLButtonElement>(null);
   const [width, setWidth] = useState(defaultWidth);
   const [collapsed, setCollapsed] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const [toolbarCount, setToolbarCount] = useState(0);
+  const [toolbarElement, setToolbarElement] = useState<HTMLElement | null>(null);
+  const [collapseTop, setCollapseTop] = useState(DEFAULT_COLLAPSE_TOP);
   const [expandTop, setExpandTop] = useState(DEFAULT_EXPAND_TOP);
   const dragRef = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -174,10 +179,37 @@ const ResizableSidebar: React.FC<ResizableSidebarProps> = ({
     });
   }, [captureExpandTop, collapseStorageKey]);
 
-  const registerToolbar = useCallback(() => {
-    setToolbarCount(count => count + 1);
-    return () => setToolbarCount(count => Math.max(0, count - 1));
+  const registerToolbar = useCallback((element: HTMLElement | null) => {
+    setToolbarElement(element);
+    return () => setToolbarElement(current => (current === element ? null : current));
   }, []);
+
+  useLayoutEffect(() => {
+    const inner = innerRef.current;
+    if (!inner || collapsed || !collapsible) return undefined;
+
+    const updateCollapseTop = () => {
+      if (!toolbarElement) {
+        setCollapseTop(DEFAULT_COLLAPSE_TOP);
+        return;
+      }
+      const innerRect = inner.getBoundingClientRect();
+      const toolbarRect = toolbarElement.getBoundingClientRect();
+      const nextTop = toolbarRect.top - innerRect.top + (toolbarRect.height - COLLAPSE_BUTTON_HEIGHT) / 2;
+      setCollapseTop(Math.max(0, Math.round(nextTop)));
+    };
+
+    updateCollapseTop();
+    window.addEventListener('resize', updateCollapseTop);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(updateCollapseTop);
+    observer?.observe(inner);
+    if (toolbarElement) observer?.observe(toolbarElement);
+
+    return () => {
+      window.removeEventListener('resize', updateCollapseTop);
+      observer?.disconnect();
+    };
+  }, [collapsed, collapsible, toolbarElement, width]);
 
   const collapseLabel = t('common.collapseSidebar');
   const expandLabel = t('common.expandSidebar');
@@ -200,11 +232,11 @@ const ResizableSidebar: React.FC<ResizableSidebarProps> = ({
   const chromeValue = useMemo<SidebarChromeContextValue>(() => ({
     collapsible,
     collapsed,
-    collapseButton,
+    placement,
     registerToolbar,
-  }), [collapsible, collapsed, collapseButton, registerToolbar]);
+  }), [collapsible, collapsed, placement, registerToolbar]);
 
-  const showFallbackCollapse = collapsible && !collapsed && toolbarCount === 0;
+  const showCollapse = collapsible && !collapsed;
 
   return (
     <SidebarChromeContext.Provider value={chromeValue}>
@@ -213,13 +245,16 @@ const ResizableSidebar: React.FC<ResizableSidebarProps> = ({
         className={`${styles.wrap} ${dragging ? styles.dragging : ''} ${
           collapsed ? styles.collapsed : ''
         } ${isEnd ? styles.end : ''}`}
+        data-resizable-sidebar=""
         data-sidebar-collapsed={collapsed ? 'true' : undefined}
         data-sidebar-placement={isEnd ? 'end' : 'start'}
       >
         <div className={styles.panel} style={{ width: collapsed ? 0 : width }}>
-          <div className={styles.inner} style={{ width }}>
-            {showFallbackCollapse ? (
-              <div className={styles.fallbackCollapse}>{collapseButton}</div>
+          <div ref={innerRef} className={styles.inner} style={{ width }} data-resizable-sidebar-inner="">
+            {showCollapse ? (
+              <div className={styles.collapseDock} style={{ top: collapseTop }} data-resizable-sidebar-collapse="">
+                {collapseButton}
+              </div>
             ) : null}
             {children}
           </div>

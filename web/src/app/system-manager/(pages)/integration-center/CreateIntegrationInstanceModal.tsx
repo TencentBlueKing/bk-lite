@@ -185,6 +185,7 @@ const CreateIntegrationInstanceModal: React.FC<CreateIntegrationInstanceModalPro
             data={providerCards}
             loading={providersLoading}
             filter
+            filterPlaceholder={t('system.integrationCenter.capabilityFilter', '全部能力')}
             filterOptions={capabilityFilterOptions}
             changeFilter={(keys) => setCapabilityFilters(keys || [])}
             showBuiltinTag={false}

@@ -1,6 +1,6 @@
 'use client';
 import React, { useEffect, useState, useRef } from 'react';
-import { Input, Tag } from 'antd';
+import { Tag } from 'antd';
 import useApiClient from '@/utils/request';
 import useNodeManagerApi from '@/app/node-manager/api';
 import EntityList from '@/components/entity-list/index';
@@ -16,7 +16,7 @@ import { ModalRef } from '@/app/node-manager/types';
 import { useControllerMenuItem } from '@/app/node-manager/hooks/controller';
 import { cloneDeep } from 'lodash';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const Controller = () => {
   const router = useScreenAwareRouter();
@@ -204,9 +204,8 @@ const Controller = () => {
           </div>
         }
         operateSection={
-          <Search
+          <KeywordSearch
             allowClear
-            enterButton
             placeholder={t('common.search')}
             className="w-60"
             value={search}

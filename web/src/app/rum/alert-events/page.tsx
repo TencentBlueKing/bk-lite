@@ -3,8 +3,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BellOutlined, ExportOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Checkbox, Drawer, Empty, Input, Select, Tabs, Timeline, type TableColumnsType } from 'antd';
+import { BellOutlined, ExportOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Drawer, Empty, Select, Tabs, Timeline, type TableColumnsType } from 'antd';
 
 import {
   useRumQueries,
@@ -27,6 +27,7 @@ import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
 import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 const statusTone: Record<string, 'danger' | 'warning' | 'success' | 'neutral'> = {
   active: 'danger',
@@ -292,15 +293,17 @@ export default function RumAlertEventsPage() {
             }
             trailing={
               <>
-                <Checkbox
-                  checked={myAlert}
+                <KeywordSearch
+                  live
+                  allowClear
+                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
+                  value={keyword}
                   onChange={(event) => {
-                    setMyAlert(event.target.checked);
+                    setKeyword(event.target.value);
                     setPage(1);
                   }}
-                >
-                  {t('rum.alertEvents.myAlert', '我的告警')}
-                </Checkbox>
+                  className="w-60"
+                />
                 <Select
                   allowClear
                   placeholder={t('rum.filter.allApps', '全部应用')}
@@ -312,17 +315,15 @@ export default function RumAlertEventsPage() {
                   className="min-w-40 w-44"
                   options={apps.map((app) => ({ value: app, label: app }))}
                 />
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
-                  value={keyword}
+                <Checkbox
+                  checked={myAlert}
                   onChange={(event) => {
-                    setKeyword(event.target.value);
+                    setMyAlert(event.target.checked);
                     setPage(1);
                   }}
-                  className="!h-8 w-60 !items-center !py-0"
-                />
+                >
+                  {t('rum.alertEvents.myAlert', '我的告警')}
+                </Checkbox>
                 <Link
                   href="/alarm/alarms"
                   className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-3)] hover:text-[var(--color-text-1)]"

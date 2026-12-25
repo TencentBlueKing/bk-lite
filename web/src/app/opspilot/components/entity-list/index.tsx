@@ -1,15 +1,14 @@
 'use client';
 
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { Button, Input, message, Spin, Modal, Select, Space } from 'antd';
+import { Button, message, Spin, Modal, Select, Space } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import PermissionWrapper from '@/components/permission';
 import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface TypeConfig {
   options: { key: number; title: string }[];
@@ -295,18 +294,16 @@ const EntityList = <T,>({
                     }))}
                     maxTagCount="responsive"
                   />
-                  <Search
+                  <KeywordSearch
                     allowClear
-                    enterButton
                     placeholder={t('common.search')}
                     className="w-60"
                     onSearch={handleSearch}
                   />
                 </Space.Compact>
               ) : (
-                <Search
+                <KeywordSearch
                   allowClear
-                  enterButton
                   placeholder={t('common.search')}
                   className="w-60"
                   onSearch={handleSearch}
@@ -333,18 +330,16 @@ const EntityList = <T,>({
                 }))}
                 maxTagCount="responsive"
               />
-              <Search
+              <KeywordSearch
                 allowClear
-                enterButton
                 placeholder={t('common.search')}
                 className="w-60"
                 onSearch={handleSearch}
               />
             </Space.Compact>
           ) : (
-            <Search
+            <KeywordSearch
               allowClear
-              enterButton
               placeholder={t('common.search')}
               className="w-60"
               onSearch={handleSearch}

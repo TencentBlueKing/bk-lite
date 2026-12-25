@@ -266,7 +266,7 @@
     "buildErrorBaseMismatch": "Knowledge version baseline mismatch. Please rebuild.",
     "maintenanceResult": "Maintenance",
     "maintenanceStage": "Maintenance Stage",
-    "buildRecordStatusAll": "All",
+    "buildRecordStatusAll": "All statuses",
     "buildRecordTriggerAll": "All triggers",
     "maintenanceStatusAll": "All maintenance statuses",
     "maintenanceStageAll": "All maintenance stages",

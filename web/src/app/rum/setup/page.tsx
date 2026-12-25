@@ -2,10 +2,11 @@
 
 import { useCallback, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { ApiOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Segmented, type TableColumnsType } from 'antd';
+import { ApiOutlined } from '@ant-design/icons';
+import { Button, Empty, Segmented, type TableColumnsType } from 'antd';
 
 import { useRumQueries, type RumApplicationView } from '@/app/rum/api';
+import KeywordSearch from '@/components/keyword-search';
 import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
@@ -198,13 +199,13 @@ export default function RumSetupIndexPage() {
             }
             trailing={
               <>
-                <Input
+                <KeywordSearch
+                  live
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
                   placeholder={t('rum.setup.searchPlaceholder', '搜索应用')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   allowClear
-                  className="!h-8 w-60 !items-center !py-0"
+                  className="w-60"
                 />
                 <RumRefreshButton loading={pending} onClick={() => void load()} />
               </>

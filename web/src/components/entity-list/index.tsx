@@ -34,6 +34,7 @@ const EntityList = <T,>({
   searchSize = 'middle',
   filterOptions = [],
   filter = false,
+  filterPlaceholder,
   filterLoading = false,
   search = true,
   toolbarPrefix,
@@ -204,18 +205,6 @@ const EntityList = <T,>({
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             <Space.Compact>
-              {filter && (<Select
-                size={searchSize}
-                allowClear={true}
-                placeholder={`${t('common.select')}...`}
-                mode="multiple"
-                maxTagCount="responsive"
-                className="w-[170px]"
-                options={filterOptions}
-                disabled={filterLoading}
-                loading={filterLoading}
-                onChange={handleFilter}
-              />)}
               {search && (<KeywordSearch
                 size={searchSize}
                 allowClear
@@ -223,6 +212,18 @@ const EntityList = <T,>({
                 aria-label={t('common.search')}
                 className="w-60"
                 onSearch={handleSearch}
+              />)}
+              {filter && (<Select
+                size={searchSize}
+                allowClear={true}
+                placeholder={filterPlaceholder || t('common.select')}
+                mode="multiple"
+                maxTagCount="responsive"
+                className="w-[170px]"
+                options={filterOptions}
+                disabled={filterLoading}
+                loading={filterLoading}
+                onChange={handleFilter}
               />)}
             </Space.Compact>
             {operateSection && <>{operateSection}</>}

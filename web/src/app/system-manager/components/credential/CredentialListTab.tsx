@@ -397,7 +397,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
   ];
 
   return (
-    <div className="flex h-full min-h-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
+    <div className="flex h-full min-h-0 gap-4">
       {/* Left side: Category Navigation Bar (Primary Level) */}
       <div className="flex h-full w-[16%] min-w-[180px] max-w-[220px] shrink-0 flex-col overflow-hidden border-r border-[var(--color-border-2)] bg-[var(--color-bg)]">
         <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-4">
@@ -467,14 +467,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
             <SearchActionBar
               layout="split"
               spacing="flush"
-              searchProps={{
-                placeholder: t('system.credential.searchPlaceholder'),
-                onSearch: (value) => {
-                  setSearch(value);
-                  void loadList({ page: 1, keyword: value });
-                },
-              }}
-              filters={(
+              scope={(
                 <div className="w-48">
                   <GroupTreeSelect
                     multiple={false}
@@ -491,6 +484,13 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
                   />
                 </div>
               )}
+              searchProps={{
+                placeholder: t('system.credential.searchPlaceholder'),
+                onSearch: (value) => {
+                  setSearch(value);
+                  void loadList({ page: 1, keyword: value });
+                },
+              }}
               actions={(
                 <PermissionWrapper requiredPermissions={['Add']}>
                   <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>

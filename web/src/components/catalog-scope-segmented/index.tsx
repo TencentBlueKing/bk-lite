@@ -23,7 +23,7 @@ const CatalogScopeSegmented = ({
   count,
   resourceName,
   className = '',
-  appearance = 'button',
+  appearance = 'checkbox',
 }: CatalogScopeSegmentedProps) => {
   const { t } = useTranslation();
   const { isSuperUser, loading } = useUserInfoContext();
@@ -46,7 +46,11 @@ const CatalogScopeSegmented = ({
           className={joinClassNames('shrink-0', className)}
           onChange={(event) => onChange(event.target.checked)}
         >
-          {t('common.viewUnassignedOnly', '仅看未归属')}
+          {hasCount ? (
+            <span className="tabular-nums">
+              {t('common.viewUnassignedOnlyCount', '仅看未归属（{count}）', { count })}
+            </span>
+          ) : t('common.viewUnassignedOnly', '仅看未归属')}
         </Checkbox>
       </Tooltip>
     );
@@ -61,17 +65,11 @@ const CatalogScopeSegmented = ({
       className={joinClassNames('shrink-0', className)}
       onClick={() => onChange(!unassignedOnly)}
     >
-      {t('common.unassigned', '未归属')}
       {hasCount ? (
-        <span
-          className={joinClassNames(
-            'ml-1 tabular-nums',
-            !unassignedOnly && 'text-[var(--color-text-3)]',
-          )}
-        >
-          {count}
+        <span className="tabular-nums">
+          {t('common.unassignedCount', '未归属（{count}）', { count })}
         </span>
-      ) : null}
+      ) : t('common.unassigned', '未归属')}
     </Button>
   );
 };

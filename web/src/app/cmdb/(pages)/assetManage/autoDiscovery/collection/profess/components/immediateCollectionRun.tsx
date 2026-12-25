@@ -261,7 +261,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
         >
           {t('Collection.immediateRun.back')}
         </Button>
-        <h1 className="m-0 text-[14.5px] font-semibold text-[var(--color-text-1)]">
+        <h1 className="m-0 text-base font-semibold text-[var(--color-text-1)]">
           {t('Collection.immediateRun.title')}
           {' · '}
           {task?.name || '—'}

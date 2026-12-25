@@ -214,7 +214,6 @@ const SideMenu: React.FC<SideMenuProps> = ({
       showProgress={showProgress}
       taskProgressComponent={taskProgressComponent}
       onBackButtonClick={onBackButtonClick}
-      flush
       className={sideMenuStyle.sideMenu}
       introClassName={sideMenuStyle.introduction}
       navClassName={`${sideMenuStyle.nav} flex overflow-hidden`}

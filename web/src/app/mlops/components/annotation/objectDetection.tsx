@@ -1,5 +1,5 @@
 'use client'
-import { ReloadOutlined, PlusOutlined, MinusCircleOutlined, SearchOutlined } from '@ant-design/icons';
+import { ReloadOutlined, PlusOutlined, MinusCircleOutlined } from '@ant-design/icons';
 import type { AnnotatorRef, ImageSample } from '@labelu/image-annotator-react';
 import {
   Button,
@@ -15,6 +15,7 @@ import useMlopsManageApi from '@/app/mlops/api/manage';
 import { useAuth } from '@/context/auth';
 import JSZip from 'jszip';
 import styles from './index.module.scss'
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import { DatasetType } from '@/app/mlops/types';
 import type { ObjectDetectionMetadata, YOLOAnnotation } from '@/app/mlops/types';
@@ -713,12 +714,13 @@ const ObjectDetection = ({
 
         {/* 搜索和添加 */}
         <div className="flex flex-col gap-2 mb-3 mt-3">
-          <Input
+          <KeywordSearch
+            live
             placeholder={t('common.search')}
-            prefix={<SearchOutlined />}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
             size="small"
+            className="w-full"
           />
           <div>
             <Button

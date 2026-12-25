@@ -815,6 +815,7 @@ const FamilyOverview = () => {
               loading={false}
               search={true}
               filter={true}
+              filterPlaceholder="Type"
               filterOptions={[
                 { label: 'Database', value: 'database' },
                 { label: 'Infra', value: 'infra' },

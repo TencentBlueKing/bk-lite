@@ -61,14 +61,13 @@ export function GoToIntegrationButton({
     return (
       <a
         href={href}
-        className="inline-flex shrink-0 items-center gap-1 text-sm text-[var(--color-link)] hover:text-[var(--color-primary)]"
+        className="inline-flex shrink-0 items-center text-sm text-[var(--color-link)] hover:text-[var(--color-primary)]"
         onClick={(event) => {
           event.preventDefault();
           router.push(href);
         }}
       >
         {label}
-        <span aria-hidden="true">↗</span>
       </a>
     );
   }

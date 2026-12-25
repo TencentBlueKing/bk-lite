@@ -239,7 +239,7 @@ const ControlPage = () => {
   return (
     <>
       <div
-        className={`relative flex min-h-[calc(100vh-58px)] w-full flex-col px-12 pb-14 pt-12 console-container bg-[var(--color-background-body)] bg-cover bg-top bg-no-repeat ${
+        className={`relative flex min-h-[calc(100vh-58px)] w-full flex-col px-12 pb-12 pt-12 console-container bg-[var(--color-background-body)] bg-cover bg-top bg-no-repeat ${
           mode === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]'
         }`}
       >

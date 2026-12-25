@@ -8,7 +8,6 @@ import {
   CheckCircleOutlined,
   FilterOutlined,
   FireFilled,
-  SearchOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -16,7 +15,6 @@ import {
   Col,
   Descriptions,
   Grid,
-  Input,
   Progress,
   Row,
   Segmented,
@@ -33,6 +31,7 @@ import CatalogState, { catalogErrorKind, type CatalogStateKind } from '@/app/apm
 import { formatLatency, formatPercentage } from '@/app/apm/components/metric-format';
 import type { ApmSpanDetail, ApmTraceDetail } from '@/app/apm/types';
 import { HandledRequestError } from '@/utils/request';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 type PageState = CatalogStateKind | 'ready' | 'not-found';
@@ -549,12 +548,12 @@ export default function ApmTraceDetailPage() {
                   />
                 ) : (
                   <>
-                    <Input
+                    <KeywordSearch
+                      live
                       allowClear
-                      aria-label={t('apm.trace.searchSpans', '搜索跨度名或服务')}
-                      className="mb-3"
+                      size="small"
+                      className="mb-3 w-full"
                       placeholder={t('apm.trace.searchSpansPlaceholder', '搜索跨度名 / 服务')}
-                      prefix={<SearchOutlined className="text-[var(--color-text-3)]" aria-hidden="true" />}
                       value={spanQuery}
                       onChange={(event) => setSpanQuery(event.target.value)}
                     />

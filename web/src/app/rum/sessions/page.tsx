@@ -6,7 +6,6 @@ import { useRouter } from 'next/navigation';
 import {
   DesktopOutlined,
   MobileOutlined,
-  SearchOutlined,
   TabletOutlined,
 } from '@ant-design/icons';
 import {
@@ -38,6 +37,7 @@ import { buildSessionsListQuery } from '@/app/rum/sessions/lib/sessions-query';
 import SessionTrendChart from '@/app/rum/sessions/ui/session-trend-chart';
 import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import RumPageError from '@/app/rum/components/rum-page-error';
+import KeywordSearch from '@/components/keyword-search';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { resolveRumPageState } from '@/app/rum/lib/page-state';
 import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
@@ -338,6 +338,7 @@ export default function RumSessionsPage() {
                 allowClear
                 size="small"
                 className="w-full"
+                aria-label={t('rum.sessions.userId', '用户 ID')}
                 placeholder={t('rum.sessions.userId', '用户 ID')}
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
@@ -352,6 +353,7 @@ export default function RumSessionsPage() {
                 allowClear
                 size="small"
                 className="w-full"
+                aria-label={t('rum.sessions.clientIp', '客户端 IP')}
                 placeholder={t('rum.sessions.clientIp', '客户端 IP')}
                 value={clientIp}
                 onChange={(e) => setClientIp(e.target.value)}
@@ -448,6 +450,7 @@ export default function RumSessionsPage() {
                 <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
                 <Select
                   value={sort}
+                  aria-label={t('rum.common.sort', '排序')}
                   className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
                   onChange={(value) => {
                     setSort(value as SortKey);
@@ -460,15 +463,15 @@ export default function RumSessionsPage() {
                     { value: 'duration', label: t('rum.sessions.sortDuration', '时长') },
                   ]}
                 />
-                <Input
+                <KeywordSearch
                   allowClear
-                  className="!h-8 w-60 !items-center !py-0"
+                  className="w-60"
                   placeholder={t('rum.sessions.searchPlaceholder', '搜索会话 ID')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
                   value={sessionId}
                   onChange={(e) => setSessionId(e.target.value)}
-                  onPressEnter={() => {
-                    setParams({ sessionId: sessionId.trim() || null, page: null });
+                  onSearch={(value) => {
+                    setSessionId(value);
+                    setParams({ sessionId: value.trim() || null, page: null });
                     void load();
                   }}
                 />

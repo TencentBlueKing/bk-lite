@@ -145,7 +145,7 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
               {topSection}
             </div>
           )}
-          <div className="flex h-full min-h-0 min-w-0 w-full grow flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)]">
+          <div className="flex h-full min-h-0 min-w-0 w-full grow flex-1 overflow-hidden">
             {showSideMenu && menuItems.length > 0 && !screenMode && (
               <SideMenu
                 menuItems={menuItems}
@@ -157,18 +157,17 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                 onBackButtonClick={onBackButtonClick}
                 introLayout={introLayout}
                 menuItemTextClassName={menuItemTextClassName}
-                flush
               >
                 {intro}
               </SideMenu>
             )}
             <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {(intro && topSection) && (
-                <div className={`w-full shrink-0 border-b border-[var(--color-border)] ${sideMenuStyle.sectionContainer}`}>
+                <div className={`mb-3 w-full shrink-0 rounded-lg ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`flex-1 min-h-0 min-w-0 overflow-auto p-4 ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`flex-1 min-h-0 min-w-0 overflow-auto rounded-lg p-4 ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>

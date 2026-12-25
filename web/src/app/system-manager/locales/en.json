@@ -1983,6 +1983,7 @@
       "createOnly": "Create Instance",
       "createAndConfigure": "Create and Continue",
       "searchProviders": "Search registered integrations",
+      "capabilityFilter": "All capabilities",
       "instanceName": "Instance Name",
       "instanceNamePlaceholder": "Enter an instance name",
       "usageDescription": "Usage Description",

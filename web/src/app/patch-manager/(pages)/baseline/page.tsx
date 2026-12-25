@@ -17,6 +17,7 @@ import OperateDrawer from '@/components/operate-drawer';
 import PatchDeletePopconfirm from '@/app/patch-manager/components/delete-popconfirm';
 import BaselineComplianceDetail from '@/app/patch-manager/components/baseline-compliance-detail';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -526,13 +527,12 @@ export default function BaselineManagementPage() {
     <div className="flex min-h-0 flex-1 flex-col rounded-[10px] border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
       <FilterToolbar align="between">
         <Space wrap>
-          <Input.Search
+          <KeywordSearch
             placeholder={t('patchManager.baseline.name')}
             value={baselineSearch}
             onChange={(e) => setBaselineSearch(e.target.value)}
             onSearch={(v) => { setPagination((p) => ({ ...p, current: 1 })); loadData(1, pagination.pageSize, v); }}
-            className="w-[220px]"
-            enterButton
+            className="w-60"
           />
           <Select
             mode="multiple"
@@ -741,7 +741,7 @@ export default function BaselineManagementPage() {
           onChange={setSelectedHosts}
           selectedRecordsData={selectedHostRecords}
           renderSelectedLabel={(r) => r.name}
-          leftTitle={<Input.Search placeholder={t('patchManager.baseline.targetSearch')} value={hostSearch} onSearch={(v) => { setBindHostPagination((p) => ({ ...p, current: 1 })); loadBindHosts(1, bindHostPagination.pageSize, v); }} onChange={(e) => setHostSearch(e.target.value)} allowClear className="mb-3 w-60" />}
+          leftTitle={<KeywordSearch placeholder={t('patchManager.baseline.targetSearch')} value={hostSearch} onSearch={(v) => { setBindHostPagination((p) => ({ ...p, current: 1 })); loadBindHosts(1, bindHostPagination.pageSize, v); }} onChange={(e) => setHostSearch(e.target.value)} allowClear className="mb-3 w-60" />}
           rightTitle={t('patchManager.baseline.selectedTargets', undefined, { count: selectedHosts.length })}
           clearAllText={t('patchManager.common.clearAll')}
           emptySelectionText={t('patchManager.common.noSelection')}
@@ -853,14 +853,13 @@ export default function BaselineManagementPage() {
           selectedPreviewLabel={t('patchManager.common.selectedPreview')}
           getRemoveLabel={(record) => t('patchManager.common.remove', undefined, { name: record.windows_detail?.kb_number || record.linux_detail?.pkg_name || record.title })}
           leftTitle={
-            <Input.Search
+            <KeywordSearch
               placeholder={draftOs === 'win' ? t('patchManager.baseline.searchKb') : t('patchManager.baseline.searchPackage')}
               value={patchSearch}
               onSearch={(v) => { setPatchPickerPagination((p) => ({ ...p, current: 1 })); loadPatches(1, patchPickerPagination.pageSize, v); }}
               onChange={(e) => setPatchSearch(e.target.value)}
               allowClear
-              enterButton
-              className="mb-3 w-[300px]"
+              className="mb-3 w-60"
             />
           }
           height="calc(100vh - 240px)"

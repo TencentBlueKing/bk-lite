@@ -62,6 +62,23 @@ describe('ResizableSidebar accessibility', () => {
     expect(handle.getAttribute('aria-valuenow')).toBe('232');
   });
 
+  it('pins the collapse button to the sidebar even when the toolbar has padding', () => {
+    render(
+      <ResizableSidebar storageKey="test.sidebar.padded" defaultWidth={240}>
+        <SidebarToolbar className="px-3 pt-3">
+          <input aria-label="tree-search" />
+        </SidebarToolbar>
+      </ResizableSidebar>,
+    );
+
+    const collapse = screen.getByRole('button', { name: 'common.collapseSidebar' });
+    const dock = collapse.closest('[data-resizable-sidebar-collapse]');
+    const toolbar = screen.getByLabelText('tree-search').closest('[class*="px-3"]');
+    expect(dock).not.toBeNull();
+    expect(toolbar?.contains(collapse)).toBe(false);
+    expect(dock?.parentElement?.getAttribute('data-resizable-sidebar-inner')).toBe('');
+  });
+
   it('keeps search state after collapse and expand', async () => {
     const user = userEvent.setup();
     render(

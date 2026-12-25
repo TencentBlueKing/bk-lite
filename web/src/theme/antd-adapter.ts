@@ -28,6 +28,7 @@ export const createAntdTheme = (
   },
   components: {
     Input: {
+      controlHeightSM: 26,
       colorBorder: tokens.borderStrong,
       hoverBorderColor: tokens.interactionPrimary,
       activeBorderColor: tokens.interactionPrimary,

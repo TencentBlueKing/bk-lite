@@ -1789,14 +1789,13 @@ const Asset = () => {
               />
             </div>
             <div className="flex shrink-0 flex-wrap items-center gap-4">
+              <TimeSelector
+                onlyRefresh
+                className="[&>div]:!ml-0"
+                onFrequenceChange={onFrequenceChange}
+                onRefresh={onRefresh}
+              />
               <div className="flex items-center gap-2">
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={goToIntegration}
-                >
-                  {t('monitor.integrations.access')}
-                </Button>
                 <Dropdown
                   overlayClassName="customMenu"
                   menu={assetMenuProps}
@@ -1809,13 +1808,14 @@ const Asset = () => {
                     </Space>
                   </Button>
                 </Dropdown>
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined />}
+                  onClick={goToIntegration}
+                >
+                  {t('monitor.integrations.access')}
+                </Button>
               </div>
-              <TimeSelector
-                onlyRefresh
-                className="[&>div]:!ml-0"
-                onFrequenceChange={onFrequenceChange}
-                onRefresh={onRefresh}
-              />
             </div>
           </div>
           <div className="min-h-0 min-w-0 flex-1">

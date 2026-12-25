@@ -20,7 +20,7 @@ export default function ListPageHeader({
   return (
     <div className="mb-3 flex w-full flex-wrap items-center justify-between gap-x-4 gap-y-3">
       <div className="min-w-0 flex-1">
-        <div className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</div>
+        <div className="text-base font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</div>
         {description ? (
           <EllipsisWithTooltip
             className="mt-1 line-clamp-2 text-xs leading-snug text-[var(--color-text-3)]"

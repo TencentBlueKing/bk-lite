@@ -25,9 +25,9 @@ describe('ResizableSidebar collapsed gap', () => {
     );
   });
 
-  it('keeps the collapse button 22px wide and 24px tall', () => {
+  it('keeps the collapse button 22px wide and 26px tall', () => {
     const sidebarStyle = readFileSync(resolve(here, '../index.module.scss'), 'utf8');
-    expect(sidebarStyle).toMatch(/\.collapse,\s*\.expand\s*\{[\s\S]*width:\s*22px;[\s\S]*height:\s*24px;/);
+    expect(sidebarStyle).toMatch(/\.collapse,\s*\.expand\s*\{[\s\S]*width:\s*22px;[\s\S]*height:\s*26px;/);
   });
 
   it('keeps the collapse button half-border', () => {
@@ -36,5 +36,19 @@ describe('ResizableSidebar collapsed gap', () => {
       /\.collapse,\s*\.expand\s*\{[\s\S]*border:\s*1px solid var\(--color-border\);/,
     );
     expect(sidebarStyle).toMatch(/\.collapse\s*\{[\s\S]*border-right:\s*0;/);
+  });
+
+  it('pins the collapse button to the sidebar edge and drops the extra divider', () => {
+    const sidebarStyle = readFileSync(resolve(here, '../index.module.scss'), 'utf8');
+    const sidebarSource = readFileSync(resolve(here, '../index.tsx'), 'utf8');
+    const toolbarSource = readFileSync(resolve(here, '../sidebar-toolbar.tsx'), 'utf8');
+
+    expect(sidebarStyle).toMatch(/\.collapseDock\s*\{[\s\S]*position:\s*absolute;[\s\S]*right:\s*0;/);
+    expect(sidebarStyle).toContain(".wrap:not(.end) .inner > :not(.collapseDock)");
+    expect(sidebarStyle).toContain('border-right: 0 !important;');
+    expect(sidebarStyle).toContain("[data-resizable-sidebar][data-sidebar-placement='start'] + *");
+    expect(sidebarSource).toContain('styles.collapseDock');
+    expect(sidebarSource).not.toContain('toolbarCount');
+    expect(toolbarSource).not.toContain('chrome.collapseButton');
   });
 });

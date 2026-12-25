@@ -18,6 +18,7 @@ import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar
 import { TreeItem } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
 import { useTranslation } from '@/utils/i18n';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 
 
 /** 扁平列表项 */
@@ -211,9 +212,11 @@ const Analysis: React.FC = () => {
         minWidth={140}
         maxWidth={320}
       >
-        <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)]">
-          <SidebarToolbar className="shrink-0 px-3 pb-2 pt-3">
+        <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)] pt-4 pb-3 pl-3">
+          <SidebarToolbar className="mb-3 shrink-0">
             <KeywordSearch
+              size="small"
+              className="w-full"
               placeholder={t('common.search')}
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
@@ -224,7 +227,7 @@ const Analysis: React.FC = () => {
               allowClear
             />
           </SidebarToolbar>
-          <div className="flex-1 overflow-x-hidden overflow-y-auto px-1 pb-2">
+          <div className="flex-1 overflow-x-hidden overflow-y-auto pr-2">
             {treeLoadError ? (
               <Alert
                 className="mx-2"
@@ -254,11 +257,11 @@ const Analysis: React.FC = () => {
                       key={item.key}
                       onClick={() => handleNodeSelect(item.key)}
                       className={`
-                          flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer
+                          flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer
                           transition-colors duration-150 mb-0.5
                           ${
                             isSelected
-                              ? 'bg-[var(--color-fill-2)] text-[var(--color-primary-6)]'
+                              ? 'bg-[var(--color-fill-2)] font-medium text-[var(--color-primary-6)]'
                               : 'text-[var(--color-text-1)] hover:bg-[var(--color-fill-1)]'
                           }
                         `}
@@ -278,12 +281,10 @@ const Analysis: React.FC = () => {
                           }}
                         />
                       </span>
-                      <span
-                        className="min-w-0 break-words text-xs leading-tight"
-                        style={{ wordBreak: 'break-all' }}
-                      >
-                        {item.title}
-                      </span>
+                      <EllipsisWithTooltip
+                        className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[14px] leading-5"
+                        text={item.title}
+                      />
                     </div>
                   );
                 })}

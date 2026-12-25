@@ -279,6 +279,16 @@ const OperationLog: React.FC = () => {
           leadingClassName="gap-2"
           leading={(
             <>
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('OperationLog.searchPlaceholder')}
+                aria-label={t('OperationLog.searchPlaceholder')}
+                value={inputValue}
+                onChange={handleInputChange}
+                onSearch={handleInputSearch}
+                onClear={handleInputClear}
+              />
               <Select
                 allowClear
                 showSearch
@@ -321,16 +331,6 @@ const OperationLog: React.FC = () => {
                 showTime
                 value={filters.dateRange}
                 onChange={(dates) => handleFilterChange('dateRange', dates)}
-              />
-              <KeywordSearch
-                allowClear
-                className="w-60"
-                placeholder={t('OperationLog.searchPlaceholder')}
-                aria-label={t('OperationLog.searchPlaceholder')}
-                value={inputValue}
-                onChange={handleInputChange}
-                onSearch={handleInputSearch}
-                onClear={handleInputClear}
               />
             </>
           )}

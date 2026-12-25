@@ -30,7 +30,7 @@ const PageHeaderShell: React.FC<PageHeaderShellProps> = ({
   headerRowClassName = 'flex items-start justify-between gap-4',
   contentClassName = 'min-w-0',
   titleRowClassName = 'flex items-center gap-2',
-  titleClassName = 'm-0 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]',
+  titleClassName = 'm-0 text-base font-semibold leading-[22px] text-[var(--color-text-1)]',
   subtitleRowClassName = 'mt-1 flex items-start gap-2',
   subtitleClassName = 'm-0 text-sm text-[var(--color-text-3)]',
   actionsClassName,

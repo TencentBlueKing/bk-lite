@@ -5,6 +5,7 @@ import ToolbarSplitShell from '@/components/toolbar-split-shell';
 
 export interface SearchActionBarProps {
   searchProps: SearchProps;
+  scope?: React.ReactNode;
   filters?: React.ReactNode;
   actions?: React.ReactNode;
   className?: string;
@@ -16,6 +17,7 @@ export interface SearchActionBarProps {
 
 const SearchActionBar: React.FC<SearchActionBarProps> = ({
   searchProps,
+  scope,
   filters,
   actions,
   className = '',
@@ -50,8 +52,9 @@ const SearchActionBar: React.FC<SearchActionBarProps> = ({
         leadingClassName="gap-2"
         leading={(
           <>
-            {filters}
+            {scope}
             {search}
+            {filters}
           </>
         )}
         trailing={actions}
@@ -65,8 +68,9 @@ const SearchActionBar: React.FC<SearchActionBarProps> = ({
       className={className}
       trailing={(
         <>
-          {filters}
+          {scope}
           {search}
+          {filters}
           {actions}
         </>
       )}

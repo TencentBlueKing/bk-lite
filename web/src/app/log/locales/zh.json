@@ -728,6 +728,7 @@
       "loading": "加载中",
       "search": "搜索",
       "searchCriteria": "搜索条件",
+      "searchFields": "搜索字段",
       "hiddenFields": "可选字段",
       "smartSearchPlaceHolder": "请输入搜索条件",
       "full": "全屏展示",

@@ -266,7 +266,7 @@
     "buildErrorBaseMismatch": "知识版本基线不匹配，请重新构建",
     "maintenanceResult": "维护结果",
     "maintenanceStage": "维护阶段",
-    "buildRecordStatusAll": "全部",
+    "buildRecordStatusAll": "全部状态",
     "buildRecordTriggerAll": "全部触发",
     "maintenanceStatusAll": "全部维护状态",
     "maintenanceStageAll": "全部维护阶段",

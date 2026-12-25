@@ -19,6 +19,7 @@ describe('list page chrome', () => {
       />,
     );
 
+    expect(screen.getByText('应用').className).toContain('text-base');
     expect(screen.getByText('应用')).toBeTruthy();
     expect(screen.getByText('管理系统应用入口。')).toBeTruthy();
     expect(screen.getByText('管理系统应用入口。').className).toContain('text-xs');

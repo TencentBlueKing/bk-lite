@@ -789,7 +789,7 @@ const AssetManage = () => {
               </div>
               </ResizableSidebar>
               {/* 右栏：选中分类下的模型，表格自身独立滚动 */}
-              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--color-bg)] text-[var(--color-text-3)] [&_.ant-table-tbody>tr>td]:!text-[14px] [&_.ant-table-tbody>tr>td]:!font-normal">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden overflow-y-auto bg-[var(--color-bg)] p-4 text-[var(--color-text-3)] [&_.ant-table-tbody>tr>td]:!text-[14px] [&_.ant-table-tbody>tr>td]:!font-normal">
                 {activeDraftGroup ? (
                   <CustomTable
                     size="small"

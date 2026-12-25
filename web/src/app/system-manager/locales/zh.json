@@ -1983,6 +1983,7 @@
       "createOnly": "创建实例",
       "createAndConfigure": "创建并继续配置",
       "searchProviders": "搜索已注册的集成应用",
+      "capabilityFilter": "全部能力",
       "instanceName": "实例名称",
       "instanceNamePlaceholder": "请输入实例名称",
       "usageDescription": "用途说明",

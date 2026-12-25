@@ -201,7 +201,7 @@ const CustomMenuPage = () => {
   );
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col p-4">
+    <div className="flex h-full min-h-0 w-full flex-col rounded-md bg-[var(--color-bg)] p-4">
       <SearchActionBar
         layout="split"
         searchProps={{

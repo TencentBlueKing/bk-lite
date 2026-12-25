@@ -14,7 +14,8 @@ describe('ops-console portal home surface', () => {
     expect(source).toContain("mode === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]'");
     expect(source).toContain('min-h-[calc(100vh-58px)]');
     expect(source).toContain('bg-cover bg-top bg-no-repeat');
-    expect(source).toContain('pb-14');
+    expect(source).toContain('pb-12');
+    expect(source).not.toContain('pb-14');
     expect(source).not.toContain('system-bg.jpg');
   });
 

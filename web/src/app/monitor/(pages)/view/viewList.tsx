@@ -1221,6 +1221,19 @@ const ViewList: React.FC<ViewListProps> = ({
     <div className="flex h-full min-h-0 w-full min-w-0 flex-col">
       <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t(
+              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+            )}
+            aria-label={t(
+              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+            )}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onSearch={submitSearch}
+          />
           {showTopFilterBar ? (
             <div className="flex flex-wrap items-center gap-y-2">
               <span className="mr-2.5 text-sm">
@@ -1260,19 +1273,6 @@ const ViewList: React.FC<ViewListProps> = ({
               )}
             </div>
           ) : null}
-          <KeywordSearch
-            allowClear
-            className="w-60"
-            placeholder={t(
-              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
-            )}
-            aria-label={t(
-              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
-            )}
-            value={searchText}
-            onChange={(e) => setSearchText(e.target.value)}
-            onSearch={submitSearch}
-          />
           <CatalogScopeSegmented
             appearance="checkbox"
             unassignedOnly={unassignedOnly}

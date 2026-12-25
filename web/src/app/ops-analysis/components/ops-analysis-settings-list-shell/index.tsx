@@ -71,7 +71,6 @@ const OpsAnalysisSettingsListShell: React.FC<OpsAnalysisSettingsListShellProps> 
           searchProps={{
             value: searchValue,
             placeholder: searchPlaceholder,
-            enterButton: true,
             onChange: (event) => onSearchValueChange(event.target.value),
             onSearch,
             onClear: onSearchClear,

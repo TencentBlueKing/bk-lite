@@ -78,7 +78,7 @@ const MenuConfigPage = () => {
   }, [menuId, sourceMenus]);
 
   return (
-    <div className="flex h-full min-h-0 w-full overflow-hidden bg-[var(--color-bg)]">
+    <div className="flex h-full min-h-0 w-full overflow-hidden rounded-md bg-[var(--color-bg)]">
       <SourceMenuTree
         sourceMenus={sourceMenus}
         selectedKeys={selectedKeys}

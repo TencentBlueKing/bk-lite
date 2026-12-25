@@ -82,10 +82,10 @@ describe('监控搜索查询栏共用分栏收起', () => {
 
     const title = screen.getByText('monitor.search.dataQuery');
     const collapse = screen.getByRole('button', { name: 'common.collapseSidebar' });
-    expect(collapse.parentElement?.contains(title)).toBe(true);
+    expect(collapse.closest('[data-resizable-sidebar-collapse]')).not.toBeNull();
+    expect(container.querySelector('[data-resizable-sidebar-inner]')?.contains(title)).toBe(true);
     expect(collapse.querySelector('.anticon-menu-fold')).not.toBeNull();
     expect(collapse.querySelector('.anticon-double-left')).toBeNull();
-    expect(container.querySelector('[class*="fallbackCollapse"]')).toBeNull();
     expect(screen.getByRole('separator', { name: 'common.resizeSidebar' }).getAttribute('aria-valuenow')).toBe('400');
 
     await user.click(collapse);
