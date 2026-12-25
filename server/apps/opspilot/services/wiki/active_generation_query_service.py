@@ -202,8 +202,13 @@ def page_queryset(
     page_type = str(page_type or "").strip()
     title = str(title or "").strip()
 
-    if generation_id is None:
+    # 归档及失效页已退出活动代。仅显式筛选时读取激活事务写回的状态，
+    # 并排除仍在活动代的页面，避免镜像漂移导致页面出现在两个列表。
+    if generation_id is None or statuses in (("archived",), ("source_invalid",)):
         queryset = KnowledgePage.objects.filter(knowledge_base=knowledge_base)
+        if generation_id is not None:
+            members = WikiGenerationPage.objects.filter(generation_id=generation_id)
+            queryset = queryset.exclude(pk__in=members.values("page_id"))
         if statuses:
             queryset = queryset.filter(status__in=statuses)
         if directory_ids is not None:

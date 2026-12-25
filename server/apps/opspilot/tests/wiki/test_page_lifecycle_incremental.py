@@ -242,13 +242,23 @@ def test_delete_page_endpoint_cleans_incremental_state(monkeypatch, api_client):
     assert check.related["pages"] == [source.id]
 
 
+def _invalidate_sole_source(kb, page, wiki_factory):
+    from apps.opspilot.models import PageEvidence
+    from apps.opspilot.services.wiki.update_service import handle_material_deletion
+
+    material = wiki_factory.ready_material(knowledge_base=kb)
+    PageEvidence.objects.create(page=page, material=material, material_version=material.current_version)
+    handle_material_deletion(material)
+
+
 @pytest.mark.django_db
-def test_page_list_can_filter_by_status(api_client):
-    kb = _kb()
+def test_page_list_can_filter_by_status(api_client, wiki_factory):
+    kb = wiki_factory.bootstrapped_knowledge_base()
     active = _page(kb, "Active")
     invalid = _page(kb, "Invalid")
-    invalid.status = "source_invalid"
-    invalid.save(update_fields=["status"])
+    _invalidate_sole_source(kb, invalid, wiki_factory)
+    # 模拟兼容状态漂移，活动成员仍以该代快照为准。
+    KnowledgePage.objects.filter(pk=active.pk).update(status="source_invalid")
 
     response = api_client.get(f"/api/v1/opspilot/wiki_mgmt/page/?knowledge_base={kb.id}&status=source_invalid")
 
@@ -260,15 +270,21 @@ def test_page_list_can_filter_by_status(api_client):
 
 
 @pytest.mark.django_db
-def test_page_list_default_returns_active_only_and_explicit_filters_include_other_states(api_client):
-    kb = _kb()
+def test_page_list_default_returns_active_only_and_explicit_filters_include_other_states(api_client, wiki_factory):
+    from apps.opspilot.services.wiki.directory_service import archive_pages
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
     active = _page(kb, "Active")
     invalid = _page(kb, "Invalid")
     archived = _page(kb, "Archived")
-    invalid.status = "source_invalid"
-    invalid.save(update_fields=["status"])
-    archived.status = "archived"
-    archived.save(update_fields=["status"])
+    _invalidate_sole_source(kb, invalid, wiki_factory)
+    kb.refresh_from_db()
+    archive_pages(
+        kb,
+        page_ids=[archived.pk],
+        base_generation_id=kb.active_generation_id,
+        structure_version=kb.active_structure_revision.revision_no,
+    )
 
     default_response = api_client.get(f"/api/v1/opspilot/wiki_mgmt/page/?knowledge_base={kb.id}")
 
