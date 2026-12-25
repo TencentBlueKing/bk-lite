@@ -55,15 +55,22 @@ def _cache_key(user: str, domain: str, session_key: str) -> str:
 
 def load_pending(user: str, domain: str, session_key: str) -> dict:
     pending = cache.get(_cache_key(user, domain, session_key))
-    return pending if isinstance(pending, dict) else {}
+    if not isinstance(pending, dict) or not pending.get("id") or cache.get(_claim_key(pending["id"])):
+        return {}
+    return pending
+
+
+def _claim_key(confirmation_id):
+    return "opspilot:openapi-claimed:" + confirmation_id
+
+
+def claim_confirmation(confirmation_id):
+    """在所有工作进程中只允许一次消费，旧卡不能删除同会话的新卡。"""
+    return cache.add(_claim_key(confirmation_id), True, timeout=_CACHE_TTL)
 
 
 def save_pending(user: str, domain: str, session_key: str, pending: dict) -> None:
     cache.set(_cache_key(user, domain, session_key), pending, timeout=_CACHE_TTL)
-
-
-def clear_pending(user: str, domain: str, session_key: str) -> None:
-    cache.delete(_cache_key(user, domain, session_key))
 
 
 def _choice_key(user: str, domain: str, session_key: str) -> str:
@@ -84,7 +91,7 @@ def new_confirmation_id() -> str:
     return uuid.uuid4().hex
 
 
-def ask_payload(question: str, options: list[str], confirmation_id: str, *, method: str, path: str, body: dict) -> dict:
+def ask_payload(question: str, options: list[str], confirmation_id: str, *, method: str, path: str) -> dict:
     return {
         "ask": True,
         "question": question,
@@ -92,5 +99,4 @@ def ask_payload(question: str, options: list[str], confirmation_id: str, *, meth
         "job_confirmation_id": confirmation_id,
         "method": method,
         "path": path,
-        "body": canonical_body(body),
     }

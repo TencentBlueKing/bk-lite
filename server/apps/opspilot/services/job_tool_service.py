@@ -1298,10 +1298,14 @@ _JOB_YES_OPTIONS = {"确认执行", "确认执行新脚本", "确认高危执行
 _JOB_NO_OPTIONS = {"取消", "不重跑"}
 
 
+def is_job_confirmation_options(labels):
+    return len(labels) == 2 and any(label in _JOB_YES_OPTIONS for label in labels) and any(label in _JOB_NO_OPTIONS for label in labels)
+
+
 def job_confirmation_decision(text, options):
     """只解释当前单选确认卡；带问题、条件或相互冲突的意图交还用户确认。"""
     labels = [option.get("label") if isinstance(option, dict) else option for option in options or []]
-    if len(labels) != 2 or not any(label in _JOB_YES_OPTIONS for label in labels) or not any(label in _JOB_NO_OPTIONS for label in labels):
+    if not is_job_confirmation_options(labels):
         return "unclear"
     text = unicodedata.normalize("NFKC", text or "").strip().rstrip("。.!").strip()
     decisions = set()

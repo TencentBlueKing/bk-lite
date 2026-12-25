@@ -267,7 +267,7 @@ def start_cmdb_gateway_catalog(tenants):  # noqa: C901
 
     def fake_association_delete(**kwargs):
         calls.association_delete.append(dict(kwargs))
-        return {"deleted": True}
+        return {"model_asst_id": kwargs["model_asst_id"], "src_inst_uuid": kwargs["src_inst_uuid"], "dst_inst_uuid": kwargs["dst_inst_uuid"]}
 
     patches = [
         patch("apps.cmdb.open_api.services.get_default_group_id", return_value=[default_group_id]),

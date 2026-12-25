@@ -249,14 +249,6 @@ export const DatasourceBasicFields: React.FC<DatasourceBasicFieldsProps> = ({
           <Form.Item
             name="chart_type"
             label={t("dataSource.chartType")}
-            rules={[
-              {
-                required: true,
-                type: "array",
-                min: 1,
-                message: t("common.selectMsg"),
-              },
-            ]}
           >
             <Select
               mode="multiple"

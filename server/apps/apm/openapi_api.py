@@ -1,5 +1,6 @@
 """APM 统一 OpenAPI 网关端点。"""
 
+from apps.apm import openapi_responses as responses
 from apps.apm.openapi_serializers import (
     ApmApplicationCreateSerializer,
     ApmApplicationPageResponseSerializer,
@@ -50,6 +51,7 @@ def openapi_list_applications(page=1, page_size=20, keyword="", *, team=None, us
     path="apm/services",
     method="GET",
     schema=ApmServiceQuerySerializer,
+    response_schema=responses.ServicePage,
     inject="team_list_with_user",
     permission="services-View",
     permission_app="apm",
@@ -78,6 +80,7 @@ def openapi_list_services(
     path="apm/instances",
     method="GET",
     schema=ApmInstanceQuerySerializer,
+    response_schema=responses.InstancePage,
     inject="team_list_with_user",
     permission="integration_instances-View",
     permission_app="apm",
@@ -106,6 +109,7 @@ def openapi_list_instances(
     path="apm/services/metrics",
     method="GET",
     schema=ApmServiceMetricQuerySerializer,
+    response_schema=responses.ServiceMetrics,
     inject="team_list_with_user",
     permission="services-View",
     permission_app="apm",
@@ -126,6 +130,7 @@ def openapi_query_service_metrics(service_id, start, end, environment="", *, tea
     path="apm/traces",
     method="GET",
     schema=ApmTraceQuerySerializer,
+    response_schema=responses.Traces,
     inject="team_list_with_user",
     permission="traces-View",
     permission_app="apm",
@@ -158,6 +163,7 @@ def openapi_list_traces(
     path="apm/traces/detail",
     method="GET",
     schema=ApmTraceDetailQuerySerializer,
+    response_schema=responses.TraceDetail,
     inject="team_list_with_user",
     permission="traces-View",
     permission_app="apm",
@@ -193,20 +199,22 @@ def openapi_create_application(application_id, name, description="", *, team=Non
     path="apm/integration-regions",
     method="GET",
     schema=ApmIntegrationRegionQuerySerializer,
+    response_schema=responses.Regions,
     inject="team_list_with_user",
     permission="integration_add-View",
     permission_app="apm",
     summary=f"查询接入页可选云区域（{_ORG_SCOPE}）",
 )
-def openapi_list_integration_regions(*, team=None, user_info=None):
+def openapi_list_integration_regions(page=None, page_size=None, *, team=None, user_info=None):
     del user_info
-    return list_integration_regions(team=team)
+    return list_integration_regions(team=team, page=page, page_size=page_size)
 
 
 @openapi_expose(
     path="apm/integration-configs",
     method="POST",
     schema=ApmIntegrationConfigSerializer,
+    response_schema=responses.Config,
     inject="team_list_with_user",
     permission="integration_add-View",
     permission_app="apm",

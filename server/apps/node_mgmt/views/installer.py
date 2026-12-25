@@ -272,32 +272,35 @@ class InstallerViewSet(ViewSet):
             getattr(request.user, "domain", "domain.com"),
             organization_id=scope.current_team,
         )
-        install_controller.delay(task_id)
 
         # 已落库节点立刻推送；新装节点等 sidecar 首次注册后再消费勾选目标。
-        push_targets = normalize_push_targets(data.get("push_targets") or [])
-        if push_targets:
-            actor_scope = build_module_push_actor_scope(request)
-            existing_ids = set(Node.objects.filter(id__in=node_ids).values_list("id", flat=True)) if node_ids else set()
-            deferred_nodes = []
-            for node in data["nodes"]:
-                node_id = str(node.get("node_id") or "")
-                if node_id and node_id in existing_ids:
-                    ModulePushService.best_effort_push_node(
-                        node_id,
+        # 联动意图必须在派发异步安装前落库，避免 Worker 写入执行阶段后被旧快照覆盖。
+        try:
+            push_targets = normalize_push_targets(data.get("push_targets") or [])
+            if push_targets:
+                actor_scope = build_module_push_actor_scope(request)
+                existing_ids = set(Node.objects.filter(id__in=node_ids).values_list("id", flat=True)) if node_ids else set()
+                deferred_nodes = []
+                for node in data["nodes"]:
+                    node_id = str(node.get("node_id") or "")
+                    if node_id and node_id in existing_ids:
+                        ModulePushService.best_effort_push_node(
+                            node_id,
+                            targets=push_targets,
+                            actor_scope=actor_scope,
+                        )
+                    else:
+                        deferred_nodes.append(node)
+                if deferred_nodes:
+                    ModulePushService.remember_deferred_push(
+                        cloud_region_id=data["cloud_region_id"],
+                        nodes=deferred_nodes,
                         targets=push_targets,
                         actor_scope=actor_scope,
+                        task_id=task_id,
                     )
-                else:
-                    deferred_nodes.append(node)
-            if deferred_nodes:
-                ModulePushService.remember_deferred_push(
-                    cloud_region_id=data["cloud_region_id"],
-                    nodes=deferred_nodes,
-                    targets=push_targets,
-                    actor_scope=actor_scope,
-                    task_id=task_id,
-                )
+        finally:
+            install_controller.delay(task_id)
 
         _log_controller_task(request, "远程安装控制器", task_id, data)
         return WebUtils.response_success(dict(task_id=task_id))

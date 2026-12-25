@@ -58,10 +58,10 @@ def _token():
     )
 
 
-def _org():
+def _org(target_id=None):
     team = Group.objects.create(name="job-http-a")
     SystemUser.objects.create(username="alice", domain="example.com", group_list=[team.id])
-    target = Target.objects.create(name="web-1", ip="10.0.0.8", os_type="linux", team=[team.id], ssh_user="qa", ssh_password="qa")
+    target = Target.objects.create(id=target_id, name="web-1", ip="10.0.0.8", os_type="linux", team=[team.id], ssh_user="qa", ssh_password="qa")
     return team, target
 
 
@@ -240,7 +240,8 @@ def test_warning_rule_needs_second_confirm():
 
 def test_multi_target_search_hides_ids_and_blocks_unselected_execute():
     _token()
-    team, target = _org()
+    # 小整数主键也可能出现在 IP 或名称中，使用可区分的标识检验隐藏行为。
+    team, target = _org(target_id=742613)
     Target.objects.create(name="web-2", ip="10.0.0.9", os_type="linux", team=[team.id], ssh_user="qa", ssh_password="qa")
     _conversation("sess-job", team.id)
     with patch("apps.opspilot.metis.llm.tools.openapi_http.send_gateway_request") as send:
@@ -263,7 +264,7 @@ def test_multi_target_search_hides_ids_and_blocks_unselected_execute():
 
     assert search["data"]["ask"] is True
     assert "hits" not in search["data"]
-    assert all(str(target.id) not in option for option in search["data"]["options"])
+    assert all(str(target.id) not in option and "99" not in option for option in search["data"]["options"])
     assert blocked["success"] is False
     assert send.call_count == 1
 

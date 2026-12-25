@@ -1,3 +1,5 @@
+import type { FileDelivery } from '@bk-lite/chat-content/ui';
+
 const API_V1_PREFIX = '/api/v1/';
 const API_PROXY_PREFIX = '/api/proxy/';
 
@@ -102,7 +104,8 @@ type MessageLike = {
   sender?: string;
   timestamp?: number;
   content?: string | Array<{ text?: string; message?: string } | string>;
-  metadata?: { contentChunks?: ContentChunkLike[] } | null;
+  fileDelivery?: FileDelivery;
+  metadata?: { contentChunks?: ContentChunkLike[]; reportFileDownloads?: Download[] } | null;
 };
 
 function messageText(message: MessageLike): string {
@@ -119,9 +122,17 @@ function messageText(message: MessageLike): string {
     .trim();
 }
 
-function parseAttachmentResult(result: string): { filename?: string; file_url?: string } | null {
+type Download = {
+  filename?: string;
+  file_url?: string;
+  download_id?: string;
+  attachment_asset_id?: number;
+  skipped?: boolean;
+};
+
+function parseAttachmentResult(result: string): Download | null {
   try {
-    const parsed = JSON.parse(result) as { filename?: string; file_url?: string };
+    const parsed = JSON.parse(result) as Download;
     if (parsed && typeof parsed === 'object') {
       return parsed;
     }
@@ -143,56 +154,43 @@ export function fileExtension(filename: string): string {
   return filename.slice(dot + 1).toLowerCase();
 }
 
-export function attachmentDownloadsFromToolCalls(toolCalls: Array<{ id?: string; name?: string; result?: string }>): SessionAttachmentFile[] {
-  return collectSessionAttachmentFiles([
-    {
-      metadata: {
-        contentChunks: [{ type: 'toolCalls', toolCalls }],
-      },
-    },
-  ]);
-}
-
 export function collectSessionAttachmentFiles(messages: MessageLike[]): SessionAttachmentFile[] {
-  const seen = new Set<string>();
-  const files: SessionAttachmentFile[] = [];
+  const files = new Map<string, SessionAttachmentFile>();
   let source = '';
   for (const message of messages) {
     if (message.sender === 'user') {
-      const text = messageText(message);
-      if (text) {
-        source = text;
-      }
-    }
-    const chunks = message.metadata?.contentChunks;
-    if (!Array.isArray(chunks)) {
+      source = messageText(message) || source;
       continue;
     }
+    const add = (file: Download | null, id?: string) => {
+      if (file?.skipped || typeof file?.filename !== 'string' || typeof file.file_url !== 'string') return;
+      const fileUrl = normalizeSafeDownloadUrl(file.file_url);
+      if (!fileUrl || !file.filename) return;
+      const key = file.attachment_asset_id ? 'asset-' + file.attachment_asset_id : fileUrl;
+      files.set(key, {
+        id: file.attachment_asset_id ? key : id || file.download_id || fileUrl,
+        filename: file.filename, fileUrl, ext: fileExtension(file.filename),
+        createdAt: message.timestamp, source: source || undefined,
+      });
+    };
+    // Run state supersedes old event URLs, including after expiry or a failed retry.
+    if (message.fileDelivery) {
+      if (message.fileDelivery.status === 'ready') add(message.fileDelivery);
+      continue;
+    }
+    const reports = message.metadata?.reportFileDownloads;
+    if (Array.isArray(reports)) reports.forEach(file => add(file));
+    const chunks = message.metadata?.contentChunks;
+    if (!Array.isArray(chunks)) continue;
     for (const chunk of chunks) {
-      if (chunk?.type !== 'toolCalls' || !Array.isArray(chunk.toolCalls)) {
-        continue;
-      }
+      if (chunk?.type !== 'toolCalls' || !Array.isArray(chunk.toolCalls)) continue;
       for (const tool of chunk.toolCalls) {
-        if (tool?.name !== 'generate_attachment_file' || !tool.result) {
-          continue;
-        }
-        const parsed = parseAttachmentResult(tool.result);
-        const fileUrl = normalizeSafeDownloadUrl(parsed?.file_url || '');
-        const filename = parsed?.filename || '';
-        if (!fileUrl || !filename || seen.has(fileUrl)) {
-          continue;
-        }
-        seen.add(fileUrl);
-        files.push({
-          id: tool.id || fileUrl,
-          filename,
-          fileUrl,
-          ext: fileExtension(filename),
-          createdAt: typeof message.timestamp === 'number' ? message.timestamp : undefined,
-          source: source || undefined,
-        });
+        if (tool?.name !== 'generate_attachment_file' || !tool.result) continue;
+        add(parseAttachmentResult(tool.result), tool.id);
       }
     }
   }
-  return files;
+  // A legacy report event can carry the same URL as a tool result without an asset id.
+  const byUrl = new Map(Array.from(files.values(), file => [file.fileUrl, file]));
+  return Array.from(byUrl.values());
 }

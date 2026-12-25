@@ -5,7 +5,7 @@ import re
 import sys
 from typing import Any, Dict, Optional
 from urllib.error import HTTPError, URLError
-from urllib.parse import parse_qs, quote, urlencode
+from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 
 from django.conf import settings
@@ -15,10 +15,15 @@ from langchain_core.tools import tool
 
 from apps.core.openapi.opspilot_builtin_scope import OPSPILOT_BUILTIN_SYSTEM_ID, OPSPILOT_BUILTIN_TOKEN_NAME
 from apps.opspilot.metis.llm.common.tool_failure import is_tool_result_failure
+from apps.opspilot.metis.llm.tools.metric_history import HISTORY_PATH, analyze_history
 from apps.opspilot.metis.llm.tools.mlops.monitor_store import record_monitor_metric_query
 from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info, wrap_error, wrap_success
+from apps.opspilot.metis.llm.tools.trend_report import active_store, chat_trend_summary
+from apps.opspilot.services.attachment_verification import MAX_FILE_BYTES
 from apps.opspilot.services.builtin_openapi_token import BuiltinOpenApiTokenError, derive_builtin_secret
-from apps.opspilot.services.openapi_job_session import after_job_response, confirm_or_block, prepare_job_call, public_body
+from apps.opspilot.services.openapi_job_session import after_job_response, confirm_or_block, is_query_endpoint, prepare_job_call, public_body
+from apps.opspilot.services.openapi_job_session import submitted_job as submitted_task
+from apps.opspilot.services.openapi_job_session import target_candidates
 from apps.opspilot.services.openapi_policy_session import after_policy_response, prepare_policy_call
 from apps.system_mgmt.models import SystemAPIToken
 
@@ -33,6 +38,7 @@ __all__ = [
     "catalog_result_needs_business_call",
     "catalog_step_needs_followup",
     "openapi_http",
+    "submitted_task",
 ]
 _CATALOG_OBJECTIVE_RE = re.compile(r"目录|openapi-catalog|可用查询接口|可用接口", re.I)
 _BUSINESS_OBJECTIVE_RE = re.compile(r"告警|日志|监控|CMDB|主机|指标|实例|alerts/|log/|monitor/|cmdb/", re.I)
@@ -197,6 +203,18 @@ def _split_path_query(path: str) -> tuple[str, Dict[str, Any]]:
     return head, _parse_query_string(tail)
 
 
+def _object_params(value):
+    # 部分模型会将 GET 参数对象再编码一层。仍按原合并顺序和授权规则处理。
+    if isinstance(value, str) and value.lstrip().startswith("{"):
+        try:
+            parsed = json.loads(value)
+        except (ValueError, RecursionError):
+            return value
+        if isinstance(parsed, dict):
+            return parsed
+    return value
+
+
 def _merge_call_params(
     body: Optional[Dict[str, Any]],
     query: Any = None,
@@ -255,11 +273,20 @@ def load_builtin_bearer() -> str:
 
 def send_gateway_request(method: str, url: str, headers: Dict[str, str], payload: Optional[bytes]) -> tuple[int, str]:
     request = Request(url, data=payload, headers=headers, method=method)
+    limited = urlsplit(url).path.endswith(f"/openapi/v1/{HISTORY_PATH}")
+
+    def read_body(response):
+        raw = response.read(MAX_FILE_BYTES + 1) if limited else response.read()
+        if limited and len(raw) > MAX_FILE_BYTES:
+            raise BuiltinOpenApiTokenError("指标历史响应超过单次查询预算，请缩小查询范围。")
+        return raw.decode("utf-8", errors="replace")
+
     try:
         with urlopen(request, timeout=30) as response:
-            return response.status, response.read().decode("utf-8", errors="replace")
+            return response.status, read_body(response)
     except HTTPError as exc:
-        return exc.code, exc.read().decode("utf-8", errors="replace")
+        with exc:
+            return exc.code, read_body(exc)
     except URLError as exc:
         raise BuiltinOpenApiTokenError("OpenAPI 网关不可达") from exc
 
@@ -278,6 +305,34 @@ def _runtime_headers(identity: Dict[str, Any], model_headers: Optional[Dict[str,
     return headers
 
 
+def _analyze_trend(trends, caller, payload_body, sent):
+    if not payload_body.get("metric"):
+        return wrap_error("monitor/metrics/history 需要 metric 指标名称。先用 monitor/metrics 查询。")
+    # 报告统一选择窗口和分页。模型重复填入这些参数时，仍应命中同一份报告。
+    payload_body = {key: value for key, value in payload_body.items() if key not in {"start", "end", "step", "page", "page_size", "report"}}
+    if trends is not None and trends.disk_full and payload_body["metric"] == "disk_used_percent":
+        payload_body["threshold"] = 100
+    if trends is not None and trends.already_covered(payload_body):
+        return wrap_error("本轮已取得此指标的报告明细，不能通过更换阈值或回看窗口补数。请沿用本轮统计并标明缺口。")
+
+    def fetch_page(fields):
+        url = f"{_gateway_base()}/openapi/v1/{HISTORY_PATH}?{_query(fields)}"
+        status, text = send_gateway_request("GET", url, sent, None)
+        payload = json.loads(text)
+        if status != 200 or payload.get("result") is not True:
+            raise ValueError(f"无法读取指标历史（HTTP {status}），请核对查询范围和权限。")
+        return payload["data"]
+
+    try:
+        data = analyze_history(payload_body, fetch_page, overview=trends is None)
+        summary = trends.remember(caller, payload_body, data) if trends is not None else chat_trend_summary(data)
+    except (KeyError, TypeError, AttributeError, json.JSONDecodeError):
+        return wrap_error("指标历史响应格式异常，无法分析趋势。")
+    except (BuiltinOpenApiTokenError, ValueError) as exc:
+        return wrap_error(str(exc))
+    return wrap_success({"status": 200, "body": {"result": True, "data": {"result": True, "data": summary, "message": ""}}})
+
+
 def invoke_openapi_http(
     method: str,
     path: str,
@@ -286,6 +341,8 @@ def invoke_openapi_http(
     config: Optional[RunnableConfig],
     query: Any = None,
     params: Any = None,
+    *,
+    observation=False,
 ):
     try:
         caller = resolve_rpc_user_info(config, "OpenAPI")
@@ -300,6 +357,10 @@ def invoke_openapi_http(
     except ValueError as exc:
         return wrap_error(str(exc))
 
+    if observation and not is_query_endpoint(verb, relative):
+        return wrap_error("任务跟踪只允许查询操作。")
+    if verb == "GET":
+        query, params = _object_params(query), _object_params(params)
     payload_body = _merge_call_params(body, query, params, path_query)
     prepared = prepare_job_call(config, verb, relative, payload_body, caller)
     if prepared.blocked is not None:
@@ -314,6 +375,26 @@ def invoke_openapi_http(
         return blocked
     session_body = payload_body if isinstance(payload_body, dict) else {}
     payload_body = public_body(session_body)
+    trends = active_store(config) if verb == "GET" and relative in {"monitor/metrics", HISTORY_PATH} else None
+    history = verb == "GET" and relative == HISTORY_PATH
+    local_trend = history and (trends is not None or not {"start", "end", "step", "page", "page_size"}.intersection(payload_body))
+    if history and not local_trend and {"lookback_days", "threshold", "horizon_days", "report"}.intersection(payload_body):
+        return wrap_error("趋势分析请省略时间和分页参数。查询原始点时请移除趋势分析参数。")
+    if trends is not None or local_trend:
+        key, alias = ("monitor_obj_id", "monitor_object_id") if relative != "monitor/metrics" else ("monitor_object_id", "monitor_obj_id")
+        if key not in payload_body and alias in payload_body:
+            payload_body[key] = payload_body.pop(alias)
+        if not payload_body.get(key):
+            return wrap_error(f"{relative} 需要 {key}。先用 monitor/objects 查监控对象。")
+    if local_trend:
+        sent = _runtime_headers({**caller, "secret": secret}, headers)
+        return _analyze_trend(trends, caller, payload_body, sent)
+    return _dispatch(
+        config, verb, relative, session_body, payload_body, _runtime_headers({**caller, "secret": secret}, headers), observation=observation
+    )
+
+
+def _dispatch(config, verb, relative, session_body, payload_body, sent, *, observation=False):
     url = f"{_gateway_base()}/openapi/v1/{relative}"
     raw = None
     if verb == "GET":
@@ -322,19 +403,28 @@ def invoke_openapi_http(
             url = f"{url}?{query}"
     else:
         raw = json.dumps(payload_body).encode("utf-8")
-    sent = _runtime_headers({**caller, "secret": secret}, headers)
     if raw is not None:
         sent["Content-Type"] = "application/json"
     try:
         status, text = send_gateway_request(verb, url, sent, raw)
-    except BuiltinOpenApiTokenError as exc:
-        return wrap_error(str(exc))
+    except (BuiltinOpenApiTokenError, TimeoutError, OSError) as exc:
+        if not is_query_endpoint(verb, relative):
+            return {**wrap_error("未取得写入回执，请先核对原任务，禁止自动重试。"), "outcome_unknown": True}
+        return wrap_error(str(exc) if isinstance(exc, BuiltinOpenApiTokenError) else "网关查询超时")
+    if status >= 500 and not is_query_endpoint(verb, relative):
+        return {**wrap_error("网关未确认写入结果，请先核对原任务，禁止自动重试。"), "outcome_unknown": True}
     try:
         parsed = json.loads(text) if text else {}
     except ValueError:
         parsed = {"raw": text}
-    parsed = after_job_response(config, verb, relative, session_body, parsed)
-    parsed = after_policy_response(config, verb, relative, session_body, parsed)
+    if not is_query_endpoint(verb, relative) and status < 400 and (not isinstance(parsed, dict) or not parsed or "raw" in parsed):
+        return {**wrap_error("未收到可核实的写入回执，请核对原任务。"), "outcome_unknown": True}
+    # 宿主查询先核对任务号，再发布结果。不要触发交互式查询的提问或定时调度。
+    if observation:
+        return wrap_success({"status": status, "body": parsed})
+    if 200 <= status < 300:
+        parsed = after_job_response(config, verb, relative, session_body, parsed)
+        parsed = after_policy_response(config, verb, relative, session_body, parsed)
     if isinstance(parsed, dict) and parsed.get("ask") is True:
         return {"success": True, "data": parsed}
     if status < 400:
@@ -383,7 +473,21 @@ def _series_payload(data: Dict[str, Any]) -> Dict[str, Any]:
     return {"series": series}
 
 
+def is_http_query(args):
+    if not isinstance(args, dict):
+        return False
+    path = _call_path({"args": args})
+    # 此入口还可以登记定时检查，不继承调度能力。
+    return path != "job-mgmt/job-detail" and is_query_endpoint(str(args.get("method") or "").strip().upper(), path)
+
+
+def is_builtin_http(tool):
+    return getattr(tool, "name", None) == "openapi_http" and getattr(tool, "func", None) is openapi_http.func and not getattr(tool, "coroutine", None)
+
+
 def _tool_result(result):
+    if isinstance(result, dict) and result.get("outcome_unknown") is True:
+        return result, {"outcome_unknown": True}
     data = result.get("data") if isinstance(result, dict) else None
     if isinstance(data, dict) and data.get("job_confirmation_id"):
         visible = dict(data)
@@ -393,7 +497,6 @@ def _tool_result(result):
             "options": visible.get("options") or [],
             "method": visible.get("method"),
             "path": visible.get("path"),
-            "body": visible.get("body"),
         }
         return visible, {"job_confirmation": marker, "user_input_request": {"question": marker["question"], "options": marker["options"]}}
     if isinstance(data, dict) and data.get("ask") is True:
@@ -402,23 +505,31 @@ def _tool_result(result):
     inner = body.get("data") if isinstance(body, dict) else None
     task_id = None
     if isinstance(inner, dict):
-        task_id = inner.get("task_id")
+        task_id = inner.get("task_id") or inner.get("execution_id")
     elif isinstance(body, dict):
         task_id = body.get("task_id")
-    if task_id not in (None, "", 0, "0"):
+    if task_id not in (None, "", 0, "0") and result.get("success") is True and 200 <= data.get("status", 0) < 300 and body.get("result") is True:
         return result, {"task_id": task_id}
     return result, None
+
+
+OPENAPI_QUERY_DESCRIPTION = (
+    "调用 OpenAPI 网关。用 tool_search 按接口用途或路径查找授权接口和参数，未取得定义时再 GET system-mgmt/openapi-catalog。"
+    "method、path、body 由你填写。GET 参数放在 body，若写成 query 或 params 也会发出。"
+    "不要填写用户、组织、子组织或令牌。"
+    "趋势分析用 GET monitor/metrics/history，body 只填 monitor_obj_id、metric 和可选 instance_ids、lookback_days、horizon_days、threshold。"
+    "不填时间和分页，工具自动按授权分页并在本地估算每日变化和达阈时间。样本不足标为未知。"
+    "普通查询需要历史原始点时显式填写 start、end、step。"
+    "告警条件从 GET monitor/policy-admin/condition-metrics 选已有指标，不要用 GET monitor/metrics 编写条件。"
+)
 
 
 @tool(
     response_format="content_and_artifact",
     description=(
-        "调用 OpenAPI 网关。先 GET system-mgmt/openapi-catalog 获取当前账号可调用的接口、方法和参数，再选择其中一个。"
-        "method、path、body 由你填写。GET 参数放在 body；若写成 query 或 params 也会发出。"
-        "不要填写用户、组织、子组织或令牌。"
-        "脚本、Playbook、文件分发和监控策略保存会先出示确认卡。未确认时不会发出请求。"
+        OPENAPI_QUERY_DESCRIPTION + "需要执行时直接提交合法草稿，由平台统一确认并跟踪有查询契约的异步任务。不要用 request_user_choice 重复确认，也不要自行添加确认字段。"
+        "脚本、Playbook、文件分发和监控策略保存会先出示确认卡。用户选择确认执行后才会发出请求。"
         "修改监控策略前先 POST monitor/policy-admin/preview。保存用 POST monitor/policy-admin/apply。"
-        "告警条件从 GET monitor/policy-admin/condition-metrics 选已有指标，不要用 GET monitor/metrics 编写条件。"
     ),
 )
 def openapi_http(
@@ -430,4 +541,16 @@ def openapi_http(
     params: Any = None,
     config: RunnableConfig = None,
 ):
-    return _tool_result(invoke_openapi_http(method, path, body, headers, config, query=query, params=params))
+    result = invoke_openapi_http(method, path, body, headers, config, query=query, params=params)
+    content, artifact = _tool_result(result)
+    if _call_path({"args": {"path": path}}) in {"job-mgmt/target-search", "job-mgmt/targets"}:
+        scope = (config or {}).get("configurable", {})
+        if artifact and artifact.get("user_input_request") and scope.get("_http_target_options"):
+            artifact["job_target_options"] = scope.pop("_http_target_options")
+        data = result.get("data") or {}
+        envelope = data.get("body") or {}
+        if data.get("status") == 200 and isinstance(envelope, dict) and envelope.get("result") is True:
+            candidates = target_candidates(envelope.get("data"))
+            if len(candidates) == 1:
+                artifact = {"job_target": candidates[0]}
+    return content, artifact

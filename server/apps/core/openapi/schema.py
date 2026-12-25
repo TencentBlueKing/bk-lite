@@ -39,6 +39,16 @@ def success_response_schema(serializer_class: type) -> dict:
     """构造内部端点统一成功 envelope 的完整 Draft 7 schema。"""
     data_schema = dict(serializer_to_schema(serializer_class, allow_additional_properties=True))
     data_schema.pop("$schema", None)
+    if getattr(serializer_class, "published_many", False):
+        records = data_schema.get("examples", [])
+        data_schema = {"type": "array", "items": data_schema}
+        if records:
+            data_schema["examples"] = [records]
+    elif getattr(serializer_class, "legacy_array", False):
+        pages = data_schema.get("examples", [])
+        data_schema = {"oneOf": [data_schema, data_schema["properties"]["items"]], "description": "传 page 或 page_size 时返回分页对象，均省略时兼容原数组。"}
+        if pages:
+            data_schema["examples"] = [*pages, pages[0]["items"]]
     return {
         "$schema": JSON_SCHEMA_DRAFT7,
         "type": "object",

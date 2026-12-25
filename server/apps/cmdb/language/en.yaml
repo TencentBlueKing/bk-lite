@@ -4027,6 +4027,8 @@ ATTR:
     model: Model
     serial_number: Serial Number
     description: Description
+    rack_u_start: Start U
+    u_size: U Size
   tongrds:
     inst_name: Name
     organization: Organization

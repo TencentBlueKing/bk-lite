@@ -161,3 +161,29 @@ test('rewrites api v1 downloads onto the proxy allowlist and drops everything el
     globalThis.document = previousDocument;
   }
 });
+
+test('shows PPT exports, prefers current delivery over old links and hides failed or expired files', () => {
+  const metadata = {
+    reportFileDownloads: [{ download_id: 'ppt', filename: '趋势.pptx', file_url: fileUrl }],
+    contentChunks: [],
+  };
+  const bot = { sender: 'bot', metadata };
+  assert.deepEqual(collectSessionAttachmentFiles([bot]).map(item => item.filename), ['趋势.pptx']);
+  const file = { status: 'ready', attachment_asset_id: 2, filename: '预测.docx', file_url: '/api/proxy/new/' };
+  const reports = [{ ...bot, fileDelivery: file }, { ...bot, fileDelivery: { ...file, file_url: '/api/proxy/refreshed/' } }];
+  assert.deepEqual(collectSessionAttachmentFiles(reports).map(item => item.fileUrl), ['/api/proxy/refreshed/']);
+  for (const status of ['expired', 'failed', 'retrying']) {
+    assert.deepEqual(collectSessionAttachmentFiles([{ ...bot, fileDelivery: { ...file, status } }]), []);
+  }
+});
+
+test('coalesces a report event and a tool result for one generated file', () => {
+  const report = { filename: '趋势.pptx', file_url: fileUrl };
+  const metadata = {
+    reportFileDownloads: [{ ...report, download_id: 'ppt' }],
+    contentChunks: [{ type: 'toolCalls', toolCalls: [
+      { name: 'generate_attachment_file', result: JSON.stringify({ ...report, attachment_asset_id: 22 }) },
+    ] }],
+  };
+  assert.deepEqual(collectSessionAttachmentFiles([{ sender: 'bot', metadata }]).map(item => item.filename), ['趋势.pptx']);
+});

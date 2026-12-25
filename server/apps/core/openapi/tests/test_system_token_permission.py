@@ -7,11 +7,7 @@ from apps.base.tests.factories import UserAPISecretFactory
 from apps.core.backends import APISecretAuthBackend
 from apps.core.openapi.registry import default_registry
 from apps.core.openapi.testing import bearer
-from apps.core.openapi.tests.test_system_token_auth import (
-    _acting,
-    _create_acting_user,
-    _create_system_token,
-)
+from apps.core.openapi.tests.test_system_token_auth import _acting, _create_acting_user, _create_system_token
 from apps.system_mgmt.models import Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 
@@ -107,14 +103,12 @@ def _permission_cache(user, team_id):
 @pytest.fixture
 def stub_cmdb_catalog(monkeypatch):
     _stub_endpoint(monkeypatch, "cmdb", "classifications", "GET", [])
-    _stub_endpoint(monkeypatch, "cmdb", "instances", "GET", {"count": 0, "inst_list": []})
+    _stub_endpoint(monkeypatch, "cmdb", "instances", "GET", {"count": 0, "page": 1, "page_size": 20, "items": []})
 
 
 @pytest.fixture
 def captured_cmdb_module(monkeypatch):
-    endpoint, captured = _stub_endpoint(
-        monkeypatch, "cmdb", "module-data", "GET", {"count": 0, "items": []}
-    )
+    endpoint, captured = _stub_endpoint(monkeypatch, "cmdb", "module-data", "GET", {"count": 0, "page": 1, "page_size": 20, "items": []})
     monkeypatch.setattr(endpoint, "permission", VIEW_INSTANCES)
     monkeypatch.setattr(endpoint, "permission_app", "cmdb")
     return captured
@@ -173,9 +167,7 @@ def test_system_token_superuser_uses_scope_not_bypass(client, stub_cmdb_catalog)
     assert denied.json()["message"] == "endpoint not in token scope"
 
 
-def test_system_token_cached_superuser_snapshot_does_not_bypass(
-    client, stub_cmdb_catalog, locmem_cache
-):
+def test_system_token_cached_superuser_snapshot_does_not_bypass(client, stub_cmdb_catalog, locmem_cache):
     user = _create_acting_user(40)
     _grant_cmdb_menus(user, [VIEW_CLASSIFICATIONS])
     token = _create_system_token(scope=SCOPE_CLASSIFICATIONS)
@@ -208,9 +200,7 @@ def test_system_token_cached_superuser_snapshot_does_not_bypass(
     assert no_perm.json()["message"] == "endpoint not in token scope"
 
 
-def test_system_token_permission_version_bump_refreshes_effective_perms(
-    client, stub_cmdb_catalog, locmem_cache
-):
+def test_system_token_permission_version_bump_refreshes_effective_perms(client, stub_cmdb_catalog, locmem_cache):
     from apps.core.utils.permission_cache import _advance_user_permission_versions
 
     user = _create_acting_user(40)
@@ -225,9 +215,7 @@ def test_system_token_permission_version_bump_refreshes_effective_perms(
     menu = Menu.objects.get(name=VIEW_CLASSIFICATIONS, app="cmdb")
     role.menu_list = [menu.id]
     role.save(update_fields=["menu_list"])
-    _advance_user_permission_versions(
-        [{"username": user.username, "domain": user.domain}]
-    )
+    _advance_user_permission_versions([{"username": user.username, "domain": user.domain}])
 
     after = client.get(INSTANCES_URL, {"model_id": "host"}, **_acting(token, user, 40))
     still_allowed = client.get(CLASSIFICATIONS_URL, **_acting(token, user, 40))
@@ -240,9 +228,7 @@ def test_system_token_permission_version_bump_refreshes_effective_perms(
 def test_system_token_does_not_pollute_permission_cache(client, stub_cmdb_catalog, locmem_cache):
     user = _create_acting_user(40)
     _grant_cmdb_menus(user, [VIEW_CLASSIFICATIONS, VIEW_INSTANCES])
-    personal = UserAPISecretFactory(
-        username=user.username, domain=user.domain, team=40
-    ).api_secret
+    personal = UserAPISecretFactory(username=user.username, domain=user.domain, team=40).api_secret
     token = _create_system_token(scope=SCOPE_CLASSIFICATIONS)
 
     scoped = client.get(CLASSIFICATIONS_URL, **_acting(token, user, 40))
@@ -253,9 +239,7 @@ def test_system_token_does_not_pollute_permission_cache(client, stub_cmdb_catalo
     assert VIEW_CLASSIFICATIONS in cached["permission"].get("cmdb", [])
     assert VIEW_INSTANCES in cached["permission"].get("cmdb", [])
 
-    personal_instances = client.get(
-        INSTANCES_URL, {"model_id": "host"}, **bearer(personal)
-    )
+    personal_instances = client.get(INSTANCES_URL, {"model_id": "host"}, **bearer(personal))
     assert personal_instances.status_code == 200, personal_instances.json()
 
 

@@ -10,6 +10,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
+from apps.core.openapi.tests.contract_plugin import assert_response_contract
 from apps.node_mgmt.models import CloudRegion, Collector, Node, NodeComponentVersion, NodeOrganization
 from apps.node_mgmt.models.action import CollectorActionTask
 from apps.node_mgmt.models.installer import CollectorTask, CollectorTaskNode, ControllerTask, ControllerTaskNode
@@ -373,6 +374,11 @@ def test_api_tenant_cannot_read_other_org_install_task(tenants):
         password="secret-pass",
     )
 
+    query = {"task_type": "controller", "task_id": task.id}
+    allowed = APIClient().get(TASKS_URL, query, **_auth(tenants.b.token))
+    assert allowed.status_code == 200
+    assert_response_contract("GET node/install-tasks", allowed.json()["data"])
+    assert "secret-pass" not in allowed.content.decode()
     response = APIClient().get(TASKS_URL, {"task_type": "controller", "task_id": task.id}, **_auth(tenants.a.token))
 
     assert response.status_code == 400

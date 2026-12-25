@@ -11,8 +11,12 @@ class AskUserInput(BaseModel):
     )
     options: list[str] | None = Field(
         default=None,
-        description="single_select/multi_select 必填，选项必须来自真实查询结果，至少 2 项；类型很多时也要全部放入，前端会显示下拉框。confirm/text 必须为 None。禁止用纯文本列出选项。",
+        description="single_select/multi_select 必填，选项必须来自真实查询结果，至少 2 项；类型很多时也要全部放入，前端会显示下拉框。其他类型必须为 None。禁止用纯文本列出选项。",
     )
+
+
+class AskParameterInput(AskUserInput):
+    question_type: Literal["single_select", "multi_select", "text"] = Field(description="只补充缺失的业务信息。用具体参数值单选、多选或请求用户输入。执行确认由平台生成。")
 
 
 @dataclass(frozen=True)

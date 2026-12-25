@@ -25,6 +25,10 @@
 | PUT | `alerts/shield` | body `name`、`match_type`；修改本人创建的屏蔽策略 |
 | DELETE | `alerts/shield` | body `name`；删除本人创建的屏蔽策略 |
 
+网关示例为 `GET /openapi/v1/alerts/list?status=pending&page=1&page_size=20`。先过滤组织和可见数据，再计算总数。告警默认按创建时间倒序，事件按接收时间倒序，同一时刻以记录主键升序区分。逐字段契约及示例见 `GET /openapi/v1/_docs`。
+
+批量操作检查 `succeeded` 与 `failed`，按失败项的 `alert_id`、`code`、`message` 核实结果。状态冲突或不可见时返回业务拒绝，先查详情和权限。写操作超时后先核实状态，不要自动重放整批。
+
 以下第 1 章起为存量 `/api/v1/alerts/api/open` 路径说明；该路径分页上限仍为 100，`alert_id` 可放在 URL 中。
 
 ## 1. 基础约定

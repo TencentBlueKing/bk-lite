@@ -37,8 +37,9 @@ def test_docs_lists_internal_endpoints_with_schema(client):
     assert schema["properties"]["page"]["default"] == 1
     # 身份字段绝不出现在对外 schema 中
     assert "team" not in schema["properties"]
-    # 尚未迁移的响应契约明确为 null，不能根据运行结果猜测字段。
-    assert endpoint["response_schema"] is None
+    fields = endpoint["response_schema"]["properties"]["data"]["properties"]
+    assert {"count", "items", "page", "page_size"} <= fields.keys()
+    assert fields["items"]["items"]["properties"]["name"]["description"]
 
 
 def test_docs_includes_external_services(client, monkeypatch):

@@ -345,7 +345,7 @@ async def test_inline_activity_keeps_tool_introductions_out_of_model_history(mon
             await recorder.accept({"type": "message_update", "assistantMessageEvent": {"type": "thinking_delta", "delta": "hidden"}}, set())
             for delta in deltas:
                 await recorder.accept({"type": "message_update", "assistantMessageEvent": {"type": "text_delta", "delta": delta}}, set())
-            tool = {"toolCallId": str(idx), "toolName": "generate_attachment_file" if idx else "search_tools"}
+            tool = {"toolCallId": str(idx), "toolName": "generate_attachment_file" if idx else "tool_search"}
             await recorder.accept({"type": "tool_execution_start", **tool, "args": {"api_key": "sensitive"}}, set())
             content = '{"filename":"summary.pdf","file_url":"/files/123"}' if idx else "success"
             result = {"content": [{"type": "text", "text": content}]}
@@ -376,7 +376,7 @@ async def test_inline_activity_keeps_tool_introductions_out_of_model_history(mon
         for event in events
         if event["type"] in ("TEXT_MESSAGE_CONTENT", "TOOL_CALL_START") and event.get("messageId") not in retracts
     ]
-    assert visible == ["我会先查询。", "search_tools", "范围已确认，", "接下来会生成报告。", "generate_attachment_file", "已完成"]
+    assert visible == ["我会先查询。", "tool_search", "范围已确认，", "接下来会生成报告。", "generate_attachment_file", "已完成"]
     assert visible_assistant_text(stored) == "已完成\n已生成文件：summary.pdf"
 
 

@@ -17,6 +17,7 @@ RACK_DEVICE_MODELS = frozenset(
         "firewall",
         "loadbalance",
         "physcial_server",
+        "security_device",
     }
 )
 

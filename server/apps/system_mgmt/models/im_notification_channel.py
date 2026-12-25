@@ -5,7 +5,7 @@ from django.utils.translation import gettext_lazy as _
 
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
-from apps.core.utils.conditional_unique import ConditionalUniqueGuardQuerySet
+from apps.system_mgmt.models.sync_running_guard import IntegerRunningGuardMixin, IntegerRunningGuardQuerySet
 
 
 class IMNotificationMappingStrategyChoices(models.TextChoices):
@@ -90,16 +90,12 @@ class IMNotificationUserMapping(TimeInfo):
         )
 
 
-class IMNotificationSyncRunQuerySet(ConditionalUniqueGuardQuerySet):
-    guard_rules = {
-        "status": (
-            "running_guard",
-            lambda status: True if status == IMNotificationSyncRunStatusChoices.RUNNING else None,
-        )
-    }
+class IMNotificationSyncRunQuerySet(IntegerRunningGuardQuerySet):
+    pass
 
 
-class IMNotificationSyncRun(TimeInfo):
+class IMNotificationSyncRun(IntegerRunningGuardMixin, TimeInfo):
+    running_status = IMNotificationSyncRunStatusChoices.RUNNING
     account_association = models.ForeignKey("system_mgmt.IMAccountAssociation", on_delete=models.CASCADE, related_name="sync_runs")
     trigger_mode = models.CharField(
         max_length=16,
@@ -118,7 +114,7 @@ class IMNotificationSyncRun(TimeInfo):
     payload = models.JSONField(default=dict, blank=True)
     started_at = models.DateTimeField(default=timezone.now, db_index=True)
     finished_at = models.DateTimeField(null=True, blank=True)
-    running_guard = models.BooleanField(null=True, default=None, editable=False)
+    running_guard = models.BigIntegerField(default=0, editable=False)
 
     objects = IMNotificationSyncRunQuerySet.as_manager()
 
@@ -136,9 +132,3 @@ class IMNotificationSyncRun(TimeInfo):
             ),
         ]
 
-    def save(self, *args, **kwargs):
-        self.running_guard = True if self.status == IMNotificationSyncRunStatusChoices.RUNNING else None
-        update_fields = kwargs.get("update_fields")
-        if update_fields is not None and "status" in update_fields:
-            kwargs["update_fields"] = set(update_fields) | {"running_guard"}
-        return super().save(*args, **kwargs)

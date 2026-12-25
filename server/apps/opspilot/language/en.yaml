@@ -334,12 +334,11 @@ tools:
       job_mgmt_schedule_watch:
         description: After the user agrees, check the same job id on an interval. Do not execute it again.
   openapi_http:
-    name: OpenAPI
-    description: |
-      Call the platform's internal OpenAPI based on the current user's permissions.
+    name: Platform Actions
+    description: With your current permissions, you can look up assets, metrics, alerts and logs, update assets, adjust monitoring policies and run jobs.
     tools:
       openapi_http:
-        description: Call GET system-mgmt/openapi-catalog, then use a returned method and path.
+        description: Automatically select an API available to you in your current organization to look up data or perform an action.
   cmdb:
     name: CMDB
     description: |

@@ -183,6 +183,7 @@ export class AGUIMessageHandler {
       step_index: step.step_index,
       total_steps: step.total_steps,
       objective: step.objective,
+      openapi: step.openapi,
       status: step.status,
       toolCallIds: [...step.toolCallIds],
       reusedPriorResult: step.reusedPriorResult,
@@ -581,7 +582,7 @@ export class AGUIMessageHandler {
 
     try {
       const parsed = this.parseAttachmentToolResult(content);
-      if (!parsed?.file_url || !parsed?.filename) {
+      if (parsed?.skipped || !parsed?.file_url || !parsed?.filename) {
         return;
       }
 

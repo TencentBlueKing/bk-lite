@@ -2,6 +2,7 @@ from unittest.mock import patch
 
 import pytest
 
+from apps.core.openapi.tests.contract_plugin import assert_response_contract
 from apps.system_mgmt.models import Group
 from apps.workflow.models import Workflow, WorkflowExecution, WorkflowVersion
 from apps.workflow.openapi_api import openapi_workflow_execute_async, openapi_workflow_list
@@ -62,6 +63,8 @@ def test_api_tenant_can_list_own_workflows(teams):
     result = openapi_workflow_list(page=1, page_size=20, team=[own_team.id])
     names = [item["name"] for item in result["items"]]
     assert result["count"] == 1
+    assert_response_contract("POST workflow/workflows", result)
+    assert (result["page"], result["page_size"]) == (1, 20)
     assert names == ["ITSM 巡检"]
     assert result["items"][0]["id"] == str(own.id)
 
@@ -104,6 +107,7 @@ def test_api_tenant_can_execute_own_workflow_async(teams):
         another_actor = openapi_workflow_execute_async(
             str(own.id), _callback_context(), team=[own_team.id], user_info={"user": "bob", "domain": "a.test.com"}
         )
+    assert_response_contract("POST workflow/execute-async", result)
     assert result["accepted"] is True and replay == result
     assert another_actor["result"] is False
     assert conductor.return_value.start_workflow.call_count == 1

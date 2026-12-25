@@ -38,7 +38,7 @@ from apps.opspilot.utils.execution_interrupt import InterruptWatch
 
 from .runner import run
 from .steering import active_inbox
-from .tools import LOAD, SEARCH
+from .tools import SEARCH
 from .types import RunEvent, RunRequest, RunResult, State
 
 SSE_KEEPALIVE_INTERVAL_SECONDS = 15.0
@@ -190,7 +190,7 @@ async def execute(request: RunRequest) -> RunResult:
 
 
 def _step_receipt(data, step):
-    operation = {LOAD: "load", SEARCH: "search", "request_user_choice": "choice"}.get(data["name"], "tool")
+    operation = {SEARCH: "search", "request_user_choice": "choice"}.get(data["name"], "tool")
     receipt = {
         "step_index": step,
         "tool_call_id": data["id"],
@@ -199,6 +199,8 @@ def _step_receipt(data, step):
     }
     if not data.get("host_replay") and data.get("model_call_index"):
         receipt["model_call_index"] = data["model_call_index"]
+    if data["name"] == "openapi_http" and data.get("openapi"):
+        receipt["openapi"] = data["openapi"]
     return receipt
 
 
@@ -249,6 +251,21 @@ class _Presentation:
         yield from self._text(strip_phantom_tool_calls(self.pending[:split]))
         self.pending = self.pending[split:]
 
+    def _tool_status(self, data):
+        if self.waiting:
+            return "awaiting_user_choice"
+        if data["is_error"]:
+            return "failed"
+        if data["name"] == "generate_attachment_file":
+            content = data["content"]
+            try:
+                result = json.loads(content) if isinstance(content, str) else content
+            except ValueError:
+                return "done"
+            if isinstance(result, dict) and result.get("skipped") is True:
+                return "skipped"
+        return "done"
+
     def present(self, event: RunEvent):
         data = event.data
         if self.thinking and event.type not in {"thinking", "usage"}:
@@ -295,8 +312,11 @@ class _Presentation:
             if self.inline_activity and data.get("read_only") and not data.get("host_replay"):
                 raw["read_only"] = True
             yield ToolCallStartEvent(type=EventType.TOOL_CALL_START, tool_call_id=data["id"], tool_call_name=name, raw_event=raw)
+            args = data["args"]
+            if name == "generate_attachment_file":
+                args = {key: value for key, value in args.items() if key in ("filename", "file_type", "genre", "content_format")}
             yield ToolCallArgsEvent(
-                type=EventType.TOOL_CALL_ARGS, tool_call_id=data["id"], delta=json.dumps(_mask_sensitive_data(data["args"]), ensure_ascii=False)
+                type=EventType.TOOL_CALL_ARGS, tool_call_id=data["id"], delta=json.dumps(_mask_sensitive_data(args), ensure_ascii=False)
             )
         elif event.type == "tool_update":
             yield CustomEvent(type=EventType.CUSTOM, name="tool_progress", value=_mask_sensitive_data(data))
@@ -310,7 +330,7 @@ class _Presentation:
                 content=content if isinstance(content, str) else json.dumps(content, ensure_ascii=False),
                 role="tool",
             )
-            status = "awaiting_user_choice" if self.waiting else "failed" if data["is_error"] else "done"
+            status = self._tool_status(data)
             yield CustomEvent(
                 type=EventType.CUSTOM,
                 name="planned_execution_step",
