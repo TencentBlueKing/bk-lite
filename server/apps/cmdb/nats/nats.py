@@ -1,4 +1,5 @@
 import datetime
+import json
 import os
 import time
 from datetime import date
@@ -544,14 +545,29 @@ def _parse_picker_ids(ids):
     return parsed
 
 
-def _search_instances(model_id, group_id, page, page_size, permission_map, query, ids=None):
+def _parse_module_query_list(query_list):
+    if query_list in (None, ""):
+        return []
+    if isinstance(query_list, str):
+        try:
+            query_list = json.loads(query_list)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return []
+    if isinstance(query_list, dict):
+        query_list = [query_list]
+    if not isinstance(query_list, list):
+        return []
+    return [item for item in query_list if isinstance(item, dict) and item.get("field") and item.get("type")]
+
+
+def _search_instances(model_id, group_id, page, page_size, permission_map, query, ids=None, extra_filters=None):
     """Name search, plus IP only when the model has ip_addr.
 
     Name and IP are combined with OR in the graph query so paging and totals
     stay on the same filtered set. Selected ids are looked up by inst_uuid.
     """
     selected = _parse_picker_ids(ids)
-    extra = []
+    extra = list(extra_filters or [])
     if selected:
         extra.append({"field": "inst_uuid", "type": "str[]", "value": selected})
     needle = str(query or "").strip()
@@ -576,7 +592,7 @@ def _search_instances(model_id, group_id, page, page_size, permission_map, query
 
 
 @nats_client.register
-def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query="", ids=""):
+def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_info=None, query="", ids="", query_list=None, need=""):
     """
     获取cmdb模块实例数据
 
@@ -592,6 +608,12 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
     page = int(page)
     page_size = int(page_size)
     selected_ids = set(_parse_picker_ids(ids))
+    if str(need or "") == "attrs" and module == PERMISSION_INSTANCES:
+        language = _resolve_cmdb_catalog_language(user_info=user_info)
+        attrs = ModelManage.search_model_attr(child_module, language)
+        items = list(attrs or [])
+        return {"count": len(items), "items": items}
+    extra_filters = _parse_module_query_list(query_list)
     if module == PERMISSION_TASK:
         rows = [
             row
@@ -618,7 +640,16 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
         permission_map = _build_nats_permission_map(user_info, model_id=child_module)
         if permission_map is None:
             return {"count": 0, "items": []}
-        instances, count = _search_instances(child_module, group_id, page, page_size, permission_map, query, ids=ids)
+        instances, count = _search_instances(
+            child_module,
+            group_id,
+            page,
+            page_size,
+            permission_map,
+            query,
+            ids=ids,
+            extra_filters=extra_filters,
+        )
         queryset = [item for item in (_picker_item(instance) for instance in instances) if item]
     elif module == PERMISSION_MODEL:
         # 模型按分类和模型归属组织过滤，不套用实例的 organization 字段。

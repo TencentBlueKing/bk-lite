@@ -626,6 +626,33 @@ def format_list_none_params(param, collector):
     return f"NONE(x IN {param_name} WHERE x IN {_membership_list_expr(field)})"
 
 
+def compile_search_param(param, collector=None, case_sensitive=True):
+    """Compile one FilterItem or a nested AND/OR group into a Cypher fragment."""
+    if not isinstance(param, dict):
+        return ""
+    param_type = param.get("type")
+    if param_type == "group":
+        parts = []
+        for child in param.get("query_list") or []:
+            text = compile_search_param(child, collector=collector, case_sensitive=case_sensitive)
+            if text:
+                parts.append(text)
+        if not parts:
+            return ""
+        op = "OR" if str(param.get("op") or "AND").upper() == "OR" else "AND"
+        joiner = f" {op} "
+        return f"({joiner.join(parts)})"
+    if collector is not None:
+        method = FORMAT_TYPE_PARAMS.get(param_type)
+        if not method:
+            return ""
+        return method({**param, "case_sensitive": case_sensitive}, collector) or ""
+    method = FORMAT_TYPE.get(param_type)
+    if not method:
+        return ""
+    return method(param) or ""
+
+
 # 参数化格式映射表
 FORMAT_TYPE_PARAMS = {
     "bool": format_bool_params,

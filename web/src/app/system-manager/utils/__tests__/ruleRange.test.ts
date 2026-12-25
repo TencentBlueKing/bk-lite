@@ -258,5 +258,10 @@ describe('formatGrantScopeCell', () => {
       count: 2,
       specific: true,
     });
+    expect(formatGrantScopeCell({
+      scope: 'condition',
+      instances: [],
+      query_list: [{ field: 'os_type', type: 'str=', value: 'Linux' }],
+    }, 'instances', t).label).toContain('os_type');
   });
 });

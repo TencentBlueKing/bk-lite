@@ -252,6 +252,26 @@ describe('PermissionRule outer grant layout', () => {
     expect(queryByRole('button', { name: 'Host 展开' })).toBeNull();
   });
 
+  it('keeps a CMDB instance condition grant visible after hydrating saved rules', async () => {
+    const { getByText, queryByText } = renderRule({
+      rules: {
+        instances: {
+          host: [{
+            id: 'condition:host-name',
+            name: '按条件',
+            permission: ['View'],
+            scope: 'condition',
+            query_list: [{ field: 'inst_name', type: 'str=', value: 'web-1' }],
+          }],
+        },
+      },
+    });
+
+    expect(await waitFor(() => getByText('Host'))).toBeTruthy();
+    expect(getByText('按条件：inst_name 等于 web-1')).toBeTruthy();
+    expect(queryByText('暂未添加授权')).toBeNull();
+  });
+
   it('groups flat grants by permission in one table', async () => {
     const { getByText, getAllByText, getByRole, getAllByRole } = renderRule({
       rules: {

@@ -8,7 +8,7 @@ from neo4j.graph import Path
 
 from apps.cmdb.constants.constants import INSTANCE, ModelConstraintKey
 from apps.cmdb.display_field import ExcludeFieldsCache
-from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties
+from apps.cmdb.graph.format_type import ParameterCollector, apply_node_alias, attr_values_equal, coerce_cloud_id_properties, compile_search_param
 from apps.cmdb.graph.validators import CQLValidator, group_property_maps
 from apps.cmdb.services.unique_rule import raise_unique_rule_conflict_if_needed
 from apps.core.exceptions.base_app_exception import BaseAppException
@@ -331,10 +331,9 @@ class Neo4jClient:
         parts = []
         sep = f" {param_type} "
         for param in params:
-            method = FORMAT_TYPE_PARAMS.get(param["type"])
-            if not method:
-                continue
-            parts.append(method(param, collector))
+            text = compile_search_param(param, collector=collector)
+            if text:
+                parts.append(text)
 
         params_str = f"({sep.join(parts)})" if parts else ""
         return apply_node_alias(params_str, alias), collector.get_params()

@@ -732,16 +732,45 @@ class InstanceManage(object):
         return model_ids
 
     @staticmethod
+    def _condition_and_groups(organization_permission_data: dict) -> list:
+        groups = []
+        for row in organization_permission_data.get("condition_grants") or []:
+            if not isinstance(row, dict):
+                continue
+            group_items = [item for item in (row.get("query_list") or []) if isinstance(item, dict) and item.get("field") and item.get("type")]
+            if group_items:
+                groups.append({"type": "group", "op": "AND", "query_list": group_items})
+        return groups
+
+    @staticmethod
+    def _org_has_all_instance_list_access(organization_permission_data: dict) -> bool:
+        if organization_permission_data.get("team_permission"):
+            return True
+        if organization_permission_data.get("inst_names"):
+            return False
+        return not InstanceManage._condition_and_groups(organization_permission_data)
+
+    @staticmethod
+    def _instance_list_permission_clauses(organization_permission_data: dict, creator: str = "") -> list:
+        if InstanceManage._org_has_all_instance_list_access(organization_permission_data):
+            return []
+        clauses = []
+        inst_names = organization_permission_data.get("inst_names") or []
+        if inst_names:
+            clauses.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
+        clauses.extend(InstanceManage._condition_and_groups(organization_permission_data))
+        if creator and clauses:
+            clauses.append({"field": "_creator", "type": "str=", "value": creator})
+        return clauses
+
+    @staticmethod
     def _build_format_permission_dict(permission_map: dict, creator: str = "") -> dict:
         format_permission_dict = {}
         for organization_id, organization_permission_data in permission_map.items():
-            _query_list = []
-            inst_names = organization_permission_data["inst_names"]
-            if inst_names:
-                _query_list.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
-                if creator:
-                    _query_list.append({"field": "_creator", "type": "str=", "value": creator})
-            format_permission_dict[organization_id] = _query_list
+            format_permission_dict[organization_id] = InstanceManage._instance_list_permission_clauses(
+                organization_permission_data,
+                creator,
+            )
         return format_permission_dict
 
     @staticmethod
@@ -3467,24 +3496,21 @@ class InstanceManage(object):
                 if not organization_str:
                     continue
 
-                branch_conditions = []
-                inst_names = organization_permission_data.get("inst_names", [])
-                if inst_names:
-                    branch_conditions.append({"field": "inst_uuid", "type": "str[]", "value": inst_names})
-                    if creator:
-                        branch_conditions.append({"field": "_creator", "type": "str=", "value": creator})
+                if cls._org_has_all_instance_list_access(organization_permission_data):
+                    permission_filters.append(organization_str)
+                    continue
 
-                if branch_conditions:
-                    branch_str, _ = ag.format_search_params(
-                        branch_conditions,
-                        param_type="OR",
-                        param_collector=param_collector,
-                    )
-                    if branch_str:
-                        permission_filters.append(f"({organization_str} AND {branch_str})")
-                        continue
+                branch_conditions = cls._instance_list_permission_clauses(organization_permission_data, creator)
+                if not branch_conditions:
+                    continue
 
-                permission_filters.append(organization_str)
+                branch_str, _ = ag.format_search_params(
+                    branch_conditions,
+                    param_type="OR",
+                    param_collector=param_collector,
+                )
+                if branch_str:
+                    permission_filters.append(f"({organization_str} AND {branch_str})")
 
             # 多个组织的权限条件用 OR 连接
             permission_params = " OR ".join(permission_filters) if permission_filters else ""

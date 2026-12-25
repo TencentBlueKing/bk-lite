@@ -12,11 +12,14 @@ import {
   pageSelection,
   rowMatches,
   scanResourceRows,
+  validQueryList,
   withLiveResource,
   type GrantPermission,
+  type GrantScope,
   type PickerRow,
   type ResourceGrant,
 } from '@/app/system-manager/utils/grantEditor';
+import { ConditionGrantFields, useConditionAttrs } from './conditionGrantFields';
 import { grantObjectCopy } from '@/app/system-manager/utils/ruleRange';
 import { PERMISSION_STATIC_OVERLAY_Z_INDEX } from '@/app/system-manager/utils/permissionOverlay';
 import type { DataPermission, PaginationInfo } from '@/app/system-manager/types/permission';
@@ -115,6 +118,17 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
   const [scanError, setScanError] = useState(false);
   const [scanReloadKey, setScanReloadKey] = useState(0);
   const [objectModule, setObjectModule] = useState<string | undefined>(module);
+  const [missingCondition, setMissingCondition] = useState(false);
+  const [previewPage, setPreviewPage] = useState(1);
+  const [previewRows, setPreviewRows] = useState<PickerRow[]>([]);
+  const [previewTotal, setPreviewTotal] = useState(0);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const allowCondition = clientId === 'cmdb' && (objectModule || module) === 'instances';
+  const { attrs, loading: attrsLoading } = useConditionAttrs(
+    open && allowCondition && draft.scope === 'condition',
+    getAppDataRef.current,
+    { app: clientId, module: objectModule || module, childModule: subModule, groupId: formGroupId },
+  );
   const resetToken = `${open}:${grant.key}:${selectedTypeKey || ''}`;
   const resetTokenRef = useRef(resetToken);
   const selectedIdKey = draft.instances.map((row) => String(row.id)).join(',');
@@ -141,7 +155,9 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
     setSelectedOnly(false);
     setSelectedPage(1);
     setMissingInstances(false);
+    setMissingCondition(false);
     setRowPermissions({});
+    setPreviewPage(1);
   }, [grant, open, pagination.query, resetToken]);
 
   useEffect(() => {
@@ -320,12 +336,70 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
     setDraft((current) => ({ ...current, instances: [] }));
   };
 
+  const queryListKey = JSON.stringify(validQueryList(draft.query_list));
+
+  useEffect(() => {
+    if (!open || draft.scope !== 'condition' || !allowCondition || !clientId || !formGroupId || !module) {
+      setPreviewRows([]);
+      setPreviewTotal(0);
+      return undefined;
+    }
+    const query_list = validQueryList(draft.query_list);
+    if (!query_list.length) {
+      setPreviewRows([]);
+      setPreviewTotal(0);
+      return undefined;
+    }
+    let cancelled = false;
+    setPreviewLoading(true);
+    void getAppDataRef.current({
+      params: {
+        app: clientId,
+        module,
+        child_module: subModule || '',
+        page: previewPage,
+        page_size: 10,
+        group_id: formGroupId,
+        query_list: JSON.stringify(query_list),
+      },
+    }).then((data: { items?: PickerRow[]; count?: number }) => {
+      if (cancelled) {
+        return;
+      }
+      setPreviewRows((data?.items || []).map((row) => ({
+        id: String(row.id),
+        name: row.name || String(row.id),
+        ip: row.ip,
+      })));
+      setPreviewTotal(Number(data?.count || 0));
+      setPreviewLoading(false);
+    }).catch(() => {
+      if (!cancelled) {
+        setPreviewRows([]);
+        setPreviewTotal(0);
+        setPreviewLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [allowCondition, clientId, draft.scope, formGroupId, module, open, previewPage, queryListKey, subModule]);
+
   const confirm = () => {
     if (adding && !selectedTypeKey) {
       return;
     }
     if (draft.scope === 'specific' && draft.instances.length === 0) {
       setMissingInstances(true);
+      return;
+    }
+    if (draft.scope === 'condition') {
+      const query_list = validQueryList(draft.query_list);
+      if (!query_list.length) {
+        setMissingCondition(true);
+        return;
+      }
+      onConfirm({ ...draft, instances: [], query_list });
       return;
     }
     onConfirm(draft.scope === 'all' ? { ...draft, instances: [] } : draft);
@@ -526,15 +600,25 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
           name="grant-scope"
           value={draft.scope}
           onChange={(event) => {
+            const scope = event.target.value as GrantScope;
             setMissingInstances(false);
-            setDraft((current) => ({ ...current, scope: event.target.value === 'all' ? 'all' : 'specific' }));
+            setMissingCondition(false);
+            setDraft((current) => ({
+              ...current,
+              scope: scope === 'all' || scope === 'condition' || scope === 'specific' ? scope : 'specific',
+              instances: scope === 'specific' ? current.instances : [],
+              query_list: scope === 'condition' ? current.query_list : [],
+            }));
           }}
         >
           <Radio value="all">{copy.allLabel}</Radio>
           <Radio value="specific">{copy.specificLabel}</Radio>
+          {allowCondition ? (
+            <Radio value="condition">{t('system.permission.conditionGrant', '按条件')}</Radio>
+          ) : null}
         </Radio.Group>
       </div>
-      {draft.scope === 'all' ? (
+      {draft.scope === 'all' || draft.scope === 'condition' ? (
         <div className="mb-3">
           <div className="mb-1 text-[13px] text-[var(--color-text-2)]">
             {t('system.permission.permissionField', '权限')}
@@ -555,6 +639,30 @@ const GrantDialog: React.FC<GrantDialogProps> = ({
             <Radio value="operate">{t('system.permission.viewAndOperate')}</Radio>
           </Radio.Group>
         </div>
+      ) : null}
+      {draft.scope === 'condition' && allowCondition ? (
+        <>
+          <ConditionGrantFields
+            queryList={draft.query_list || []}
+            attrs={attrs}
+            attrsLoading={attrsLoading}
+            previewRows={previewRows}
+            previewTotal={previewTotal}
+            previewPage={previewPage}
+            previewLoading={previewLoading}
+            onChange={(next) => {
+              setMissingCondition(false);
+              setPreviewPage(1);
+              setDraft((current) => ({ ...current, query_list: next }));
+            }}
+            onPreviewPage={setPreviewPage}
+          />
+          {missingCondition ? (
+            <p className="mt-2 text-xs text-[var(--color-danger)]" role="alert">
+              {t('system.permission.conditionRequired', '请至少添加一条有效条件')}
+            </p>
+          ) : null}
+        </>
       ) : null}
       {draft.scope === 'specific' ? (
         <Spin

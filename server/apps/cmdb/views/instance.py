@@ -25,6 +25,7 @@ from apps.cmdb.services.monitor_link import BATCH_PUSH_LIMIT, MonitorLinkService
 from apps.cmdb.services.rack_room import get_rack_layout, get_room_layout, list_racks_grouped_by_room
 from apps.cmdb.services.topology_theme import get_topo_themes
 from apps.cmdb.utils.base import format_group_params, format_groups_params, get_current_team_from_request, get_organization_and_children_ids
+from apps.cmdb.utils.condition_match import instance_matches_query_list
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 from apps.cmdb.views.mixins import CmdbPermissionMixin
 from apps.core.decorators.api_permission import HasPermission
@@ -305,17 +306,25 @@ class InstanceViewSet(CmdbPermissionMixin, viewsets.ViewSet):
                         instance["permission"].append(_permission)
 
             inst_uuid = instance.get("inst_uuid")
-            if inst_uuid in (None, ""):
-                continue
-            permission_data = organizations_instances_map.get(str(inst_uuid))
-            if not permission_data:
-                continue
+            if inst_uuid not in (None, ""):
+                permission_data = organizations_instances_map.get(str(inst_uuid))
+                if permission_data:
+                    organization_permission_map = permission_data.get("organization_permission_map", {})
+                    for organization in organizations:
+                        for _permission in organization_permission_map.get(organization, set()):
+                            if _permission not in instance["permission"]:
+                                instance["permission"].append(_permission)
 
-            organization_permission_map = permission_data.get("organization_permission_map", {})
             for organization in organizations:
-                for _permission in organization_permission_map.get(organization, set()):
-                    if _permission not in instance["permission"]:
-                        instance["permission"].append(_permission)
+                org_data = permission_instances_map.get(organization)
+                if not org_data:
+                    continue
+                for row in org_data.get("condition_grants") or []:
+                    if not instance_matches_query_list(instance, row.get("query_list")):
+                        continue
+                    for _permission in row.get("permission") or []:
+                        if _permission not in instance["permission"]:
+                            instance["permission"].append(_permission)
 
     @HasPermission("asset_info-View")
     @action(methods=["post"], detail=False)

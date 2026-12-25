@@ -22,10 +22,28 @@ export interface DataItem {
   };
 }
 
+export interface FilterQueryItem {
+  field: string;
+  type: string;
+  value?: string | number | boolean | (string | number)[];
+  start?: string;
+  end?: string;
+}
+
 export interface PermissionRuleItem {
   id: string;
   name: string;
   permission: string[];
+  scope?: 'condition';
+  query_list?: FilterQueryItem[];
+}
+
+export interface ConditionPermission {
+  id: string;
+  name: string;
+  view: boolean;
+  operate: boolean;
+  query_list: FilterQueryItem[];
 }
 
 // Permission configuration interfaces
@@ -37,6 +55,7 @@ export interface PermissionConfig {
     operate: boolean;
   };
   specificData: Array<DataPermission>;
+  conditionData?: ConditionPermission[];
 }
 
 // Module permission configuration (for flat structure modules)
