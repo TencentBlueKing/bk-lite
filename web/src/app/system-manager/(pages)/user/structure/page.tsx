@@ -10,6 +10,7 @@ import PasswordModal, { PasswordModalRef } from '@/app/system-manager/components
 import GroupEditModal, { GroupModalRef } from '@/app/system-manager/components/group/GroupEditModal';
 import ArchivedGroupDrawer from '@/app/system-manager/components/group/ArchivedGroupDrawer';
 import UserDetailDrawer from '@/app/system-manager/components/user/UserDetailDrawer';
+import UserBatchEditDrawer from '@/app/system-manager/components/user/UserBatchEditDrawer';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
 import { resolveAppDisplayName } from '@/utils/appDisplayName';
@@ -49,6 +50,7 @@ const User: React.FC = () => {
   const groupEditModalRef = useRef<GroupModalRef>(null);
   const [archivedDrawerOpen, setArchivedDrawerOpen] = useState(false);
   const [detailUserId, setDetailUserId] = useState<string>();
+  const [batchEditOpen, setBatchEditOpen] = useState(false);
   const [otpEnabled, setOtpEnabled] = useState(false);
   const { getSystemSettings } = useSecurityApi();
   React.useEffect(() => {
@@ -92,6 +94,7 @@ const User: React.FC = () => {
     employmentStatus,
     setEmploymentStatus,
     selectedRowKeys,
+    selectedUsers,
     fetchUsers,
     handleUserSearch,
     handleTableChange,
@@ -149,6 +152,7 @@ const User: React.FC = () => {
 
   const rowSelection: TableRowSelection<any> = useMemo(() => ({
     selectedRowKeys,
+    preserveSelectedRowKeys: true,
     onChange: (newSelectedRowKeys: React.Key[]) => setSelectedRowKeys(newSelectedRowKeys),
   }), [selectedRowKeys, setSelectedRowKeys]);
 
@@ -205,7 +209,7 @@ const User: React.FC = () => {
   const canEditUser = hasPermission(['Edit User']);
   const canDeleteUser = hasPermission(['Delete User']);
   const hasBatchActions = canEditUser || canDeleteUser;
-  const canBatchUnbindOtp = otpEnabled && tableData.some((user) => selectedRowKeys.some((rowKey) => String(rowKey) === String(user.key)) && user.has_otp);
+  const canBatchUnbindOtp = otpEnabled && selectedUsers.some((user) => user.has_otp);
 
   return (
     <>
@@ -266,6 +270,15 @@ const User: React.FC = () => {
                     <Dropdown
                       overlay={
                         <Menu className={`${commonStyles.batchOperationMenu} ${styles.batchOperationMenuCentered}`}>
+                          {canEditUser && (
+                            <Menu.Item key="batch-edit">
+                              <PermissionWrapper requiredPermissions={['Edit User']}>
+                                <Button type="text" className="w-full" onClick={() => setBatchEditOpen(true)}>
+                                  {t('system.user.batchEdit.title')}
+                                </Button>
+                              </PermissionWrapper>
+                            </Menu.Item>
+                          )}
                           {canEditUser && (
                             <Menu.Item key="enable">
                               <PermissionWrapper requiredPermissions={['Edit User']}>
@@ -367,6 +380,18 @@ const User: React.FC = () => {
         open={Boolean(detailUserId)}
         userId={detailUserId}
         onClose={() => setDetailUserId(undefined)}
+      />
+
+      <UserBatchEditDrawer
+        open={batchEditOpen}
+        userIds={selectedRowKeys}
+        selectedUsers={selectedUsers}
+        treeData={treeData}
+        onClose={() => setBatchEditOpen(false)}
+        onSuccess={() => {
+          setSelectedRowKeys([]);
+          fetchUsers({ search: searchValue, page: currentPage, page_size: pageSize });
+        }}
       />
 
       <OperateModal

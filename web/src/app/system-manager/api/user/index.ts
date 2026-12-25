@@ -1,5 +1,7 @@
 import useApiClient from '@/utils/request';
 import type {
+  BatchUpdateUsersParams,
+  BatchUpdateUsersResponse,
   ChangeUserStatusParams,
   ChangeUserStatusResponse,
   UserImportResult,
@@ -41,6 +43,9 @@ export const useUserApi = () => {
   async function changeUserStatus(params: ChangeUserStatusParams) {
     return await post<ChangeUserStatusResponse>(`/system_mgmt/user/change_status/`, params)
   }
+  async function batchUpdateUsers(params: BatchUpdateUsersParams) {
+    return await post<BatchUpdateUsersResponse>(`/system_mgmt/user/batch_update_users/`, params)
+  }
   async function importUsers(params: { group_id: number; file_name: string; users: any[] }) {
     return await post<UserImportResult>(`/system_mgmt/user/import_users/`, params)
   }
@@ -56,6 +61,7 @@ export const useUserApi = () => {
     deleteUser,
     setUserPassword,
     changeUserStatus,
+    batchUpdateUsers,
     importUsers,
   }
 }

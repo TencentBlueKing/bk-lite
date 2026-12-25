@@ -1,6 +1,6 @@
 # 用户批量编辑
 
-Status: implementing
+Status: implemented
 
 CTeam 需求 p398_1232 原文仍写「不覆盖」。本规格按已对齐的会话口径实现，不回写 CTeam。
 
