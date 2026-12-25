@@ -159,7 +159,7 @@ class SearchService:
         return sorted(set(field_names))
 
     @staticmethod
-    def search_logs(query, start_time, end_time, limit=10, log_groups=None, resolved_groups=None):
+    def search_logs(query, start_time, end_time, limit=10, log_groups=None, resolved_groups=None, *, page_offset=None):
         """搜索日志，支持日志分组过滤
 
         Args:
@@ -169,6 +169,7 @@ class SearchService:
             limit: 返回结果限制
             log_groups: 日志分组ID列表
             resolved_groups: 已解析的 LogGroup 对象列表
+            page_offset: 网关签名游标解出的偏移量，省略时保持原有检索顺序
         """
         start_time, end_time = SearchService._apply_default_time_window(start_time, end_time)
         # 处理日志分组规则
@@ -186,6 +187,8 @@ class SearchService:
         vm_api = VictoriaMetricsAPI()
 
         # Perform the query
+        if page_offset is not None:
+            final_query += f" | sort by (_time desc, _stream_id, _msg) offset {int(page_offset)} limit {int(limit)}"
         response = vm_api.query(final_query, start_time, end_time, limit)
 
         if isinstance(response, list):

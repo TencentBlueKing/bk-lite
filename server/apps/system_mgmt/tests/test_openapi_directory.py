@@ -10,7 +10,7 @@ from apps.core.openapi.testing import acting_headers, create_system_tenant
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 
-pytestmark = [pytest.mark.integration, pytest.mark.django_db]
+pytestmark = [pytest.mark.integration, pytest.mark.django_db, pytest.mark.usefixtures("sqlite_openapi_contains")]
 
 USERS_URL = "/openapi/v1/system-mgmt/users"
 GROUPS_URL = "/openapi/v1/system-mgmt/groups"
@@ -323,6 +323,7 @@ def test_users_exact_query_does_not_leak_invisible_user(tenants):
         "page": 1,
         "page_size": 200,
         "results": [],
+        "items": [],
     }
 
 
@@ -488,6 +489,7 @@ def test_scope_root_parent_id_null_and_preserved_across_pages(tenants):
     expected_count = 5
     assert data1["count"] == expected_count
     assert data2["count"] == expected_count
+    assert data1["items"] == data1["results"]
     assert data1["results"][0]["id"] == str(tenants.a.team.id)
     assert data1["results"][0]["parent_id"] is None
     child_on_page2 = data2["results"][0]
@@ -710,3 +712,32 @@ def test_app_admin_cannot_read_other_org_groups(tenants):
     ids = set(_group_ids(response.json()))
     assert str(tenants.a.team.id) in ids
     assert str(tenants.b.team.id) not in ids
+
+
+def test_user_membership_requires_exact_integer_in_directory(tenants):
+    member = _create_directory_user(username="string-id", group_ids=[str(tenants.a.team.id)])
+    body = APIClient().get(USERS_URL, {"user_id": str(member.id)}, **_acting(tenants.a))
+    assert body.status_code == 200
+    assert body.json()["data"]["items"] == []
+
+
+def test_builtin_catalog_paginates_only_visible_endpoints_in_original_order(tenants):
+    url = "/openapi/v1/system-mgmt/openapi-catalog"
+    client = APIClient()
+    _grant_role(tenants.a.system_user, name="admin", app="")
+    original = client.get(url, **_acting(tenants.a)).json()["data"]
+    assert set(original) == {"endpoints"}
+    rows = original["endpoints"]
+    assert len(rows) > 2
+    assert all(row["path"] != "system-mgmt/openapi-catalog" for row in rows)
+    first = client.get(url, {"page_size": 2}, **_acting(tenants.a)).json()["data"]
+    second = client.get(url, {"page": 2, "page_size": 2}, **_acting(tenants.a)).json()["data"]
+    assert first["page"] == 1 and second["page"] == 2
+    assert first["count"] == second["count"] == len(rows)
+    assert first["items"] + second["items"] == rows[:4]
+    assert first["items"] == first["endpoints"]
+    beyond = client.get(url, {"page": len(rows) + 1}, **_acting(tenants.a)).json()["data"]
+    assert beyond["items"] == [] and beyond["page_size"] == 20
+    restricted = client.get(url, {"page_size": 600}, **_acting(tenants.b)).json()["data"]
+    assert restricted["items"] == [] and restricted["count"] == 0
+    assert restricted["page_size"] == 500

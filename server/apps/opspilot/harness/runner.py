@@ -9,10 +9,10 @@ from apps.opspilot.services.skill_channel_tool_organization import OrganizationC
 
 from . import pi_process
 from .context import Context
-from .events import Events
+from .events import Events, openapi_metadata, openapi_receipt_metadata
 from .model import stream_model
 from .steering import active_inbox
-from .tools import LOAD, SEARCH, ToolRegistry
+from .tools import SEARCH, ToolRegistry
 from .types import RunContext, RunError, RunEvent, RunRequest, State
 
 
@@ -26,12 +26,14 @@ def _budget(request):
 
 
 def _delivery_feedback(ctx, events, session, limit):
-    if ctx.calls != 1 or ctx.steps or events.waiting or events.reason != "stop" or not events.answer.strip():
+    if events.waiting or events.reason != "stop" or not events.answer.strip():
         return None
     # Allow for the tool decision and Pi's reply after the tool result.
     max_calls = ctx.request.max_model_calls
     if (limit and ctx.used >= limit) or (max_calls > 0 and max_calls - ctx.calls < 2):
         return None
+    if ctx.calls != 1 or ctx.steps:
+        return getattr(session, "trend_delivery_feedback", None)
     return getattr(session, "delivery_feedback", None)
 
 
@@ -58,7 +60,7 @@ def _pi_config(session, request, tools, inputs):
     if request.enable_suggest:
         prompt += "\n" + TemplateLoader.render_template("prompts/graph/suggest_question_prompt", {})
     if tools.catalog:
-        prompt += "\n需要业务工具时，先用 search_tools 搜索已授权工具，再用 load_tools 按名称启用需要的工具。"
+        prompt += "\n当前可见的工具可直接使用。缺少工具时用 tool_search 搜索用途或工具名，下一轮按实际可见的定义调用。需要时可换词、翻页或重新搜索已移出的工具。"
     if active_inbox.get() is not None:
         prompt += (
             "\n当前为交互式对话。简单问题直接回答。需要执行多步任务时，在首次调用工具前用一句话说明要做什么。"
@@ -77,12 +79,21 @@ def _pi_config(session, request, tools, inputs):
     }
 
 
+def _record_tool_receipts(events, session, payload, result):
+    key = payload["id"]
+    if payload["name"] == "openapi_http" and getattr(session, "builtin_http", False):
+        if metadata := openapi_receipt_metadata(payload["args"], result.get("content")):
+            events.openapi_receipts[key] = metadata
+    if artifact := result.pop("artifact", None):
+        events.artifacts[key] = artifact
+
+
 async def _drive(ctx, events, session):
     request = ctx.request
     if (model_input := getattr(session, "model_input", None)) and model_input != request.user_message:
         request = request.model_copy(update={"user_message": model_input})
-    inputs = Context(request, session.evidence)
     tools = ToolRegistry(session)
+    inputs = Context(request, session.evidence, registry=tools)
     limit = _budget(request)
     ready = asyncio.Event()
     inbox = active_inbox.get()
@@ -106,8 +117,7 @@ async def _drive(ctx, events, session):
             await pending.setdefault(key, asyncio.Event()).wait()
             session.config["configurable"]["step_index"] = ctx.steps
             result = await tools.call(payload["name"], payload["args"], key)
-            if artifact := result.pop("artifact", None):
-                events.artifacts[key] = artifact
+            _record_tool_receipts(events, session, payload, result)
             if result.get("stop") or session.terminal is not None:
                 stop = session.terminal or result["content"]
                 result["stop"] = True
@@ -127,6 +137,7 @@ async def _drive(ctx, events, session):
         await pi_process.send(proc.stdin, {"type": "prompt", "id": ctx.run_id, "message": request.user_message or "请分析附件"})
 
         async def consume():
+            feedback_sent = False
             while True:
                 frame = await pi_process.read_frame(proc.stdout)
                 if inbox and inbox.receive(frame):
@@ -135,8 +146,11 @@ async def _drive(ctx, events, session):
                 if inbox and frame["type"] == "tool_execution_start":
                     name = frame["toolName"]
                     check = getattr(session, "is_read_only_tool", None)
-                    read_only = name in tools.active and (name in (SEARCH, LOAD) or (check is not None and check(name)))
-                await events.accept(frame, tools.active, read_only=read_only)
+                    read_only = name in tools.active and (name == SEARCH or (check is not None and check(name)))
+                metadata = None
+                if frame["type"] == "tool_execution_start" and frame["toolName"] == "openapi_http" and getattr(session, "builtin_http", False):
+                    metadata = openapi_metadata(frame["args"], session.discovered_endpoints)
+                await events.accept(frame, tools.active, read_only=read_only, openapi=metadata)
                 if frame["type"] == "turn_start":
                     if limit and ctx.used >= limit:
                         session.terminal = await session.pause_budget()
@@ -151,7 +165,8 @@ async def _drive(ctx, events, session):
                 elif frame["type"] == "agent_settled":
                     if frame.get("aborted"):
                         raise asyncio.CancelledError
-                    if feedback := _delivery_feedback(ctx, events, session, limit):
+                    if not feedback_sent and (feedback := _delivery_feedback(ctx, events, session, limit)):
+                        feedback_sent = True
                         await pi_process.send(proc.stdin, {"type": "prompt", "id": f"{ctx.run_id}-feedback", "message": feedback})
                         continue
                     return
@@ -173,7 +188,9 @@ async def _execute(ctx, events):
     from apps.opspilot.services.pi_tools import ToolSession
 
     async with ToolSession(ctx.request, events.custom) as session:
-        events.defer_text = session.target_operation or session.expects_file or bool(session.workspace and session.workspace.has_ppt)
+        events.defer_text = (
+            bool(session.analysis_prefix) or session.target_operation or session.expects_file or bool(session.workspace and session.workspace.has_ppt)
+        )
         try:
             answer = session.terminal if session.terminal is not None else await _drive(ctx, events, session)
         except TimeoutError as exc:

@@ -605,3 +605,39 @@ def test_api_tenant_cannot_render_other_org_integration_config(tenants, monkeypa
     assert response.json()["message"] == "应用不存在"
     assert called["value"] is False
     _assert_no_log()
+
+
+def test_regions_paged_without_changing_legacy_selection(tenants, monkeypatch):
+    rows = [{"id": i, "name": str(i)} for i in (3, 1, 2)]
+    monkeypatch.setattr(
+        "apps.apm.services.integration_configuration.DjangoIntegrationConfigurationService.list_regions",
+        staticmethod(lambda _: rows),
+    )
+    client = APIClient()
+    headers = _auth(tenants.a.token)
+    assert client.get(REGIONS_URL, **headers).json()["data"]["items"] == rows
+    response = client.get(REGIONS_URL, {"page": 2, "page_size": 2}, **headers)
+    assert response.json()["data"] == {"count": 3, "items": [rows[0]], "page": 2, "page_size": 2}
+
+
+def test_render_integration_configuration_in_authorized_org(tenants, monkeypatch):
+    application = _application(organization=tenants.a.team.id)
+    monkeypatch.setattr(
+        "apps.apm.services.integration_configuration.DjangoIntegrationConfigurationService.resolve_region",
+        lambda *a, **kw: SimpleNamespace(http_endpoint="https://example.org", probe_download_url="https://example.org/probe"),
+    )
+    response = APIClient().post(
+        CONFIG_URL,
+        {
+            "application_id": application.application_id,
+            "cloud_region_id": 1,
+            "language": "collector",
+            "runtime": "host",
+            "service_name": "checkout",
+            "environment": "prod",
+        },
+        format="json",
+        **_auth(tenants.a.token),
+    )
+    assert response.status_code == 200, response.json().get("message")
+    assert response.json()["data"]["code"]

@@ -24,3 +24,4 @@ export * from './ConversationActions';
 export * from './ConversationComposer';
 export * from './ConversationFollow';
 export * from './timeline';
+export * from './FileDeliveryStatus';

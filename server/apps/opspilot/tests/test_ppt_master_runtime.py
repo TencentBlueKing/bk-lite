@@ -36,6 +36,7 @@ from apps.opspilot.services.skill_channel_chat_service import delete_skill_sessi
 from apps.opspilot.services.skill_package.builtin_seed import seed_builtin_skill_package
 from apps.opspilot.services.skill_package.materializer import materialize_skill_package
 from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, prefer_external_skill_packages, select_skill_packages_for_message
+from apps.opspilot.services.workflow_attachment_service import build_attachment_bytes
 
 pytestmark = pytest.mark.django_db
 
@@ -135,12 +136,12 @@ def test_publish_registers_new_versioned_attachment(tmp_path, monkeypatch):
     export_dir.mkdir(parents=True)
     request_started = time.time() - 2
     pptx = export_dir / "季度汇报_v1.2.pptx"
-    pptx.write_bytes(b"PK-fake-pptx")
+    pptx.write_bytes(build_attachment_bytes("# 季度汇报", "pptx"))
     created = []
 
     def _create(**kwargs):
         created.append(kwargs)
-        return SimpleNamespace(**kwargs)
+        return SimpleNamespace(id=7, **kwargs)
 
     monkeypatch.setattr(
         "apps.opspilot.services.workflow_attachment_service.create_workflow_attachment_asset",
@@ -243,10 +244,10 @@ def test_timestamp_directory_is_removed_after_export(tmp_path, monkeypatch):
     request._ppt_export_since = time.time() - 2
     export_dir = run / "projects" / "广州美食" / "exports"
     export_dir.mkdir(parents=True)
-    (export_dir / "deck.pptx").write_bytes(b"PK-fake-pptx")
+    (export_dir / "deck.pptx").write_bytes(build_attachment_bytes("# 季度汇报", "pptx"))
 
     def _create(**kwargs):
-        return SimpleNamespace(**kwargs)
+        return SimpleNamespace(id=7, **kwargs)
 
     monkeypatch.setattr(
         "apps.opspilot.services.workflow_attachment_service.create_workflow_attachment_asset",
@@ -307,7 +308,7 @@ def test_publish_records_download_event(tmp_path, monkeypatch):
     run = begin_ppt_run(request)
     export_dir = run / "projects" / "demo" / "exports"
     export_dir.mkdir(parents=True)
-    (export_dir / "demo.pptx").write_bytes(b"PK-fake-pptx")
+    (export_dir / "demo.pptx").write_bytes(build_attachment_bytes("# 季度汇报", "pptx"))
 
     def _create(**kwargs):
         assert (kwargs["flow_id"], kwargs["source_node_id"]) == ("workflow-7", "report")
@@ -317,8 +318,9 @@ def test_publish_records_download_event(tmp_path, monkeypatch):
         "apps.opspilot.services.workflow_attachment_service.create_workflow_attachment_asset",
         _create,
     )
-    filename = publish_latest_export(request, [])
+    filename = publish_latest_export(request, [], configurable={"attachment_id": "interactive-report"})
     event = request._ppt_download_event
+    assert event["attachment_id"] == "interactive-report" and event["attachment_asset_id"] == 7
     assert filename == "demo_v1.0.pptx"
     assert event["filename"] == filename
     assert event["file_url"].startswith("/api/proxy/opspilot/bot_mgmt/workflow_attachment/download/")
@@ -438,7 +440,7 @@ async def test_ppt_download_registration_leaves_the_async_loop(monkeypatch):
     request = SimpleNamespace()
     seen = {}
 
-    def fake_publish(graph_request, prior_filenames):
+    def fake_publish(graph_request, prior_filenames, *, configurable):
         del prior_filenames
         try:
             asyncio.get_running_loop()

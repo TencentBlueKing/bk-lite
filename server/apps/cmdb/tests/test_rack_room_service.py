@@ -9,6 +9,23 @@ from apps.cmdb.services import rack_room
 
 VIEWS = "apps.cmdb.views.instance"
 
+_DEFAULT_PLACEABLE = [
+    {"model_id": "switch", "model_name": "交换机"},
+    {"model_id": "router", "model_name": "路由器"},
+    {"model_id": "firewall", "model_name": "防火墙"},
+    {"model_id": "loadbalance", "model_name": "负载均衡"},
+    {"model_id": "physcial_server", "model_name": "物理服务器"},
+    {"model_id": "security_device", "model_name": "安全设备"},
+]
+
+
+@pytest.fixture(autouse=True)
+def _default_placeable_models(monkeypatch):
+    monkeypatch.setattr(
+        "apps.cmdb.services.rack_placeable.list_rack_placeable_models",
+        lambda: list(_DEFAULT_PLACEABLE),
+    )
+
 
 def _uuid(value: int) -> str:
     return f"00000000-0000-4000-8000-{value:012d}"
@@ -250,8 +267,8 @@ class TestRoom3DRackDeviceSummaries:
                         "monitor_id": "",
                     }
                 ],
-                "device_count": 2,
-                "unplaced_device_count": 1,
+                "device_count": 1,
+                "unplaced_device_count": 0,
             },
             rack_6_uuid: {"devices": [], "device_count": 0, "unplaced_device_count": 0},
         }

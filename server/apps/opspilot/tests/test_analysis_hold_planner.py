@@ -216,6 +216,7 @@ async def test_report_timeout_keeps_analysis_failed_copy(monkeypatch):
 
     class FakeSession:
         terminal = None
+        analysis_prefix = ""
         target_operation = False
         expects_file = True
         workspace = None
@@ -294,6 +295,7 @@ async def test_canvas_timeout_flushes_before_run_error(monkeypatch):
 
     class FakeSession:
         terminal = None
+        analysis_prefix = ""
         target_operation = False
         expects_file = False
         workspace = None

@@ -43,11 +43,17 @@ class OpenAPIRequestSerializer(serializers.Serializer):
 
 
 class PaginatedRequestSerializer(OpenAPIRequestSerializer):
-    page = serializers.IntegerField(required=False, default=1)
-    page_size = serializers.IntegerField(required=False, default=20)
+    page = serializers.IntegerField(required=False, default=1, help_text="页码，从 1 开始。")
+    page_size = serializers.IntegerField(required=False, default=20, help_text="每页记录数，默认 20，超过 500 按 500 返回。")
 
     def validate_page(self, value):
         return max(int(value), 1)
 
     def validate_page_size(self, value):
         return min(max(int(value), 1), 500)
+
+
+class PageResponseSerializer(serializers.Serializer):
+    count = serializers.IntegerField(min_value=0, help_text="符合查询条件且有权查看的记录总数。")
+    page = serializers.IntegerField(min_value=1, help_text="当前页码，从 1 开始。")
+    page_size = serializers.IntegerField(min_value=1, max_value=500, help_text="本次生效的每页记录数上限。")

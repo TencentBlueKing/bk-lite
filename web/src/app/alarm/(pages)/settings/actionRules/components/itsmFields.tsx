@@ -15,7 +15,11 @@ export interface ItsmFormField {
 }
 
 const TITLE_KEY = 'ticket__title';
-const ALERT_FIELDS = ['title', 'content', 'level', 'status', 'alert_id', 'resource_name', 'resource_id', 'resource_type', 'item', 'source_names'];
+const ALERT_FIELDS = [
+  'title', 'content', 'level', 'level_name', 'status', 'alert_id',
+  'resource_name', 'resource_id', 'resource_type', 'item',
+  'source_names', 'push_source_ids', 'first_event_time', 'closed_at',
+];
 const CUSTOM_PATH = /^(labels|enrichment|event)\.[\w.-]+$/;
 const LONG_TEXT = /richtext|textarea/i;
 const MULTIPLE = /checkbox|multi/i;

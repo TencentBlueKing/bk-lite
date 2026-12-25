@@ -11,7 +11,6 @@ from apps.cmdb.services.rack_room_edit import (
     CANDIDATE_ALREADY_PLACED,
     CANDIDATE_OCCUPIED,
     CANDIDATE_SELECTABLE,
-    PLACEABLE_DEVICE_MODELS,
     RackRoomEditError,
     cell_is_occupied,
     classify_device_candidate,
@@ -31,6 +30,23 @@ from apps.cmdb.services.rack_room_edit import (
 from apps.core.exceptions.base_app_exception import BaseAppException
 
 pytestmark = pytest.mark.unit
+
+_DEFAULT_PLACEABLE = {
+    "switch",
+    "router",
+    "firewall",
+    "loadbalance",
+    "physcial_server",
+    "security_device",
+}
+
+
+@pytest.fixture(autouse=True)
+def _default_placeable_models(monkeypatch):
+    monkeypatch.setattr(
+        "apps.cmdb.services.rack_placeable.is_rack_placeable_model",
+        lambda model_id: str(model_id or "").strip() in _DEFAULT_PLACEABLE,
+    )
 
 
 def test_classify_rack_candidate_scope():
@@ -90,7 +106,6 @@ def test_required_permission_and_allowed_models():
     assert required_asset_permission(ACTION_PLACE_CREATE) == "asset_info-Add"
     assert required_asset_permission(ACTION_PLACE_EXISTING) == "asset_info-Edit"
     assert required_asset_permission(ACTION_UNPLACE) == "asset_info-Edit"
-    assert "host" not in PLACEABLE_DEVICE_MODELS
     assert model_asst_id("server_room", "run", "rack") == "server_room_run_rack"
     assert model_asst_id("rack", "contains", "switch") == "rack_contains_switch"
 

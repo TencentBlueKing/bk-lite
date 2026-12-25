@@ -88,6 +88,28 @@ def _is_retrieved_tool_text(content: Any) -> bool:
     return bool(re.match(r"(?:/|[A-Za-z]:[\\/]).*:", first))
 
 
+def openapi_result_failed(text: str) -> bool:
+    """网关调用结束后仍需检查 HTTP 与业务回执。"""
+    try:
+        payload = json.loads(text)
+    except (TypeError, ValueError):
+        return False
+    if not isinstance(payload, dict):
+        return False
+    if payload.get("success") is False:
+        return True
+    data = payload.get("data")
+    if not isinstance(data, dict) or data.get("ask") is True:
+        return False
+    status = _envelope_http_status(payload)
+    if status is not None and status >= 400:
+        return True
+    body = data.get("body")
+    if not isinstance(body, dict) or body.get("ask") is True:
+        return False
+    return body.get("result") is False or body.get("success") is False
+
+
 def is_tool_result_failure(content: Any, status: str = "") -> bool:
     """识别工具硬失败与 JSON 软失败（如 {"error": "..."}）。"""
     if is_policy_guidance(content):

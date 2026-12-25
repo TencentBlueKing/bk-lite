@@ -112,3 +112,55 @@ it('报告活动显示在对应执行步骤，阶段结束后仍可回看步骤'
   expect(view.getByText('生成可下载报告', { exact: false })).toBeTruthy();
   expect(view.queryByRole('status')).toBeNull();
 });
+
+it('折叠的 openapi_http 行显示接口摘要或方法路径，搜索工具文案不变', () => {
+  const catalogResult = JSON.stringify({
+    success: true,
+    data: {
+      status: 200,
+      body: { result: true, data: { endpoints: [{ method: 'GET', path: 'alerts/list', summary: '分页查询告警列表' }] } },
+    },
+  });
+  const catalog = {
+    id: 'catalog', name: 'openapi_http', status: 'completed',
+    args: JSON.stringify({ method: 'GET', path: 'system-mgmt/openapi-catalog' }),
+    result: catalogResult,
+  };
+  const alerts = {
+    id: 'alerts', name: 'openapi_http', status: 'completed',
+    args: JSON.stringify({ method: 'GET', path: 'alerts/list' }),
+  };
+  const catalogStep: PlannedExecutionStepData = {
+    step_index: 1, total_steps: 2, objective: 'openapi_http', status: 'done', toolCallIds: ['catalog'],
+  };
+  const alertsStep: PlannedExecutionStepData = {
+    step_index: 2, total_steps: 2, objective: 'openapi_http', status: 'done', toolCallIds: ['alerts'],
+  };
+  const withCatalog = render(
+    <ExecutionPlanPanel steps={[catalogStep, alertsStep]} tools={[catalog, alerts]} renderTools={() => null} />,
+  );
+  fireEvent.click(withCatalog.getByRole('button', { name: /^执行过程/ }));
+  const summarized = withCatalog.getByRole('button', { name: '步骤 2 分页查询告警列表' });
+  expect(summarized.getAttribute('aria-expanded')).toBe('false');
+  expect(summarized.textContent).toContain('分页查询告警列表');
+  expect(withCatalog.queryByText('alerts/list')).toBeNull();
+  withCatalog.unmount();
+
+  const withoutCatalog = render(
+    <ExecutionPlanPanel steps={[{ ...alertsStep, step_index: 1, total_steps: 1 }]} tools={[alerts]} renderTools={() => null} />,
+  );
+  fireEvent.click(withoutCatalog.getByRole('button', { name: /^执行过程/ }));
+  const fallback = withoutCatalog.getByRole('button', { name: '步骤 1 GET alerts/list' });
+  expect(fallback.getAttribute('aria-expanded')).toBe('false');
+  expect(fallback.textContent).toContain('GET alerts/list');
+  withoutCatalog.unmount();
+
+  const search = render(
+    <ExecutionPlanPanel inline isStreaming
+      steps={[{ step_index: 1, total_steps: 0, toolCallIds: ['find'], status: 'done', objective: 'search_tools' }]}
+      tools={[{ id: 'find', name: 'search_tools', args: '{"query":"告警"}', result: '匹配到报警查询', status: 'completed' }]}
+      renderTools={() => null} />,
+  );
+  expect(search.getByRole('button', { name: /已搜索工具“告警”/ })).toBeTruthy();
+  expect(search.queryByText('search_tools')).toBeNull();
+});

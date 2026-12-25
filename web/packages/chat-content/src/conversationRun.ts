@@ -7,7 +7,21 @@ export interface ConversationEndpoint {
   credentials?: RequestCredentials;
 }
 
+export interface FileDelivery {
+  status: 'ready' | 'failed' | 'expired' | 'retrying';
+  file_type: 'docx' | 'xlsx' | 'pptx' | 'pdf';
+  can_retry: boolean;
+  expires_at: number;
+  url_expires_at?: number;
+  filename?: string;
+  file_url?: string;
+  attachment_asset_id?: number;
+  partial?: boolean;
+  message?: string;
+}
+
 export interface ConversationRun {
+  file_delivery?: FileDelivery;
   id: string;
   client_id: string;
   execution_id: string;
@@ -51,6 +65,7 @@ export type RunCommand =
   | { action: 'state' | 'resume' | 'clear' }
   | { action: 'submit'; client_id: string; payload: Record<string, unknown>; instruction_id?: string }
   | { action: 'steer'; run_id: string; client_id: string; message: string }
+  | { action: 'retry_file'; run_id: string; version: number }
   | { action: 'feedback'; run_id: string; feedback: 'like' | 'dislike' | null }
   | { action: 'fork'; role: 'user' | 'assistant'; message_id: string; fork_session_id: string; payload?: Record<string, unknown>; client_id?: string }
   | { action: 'stop'; run_id: string }

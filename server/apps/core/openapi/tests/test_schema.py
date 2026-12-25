@@ -149,3 +149,13 @@ def test_serializer_to_schema_rejects_unsupported_field_type():
 
     with pytest.raises(ValueError, match="UnsupportedSerializer.value"):
         serializer_to_schema(UnsupportedSerializer)
+
+
+def test_array_response_preserves_the_original_wire_format():
+    class JobStatus(ChildSerializer):
+        published_many = True
+
+    validator = Draft7Validator(success_response_schema(JobStatus))
+    assert validator.is_valid({"result": True, "data": [{"code": "done"}]})
+    assert not validator.is_valid({"result": True, "data": [{"code": 1}]})
+    assert not validator.is_valid({"result": True, "data": {"code": "done"}})

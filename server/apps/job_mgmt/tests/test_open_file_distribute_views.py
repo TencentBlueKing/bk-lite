@@ -9,6 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from apps.base.models import User, UserAPISecret
+from apps.core.openapi.tests.contract_plugin import assert_response_contract
 from apps.job_mgmt.models import DistributionFile, JobExecution, Target
 from apps.node_mgmt.models import CloudRegion, Node, NodeOrganization
 from apps.system_mgmt.models import Group, Menu, Role
@@ -278,6 +279,7 @@ def test_target_list_v2_tenant_reads_only_own_targets(tenant, monkeypatch):
 
     assert response.status_code == 200
     data = response.json()["data"]
+    assert_response_contract("POST job-mgmt/targets-v2", data)
     assert [item["target_id"] for item in data["items"]] == [tenant.target.id]
     assert data["has_more"] is False
     assert data["next_cursor"] is None
@@ -353,3 +355,30 @@ def test_target_list_v2_rejects_archived_api_token_team_as_out_of_scope(tenant, 
 
     assert response.status_code == 403
     assert response.json()["code"] == "TEAM_OUT_OF_SCOPE"
+
+
+@pytest.mark.parametrize("use_source,collision", [(False, False), (False, True), (True, False)])
+def test_retrying_file_distribution_submits_once(tenant, use_source, collision, miss_first_job_replay):
+    body = _body(tenant, idempotency_key="request-1")
+    if use_source:
+        source = Target.objects.create(name="src", ip="10.0.0.3", team=[tenant.team.id], ssh_user="qa", ssh_password="qa-placeholder")
+        body.pop("file_keys")
+        body.update(source_target_ids=[source.pk], source_file_path="/tmp/package.tar.gz")
+    with (
+        patch("apps.job_mgmt.nats_api.DangerousChecker.check_path", return_value=MagicMock(can_execute=True, forbidden=[])),
+        patch("apps.job_mgmt.nats_api.distribute_files_task.delay") as delay,
+    ):
+        delay.return_value.id = "celery-file-replay"
+        first = APIClient().post(URL, body, format="json", **_auth(tenant))
+        if collision:
+            miss_first_job_replay()
+        replay = APIClient().post(URL, body, format="json", **_auth(tenant))
+        changed = APIClient().post(URL, {**body, "target_path": "/tmp/changed/"}, format="json", **_auth(tenant))
+        denied = APIClient().post(URL, body, format="json", **_other_auth(tenant))
+    assert denied.status_code == 403
+    assert changed.json()["data"] == replay.json()["data"]
+    assert JobExecution.objects.get().target_path == body["target_path"]
+    assert first.status_code == replay.status_code == 200
+    assert first.json()["data"]["task_id"] == replay.json()["data"]["task_id"]
+    assert replay.json()["data"]["idempotent_replay"] is True
+    delay.assert_called_once()

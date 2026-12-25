@@ -21,6 +21,8 @@ from apps.system_mgmt.models.im_notification_channel import IMNotificationChanne
 from apps.system_mgmt.nats import channels as notification_channels
 from apps.system_mgmt.nats.channels import _channel_has_organization, _notification_channel_capabilities
 from apps.system_mgmt.openapi_serializers import (
+    BuiltinCatalogResponseSerializer,
+    GroupPageResponseSerializer,
     NotificationChannelPageResponseSerializer,
     NotificationSendResponseSerializer,
     SystemMgmtGroupsQuerySerializer,
@@ -28,6 +30,7 @@ from apps.system_mgmt.openapi_serializers import (
     SystemMgmtNotificationSendSerializer,
     SystemMgmtOpenApiCatalogQuerySerializer,
     SystemMgmtUsersQuerySerializer,
+    UserPageResponseSerializer,
 )
 from apps.system_mgmt.services.capability_contract_service import get_integration_capability_availability
 from apps.system_mgmt.services.im_notification_service import send_im_notification
@@ -305,17 +308,12 @@ def _users_in_groups_query(group_ids):
     return query
 
 
-def _paginate(items, page, page_size):
-    count = len(items)
-    start = (page - 1) * page_size
-    return _page_window(items[start : start + page_size], page, page_size, count)
-
-
 def _page_window(results, page, page_size, count):
     return {
         "count": count,
         "page": page,
         "page_size": page_size,
+        "items": results,
         "results": results,
     }
 
@@ -405,6 +403,7 @@ def _apply_user_selectors(queryset, *, user_id, username, usernames, search, dis
     path="system-mgmt/users",
     method="GET",
     schema=SystemMgmtUsersQuerySerializer,
+    response_schema=UserPageResponseSerializer,
     inject="team_list_with_user",
     permission="user_group-View",
     permission_app="system-manager",
@@ -435,7 +434,7 @@ def openapi_list_users(
     if superuser and group_id is None:
         queryset = SystemUser.objects.all()
     elif not query_ids:
-        return _paginate([], page, page_size)
+        return _page_window([], page, page_size, 0)
     else:
         queryset = SystemUser.objects.filter(_users_in_groups_query(query_ids))
     queryset = _apply_user_selectors(
@@ -446,7 +445,7 @@ def openapi_list_users(
         search=search,
         disabled=disabled,
     )
-    users = list(
+    user_query = (
         queryset.only(
             "id",
             "username",
@@ -467,16 +466,20 @@ def openapi_list_users(
         .order_by("id")
         .distinct()
     )
+    count = user_query.count()
+    start = (page - 1) * page_size
+    users = list(user_query[start : start + page_size])
     visible_group_ids = _active_group_ids() if superuser else query_ids
     superuser_flags = _users_platform_superuser_flags(users)
     serialized = [_serialize_user(user, visible_group_ids, is_superuser=superuser_flags.get(user.id, False)) for user in users]
-    return _paginate(serialized, page, page_size)
+    return _page_window(serialized, page, page_size, count)
 
 
 @openapi_expose(
     path="system-mgmt/groups",
     method="GET",
     schema=SystemMgmtGroupsQuerySerializer,
+    response_schema=GroupPageResponseSerializer,
     inject="team_list_with_user",
     permission="user_group-View",
     permission_app="system-manager",
@@ -500,11 +503,15 @@ def openapi_list_groups(
     if error is not None:
         return error
     if not query_ids:
-        return _paginate([], page, page_size)
-    groups = list(GroupUtils.active_queryset(id__in=query_ids).only("id", "name", "parent_id", "is_virtual").order_by("id"))
-    result_ids = {group.id for group in groups}
-    serialized = [_serialize_group(group, result_ids) for group in groups]
-    return _paginate(serialized, page, page_size)
+        return _page_window([], page, page_size, 0)
+    queryset = GroupUtils.active_queryset(id__in=query_ids).only("id", "name", "parent_id", "is_virtual").order_by("id")
+    count = queryset.count()
+    start = (page - 1) * page_size
+    groups = list(queryset[start : start + page_size])
+    parents = {group.parent_id for group in groups if group.parent_id}
+    parent_ids = set(queryset.filter(pk__in=parents).values_list("pk", flat=True))
+    serialized = [_serialize_group(group, parent_ids) for group in groups]
+    return _page_window(serialized, page, page_size, count)
 
 
 def _send_parameter(name, value_type, required, description):
@@ -891,21 +898,32 @@ def _openapi_send_im_notification(channel_id, content, receivers, title, query_i
     path="system-mgmt/openapi-catalog",
     method="GET",
     schema=SystemMgmtOpenApiCatalogQuerySerializer,
+    response_schema=BuiltinCatalogResponseSerializer,
     team_free=True,
     permission="",
-    summary="返回当前调用人可调用的 OpsPilot 内置接口",
+    summary="查询当前调用人可用的 OpsPilot 内置接口，传入 page 或 page_size 时分页",
     pass_caller=True,
 )
-def openapi_opspilot_catalog(caller):
+def openapi_opspilot_catalog(caller, page=None, page_size=None):
     """指定接口名单和调用人权限的交集。响应不包含本目录。"""
     registered = {endpoint_key(item.method, item.path): item for item in default_registry.endpoints()}
-    rows = []
+    visible = []
     for key in OPSPILOT_BUILTIN_ENDPOINTS:
         if key == CATALOG_ENDPOINT:
             continue
         endpoint = registered.get(key)
-        if endpoint is None or not _check_permission(caller, endpoint):
-            continue
+        if endpoint is not None and _check_permission(caller, endpoint):
+            visible.append(endpoint)
+
+    result = {}
+    if page is not None or page_size is not None:
+        page = page or 1
+        page_size = page_size or 20
+        start = (page - 1) * page_size
+        result = {"count": len(visible), "page": page, "page_size": page_size}
+        visible = visible[start : start + page_size]
+    rows = []
+    for endpoint in visible:
         rows.append(
             {
                 "method": endpoint.method,
@@ -914,4 +932,6 @@ def openapi_opspilot_catalog(caller):
                 "request_schema": serializer_to_schema(endpoint.serializer_class),
             }
         )
-    return {"endpoints": rows}
+    if result:
+        result["items"] = rows
+    return {"endpoints": rows, **result}

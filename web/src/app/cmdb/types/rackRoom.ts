@@ -32,6 +32,7 @@ export interface RackDevice {
   inst_uuid: string;
   inst_name: string;
   model_id: string;
+  model_name?: string;
   rack_u_start: number;
   u_size: number;
   u_end: number;
@@ -46,6 +47,6 @@ export interface RackLayoutData {
   max_free_u: number;
   rack: { inst_uuid: string; inst_name: string; u_count: number };
   placed: RackDevice[];
-  unplaced: Array<Pick<RackDevice, 'inst_uuid' | 'inst_name' | 'model_id'>>;
+  unplaced: Array<Pick<RackDevice, 'inst_uuid' | 'inst_name' | 'model_id' | 'model_name'>>;
   overlaps: string[][];
 }

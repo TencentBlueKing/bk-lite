@@ -4,18 +4,18 @@ import pytest
 from rest_framework import serializers
 
 from apps.cmdb.openapi_serializers import (
+    CmdbCatalogSerializer,
     CmdbInstanceAssociationCreateSerializer,
     CmdbInstanceAssociationDeleteSerializer,
+    CmdbInstanceBatchCreateSerializer,
     CmdbInstanceBatchDeleteSerializer,
     CmdbInstanceBatchUpdateSerializer,
-    CmdbInstanceBatchCreateSerializer,
     CmdbInstanceCreateSerializer,
     CmdbInstanceKeySerializer,
     CmdbInstanceListSerializer,
     CmdbInstanceUpdateSerializer,
     CmdbModelIdSerializer,
     CmdbModuleDataQuerySerializer,
-    CmdbNoParamsSerializer,
     InstUuidField,
 )
 from apps.core.openapi.schema import serializer_to_schema
@@ -23,7 +23,7 @@ from apps.core.openapi.schema import serializer_to_schema
 pytestmark = pytest.mark.unit
 
 CMDB_GATEWAY_SERIALIZERS = (
-    CmdbNoParamsSerializer,
+    CmdbCatalogSerializer,
     CmdbModelIdSerializer,
     CmdbInstanceListSerializer,
     CmdbModuleDataQuerySerializer,
@@ -58,7 +58,7 @@ def test_cmdb_gateway_schemas_do_not_emit_uuid_format():
 
 def test_instance_key_schema_exposes_inst_uuid_as_plain_string():
     properties = serializer_to_schema(CmdbInstanceKeySerializer)["properties"]
-    assert properties["inst_uuid"] == {"type": "string", "minLength": 1}
+    assert properties["inst_uuid"] == {"type": "string", "minLength": 1, "description": "实例 UUID"}
 
 
 def test_inst_uuid_field_accepts_uuid_and_rejects_invalid():

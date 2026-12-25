@@ -137,8 +137,8 @@ def build_builtin_openapi_http_tool(loader: LanguageLoader):
         loader,
         BUILTIN_OPENAPI_HTTP_TOOL_ID,
         BUILTIN_OPENAPI_HTTP_TOOL_NAME,
-        "OpenAPI",
-        "Call the platform's internal OpenAPI based on the current user's permissions.",
+        "Platform Actions",
+        "With your current permissions, you can look up assets, metrics, alerts and logs, update assets, adjust monitoring policies and run jobs.",
         ["openapi_http"],
     )
 

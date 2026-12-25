@@ -1,15 +1,8 @@
 # -- coding: utf-8 --
 """机房/机柜布局编辑：放置与移出。只改关联和位置字段，不删实例。"""
+from apps.cmdb.services import rack_placeable
 from apps.cmdb.services.rack_room import format_rack_location_label, parse_rack_location
 from apps.core.logger import cmdb_logger as logger
-
-PLACEABLE_DEVICE_MODELS = (
-    "switch",
-    "router",
-    "firewall",
-    "loadbalance",
-    "physcial_server",
-)
 
 SCOPE_ROOM = "room"
 SCOPE_RACK = "rack"
@@ -458,7 +451,7 @@ def _execute_rack_action_locked(
 
     if action == ACTION_PLACE_CREATE:
         target_model = str(model_id or "").strip()
-        if target_model not in PLACEABLE_DEVICE_MODELS:
+        if not rack_placeable.is_rack_placeable_model(target_model):
             raise RackRoomEditError("该模型不能放置到机柜 U 位")
         payload = dict(instance_info or {})
         payload.update(attrs)
@@ -468,7 +461,7 @@ def _execute_rack_action_locked(
 
     if not existing:
         raise RackRoomEditError("设备实例不存在")
-    if existing.get("model_id") not in PLACEABLE_DEVICE_MODELS:
+    if not rack_placeable.is_rack_placeable_model(existing.get("model_id")):
         raise RackRoomEditError("该模型不能放置到机柜 U 位")
     related = _related_ids(existing["model_id"], existing["_id"], "rack")
     status = classify_device_candidate(rack["_id"], related, has_device_u_start(existing))
@@ -514,7 +507,7 @@ def list_layout_candidates(
         classify = classify_rack_candidate
         placed = has_valid_rack_location
     elif scope == SCOPE_RACK:
-        if model_id not in PLACEABLE_DEVICE_MODELS:
+        if not rack_placeable.is_rack_placeable_model(model_id):
             raise RackRoomEditError("该模型不能放置到机柜 U 位")
         related_model = "rack"
         container_id = container["_id"]

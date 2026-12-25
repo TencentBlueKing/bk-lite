@@ -5,47 +5,23 @@
 才允许留在豁免名单里。
 """
 
-import importlib
-
 import pytest
-from rest_framework import serializers
 
+from apps.core.openapi.registry import default_registry
 from apps.core.openapi.schema import serializer_to_schema
 
 pytestmark = pytest.mark.unit
 
-_MODULES = (
-    "apps.alerts.openapi_serializers",
-    "apps.apm.openapi_serializers",
-    "apps.cmdb.openapi_serializers",
-    "apps.job_mgmt.openapi_serializers",
-    "apps.log.openapi_serializers",
-    "apps.monitor.openapi_serializers",
-    "apps.node_mgmt.openapi_serializers",
-    "apps.patch_mgmt.openapi_serializers",
-    "apps.system_mgmt.openapi_serializers",
-    "apps.workflow.openapi_serializers",
-)
-
 # match_rules.value 按字段可以是字符串、数字或列表，不能收成 ITSM 接受的单一 type。
 _ITSM_INPUT_EXEMPT = {
-    "AlertShieldCreateRequestSerializer",
-    "AlertShieldUpdateRequestSerializer",
+    "AlertShieldCreateRequestSerializer": "match_rules",
+    "AlertShieldUpdateRequestSerializer": "match_rules",
+    # 不同短信渠道的模板参数接受数组或对象。
+    "SystemMgmtNotificationSendSerializer": "template_params",
 }
 
 _SUPPORTED_TYPES = frozenset({"object", "array", "string", "integer", "number", "boolean"})
 _UNSUPPORTED_KEYWORDS = frozenset({"$ref", "allOf", "anyOf", "oneOf", "not", "if", "then", "else"})
-
-
-def _serializer_classes():
-    found = []
-    for module_name in _MODULES:
-        module = importlib.import_module(module_name)
-        for name in dir(module):
-            obj = getattr(module, name)
-            if isinstance(obj, type) and issubclass(obj, serializers.BaseSerializer) and obj.__module__ == module.__name__ and "Response" not in name:
-                found.append(obj)
-    return found
 
 
 def _normalize_nullable(node):
@@ -86,16 +62,18 @@ def _input_schema_error(node, path):
 def test_production_request_serializers_publish_itsm_loadable_schemas():
     failures = []
     seen = set()
-    for serializer_class in _serializer_classes():
+    for serializer_class in {endpoint.serializer_class for endpoint in default_registry.endpoints()}:
         seen.add(serializer_class.__name__)
         schema = serializer_to_schema(serializer_class)
-        if serializer_class.__name__ in _ITSM_INPUT_EXEMPT:
-            continue
+        dynamic = _ITSM_INPUT_EXEMPT.get(serializer_class.__name__)
+        if dynamic:
+            field = schema["properties"].pop(dynamic)
+            assert field["description"] and "type" not in field
         _normalize_nullable(schema)
         error = _input_schema_error(schema, "$")
         if error:
             failures.append(f"{serializer_class.__name__}: {error}")
 
-    missing = _ITSM_INPUT_EXEMPT - seen
+    missing = _ITSM_INPUT_EXEMPT.keys() - seen
     assert not missing, missing
     assert failures == []

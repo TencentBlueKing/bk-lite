@@ -4,7 +4,6 @@ import uuid
 from datetime import timedelta
 from threading import Event, Thread
 from time import monotonic, sleep
-from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -397,42 +396,38 @@ def test_schedule_trigger_skips_when_run_is_already_running(channel):
 
 @pytest.mark.django_db
 def test_im_notification_sync_run_allows_only_one_running_run_per_channel(channel):
-    IMNotificationSyncRun.objects.create(account_association=channel.account_association, trigger_mode="manual", status="running")
+    running = IMNotificationSyncRun.objects.create(
+        account_association=channel.account_association, trigger_mode="manual", status="running"
+    )
 
+    assert running.running_guard == 0
     with pytest.raises(IntegrityError):
         IMNotificationSyncRun.objects.create(account_association=channel.account_association, trigger_mode="schedule", status="running")
 
 
 @pytest.mark.django_db
-def test_mysql_guard_migration_rejects_duplicate_im_run_without_changing_status(channel):
-    from importlib import import_module
+def test_two_finished_im_sync_runs_on_same_association_keep_id_guards(channel):
+    first = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="success")
+    second = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="failed")
+    first.refresh_from_db()
+    second.refresh_from_db()
 
-    from django.apps import apps
-    from django.db import connection, models
+    assert first.running_guard == first.id
+    assert second.running_guard == second.id
+    assert first.running_guard != second.running_guard
 
-    if connection.vendor != "mysql":
-        pytest.skip("MySQL 5.7 legacy data migration contract")
 
-    older = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="running")
-    with pytest.raises(IntegrityError), transaction.atomic():
-        IMNotificationSyncRun.objects.bulk_create([IMNotificationSyncRun(account_association=channel.account_association, status="running")])
-    newer = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="failed")
-    models.QuerySet(model=IMNotificationSyncRun, using="default").filter(pk=newer.pk).update(
-        status="running",
-        running_guard=None,
-    )
+@pytest.mark.django_db
+def test_im_queryset_failed_update_sets_id_guard_and_allows_running_again(channel):
+    run = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="running")
 
-    migration = import_module("apps.system_mgmt.migrations.0045_cross_database_running_guards")
-    schema_editor = SimpleNamespace(connection=connection)
-    with pytest.raises(RuntimeError, match="重复运行记录"):
-        migration.ensure_running_runs_unique(apps, schema_editor)
+    IMNotificationSyncRun.objects.filter(pk=run.pk).update(status="failed")
+    run.refresh_from_db()
 
-    older.refresh_from_db()
-    newer.refresh_from_db()
-    assert older.status == "running"
-    assert older.running_guard is True
-    assert newer.status == "running"
-    assert newer.running_guard is None
+    assert run.status == "failed"
+    assert run.running_guard == run.id
+    replacement = IMNotificationSyncRun.objects.create(account_association=channel.account_association, status="running")
+    assert replacement.running_guard == 0
 
 
 @pytest.mark.django_db
@@ -1050,7 +1045,9 @@ def test_create_account_association_sync_run_releases_stale_running_run(monkeypa
     assert stale_run.status == "failed"
     assert stale_run.finished_at is not None
     assert "timed out" in stale_run.summary
-    assert stale_run.running_guard is None
+    assert stale_run.running_guard == stale_run.id
+    assert replacement.status == "running"
+    assert replacement.running_guard == 0
     assert channel.account_association.status == association_status
     warnings = [record for record in caplog.records if record.msg == _STALE_RELEASE_WARNING]
     assert len(warnings) == 1
@@ -1155,7 +1152,7 @@ def test_stale_release_stays_failed_when_insert_hits_integrity_error(monkeypatch
     stale_run.refresh_from_db()
     assert result == {"result": False, "message": "IM account association update is already running"}
     assert stale_run.status == "failed"
-    assert stale_run.running_guard is None
+    assert stale_run.running_guard == stale_run.id
     assert "timed out" in stale_run.summary
     assert IMNotificationSyncRun.objects.filter(account_association=channel.account_association).count() == 1
 
@@ -1194,7 +1191,7 @@ def test_match_failure_fails_the_run_without_leaking_the_exception(channel, user
     mapping.refresh_from_db()
     assert result == {"result": False, "message": _APPLY_FAILED_SUMMARY}
     assert run.status == "failed"
-    assert run.running_guard is None
+    assert run.running_guard == run.id
     assert run.summary == _APPLY_FAILED_SUMMARY
     assert _SECRET_EMAIL not in run.summary
     assert _SECRET_EMAIL not in json.dumps(run.payload)

@@ -18,7 +18,6 @@ import { deviceTypeName } from '@/app/cmdb/utils/rackRoomLayout';
 import {
   CANDIDATE_OCCUPIED,
   DEVICE_LOCKED_ATTR_IDS,
-  PLACEABLE_DEVICE_MODELS,
   RACK_LOCKED_ATTR_IDS,
   buildPlaceCreatePayload,
   buildPlaceExistingPayload,
@@ -57,10 +56,15 @@ interface LayoutCandidate {
   permission?: string[];
 }
 
+interface PlaceableModel {
+  model_id: string;
+  model_name: string;
+}
+
 const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
   ({ hasAdd, hasEdit, onPlaced }, ref) => {
     const { t } = useTranslation();
-    const { saveRackRoomLayout, getRackRoomLayoutCandidates } = useInstanceApi();
+    const { saveRackRoomLayout, getRackRoomLayoutCandidates, getRackPlaceableModels } = useInstanceApi();
     const { getModelAttrGroupsFullInfo } = useModelApi();
     const userList: UserItem[] = useCommon()?.userList || [];
     const fieldRef = useRef<FieldModalRef>(null);
@@ -68,6 +72,7 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
     const [mode, setMode] = useState<'create' | 'existing'>('create');
     const [target, setTarget] = useState<LayoutPlaceTarget | null>(null);
     const [modelId, setModelId] = useState('rack');
+    const [placeableModels, setPlaceableModels] = useState<PlaceableModel[]>([]);
     const [search, setSearch] = useState('');
     const [page, setPage] = useState(1);
     const [total, setTotal] = useState(0);
@@ -85,7 +90,8 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
     useImperativeHandle(ref, () => ({
       show: (next) => {
         setTarget(next);
-        setModelId(next.scope === 'room' ? 'rack' : PLACEABLE_DEVICE_MODELS[0]);
+        setModelId(next.scope === 'room' ? 'rack' : '');
+        setPlaceableModels([]);
         setMode(hasAdd ? 'create' : 'existing');
         setSearch('');
         setPage(1);
@@ -94,8 +100,32 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
       },
     }));
 
+    const loadPlaceableModels = useCallback(async () => {
+      if (!open || target?.scope !== 'rack') return;
+      try {
+        const res = await getRackPlaceableModels();
+        const next = (res?.items || []) as PlaceableModel[];
+        setPlaceableModels(next);
+        setModelId((current) =>
+          next.some((item) => item.model_id === current) ? current : next[0]?.model_id || ''
+        );
+      } catch {
+        setPlaceableModels([]);
+        setModelId('');
+      }
+    }, [open, target?.scope]);
+
+    useEffect(() => {
+      loadPlaceableModels();
+    }, [loadPlaceableModels]);
+
     const loadCandidates = useCallback(async () => {
       if (!open || !target || mode !== 'existing' || !hasEdit) return;
+      if (target.scope === 'rack' && !modelId) {
+        setItems([]);
+        setTotal(0);
+        return;
+      }
       setLoading(true);
       try {
         const res = await getRackRoomLayoutCandidates({
@@ -257,9 +287,9 @@ const LayoutPlaceModal = forwardRef<LayoutPlaceModalRef, Props>(
                   setModelId(value);
                   setPage(1);
                 }}
-                options={PLACEABLE_DEVICE_MODELS.map((id) => ({
-                  value: id,
-                  label: deviceTypeName(id),
+                options={placeableModels.map((item) => ({
+                  value: item.model_id,
+                  label: item.model_name || deviceTypeName(item.model_id),
                 }))}
               />
             </div>

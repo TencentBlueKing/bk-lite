@@ -6,7 +6,6 @@ import {
   CANDIDATE_OCCUPIED,
   CANDIDATE_SELECTABLE,
   DEVICE_LOCKED_ATTR_IDS,
-  PLACEABLE_DEVICE_MODELS,
   RACK_LOCKED_ATTR_IDS,
   RACK_ROOM_ASSET_PERMISSION_PATH,
   buildDeviceDrawerRows,
@@ -21,21 +20,22 @@ import {
   formatRackLocationLabel,
   formatDeviceAttrDisplay,
   hasInstanceOperate,
-  isPlaceableDeviceModel,
   listDeviceDrawerAttrs,
   normalizeDeviceUSize,
   occupiedUSet,
   unplaceClearsDeviceStartOnly,
 } from '../src/app/cmdb/(pages)/assetData/detail/relationships/rackRoomEdit';
-import { U_PX } from '../src/app/cmdb/utils/rackRoomLayout';
+import { U_PX, deviceColor, deviceTypeName } from '../src/app/cmdb/utils/rackRoomLayout';
 
 assert.ok(U_PX >= 28, 'each rack U must be tall enough for a 1U device label');
 
 assert.equal(RACK_ROOM_ASSET_PERMISSION_PATH, '/cmdb/assetData');
-assert.ok(!PLACEABLE_DEVICE_MODELS.includes('host' as never));
-assert.equal(isPlaceableDeviceModel('switch'), true);
-assert.equal(isPlaceableDeviceModel('host'), false);
-assert.equal(isPlaceableDeviceModel('physcial_server'), true);
+assert.equal(deviceTypeName('switch'), '交换机');
+assert.equal(deviceTypeName('security_device'), '安全设备');
+assert.equal(deviceTypeName('custom_pdu', '配电单元'), '配电单元');
+assert.equal(deviceTypeName('custom_pdu'), 'custom_pdu');
+assert.equal(deviceColor('custom_pdu'), '#6b7280');
+assert.equal(deviceColor('security_device'), '#6b7280');
 
 assert.equal(formatRackLocationLabel(2, 1), 'A02');
 assert.equal(formatRackLocationLabel(1, 3), 'C01');
@@ -159,6 +159,10 @@ const placeModal = readFileSync(
   resolve(here, '../src/app/cmdb/(pages)/assetData/detail/relationships/layoutPlaceModal.tsx'),
   'utf8'
 );
+const rackRoomEdit = readFileSync(
+  resolve(here, '../src/app/cmdb/(pages)/assetData/detail/relationships/rackRoomEdit.ts'),
+  'utf8'
+);
 const drawer = readFileSync(
   resolve(here, '../src/app/cmdb/(pages)/assetData/detail/relationships/deviceDetailDrawer.tsx'),
   'utf8'
@@ -203,6 +207,11 @@ assert.match(placeModal, /openInstanceDetail/);
 assert.match(placeModal, /CANDIDATE_OCCUPIED/);
 assert.match(placeModal, /lockedAttrIds/);
 assert.match(placeModal, /hideAssociate: true/);
+assert.match(placeModal, /getRackPlaceableModels/);
+assert.equal(placeModal.includes('PLACEABLE_DEVICE_MODELS'), false);
+assert.equal(rackRoomEdit.includes('PLACEABLE_DEVICE_MODELS'), false);
+assert.equal(rackRoomEdit.includes("'switch'"), false);
+assert.match(elevation, /deviceTypeName\(d\.model_id, d\.model_name\)/);
 assert.equal(placeModal.includes('formInfo.row'), false);
 assert.equal(placeModal.includes('formInfo.col'), false);
 assert.match(placeModal, /delete instanceInfo.row/);

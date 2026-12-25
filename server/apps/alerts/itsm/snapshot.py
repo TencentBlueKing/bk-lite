@@ -2,12 +2,36 @@
 import json
 
 from apps.alerts.action.payload import TOP_FIELDS
+from apps.alerts.constants.constants import LevelType
 from apps.alerts.itsm.config import MAX_INPUT_BYTES, ItsmError
+from apps.alerts.models.models import Level
 from apps.alerts.notification_templates.events import EVENT_JSON_ROOTS, EVENT_SCALAR_FIELDS
+from apps.alerts.notification_templates.timefmt import format_template_datetime
 from apps.alerts.service.source_names import source_members
 
 MAX_NODES = 1024
 MAX_DEPTH = 8
+DISPLAY_TIMEZONE = "Asia/Shanghai"
+
+
+def _level_name(alert):
+    raw = getattr(alert, "level", None)
+    text = "" if raw is None else str(raw)
+    try:
+        level_id = int(text)
+    except (TypeError, ValueError):
+        return text
+    display = Level.objects.filter(level_type=LevelType.ALERT, level_id=level_id).values_list("level_display_name", flat=True).first()
+    if isinstance(display, str) and display.strip():
+        return display
+    return text
+
+
+def _snapshot_time(value):
+    if value in (None, ""):
+        return ""
+    formatted = format_template_datetime(value, DISPLAY_TIMEZONE)
+    return formatted if isinstance(formatted, str) else ""
 
 
 def capture_snapshot(alert):
@@ -79,6 +103,11 @@ def capture_snapshot(alert):
     if len(names) > 128:
         raise ItsmError("告警创建输入来源数量超过限制，规则未评估")
     put("source_names", names)
+    if result.get("push_source_ids") is None:
+        result["push_source_ids"] = []
+    put("level_name", _level_name(alert))
+    put("first_event_time", _snapshot_time(getattr(alert, "first_event_time", None)))
+    put("closed_at", _snapshot_time(getattr(alert, "closed_at", None)))
     # JSON 转义的实际大小仍检查，但遍历预算已保证分配有界。
     if len(json.dumps(result).encode()) > MAX_INPUT_BYTES:
         raise ItsmError("告警创建输入超过 64 KiB，规则未评估")

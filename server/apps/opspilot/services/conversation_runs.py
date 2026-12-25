@@ -14,6 +14,7 @@ from django.utils.crypto import salted_hmac
 from apps.opspilot.models import SkillConversationMessage
 from apps.opspilot.models.conversation_run import ConversationEvent, ConversationInstruction, ConversationQueue, ConversationRun
 from apps.opspilot.services.chat_attachment_service import load_sendable_attachments, serialize_attachment
+from apps.opspilot.services.report_recovery import delivery_states, retry_file
 from apps.opspilot.services.skill_channel_chat_service import ACTION_EVENTS, replayable_events, saas_external_user_id
 from apps.opspilot.services.user_text_limit import refusal_for_user_text
 
@@ -335,7 +336,22 @@ def _sessions(queues):
 
 def handle_command(actor, identity, command):
     action, entry, target_id, session_id = (command.get(field) for field in ("action", "entry", "target_id", "session_id"))
-    if action not in ("state", "submit", "clear", "resume", "discard", "stop", "steer", "cancel", "edit", "move", "promote", "fork", "feedback"):
+    if action not in (
+        "state",
+        "submit",
+        "clear",
+        "resume",
+        "discard",
+        "stop",
+        "steer",
+        "cancel",
+        "edit",
+        "move",
+        "promote",
+        "fork",
+        "feedback",
+        "retry_file",
+    ):
         raise ValueError("未知操作")
     if entry not in ("test", "platform") or type(target_id) is not int or not 0 < target_id < 2**63:
         raise ValueError("无效的智能体或渠道")
@@ -348,7 +364,11 @@ def handle_command(actor, identity, command):
     scope = {"owner_id": actor.pk, "team_id": team_id, "entry": entry, "target_id": target_id}
     queues = ConversationQueue.objects.filter(**scope)
     extra = {}
-    if action == "state":
+    if action == "retry_file":
+        queue = queues.get(session_id=session_id)
+        skill, _ = authorize_run(actor, team_id, include_children, entry, target_id, session_id, {})
+        retry_file(queue, actor, include_children, skill, _uuid(command.get("run_id")), command.get("version"))
+    elif action == "state":
         queue = queues.filter(session_id=session_id).first() if session_id else queues.order_by("-updated_at").first()
         authorize_run(actor, team_id, include_children, entry, target_id, queue.session_id if queue else session_id, {})
     else:
@@ -395,6 +415,7 @@ def state(queue, session_id, after, include_children):
         active = next((row for row in rows if row.status == Status.QUEUED and row.priority), None)
         active = active or next((row for row in rows if row.status == Status.QUEUED), None)
     turns, instructions = [], []
+    deliveries = delivery_states(rows, include_children)
     for row in rows:
         turns.append(
             {
@@ -413,6 +434,7 @@ def state(queue, session_id, after, include_children):
                 "assistant_message_id": row.assistant_message_id,
                 "user_message_id": row.user_message_id,
                 **row.choice,
+                **({"file_delivery": deliveries[row.pk]} if row.pk in deliveries else {}),
             }
         )
         for item in row.instructions.all():
