@@ -4,7 +4,7 @@ import pytest
 
 
 def _kb(wiki_factory, schema="# schema"):
-    return wiki_factory.knowledge_base(name="kb", team=[1], introduction=schema)
+    return wiki_factory.bootstrapped_knowledge_base(name="kb", team=[1], introduction=schema)
 
 
 def _material(wiki_factory, kb, name="m"):
@@ -17,14 +17,10 @@ def _material(wiki_factory, kb, name="m"):
     )
 
 
-def _page(wiki_factory, kb, title, contribution):
-    return wiki_factory.page(
-        knowledge_base=kb,
-        page_type="concept",
-        title=title,
-        body="old",
-        contribution=contribution,
-    )
+def _page(kb, title, contribution):
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+
+    return create_manual_page(kb, "concept", title, body="old", contribution=contribution)
 
 
 @pytest.mark.django_db
@@ -34,8 +30,8 @@ def test_rebuild_archives_ai_keeps_human_and_regenerates(wiki_factory):
 
     kb = _kb(wiki_factory)
     mat = _material(wiki_factory, kb)
-    ai_page = _page(wiki_factory, kb, "OldAI", "ai")
-    human_page = _page(wiki_factory, kb, "Human", "mixed")
+    ai_page = _page(kb, "OldAI", "ai")
+    human_page = _page(kb, "Human", "mixed")
 
     build = rebuild_knowledge_base(kb, generator=lambda m: [{"page_type": "concept", "title": f"New-{m.name}", "tags": [], "body": "fresh"}])
 
@@ -56,7 +52,7 @@ def test_rebuild_with_no_generated_pages(wiki_factory):
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb)
-    _page(wiki_factory, kb, "AI", "ai")
+    _page(kb, "AI", "ai")
 
     build = rebuild_knowledge_base(kb, generator=lambda m: [])
     assert build.counts["new"] == 0 and build.counts["archived"] == 1
@@ -193,7 +189,7 @@ def test_rebuild_traces_pending_review_and_skips_titleless_page_data(wiki_factor
     from apps.opspilot.services.wiki.rebuild_service import rebuild_knowledge_base
 
     kb = _kb(wiki_factory)
-    _page(wiki_factory, kb, "人工页面", "mixed")
+    _page(kb, "人工页面", "mixed")
     _material(wiki_factory, kb, "first")
     _material(wiki_factory, kb, "second")
 
@@ -416,7 +412,7 @@ def test_rebuild_conflict_has_real_candidate_and_full_context_without_schema_che
     kb = _kb(wiki_factory)
     material_a, version_a = _versioned_rebuild_material(wiki_factory, kb, "A", "hash-a")
     material_b, version_b = _versioned_rebuild_material(wiki_factory, kb, "B", "hash-b")
-    page = _page(wiki_factory, kb, "共享知识", "mixed")
+    page = _page(kb, "共享知识", "mixed")
     PageEvidence.objects.create(
         page=page,
         material=material_a,
@@ -468,7 +464,7 @@ def test_rebuild_replays_prior_conflict_and_preserves_decision_trace(wiki_factor
     kb = _kb(wiki_factory)
     material_a, version_a = _versioned_rebuild_material(wiki_factory, kb, "A", "hash-a")
     material_b, _version_b = _versioned_rebuild_material(wiki_factory, kb, "B", "hash-b")
-    page = _page(wiki_factory, kb, "共享知识", "human")
+    page = _page(kb, "共享知识", "human")
     page.current_version.body = "knowledge-a"
     page.current_version.save(update_fields=["body", "updated_at"])
     PageEvidence.objects.create(
@@ -539,8 +535,8 @@ def test_rebuild_archived_pages_clear_relations_and_vectors(wiki_factory):
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
-    archived_page = _page(wiki_factory, kb, "OldAI", "ai")
-    active_page = _page(wiki_factory, kb, "Human", "human")
+    archived_page = _page(kb, "OldAI", "ai")
+    active_page = _page(kb, "Human", "human")
     archived_version = archived_page.current_version
     archived_version.embedding = [0.1, 0.2]
     archived_version.save(update_fields=["embedding", "updated_at"])
@@ -598,8 +594,8 @@ def test_rebuild_preserves_all_state_title_identity_after_archive(wiki_factory, 
     }
     kb.save(update_fields=["generation_rules", "updated_at"])
     _material(wiki_factory, kb, "source")
-    original_target = _page(wiki_factory, kb, "配置平台", "ai")
-    original_source = _page(wiki_factory, kb, "CMDB", "ai")
+    original_target = _page(kb, "配置平台", "ai")
+    original_source = _page(kb, "CMDB", "ai")
     original_check = ensure_check(
         kb,
         "duplicate",
@@ -635,9 +631,9 @@ def test_rebuild_preserves_all_state_title_identity_after_archive(wiki_factory, 
     assert "rules_revoked" not in build.inputs
 
     with pytest.raises(PageServiceError) as target_conflict:
-        _page(wiki_factory, kb, "配置平台", "ai")
+        _page(kb, "配置平台", "ai")
     with pytest.raises(PageServiceError) as source_conflict:
-        _page(wiki_factory, kb, "CMDB", "ai")
+        _page(kb, "CMDB", "ai")
     assert target_conflict.value.code == "page_title_conflict"
     assert source_conflict.value.code == "page_title_conflict"
     assert target_conflict.value.details["conflict_page_id"] == original_target.id
@@ -654,7 +650,7 @@ def test_rebuild_unchanged_adds_frozen_evidence_with_locator_idempotently(wiki_f
     kb = _kb(wiki_factory)
     material_a, version_a = _versioned_rebuild_material(wiki_factory, kb, "A", "hash-a")
     material_b, version_b = _versioned_rebuild_material(wiki_factory, kb, "B", "hash-b")
-    page = _page(wiki_factory, kb, "SharedSame", "mixed")
+    page = _page(kb, "SharedSame", "mixed")
     page.current_version.body = "same body"
     page.current_version.save(update_fields=["body", "updated_at"])
     PageEvidence.objects.create(
@@ -703,7 +699,7 @@ def test_rebuild_generator_failure_keeps_old_pages_and_persists_failed_record(wi
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "first")
     _material(wiki_factory, kb, "second")
-    old_page = _page(wiki_factory, kb, "OldAI", "ai")
+    old_page = _page(kb, "OldAI", "ai")
     generated_for = []
 
     def generator(material):
@@ -773,7 +769,7 @@ def test_rebuild_aborts_safely_when_context_changes_after_prepare(
                 "updated_at",
             ]
         )
-    old_page = _page(wiki_factory, kb, "OldAI", "ai")
+    old_page = _page(kb, "OldAI", "ai")
 
     def mutate_material_then_lock(*args, **kwargs):
         live_material = Material.objects.get(pk=material.pk)
@@ -835,7 +831,7 @@ def test_rebuild_core_apply_failure_rolls_back_all_page_changes_but_keeps_failed
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
-    old_page = _page(wiki_factory, kb, "OldAI", "ai")
+    old_page = _page(kb, "OldAI", "ai")
     kb.refresh_from_db()
     active_id = kb.active_generation_id
     create_page = generation_rebuild_service.stage_ai_page
@@ -887,7 +883,7 @@ def test_rebuild_cascade_exception_keeps_core_commit_and_records_retryable_parti
 
     kb = _kb(wiki_factory)
     _material(wiki_factory, kb, "source")
-    old_page = _page(wiki_factory, kb, "OldAI", "ai")
+    old_page = _page(kb, "OldAI", "ai")
     monkeypatch.setattr(
         "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cascade exploded")),

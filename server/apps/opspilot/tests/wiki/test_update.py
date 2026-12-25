@@ -6,25 +6,21 @@ from apps.opspilot.services.wiki.wiki_budget_service import new_material_call_bu
 
 
 def _kb():
-    from apps.opspilot.models import WikiKnowledgeBase
+    from apps.opspilot.tests.wiki.factories import WikiFactory
 
-    return WikiKnowledgeBase.objects.create(name="kb", team=[1])
+    return WikiFactory().bootstrapped_knowledge_base(name="kb", team=[1])
 
 
 def _material(kb):
-    from apps.opspilot.models import Material
+    from apps.opspilot.tests.wiki.factories import WikiFactory
 
-    return Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="new facts")
+    return WikiFactory().ready_material(knowledge_base=kb, name="m", text_content="new facts")
 
 
 def _page(kb, title, contribution, body="old"):
-    from apps.opspilot.models import KnowledgePage, PageVersion
+    from apps.opspilot.services.wiki.page_service import create_manual_page
 
-    page = KnowledgePage.objects.create(knowledge_base=kb, page_type="concept", title=title, contribution=contribution)
-    v = PageVersion.objects.create(page=page, no=1, body=body, change_type="ai_create", is_current=True)
-    page.current_version = v
-    page.save(update_fields=["current_version"])
-    return page
+    return create_manual_page(kb, "concept", title, body=body, contribution=contribution)
 
 
 @pytest.mark.django_db
