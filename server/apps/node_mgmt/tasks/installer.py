@@ -240,9 +240,32 @@ def _consume_installer_stream(node_obj, result_queue, stop_event, event_handler=
             event_handler(line)
 
 
+def _preserve_module_push_fields(node_obj, result):
+    """Keep unconsumed module-push intent when an installer write uses a stale result snapshot."""
+    if not isinstance(result, dict):
+        result = {}
+    node_id = getattr(node_obj, "id", None)
+    if not node_id:
+        return result
+    latest = ControllerTaskNode.objects.filter(id=node_id).values_list("result", flat=True).first() or {}
+    if not isinstance(latest, dict):
+        return result
+    if latest.get(InstallerConstants.MODULE_PUSH_CONSUMED_KEY):
+        result.setdefault(InstallerConstants.MODULE_PUSH_CONSUMED_KEY, latest[InstallerConstants.MODULE_PUSH_CONSUMED_KEY])
+        return result
+    for key in (
+        InstallerConstants.MODULE_PUSH_TARGETS_KEY,
+        InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY,
+    ):
+        if key in latest and key not in result:
+            result[key] = latest[key]
+    return result
+
+
 def _add_steps(node_obj, step_items):
     result = node_obj.result or {}
     append_steps(result, clone_steps(step_items, timestamp=_aware_now_iso()))
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["result"])
 
@@ -304,6 +327,7 @@ def _add_step(node_obj, action, status, message, timestamp=None, details=None):
         timestamp=timestamp or _aware_now_iso(),
         details=details,
     )
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["result"])
     return step
@@ -329,6 +353,7 @@ def _update_step_status(node_obj, status, message, details=None):
         details=details,
         timestamp=_aware_now_iso(),
     ):
+        result = _preserve_module_push_fields(node_obj, result)
         node_obj.result = result
         node_obj.save(update_fields=["result"])
 
@@ -343,6 +368,7 @@ def _update_step_status_by_action(node_obj, action, status, message, details=Non
         details=details,
         timestamp=_aware_now_iso(),
     ):
+        result = _preserve_module_push_fields(node_obj, result)
         node_obj.result = result
         node_obj.save(update_fields=["result"])
         return True
@@ -359,6 +385,7 @@ def _advance_step(node_obj, status, message, details=None, next_steps=None):
         next_steps=next_steps,
         timestamp=_aware_now_iso(),
     )
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["result"])
 
@@ -370,6 +397,7 @@ def _batch_add_step(nodes, action, status, message, timestamp=None, details=None
     for node_obj in nodes:
         result = node_obj.result or {}
         append_step(result, action, status, message, timestamp=ts, details=details)
+        result = _preserve_module_push_fields(node_obj, result)
         node_obj.result = result
         node_obj.save(update_fields=["result"])
 
@@ -386,6 +414,7 @@ def _batch_advance_step(nodes, status, message, details=None, next_steps=None):
             next_steps=next_steps,
             timestamp=timestamp,
         )
+        result = _preserve_module_push_fields(node_obj, result)
         node_obj.result = result
         node_obj.save(update_fields=["result"])
 
@@ -401,6 +430,7 @@ def _batch_update_step_status(nodes, status, message, details=None):
             details=details,
             timestamp=_aware_now_iso(),
         ):
+            result = _preserve_module_push_fields(node_obj, result)
             node_obj.result = result
             node_obj.save(update_fields=["result"])
 
@@ -417,6 +447,7 @@ def _save_node_result(node_obj, overall_status, final_message):
     result[InstallerConstants.EXECUTION_PHASE_KEY] = InstallerConstants.EXECUTION_PHASE_FINISHED
     result["installer_progress"] = summarize_installer_progress(result)
     node_obj.status = "success" if result["overall_status"] == InstallerConstants.OVERALL_STATUS_SUCCESS else "error"
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["status", "result"])
 
@@ -431,6 +462,7 @@ def _save_node_pending_connectivity(node_obj, final_message):
     result[InstallerConstants.EXECUTION_PHASE_KEY] = InstallerConstants.EXECUTION_PHASE_CONNECTIVITY_WAITING
     result["installer_progress"] = summarize_installer_progress(result)
     node_obj.status = InstallerConstants.STEP_STATUS_RUNNING
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["status", "result"])
 
@@ -440,6 +472,7 @@ def _save_node_pending_connectivity(node_obj, final_message):
         result[InstallerConstants.CONNECTIVITY_OBSERVED_KEY] = True
         result[InstallerConstants.CONNECTIVITY_OBSERVED_NODE_ID_KEY] = observation.get("connectivity_observed_node_id")
         result[InstallerConstants.CONNECTIVITY_OBSERVED_AT_KEY] = observed_at.isoformat()
+        result = _preserve_module_push_fields(node_obj, result)
         node_obj.result = result
         node_obj.save(update_fields=["result"])
 
@@ -458,6 +491,7 @@ def _save_node_pending_connectivity(node_obj, final_message):
 def _refresh_installer_progress(node_obj):
     result = node_obj.result or {}
     result["installer_progress"] = summarize_installer_progress(result)
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["result"])
 
@@ -487,6 +521,7 @@ def _finalize_non_connectivity_running_steps(node_obj, message="Installer bootst
 
     result["steps"] = steps
     result["installer_progress"] = summarize_installer_progress(result)
+    result = _preserve_module_push_fields(node_obj, result)
     node_obj.result = result
     node_obj.save(update_fields=["result"])
     return True
@@ -561,7 +596,7 @@ def _dispatch_or_finalize_controller_task(task_id: int):
         if not task_obj or task_obj.type != "install":
             return
 
-        task_nodes = list(ControllerTaskNode.objects.filter(task_id=task_id).order_by("id"))
+        task_nodes = list(ControllerTaskNode.objects.select_for_update().filter(task_id=task_id).order_by("id"))
         bootstrap_running_count = sum(
             1
             for node in task_nodes
@@ -576,8 +611,9 @@ def _dispatch_or_finalize_controller_task(task_id: int):
         )
 
         for node_obj in waiting_nodes[:available_slots]:
+            node_obj.refresh_from_db()
             attempt = _get_execution_attempt(node_obj)
-            result = node_obj.result or {}
+            result = dict(node_obj.result or {})
             result[InstallerConstants.EXECUTION_PHASE_KEY] = InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING
             result[InstallerConstants.EXECUTION_ATTEMPT_KEY] = attempt
             result[InstallerConstants.EXECUTION_DEADLINE_UNIX_KEY] = int(time.time()) + CONTROLLER_INSTALL_TASK_TIMEOUT_SECONDS
@@ -834,6 +870,7 @@ def install_controller_on_nodes(  # noqa: C901
             result = node_obj.result or {}
             install_node_id = result.get(InstallerConstants.INSTALL_NODE_ID_KEY) or uuid.uuid4().hex
             result[InstallerConstants.INSTALL_NODE_ID_KEY] = install_node_id
+            result = _preserve_module_push_fields(node_obj, result)
             node_obj.result = result
             node_obj.save(update_fields=["result"])
 
@@ -1284,6 +1321,25 @@ def timeout_controller_install_task(task_id, expected_attempt=1, task_node_ids=N
     _dispatch_or_finalize_controller_task(task_id)
 
 
+def _build_retry_controller_result(previous_result, next_attempt):
+    previous_result = previous_result or {}
+    result = {
+        InstallerConstants.EXECUTION_ATTEMPT_KEY: next_attempt,
+    }
+    install_node_id = previous_result.get(InstallerConstants.INSTALL_NODE_ID_KEY)
+    if install_node_id:
+        result[InstallerConstants.INSTALL_NODE_ID_KEY] = install_node_id
+    if previous_result.get(InstallerConstants.MODULE_PUSH_CONSUMED_KEY):
+        return result
+    push_targets = previous_result.get(InstallerConstants.MODULE_PUSH_TARGETS_KEY)
+    actor_scope = previous_result.get(InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY)
+    if push_targets:
+        result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] = push_targets
+    if actor_scope:
+        result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY] = actor_scope
+    return result
+
+
 @shared_task
 def retry_controller(
     task_id,
@@ -1381,16 +1437,10 @@ def retry_controller(
 
     for retry_node in retry_nodes:
         next_attempt = _get_execution_attempt(retry_node) + 1
-        previous_result = retry_node.result or {}
         retry_node.status = InstallerConstants.STEP_STATUS_WAITING
         retry_node.connectivity_observed_at = None
         retry_node.connectivity_observed_node_id = ""
-        retry_node.result = {
-            InstallerConstants.EXECUTION_ATTEMPT_KEY: next_attempt,
-        }
-        install_node_id = previous_result.get(InstallerConstants.INSTALL_NODE_ID_KEY)
-        if install_node_id:
-            retry_node.result[InstallerConstants.INSTALL_NODE_ID_KEY] = install_node_id
+        retry_node.result = _build_retry_controller_result(retry_node.result, next_attempt)
         retry_node.save(
             update_fields=[
                 "status",

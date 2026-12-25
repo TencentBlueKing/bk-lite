@@ -139,14 +139,15 @@ class ModulePushService:
             if node_ids:
                 row_match |= Q(node_id__in=node_ids)
             match &= row_match
-        for task_node in ControllerTaskNode.objects.filter(match):
-            result = dict(task_node.result or {})
-            if result.get(InstallerConstants.MODULE_PUSH_CONSUMED_KEY):
-                continue
-            result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] = payload["targets"]
-            result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY] = ingest_auth_kwargs(payload)
-            task_node.result = result
-            task_node.save(update_fields=["result"])
+        with transaction.atomic():
+            for task_node in ControllerTaskNode.objects.select_for_update().filter(match).order_by("id"):
+                result = dict(task_node.result or {})
+                if result.get(InstallerConstants.MODULE_PUSH_CONSUMED_KEY):
+                    continue
+                result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] = payload["targets"]
+                result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY] = ingest_auth_kwargs(payload)
+                task_node.result = result
+                task_node.save(update_fields=["result"])
 
     @classmethod
     def _pop_intent_payload(cls, cloud_region_id, ip: str, node_id: str) -> dict[str, Any] | None:

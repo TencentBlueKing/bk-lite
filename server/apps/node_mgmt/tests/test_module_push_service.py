@@ -370,6 +370,48 @@ def test_consume_deferred_push_from_install_task_result_when_cache_empty(mocker,
     assert ModulePushService.consume_deferred_push_for_node(node) is None
 
 
+@pytest.mark.django_db
+def test_stamp_install_task_intent_keeps_execution_phase(node):
+    from apps.node_mgmt.constants.installer import InstallerConstants
+    from apps.node_mgmt.models.installer import ControllerTask, ControllerTaskNode
+    from apps.node_mgmt.services.module_push import ModulePushService
+
+    task = ControllerTask.objects.create(
+        cloud_region=node.cloud_region,
+        type="install",
+        status="running",
+        package_version_id=1,
+    )
+    task_node = ControllerTaskNode.objects.create(
+        task=task,
+        ip="10.0.0.91",
+        node_name="stamp-keep-phase",
+        os="linux",
+        port=22,
+        username="root",
+        password="x",
+        status="running",
+        result={
+            InstallerConstants.EXECUTION_PHASE_KEY: InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING,
+            InstallerConstants.EXECUTION_ATTEMPT_KEY: 1,
+            "steps": [{"action": "run", "status": "running"}],
+        },
+    )
+
+    ModulePushService._stamp_install_task_intent(
+        task.id,
+        [{"ip": "10.0.0.91"}],
+        {"targets": ["cmdb", "monitor"], "allowed_org_ids": [1], "operator": "alice"},
+    )
+
+    task_node.refresh_from_db()
+    assert task_node.result[InstallerConstants.EXECUTION_PHASE_KEY] == InstallerConstants.EXECUTION_PHASE_BOOTSTRAP_RUNNING
+    assert task_node.result[InstallerConstants.EXECUTION_ATTEMPT_KEY] == 1
+    assert task_node.result["steps"] == [{"action": "run", "status": "running"}]
+    assert task_node.result[InstallerConstants.MODULE_PUSH_TARGETS_KEY] == ["cmdb", "monitor"]
+    assert task_node.result[InstallerConstants.MODULE_PUSH_ACTOR_SCOPE_KEY]["operator"] == "alice"
+
+
 def test_remember_deferred_push_log_template_and_params(caplog, node):
     import logging
 
