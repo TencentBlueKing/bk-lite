@@ -21,6 +21,10 @@ _CREDENTIAL_INPUT_KEYS = ("credential_source", "vault_credential_id", "vault_var
 _CLIENT_VAULT_KEYS = ("vault_actor_context", "vault_applied_version", "vault_sync_error", "vault_synced_at")
 _CONTENT_MASK_KEYS = {"community", "auth_password", "priv_password"}
 _REDACTED = "***"
+_SNMP_ENV_PLACEHOLDERS = {
+    "auth_password": "AUTH_PASSWORD",
+    "priv_password": "PRIV_PASSWORD",
+}
 
 
 class _ApplyWriteError(Exception):
@@ -163,6 +167,8 @@ def apply_vault_credential(credential_id, instance_id, monitor_plugin_id, *, tri
                     return "success"
                 applied = min(int(row.vault_applied_version or 0) for row in locked)
                 if int(remote_version) <= applied:
+                    if _repair_redacted_snmp_content(locked):
+                        return "success"
                     return "skipped"
             except Exception as exc:
                 raise _ApplyWriteError(stage, exc) from exc
@@ -598,6 +604,11 @@ def _write_unified_edit(locked, child_info, base_info, credential, actor_context
         content_by_config[str(config_id)] = (
             info.get("content") if isinstance(info.get("content"), dict) else dict(raw["content"].get(str(config_id)) or {})
         )
+        content_by_config[str(config_id)] = restore_redacted_content_secrets(
+            config_id,
+            content_by_config[str(config_id)],
+            raw["content"].get(str(config_id)) or {},
+        )
         if not row.is_child and isinstance(content_by_config[str(config_id)], dict):
             pass
     targets = [target for target in managed_storage_targets(binding, locked) if str(target.get("config_id")) in env_by_config]
@@ -616,6 +627,8 @@ def _write_unified_edit(locked, child_info, base_info, credential, actor_context
     final_env = {}
     for config_id, row in ((item_id, by_id[item_id]) for item_id in submitted):
         content = content_by_config.get(str(config_id)) or {}
+        if content_has_redacted_secret(content):
+            raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
         env_config = env_by_config.get(str(config_id)) or {}
         if row.is_child:
             text, env_config = prepare_child_content_for_write(row, content, env_config)
@@ -847,6 +860,15 @@ def _apply_resolved_values(rows, binding, variant, resolved):
     raw = _read_config_payload([row.id for row in rows])
     writes = to_storage_writes(resolved, variant, binding, rows, encode=True)
     envs, contents = apply_storage_writes(raw["env"], raw["content"], writes)
+    for row in rows:
+        config_id = str(row.id)
+        contents[config_id] = restore_redacted_content_secrets(
+            config_id,
+            contents.get(config_id) or {},
+            raw["content"].get(config_id) or {},
+        )
+        if content_has_redacted_secret(contents[config_id]):
+            raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
     node_mgmt = local_node_mgmt()
     for row in rows:
         config_id = str(row.id)
@@ -976,6 +998,77 @@ def _write_node_maps(configs, envs, contents, serialized, node_mgmt, *, file_typ
             node_mgmt.update_child_config_content(row.id, rendered, env_config, replace_env=True)
         else:
             node_mgmt.update_config_content(row.id, rendered, env_config, replace_env=True)
+
+
+def _snmp_secret_placeholder(key, config_id):
+    env_name = _SNMP_ENV_PLACEHOLDERS.get(str(key).lower())
+    if not env_name:
+        return None
+    return "${%s__%s}" % (env_name, str(config_id).upper())
+
+
+def restore_redacted_content_secrets(config_id, submitted, raw):
+    return _restore_redacted_node(submitted, raw, config_id)
+
+
+def _restore_redacted_node(submitted, raw, config_id):
+    if isinstance(submitted, dict):
+        raw_dict = raw if isinstance(raw, dict) else {}
+        restored = {}
+        for key, item in submitted.items():
+            raw_item = raw_dict.get(key)
+            if str(key).lower() in _CONTENT_MASK_KEYS and item == _REDACTED:
+                if raw_item not in (None, "", _REDACTED):
+                    restored[key] = raw_item
+                else:
+                    placeholder = _snmp_secret_placeholder(key, config_id)
+                    restored[key] = placeholder if placeholder else item
+            else:
+                restored[key] = _restore_redacted_node(item, raw_item, config_id)
+        return restored
+    if isinstance(submitted, list):
+        raw_list = raw if isinstance(raw, list) else []
+        return [
+            _restore_redacted_node(item, raw_list[index] if index < len(raw_list) else None, config_id)
+            for index, item in enumerate(submitted)
+        ]
+    return submitted
+
+
+def content_has_redacted_secret(content):
+    if isinstance(content, dict):
+        for key, item in content.items():
+            if str(key).lower() in _CONTENT_MASK_KEYS and item == _REDACTED:
+                return True
+            if content_has_redacted_secret(item):
+                return True
+        return False
+    if isinstance(content, list):
+        return any(content_has_redacted_secret(item) for item in content)
+    return False
+
+
+def _repair_redacted_snmp_content(rows):
+    raw = _read_config_payload([row.id for row in rows])
+    repaired = False
+    node_mgmt = local_node_mgmt()
+    for row in rows:
+        config_id = str(row.id)
+        content = raw["content"].get(config_id) or {}
+        if not content_has_redacted_secret(content):
+            continue
+        restored = restore_redacted_content_secrets(config_id, content, content)
+        if content_has_redacted_secret(restored):
+            raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
+        env_config = raw["env"].get(config_id) or {}
+        if row.is_child:
+            rendered, env_config = prepare_child_content_for_write(row, restored, env_config)
+            node_mgmt.update_child_config_content(row.id, rendered, env_config, replace_env=True)
+        else:
+            rendered, env_config = prepare_base_content_for_write(row, restored, env_config)
+            node_mgmt.update_config_content(row.id, rendered, env_config, replace_env=True)
+        repaired = True
+    return repaired
 
 
 def _mask_vault_content(content, *, is_base):
