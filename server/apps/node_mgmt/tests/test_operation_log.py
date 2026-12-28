@@ -631,16 +631,16 @@ def create_package(monkeypatch):
     monkeypatch.setattr(
         package_view.PackageService,
         "validate_package",
-        staticmethod(lambda *args, **kwargs: (True, "", {"version": "1.2.3", "name_without_version": "telegraf.tar.gz"})),
+        staticmethod(lambda *args, **kwargs: (True, "", {"version": "1.2.3", "name_without_version": "fusion-collectors.tar.gz"})),
     )
     monkeypatch.setattr(package_view.PackageService, "upload_file", staticmethod(_upload))
     request = factory.post(
         "/package/",
         {
-            "file": SimpleUploadedFile("telegraf-1.2.3.tar.gz", FILE_SENTINEL),
-            "type": "collector",
+            "file": SimpleUploadedFile("fusion-collectors-1.2.3.tar.gz", FILE_SENTINEL),
+            "type": "controller",
             "os": "linux",
-            "object": "telegraf",
+            "object": "fusion-collectors",
         },
         format="multipart",
     )
