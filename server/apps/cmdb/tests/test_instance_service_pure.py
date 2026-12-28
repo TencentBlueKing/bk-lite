@@ -4,8 +4,11 @@
 """
 
 from types import SimpleNamespace
+from unittest.mock import patch
 
+from apps.cmdb.constants.constants import VIEW
 from apps.cmdb.services.instance import InstanceManage as IM
+from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 
 # --------------------------------------------------------------------------
 # _collect_topology_node_ids / _prune_topology_node
@@ -87,6 +90,134 @@ def test_build_format_permission_dict_empty():
     pmap = {4: {"inst_names": []}}
     out = IM._build_format_permission_dict(pmap)
     assert out[4] == []
+
+
+def test_module_auditor_instance_list_is_read_only_within_authorized_teams():
+    user = SimpleNamespace(roles=["cmdb--module_auditor"])
+    with patch.object(CmdbRulesFormatUtil, "get_authorized_team_ids", return_value=[2, "3"]):
+        rows = CmdbRulesFormatUtil.format_user_context_permissions(user, 2, True, "host")
+
+    assert IM._build_format_permission_dict(rows) == {2: [], 3: []}
+    permissions = CmdbRulesFormatUtil.format_organizations_instances_map(rows)
+    assert {team: row["permission"] for team, row in permissions.items()} == {2: {VIEW}, 3: {VIEW}}
+
+
+def test_build_format_permission_dict_keeps_condition_group():
+    pmap = {
+        4: {
+            "inst_names": ["uuid-1"],
+            "condition_grants": [
+                {
+                    "query_list": [
+                        {"field": "os_type", "type": "str=", "value": "Linux"},
+                        {"field": "env", "type": "str=", "value": "prod"},
+                    ]
+                }
+            ],
+        }
+    }
+    out = IM._build_format_permission_dict(pmap)
+    assert out[4][0]["field"] == "inst_uuid"
+    assert out[4][1]["type"] == "group"
+    assert out[4][1]["op"] == "AND"
+    assert len(out[4][1]["query_list"]) == 2
+
+
+def test_build_format_permission_dict_all_grant_ignores_condition_sibling():
+    pmap = {
+        4: {
+            "inst_names": [],
+            "permission_instances_map": {},
+            "team_permission": ["View"],
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["Operate"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    out = IM._build_format_permission_dict(pmap, creator="alice")
+    assert out[4] == []
+
+
+def test_build_format_permission_dict_condition_only_keeps_creator():
+    pmap = {
+        4: {
+            "inst_names": [],
+            "condition_grants": [
+                {
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    out = IM._build_format_permission_dict(pmap, creator="alice")
+    assert any(q.get("type") == "group" for q in out[4])
+    assert any(q.get("field") == "_creator" for q in out[4])
+    assert not any(q.get("field") == "inst_uuid" for q in out[4])
+
+
+class _FakePermissionGraph:
+    ENABLE_PARAMETERIZATION = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def format_search_params(self, query_list, param_type="AND", param_collector=None):
+        tokens = []
+        for item in query_list:
+            if item.get("field") == "organization":
+                tokens.append(f"org={item['value']}")
+            elif item.get("field") == "inst_uuid":
+                tokens.append("inst_uuid")
+            elif item.get("field") == "_creator":
+                tokens.append("_creator")
+            elif item.get("type") == "group":
+                tokens.append("group")
+        joiner = f" {param_type} "
+        return f"({joiner.join(tokens)})" if tokens else "", {}
+
+
+def test_build_permission_params_condition_only_does_not_use_org_wide_branch():
+    pmap = {
+        4: {
+            "inst_names": [],
+            "condition_grants": [
+                {
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    with patch("apps.cmdb.services.instance.GraphClient", return_value=_FakePermissionGraph()):
+        params, _ = IM._build_permission_params(pmap, creator="alice")
+    assert "AND" in params
+    assert "group" in params
+    assert "_creator" in params
+    assert params.strip() != "(org=[4])"
+    assert "org=[4]" in params
+
+
+def test_build_permission_params_all_grant_stays_org_wide_with_condition_sibling():
+    pmap = {
+        4: {
+            "inst_names": [],
+            "team_permission": ["View"],
+            "condition_grants": [
+                {
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    with patch("apps.cmdb.services.instance.GraphClient", return_value=_FakePermissionGraph()):
+        params, _ = IM._build_permission_params(pmap, creator="alice")
+    assert params == "(org=[4])"
 
 
 # --------------------------------------------------------------------------

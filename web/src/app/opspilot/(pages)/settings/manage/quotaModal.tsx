@@ -1,6 +1,8 @@
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState, useCallback } from 'react';
 import { Form, Input, Select, Button, InputNumber, Radio, Tooltip } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
@@ -19,15 +21,10 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
   const [targetLoading, setTargetLoading] = useState<boolean>(false);
   const { fetchGroupUsers } = useQuotaApi();
 
-  const fetchData = useCallback(async () => {
-    setTargetLoading(true);
-    try {
-      const userData = await fetchGroupUsers();
+  const fetchData = useCallback(() =>
+    runWithLoading(setTargetLoading, () => fetchGroupUsers(), (userData) => {
       setUserList(userData.map((user: any) => ({ id: user.username, name: user.username })));
-    } finally {
-      setTargetLoading(false);
-    }
-  }, [form]);
+    }), [form]);
 
   useEffect(() => {
     if (visible && targetType === 'user' && userList.length === 0) {
@@ -94,11 +91,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
       ]}
     >
       <Form form={form} layout="vertical" name="quota_form">
-        <Form.Item
-          label={t('common.name')}
-          name="name"
-          rules={[{ required: true, message: `${t('common.inputMsg')}${t('common.name')}!` }]}
-        >
+        <Form.Item label={t('common.name')} name="name" rules={required(`${t('common.inputMsg')}${t('common.name')}!`)}>
           <Input placeholder={`${t('common.inputMsg')}${t('common.name')}`} />
         </Form.Item>
         <Form.Item label={t('settings.manageQuota.form.target')} required>
@@ -106,7 +99,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
             <Form.Item
               name="targetType"
               noStyle
-              rules={[{ required: true, message: `${t('common.selectMsg')}${t('settings.manageQuota.form.target')}` }]}
+              rules={required(`${t('common.selectMsg')}${t('settings.manageQuota.form.target')}`)}
             >
               <Select className="w-[30%]" onChange={handleTargetTypeChange}>
                 <Option value="user">User</Option>
@@ -116,7 +109,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
             <Form.Item
               name="targetList"
               noStyle
-              rules={[{ required: true, message: `${t('common.selectMsg')}${t('settings.manageQuota.form.target')}` }]}
+              rules={required(`${t('common.selectMsg')}${t('settings.manageQuota.form.target')}`)}
             >
               {targetType === 'user' ? (
                 <Select
@@ -142,10 +135,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
             </Form.Item>
           </Input.Group>
         </Form.Item>
-        <Form.Item
-          label={t('settings.manageQuota.form.rule')}
-          name="rule"
-          rules={[{ required: true, message: `${t('common.selectMsg')}` }]}>
+        <Form.Item label={t('settings.manageQuota.form.rule')} name="rule" rules={required(`${t('common.selectMsg')}`)}>
           <Radio.Group
             disabled={targetType === 'user'}
             onChange={(e) => {
@@ -169,7 +159,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
         <Form.Item
           label={t('settings.manageQuota.form.bot')}
           name="bots"
-          rules={[{ required: true, message: `${t('common.inputMsg')}${t('settings.manageQuota.form.bot')}` }]}
+          rules={required(`${t('common.inputMsg')}${t('settings.manageQuota.form.bot')}`)}
         >
           <InputNumber
             min={0}
@@ -179,7 +169,7 @@ const QuotaModal: React.FC<QuotaModalProps> = ({ visible, onConfirm, onCancel, m
         <Form.Item
           label={t('settings.manageQuota.form.skill')}
           name="skills"
-          rules={[{ required: true, message: `${t('common.inputMsg')}${t('settings.manageQuota.form.skill')}` }]}
+          rules={required(`${t('common.inputMsg')}${t('settings.manageQuota.form.skill')}`)}
         >
           <InputNumber
             min={0}

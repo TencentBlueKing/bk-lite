@@ -1,6 +1,7 @@
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
-import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select } from 'antd';
+import { Form, Button, Collapse, Descriptions, message, Popover, Select } from 'antd';
 import {
   deepClone,
   getFieldItem,
@@ -32,7 +33,8 @@ import {
   SwapOutlined,
 } from '@ant-design/icons';
 import { useInstanceApi } from '@/app/cmdb/api';
-import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { isCloudRegionAttr, isModelCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -44,7 +46,7 @@ import {
   canOpenMonitorLink,
   resolveMonitorLinkMessage,
 } from '@/app/cmdb/utils/systemLinkage';
-import MonitorBindModal from './MonitorBindModal';
+import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import InstUuidCopy from '../../instUuidCopy';
 import { HandledRequestError } from '@/utils/request';
 import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
@@ -363,25 +365,18 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                     className="mb-0 w-full"
                   >
                     <>
-                      {(
-                        (item.attr_id === 'cloud' && modelId === 'host') ||
-                        (item.attr_id === 'cloud_id' && modelId === 'subnet')
-                      ) ? (
+                      {isModelCloudRegionAttr(modelId, item.attr_id) ? (
                         <Select placeholder={t('common.selectTip')}>
-                          {cloudOptions.map((opt) => (
-                            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-                              {opt.proxy_name}
-                            </Select.Option>
-                          ))}
+                          {cloudRegionOptions(cloudOptions)}
                         </Select>
-                        ) : (
-                          getFieldItem({
-                            fieldItem: item,
-                            userList,
-                            isEdit: true,
-                            modelId,
-                          })
-                        )}
+                      ) : (
+                        getFieldItem({
+                          fieldItem: item,
+                          userList,
+                          isEdit: true,
+                          modelId,
+                        })
+                      )}
                     </>
                   </Form.Item>
                 ) : (
@@ -640,11 +635,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
   const showUnbind = canOperateMonitor && isMonitorLinked;
 
   const handleUnbindMonitor = () => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('Model.systemLinkageUnbindConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setIsUnbindingMonitor(true);
         try {
@@ -669,75 +661,78 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
 
   return (
     <div>
-      {hasEditableField && !readOnly && (
-        <div className="mb-2 flex flex-wrap items-center justify-end gap-2">
-          {isBatchEdit ? (
-            <>
-              <span className="text-[12px] text-[var(--color-text-3)]">
-                {t('OperationLog.scenario')}:
-              </span>
-              <Select
-                size="small"
-                className="w-[140px]"
-                value={editScenario}
-                onChange={(val) => setEditScenario(val)}
-                options={[
-                  {
-                    label: t('OperationLog.scenarioOpts.ordinary_attribute_change'),
-                    value: 'ordinary_attribute_change',
-                  },
-                  {
-                    label: t('OperationLog.scenarioOpts.device_lifecycle'),
-                    value: 'device_lifecycle',
-                  },
-                ]}
-              />
-              <Button
-                type="primary"
-                size="small"
-                loading={isBatchSaving}
-                onClick={handleBatchSave}
-              >
-                {t('common.save')}
-              </Button>
-              <Button size="small" onClick={handleBatchCancel}>
-                {t('common.cancel')}
-              </Button>
-            </>
-          ) : (
-            <>
-              <Button
-                size="small"
-                icon={<BellOutlined />}
-                onClick={onSubscribe}
-              >
-                {t('subscription.subscribe')}
-              </Button>
-              <PermissionWrapper
-                requiredPermissions={['Edit']}
-                instPermissions={instDetail.permission}
-              >
-                <Button
-                  size="small"
-                  icon={<EditOutlined />}
-                  onClick={() => toggleBatchEdit(true)}
-                >
-                  {t('batchEdit')}
-                </Button>
-              </PermissionWrapper>
-            </>
+      {(instUuid || (hasEditableField && !readOnly)) && (
+        <div className="mb-3 flex flex-wrap items-center gap-x-4 gap-y-2">
+          {instUuid ? (
+            <InstUuidCopy
+              value={instUuid}
+              showLabel
+              wrap
+              className="font-mono text-xs leading-4"
+            />
+          ) : null}
+          {hasEditableField && !readOnly && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
+              {isBatchEdit ? (
+                <>
+                  <span className="text-[12px] text-[var(--color-text-3)]">
+                    {t('OperationLog.scenario')}:
+                  </span>
+                  <Select
+                    size="small"
+                    className="w-[140px]"
+                    value={editScenario}
+                    onChange={(val) => setEditScenario(val)}
+                    options={[
+                      {
+                        label: t('OperationLog.scenarioOpts.ordinary_attribute_change'),
+                        value: 'ordinary_attribute_change',
+                      },
+                      {
+                        label: t('OperationLog.scenarioOpts.device_lifecycle'),
+                        value: 'device_lifecycle',
+                      },
+                    ]}
+                  />
+                  <Button
+                    type="primary"
+                    size="small"
+                    loading={isBatchSaving}
+                    onClick={handleBatchSave}
+                  >
+                    {t('common.save')}
+                  </Button>
+                  <Button size="small" onClick={handleBatchCancel}>
+                    {t('common.cancel')}
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Button
+                    size="small"
+                    icon={<BellOutlined />}
+                    onClick={onSubscribe}
+                  >
+                    {t('subscription.subscribe')}
+                  </Button>
+                  <PermissionWrapper
+                    requiredPermissions={['Edit']}
+                    instPermissions={instDetail.permission}
+                  >
+                    <Button
+                      size="small"
+                      icon={<EditOutlined />}
+                      onClick={() => toggleBatchEdit(true)}
+                    >
+                      {t('batchEdit')}
+                    </Button>
+                  </PermissionWrapper>
+                </>
+              )}
+            </div>
           )}
         </div>
       )}
-      {instUuid ? (
-        <InstUuidCopy
-          value={instUuid}
-          showLabel
-          wrap
-          className="font-mono text-xs leading-4"
-          rowClassName="mb-3"
-        />
-      ) : null}
       {displayGroups && displayGroups.length > 0 && (
         <Collapse
           bordered={false}
@@ -828,7 +823,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           <Descriptions bordered size="small" column={1} items={systemLinkageItems} />
         </section>
       )}
-      <MonitorBindModal
+      <MonitorCmdbBindModal
+        source="cmdb"
         open={bindModalOpen}
         instUuid={instUuid}
         alreadyLinked={isMonitorLinked}

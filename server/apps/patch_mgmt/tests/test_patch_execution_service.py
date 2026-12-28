@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.models import CloudRegion, Node
+from apps.node_mgmt.services.windows_remote_bootstrap import AnsibleExecutorResolver
 from apps.patch_mgmt.constants import ComplianceStatus, GovernanceTaskStatus, GovernanceTaskType, OSType, PatchTargetSource
 from apps.patch_mgmt.models import (
     BaselineRequirement,
@@ -30,7 +31,6 @@ from apps.patch_mgmt.models import (
     WindowsPatchDetail,
 )
 from apps.patch_mgmt.services import patch_execution_service as pes
-from apps.patch_mgmt.services import target_execution_route as ter
 from apps.patch_mgmt.services.offline_catalog import OfflineCatalogError
 from config.components.nats import NATS_NAMESPACE
 
@@ -586,7 +586,7 @@ def test_manual_windows_package_is_relayed_from_minio_to_nats_before_ansible_dis
 
     monkeypatch.setattr(pes, "upload_file_to_s3", upload_package, raising=False)
     monkeypatch.setattr(pes, "delete_s3_file", delete_package, raising=False)
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     staged_path = pes._stage_windows_package(target, detail, timeout=300)
@@ -939,7 +939,7 @@ def test_windows_executor_waits_for_queued_adhoc_result(monkeypatch):
                 },
             }
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
     monkeypatch.setattr(pes.time, "sleep", lambda _seconds: None)
 
@@ -982,7 +982,7 @@ def test_windows_executor_caps_adhoc_timeout_at_protocol_limit(monkeypatch):
                 },
             }
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     result = pes._execute_windows_manual(target, "Get-Date", timeout=7200)
@@ -1025,7 +1025,7 @@ def test_windows_executor_preserves_install_protocol_from_failed_ansible_envelop
                 },
             }
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     result = pes._execute_windows_manual(target, "install package", timeout=3600)
@@ -1219,7 +1219,7 @@ def test_run_reboot_manual_windows_target(monkeypatch):
             calls.append(kwargs)
             return {"exit_code": 0}
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
     pes.run_governance_task(task)
 
@@ -1529,7 +1529,7 @@ def test_run_windows_assess_keeps_missing_risk_when_another_requirement_is_unkno
         def adhoc(self, **kwargs):  # noqa: ARG002
             return {"exit_code": 0, "stdout": stdout}
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     pes.run_governance_task(task)
@@ -2015,7 +2015,7 @@ def test_run_install_windows_success_creates_reboot_task(monkeypatch):
         def delay(task_id):  # noqa: ARG004
             pass
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
     monkeypatch.setattr("apps.patch_mgmt.tasks.execute_governance_task", FakeCeleryTask)
 
@@ -2049,7 +2049,7 @@ def test_run_install_windows_without_reboot_creates_verify_only(monkeypatch):
         def delay(task_id):
             delayed_ids.append(task_id)
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
     monkeypatch.setattr("apps.patch_mgmt.tasks.execute_governance_task", FakeCeleryTask)
 
@@ -2080,7 +2080,7 @@ def test_run_install_windows_unknown_reboot_stays_pending_without_auto_reboot(mo
         def adhoc(self, **kwargs):  # noqa: ARG002
             return {"exit_code": 0, "stdout": "InstallResult=2"}
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     pes.run_governance_task(task)
@@ -2265,7 +2265,7 @@ def test_run_install_windows_failure_marks_failed_can_retry(monkeypatch):
         def adhoc(self, **kwargs):
             return {"exit_code": 0, "stdout": "InstallResult=4 RebootRequired=False"}
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     pes.run_governance_task(task)
@@ -2293,7 +2293,7 @@ def test_run_install_windows_no_matching_marks_failed_no_retry(monkeypatch):
         def adhoc(self, **kwargs):
             return {"exit_code": 0, "stdout": "No matching updates found"}
 
-    monkeypatch.setattr(ter.AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
+    monkeypatch.setattr(AnsibleExecutorResolver, "resolve", lambda cloud_region_id: "ansible-node-1")
     monkeypatch.setattr(pes, "AnsibleExecutor", lambda instance_id: FakeAnsibleExecutor())
 
     pes.run_governance_task(task)

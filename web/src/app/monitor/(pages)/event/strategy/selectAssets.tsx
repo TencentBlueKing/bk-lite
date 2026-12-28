@@ -1,5 +1,7 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   forwardRef,
@@ -8,7 +10,8 @@ import React, {
   useRef,
   useEffect,
 } from 'react';
-import { Button, Input, Tabs, Tree } from 'antd';
+import { Tabs, Tree } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useMonitorApi from '@/app/monitor/api';
@@ -25,7 +28,7 @@ import {
   ObjectItem,
   MetricItem,
 } from '@/app/monitor/types';
-import { CloseOutlined } from '@ant-design/icons';
+import { CaretDownFilled, CloseOutlined } from '@ant-design/icons';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useUnitTransform } from '@/app/monitor/hooks/useUnitTransform';
 import selectInstanceStyle from './selectInstance.module.scss';
@@ -91,11 +94,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const { getEnumValueUnit } = useUnitTransform();
     const groupTree = useOperableGroupTree();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [activeTab, setActiveTab] = useState<string>('instance');
     const isInstance = activeTab === 'instance';
     const [title, setTitle] = useState<string>('');
@@ -103,8 +102,10 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const [selectedRowKeys, setSelectedRowKeys] = useState<Array<string>>([]);
     const [tableData, setTableData] = useState<TableDataItem[]>([]);
     const [searchText, setSearchText] = useState<string>('');
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
     const [selectedTreeKeys, setSelectedTreeKeys] = useState<string[]>([]);
     const [treeSearchText, setTreeSearchText] = useState<string>('');
+    const [appliedTreeSearch, setAppliedTreeSearch] = useState<string>('');
     const [rowId, setRowId] = useState<number>(0);
     const [instanceSelectedKeys, setInstanceSelectedKeys] = useState<string[]>(
       []
@@ -123,11 +124,11 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       Record<string, string>
     >({});
     const paginationRef = useRef(pagination);
-    const searchTextRef = useRef(searchText);
+    const searchTextRef = useRef(appliedSearch);
     const fillAbortRef = useRef<AbortController | null>(null);
     const fetchGenerationRef = useRef(0);
     paginationRef.current = pagination;
-    searchTextRef.current = searchText;
+    searchTextRef.current = appliedSearch;
 
     useEffect(() => {
       return () => {
@@ -194,8 +195,8 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     }, [groupTree]);
 
     const filteredTreeData = useMemo(() => {
-      return filterTreeData(treeData, treeSearchText);
-    }, [treeData, treeSearchText]);
+      return filterTreeData(treeData, appliedTreeSearch);
+    }, [treeData, appliedTreeSearch]);
 
     const mergeSelectedLabels = (rows: TableDataItem[]) => {
       setSelectedLabelMap((prev) => {
@@ -336,7 +337,10 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
         };
         setTableData([]);
         setSearchText('');
+        setAppliedSearch('');
         searchTextRef.current = '';
+        setTreeSearchText('');
+        setAppliedTreeSearch('');
         setGroupVisible(true);
         setTitle(title);
         setRowId(id as number);
@@ -415,8 +419,10 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       setInstanceSelectedKeys([]);
       setOrganizationSelectedKeys([]);
       setSearchText('');
+      setAppliedSearch('');
       searchTextRef.current = '';
       setTreeSearchText('');
+      setAppliedTreeSearch('');
       setTableData([]);
       setSelectedLabelMap({});
     };
@@ -433,13 +439,16 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
       );
     };
 
-    const handleSearch = () => {
+    const handleSearch = (value = searchText) => {
+      setSearchText(value);
+      setAppliedSearch(value);
+      searchTextRef.current = value;
       paginationRef.current = {
         ...paginationRef.current,
         current: 1,
       };
       setPagination((prev) => ({ ...prev, current: 1 }));
-      void fetchData(1, paginationRef.current.pageSize, searchTextRef.current);
+      void fetchData(1, paginationRef.current.pageSize, value);
     };
 
     const handleClearSelection = () => {
@@ -486,17 +495,12 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
           width="90vw"
           onClose={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                disabled={!selectedRowKeys.length && !selectedTreeKeys.length}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(
+              t,
+              handleSubmit,
+              handleCancel,
+              { disabled: !selectedRowKeys.length && !selectedTreeKeys.length }
+            )
           }
         >
           <div>
@@ -505,22 +509,15 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
               {isInstance ? (
                 <div className={selectInstanceStyle.instanceList}>
                   <div className="flex items-center justify-between mb-[10px]">
-                    <Input
-                      className="w-[320px]"
+                    <KeywordSearch
+                      className="w-60"
                       allowClear
-                      placeholder={t('common.searchPlaceHolder')}
+                      placeholder={t('monitor.events.searchInstanceName')}
+                      aria-label={t('monitor.events.searchInstanceName')}
                       value={searchText}
-                      onClear={() => {
-                        setSearchText('');
-                        searchTextRef.current = '';
-                        handleSearch();
-                      }}
-                      onChange={(e) => {
-                        setSearchText(e.target.value);
-                        searchTextRef.current = e.target.value;
-                      }}
-                      onPressEnter={handleSearch}
-                    ></Input>
+                      onChange={(e) => setSearchText(e.target.value)}
+                      onSearch={handleSearch}
+                    />
                   </div>
                   <CustomTable
                     rowSelection={rowSelection}
@@ -535,16 +532,24 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
                 </div>
               ) : (
                 <div className={selectInstanceStyle.instanceList}>
-                  <Input
+                  <KeywordSearch
+                    size="small"
                     value={treeSearchText}
-                    className="w-[320px] mb-[10px]"
-                    placeholder={t('common.searchPlaceHolder')}
+                    className="mb-[10px] w-full"
+                    allowClear
+                    placeholder={t('monitor.events.searchOrganization')}
+                    aria-label={t('monitor.events.searchOrganization')}
                     onChange={(e) => setTreeSearchText(e.target.value)}
+                    onSearch={(value) => {
+                      setTreeSearchText(value);
+                      setAppliedTreeSearch(value);
+                    }}
                   />
                   <Tree
                     checkable
                     checkStrictly
-                    showLine
+                    showLine={{ showLeafIcon: false }}
+                    switcherIcon={<CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" />}
                     onCheck={handleOrganizationSelect}
                     checkedKeys={selectedTreeKeys}
                     treeData={filteredTreeData}

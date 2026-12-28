@@ -1,7 +1,9 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect } from "react";
 import { useSearchParams, useRouter } from "next/navigation";
-import { Input, message, Button, Popconfirm, Tag, Tooltip } from "antd";
+import { message, Button, Popconfirm, Tag, Tooltip } from "antd";
+import KeywordSearch from "@/components/keyword-search";
 import { ArrowLeftOutlined } from "@ant-design/icons";
 import { ColumnsType } from "antd/es/table";
 import { useTranslation } from "@/utils/i18n";
@@ -20,8 +22,6 @@ const SUB_TYPE_LABEL_KEYS: Record<string, string> = {
   teams_bot: 'system.channel.settings.subTypeTeams',
   custom_webhook: 'system.channel.settings.subTypeCustom',
 };
-
-const { Search } = Input;
 
 interface ChannelRow {
   key: string;
@@ -112,11 +112,9 @@ const ChannelSettingsPage: React.FC = () => {
         }
         return (
           <>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="link" className="mr-[8px]" onClick={() => openChannelModal("edit", key)}>
-                {t("common.edit")}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="link" className="mr-[8px]" onClick={() => openChannelModal("edit", key)}>
+              {t("common.edit")}
+            </PermissionButton>
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
                 title={t("common.delConfirm")}
@@ -236,19 +234,17 @@ const ChannelSettingsPage: React.FC = () => {
           >
           </Button>
         </div>
-        <div className="flex">
-          <Search
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-x-4">
+          <KeywordSearch
             allowClear
-            enterButton
-            className="w-60 mr-2"
-            placeholder={`${t("common.search")}...`}
+            className="w-60"
+            placeholder={t("system.channel.settings.searchPlaceholder")}
+            aria-label={t("system.channel.settings.searchPlaceholder")}
             onSearch={handleSearchChange}
           />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="mr-2" onClick={() => openChannelModal("add")}>
-              + {t("common.add")}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" onClick={() => openChannelModal("add")}>
+            + {t("common.add")}
+          </PermissionButton>
         </div>
         <ChannelModal
           visible={isModalVisible}

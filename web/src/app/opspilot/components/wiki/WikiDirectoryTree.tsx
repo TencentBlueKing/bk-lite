@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useMemo, useState } from "react";
-import { Button, Input, Popconfirm, Progress, Tree } from "antd";
+import { Button, Popconfirm, Progress, Tree } from "antd";
 import type { DataNode as TreeDataNode } from "antd/lib/tree";
 import { DeleteOutlined } from "@ant-design/icons";
 import { useTranslation } from "@/utils/i18n";
@@ -18,6 +18,7 @@ import {
   wikiPageTreeKey,
 } from "@/app/opspilot/utils/wikiDirectoryTreeOps";
 import { useImeSafeSearchInput } from "@/app/opspilot/utils/imeKeyboard";
+import KeywordSearch from "@/components/keyword-search";
 import { formatWikiDirectoryLabel } from "./wikiFormat";
 
 const directoryKey = (id: number) => `directory:${id}`;
@@ -167,7 +168,6 @@ const WikiDirectoryTree: React.FC<WikiDirectoryTreeProps> = ({
       .sort((left, right) => left.name.localeCompare(right.name, "zh"));
 
     const toTreeNode = (directory: WikiDirectoryNode): TreeDataNode => {
-      const isUnclassified = directory.id === unclassifiedDirectoryId;
       const label = formatWikiDirectoryLabel(t, directory);
       const childDirectories = [...(directory.children || [])].sort(
         compareDirectories,
@@ -270,12 +270,12 @@ const WikiDirectoryTree: React.FC<WikiDirectoryTreeProps> = ({
         <div className="mb-2 text-sm font-semibold text-[var(--color-text-1)]">
           {t("wiki.directoryTitle")}
         </div>
-        <Input.Search
+        <KeywordSearch
           allowClear
-          enterButton
           size="small"
+          className="w-full"
           value={searchInput.value}
-          placeholder={`${t("common.search")}...`}
+          placeholder={t("common.search")}
           onChange={searchInput.onChange}
           onCompositionStart={searchInput.onCompositionStart}
           onCompositionEnd={searchInput.onCompositionEnd}

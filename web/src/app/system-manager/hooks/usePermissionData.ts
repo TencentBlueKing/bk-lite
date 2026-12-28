@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useState, useCallback, useEffect, useRef } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { useRoleApi } from '@/app/system-manager/api/application';
@@ -55,8 +56,7 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
   );
   const [moduleConfigLoading, setModuleConfigLoading] = useState(false);
 
-  const getAppModulesRef = useRef(getAppModules);
-  getAppModulesRef.current = getAppModules;
+  const getAppModulesRef = useLatestRef(getAppModules);
   const requestedForRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -179,12 +179,10 @@ export function usePermissionData(
   const [moduleData, setModuleData] = useState<Record<string, DataPermission[]>>({});
   const [pagination, setPagination] = useState<Record<string, PaginationInfo>>({});
 
-  const permissionsRef = useRef(permissions);
-  permissionsRef.current = permissions;
+  const permissionsRef = useLatestRef(permissions);
   const paginationRef = useRef(pagination);
   paginationRef.current = pagination;
-  const getAppDataRef = useRef(getAppData);
-  getAppDataRef.current = getAppData;
+  const getAppDataRef = useLatestRef(getAppData);
   const fetchSeq = useRef<Record<string, number>>({});
   const queryGeneration = useRef(0);
   const groupRef = useRef(formGroupId);
@@ -465,6 +463,9 @@ function createFlatModulePermission(
         operate: item.operate === true
       }))
       : [],
+    conditionData: hasValue && moduleValue?.conditionData
+      ? moduleValue.conditionData
+      : [],
   };
 }
 
@@ -486,5 +487,6 @@ function createLeafPermission(valueConfig: PermissionConfig | undefined): Permis
         operate: item.operate === true
       }))
       : [],
+    conditionData: valueConfig?.conditionData || [],
   };
 }

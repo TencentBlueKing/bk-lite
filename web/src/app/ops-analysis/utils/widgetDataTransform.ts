@@ -433,7 +433,7 @@ export const resolveEffectiveFilterBindings = (
   return buildDefaultFilterBindings(params, definitions, undefined);
 };
 
-const getRelativeTimeRangeMinutes = (timeParams: unknown): number | null => {
+export const getRelativeTimeRangeMinutes = (timeParams: unknown): number | null => {
   if (typeof timeParams === 'number' && Number.isFinite(timeParams) && timeParams > 0) {
     return timeParams;
   }
@@ -447,12 +447,7 @@ const getRelativeTimeRangeMinutes = (timeParams: unknown): number | null => {
   return null;
 };
 
-export const formatTimeRange = (timeParams: any): unknown => {
-  const relativeMinutes = getRelativeTimeRangeMinutes(timeParams);
-  if (relativeMinutes !== null) {
-    return { selectValue: relativeMinutes };
-  }
-
+const formatAbsoluteTimeRange = (timeParams: any): unknown => {
   if (timeParams && Array.isArray(timeParams) && timeParams.length === 2) {
     return [
       formatOpsRequestTime(timeParams[0]),
@@ -470,27 +465,14 @@ export const formatTimeRange = (timeParams: any): unknown => {
   return timeParams;
 };
 
+export const formatTimeRange = (timeParams: any): unknown => {
+  const minutes = getRelativeTimeRangeMinutes(timeParams);
+  return minutes === null ? formatAbsoluteTimeRange(timeParams) : { selectValue: minutes };
+};
+
 const formatTimeRangeForSignature = (timeParams: any): unknown => {
-  const relativeMinutes = getRelativeTimeRangeMinutes(timeParams);
-  if (relativeMinutes !== null) {
-    return { mode: 'relative', value: relativeMinutes };
-  }
-
-  if (timeParams && Array.isArray(timeParams) && timeParams.length === 2) {
-    return [
-      formatOpsRequestTime(timeParams[0]),
-      formatOpsRequestTime(timeParams[1]),
-    ];
-  }
-
-  if (timeParams && timeParams.start && timeParams.end) {
-    return {
-      start: formatOpsRequestTime(timeParams.start),
-      end: formatOpsRequestTime(timeParams.end),
-    };
-  }
-
-  return timeParams;
+  const minutes = getRelativeTimeRangeMinutes(timeParams);
+  return minutes === null ? formatAbsoluteTimeRange(timeParams) : { mode: 'relative', value: minutes };
 };
 
 export const OMIT_DATA_SOURCE_PARAM = Symbol('omit-data-source-param');
@@ -703,7 +685,7 @@ export const hasActiveWidgetRuntimeParams = (
   runtimeParams: Record<string, unknown>,
 ): boolean => supportsComponentSwitch(chartType) && Object.keys(runtimeParams).length > 0;
 
-const widgetSourceParams = (
+export const widgetSourceParams = (
   config: { dataSourceParams?: ParamItem[] } | null | undefined,
   dataSource: { params?: ParamItem[] } | null | undefined,
 ): ParamItem[] => {
@@ -713,7 +695,7 @@ const widgetSourceParams = (
   return Array.isArray(rawParams) ? rawParams : [];
 };
 
-interface WidgetRequestInput {
+export interface WidgetRequestInput {
   config: { dataSource?: number | string; dataSourceParams?: ParamItem[]; filterBindings?: FilterBindings; chartType?: string } | null | undefined;
   dataSource?: { params?: ParamItem[]; source_type?: string } | null;
   extraParams?: Record<string, unknown>;
@@ -885,167 +867,61 @@ export const processDataSourceParams = ({
   const definitionByName = new Map(
     migrateParamItemsFromStringList(definitionParams).params.map((param) => [param.name, param]),
   );
-  const setProcessedParam = (name: string, type: string, value: unknown) => {
-    const formatted = formatDataSourceParamValue(
-      type,
-      value,
-      resolutionContext,
-      timeRangeFormatter,
-    );
+  const organizationNames = new Set<string>();
+
+  migratedSourceParams.forEach((param) => {
+    const { name, filterType, type, value: defaultValue } = param;
+    const definition = linkedFilter(param, filterDefinitions ?? [], filterBindings);
+    if (name && (
+      isOrganizationControl(definition)
+      || isOrganizationControl(param)
+      || isOrganizationControl(definitionByName.get(name))
+    )) {
+      organizationNames.add(name);
+    }
+
+    // 有键但值为空表示主动清空，不能回退到配置默认值。
+    const hasLocal = Object.prototype.hasOwnProperty.call(processedParams, name);
+    let value: unknown = defaultValue;
+    if (definition) {
+      value = unifiedFilterValues?.[definition.id];
+    } else if (filterType === 'filter' || filterType === 'params') {
+      if (hasLocal) value = processedParams[name];
+    } else if (filterType !== 'fixed') {
+      // 旧参数未标注类型时只允许已解析的数据变量覆盖配置值。
+      if (isDataVariableRef(defaultValue)) {
+        if (!hasLocal) {
+          delete processedParams[name];
+          return;
+        }
+        value = processedParams[name];
+      } else if (defaultValue === undefined) {
+        return;
+      }
+    }
+
+    if (name === 'query' && isPromqlRowList(value)) {
+      value = promqlRequestValue(value);
+    } else if (type === 'string' && !(preserveArrayNames?.has(name) && Array.isArray(value))) {
+      const multiple = isMultipleSelectInputConfig((definition ?? param).inputConfig);
+      value = coerceRequestValueForMultiple(value, multiple);
+    }
+
+    const formatted = formatDataSourceParamValue(type ?? '', value, resolutionContext, timeRangeFormatter);
     if (formatted === OMIT_DATA_SOURCE_PARAM) {
       delete processedParams[name];
     } else {
       processedParams[name] = formatted;
     }
-  };
-
-  const resolveConsumerMultiple = (
-    param: ParamItem,
-    boundDefinition?: UnifiedFilterDefinition,
-  ): boolean => {
-    if (boundDefinition) {
-      return isMultipleSelectInputConfig(boundDefinition.inputConfig);
-    }
-    return isMultipleSelectInputConfig(param.inputConfig);
-  };
-
-  const setShapedParam = (
-    name: string,
-    type: string,
-    value: unknown,
-    multiple: boolean,
-  ) => {
-    // 仅字符串侧按 multiple 规范形状；timeRange/dateRange 等保持原协议
-    if (name === 'query' && isPromqlRowList(value)) {
-      const promqlValue = promqlRequestValue(value);
-      if (promqlValue === undefined) {
-        delete processedParams[name];
-        return;
-      }
-      setProcessedParam(name, type, promqlValue);
-      return;
-    }
-    if (type === 'string' && !(preserveArrayNames?.has(name) && Array.isArray(value))) {
-      const shaped = coerceRequestValueForMultiple(value, multiple);
-      if (shaped === null) {
-        delete processedParams[name];
-        return;
-      }
-      setProcessedParam(name, type, shaped);
-      return;
-    }
-    if (
-      value === null ||
-      value === undefined ||
-      value === '' ||
-      (Array.isArray(value) && value.length === 0)
-    ) {
-      delete processedParams[name];
-      return;
-    }
-    setProcessedParam(name, type, value);
-  };
-
-  const organizationNames: string[] = [];
-  const seenOrgNames = new Set<string>();
-  const hitsOrganizationSemantic = (
-    param: ParamItem,
-    boundDefinition?: UnifiedFilterDefinition,
-  ): boolean => {
-    if (boundDefinition && isOrganizationControl(boundDefinition)) return true;
-    if (isOrganizationControl(param)) return true;
-    return isOrganizationControl(definitionByName.get(param.name));
-  };
-  const noteOrganizationParam = (name: string, isOrg: boolean) => {
-    if (!name || !isOrg || seenOrgNames.has(name)) return;
-    seenOrgNames.add(name);
-    organizationNames.push(name);
-  };
-
-  migratedSourceParams.forEach((param: any) => {
-    const { name, filterType, value: defaultValue, type } = param;
-
-    // 优先级：fixed > 统一筛选 > params > 默认值
-    switch (filterType) {
-      case 'fixed':
-        // 固定参数：直接使用配置值（形状仍按参数自身 multiple）
-        noteOrganizationParam(name, hitsOrganizationSemantic(param));
-        setShapedParam(
-          name,
-          type,
-          defaultValue,
-          resolveConsumerMultiple(param),
-        );
-        break;
-
-      case 'filter': {
-        const definition = linkedFilter(param, filterDefinitions ?? [], filterBindings);
-        noteOrganizationParam(name, hitsOrganizationSemantic(param, definition));
-        const local = Object.prototype.hasOwnProperty.call(processedParams, name)
-          ? processedParams[name] : defaultValue;
-        setShapedParam(
-          name,
-          type,
-          definition ? unifiedFilterValues?.[definition.id] : local,
-          resolveConsumerMultiple(param, definition),
-        );
-        break;
-      }
-
-      case 'params':
-        noteOrganizationParam(name, hitsOrganizationSemantic(param));
-        // 私有参数：使用用户传入的参数值，按组件参数/覆盖的 multiple
-        if (Object.prototype.hasOwnProperty.call(processedParams, name)) {
-          setShapedParam(
-            name,
-            type,
-            processedParams[name],
-            resolveConsumerMultiple(param),
-          );
-        } else {
-          setShapedParam(
-            name,
-            type,
-            defaultValue,
-            resolveConsumerMultiple(param),
-          );
-        }
-        break;
-
-      default:
-        // 没标 filterType。普通参数仍用配置值；数据变量用已经解析好的取值列。
-        noteOrganizationParam(name, hitsOrganizationSemantic(param));
-        if (isDataVariableRef(defaultValue)) {
-          if (Object.prototype.hasOwnProperty.call(processedParams, name)) {
-            setShapedParam(
-              name,
-              type,
-              processedParams[name],
-              resolveConsumerMultiple(param),
-            );
-          } else {
-            delete processedParams[name];
-          }
-          break;
-        }
-        if (defaultValue !== undefined) {
-          setShapedParam(
-            name,
-            type,
-            defaultValue,
-            resolveConsumerMultiple(param),
-          );
-        }
-    }
   });
 
-  if (organizationNames.length > 1) {
+  if (organizationNames.size > 1) {
     throw new Error(
       t('dashboard.multipleOrgParams', '同一请求不能声明多个组织控件参数'),
     );
   }
-  if (organizationNames.length === 1) {
-    processedParams[ORGANIZATION_PARAM_RUNTIME_KEY] = organizationNames[0];
+  if (organizationNames.size === 1) {
+    processedParams[ORGANIZATION_PARAM_RUNTIME_KEY] = organizationNames.values().next().value;
   }
 
   return Object.fromEntries(

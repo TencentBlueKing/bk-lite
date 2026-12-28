@@ -37,7 +37,7 @@ it.each(entries)('$id 一次性认证渲染并更新原始认证字段', (entry)
     expect(descriptor).toBeNull();
     return;
   }
-  const form = entry.id === 'pc' ? 'winrm' : entry.id === 'config_file' ? 'config_file' : descriptor?.formKind;
+  const form = entry.id === 'pc' || entry.id === 'hyperv_host' ? 'winrm' : entry.id === 'config_file' ? 'config_file' : descriptor?.formKind;
   expect(form).toBe(entry.effective_form || entry.original_form);
   const shape = (form === 'vmware' ? 'vm' : form) as CredentialPoolEditorProps['credentialShape'];
   const keys = shape === 'cloud' ? ['accessKey', 'accessSecret']

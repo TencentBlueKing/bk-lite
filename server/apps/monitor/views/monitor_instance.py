@@ -4,6 +4,7 @@ from rest_framework import viewsets
 from rest_framework.decorators import action
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, UnauthorizedException, ValidationAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import (
     assert_unassigned_catalog_access,
     is_persisted_superuser,
@@ -12,15 +13,14 @@ from apps.core.utils.current_team_scope import (
     scope_permission_queryset,
     validate_assignable_organizations,
 )
-from apps.core.utils.module_scope import client_id_from_request
 from apps.core.utils.permission_utils import get_permission_rules, permission_for_listed_instance
-from apps.core.utils.user_group import normalize_user_group_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.operation_log import log_monitor
 from apps.monitor.services.collector_node_exit import MonitorCollectorNodeExit
 from apps.monitor.services.effective_plugins import MonitorEffectivePluginService
+from apps.monitor.services.host_deployment import bound_operating_system
 from apps.monitor.services.metrics import Metrics as MetricsService
 from apps.monitor.services.module_push import MonitorToCmdbPushService, build_monitor_push_actor_scope
 from apps.monitor.services.monitor_instance import InstanceSearch
@@ -29,9 +29,9 @@ from apps.monitor.services.monitor_object import MonitorObjectService
 from apps.monitor.services.monitor_plugin_unbind import MonitorPluginUnbindService
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.services.user_query_slots import with_user_query_slot
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
 from apps.monitor.utils.dimension import normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.pagination import parse_page_params
-from apps.system_mgmt.models.operation_log import OperationLog
 
 # 已选资产回填等批量精确查询的单次上限，避免超长 URL / 过大 IN 子句。
 _MAX_INSTANCE_ID_IN = 200
@@ -106,22 +106,6 @@ def _candidate_instance_ids(raw_instance_id):
             seen.add(key)
             keys.append(key)
     return keys
-
-
-def _build_actor_context(request):
-    scope = resolve_current_team_data_scope(request)
-
-    return {
-        "username": scope.username,
-        "domain": scope.domain,
-        "current_team": scope.current_team,
-        "app": client_id_from_request(request),
-        "include_children": scope.include_children,
-        "is_superuser": scope.is_superuser,
-        "group_list": normalize_user_group_ids(getattr(request.user, "group_list", [])),
-        "data_scope": scope,
-        "request": request,
-    }
 
 
 def _normalize_id_list(values):
@@ -317,14 +301,6 @@ def lookup_monitor_instance_payload(raw_instance_id, scope, user):
 
     monitor_object = instance.monitor_object
     instance_id_keys = list(monitor_object.instance_id_keys) if monitor_object.instance_id_keys else ["instance_id"]
-    operating_system = ""
-    if instance.node_id:
-        from apps.node_mgmt.models import Node
-
-        os_value = Node.objects.filter(id=instance.node_id).values_list("operating_system", flat=True).first()
-        text = str(os_value or "").strip().lower()
-        if text in {"linux", "windows"}:
-            operating_system = text
     return {
         "monitor_object": {
             "id": monitor_object.id,
@@ -339,7 +315,7 @@ def lookup_monitor_instance_payload(raw_instance_id, scope, user):
             "instance_id_keys": instance_id_keys,
             "cmdb_id": instance.cmdb_id or "",
             "node_id": instance.node_id or "",
-            "operating_system": operating_system,
+            "operating_system": bound_operating_system(instance.node_id),
         },
     }
 
@@ -753,7 +729,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除监控实例",
             target_type="monitor_instance",
             detail={"instance_ids": list(instance_ids or []), "total": len(instance_ids or [])},
@@ -770,7 +746,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         MonitorCollectorNodeExit.clear(normalized_ids[0])
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "清理已移除采集器",
             target_type="monitor_instance",
             target_id=normalized_ids[0],
@@ -791,7 +767,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         MonitorCollectorNodeExit.reassign(normalized_ids[0], node_id, permission_data)
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "调整采集节点",
             target_type="monitor_instance",
             target_id=normalized_ids[0],
@@ -820,7 +796,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "解绑监控插件",
             target_type="monitor_instance",
             target_id=result.instance_id,
@@ -859,7 +835,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑监控实例",
             target_type="monitor_instance",
             target_id=request.data.get("instance_id"),
@@ -881,7 +857,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
             raise BaseAppException(str(exc)) from exc
         log_monitor(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "推送实例到 CMDB",
             target_type="monitor_instance",
             target_id=instance_id,
@@ -903,7 +879,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         MonitorObjectService.remove_instances_organizations(instance_ids, organizations)
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改实例组织",
             target_type="monitor_instance",
             detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "remove"},
@@ -924,7 +900,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         MonitorObjectService.add_instances_organizations(instance_ids, organizations)
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改实例组织",
             target_type="monitor_instance",
             detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "add"},
@@ -945,7 +921,7 @@ class MonitorInstanceViewSet(viewsets.ViewSet):
         MonitorObjectService.set_instances_organizations(instance_ids, organizations)
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改实例组织",
             target_type="monitor_instance",
             detail={"instance_ids": list(instance_ids), "total": len(instance_ids), "mode": "set"},

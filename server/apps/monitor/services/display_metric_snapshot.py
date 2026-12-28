@@ -6,7 +6,8 @@
 from apps.monitor.utils.dimension import normalize_instance_identity
 from apps.monitor.utils.display_fields_metrics import display_field_key, is_field_display_column
 
-DISPLAY_METRICS_INSTANCE_CAP = 50
+# 旧版运营分析仍从这里读取限额，数值由 RPC 契约维护。
+from apps.rpc.topology_limits import DISPLAY_METRICS_INSTANCE_CAP  # noqa: F401
 
 
 def localize_metric_column_names(columns, object_name, translations, customized=False) -> list[dict]:

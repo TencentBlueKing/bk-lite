@@ -55,7 +55,7 @@ it('资产列表表头只显示说明，列名本身仍是字段名', async () =
     },
   ];
 
-  const hinted = getAssetColumns({ attrList, t });
+  const hinted = getAssetColumns({ attrList, t, fieldHintVariant: 'table' });
   expect(hinted[0].title).toBe('实例名');
   Object.defineProperty(window, 'matchMedia', {
     writable: true,
@@ -74,7 +74,7 @@ it('资产列表表头只显示说明，列名本身仍是字段名', async () =
       <CustomTable columns={hinted as never[]} dataSource={[]} rowKey="inst_name" />
     </IntlProvider>
   );
-  expect(screen.getByText('实例名').className).toContain('border-dotted');
+  expect(screen.getByText('实例名').className).toContain('decoration-dotted');
   await userEvent.hover(screen.getByText('实例名'));
   expect(await screen.findByText('用于区分不同实例的唯一名称')).toBeTruthy();
   expect(screen.queryByText('字符串')).toBeNull();
@@ -83,8 +83,10 @@ it('资产列表表头只显示说明，列名本身仍是字段名', async () =
   const unnamed = getAssetColumns({
     attrList: [{ ...attrList[0], user_prompt: '   ' }],
     t,
+    fieldHintVariant: 'table',
   });
   render(<>{unnamed[0].headerTitle}</>);
+  expect(screen.getByText('实例名').className).not.toContain('decoration-dotted');
   expect(screen.getByText('实例名').className).not.toContain('border-dotted');
 
   cleanup();

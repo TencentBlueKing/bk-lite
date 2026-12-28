@@ -33,6 +33,7 @@ interface WithSideMenuLayoutProps {
   menuLevel?: number;
   /** separate=分卡（默认）；unified=左侧整块+分割线 */
   introLayout?: 'separate' | 'unified';
+  menuItemTextClassName?: string;
 }
 
 const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
@@ -51,6 +52,7 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
   customMenuItems,
   menuLevel, // 可选参数
   introLayout = 'separate',
+  menuItemTextClassName,
 }) => {
   const router = useRouter();
   const curRouterName = usePathname();
@@ -139,7 +141,7 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
       {layoutType === 'sideMenu' ? (
         <>
           {(!intro && topSection) && (
-            <div className="mb-4 w-full shrink-0 rounded-md">
+            <div className="mb-3 w-full shrink-0 rounded-lg">
               {topSection}
             </div>
           )}
@@ -154,17 +156,18 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                 taskProgressComponent={taskProgressComponent}
                 onBackButtonClick={onBackButtonClick}
                 introLayout={introLayout}
+                menuItemTextClassName={menuItemTextClassName}
               >
                 {intro}
               </SideMenu>
             )}
             <section className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
               {(intro && topSection) && (
-                <div className={`mb-4 w-full shrink-0 rounded-md ${sideMenuStyle.sectionContainer}`}>
+                <div className={`mb-3 w-full shrink-0 rounded-lg ${sideMenuStyle.sectionContainer}`}>
                   {topSection}
                 </div>
               )}
-              <div className={`flex-1 min-h-0 min-w-0 overflow-auto rounded-md p-4 ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`flex-1 min-h-0 min-w-0 overflow-auto rounded-lg p-4 ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>
@@ -187,7 +190,7 @@ const WithSideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
               </div>
             </>
           ) : (
-            <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-md [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
+            <div className="flex min-h-0 min-w-0 w-full max-w-full flex-1 flex-col overflow-auto rounded-lg [&>*]:w-full [&>*]:max-w-full [&>*]:min-w-0">
               {children}
             </div>
           )}

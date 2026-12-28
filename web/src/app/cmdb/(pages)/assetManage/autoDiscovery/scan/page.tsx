@@ -1,8 +1,10 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { PlusOutlined } from '@ant-design/icons';
-import { Button, Modal, Progress, Space, Tag, message } from 'antd';
+import { Alert, Button, Modal, Progress, Space, Tag, message } from 'antd';
 import type { TablePaginationConfig } from 'antd';
 import TopSection from '@/components/top-section';
 import CustomTable from '@/components/custom-table';
@@ -11,6 +13,7 @@ import PermissionWrapper from '@/components/permission';
 import SearchActionBar from '@/components/search-action-bar';
 import { useScanApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
+import { SCAN_SUMMARY_FIELDS } from './scanHits';
 import ScanTaskDrawer, { SCAN_FAMILIES } from './ScanTaskDrawer';
 import ScanHitsDrawer, { type ScanExecutionSummary } from './ScanHitsDrawer';
 import { isScanExecuteDisabled, isScanExecutionBusy } from './scanExecutionStatus';
@@ -55,6 +58,7 @@ const ScanPage: React.FC = () => {
   const { t } = useTranslation();
   const { getScanList, executeScan, deleteScan } = useScanApi();
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [tasks, setTasks] = useState<ScanTaskItem[]>([]);
   const [pagination, setPagination] = useState({ current: 1, pageSize: 20, total: 0 });
@@ -94,6 +98,7 @@ const ScanPage: React.FC = () => {
     ) => {
       if (!options?.silent) {
         setLoading(true);
+        setLoadError(false);
       }
       try {
         const data = await getScanList({
@@ -102,11 +107,14 @@ const ScanPage: React.FC = () => {
           search,
         });
         setTasks(data.items || []);
+        setLoadError(false);
         setPagination({
           current: page,
           pageSize,
           total: data.count || 0,
         });
+      } catch {
+        setLoadError(true);
       } finally {
         if (!options?.silent) {
           setLoading(false);
@@ -158,12 +166,7 @@ const ScanPage: React.FC = () => {
       const execution = await executeScan(task.id);
       message.success(t('Scan.executeStarted'));
       await fetchTasks();
-      openHits({
-        id: execution.id,
-        status: execution.status,
-        target_count: execution.target_count,
-        received_count: execution.received_count,
-      });
+      openHits(copyFields(execution, SCAN_SUMMARY_FIELDS));
     } catch (error) {
       console.error(error);
       message.error(t('Scan.statusFailed'));
@@ -187,10 +190,7 @@ const ScanPage: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('Scan.taskName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('Scan.taskName'), {
       render: (name: string, record: ScanTaskItem) => (
         <span
           className="cursor-pointer font-medium text-[var(--color-text-1)] hover:text-[var(--color-primary)] transition-colors"
@@ -202,11 +202,8 @@ const ScanPage: React.FC = () => {
           {name || '--'}
         </span>
       ),
-    },
-    {
-      title: t('Scan.families'),
-      dataIndex: 'families',
-      key: 'families',
+    }),
+    tableColumn('families', t('Scan.families'), {
       render: (families: string[] = []) => (
         <div className="flex flex-wrap gap-1.5">
           {families.map((item) => {
@@ -235,7 +232,7 @@ const ScanPage: React.FC = () => {
           })}
         </div>
       ),
-    },
+    }),
     {
       title: t('Scan.progress'),
       key: 'progress',
@@ -350,8 +347,9 @@ const ScanPage: React.FC = () => {
       <div className="shrink-0">
         <TopSection title={t('Scan.title')} content={t('Scan.message')} />
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden px-4 pt-3 flex flex-col">
+      <div className="min-h-0 flex-1 overflow-hidden pt-3 flex flex-col">
         <SearchActionBar
+          layout="grouped"
           searchProps={{
             placeholder: t('Collection.inputTaskPlaceholder'),
             allowClear: true,
@@ -376,6 +374,23 @@ const ScanPage: React.FC = () => {
           }
         />
         <div className="min-h-0 flex-1 overflow-hidden">
+          {loadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadListFailed')}
+              action={(
+                <Button
+                  size="small"
+                  onClick={() => fetchTasks(pagination.current, pagination.pageSize, keyword)}
+                >
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {loadError && !tasks.length ? null : (
           <CustomTable
             loading={loading}
             rowKey="id"
@@ -387,6 +402,7 @@ const ScanPage: React.FC = () => {
               onChange: (page: number, pageSize: number) => fetchTasks(page, pageSize, keyword),
             } as TablePaginationConfig}
           />
+          )}
         </div>
       </div>
       <ScanTaskDrawer

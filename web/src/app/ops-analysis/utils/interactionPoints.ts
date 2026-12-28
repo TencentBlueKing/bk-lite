@@ -1,11 +1,7 @@
 import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';
 import { ChartDataTransformer } from '@/app/ops-analysis/utils/chartDataTransform';
 import { toLineBarFieldMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
-import { extractComparableValue } from '@/app/ops-analysis/utils/compareQuery';
-import {
-  readScalarCalc,
-  reduceScalarRecords,
-} from '@/app/ops-analysis/utils/scalarReduction';
+import { resolveScalarInput } from '@/app/ops-analysis/utils/compareQuery';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import { extractMultiValueItems, validateMultiValueData } from '@/app/ops-analysis/utils/multiValueData';
 import { parseCardListItems } from '@/app/ops-analysis/utils/cardList';
@@ -43,6 +39,19 @@ const numericPoint = (
     ...(extra.text ? {} : numeric != null ? { text: String(numeric) } : {}),
     ...(raw !== undefined ? { raw } : {}),
   };
+};
+
+export const scalarLinkPoint = (
+  data: unknown,
+  raw: unknown,
+  selectedField?: string,
+): ChartLinkPoint | undefined => {
+  const fields = chartLinkFields(data);
+  if (raw == null && !fields) return undefined;
+  return numericPoint(raw, {
+    ...(selectedField ? { seriesName: selectedField } : {}),
+    ...(fields ? { fields } : {}),
+  });
 };
 
 export const topNLinkPoints = (
@@ -132,18 +141,9 @@ export const buildInteractionPoints = (
   }
 
   if (chartType === 'single' || chartType === 'gauge') {
-    const selectedField = config?.selectedFields?.[0];
-    const scalarCalc = readScalarCalc(config?.scalarCalc);
-    const reduced = scalarCalc ? reduceScalarRecords(rawData, scalarCalc) : null;
-    const raw = reduced
-      ? (reduced.status === 'value' ? reduced.value : null)
-      : extractComparableValue(rawData, selectedField);
-    const fields = chartLinkFields(rawData);
-    if (raw == null && !fields) return [];
-    return [numericPoint(raw, {
-      ...(selectedField ? { seriesName: selectedField } : {}),
-      ...(fields ? { fields } : {}),
-    })];
+    const { rawValue } = resolveScalarInput(rawData, config);
+    const point = scalarLinkPoint(rawData, rawValue, config?.selectedFields?.[0]);
+    return point ? [point] : [];
   }
 
   if (chartType === 'topN') {

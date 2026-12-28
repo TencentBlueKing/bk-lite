@@ -4,16 +4,8 @@ from celery import shared_task
 from django.db import transaction
 
 from apps.core.logger import opspilot_logger as logger
-
-_WIKI_TASK_IDENTITY_FIELDS = (
-    "base_generation_id",
-    "structure_revision_id",
-    "structure_version",
-    "structure_fingerprint",
-    "pipeline_version",
-    "source_fingerprints",
-    "classification_root_id",
-)
+from apps.opspilot.services.wiki.generation_consistency_contract import GENERATION_IDENTITY_FIELDS as _WIKI_TASK_IDENTITY_FIELDS
+from apps.opspilot.services.wiki.generation_consistency_contract import generation_identity_mismatches
 
 
 def _material_build_is_cancelled(build) -> bool:
@@ -41,41 +33,12 @@ def _freeze_wiki_task_identity(
     *,
     classification_root_id=None,
 ):
-    """Freeze all identities that a generation task is allowed to observe."""
-
+    """重新读取任务执行时的知识库版本，沿用同步构建的身份规则。"""
     from apps.opspilot.models import WikiKnowledgeBase
-    from apps.opspilot.services.wiki.build_generation_service import (
-        PIPELINE_VERSION,
-        BuildGenerationError,
-        _ensure_active_generation,
-        freeze_source_fingerprints,
-    )
+    from apps.opspilot.services.wiki.build_generation_service import freeze_generation_identity
 
-    knowledge_base = WikiKnowledgeBase.objects.select_related("active_structure_revision").get(pk=knowledge_base.pk)
-    knowledge_base, revision = _ensure_active_generation(knowledge_base)
-    source_fingerprints = freeze_source_fingerprints(materials)
-    incomplete = [
-        fingerprint
-        for fingerprint in source_fingerprints
-        if not fingerprint.get("material_version_id")
-        or not str(fingerprint.get("content_hash") or "").strip()
-        or not str(fingerprint.get("source_identity") or "").strip()
-    ]
-    if incomplete:
-        raise BuildGenerationError(
-            "source_identity_incomplete",
-            "generation 任务缺少完整资料来源身份",
-            details={"source_fingerprints": incomplete},
-        )
-    return {
-        "base_generation_id": knowledge_base.active_generation_id,
-        "structure_revision_id": revision.pk,
-        "structure_version": revision.revision_no,
-        "structure_fingerprint": revision.fingerprint,
-        "pipeline_version": PIPELINE_VERSION,
-        "source_fingerprints": source_fingerprints,
-        "classification_root_id": classification_root_id,
-    }
+    current = WikiKnowledgeBase.objects.select_related("active_structure_revision").get(pk=knowledge_base.pk)
+    return freeze_generation_identity(current, materials, classification_root_id=classification_root_id)
 
 
 def _resolve_wiki_task_identity(
@@ -112,14 +75,7 @@ def _resolve_wiki_task_identity(
             "旧 generation 任务缺少固定身份，已拒绝继续",
             details={"missing_fields": missing},
         )
-    mismatches = {
-        field: {
-            "expected": current[field],
-            "actual": task_identity.get(field),
-        }
-        for field in _WIKI_TASK_IDENTITY_FIELDS
-        if task_identity.get(field) != current[field]
-    }
+    mismatches = generation_identity_mismatches(current, task_identity)
     if mismatches:
         raise BuildGenerationError(
             "task_identity_stale",

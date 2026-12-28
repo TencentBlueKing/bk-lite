@@ -19,11 +19,34 @@ describe('list page chrome', () => {
       />,
     );
 
+    expect(screen.getByText('应用').className).toContain('text-base');
     expect(screen.getByText('应用')).toBeTruthy();
     expect(screen.getByText('管理系统应用入口。')).toBeTruthy();
     expect(screen.getByText('管理系统应用入口。').className).toContain('text-xs');
     expect(screen.getByText('管理系统应用入口。').className).toContain('line-clamp-2');
     expect(screen.getByRole('button', { name: '新建' })).toBeTruthy();
+  });
+
+  it('groups query filters with actions on the right, query first', () => {
+    render(
+      <ListPageHeader
+        title="模型"
+        description="管理配置模型。"
+        filters={<input aria-label="搜索模型" />}
+        actions={<button type="button">新建</button>}
+      />,
+    );
+
+    const title = screen.getByText('模型');
+    const description = screen.getByText('管理配置模型。');
+    const search = screen.getByLabelText('搜索模型');
+    const action = screen.getByRole('button', { name: '新建' });
+    const titleBlock = title.parentElement;
+
+    expect(titleBlock?.contains(description)).toBe(true);
+    expect(titleBlock?.contains(search)).toBe(false);
+    expect(search.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(search.parentElement?.parentElement).toBe(action.parentElement?.parentElement);
   });
 
   it('exposes a busy grid for Look B loading', () => {

@@ -1,6 +1,6 @@
 from apps.cmdb.collection.collect_plugin.vmware import CollectVmwareMetrics
 from apps.cmdb.collection.constants import VMWARE_CLUSTER
-from apps.cmdb.collection.plugins.base import AutoRegisterCollectionPluginMixin, bind_collection_mapping
+from apps.cmdb.collection.plugins.base import AutoRegisterCollectionPluginMixin, bind_collection_mapping, direct_fields
 from apps.cmdb.constants.constants import CollectPluginTypes
 
 VMWARE_MODEL_FIELD_MAPPING = {
@@ -18,13 +18,7 @@ VMWARE_MODEL_FIELD_MAPPING = {
         "memory": (int, "memory"),
         "annotation": "annotation",
         "uptime_seconds": (int, "uptime_seconds"),
-        "tools_version": "tools_version",
-        "tools_status": "tools_status",
-        "tools_running_status": "tools_running_status",
-        "last_boot": "last_boot",
-        "creation_date": "creation_date",
-        "last_backup": "last_backup",
-        "backup_policy": "backup_policy",
+        **direct_fields("tools_version", "tools_status", "tools_running_status", "last_boot", "creation_date", "last_backup", "backup_policy"),
         "data_disks": CollectVmwareMetrics.set_data_disks,
         "self_esxi": CollectVmwareMetrics.get_vm_esxi_name,
         "assos": CollectVmwareMetrics.get_vm_asso,

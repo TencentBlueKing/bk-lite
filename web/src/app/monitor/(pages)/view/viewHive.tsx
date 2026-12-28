@@ -58,7 +58,6 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
     useViewApi();
   const { t } = useTranslation();
   const { getEnumValueUnit } = useUnitTransform();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const modalRef = useRef<ModalRef>(null);
   const hexGridRef = useRef<HTMLDivElement>(null);
   const isFetchingRef = useRef<boolean>(false); // identity+回填全程在途，对齐 viewList listInFlight
@@ -142,11 +141,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
 
   // 更新与销毁定时器
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (shouldSkipPeriodicRefresh(isFetchingRef.current)) {
         return;
       }
@@ -156,9 +152,7 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
         metricList
       });
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -412,11 +406,6 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
     return item?.color || '#10e433';
   };
 
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
   const getAssetInsts = async (
     type: string,
     {
@@ -545,8 +534,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
 
   return (
     <div className="w-full h-[calc(100vh-216px)]">
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-y-3">
-        <div className="flex items-center gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex items-center gap-2">
           {isPod && (
             <>
               <span className="text-sm">
@@ -568,9 +557,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
               </Select>
             </>
           )}
-        </div>
-        <div className="ml-auto flex items-center gap-2">
           <CatalogScopeSegmented
+            appearance="checkbox"
             unassignedOnly={unassignedOnly}
             onChange={(checked) => {
               setUnassignedOnly(checked);
@@ -581,6 +569,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
               }));
             }}
           />
+        </div>
+        <div className="ml-auto flex flex-wrap items-center gap-4">
           <div className="flex items-center">
             <span className="mr-2.5 text-sm">
               {t('monitor.views.displayIndicators')}
@@ -607,7 +597,7 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
             />
           </div>
           {showHiveGoToIntegration ? (
-            <GoToIntegrationButton objectId={objectId} />
+            <GoToIntegrationButton objectId={objectId} variant="link" />
           ) : null}
           <TimeSelector
             onlyRefresh

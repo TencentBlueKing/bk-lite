@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import type { ReactNode } from 'react';
 import { ColumnItem, TableDataItem } from '@/app/log/types';
 
@@ -41,9 +42,7 @@ export const buildLogAlertRawColumns = ({
 
   const columns: ColumnItem[] = [
     {
-      title: 'timestamp',
-      dataIndex: '_time',
-      key: '_time',
+      ...tableColumn('_time', 'timestamp'),
       width: 150,
       fixed: 'left',
       sorter: (a: any, b: any) => a.id - b.id,
@@ -53,9 +52,7 @@ export const buildLogAlertRawColumns = ({
       }
     },
     {
-      title: 'message',
-      dataIndex: 'message',
-      key: 'message',
+      ...tableColumn('message', 'message'),
       width: 350,
       render: (val, record) => val || record._msg || '--'
     }

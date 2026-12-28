@@ -3,7 +3,8 @@
 这个模块提供 Redis 相关的内置工具集，包含字符串、哈希、列表、集合、有序集合、流、JSON、查询引擎和服务管理等能力。
 """
 
-from apps.opspilot.metis.llm.tools.redis.hash import (
+
+from .hash import (
     redis_get_vector_from_hash,
     redis_hdel,
     redis_hexists,
@@ -15,10 +16,29 @@ from apps.opspilot.metis.llm.tools.redis.hash import (
     redis_hvals,
     redis_set_vector_in_hash,
 )
-from apps.opspilot.metis.llm.tools.redis.json import redis_json_arrappend, redis_json_del, redis_json_get, redis_json_objkeys, redis_json_set
-from apps.opspilot.metis.llm.tools.redis.list import redis_lindex, redis_llen, redis_lpop, redis_lpush, redis_lrange, redis_rpop, redis_rpush
-from apps.opspilot.metis.llm.tools.redis.pub_sub import redis_publish, redis_pubsub_channels, redis_subscribe, redis_unsubscribe
-from apps.opspilot.metis.llm.tools.redis.query_engine import (
+from .json import (
+    redis_json_arrappend,
+    redis_json_del,
+    redis_json_get,
+    redis_json_objkeys,
+    redis_json_set,
+)
+from .list import (
+    redis_lindex,
+    redis_llen,
+    redis_lpop,
+    redis_lpush,
+    redis_lrange,
+    redis_rpop,
+    redis_rpush,
+)
+from .pub_sub import (
+    redis_publish,
+    redis_pubsub_channels,
+    redis_subscribe,
+    redis_unsubscribe,
+)
+from .query_engine import (
     redis_create_vector_index_hash,
     redis_get_index_info,
     redis_get_indexed_keys_number,
@@ -26,7 +46,7 @@ from apps.opspilot.metis.llm.tools.redis.query_engine import (
     redis_hybrid_search,
     redis_vector_search_hash,
 )
-from apps.opspilot.metis.llm.tools.redis.server_management import (
+from .server_management import (
     redis_client_list,
     redis_dbsize,
     redis_delete,
@@ -42,7 +62,7 @@ from apps.opspilot.metis.llm.tools.redis.server_management import (
     redis_scan_keys,
     redis_ttl,
 )
-from apps.opspilot.metis.llm.tools.redis.set import (
+from .set import (
     redis_sadd,
     redis_scard,
     redis_sdiff,
@@ -52,7 +72,7 @@ from apps.opspilot.metis.llm.tools.redis.set import (
     redis_srem,
     redis_sunion,
 )
-from apps.opspilot.metis.llm.tools.redis.sorted_set import (
+from .sorted_set import (
     redis_zadd,
     redis_zcard,
     redis_zrange,
@@ -62,7 +82,7 @@ from apps.opspilot.metis.llm.tools.redis.sorted_set import (
     redis_zrevrange,
     redis_zscore,
 )
-from apps.opspilot.metis.llm.tools.redis.stream import (
+from .stream import (
     redis_xack,
     redis_xadd,
     redis_xdel,
@@ -72,7 +92,14 @@ from apps.opspilot.metis.llm.tools.redis.stream import (
     redis_xreadgroup,
     redis_xrevrange,
 )
-from apps.opspilot.metis.llm.tools.redis.string import redis_append, redis_get, redis_getdel, redis_mget, redis_set, redis_strlen
+from .string import (
+    redis_append,
+    redis_get,
+    redis_getdel,
+    redis_mget,
+    redis_set,
+    redis_strlen,
+)
 
 CONSTRUCTOR_PARAMS = [
     {"name": "redis_instances", "type": "string", "required": False, "description": "Redis多实例JSON配置"},

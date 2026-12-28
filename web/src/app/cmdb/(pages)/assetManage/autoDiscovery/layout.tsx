@@ -9,7 +9,12 @@ const AutoDiscoveryLayout = ({ children }: { children: React.ReactNode }) => {
       className="h-full min-h-0 min-w-0 w-full"
       style={{ ['--custom-height' as string]: '100%' }}
     >
-      <WithSideMenuLayout showBackButton={false}>{children}</WithSideMenuLayout>
+      <WithSideMenuLayout
+        showBackButton={false}
+        menuItemTextClassName="text-[14.5px] leading-[22px]"
+      >
+        {children}
+      </WithSideMenuLayout>
     </div>
   );
 };

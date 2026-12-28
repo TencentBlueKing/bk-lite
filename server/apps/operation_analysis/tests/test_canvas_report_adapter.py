@@ -163,3 +163,31 @@ def test_can_view_canvas_requires_team_context(dashboard, authenticated_user):
         dashboard.id,
         team_id=None,
     )
+
+
+@pytest.mark.parametrize(
+    ("resource_type", "expected_ids"),
+    [("dashboard", ["child", "legacy"]), ("screen", ["group", "legacy"]), ("report", ["group"])],
+)
+def test_canvas_layout_preserves_widget_order_and_snapshot_isolation(resource_type, expected_ids):
+    from types import SimpleNamespace
+
+    widgets = [
+        {"id": "group", "itemType": "group", "subGridOpts": {"children": [{"id": "child"}]}},
+        {"i": "legacy", "chartType": "line"},
+        {"id": None, "i": "ignored"},
+    ]
+    filters = [{"values": ["original"]}]
+    layout = widgets if resource_type == "dashboard" else {"items": widgets, "sections": widgets, "filters": filters}
+    resource = SimpleNamespace(id=42, name="canvas", updated_at=None, view_sets=layout, filters=filters, other={"tags": []})
+    adapter = get_canvas_report_adapter(resource_type)
+    frozen = adapter.build_render_snapshot_fields(resource)
+    assert [row["widget_id"] for row in frozen["widget_manifest"]] == expected_ids
+    assert frozen["widget_manifest"] == adapter.build_manifest(resource)
+    assert frozen["dashboard_id"] == (42 if resource_type == "dashboard" else None)
+    assert adapter.render_route_key() == resource_type
+    frozen["filters"][0]["values"].append("changed")
+    frozen["other"]["tags"].append("changed")
+    frozen["view_sets"].clear()
+    assert resource.view_sets and resource.other == {"tags": []}
+    assert filters == [{"values": ["original"]}]

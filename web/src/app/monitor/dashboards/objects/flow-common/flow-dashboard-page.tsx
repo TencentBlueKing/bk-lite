@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Spin } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useSearchParams } from 'next/navigation';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
@@ -174,7 +174,7 @@ export function FlowDashboardPage({ protocol }: FlowDashboardPageProps) {
   if (missingFlowContext) {
     return (
       <FlowDashboardPlaceholder>
-        <CompactEmptyState description="当前环境暂无支持 Flow 分析的网络设备（Switch/Router/Firewall/Loadbalance），请先在集成中接入后再进入。" />
+        <StandardEmptyState fill description="当前环境暂无支持 Flow 分析的网络设备（Switch/Router/Firewall/Loadbalance），请先在集成中接入后再进入。" />
       </FlowDashboardPlaceholder>
     );
   }

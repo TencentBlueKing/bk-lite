@@ -3,8 +3,8 @@
 from typing import TYPE_CHECKING, Optional
 
 from django.db.models import Case, IntegerField, QuerySet, Value, When
-from django.http import JsonResponse
 
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import UserPin
 
 if TYPE_CHECKING:
@@ -66,7 +66,7 @@ class PinMixin:
             has_permission = self.get_has_permission(request.user, instance, current_team, include_children=include_children)
             if not has_permission:
                 message = self.loader.get(self.pin_permission_error_key) if self.loader else "You do not have permission to update this instance"
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
         username = request.user.username
         domain = getattr(request.user, "domain", "")
         pin_obj, created = UserPin.objects.get_or_create(
@@ -80,4 +80,4 @@ class PinMixin:
         else:
             pin_obj.delete()
             is_pinned = False
-        return JsonResponse({"result": True, "data": {"is_pinned": is_pinned}})
+        return json_success({"is_pinned": is_pinned})

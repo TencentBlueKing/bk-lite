@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Table, Tag, Button, Segmented, Space, Modal, DatePicker, Alert, message, Select, Dropdown, Drawer, Tooltip, Switch, Radio, Steps, Popconfirm, Input, Popover, Form } from 'antd';
 import PermissionWrapper from '@/components/permission';
@@ -16,6 +18,7 @@ import SeverityTag from '@/app/patch-manager/components/severity-tag';
 import CustomTable from '@/components/custom-table';
 import OperateDrawer from '@/components/operate-drawer';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
@@ -633,14 +636,7 @@ export default function RiskPendingPage() {
   const downloadWorkbook = async (workbook: ExcelJS.Workbook, filename: string) => {
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename);
   };
 
   const handleExportAll = async () => {
@@ -689,7 +685,7 @@ export default function RiskPendingPage() {
           <Segmented options={(['host', 'patch', 'baseline'] as const).map((value) => ({ label: t(`patchManager.risk.view.${value}`), value }))} value={view} onChange={(v) => { setView(v as typeof view); setSelected([]); setFilters({}); setSearchInputs({}); }} />
           {view === 'host' && (
             <>
-              <Input.Search
+              <KeywordSearch
                 placeholder={t('patchManager.risk.hostName')}
                 allowClear
                 value={searchInputs.host_name}
@@ -705,8 +701,7 @@ export default function RiskPendingPage() {
                   setHostIdFilter(undefined);
                   setFilters((f) => ({ ...f, host_name: v || undefined }));
                 }}
-                className="w-[200px]"
-                enterButton
+                className="w-60"
               />
               <Select
                 placeholder={t('patchManager.osType')}
@@ -720,7 +715,7 @@ export default function RiskPendingPage() {
           )}
           {view === 'patch' && (
             <>
-              <Input.Search
+              <KeywordSearch
                 placeholder={t('patchManager.risk.patchSearch')}
                 allowClear
                 value={searchInputs.patch_name}
@@ -732,8 +727,7 @@ export default function RiskPendingPage() {
                   }
                 }}
                 onSearch={(v) => { setFilters((f) => ({ ...f, patch_name: v || undefined })); }}
-                className="w-[200px]"
-                enterButton
+                className="w-60"
               />
               <Select
                 placeholder={t('patchManager.severity')}
@@ -746,7 +740,7 @@ export default function RiskPendingPage() {
             </>
           )}
           {view === 'baseline' && (
-            <Input.Search
+            <KeywordSearch
               placeholder={t('patchManager.baseline.name')}
               allowClear
               value={searchInputs.baseline_name}
@@ -758,8 +752,7 @@ export default function RiskPendingPage() {
                 }
               }}
               onSearch={(v) => { setFilters((f) => ({ ...f, baseline_name: v || undefined })); }}
-              className="w-[200px]"
-              enterButton
+              className="w-60"
             />
           )}
           <Select

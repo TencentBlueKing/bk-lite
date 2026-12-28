@@ -349,23 +349,23 @@ def test_builtin_mutations_are_rejected(monkeypatch):
         staticmethod(lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("remove"))),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.get_experiment_by_name",
+        "apps.mlops.utils.mlflow_service.get_experiment_by_name",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.get_model_versions",
+        "apps.mlops.utils.mlflow_service.get_model_versions",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.get_run_metrics",
+        "apps.mlops.utils.mlflow_service.get_run_metrics",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.get_run_info",
+        "apps.mlops.utils.mlflow_service.get_run_info",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.delete_run",
+        "apps.mlops.utils.mlflow_service.delete_run",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
 
@@ -421,7 +421,7 @@ def test_builtin_serving_edit_accepts_only_team(monkeypatch):
     other = Group.objects.create(name="OtherOrg", parent_id=0)
     monkeypatch.setenv(PRESET_BASE_URL_ENV, PRESET_URL)
     monkeypatch.setattr(
-        "apps.mlops.views.timeseries_predict.mlflow_service.get_experiment_by_name",
+        "apps.mlops.utils.mlflow_service.get_experiment_by_name",
         lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("mlflow")),
     )
     monkeypatch.setattr(

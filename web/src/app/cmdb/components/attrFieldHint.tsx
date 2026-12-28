@@ -13,6 +13,8 @@ interface AttrFieldHintProps {
   showType?: boolean;
   placement?: 'topLeft' | 'bottomLeft';
   t?: Translate;
+  /** 仅资产列表表头使用更弱的常驻虚线，表单和详情保持原样式。 */
+  variant?: 'default' | 'table';
 }
 
 function attrTypeLabel(attrType: string, t?: Translate) {
@@ -33,11 +35,15 @@ const AttrFieldHint: React.FC<AttrFieldHintProps> = ({
   showType = false,
   placement = 'topLeft',
   t,
+  variant = 'default',
 }) => {
   const prompt = visibleUserPrompt(userPrompt);
   if (!showType && !prompt) {
     return <span>{name}</span>;
   }
+  const hintClassName = variant === 'table'
+    ? 'cursor-help underline decoration-dotted decoration-[1px] underline-offset-[3px] decoration-[var(--table-header-hint)] hover:decoration-[var(--table-header-hint-hover)]'
+    : 'cursor-help border-b border-dotted border-[var(--color-text-4)]';
   return (
     <Tooltip
       placement={placement}
@@ -49,7 +55,7 @@ const AttrFieldHint: React.FC<AttrFieldHintProps> = ({
         </div>
       )}
     >
-      <span className="cursor-help border-b border-dotted border-[var(--color-text-4)]">
+      <span className={hintClassName}>
         {name}
       </span>
     </Tooltip>

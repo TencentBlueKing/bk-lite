@@ -61,6 +61,12 @@ for (const minutes of [15, 30, 60]) {
   );
 }
 
+const cards = readFileSync(
+  resolve(process.cwd(), 'src/app/monitor/components/metric-views/useMetricDirectoryCards.tsx'),
+  'utf8'
+);
+assert.match(cards, /<LazyMetricItem[\s\S]*?xAxisDomain=\{xAxisDomain\}/);
+
 for (const entryFile of [
   'src/app/monitor/(pages)/view/monitorView.tsx',
   'src/app/monitor/components/metric-views/index.tsx',
@@ -68,7 +74,7 @@ for (const entryFile of [
   const source = readFileSync(resolve(process.cwd(), entryFile), 'utf8');
   assert.match(
     source,
-    /xAxisDomain=\{activeQueryWindow\?\.xAxisDomain\}/,
+    /useMetricDirectoryCards\(\{[^}]*xAxisDomain: activeQueryWindow\?\.xAxisDomain/,
     `${entryFile} must pass the shared query window to LazyMetricItem`
   );
 }

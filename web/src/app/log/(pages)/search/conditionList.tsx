@@ -1,12 +1,15 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
   useImperativeHandle,
   useEffect,
 } from 'react';
-import { Button, Popconfirm, message, Input } from 'antd';
+import { Button, Popconfirm, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
@@ -22,7 +25,6 @@ import useLogApi from '@/app/log/api/search';
 import CustomTable from '@/components/custom-table';
 import Permission from '@/components/permission';
 
-const { Search } = Input;
 
 const ConditionList = forwardRef<ModalRef, ModalConfig>(
   ({ onSuccess }, ref) => {
@@ -31,23 +33,17 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const { getLogCondition, delLogCondition } = useLogApi();
     const [visible, setVisible] = useState<boolean>(false);
     const [title, setTitle] = useState<string>('');
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [tableData, setTableData] = useState<TimeLineItem[]>([]);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [searchText, setSearchText] = useState<string>('');
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
 
     const columns: ColumnItem[] = [
-      {
-        title: t('common.name'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('common.name'), {
         width: 350,
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',
@@ -86,7 +82,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
       showModal: ({ title }) => {
         setVisible(true);
         setTitle(title);
-        getTableData();
+        setSearchText('');
+        setAppliedSearch('');
+        setPagination((prev) => ({ ...prev, current: 1 }));
+        getTableData({
+          name: '',
+          page: 1,
+          page_size: pagination.pageSize,
+        });
       },
     }));
 
@@ -98,7 +101,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
 
     const getParams = () => {
       return {
-        name: searchText,
+        name: appliedSearch,
         page: pagination.current,
         page_size: pagination.pageSize,
       };
@@ -111,6 +114,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
 
     const handleSearch = (val: string) => {
       setSearchText(val);
+      setAppliedSearch(val);
+      if (pagination.current !== 1) {
+        setPagination((prev) => ({
+          ...prev,
+          current: 1,
+        }));
+        return;
+      }
       getTableData({
         ...getParams(),
         name: val,
@@ -152,6 +163,7 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
     const handleCancel = () => {
       setVisible(false);
       setSearchText('');
+      setAppliedSearch('');
       setTableData([]);
     };
 
@@ -173,15 +185,14 @@ const ConditionList = forwardRef<ModalRef, ModalConfig>(
             </div>
           }
         >
-          <Search
-            className="mb-[20px] w-[300px]"
+          <KeywordSearch
+            className="mb-5 w-60"
             allowClear
-            enterButton
-            placeholder={t('common.searchPlaceHolder')}
+            placeholder={t('log.search.searchCriteria')}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             onSearch={handleSearch}
-          ></Search>
+          />
           <CustomTable
             scroll={{ y: 'calc(100vh - 297px)' }}
             columns={columns}

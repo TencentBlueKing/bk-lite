@@ -143,6 +143,56 @@ def _extract_failure_context(details: dict[str, Any] | None, message: str | None
     return context or None
 
 
+# 顺序决定同时命中多种错误时的提示，证书、会话忙和认证提示优先于通用连接错误。
+_FAILURE_MARKERS = {
+    "certificate": (
+        "certificate_verify_failed",
+        "certificate verify failed",
+        "unable to get local issuer certificate",
+        "sslcerverificationerror",
+        "winrm https certificate validation failed",
+        "does not trust the target",
+        "server certificate validation",
+        "hostname mismatch",
+        "certificate has expired",
+        "certificate signed by unknown authority",
+        "x509: certificate",
+    ),
+    "winrm_busy": (
+        "winrm session is busy",
+        "wsman fault 170",
+        "wsmanfault_code': 170",
+        "wsmanfault_code': '170'",
+        "请求的资源在使用中",
+        "winrm send_input failed",
+    ),
+    "auth": (
+        "authentication failed",
+        "unable to authenticate",
+        "no supported methods remain",
+        "authorization violation",
+        "access denied",
+        "invalid credentials",
+        "permission violation",
+    ),
+    "connection": (
+        "connection refused",
+        "connection reset",
+        "no route to host",
+        "network is unreachable",
+        "ssh client",
+        "unreachable!",
+        "unreachable over winrm",
+        "winrm connection",
+        "establish winrm connection",
+    ),
+    "permission": ("permission denied", "operation not permitted", "read-only file system"),
+    "disk": ("no space left on device", "disk quota exceeded", "not enough space"),
+    "arch_mismatch": ("exec format error", "does not match expected architecture", "architecture mismatch", "wrong architecture"),
+    "package_invalid": ("unexpected eof", "not in gzip format", "invalid tar", "archive/tar", "checksum mismatch", "corrupt"),
+}
+
+
 def _infer_failure_type(message: str | None, error: str | None, details: dict[str, Any] | None) -> str:
     prepared_details = details if isinstance(details, dict) else {}
     explicit_error_type = _clean_text(prepared_details.get("error_type"))
@@ -158,89 +208,11 @@ def _infer_failure_type(message: str | None, error: str | None, details: dict[st
         return "object_missing"
     if "bucket" in normalized_text and "not found" in normalized_text:
         return "bucket_missing"
-    if any(
-        marker in normalized_text
-        for marker in [
-            "certificate_verify_failed",
-            "certificate verify failed",
-            "unable to get local issuer certificate",
-            "sslcerverificationerror",
-            "winrm https certificate validation failed",
-            "does not trust the target",
-            "server certificate validation",
-            "hostname mismatch",
-            "certificate has expired",
-            "certificate signed by unknown authority",
-            "x509: certificate",
-        ]
-    ):
-        return "certificate"
-    if any(
-        marker in normalized_text
-        for marker in [
-            "winrm session is busy",
-            "wsman fault 170",
-            "wsmanfault_code': 170",
-            "wsmanfault_code': '170'",
-            "请求的资源在使用中",
-            "winrm send_input failed",
-        ]
-    ):
-        return "winrm_busy"
-    if any(
-        marker in normalized_text
-        for marker in [
-            "authentication failed",
-            "unable to authenticate",
-            "no supported methods remain",
-            "authorization violation",
-            "access denied",
-            "invalid credentials",
-            "permission violation",
-        ]
-    ):
-        return "auth"
-    if explicit_error_type == "connection" or any(
-        marker in normalized_text
-        for marker in [
-            "connection refused",
-            "connection reset",
-            "no route to host",
-            "network is unreachable",
-            "ssh client",
-            "unreachable!",
-            "unreachable over winrm",
-            "winrm connection",
-            "establish winrm connection",
-        ]
-    ):
-        return "connection"
-    if any(marker in normalized_text for marker in ["permission denied", "operation not permitted", "read-only file system"]):
-        return "permission"
-    if any(marker in normalized_text for marker in ["no space left on device", "disk quota exceeded", "not enough space"]):
-        return "disk"
-    if any(
-        marker in normalized_text
-        for marker in [
-            "exec format error",
-            "does not match expected architecture",
-            "architecture mismatch",
-            "wrong architecture",
-        ]
-    ):
-        return "arch_mismatch"
-    if any(
-        marker in normalized_text
-        for marker in [
-            "unexpected eof",
-            "not in gzip format",
-            "invalid tar",
-            "archive/tar",
-            "checksum mismatch",
-            "corrupt",
-        ]
-    ):
-        return "package_invalid"
+    for failure_type, markers in _FAILURE_MARKERS.items():
+        if failure_type == "connection" and explicit_error_type == "connection":
+            return failure_type
+        if any(marker in normalized_text for marker in markers):
+            return failure_type
 
     return (
         explicit_error_type
@@ -260,15 +232,7 @@ def _has_failure_signal(message: str | None, error: str | None, details: dict[st
     if prepared_details.get("timeout") or prepared_details.get("exit_code") not in (None, "", 0, "0"):
         return True
 
-    normalized_text = " ".join(
-        filter(
-            None,
-            [
-                _clean_text(message),
-                _clean_text(prepared_details.get("message")),
-            ],
-        )
-    ).lower()
+    normalized_text = " ".join(filter(None, [_clean_text(message), _clean_text(prepared_details.get("message"))])).lower()
     if not normalized_text:
         return False
 

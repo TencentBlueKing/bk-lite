@@ -12,11 +12,16 @@
     .customModalHeader {
         background: var(--color-modal-header-color) !important;
         font-weight: 600;
-        font-size: 16px;
-        min-height: 60px;
+        font-size: 14.5px;
+        min-height: 48px;
         display: flex;
         align-items: center;
-        padding-left: 20px !important;
+        padding: 0 52px 0 20px !important;
         margin-bottom: 20px !important;
+    }
+
+    :global(.ant-modal-close) {
+        top: 8px;
+        inset-inline-end: 20px;
     }
 }

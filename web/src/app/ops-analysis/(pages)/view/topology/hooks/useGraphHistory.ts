@@ -10,10 +10,11 @@ import {
   highlightTopologyNode,
   resetTopologyNodeChrome,
 } from '../utils/topologySelectionChrome';
-import type { CellOperation, HistoryEntry } from './graphOperationHistory';
 import {
-  redoHistoryEntry,
-  undoHistoryEntry,
+  applyHistoryEntry,
+  type CellOperation,
+  type HistoryDirection,
+  type HistoryEntry,
 } from './graphOperationHistory';
 
 const OPERATION_HISTORY_LIMIT = 50; // 操作历史记录最大数量
@@ -24,12 +25,13 @@ export type { CellOperation as OperationRecord, HistoryEntry };
 export const useGraphHistory = (graphInstance: X6Graph | null) => {
   const isPerformingUndoRedo = useRef(false);
   const isInitializing = useRef(true);
-  const operationIndexRef = useRef(-1);
   const batchDepthRef = useRef(0);
   const pendingBatchRef = useRef<CellOperation[]>([]);
 
-  const [operationHistory, setOperationHistory] = useState<HistoryEntry[]>([]);
-  const [operationIndex, setOperationIndex] = useState(-1);
+  const [{ entries, index }, setHistory] = useState<{ entries: HistoryEntry[]; index: number }>({
+    entries: [],
+    index: -1,
+  });
 
   const resetAllStyles = useCallback((graph: X6Graph) => {
     graph.getNodes().forEach((node: Node) => {
@@ -75,19 +77,9 @@ export const useGraphHistory = (graphInstance: X6Graph | null) => {
   const commitEntry = useCallback((operations: CellOperation[]) => {
     if (operations.length === 0) return;
 
-    setOperationHistory(prev => {
-      const newHistory = [
-        ...prev.slice(0, operationIndexRef.current + 1),
-        { operations },
-      ];
-      const trimmedHistory =
-        newHistory.length > OPERATION_HISTORY_LIMIT
-          ? newHistory.slice(-OPERATION_HISTORY_LIMIT)
-          : newHistory;
-      const nextIndex = trimmedHistory.length - 1;
-      operationIndexRef.current = nextIndex;
-      setOperationIndex(nextIndex);
-      return trimmedHistory;
+    setHistory(({ entries, index }) => {
+      const next = [...entries.slice(0, index + 1), { operations }].slice(-OPERATION_HISTORY_LIMIT);
+      return { entries: next, index: next.length - 1 };
     });
   }, []);
 
@@ -116,56 +108,32 @@ export const useGraphHistory = (graphInstance: X6Graph | null) => {
     commitEntry([operation]);
   }, [commitEntry]);
 
-  const undo = useCallback(() => {
-    if (!graphInstance || operationIndex < 0 || isPerformingUndoRedo.current) return;
-
-    const entry = operationHistory[operationIndex];
+  const moveHistory = useCallback((direction: HistoryDirection) => {
+    if (!graphInstance || isPerformingUndoRedo.current) return;
+    const undoing = direction === 'undo';
+    const entry = entries[undoing ? index : index + 1];
     if (!entry) return;
 
     try {
       isPerformingUndoRedo.current = true;
-      undoHistoryEntry(graphInstance, entry);
-
-      const nextIndex = operationIndex - 1;
-      operationIndexRef.current = nextIndex;
-      setOperationIndex(nextIndex);
+      applyHistoryEntry(graphInstance, entry, direction);
+      setHistory((current) => ({ ...current, index: undoing ? index - 1 : index + 1 }));
       setTimeout(() => {
         isPerformingUndoRedo.current = false;
       }, UNDO_REDO_DEBOUNCE);
     } catch (error) {
-      console.error('撤销失败:', error);
+      console.error(undoing ? '撤销失败:' : '重做失败:', error);
       isPerformingUndoRedo.current = false;
     }
-  }, [graphInstance, operationHistory, operationIndex]);
+  }, [graphInstance, entries, index]);
 
-  const redo = useCallback(() => {
-    if (!graphInstance || operationIndex >= operationHistory.length - 1 || isPerformingUndoRedo.current) return;
-
-    const entry = operationHistory[operationIndex + 1];
-    if (!entry) return;
-
-    try {
-      isPerformingUndoRedo.current = true;
-      redoHistoryEntry(graphInstance, entry);
-
-      const nextIndex = operationIndex + 1;
-      operationIndexRef.current = nextIndex;
-      setOperationIndex(nextIndex);
-      setTimeout(() => {
-        isPerformingUndoRedo.current = false;
-      }, UNDO_REDO_DEBOUNCE);
-    } catch (error) {
-      console.error('重做失败:', error);
-      isPerformingUndoRedo.current = false;
-    }
-  }, [graphInstance, operationHistory, operationIndex]);
+  const undo = useCallback(() => moveHistory('undo'), [moveHistory]);
+  const redo = useCallback(() => moveHistory('redo'), [moveHistory]);
 
   const clearOperationHistory = useCallback(() => {
     pendingBatchRef.current = [];
     batchDepthRef.current = 0;
-    operationIndexRef.current = -1;
-    setOperationHistory([]);
-    setOperationIndex(-1);
+    setHistory({ entries: [], index: -1 });
   }, []);
 
   const startInitialization = useCallback(() => {
@@ -176,8 +144,8 @@ export const useGraphHistory = (graphInstance: X6Graph | null) => {
     isInitializing.current = false;
   }, []);
 
-  const canUndo = operationIndex >= 0 && operationIndex < operationHistory.length;
-  const canRedo = operationIndex >= -1 && operationIndex < operationHistory.length - 1;
+  const canUndo = index >= 0 && index < entries.length;
+  const canRedo = index >= -1 && index < entries.length - 1;
 
   return {
     // 样式管理

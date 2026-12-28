@@ -1,39 +1,19 @@
-export const hasAlertHandlers = (handlers: unknown): boolean =>
-  Array.isArray(handlers) && handlers.length > 0;
+import {
+  canClaimOrAssignAlert as canClaimOrAssign,
+  canReassignAlert as canReassign,
+} from '@/components/alert-handler-actions/handlers';
 
-export const isCurrentAlertHandler = (
-  handlers: unknown,
-  actor: { id?: unknown; username?: unknown }
-): boolean => {
-  if (!Array.isArray(handlers) || !handlers.length) {
-    return false;
-  }
-  const candidates = new Set(
-    [actor.id, actor.username]
-      .filter((item) => item !== null && item !== undefined && item !== '')
-      .map((item) => String(item))
-  );
-  return handlers.some((item) => candidates.has(String(item)));
-};
+export { hasAlertHandlers, canCloseAlert, isCurrentAlertHandler } from '@/components/alert-handler-actions/handlers';
 
-export const canClaimOrAssignAlert = (
-  status: unknown,
-  handlers: unknown,
-  activeStatus = 'active'
-): boolean => status === activeStatus && !hasAlertHandlers(handlers);
+export const canClaimOrAssignAlert = (status: unknown, handlers: unknown, activeStatus = 'active') =>
+  canClaimOrAssign(status, handlers, activeStatus);
 
 export const canReassignAlert = (
   status: unknown,
   handlers: unknown,
   actor: { id?: unknown; username?: unknown },
   activeStatus = 'active'
-): boolean =>
-  status === activeStatus && isCurrentAlertHandler(handlers, actor);
-
-export const canCloseAlert = (
-  handlers: unknown,
-  actor: { id?: unknown; username?: unknown }
-): boolean => !hasAlertHandlers(handlers) || isCurrentAlertHandler(handlers, actor);
+) => canReassign(status, handlers, actor, activeStatus);
 
 export const isHandlerLifecycleEvent = (action?: string | null): boolean =>
   action === 'claimed' || action === 'assigned' || action === 'reassigned';

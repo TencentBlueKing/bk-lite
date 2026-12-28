@@ -55,7 +55,7 @@ describe('table card pagination frame', () => {
     const view = render(
       <div style={{ width: 770, height: 519 }}>
         <ComTable
-          rawData={{ items: [{ name: 'bare-01' }], count: 16 }}
+          rawData={{ items: [{ name: 'bare-01' }], count: 16, page: 1, page_size: 10 }}
           loading={false}
           dataSource={dataSource}
           config={{
@@ -139,7 +139,7 @@ describe('table card pagination frame', () => {
         const view = render(
           <div style={{ width: 770, height: parentHeight + 40 }}>
             <ComTable
-              rawData={{ items: [{ name: 'bare-01' }], count: 16 }}
+              rawData={{ items: [{ name: 'bare-01' }], count: 16, page: 1, page_size: 10 }}
               loading={false}
               dataSource={dataSource}
               screenRenderContext={{
@@ -212,7 +212,7 @@ describe('table card pagination frame', () => {
       const view = render(
         <div style={{ width: 770, height: parentHeight + 40 }}>
           <EventTable
-            rawData={{ items: [{ id: '1', summary: '告警' }], count: 16 }}
+            rawData={{ items: [{ id: '1', summary: '告警' }], count: 16, page: 1, page_size: 10 }}
             loading={false}
             dataSource={dataSource}
             config={{

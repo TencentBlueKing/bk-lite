@@ -1,14 +1,17 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-alert-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import {
+  Alert as AntAlert,
   Button,
   Select,
   Tabs,
   Spin,
   Tooltip,
-  Checkbox
+  Checkbox,
+  Switch
 } from 'antd';
 import SearchActionBar from '@/components/search-action-bar';
 import { StatusToneBadge, type StatusTone } from '@/app/monitor/utils/statusTone';
@@ -22,7 +25,6 @@ import { AlertCreatedRangeTag, formatAlertCreatedStamp, stripAlertCreatedRange }
 import {
   ColumnItem,
   ModalRef,
-  Pagination,
   TableDataItem,
   UserItem,
   TabItem,
@@ -34,11 +36,10 @@ import {
 import { FiltersConfig } from '@/app/monitor/types/event';
 import CustomTable from '@/components/custom-table';
 import TimeSelector from '@/components/time-selector';
-import Collapse from '@/components/collapse';
 import StackedBarChart from '@/app/monitor/components/charts/stackedBarChart';
 import AlertDetail from './alertDetail';
 import AlertHandlerActions from './alertHandlerActions';
-import { formatAlertHandlers } from './alertHandlerUtils';
+import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useAlarmTabs, useStateList } from '@/app/monitor/hooks/event';
 import {
@@ -52,11 +53,12 @@ import alertStyle from './index.module.scss';
 import { LEVEL_MAP } from '@/app/monitor/constants';
 import useMonitorApi from '@/app/monitor/api/index';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { cloneDeep } from 'lodash';
 import UserAvatar from '@/components/user-avatar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useHabitExpanded } from '@/hooks/useHabitExpanded';
+import { useAlertList, type AlertRefresh, type AlertRefreshOptions } from '@/hooks/useAlertList';
 import useMonitorUserHabitApi, {
   MONITOR_ALERT_CHART_HABIT_KEY
 } from '@/app/monitor/api/userHabit';
@@ -94,18 +96,14 @@ const Alert: React.FC = () => {
   const tabs: TabItem[] = useAlarmTabs();
   const { convertToLocalizedTime } = useLocalizedTime();
   const commonContext = useCommon();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const detailRef = useRef<ModalRef>(null);
   const userList: UserItem[] = commonContext?.userList || [];
   const [searchText, setSearchText] = useState<string>('');
-  const [tableLoading, setTableLoading] = useState<boolean>(false);
-  const [chartLoading, setChartLoading] = useState<boolean>(false);
-  const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [appliedSearch, setAppliedSearch] = useState('');
+  const {
+    tableData, chartData, tableLoading, chartLoading,
+    pagination, setPagination, runTable, runChart, listLoadError, cancelAllRequests
+  } = useAlertList<TableDataItem, Record<string, any>>();
   const [frequence, setFrequence] = useState<number>(0);
   const router = useRouter();
   const pathname = usePathname();
@@ -125,16 +123,11 @@ const Alert: React.FC = () => {
       }
       : { selectValue: 10080, rangePickerVaule: null }
   )?.current || {}) as any;
-  const alertAbortControllerRef = useRef<AbortController | null>(null);
-  const alertRequestIdRef = useRef<number>(0);
-  const chartAbortControllerRef = useRef<AbortController | null>(null);
-  const chartRequestIdRef = useRef<number>(0);
   const [filters, setFilters] = useState<FiltersConfig>({
     level: [],
     state: []
   });
   const [activeTab, setActiveTab] = useState<string>('activeAlarms');
-  const [chartData, setChartData] = useState<Record<string, any>[]>([]);
   const loadChartHabit = useCallback(
     () => getUserHabit(MONITOR_ALERT_CHART_HABIT_KEY),
     [getUserHabit]
@@ -150,6 +143,7 @@ const Alert: React.FC = () => {
     save: saveChartHabit
   });
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
@@ -161,9 +155,7 @@ const Alert: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('monitor.events.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('monitor.events.level')),
       width: 90,
       lockWidth: true,
       render: (_, { level }) => (
@@ -174,9 +166,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       width: 180,
       lockWidth: true,
       sorter: (a: any, b: any) => a.id - b.id,
@@ -184,16 +174,11 @@ const Alert: React.FC = () => {
         <>{updated_at ? convertToLocalizedTime(updated_at) : '--'}</>
       )
     },
-    {
-      title: t('monitor.events.alertName'),
-      dataIndex: 'content',
-      key: 'content',
+    tableColumn('content', t('monitor.events.alertName'), {
       width: 220
-    },
+    }),
     {
-      title: t('monitor.events.alertType'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
+      ...tableColumn('alert_type', t('monitor.events.alertType')),
       width: 100,
       lockWidth: true,
       render: (_, { alert_type }) => (
@@ -201,9 +186,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.asset'),
-      dataIndex: 'monitor_instance_name',
-      key: 'monitor_instance_name',
+      ...tableColumn('monitor_instance_name', t('monitor.asset')),
       width: 180,
       render: (_, record) => (
         <Button
@@ -227,17 +210,13 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.assetType'),
-      dataIndex: 'assetType',
-      key: 'assetType',
+      ...tableColumn('assetType', t('monitor.events.assetType')),
       width: 120,
       lockWidth: true,
       render: (_, record) => <>{showObjName(record)}</>
     },
     {
-      title: t('monitor.events.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('monitor.events.state')),
       width: 130,
       lockWidth: true,
       render: (_, { status }) => (
@@ -245,9 +224,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.noticeSetting'),
-      dataIndex: 'notify',
-      key: 'notify',
+      ...tableColumn('notify', t('monitor.events.noticeSetting')),
       width: 100,
       lockWidth: true,
       render: (_, record) => (
@@ -261,9 +238,7 @@ const Alert: React.FC = () => {
       )
     },
     {
-      title: t('monitor.events.noticeResult'),
-      dataIndex: 'notice_result',
-      key: 'notice_result',
+      ...tableColumn('notice_result', t('monitor.events.noticeResult')),
       width: 140,
       render: (_, record) => {
         const result = record.notice_result as
@@ -287,10 +262,7 @@ const Alert: React.FC = () => {
         return <StatusToneBadge tone="neutral" label={t(`monitor.events.noticeState.${result.state}`)} />;
       }
     },
-    {
-      title: t('monitor.events.handler'),
-      dataIndex: 'handlers',
-      key: 'handlers',
+    tableColumn('handlers', t('monitor.events.handler'), {
       width: 120,
       lockWidth: true,
       render: (_: unknown, record: TableDataItem) => {
@@ -305,7 +277,7 @@ const Alert: React.FC = () => {
           <>--</>
         );
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',
@@ -341,24 +313,22 @@ const Alert: React.FC = () => {
   }, [stateList, isActiveAlarm]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (objectId) {
         getAssetInsts('timer');
         getChartData('timer');
       }
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     timeValues,
     objectId,
-    searchText,
+    activeTab,
+    filters,
+    myAlert,
+    appliedSearch,
     pagination.current,
     pagination.pageSize,
     instanceIdFilter,
@@ -388,11 +358,7 @@ const Alert: React.FC = () => {
     getObjects();
   }, [isLoading]);
 
-  useEffect(() => {
-    return () => {
-      cancelAllRequests();
-    };
-  }, []);
+  useEffect(() => cancelAllRequests, []);
 
   const changeTab = (val: string) => {
     setActiveTab(val);
@@ -402,12 +368,14 @@ const Alert: React.FC = () => {
     };
     setFilters(filtersConfig);
     setSearchText('');
-    getAssetInsts('refresh', { tab: val, filtersConfig, text: 'clear' });
+    setAppliedSearch('');
+    getAssetInsts('refresh', { tab: val, filtersConfig, text: '' });
     getChartData('refresh', { tab: val, filtersConfig });
   };
 
   const getObjects = async () => {
     setTreeLoading(true);
+    setTreeLoadError(false);
     try {
       const data: ObjectItem[] = await getMonitorObject({
         add_policy_count: true
@@ -427,6 +395,10 @@ const Alert: React.FC = () => {
           'all'
         )
       );
+    } catch {
+      setTreeLoadError(true);
+      setObjects([]);
+      setTreeData([]);
     } finally {
       setTreeLoading(false);
     }
@@ -450,19 +422,14 @@ const Alert: React.FC = () => {
     ];
   };
 
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
-
-  const getParams = (tab: string, filtersMap: FiltersConfig, mine = myAlert) => (
+  const getParams = (extra?: AlertRefreshOptions) => (
     buildMonitorAlertListParams({
-      tab,
-      filters: filtersMap,
-      mine: mine ?? myAlert,
+      tab: extra?.tab || activeTab,
+      filters: extra?.filtersConfig || filters,
+      mine: extra?.myAlert ?? myAlert,
       recentTimeRange: getRecentTimeRange(timeValues),
       objectId,
-      searchText,
+      searchText: extra?.text ?? appliedSearch,
       page: pagination.current,
       pageSize: pagination.pageSize,
       instanceId: instanceIdFilter,
@@ -478,92 +445,28 @@ const Alert: React.FC = () => {
     );
   };
 
-  const handleTableChange = (pagination: any) => {
-    setPagination(pagination);
-  };
+  const getAssetInsts = (type: AlertRefresh, extra?: AlertRefreshOptions) => runTable(
+    type,
+    () => getParams(extra),
+    (params, signal) => getMonitorAlert(params, { signal }),
+    (data) => ({ rows: data.results || [], total: data.count || 0 })
+  );
 
-  const getAssetInsts = async (
-    type: string,
-    extra?: {
-      text?: string;
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    alertAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    alertAbortControllerRef.current = abortController;
-    const currentRequestId = ++alertRequestIdRef.current;
-    const params: any = getParams(
-      extra?.tab || activeTab,
-      extra?.filtersConfig || filters,
-      extra?.myAlert
-    );
-    if (extra?.text === 'clear') {
-      params.content = '';
-    }
-    try {
-      setTableLoading(type !== 'timer');
-      const data = await getMonitorAlert(params, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== alertRequestIdRef.current) return;
-      setTableData(data.results || []);
-      setPagination((pre) => ({
-        ...pre,
-        total: data.count || 0
-      }));
-    } finally {
-      if (currentRequestId === alertRequestIdRef.current) {
-        setTableLoading(false);
-      }
-    }
-  };
-
-  const getChartData = async (
-    type: string,
-    extra?: {
-      tab?: string;
-      filtersConfig?: FiltersConfig;
-      myAlert?: boolean;
-    }
-  ) => {
-    chartAbortControllerRef.current?.abort();
-    const abortController = new AbortController();
-    chartAbortControllerRef.current = abortController;
-    const currentRequestId = ++chartRequestIdRef.current;
-    const params = getParams(
-      extra?.tab || activeTab,
-      extra?.filtersConfig || filters,
-      extra?.myAlert
-    );
-    const chartParams: any = cloneDeep(params);
-    delete chartParams.page;
-    delete chartParams.page_size;
-    chartParams.content = '';
-    chartParams.type = 'count';
-    try {
-      setChartLoading(type !== 'timer');
-      const data = await getMonitorAlert(chartParams, {
-        signal: abortController.signal
-      });
-      if (currentRequestId !== chartRequestIdRef.current) return;
-      setChartData(
-        processDataForStackedBarChart(
-          (data.results || []).filter((item: TableDataItem) => !!item.level)
-        ) as any
-      );
-    } finally {
-      if (currentRequestId === chartRequestIdRef.current) {
-        setChartLoading(false);
-      }
-    }
-  };
-
-  const onFrequenceChange = (val: number) => {
-    setFrequence(val);
-  };
+  const getChartData = (type: AlertRefresh, extra?: AlertRefreshOptions) => runChart(
+    type,
+    () => {
+      const chartParams: any = cloneDeep(getParams(extra));
+      delete chartParams.page;
+      delete chartParams.page_size;
+      chartParams.content = '';
+      chartParams.type = 'count';
+      return chartParams;
+    },
+    (params, signal) => getMonitorAlert(params, { signal }),
+    (data) => processDataForStackedBarChart(
+      (data.results || []).filter((item: TableDataItem) => !!item.level)
+    ) as any
+  );
 
   const onRefresh = () => {
     getAssetInsts('refresh');
@@ -591,6 +494,11 @@ const Alert: React.FC = () => {
   };
 
   const onTimeChange = (val: number[], originValue: number | null) => {
+    timeDefaultValue.selectValue = originValue ?? 0;
+    timeDefaultValue.rangePickerVaule =
+      originValue == null || originValue === 0
+        ? [dayjs(val[0]), dayjs(val[1])]
+        : null;
     setTimeValues({
       timeRange: val,
       originValue
@@ -682,12 +590,12 @@ const Alert: React.FC = () => {
 
   const handleSearch = (text: string) => {
     setSearchText(text);
-    getAssetInsts('refresh', { text: text || 'clear' });
-  };
-
-  const cancelAllRequests = () => {
-    alertAbortControllerRef.current?.abort();
-    chartAbortControllerRef.current?.abort();
+    setAppliedSearch(text);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts('refresh', { text });
   };
 
   const handleObjectChange = async (id: string) => {
@@ -711,19 +619,16 @@ const Alert: React.FC = () => {
           </div>
         </ResizableSidebar>
         <div className={alertStyle.alarmList}>
+          <div className={alertStyle.searchPanel}>
           <Tabs className="shrink-0" activeKey={activeTab} items={tabs} onChange={changeTab} />
           <div className={alertStyle.searchCondition}>
-            <div className="mb-[10px]">
-              {t('monitor.search.searchCriteria')}
-            </div>
             <div className={alertStyle.condition}>
-              <ul className="flex">
-                <li className="mr-[8px]">
-                  <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
-                    {t('monitor.events.level')}
-                  </span>
+              <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <li className="flex shrink-0 items-center">
                   <Select
-                    style={{ width: 200 }}
+                    aria-label={t('monitor.events.level')}
+                    placeholder={t('monitor.events.level')}
+                    style={{ width: 160 }}
                     dropdownStyle={{ width: 130 }}
                     showSearch
                     allowClear
@@ -750,12 +655,11 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li className="mr-[8px]">
-                  <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
-                    {t('monitor.events.state')}
-                  </span>
+                <li className="flex shrink-0 items-center">
                   <Select
-                    style={{ width: 200 }}
+                    aria-label={t('monitor.events.state')}
+                    placeholder={t('monitor.events.state')}
+                    style={{ width: 160 }}
                     showSearch
                     allowClear
                     mode="multiple"
@@ -766,7 +670,16 @@ const Alert: React.FC = () => {
                     options={activeStateList}
                   ></Select>
                 </li>
-                <li className="mr-[8px] flex items-center">
+                {!isActiveAlarm ? (
+                  <li className="flex shrink-0 items-center">
+                    <TimeSelector
+                      onlyTimeSelect
+                      defaultValue={timeDefaultValue}
+                      onChange={onTimeChange}
+                    />
+                  </li>
+                ) : null}
+                <li className="flex shrink-0 items-center whitespace-nowrap">
                   <Checkbox
                     checked={noticeFailedOnly}
                     onChange={(event) => {
@@ -780,7 +693,7 @@ const Alert: React.FC = () => {
                   </Checkbox>
                 </li>
                 {createdFromUrl ? (
-                  <li className="flex items-center">
+                  <li className="flex shrink-0 items-center">
                     <AlertCreatedRangeTag
                       window={createdFromUrl}
                       text={t('monitor.events.createdRangeTag', '时间范围：{start} 至 {end}', {
@@ -792,48 +705,60 @@ const Alert: React.FC = () => {
                   </li>
                 ) : null}
               </ul>
-              <TimeSelector
-                defaultValue={timeDefaultValue}
-                onlyRefresh={isActiveAlarm}
-                onChange={onTimeChange}
-                onFrequenceChange={onFrequenceChange}
-                onRefresh={onRefresh}
-              />
+              <div className="shrink-0">
+                <TimeSelector
+                  onlyRefresh
+                  onFrequenceChange={setFrequence}
+                  onRefresh={onRefresh}
+                />
+              </div>
             </div>
           </div>
-          <Spin spinning={chartLoading}>
+          </div>
+          <Spin spinning={chartLoading} wrapperClassName="shrink-0">
             <div className={alertStyle.chartWrapper}>
-              <Collapse
-                title={t('monitor.events.distributionMap')}
-                icon={
+              <div className={alertStyle.chartHeader}>
+                <span className="inline-flex items-center gap-1 text-[14px] text-[var(--color-text-1)]">
+                  <span className="font-semibold">{t('monitor.events.distributionMap')}</span>
                   <Tooltip
                     placement="top"
                     title={t(`monitor.events.${activeTab}MapTips`)}
                   >
-                    <span className="cursor-pointer">
+                    <button
+                      type="button"
+                      className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 leading-none text-[var(--color-text-3)]"
+                      aria-label={t(`monitor.events.${activeTab}MapTips`)}
+                    >
                       <Icon
                         type="a-shuoming2"
-                        className="text-[14px] text-[var(--color-text-3)]"
+                        className="text-[14px]"
                       />
-                    </span>
+                    </button>
                   </Tooltip>
-                }
-                isOpen={chartExpanded}
-                onToggle={onChartToggle}
-              >
+                </span>
+                <Switch
+                  size="small"
+                  aria-label={t('monitor.events.distributionMap')}
+                  checked={chartExpanded}
+                  onChange={onChartToggle}
+                />
+              </div>
+              {chartExpanded ? (
                 <div className={alertStyle.chart}>
                   <StackedBarChart data={chartData} colors={LEVEL_MAP as any} />
                 </div>
-              </Collapse>
+              ) : null}
             </div>
           </Spin>
+          <div className={alertStyle.tablePanel}>
           <div className={alertStyle.table}>
             <SearchActionBar
+              layout="split"
               spacing="flush"
-              className="mb-[10px]"
+              className="mb-4"
               searchProps={{
                 allowClear: true,
-                placeholder: t('common.searchPlaceHolder'),
+                placeholder: t('monitor.events.searchAlertContent'),
                 value: searchText,
                 onChange: (e) => setSearchText(e.target.value),
                 onSearch: handleSearch,
@@ -853,6 +778,33 @@ const Alert: React.FC = () => {
               )}
             />
             <div className="min-h-0 flex-1 overflow-hidden">
+            {treeLoadError ? (
+              <AntAlert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
+            <>
+            {listLoadError ? (
+              <AntAlert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts('refresh')}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               className="w-full"
               columns={columns}
@@ -860,9 +812,13 @@ const Alert: React.FC = () => {
               pagination={pagination}
               loading={tableLoading}
               rowKey="id"
-              onChange={handleTableChange}
+              onChange={(next: typeof pagination) => setPagination(next)}
             />
+            )}
+            </>
+            )}
             </div>
+          </div>
           </div>
         </div>
       </div>

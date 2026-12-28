@@ -234,3 +234,86 @@ def test_application_resource_export_ok(superuser, monkeypatch):
     response = InstanceViewSet.as_view({"post": "application_resource_export"})(request, model_id="application", inst_uuid=APP_UUID)
     assert response.status_code == status.HTTP_200_OK
     assert response["Content-Type"] == "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "action",
+    [
+        "instance_association",
+        "instance_association_instance_list",
+        "topo_search",
+        "topo_search_expand_post",
+        "topo_search_test_config",
+        "network_topo",
+        "application_resource_topology",
+        "application_resource_resources",
+        "application_resource_instances",
+        "application_resource_export",
+        "room_layout",
+        "rack_layout",
+        "ipam_view",
+    ],
+)
+@pytest.mark.parametrize("exists", [False, True])
+def test_instance_read_stops_before_traversal(superuser, monkeypatch, action, exists):
+    from django.http import JsonResponse
+
+    from apps.cmdb.constants.constants import VIEW
+
+    checked = []
+    instance = _entity(APP_UUID, model_id="application", inst_id=42, inst_name="private")
+    denied = JsonResponse({"message": "denied"}, status=403)
+
+    def deny(self, request, entity, operator):
+        checked.append((entity, operator))
+        return denied
+
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda key: instance if exists and key == APP_UUID else None)
+    monkeypatch.setattr(InstanceViewSet, "_is_instance_model_visible", staticmethod(lambda entity: True))
+    monkeypatch.setattr(InstanceViewSet, "require_instance_permission", deny)
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuids", lambda keys: pytest.fail("拒绝访问前不得查询关联节点"))
+    allowed_methods = getattr(InstanceViewSet, action).mapping
+    verb = next(iter(allowed_methods))
+    request = _post_req(superuser, {"inst_uuid": APP_UUID, "node_uuids": [HOST_UUID]}) if verb == "post" else _req(verb, superuser)
+    kwargs = {"inst_uuid": APP_UUID, "model_id": "application"}
+    if action == "ipam_view":
+        del kwargs["model_id"]
+    if action == "topo_search_expand_post":
+        kwargs.clear()
+    response = InstanceViewSet.as_view({verb: action})(request, **kwargs)
+    assert response.status_code == (403 if exists else 404)
+    assert checked == ([(instance, VIEW)] if exists else [])
+    if exists:
+        assert response is denied
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["instance_association", "instance_association_instance_list"])
+def test_hidden_model_looks_missing_before_instance_authorization(superuser, monkeypatch, action):
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda uuid: {"model_id": "hidden"})
+    monkeypatch.setattr(InstanceViewSet, "_is_instance_model_visible", staticmethod(lambda entity: False))
+    monkeypatch.setattr(InstanceViewSet, "require_instance_permission", lambda *a, **kw: pytest.fail("不可见模型应先返回 404"))
+    response = InstanceViewSet.as_view({"get": action})(_req("get", superuser), model_id="hidden", inst_uuid=APP_UUID)
+    assert response.status_code == 404
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("action", ["application_resource_instances", "application_resource_export"])
+@pytest.mark.parametrize("nodes, expected_status", [("invalid", 400), ([APP_UUID, HOST_UUID], 404), ([APP_UUID, APP_UUID], 200), ([], 200)])
+def test_instance_groups_and_export_require_complete_unique_nodes(superuser, monkeypatch, action, nodes, expected_status):
+    entity = _entity(APP_UUID, model_id="application", inst_id=11, inst_name="app-a")
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuid", lambda key: entity)
+    monkeypatch.setattr(f"{VIEWS}.InstanceManage.query_entity_by_uuids", lambda keys: [entity])
+    calls = []
+
+    def collect(node_ids, **kwargs):
+        calls.append(node_ids)
+        return b"excel" if action == "application_resource_export" else {"groups": []}
+
+    for name in ("build_topology_instance_groups", "export_topology_instance_groups_excel"):
+        monkeypatch.setattr(f"{VIEWS}.ApplicationResourceOverviewService.{name}", staticmethod(collect))
+    request = _post_req(superuser, {"node_uuids": nodes})
+    response = InstanceViewSet.as_view({"post": action})(request, model_id="application", inst_uuid=APP_UUID)
+    assert response.status_code == expected_status
+    assert calls == ([[11] if nodes else []] if expected_status == 200 else [])

@@ -7,6 +7,7 @@ from collections import Counter, defaultdict
 from django.core.paginator import Paginator
 from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 
+from apps.core.utils.projection import pick_attrs
 from apps.patch_mgmt.constants import (
     ComplianceStatus,
     GovernanceTaskStatus,
@@ -648,11 +649,7 @@ def _patch_details(request, baseline, requirement, query) -> dict:
 
 
 def _baseline_summary(baseline) -> dict:
-    return {
-        "id": baseline.id,
-        "name": baseline.name,
-        "os_type": baseline.os_type,
-    }
+    return pick_attrs(baseline, "id", "name", "os_type")
 
 
 def build_baseline_compliance_objects(request, baseline, query) -> dict:

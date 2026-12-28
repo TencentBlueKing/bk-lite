@@ -1,23 +1,12 @@
+import type { AdvancedFilterValue } from '@/app/cmdb/api/userConfig';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { isCloudRegionAttr } from '@/app/cmdb/utils/cloudRegion';
 import { getTagOptions } from '@/app/cmdb/utils/fieldUtils';
 import { displayCollectedTag } from '@/utils/collectedTag';
 
-export type AdvancedLogic = 'AND' | 'OR';
-
-export interface AdvancedCondition {
-  path: string[];
-  field: string;
-  type: string;
-  value?: string | number | boolean | (string | number)[];
-  start?: string;
-  end?: string;
-}
-
-export interface AdvancedFilter {
-  logic: AdvancedLogic;
-  conditions: AdvancedCondition[];
-}
+export type AdvancedFilter = AdvancedFilterValue;
+export type AdvancedLogic = AdvancedFilter['logic'];
+export type AdvancedCondition = AdvancedFilter['conditions'][number];
 
 export interface AssocEdge {
   model_asst_id: string;

@@ -15,9 +15,7 @@ const EmptyModelVisibilityToggle: React.FC<EmptyModelVisibilityToggleProps> = ({
 }) => {
   const { t } = useTranslation();
   const switchId = useId();
-  const label = hideEmptyModels
-    ? t('common.hideEmptyModel', '隐藏空模型')
-    : t('common.showEmptyModel', '显示空模型');
+  const label = t('common.showEmptyItems', '显示空项');
 
   return (
     <div className="inline-flex min-w-0 items-center gap-1">
@@ -30,9 +28,7 @@ const EmptyModelVisibilityToggle: React.FC<EmptyModelVisibilityToggleProps> = ({
       />
       <label
         htmlFor={switchId}
-        className={`cursor-pointer whitespace-nowrap text-xs ${
-          hideEmptyModels ? 'text-[var(--color-primary)]' : 'text-[var(--color-text-2)]'
-        }`}
+        className="cursor-pointer whitespace-nowrap text-xs text-[var(--color-text-2)]"
       >
         {label}
       </label>

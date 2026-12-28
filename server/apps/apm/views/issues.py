@@ -13,6 +13,7 @@ from apps.apm.services.access import visible_organization_ids
 from apps.apm.services.contracts import IssueSearchQuery
 from apps.apm.services.trace_access import TraceAccessResolver
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 
 
 class ApmIssueViewSet(viewsets.ViewSet):
@@ -32,10 +33,7 @@ class ApmIssueViewSet(viewsets.ViewSet):
             return Response({"items": [], "next_cursor": None, "truncated": False})
         serializer = IssueSearchSerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         query = IssueSearchQuery(
             started_at=data["started_at"],
@@ -53,7 +51,7 @@ class ApmIssueViewSet(viewsets.ViewSet):
             visible = self.access.filter_span_summaries(page.items, organization_ids)
             issues = DjangoTelemetryIssueService(query_service).project(visible, next_cursor=page.next_cursor)
         except ValueError as exc:
-            return Response({"code": "invalid_query", "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(asdict(issues))

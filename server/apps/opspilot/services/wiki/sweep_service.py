@@ -1,5 +1,3 @@
-from collections import Counter
-
 from django.db import transaction
 from django.utils import timezone
 
@@ -8,7 +6,9 @@ from apps.opspilot.services.wiki.decision_service import (
     build_page_identity_snapshot,
     build_participants_from_page_evidence,
     compute_schema_fingerprint,
+    material_participant,
     page_identity_context_stale_reason,
+    participant_counts,
 )
 
 
@@ -92,17 +92,6 @@ def sweep_open_checks(knowledge_base):
     return resolved
 
 
-def _participant_counter(participants):
-    return Counter(
-        (
-            item.get("material_id"),
-            (item.get("content_hash") or "").strip(),
-        )
-        for item in participants or []
-        if isinstance(item, dict)
-    )
-
-
 def _schema_changed(check):
     context = check.decision_context if isinstance(check.decision_context, dict) else {}
     frozen = (context.get("schema_fingerprint") or "").strip()
@@ -124,26 +113,18 @@ def _knowledge_conflict_context_invalid(check, page):
         for material in Material.objects.filter(
             knowledge_base_id=check.knowledge_base_id,
             id__in=material_ids,
-        ).select_related("current_version")
+        )
+        .select_related("current_version")
+        .only("id", "content_hash", "current_version__content_hash")
     }
     if set(materials) != material_ids:
         return True
     incoming_material = materials.get(incoming.get("material_id"))
     if incoming_material is None:
         return True
-    live_version = incoming_material.current_version
-    live_incoming = {
-        "material_id": incoming_material.id,
-        "material_version_id": getattr(live_version, "id", None),
-        "content_hash": (getattr(live_version, "content_hash", "") or incoming_material.content_hash or ""),
-    }
-    live_participants = build_participants_from_page_evidence(
-        page,
-        incoming_snapshot=live_incoming,
-    )
-    return _participant_counter(live_participants) != _participant_counter(
-        frozen_participants,
-    )
+    incoming_snapshot = material_participant(incoming_material, incoming_material.current_version)
+    live_participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
+    return participant_counts(live_participants) != participant_counts(frozen_participants)
 
 
 def _page_identity_context_invalid(check):
@@ -186,12 +167,11 @@ def _should_auto_resolve(check):
     related = check.related if isinstance(check.related, dict) else {}
     page_ids = related.get("pages", []) or []
     active_pages = KnowledgePage.objects.filter(knowledge_base=check.knowledge_base, id__in=page_ids, status="active")
-    active_count = active_pages.count()
 
     if check.check_type in ("duplicate", "conflict"):
         return _page_identity_context_invalid(check)
     if check.check_type == "ambiguous_link":
-        return active_count < 2
+        return active_pages.count() < 2
     if check.check_type == "broken_relation":
         target = related.get("target")
         if not target:

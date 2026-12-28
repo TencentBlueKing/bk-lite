@@ -83,10 +83,9 @@ describe('physcial_server Redfish P0 components and fields contract', () => {
     ]);
 
     const defaultKeys = getDefaultExpandedRelationshipKeys(assoList);
-    expect(defaultKeys).toEqual([
-      'physcial_server_contains_storage_controller',
-      'physcial_server_contains_psu',
-    ]);
+    expect(defaultKeys).toEqual(['physcial_server_contains_storage_controller']);
+    expect(getDefaultExpandedRelationshipKeys(assoList, 'physcial_server_contains_psu'))
+      .toEqual(['physcial_server_contains_psu']);
 
     const sections = buildRelationshipMenuSections({
       instances: assoList,

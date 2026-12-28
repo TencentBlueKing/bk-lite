@@ -7,6 +7,7 @@ import difflib
 
 from django.db import transaction
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import KnowledgePage, PageVersion, WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.services.wiki.decision_service import revoke_rules_for_identity_change, subject_key_for_page
 from apps.opspilot.services.wiki.directory_service import directory_page_type_mismatch_message
@@ -49,12 +50,7 @@ def _unique_title(*, knowledge_base_id, title, exclude_page_id=None):
             "page_title_conflict",
             str(error),
             status_code=409,
-            details={
-                "title": error.title,
-                "conflict_page_id": error.conflict_page_id,
-                "conflict_title": error.conflict_title,
-                "conflict_status": error.conflict_status,
-            },
+            details=pick_attrs(error, "title", "conflict_page_id", "conflict_title", "conflict_status"),
         ) from error
     except InvalidWikiTitle as error:
         raise PageServiceError(

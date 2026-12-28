@@ -1,7 +1,11 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { DownloadOutlined, MoreOutlined, PlusOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons';
-import { App, Button, Dropdown, Empty, Input, Popconfirm, Switch, Tag, Tooltip } from 'antd';
+import { App, Button, Dropdown, Popconfirm, Switch, Tag, Tooltip } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -21,6 +25,7 @@ import { WorkflowLaunchDialog } from './workflow-launch-dialog';
 import { WorkflowPermission } from './workflow-permission';
 import { WorkflowProfileDialog, type WorkflowProfileValue } from './workflow-profile-dialog';
 import { WorkflowTablePanel } from './workflow-table-panel';
+import KeywordSearch from '@/components/keyword-search';
 
 const API = '/workflow/api';
 type ListStatus = 'DRAFT' | 'PUBLISHED';
@@ -156,14 +161,7 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
   };
 
   const downloadPack = (payload: Blob) => {
-    const url = window.URL.createObjectURL(payload);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'workflow-pack.zip';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    window.URL.revokeObjectURL(url);
+    triggerBlobDownload(payload, 'workflow-pack.zip');
   };
 
   const showExportResult = (exported: number, failed: { name: string; reason: string }[]) => {
@@ -360,13 +358,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
       width: 220,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
     },
-    {
-      title: t('workflowOrchestration.workflow.description', '描述'),
-      dataIndex: 'description',
-      key: 'description',
+    tableColumn('description', t('workflowOrchestration.workflow.description', '描述'), {
       width: 200,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
-    },
+    }),
     {
       title: t('workflowOrchestration.workflow.organization', '组织'),
       dataIndex: 'team',
@@ -438,13 +433,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
         return <EllipsisWithTooltip text={value} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />;
       },
     },
-    {
-      title: t('common.updatedBy', '更新人'),
-      dataIndex: 'updated_by',
-      key: 'updated_by',
+    tableColumn('updated_by', t('common.updatedBy', '更新人'), {
       width: 110,
       render: (value: string) => <EllipsisWithTooltip text={value || '--'} className="w-full overflow-hidden text-ellipsis whitespace-nowrap" />,
-    },
+    }),
     { title: t('common.updatedTime', '更新时间'), dataIndex: 'updated_at', key: 'updated_at', width: 170, render: (value: string) => <span className="whitespace-nowrap tabular-nums">{value ? convertToLocalizedTime(value) : '--'}</span> },
     {
       title: t('common.actions', '操作'),
@@ -518,10 +510,10 @@ export function WorkflowListPage({ catalog = 'custom' }: { catalog?: WorkflowCat
 
   return <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-4">
     <WorkflowTablePanel
-      filters={<Input.Search className="w-[220px]" allowClear enterButton placeholder={t('workflowOrchestration.workflow.searchPlaceholder', '搜索流程名称')} value={queryDraft} onChange={(event) => { const value = event.target.value; setQueryDraft(value); if (!value) { setPagination((item) => ({ ...item, current: 1 })); setQuery(''); } }} onSearch={(value) => { setPagination((item) => ({ ...item, current: 1 })); setQuery(value.trim()); }} />}
-      actions={<>{isMarket ? null : <><WorkflowPermission operation="View"><Button icon={<DownloadOutlined />} loading={exporting} disabled={!selectedRowKeys.length} onClick={() => void exportWorkflows()}>{t('workflowOrchestration.workflow.export', '导出')}</Button></WorkflowPermission><WorkflowPermission operation="Add"><Button icon={<UploadOutlined />} loading={importing} onClick={() => setImportOpen(true)}>{t('workflowOrchestration.workflow.import', '导入')}</Button></WorkflowPermission><WorkflowPermission operation="Add"><Button type="primary" icon={<PlusOutlined />} onClick={() => setProfile({ mode: 'create' })}>{t('common.new', '新建')}</Button></WorkflowPermission></>}<WorkflowPermission operation="View" area={permissionArea}><Button aria-label={t('workflowOrchestration.workflow.refresh', '刷新流程列表')} icon={<ReloadOutlined />} onClick={() => void load()} /></WorkflowPermission></>}
+      filters={<KeywordSearch className="w-60" allowClear placeholder={t('workflowOrchestration.workflow.searchPlaceholder', '搜索流程名称')} value={queryDraft} onChange={(event) => { const value = event.target.value; setQueryDraft(value); if (!value) { setPagination((item) => ({ ...item, current: 1 })); setQuery(''); } }} onSearch={(value) => { setPagination((item) => ({ ...item, current: 1 })); setQuery(value.trim()); }} />}
+      actions={<div className="flex flex-wrap items-center gap-x-4">{<div className="flex items-center gap-2"><WorkflowPermission operation="View" area={permissionArea}><Button aria-label={t('workflowOrchestration.workflow.refresh', '刷新流程列表')} icon={<ReloadOutlined />} onClick={() => void load()} /></WorkflowPermission>{isMarket ? null : <><WorkflowPermission operation="View"><Button icon={<DownloadOutlined />} loading={exporting} disabled={!selectedRowKeys.length} onClick={() => void exportWorkflows()}>{t('workflowOrchestration.workflow.export', '导出')}</Button></WorkflowPermission><WorkflowPermission operation="Add"><Button icon={<UploadOutlined />} loading={importing} onClick={() => setImportOpen(true)}>{t('workflowOrchestration.workflow.import', '导入')}</Button></WorkflowPermission></>}</div>}{isMarket ? null : <WorkflowPermission operation="Add"><Button type="primary" icon={<PlusOutlined />} onClick={() => setProfile({ mode: 'create' })}>{t('common.new', '新建')}</Button></WorkflowPermission>}</div>}
     >
-      <CustomTable rowKey="id" loading={loading} columns={visibleColumns} dataSource={records} className="[&_.ant-table-cell]:whitespace-nowrap" rowSelection={isMarket ? undefined : { selectedRowKeys, preserveSelectedRowKeys: true, onChange: (keys) => setSelectedRowKeys(keys.map((key) => Number(key)).filter((key) => Number.isInteger(key) && key > 0)) }} locale={{ emptyText: <Empty description={isMarket ? t('workflowOrchestration.workflow.marketEmpty', '还没有内置流程') : t('workflowOrchestration.workflow.empty', '当前组织还没有流程')} /> }} pagination={{ current: pagination.current, pageSize: pagination.pageSize, total: count, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (current, pageSize) => setPagination({ current, pageSize }) }} onChange={(_, tableFilters, __, extra) => {
+      <CustomTable rowKey="id" loading={loading} columns={visibleColumns} dataSource={records} className="[&_.ant-table-cell]:whitespace-nowrap" rowSelection={isMarket ? undefined : { selectedRowKeys, preserveSelectedRowKeys: true, onChange: (keys) => setSelectedRowKeys(keys.map((key) => Number(key)).filter((key) => Number.isInteger(key) && key > 0)) }} locale={{ emptyText: <StandardEmptyState description={isMarket ? t('workflowOrchestration.workflow.marketEmpty', '还没有内置流程') : t('workflowOrchestration.workflow.empty', '当前组织还没有流程')} /> }} pagination={{ current: pagination.current, pageSize: pagination.pageSize, total: count, showSizeChanger: true, pageSizeOptions: [10, 20, 50, 100], onChange: (current, pageSize) => setPagination({ current, pageSize }) }} onChange={(_, tableFilters, __, extra) => {
         if (extra.action !== 'filter') return;
         setStatus(tableFilters.status?.[0] as ListStatus | undefined);
         setEnabledFilter(tableFilters.enabled?.[0] as EnabledFilter | undefined);

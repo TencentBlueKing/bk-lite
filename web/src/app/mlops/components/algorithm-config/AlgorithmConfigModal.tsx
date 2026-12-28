@@ -1,4 +1,5 @@
 'use client';
+import { copyFields } from '@/utils/copyFields';
 import {
   forwardRef,
   useImperativeHandle,
@@ -258,13 +259,9 @@ const AlgorithmConfigModal = forwardRef<{ showModal: (params: ShowModalParams) =
     setLoading(true);
     try {
       const data: AlgorithmConfigEntity = await getAlgorithmConfigById(algorithmType, id);
-      form.setFieldsValue({
-        name: data.name,
-        display_name: data.display_name,
-        scenario_description: data.scenario_description,
-        image: data.image,
-        is_active: data.is_active,
-      });
+      form.setFieldsValue(copyFields(data, [
+        'name', 'display_name', 'scenario_description', 'image', 'is_active',
+      ]));
       setFormConfig(data.form_config);
     } catch (e) {
       console.error(e);
@@ -296,10 +293,7 @@ const AlgorithmConfigModal = forwardRef<{ showModal: (params: ShowModalParams) =
 
       const params: AlgorithmConfigParams = {
         algorithm_type: algorithmType,
-        name: values.name,
-        display_name: values.display_name,
-        scenario_description: values.scenario_description,
-        image: values.image,
+        ...copyFields(values, ['name', 'display_name', 'scenario_description', 'image']),
         form_config: formConfig,
         is_active: values.is_active ?? true,
       };

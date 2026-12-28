@@ -1,4 +1,4 @@
-import { formatMetricValue } from '@/app/monitor/utils/formatMetricValue';
+import { formatMetricValue } from '@/utils/formatMetricValue';
 import { readBinding, type ArchitectureNodeAlert, type ArchitectureNodeStatusItem } from './model';
 
 export const ARCHITECTURE_METRIC_BATCH_SIZE = 50;

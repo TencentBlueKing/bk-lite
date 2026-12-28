@@ -1,9 +1,9 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
-  Input,
   message,
   Pagination,
   Popconfirm,
@@ -15,13 +15,14 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { DownOutlined, ExportOutlined, ReloadOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 
 import OperateDrawer from '@/components/operate-drawer';
 import CustomTable from '@/components/custom-table';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import PermissionWrapper from '@/components/permission';
 import ComplianceTag from '@/app/patch-manager/components/compliance-tag';
 import SeverityTag from '@/app/patch-manager/components/severity-tag';
@@ -44,11 +45,6 @@ import {
   getComplianceObjectBorderColor,
   getComplianceResultPresentation,
 } from './presentation';
-import {
-  buildBaselineComplianceWorkbook,
-  downloadBaselineComplianceWorkbook,
-  sanitizeExportFilename,
-} from './export';
 import styles from './index.module.scss';
 
 interface BaselineSummary {
@@ -109,16 +105,13 @@ export default function BaselineComplianceDetail({
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const api = usePatchManagerApi();
-  const apiRef = useRef(api);
-  apiRef.current = api;
-  const onRefreshRef = useRef(onRefresh);
-  onRefreshRef.current = onRefresh;
+  const apiRef = useLatestRef(api);
+  const onRefreshRef = useLatestRef(onRefresh);
   const [perspective, setPerspective] = useState<BaselineCompliancePerspective>('host');
   const [objectsData, setObjectsData] = useState<BaselineComplianceObjectsResponse | null>(null);
   const [detailsData, setDetailsData] = useState<BaselineComplianceDetailsResponse | null>(null);
   const [objectsLoading, setObjectsLoading] = useState(false);
   const [detailsLoading, setDetailsLoading] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [assessing, setAssessing] = useState(false);
   const [objectSearch, setObjectSearch] = useState('');
   const [detailSearch, setDetailSearch] = useState('');
@@ -429,37 +422,6 @@ export default function BaselineComplianceDetail({
   const detailRowKey = (row: ComplianceDetailRow) => perspective === 'host'
     ? String((row as BaselineComplianceHostDetail).requirement_id)
     : String((row as BaselineCompliancePatchDetail).target_id);
-  const selectedDetailRows = detailRows.filter((row) => selectedDetailKeys.includes(detailRowKey(row)));
-
-  const exportSelectedDetails = async () => {
-    if (!selectedDetailRows.length || !baseline) return;
-    setExporting(true);
-    try {
-      const workbook = buildBaselineComplianceWorkbook({
-        perspective,
-        rows: selectedDetailRows,
-        translate: t,
-        formatTime: convertToLocalizedTime,
-      });
-      const selectedObjectName = perspective === 'host'
-        ? selectedHost?.name
-        : selectedPatch?.identifier;
-      const timestamp = new Date().toISOString().slice(0, 19).replace(/[-:T]/g, '');
-      const filename = sanitizeExportFilename([
-        t('patchManager.baseline.complianceDetail.title'),
-        baseline.name,
-        selectedObjectName,
-        t('patchManager.risk.selected'),
-        timestamp,
-      ].filter(Boolean).join('-'));
-      await downloadBaselineComplianceWorkbook(workbook, `${filename}.xlsx`);
-      message.success(t('patchManager.risk.exportSelectedSucceeded'));
-    } catch {
-      message.error(t('common.exportFailed'));
-    } finally {
-      setExporting(false);
-    }
-  };
 
   return (
     <OperateDrawer
@@ -521,7 +483,10 @@ export default function BaselineComplianceDetail({
         </div>
         <div className={styles.drawerBody}>
           <aside className={styles.objectPane}>
-            <Input.Search
+            <KeywordSearch
+              live
+              size="small"
+              className="w-full"
               aria-label={perspective === 'host'
                 ? t('patchManager.baseline.complianceDetail.searchHost')
                 : t('patchManager.baseline.complianceDetail.objectSearch')}
@@ -618,7 +583,7 @@ export default function BaselineComplianceDetail({
                   className={styles.toolbar}
                   contentClassName="flex w-full flex-wrap items-center gap-2"
                 >
-                  <Input.Search
+                  <KeywordSearch
                     aria-label={perspective === 'host'
                       ? t('patchManager.baseline.complianceDetail.detailSearch')
                       : t('patchManager.baseline.complianceDetail.searchHostIp')}
@@ -627,7 +592,7 @@ export default function BaselineComplianceDetail({
                       : t('patchManager.baseline.complianceDetail.searchHostIp')}
                     value={detailSearch}
                     allowClear
-                    className={styles.detailSearch}
+                    className="w-60"
                     onChange={(event) => setDetailSearch(event.target.value)}
                     onSearch={(value) => {
                       setAppliedDetailSearch(value);

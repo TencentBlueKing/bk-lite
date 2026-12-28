@@ -4,7 +4,7 @@ import type {
   PageContextMessage,
   PageContextToolkit,
 } from '@/components/ai-page-context/types';
-import { readTreeLines, treeSection } from '@/components/ai-page-context/domSnapshot';
+import { cleanLabel, readTreeLines, treeSection } from '@/components/ai-page-context/domSnapshot';
 import { fingerprintAlertListRows } from './alertListStamp';
 
 const TITLE_PREFIX = 'monitor-alert:';
@@ -12,7 +12,6 @@ const HOST_TABS = new Set(['activeAlarms', 'historicalAlarms']);
 const COUNT_PLACEHOLDER = /已选\s*\d+\s*项/;
 const EMPTY_HINT = /暂无数据|无数据|No [Dd]ata/;
 
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
 const listRoot = () => document.querySelector<HTMLElement>('[class*="alarmList"]');
 
 const activeHostTab = (): string => {
@@ -67,20 +66,30 @@ const readFilterFields = (): string[] => {
   if (!condition) return [];
   const lines: string[] = [];
   Array.from(condition.querySelectorAll('ul > li')).forEach((item) => {
-    const label = cleanLabel(item.querySelector('span')?.textContent || '').replace(/[:：]\s*$/, '');
+    if (item.querySelector('[class*="customSlect"]')) return;
+    const select = item.querySelector('.ant-select');
+    const label = cleanLabel(
+      select?.getAttribute('aria-label')
+      || select?.querySelector('[aria-label]')?.getAttribute('aria-label')
+      || item.querySelector('.ant-select-selection-placeholder')?.textContent
+      || item.querySelector('span')?.textContent
+      || '',
+    ).replace(/[:：]\s*$/, '');
     const value = readSelectValue(item);
     if (label) lines.push(value ? `${label}: ${value}` : `${label}:`);
   });
-  const rangeRoot = condition.querySelector('[class*="customSlect"]');
-  if (rangeRoot) {
-    const range = readSelectValue(rangeRoot)
-      || Array.from(rangeRoot.querySelectorAll<HTMLInputElement>('.ant-picker-input input'))
-        .map((node) => cleanLabel(node.value || ''))
-        .filter(Boolean)
-        .join(' ~ ');
-    lines.push(range ? `时间筛选: ${range}` : '时间筛选:');
-  } else if (activeHostTab() === 'activeAlarms') {
+  if (activeHostTab() === 'activeAlarms') {
     lines.push('活跃告警不按时间窗过滤');
+  } else {
+    const rangeRoot = condition.querySelector('[class*="customSlect"]');
+    if (rangeRoot) {
+      const range = readSelectValue(rangeRoot)
+        || Array.from(rangeRoot.querySelectorAll<HTMLInputElement>('.ant-picker-input input'))
+          .map((node) => cleanLabel(node.value || ''))
+          .filter(Boolean)
+          .join(' ~ ');
+      lines.push(range ? `时间筛选: ${range}` : '时间筛选:');
+    }
   }
   const search = listRoot()?.querySelector<HTMLInputElement>('[class*="table"] input.ant-input');
   if (search?.value) lines.push(`搜索: ${cleanLabel(search.value)}`);
@@ -179,7 +188,7 @@ const listTextSections = (stamp: AlertListStamp): AiContextSection[] => {
     ...(stamp.chartText
       ? [{
         id: 'alert-list-chart',
-        label: '分布图',
+        label: '告警分布',
         content: stamp.chartText,
         priority: 6,
       }]
@@ -221,7 +230,7 @@ export async function getContext(toolkit: PageContextToolkit): Promise<Partial<A
   }
   const base = getTextContext();
   const stamp = readAlertListStamp();
-  const chartRoot = listRoot()?.querySelector<HTMLElement>('[class*="chartWrapper"] .collapse-content .recharts-wrapper, [class*="chart"] .recharts-wrapper');
+  const chartRoot = listRoot()?.querySelector<HTMLElement>('[class*="chartWrapper"] .recharts-wrapper, [class*="chart"] .recharts-wrapper');
   const spinning = Boolean(listRoot()?.querySelector('[class*="chartWrapper"] .ant-spin-spinning'));
   let images = base.images || [];
   if (chartRoot && !spinning) {

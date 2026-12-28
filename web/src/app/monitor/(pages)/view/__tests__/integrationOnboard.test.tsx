@@ -312,8 +312,20 @@ describe('监控视图去接入', () => {
 
     expect(await screen.findByText(EMPTY_INSTANCE_GUIDE)).toBeTruthy();
     await user.type(screen.getByPlaceholderText('搜索名称、IP'), 'db');
+    expect(screen.getByText(EMPTY_INSTANCE_GUIDE)).toBeTruthy();
+    await user.keyboard('{Enter}');
 
     expect(screen.queryByText(EMPTY_INSTANCE_GUIDE)).toBeNull();
+  });
+
+  it('实例列表加载失败时不显示暂无数据和去接入引导', async () => {
+    api.getInstanceList.mockRejectedValue(new Error('network'));
+    render(<ViewList objects={[hostObject]} objectId={42} />);
+
+    expect(await screen.findByText('common.loadListFailed')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.retry' })).toBeTruthy();
+    expect(screen.queryByText(EMPTY_INSTANCE_GUIDE)).toBeNull();
+    expect(screen.queryByRole('button', { name: GO_TO_INTEGRATION })).toBeNull();
   });
 
   it('已有实例时列表展示次要去接入按钮，不显示空态文案', async () => {
@@ -327,10 +339,13 @@ describe('监控视图去接入', () => {
     expect(await screen.findByText('web-1')).toBeTruthy();
     expect(screen.queryByText(EMPTY_INSTANCE_GUIDE)).toBeNull();
     expect(screen.queryByText(EMPTY_OBJECT_GUIDE)).toBeNull();
-    const button = screen.getByRole('button', { name: GO_TO_INTEGRATION });
-    expect(button.className).not.toContain('ant-btn-primary');
+    const link = screen.getByRole('link', { name: GO_TO_INTEGRATION });
+    expect(link.className).not.toContain('ant-btn');
+    const batch = screen.getByRole('button', { name: '批量操作' });
+    expect(link.compareDocumentPosition(batch) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText('已选 3 台')).toBeNull();
 
-    await user.click(button);
+    await user.click(link);
     expect(nav.push).toHaveBeenCalledWith('/monitor/integration/list?objId=42');
   });
 
@@ -340,6 +355,7 @@ describe('监控视图去接入', () => {
 
     expect(await screen.findByText(EMPTY_INSTANCE_GUIDE)).toBeTruthy();
     expect(screen.queryByRole('button', { name: GO_TO_INTEGRATION })).toBeNull();
+    expect(screen.queryByRole('link', { name: GO_TO_INTEGRATION })).toBeNull();
   });
 
   it('蜂巢已有实例时展示次要去接入按钮，并带上当前对象', async () => {
@@ -354,10 +370,10 @@ describe('监控视图去接入', () => {
       expect(container.querySelector('[data-ai-hive-total="1"]')).toBeTruthy();
     });
     expect(screen.queryByText(EMPTY_INSTANCE_GUIDE)).toBeNull();
-    const button = screen.getByRole('button', { name: GO_TO_INTEGRATION });
-    expect(button.className).not.toContain('ant-btn-primary');
+    const link = screen.getByRole('link', { name: GO_TO_INTEGRATION });
+    expect(link.className).not.toContain('ant-btn');
 
-    await user.click(button);
+    await user.click(link);
     expect(nav.push).toHaveBeenCalledWith('/monitor/integration/list?objId=7');
     expect(String(nav.push.mock.calls[0][0])).not.toContain('/monitor/integration/object');
   });
@@ -374,5 +390,6 @@ describe('监控视图去接入', () => {
       expect(container.querySelector('[data-ai-hive-total="1"]')).toBeTruthy();
     });
     expect(screen.queryByRole('button', { name: GO_TO_INTEGRATION })).toBeNull();
+    expect(screen.queryByRole('link', { name: GO_TO_INTEGRATION })).toBeNull();
   });
 });

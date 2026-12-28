@@ -1,3 +1,4 @@
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.node_mgmt.constants.node import NodeConstants
 
 
@@ -118,7 +119,7 @@ class ControllerConstants:
     }
 
     # 节点类型
-    NODE_TYPE_CONTAINER = "container"  # 容器节点
+    NODE_TYPE_CONTAINER = CONTAINER_NODE_TYPE  # 容器节点
     NODE_TYPE_HOST = "host"  # 主机节点
 
     NODE_TYPE_ENUM = {

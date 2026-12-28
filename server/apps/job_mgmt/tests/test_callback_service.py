@@ -319,7 +319,7 @@ class TestCallbackSigner:
 
     def test_sign_callback_deterministic(self):
         """测试签名是确定性的"""
-        from apps.job_mgmt.utils.callback_signer import sign_callback
+        from apps.rpc.job_callback import sign_callback
 
         payload = {"task_id": 1, "status": "success"}
         timestamp = 1700000000
@@ -330,7 +330,7 @@ class TestCallbackSigner:
 
     def test_sign_callback_different_payload(self):
         """测试不同 payload 产生不同签名"""
-        from apps.job_mgmt.utils.callback_signer import sign_callback
+        from apps.rpc.job_callback import sign_callback
 
         timestamp = 1700000000
         sig1 = sign_callback({"task_id": 1}, timestamp)
@@ -339,7 +339,7 @@ class TestCallbackSigner:
 
     def test_sign_callback_different_timestamp(self):
         """测试不同时间戳产生不同签名"""
-        from apps.job_mgmt.utils.callback_signer import sign_callback
+        from apps.rpc.job_callback import sign_callback
 
         payload = {"task_id": 1}
         sig1 = sign_callback(payload, 1700000000)
@@ -348,7 +348,7 @@ class TestCallbackSigner:
 
     def test_get_signed_headers_structure(self):
         """测试签名头结构正确"""
-        from apps.job_mgmt.utils.callback_signer import get_signed_headers
+        from apps.rpc.job_callback import get_signed_headers
 
         headers = get_signed_headers({"task_id": 1})
 
@@ -365,31 +365,31 @@ class TestCallbackSigner:
 
     def test_verify_callback_signature_valid(self):
         """测试有效签名验证通过"""
-        from apps.job_mgmt.utils.callback_signer import sign_callback, verify_callback_signature
+        from apps.rpc.job_callback import sign_callback, verify_callback_signature
 
         payload = {"task_id": 1}
         timestamp = 1700000000
         signature = sign_callback(payload, timestamp)
 
         # 模拟当前时间在有效期内
-        with patch("apps.job_mgmt.utils.callback_signer.time.time", return_value=1700000100):
+        with patch("apps.rpc.job_callback.time.time", return_value=1700000100):
             assert verify_callback_signature(payload, timestamp, signature) is True
 
     def test_verify_callback_signature_expired(self):
         """测试过期签名验证失败"""
-        from apps.job_mgmt.utils.callback_signer import sign_callback, verify_callback_signature
+        from apps.rpc.job_callback import sign_callback, verify_callback_signature
 
         payload = {"task_id": 1}
         timestamp = 1700000000
         signature = sign_callback(payload, timestamp)
 
         # 模拟当前时间超过有效期（默认 300 秒）
-        with patch("apps.job_mgmt.utils.callback_signer.time.time", return_value=1700000400):
+        with patch("apps.rpc.job_callback.time.time", return_value=1700000400):
             assert verify_callback_signature(payload, timestamp, signature) is False
 
     def test_verify_callback_signature_tampered(self):
         """测试篡改签名验证失败"""
-        from apps.job_mgmt.utils.callback_signer import verify_callback_signature
+        from apps.rpc.job_callback import verify_callback_signature
 
         payload = {"task_id": 1}
         timestamp = 1700000000
@@ -397,7 +397,7 @@ class TestCallbackSigner:
         # 篡改签名
         tampered_signature = "a" * 64
 
-        with patch("apps.job_mgmt.utils.callback_signer.time.time", return_value=1700000100):
+        with patch("apps.rpc.job_callback.time.time", return_value=1700000100):
             assert verify_callback_signature(payload, timestamp, tampered_signature) is False
 
 

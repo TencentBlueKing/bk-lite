@@ -1,6 +1,9 @@
 'use client';
 
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   AutoComplete,
@@ -22,14 +25,15 @@ import {
 import type { Edge, Graph, Node } from '@antv/x6';
 
 import { useInstanceApi } from '@/app/cmdb/api/instance';
+import KeywordSearch from '@/components/keyword-search';
 import {
   buildNetworkTopologyX6GraphData,
   NetworkTopologyX6Canvas,
   type NetworkTopologyLink as VisualLink,
   type NetworkTopologyNode as VisualNode,
   type NetworkTopologyNodeStatus,
-} from '@/app/cmdb/components/networkTopology';
-import CompactEmptyState from '@/components/compact-empty-state';
+} from '@/components/network-topology';
+import StandardEmptyState from '@/components/standard-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 import type {
@@ -51,12 +55,12 @@ import {
   type LayerBand,
   type LayerKey,
 } from './layerLayout';
-import { resolveLayer, resolveRootNode } from '@/app/cmdb/utils/applicationResourceLayer';
+import { resolveLayer, resolveRootNode } from '@/components/network-topology/applicationResourceLayer';
 import {
   countSameRowPeerLanes,
   peerLaneIndexByPair,
   peerLanePoints,
-} from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationTopologyPeerLane';
 import {
   centerTopologyNode,
   filterRelationLinks,
@@ -778,27 +782,22 @@ export default function ApplicationResourceOverview({
       : readAppTopoExpandDepth(window.localStorage)
   );
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function bootstrap() {
       setLoading(true);
       try {
-        if (!cancelled) {
+        if (isCurrent()) {
           setSelectedTarget({ id: instUuid, name: instUuid, model_id: modelId });
         }
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     bootstrap();
-    return () => {
-      cancelled = true;
-    };
      
   }, [instUuid, modelId]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     async function loadApplicationData() {
       if (!selectedTarget) return;
       setHoveredGraphNodeId(null);
@@ -812,7 +811,7 @@ export default function ApplicationResourceOverview({
           selectedTarget.id,
           (topologyData?.nodes || []).map((node: ApplicationResourceNode) => node.id)
         );
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setSelectedTarget((current) =>
           current ? { ...current, name: topologyData?.center?.name || current.name } : current
         );
@@ -825,13 +824,10 @@ export default function ApplicationResourceOverview({
         setTopology(topologyData);
         setResources(resourceRes);
       } finally {
-        if (!cancelled) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     }
     if (selectedTarget) loadApplicationData();
-    return () => {
-      cancelled = true;
-    };
      
   }, [expandDepth, selectedTarget?.id, selectedTarget?.model_id]);
 
@@ -1221,7 +1217,7 @@ export default function ApplicationResourceOverview({
   if (!selectedTarget) {
     return (
       <div className={hostClassName}>
-        <CompactEmptyState description={t('ApplicationResourceOverview.emptyApps')} />
+        <StandardEmptyState fill description={t('ApplicationResourceOverview.emptyApps')} />
       </div>
     );
   }
@@ -1315,7 +1311,7 @@ export default function ApplicationResourceOverview({
                 >
                   {!topology?.nodes?.length ? (
                     <div className={styles.graphEmpty}>
-                      <CompactEmptyState description={t('ApplicationResourceOverview.emptyLinks')} />
+                      <StandardEmptyState fill description={t('ApplicationResourceOverview.emptyLinks')} />
                     </div>
                   ) : (
                     <>
@@ -1495,22 +1491,24 @@ export default function ApplicationResourceOverview({
                       />
                     </div>
                     <div className={styles.relationsFilter}>
-                      <Input
+                      <KeywordSearch
+                        live
                         allowClear
                         size="small"
                         value={relationQuery}
                         aria-label={t('ApplicationResourceOverview.relationSearchPlaceholder')}
                         placeholder={t('ApplicationResourceOverview.relationSearchPlaceholder')}
                         onChange={(event) => setRelationQuery(event.target.value)}
+                        onSearch={setRelationQuery}
                       />
                     </div>
                     <div className={styles.relationsTable}>
                       {!topology?.links?.length ? (
-                        <CompactEmptyState
+                        <StandardEmptyState
                           description={t('ApplicationResourceOverview.emptyLinks')}
                         />
                       ) : !filteredRelationLinks.length ? (
-                        <CompactEmptyState
+                        <StandardEmptyState
                           description={t('ApplicationResourceOverview.emptyFilteredLinks')}
                         />
                       ) : (
@@ -1534,13 +1532,15 @@ export default function ApplicationResourceOverview({
         {viewMode === 'resources' && (
           <div className={styles.resourceStack}>
             <Flex justify="space-between" align="center" gap={12} wrap="wrap">
-              <Input.Search
+              <KeywordSearch
+                live
                 allowClear
                 className={styles.resourceSearch}
                 value={resourceQuery}
                 placeholder={t('ApplicationResourceOverview.resourceSearchPlaceholder')}
                 aria-label={t('ApplicationResourceOverview.resourceSearchPlaceholder')}
                 onChange={(event) => setResourceQuery(event.target.value)}
+                onSearch={setResourceQuery}
               />
               <Button
                 icon={<DownloadOutlined />}
@@ -1551,12 +1551,7 @@ export default function ApplicationResourceOverview({
                     selectedTarget.id,
                     topology.nodes.map((node) => node.id)
                   );
-                  const url = window.URL.createObjectURL(new Blob([blob]));
-                  const link = document.createElement('a');
-                  link.href = url;
-                  link.download = 'application_topology_instances.xlsx';
-                  link.click();
-                  window.URL.revokeObjectURL(url);
+                  triggerDetachedBlobDownload(new Blob([blob]), 'application_topology_instances.xlsx');
                 }}
                 disabled={!topology?.nodes?.length}
               >
@@ -1565,9 +1560,9 @@ export default function ApplicationResourceOverview({
             </Flex>
 
             {!resources?.groups?.length ? (
-              <CompactEmptyState description={t('ApplicationResourceOverview.emptyResources')} />
+              <StandardEmptyState fill description={t('ApplicationResourceOverview.emptyResources')} />
             ) : !filteredResourceGroups.length ? (
-              <CompactEmptyState description={t('ApplicationResourceOverview.emptyFilteredResources')} />
+              <StandardEmptyState fill description={t('ApplicationResourceOverview.emptyFilteredResources')} />
             ) : (
               filteredResourceGroups.map((group) => (
                 <Card

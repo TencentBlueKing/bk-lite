@@ -2,8 +2,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from apps.module_link.services import cmdb_relations
 from apps.monitor.nats import monitor as nm
-from apps.monitor.services.cmdb_relation_alerts import build_relation_alert_view, compose_two_hop_peers, edges_from_peers, normalize_model_asst_ids
+from apps.monitor.services.cmdb_relation_alerts import build_relation_alert_view, normalize_model_asst_ids
 
 
 def test_relation_alert_view_counts_hosts_without_edges_as_clear():
@@ -33,12 +34,11 @@ def test_relation_alert_view_counts_hosts_without_edges_as_clear():
         },
     ]
 
+    peers = cmdb_relations.peers_by_source_from_edges(edges, [row["inst_uuid"] for row in entities], "application", "host")
     summary = build_relation_alert_view(
         entities=entities,
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer={"host-1": 2, "host-9": 0},
-        source_model_id="application",
-        peer_model_id="host",
         view="summary",
     )
     assert summary == {
@@ -52,10 +52,8 @@ def test_relation_alert_view_counts_hosts_without_edges_as_clear():
 
     top = build_relation_alert_view(
         entities=entities,
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer={"host-1": 2, "host-2": 3},
-        source_model_id="application",
-        peer_model_id="host",
         view="top",
         limit=1,
     )
@@ -104,14 +102,14 @@ def test_relation_alert_handler_uses_authorized_host_cmdb_ids(monkeypatch):
     monkeypatch.setattr(nm, "_count_new_monitor_alerts", fake_count)
     monkeypatch.setattr(nm, "_get_nats_accessible_policy_queryset", lambda user_info: (policy_qs, None))
     monkeypatch.setattr(
-        nm,
+        cmdb_relations,
         "list_model_association_options",
         lambda language, model_id: [
             {"model_asst_id": "application_run_host", "src_model_id": "application", "dst_model_id": "host"},
         ],
     )
     monkeypatch.setattr(
-        nm,
+        cmdb_relations,
         "query_association_edges",
         lambda model_asst_id, uuids: [
             {
@@ -129,15 +127,13 @@ def test_relation_alert_handler_uses_authorized_host_cmdb_ids(monkeypatch):
         ],
     )
     monkeypatch.setattr(
-        nm.InstanceManage,
+        cmdb_relations.InstanceManage,
         "instance_list",
         lambda **kwargs: ([{"inst_uuid": "app-1", "inst_name": "订单"}, {"inst_uuid": "app-2", "inst_name": "空"}], 2),
     )
 
-    import apps.cmdb.nats.nats as cmdb_nats
-
-    monkeypatch.setattr(cmdb_nats, "_build_nats_permission_map", lambda user_info, model_id="": {"1": {}})
-    monkeypatch.setattr(cmdb_nats, "_resolve_nats_cmdb_language", lambda user_info=None: "zh-Hans")
+    monkeypatch.setattr(cmdb_relations, "permissions", lambda user_info, model_id="": {"1": {}})
+    monkeypatch.setattr(cmdb_relations, "language", lambda user_info=None: "zh-Hans")
 
     result = nm.get_cmdb_relation_alert_aggregation(
         model_id="application",
@@ -165,10 +161,8 @@ def test_relation_alert_handler_empty_permission_skips_queries(monkeypatch):
     def fail_instances(**kwargs):
         raise AssertionError("no permission must not list instances")
 
-    monkeypatch.setattr(nm.InstanceManage, "instance_list", fail_instances)
-    import apps.cmdb.nats.nats as cmdb_nats
-
-    monkeypatch.setattr(cmdb_nats, "_build_nats_permission_map", lambda user_info, model_id="": None)
+    monkeypatch.setattr(cmdb_relations.InstanceManage, "instance_list", fail_instances)
+    monkeypatch.setattr(cmdb_relations, "permissions", lambda user_info, model_id="": None)
 
     result = nm.get_cmdb_relation_alert_aggregation(
         model_id="application",
@@ -221,17 +215,15 @@ def _patch_relation_alert_sources(monkeypatch):
         ),
     )
     monkeypatch.setattr(
-        nm,
+        cmdb_relations,
         "list_model_association_options",
         lambda language, model_id: [
             {"model_asst_id": "application_run_host", "src_model_id": "application", "dst_model_id": "host"},
         ],
     )
-    monkeypatch.setattr(nm, "query_association_edges", lambda model_asst_id, uuids: [])
-    import apps.cmdb.nats.nats as cmdb_nats
-
-    monkeypatch.setattr(cmdb_nats, "_build_nats_permission_map", lambda user_info, model_id="": {"1": {}})
-    monkeypatch.setattr(cmdb_nats, "_resolve_nats_cmdb_language", lambda user_info=None: "zh-Hans")
+    monkeypatch.setattr(cmdb_relations, "query_association_edges", lambda model_asst_id, uuids: [])
+    monkeypatch.setattr(cmdb_relations, "permissions", lambda user_info, model_id="": {"1": {}})
+    monkeypatch.setattr(cmdb_relations, "language", lambda user_info=None: "zh-Hans")
 
 
 def test_relation_alert_handler_returns_policy_error_without_counting(monkeypatch):
@@ -246,7 +238,7 @@ def test_relation_alert_handler_returns_policy_error_without_counting(monkeypatc
         raise AssertionError("policy error must not list instances")
 
     monkeypatch.setattr(nm, "_count_new_monitor_alerts", fail_count)
-    monkeypatch.setattr(nm.InstanceManage, "instance_list", fail_instances)
+    monkeypatch.setattr(cmdb_relations.InstanceManage, "instance_list", fail_instances)
 
     result = nm.get_cmdb_relation_alert_aggregation(
         model_id="application",
@@ -260,7 +252,7 @@ def test_relation_alert_handler_returns_policy_error_without_counting(monkeypatc
 
 def test_relation_alert_handler_pages_instances_before_aggregate(monkeypatch):
     _patch_relation_alert_sources(monkeypatch)
-    monkeypatch.setattr(nm, "_RELATION_ALERT_PAGE_SIZE", 1)
+    monkeypatch.setattr(cmdb_relations, "_RELATION_ALERT_PAGE_SIZE", 1)
     monkeypatch.setattr(nm, "_get_nats_accessible_policy_queryset", lambda user_info: (object(), None))
     monkeypatch.setattr(nm, "_count_new_monitor_alerts", lambda instance_ids, scope_ids, accessible_policy_qs: {"mon-1": 4})
     pages = []
@@ -275,9 +267,9 @@ def test_relation_alert_handler_pages_instances_before_aggregate(monkeypatch):
             return ([{"inst_uuid": "app-2", "inst_name": "乙"}], 2)
         raise AssertionError(f"unexpected page {kwargs['page']}")
 
-    monkeypatch.setattr(nm.InstanceManage, "instance_list", fake_list)
+    monkeypatch.setattr(cmdb_relations.InstanceManage, "instance_list", fake_list)
     monkeypatch.setattr(
-        nm,
+        cmdb_relations,
         "query_association_edges",
         lambda model_asst_id, uuids: [
             {
@@ -351,7 +343,7 @@ def test_count_new_monitor_alerts_skips_policy_or_org_invisible():
     assert counts == {"mon-1": 2}
 
 
-def test_two_hop_view_rolls_up_and_dedups_shared_hosts():
+def test_two_hop_view_rolls_up_and_dedups_shared_hosts(monkeypatch):
     entities = [
         {"inst_uuid": "sys-oa", "inst_name": "企业办公平台（OA）"},
         {"inst_uuid": "sys-trade", "inst_name": "BJ-TRADE-交易中台"},
@@ -403,27 +395,25 @@ def test_two_hop_view_rolls_up_and_dedups_shared_hosts():
             "dst_inst_uuid": "host-3",
         },
     ]
-    source_ids = ["sys-oa", "sys-trade", "sys-empty"]
-    peers = compose_two_hop_peers(
-        first_edges,
-        second_edges,
-        source_ids,
-        "system",
-        "application",
-        "host",
-    )
+    calls = []
+
+    def query(association_id, ids):
+        calls.append((association_id, ids))
+        return first_edges if association_id == "a" else second_edges
+
+    monkeypatch.setattr(cmdb_relations.InstanceManage, "instance_list", lambda **kwargs: (entities, len(entities)))
+    monkeypatch.setattr(cmdb_relations, "query_association_edges", query)
+    _, peers = cmdb_relations.load_peers("system", {}, [("a", "application"), ("b", "host")])
+    assert calls == [("a", ["sys-oa", "sys-trade", "sys-empty"]), ("b", ["app-doc", "app-flow", "app-core"])]
     assert peers["sys-oa"] == ["host-1", "host-2"]
     assert peers["sys-trade"] == ["host-3"]
     assert peers["sys-empty"] == []
 
-    edges = edges_from_peers(peers, "system", "host")
     counts = {"host-1": 2, "host-2": 3, "host-3": 4}
     summary = build_relation_alert_view(
         entities=entities,
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer=counts,
-        source_model_id="system",
-        peer_model_id="host",
         view="summary",
     )
     assert summary == {
@@ -436,10 +426,8 @@ def test_two_hop_view_rolls_up_and_dedups_shared_hosts():
     }
     top = build_relation_alert_view(
         entities=entities,
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer=counts,
-        source_model_id="system",
-        peer_model_id="host",
         view="top",
         limit=10,
     )
@@ -506,7 +494,7 @@ def test_relation_alert_handler_two_hop_rolls_up_and_dedups(monkeypatch):
         lambda instance_ids, scope_ids, accessible_policy_qs: {"mon-1": 2, "mon-2": 3, "mon-3": 4},
     )
     monkeypatch.setattr(nm, "_get_nats_accessible_policy_queryset", lambda user_info: (policy_qs, None))
-    monkeypatch.setattr(nm, "list_model_association_options", _two_hop_association_options)
+    monkeypatch.setattr(cmdb_relations, "list_model_association_options", _two_hop_association_options)
 
     edge_calls = []
 
@@ -562,9 +550,9 @@ def test_relation_alert_handler_two_hop_rolls_up_and_dedups(monkeypatch):
             ]
         raise AssertionError(model_asst_id)
 
-    monkeypatch.setattr(nm, "query_association_edges", fake_edges)
+    monkeypatch.setattr(cmdb_relations, "query_association_edges", fake_edges)
     monkeypatch.setattr(
-        nm.InstanceManage,
+        cmdb_relations.InstanceManage,
         "instance_list",
         lambda **kwargs: (
             [
@@ -575,10 +563,8 @@ def test_relation_alert_handler_two_hop_rolls_up_and_dedups(monkeypatch):
             3,
         ),
     )
-    import apps.cmdb.nats.nats as cmdb_nats
-
-    monkeypatch.setattr(cmdb_nats, "_build_nats_permission_map", lambda user_info, model_id="": {"1": {}})
-    monkeypatch.setattr(cmdb_nats, "_resolve_nats_cmdb_language", lambda user_info=None: "zh-Hans")
+    monkeypatch.setattr(cmdb_relations, "permissions", lambda user_info, model_id="": {"1": {}})
+    monkeypatch.setattr(cmdb_relations, "language", lambda user_info=None: "zh-Hans")
 
     summary = nm.get_cmdb_relation_alert_aggregation(
         model_id="system",
@@ -643,12 +629,12 @@ def test_relation_alert_handler_one_hop_string_matches_single_item_list(monkeypa
     monkeypatch.setattr(nm, "_get_nats_accessible_policy_queryset", lambda user_info: (object(), None))
     monkeypatch.setattr(nm, "_count_new_monitor_alerts", lambda instance_ids, scope_ids, accessible_policy_qs: {"mon-1": 4})
     monkeypatch.setattr(
-        nm.InstanceManage,
+        cmdb_relations.InstanceManage,
         "instance_list",
         lambda **kwargs: ([{"inst_uuid": "app-1", "inst_name": "订单"}, {"inst_uuid": "app-2", "inst_name": "空"}], 2),
     )
     monkeypatch.setattr(
-        nm,
+        cmdb_relations,
         "query_association_edges",
         lambda model_asst_id, uuids: [
             {
@@ -730,12 +716,12 @@ def test_relation_alert_handler_rejects_invalid_association_path(monkeypatch, mo
     }
     if extra_option is not None:
         catalog.setdefault("application", []).append(extra_option)
-    monkeypatch.setattr(nm, "list_model_association_options", lambda language, model_id: catalog.get(model_id, []))
+    monkeypatch.setattr(cmdb_relations, "list_model_association_options", lambda language, model_id: catalog.get(model_id, []))
 
     def fail_instances(**kwargs):
         raise AssertionError("invalid path must not list instances")
 
-    monkeypatch.setattr(nm.InstanceManage, "instance_list", fail_instances)
+    monkeypatch.setattr(cmdb_relations.InstanceManage, "instance_list", fail_instances)
 
     result = nm.get_cmdb_relation_alert_aggregation(
         model_id="system" if isinstance(model_asst_id, list) else "application",
@@ -767,12 +753,11 @@ def test_summary_alert_count_dedups_hosts_shared_by_systems():
             "dst_inst_uuid": "host-1",
         },
     ]
+    peers = cmdb_relations.peers_by_source_from_edges(edges, [row["inst_uuid"] for row in entities], "system", "host")
     summary = build_relation_alert_view(
         entities=entities,
-        edges=edges,
+        peers_by_source=peers,
         alert_count_by_peer={"host-1": 3},
-        source_model_id="system",
-        peer_model_id="host",
         view="summary",
     )
     assert summary["with_alert_count"] == 2

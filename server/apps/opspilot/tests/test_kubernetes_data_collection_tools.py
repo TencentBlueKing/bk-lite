@@ -1,8 +1,6 @@
 import asyncio
 import base64
 import json
-import sys
-import types
 from pathlib import Path
 
 
@@ -560,14 +558,14 @@ def test_get_chat_msg_keeps_evidence_package_json_intact_when_knowledge_sources_
     title_map = {"doc-1": "Kubernetes Runbook"}
 
     mocker.patch(
-        "apps.opspilot.views.ChatService.invoke_chat",
+        "apps.opspilot.views.chat_flow.ChatService.invoke_chat",
         return_value=(
             {"message": evidence_package, "prompt_tokens": 10, "completion_tokens": 20},
             doc_map,
             title_map,
         ),
     )
-    mocker.patch("apps.opspilot.views.insert_skill_log")
+    mocker.patch("apps.opspilot.views.chat_flow.insert_skill_log")
 
     return_data, content, is_error = get_chat_msg(
         current_ip="127.0.0.1",
@@ -632,19 +630,12 @@ def test_chat_service_formats_kubernetes_tool_server(mocker):
 
 
 def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
-    sys.modules.setdefault("oracledb", types.SimpleNamespace())
-    sys.modules.setdefault("pyodbc", types.SimpleNamespace())
-    falkordb_module = types.ModuleType("falkordb")
-    falkordb_module.Graph = type("Graph", (), {})
-    falkordb_asyncio_module = types.ModuleType("falkordb.asyncio")
-    falkordb_asyncio_module.FalkorDB = type("FalkorDB", (), {})
-    sys.modules.setdefault("falkordb", falkordb_module)
-    sys.modules.setdefault("falkordb.asyncio", falkordb_asyncio_module)
-
-    from apps.opspilot import views
+    from apps.opspilot.views import chat_flow
 
     user = mocker.Mock()
     user.team = 1
+    user.group_list = [{"id": 1}]
+    user.timezone = "UTC"
     user.username = "tester"
     user.domain = "example.com"
     user.locale = "zh-Hans"
@@ -656,17 +647,17 @@ def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
     engine._get_node_by_id.return_value = {"type": "agents"}
     async_task = mocker.Mock(id="celery-task-id")
 
-    mocker.patch("apps.opspilot.views.validate_openai_token", return_value=(True, user))
-    mocker.patch("apps.opspilot.views.Bot.objects.filter")
-    mocker.patch("apps.opspilot.views.BotWorkFlow.objects.filter")
-    mocker.patch("apps.opspilot.views.create_chat_flow_engine", return_value=engine)
-    delay = mocker.patch("apps.opspilot.views.chat_flow_test_execute_task.delay", return_value=async_task)
-    mocker.patch("apps.opspilot.views.WorkFlowTaskResult.objects.filter")
-    mocker.patch("apps.opspilot.views.uuid.uuid4", return_value="test-execution-id")
+    mocker.patch.object(chat_flow, "validate_openai_token", return_value=(True, user))
+    mocker.patch.object(chat_flow.Bot.objects, "filter")
+    mocker.patch.object(chat_flow.BotWorkFlow.objects, "filter")
+    mocker.patch.object(chat_flow, "create_chat_flow_engine", return_value=engine)
+    delay = mocker.patch.object(chat_flow.chat_flow_test_execute_task, "delay", return_value=async_task)
+    mocker.patch.object(chat_flow.WorkFlowTaskResult.objects, "filter")
+    mocker.patch.object(chat_flow.uuid, "uuid4", return_value="test-execution-id")
 
-    views.Bot.objects.filter.return_value.first.return_value = bot_obj
-    views.BotWorkFlow.objects.filter.return_value.first.return_value = bot_workflow
-    views.WorkFlowTaskResult.objects.filter.return_value.exists.return_value = False
+    chat_flow.Bot.objects.filter.return_value.first.return_value = bot_obj
+    chat_flow.BotWorkFlow.objects.filter.return_value.first.return_value = bot_workflow
+    chat_flow.WorkFlowTaskResult.objects.filter.return_value.exists.return_value = False
 
     request = rf.post(
         "/fake",
@@ -679,7 +670,7 @@ def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
     request.META["HTTP_USER_AGENT"] = "pytest"
 
     # execute_chat_flow 已改为 async 视图，需在事件循环中 await。
-    response = asyncio.run(views.execute_chat_flow(request, 101, "agents-1"))
+    response = asyncio.run(chat_flow.execute_chat_flow(request, 101, "agents-1"))
 
     assert response.status_code == 200
     payload = json.loads(response.content)
@@ -692,6 +683,7 @@ def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
     assert delay_args[0] == 202
     assert delay_args[1] == "agents-1"
     assert delay_args[2]["last_message"] == "alert payload"
+    assert delay_args[2]["caller_identity"] == {"username": "tester", "domain": "example.com", "team_id": 1, "include_children": False}
     assert delay_args[2]["execution_id"] == "test-execution-id"
     assert delay_args[2]["entry_type"] == "agents"
     assert delay_args[3] == "agents"
@@ -699,27 +691,18 @@ def test_execute_chat_flow_test_mode_enqueues_async_run(rf, mocker):
 
 
 def test_chat_flow_test_execute_task_runs_engine_with_entry_type(mocker):
-    sys.modules.setdefault("oracledb", types.SimpleNamespace())
-    sys.modules.setdefault("pyodbc", types.SimpleNamespace())
-    falkordb_module = types.ModuleType("falkordb")
-    falkordb_module.Graph = type("Graph", (), {})
-    falkordb_asyncio_module = types.ModuleType("falkordb.asyncio")
-    falkordb_asyncio_module.FalkorDB = type("FalkorDB", (), {})
-    sys.modules.setdefault("falkordb", falkordb_module)
-    sys.modules.setdefault("falkordb.asyncio", falkordb_asyncio_module)
-
-    from apps.opspilot import tasks
+    from apps.opspilot.tasks import chatflow
 
     workflow = mocker.Mock(id=202)
     engine = mocker.Mock()
 
-    mocker.patch("apps.opspilot.tasks.BotWorkFlow.objects.filter")
-    mocker.patch("apps.opspilot.tasks.create_chat_flow_engine", return_value=engine)
-    mocker.patch("apps.opspilot.tasks._run_in_native_thread", side_effect=lambda func: func())
+    mocker.patch.object(chatflow.BotWorkFlow.objects, "filter")
+    mocker.patch.object(chatflow, "create_chat_flow_engine", return_value=engine)
+    mocker.patch.object(chatflow, "_run_in_native_thread", side_effect=lambda func: func())
 
-    tasks.BotWorkFlow.objects.filter.return_value.first.return_value = workflow
+    chatflow.BotWorkFlow.objects.filter.return_value.first.return_value = workflow
 
-    tasks.chat_flow_test_execute_task.run(
+    chatflow.chat_flow_test_execute_task.run(
         202,
         "agents-1",
         {"last_message": "alert payload", "execution_id": "exec-1"},
@@ -727,7 +710,7 @@ def test_chat_flow_test_execute_task_runs_engine_with_entry_type(mocker):
         "exec-1",
     )
 
-    tasks.create_chat_flow_engine.assert_called_once_with(
+    chatflow.create_chat_flow_engine.assert_called_once_with(
         workflow,
         "agents-1",
         entry_type="agents",
@@ -738,9 +721,6 @@ def test_chat_flow_test_execute_task_runs_engine_with_entry_type(mocker):
 
 
 def test_kubernetes_tools_loader_metadata_includes_node_diagnostics_and_collection_tools():
-    sys.modules.setdefault("oracledb", types.SimpleNamespace())
-    sys.modules.setdefault("pyodbc", types.SimpleNamespace())
-
     from apps.opspilot.metis.llm.tools.tools_loader import ToolsLoader
 
     metadata = ToolsLoader.get_all_tools_metadata()

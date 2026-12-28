@@ -1,21 +1,17 @@
 'use client';
 
 import React from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { useDashboardSwitcher } from '../common/use-dashboard-switcher';
 import { useSimpleDashboardData } from '../common/simple-dashboard-core';
 import {
   DashboardShell,
   KpiSection,
   TrendSection,
   useFilteredChartPanels,
-  useFilteredSummaryCards, DashboardSectionLabel } from '../common/dashboard-components';
+  useFilteredSummaryCards,
+  DashboardSectionLabel
+} from '../common/dashboard-components';
 import { TrendChartPanel } from '../../shared/widgets';
-import {
-  dashboardModeOptions,
-  resolveObjectDashboardMode,
-  writeObjectDashboardMode,
-  type ObjectDashboardMode
-} from '../../shared/utils/pro-dashboard';
 import { REDIS_DASHBOARD_CONFIG } from './config';
 import RedisArchitectureChip from './layered/architecture-chip';
 import RedisCategoryLayout from './layered/category-layout';
@@ -28,14 +24,8 @@ const TREND_TITLES = ['内存压力趋势', '缓存命中趋势', '命令吞吐�
 // 键生命周期 + 网络流量 两张折线图占满一行(各 span6)。
 const LIFECYCLE_TITLES = ['键生命周期', '网络流量'];
 
-const isRedisDashboardMode = (mode: string): mode is ObjectDashboardMode => (
-  mode === 'dashboard' || mode === 'metrics' || mode === 'category'
-);
-
 export default function RedisDashboardPage() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const layout = resolveObjectDashboardMode('redis', new URLSearchParams(searchParams.toString()));
+  const { layout, viewSwitcher } = useDashboardSwitcher('redis');
   const dashboard = useSimpleDashboardData(
     REDIS_DASHBOARD_CONFIG,
     layout === 'category'
@@ -55,12 +45,6 @@ export default function RedisDashboardPage() {
   const fragChart = useFilteredChartPanels(dashboard.chartPanels, ['内存碎片'])[0];
   const clientChart = useFilteredChartPanels(dashboard.chartPanels, ['客户端连接趋势'])[0];
 
-  const onLayoutChange = (mode: string) => {
-    if (!isRedisDashboardMode(mode) || mode === layout) return;
-    const params = writeObjectDashboardMode(new URLSearchParams(searchParams.toString()), mode);
-    router.replace(`?${params.toString()}`, { scroll: false });
-  };
-
   return (
     <DashboardShell
       dashboard={dashboard}
@@ -75,12 +59,7 @@ export default function RedisDashboardPage() {
           booting={dashboard.loading && dashboard.pendingMetricNames.size === 0}
         />
       )}
-      viewSwitcher={{
-        mode: layout,
-        onChange: onLayoutChange,
-        control: 'pill',
-        options: dashboardModeOptions('redis')
-      }}
+      viewSwitcher={viewSwitcher}
       categoryContent={(
         <RedisCategoryLayout
           instanceId={dashboard.instanceId}

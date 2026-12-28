@@ -1,7 +1,9 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-strategy-pilot';
 import React, { useEffect, useState, useRef } from 'react';
-import { Button, Checkbox, message, Switch, Popconfirm } from 'antd';
+import { Alert, Button, Checkbox, message, Switch, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import useApiClient from '@/utils/request';
@@ -28,7 +30,7 @@ import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useSearchParams } from 'next/navigation';
 import { useScreenAwareRouter } from '@/console-layout';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import Permission from '@/components/permission';
 import { cloneDeep } from 'lodash';
 import { useCommon } from '@/app/monitor/context/common';
@@ -69,16 +71,16 @@ const Strategy: React.FC = () => {
   const instRef = useRef<ModalRef>(null);
   const policyAbortControllerRef = useRef<AbortController | null>(null);
   const policyRequestIdRef = useRef<number>(0);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [enableLoading, setEnableLoading] = useState<boolean>(false);
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
   const [objectId, setObjectId] = useState<React.Key>('');
@@ -89,9 +91,7 @@ const Strategy: React.FC = () => {
   const [scanPolicy, setScanPolicy] = useState<TableDataItem | null>(null);
   const columns: ColumnItem[] = [
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('common.name')),
       render: (_, record) => {
         const monitorObj = objects.find((item) => item.id === record.monitor_object);
         const enriched = {
@@ -115,9 +115,7 @@ const Strategy: React.FC = () => {
       }
     },
     {
-      title: t('monitor.events.monitoringTarget'),
-      dataIndex: 'source',
-      key: 'source',
+      ...tableColumn('source', t('monitor.events.monitoringTarget')),
       render: (_, record) => (
         <Permission
           requiredPermissions={['Edit']}
@@ -135,9 +133,7 @@ const Strategy: React.FC = () => {
       )
     },
     {
-      title: t('common.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+      ...tableColumn('created_by', t('common.creator')),
       render: (_, { created_by }) =>
         created_by ? (
           <UserAvatar {...userAvatarIdentity(created_by, userList)} />
@@ -146,25 +142,19 @@ const Strategy: React.FC = () => {
         )
     },
     {
-      title: t('common.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t('common.createTime')),
       render: (_, { created_at }) => (
         <>{created_at ? convertToLocalizedTime(created_at) : '--'}</>
       )
     },
     {
-      title: t('monitor.events.executionTime'),
-      dataIndex: 'last_run_time',
-      key: 'last_run_time',
+      ...tableColumn('last_run_time', t('monitor.events.executionTime')),
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>
       )
     },
     {
-      title: t('monitor.events.lastScan'),
-      dataIndex: 'last_scan_result',
-      key: 'last_scan_result',
+      ...tableColumn('last_scan_result', t('monitor.events.lastScan')),
       width: 220,
       onCell: () => ({
         style: { maxWidth: 220, overflow: 'hidden', whiteSpace: 'normal' }
@@ -210,9 +200,7 @@ const Strategy: React.FC = () => {
       }
     },
     {
-      title: t('monitor.events.effective'),
-      dataIndex: 'effective',
-      key: 'effective',
+      ...tableColumn('effective', t('monitor.events.effective')),
       render: (_, record) => (
         <Permission
           requiredPermissions={['Edit']}
@@ -259,7 +247,7 @@ const Strategy: React.FC = () => {
               okButtonProps={{ loading: confirmLoading }}
               onConfirm={() => deleteConfirm(record.id as React.Key)}
             >
-              <Button type="link">{t('common.delete')}</Button>
+              <Button type="link" danger>{t('common.delete')}</Button>
             </Popconfirm>
           </Permission>
         </>
@@ -323,7 +311,7 @@ const Strategy: React.FC = () => {
 
   const getParams = (text?: string, problems = problemOnly) => {
     return {
-      name: text ? '' : searchText,
+      name: text ? '' : appliedSearchRef.current,
       page: pagination.current,
       page_size: pagination.pageSize,
       monitor_object_id: objectId || '',
@@ -355,6 +343,7 @@ const Strategy: React.FC = () => {
     const currentRequestId = ++policyRequestIdRef.current;
     try {
       setTableLoading(true);
+      setListLoadError(false);
       const params = {
         ...getParams(text, problems),
         monitor_object_id: String(objectId)
@@ -364,10 +353,21 @@ const Strategy: React.FC = () => {
       });
       if (currentRequestId !== policyRequestIdRef.current) return;
       setTableData(data.items || []);
+      setListLoadError(false);
       setPagination((pre) => ({
         ...pre,
         total: data.count
       }));
+    } catch (error: any) {
+      if (currentRequestId !== policyRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === policyRequestIdRef.current) {
         setTableLoading(false);
@@ -378,6 +378,7 @@ const Strategy: React.FC = () => {
   const getObjects = async () => {
     try {
       setTreeLoading(true);
+      setTreeLoadError(false);
       const data: ObjectItem[] = await getMonitorObject({
         add_policy_count: true
       });
@@ -395,6 +396,10 @@ const Strategy: React.FC = () => {
         )
       );
       setTreeData(_treeData);
+    } catch {
+      setTreeLoadError(true);
+      setObjects([]);
+      setTreeData([]);
     } finally {
       setTreeLoading(false);
     }
@@ -448,13 +453,15 @@ const Strategy: React.FC = () => {
     }
   };
 
-  const enterText = () => {
-    getAssetInsts(objectId);
-  };
-
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts(objectId, 'clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts(objectId, value ? '' : 'clear');
   };
 
   const rowSelection = {
@@ -499,26 +506,27 @@ const Strategy: React.FC = () => {
         </ResizableSidebar>
         <div className={assetStyle.table}>
           <SearchActionBar
+            layout="split"
             searchProps={{
-              placeholder: t('common.searchPlaceHolder'),
+              placeholder: t('monitor.events.searchStrategyName'),
               allowClear: true,
               value: searchText,
-              onPressEnter: enterText,
-              onSearch: enterText,
-              onClear: clearText,
+              onSearch: submitSearch,
               onChange: (e) => setSearchText(e.target.value),
             }}
+            filters={(
+              <Checkbox
+                checked={problemOnly}
+                onChange={(event) => {
+                  setProblemOnly(event.target.checked);
+                  getAssetInsts(objectId, '', event.target.checked);
+                }}
+              >
+                {t('monitor.events.scanProblemsOnly')}
+              </Checkbox>
+            )}
             actions={(
-              <div className="flex items-center gap-3">
-                <Checkbox
-                  checked={problemOnly}
-                  onChange={(event) => {
-                    setProblemOnly(event.target.checked);
-                    getAssetInsts(objectId, '', event.target.checked);
-                  }}
-                >
-                  {t('monitor.events.scanProblemsOnly')}
-                </Checkbox>
+              <div className="flex items-center gap-2">
                 <Permission requiredPermissions={['Delete']}>
                   <Popconfirm
                     title={t('monitor.events.batchDeleteConfirm', undefined, {
@@ -544,6 +552,33 @@ const Strategy: React.FC = () => {
             )}
           />
           <div className="min-h-0 min-w-0 flex-1">
+            {treeLoadError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
+            <>
+            {listLoadError ? (
+              <Alert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => objectId && getAssetInsts(objectId)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               scroll={{ x: 'max-content' }}
               columns={columns}
@@ -554,6 +589,9 @@ const Strategy: React.FC = () => {
               onChange={handleTableChange}
               rowSelection={rowSelection}
             ></CustomTable>
+            )}
+            </>
+            )}
           </div>
         </div>
         <SelectAssets

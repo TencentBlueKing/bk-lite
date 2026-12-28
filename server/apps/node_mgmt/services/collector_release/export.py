@@ -8,12 +8,8 @@ import json
 import zipfile
 from pathlib import Path
 
-from apps.monitor.management.utils import parse_template_filename
-from apps.node_mgmt.services.collector_release.allowlist import (
-    _iter_collector_plugin_dirs,
-    _load_plugin_json,
-    load_builtin_collectors,
-)
+from apps.module_link.collector_plugins import plugin_definitions, plugin_json, release_templates
+from apps.node_mgmt.services.collector_release.allowlist import load_builtin_collectors
 from apps.node_mgmt.services.collector_release.constants import CollectorReleaseConstants as C
 from apps.node_mgmt.utils.architecture import normalize_cpu_architecture
 
@@ -33,11 +29,8 @@ def load_builtin_plugin_files(collector: str, plugin: str = "", collect_type: st
     plugin = (plugin or "").strip()
     collect_type = (collect_type or "").strip()
     matched = []
-    for plugin_dir in _iter_collector_plugin_dirs(collector):
-        metrics = _load_plugin_json(plugin_dir / "metrics.json")
-        if not metrics:
-            continue
-        ui = _load_plugin_json(plugin_dir / "UI.json")
+    for plugin_dir, metrics in plugin_definitions(collector):
+        ui = plugin_json(plugin_dir / "UI.json")
         name = str(metrics.get("plugin") or "").strip()
         ctype = str(ui.get("collect_type") or metrics.get("collect_type") or plugin_dir.parent.name).strip()
         if (plugin and name != plugin) or (collect_type and ctype != collect_type):
@@ -78,12 +71,8 @@ def build_release_zip(
         "ui": "plugin/ui.json",
     }
     template_payloads: list[tuple[str, bytes]] = []
-    for j2 in sorted(plugin_dir.glob("*.j2")):
-        type_name, config_type, file_type = parse_template_filename(j2.name)
-        if not type_name or config_type not in {"child", "base"}:
-            continue
+    for type_name, config_type, file_type, payload in release_templates(plugin_dir):
         dest = f"plugin/config.{config_type}.j2"
-        payload = j2.read_bytes()
         files_block[f"{config_type}_template"] = {
             "file": dest,
             "type": type_name,

@@ -5,6 +5,7 @@ from unittest.mock import patch
 import pytest
 
 from apps.opspilot.metis.llm.tools.mysql import monitoring as mon
+from apps.opspilot.metis.llm.tools.mysql import utils as my_utils
 from apps.opspilot.metis.llm.tools.mysql.utils import calculate_percentage, format_duration, format_size
 
 pytestmark = pytest.mark.unit
@@ -58,8 +59,8 @@ def test_get_database_metrics_computes_qps_tps():
     ]
     conn = FakeConn(rows)
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
     ):
         out = json.loads(mon.get_database_metrics.invoke({"config": {"configurable": {}}}))
     assert out["QPS"] == 10.0
@@ -88,11 +89,11 @@ def test_get_table_metrics_formats_fragmentation():
     conn = FakeConn([])
     with (
         patch.object(
-            mon,
+            my_utils,
             "build_mysql_normalized_from_runnable",
             return_value={**NORMALIZED, "items": [{**NORMALIZED["items"][0], "config": {"database": "app"}}]},
         ),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(mon, "execute_readonly_query", return_value=rows),
     ):
         out = json.loads(mon.get_table_metrics.invoke({"config": {"configurable": {}}}))
@@ -131,8 +132,8 @@ def test_get_innodb_stats_hit_ratio():
     ]
     conn = FakeConn(rows)
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
     ):
         out = json.loads(mon.get_innodb_stats.invoke({"config": {"configurable": {}}}))
     assert out["buffer_pool_hit_ratio"] == f"{calculate_percentage(90, 100)}%"
@@ -157,8 +158,8 @@ def test_get_io_stats_formats_bytes():
     ]
     conn = FakeConn([])
     with (
-        patch.object(mon, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
-        patch.object(mon, "get_mysql_connection_from_item", return_value=conn),
+        patch.object(my_utils, "build_mysql_normalized_from_runnable", return_value=NORMALIZED),
+        patch.object(my_utils, "get_mysql_connection_from_item", return_value=conn),
         patch.object(mon, "execute_readonly_query", return_value=rows),
     ):
         out = json.loads(mon.get_io_stats.invoke({"config": {"configurable": {}}}))

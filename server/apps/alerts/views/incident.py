@@ -20,6 +20,7 @@ from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.operator_scope import normalize_usernames
 from apps.alerts.utils.permission_scope import normalize_team_ids
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.core.utils.web_utils import WebUtils
 from apps.system_mgmt.models.user import User
@@ -114,31 +115,19 @@ class IncidentModelViewSet(AuthViewSet):
 
         raw_alert_ids = payload.get("alert")
         if raw_alert_ids is None:
-            return None, Response(
-                {"detail": "alert must be a list of ids."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return None, drf_detail("alert must be a list of ids.", status=status.HTTP_400_BAD_REQUEST)
         if not isinstance(raw_alert_ids, list):
-            return None, Response(
-                {"detail": "alert must be a list of ids."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return None, drf_detail("alert must be a list of ids.", status=status.HTTP_400_BAD_REQUEST)
 
         alert_ids = []
         for alert_id in raw_alert_ids:
             try:
                 alert_ids.append(int(alert_id))
             except (TypeError, ValueError):
-                return None, Response(
-                    {"detail": "alert must be a list of ids."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                return None, drf_detail("alert must be a list of ids.", status=status.HTTP_400_BAD_REQUEST)
 
         if required and not alert_ids:
-            return None, Response(
-                {"detail": "must provide at least one alert to create an incident."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return None, drf_detail("must provide at least one alert to create an incident.", status=status.HTTP_400_BAD_REQUEST)
         return alert_ids, None
 
     @staticmethod
@@ -205,7 +194,7 @@ class IncidentModelViewSet(AuthViewSet):
         try:
             self._normalize_team_payload(data)
         except ValueError as err:
-            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(str(err), status=status.HTTP_400_BAD_REQUEST)
         incident_id = f"INCIDENT-{uuid.uuid4().hex}"
         data["incident_id"] = incident_id
         alert_ids, error_response = self._parse_alert_ids(data, required=True)
@@ -252,7 +241,7 @@ class IncidentModelViewSet(AuthViewSet):
         try:
             self._normalize_team_payload(request.data)
         except ValueError as err:
-            return Response({"detail": str(err)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(str(err), status=status.HTTP_400_BAD_REQUEST)
         requested_alert_ids, error_response = self._parse_alert_ids(request.data)
         if error_response is not None:
             return error_response

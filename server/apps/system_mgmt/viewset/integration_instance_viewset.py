@@ -8,7 +8,9 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import IntegrationInstance, IntegrationInstanceStatusChoices
 from apps.system_mgmt.providers import RuntimeApplicationService, get_provider_registry
 from apps.system_mgmt.providers.pack_i18n import localize_public_manifest, request_locale, resolve_registered_provider_name
@@ -93,7 +95,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
             return True, None
 
         loader = self._get_loader(request)
-        return False, JsonResponse({"result": False, "message": loader.get("error.no_permission_access_team", "无权访问该团队数据")}, status=403)
+        return False, json_failure(loader.get("error.no_permission_access_team", "无权访问该团队数据"), status=403)
 
     def _filter_by_accessible_teams(self, queryset, user):
         if getattr(user, "is_superuser", False):
@@ -164,7 +166,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
     def update(self, request, *args, **kwargs):
         obj = self.get_object()
         if self._is_builtin_instance(obj):
-            return JsonResponse({"result": False, "message": "Built-in integration instance cannot be modified"}, status=403)
+            return json_failure("Built-in integration instance cannot be modified", status=403)
 
         is_valid, error_response = self._validate_instance_permission(request, obj)
         if not is_valid:
@@ -194,7 +196,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
     def destroy(self, request, *args, **kwargs):
         obj = self.get_object()
         if self._is_builtin_instance(obj):
-            return JsonResponse({"result": False, "message": "Built-in integration instance cannot be deleted"}, status=403)
+            return json_failure("Built-in integration instance cannot be deleted", status=403)
 
         is_valid, error_response = self._validate_instance_permission(request, obj)
         if not is_valid:
@@ -243,11 +245,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
         if not is_valid:
             return error_response
         return Response(
-            {
-                "status": obj.status,
-                "enabled": obj.enabled,
-                "capability_status": obj.capability_status,
-            }
+            pick_attrs(obj, "status", "enabled", "capability_status")
         )
 
     @action(methods=["POST"], detail=True)
@@ -326,9 +324,7 @@ class IntegrationInstanceViewSet(MaintainerViewSet):
             if item.capability_enabled.get(capability) is True and item.capability_status.get(capability) == IntegrationInstanceStatusChoices.READY:
                 instances.append(
                     {
-                        "id": item.id,
-                        "name": item.name,
-                        "provider_key": item.provider_key,
+                        **pick_attrs(item, "id", "name", "provider_key"),
                         "provider_name": resolve_registered_provider_name(item.provider_key, locale),
                     }
                 )

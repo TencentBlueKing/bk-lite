@@ -1,5 +1,7 @@
 'use client';
 
+import { required } from '@/utils/formRules';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   useEffect,
@@ -19,9 +21,10 @@ import {
   Tooltip,
 } from 'antd';
 import { DndContext, closestCenter, PointerSensor, useSensor, useSensors } from '@dnd-kit/core';
-import { SortableContext, verticalListSortingStrategy, arrayMove } from '@dnd-kit/sortable';
+import { SortableContext, verticalListSortingStrategy } from '@dnd-kit/sortable';
+import { enumFields, useOptionRows } from '../../optionRows';
 import OperateModal from '@/components/operate-modal';
-import SortableItem from '@/app/cmdb/components/sortable-item';
+import SortableItem from '@/components/sortable-item';
 import type { FormInstance } from 'antd';
 import {
   PlusOutlined,
@@ -37,6 +40,8 @@ import {
   AttrFieldType,
   EnumList,
   AttrGroup,
+  AttrOption,
+  TagOptionItem,
   TagAttrOption,
   StrAttrOption,
   TimeAttrOption,
@@ -68,6 +73,7 @@ const LONG_TOOLTIP_OVERLAY_STYLE = {
 
 const useAttributeEnterpriseExtension = loadAttributeEnterpriseExtension();
 
+const columnFieldStyle = { width: 120, marginRight: 10, flexShrink: 0 };
 const tagHasNewline = (text: string): boolean => /[\n\r]/.test(text);
 
 interface AttrModalProps {
@@ -104,23 +110,14 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     const [title, setTitle] = useState<string>('');
     const [type, setType] = useState<string>('');
     const [attrInfo, setAttrInfo] = useState<any>({});
-    const [enumList, setEnumList] = useState<EnumList[]>([
-      {
-        id: '',
-        name: '',
-      },
-    ]);
-    const [tableColumnList, setTableColumnList] = useState<TableColumnSpec[]>([
-      {
-        column_id: '',
-        column_name: '',
-        column_type: 'str',
-        order: 1,
-      },
-    ]);
-    const [tagList, setTagList] = useState<Array<{ key: string; value: string }>>([
-      { key: '', value: '' },
-    ]);
+    const enums = useOptionRows<EnumList>(() => ({ id: '', name: '' }));
+    const columns = useOptionRows<TableColumnSpec>((index) => ({
+      column_id: '', column_name: '', column_type: 'str', order: index + 1,
+    }));
+    const tags = useOptionRows<TagOptionItem>(() => ({ key: '', value: '' }));
+    const { items: enumList } = enums;
+    const { items: tableColumnList } = columns;
+    const { items: tagList } = tags;
     const [isTagBatchEdit, setIsTagBatchEdit] = useState<boolean>(false);
     const [tagBatchText, setTagBatchText] = useState<string>('');
     const [tagBatchError, setTagBatchError] = useState<string>('');
@@ -192,107 +189,71 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       syncEnumDefaultValue();
     }, [modelVisible, attrInfo.attr_type, enumRuleType, publicLibraryId, publicLibraries, enumList, enumSelectMode, publicLibraryLoadState]);
 
+    const refreshPublicLibraries = () => {
+      setPublicLibraryLoadState('unloaded');
+      getPublicEnumLibraries().then((res: PublicEnumLibraryItem[]) => {
+        setPublicLibraries(res || []);
+        setPublicLibraryLoadState('ready');
+      }).catch(() => {
+        setPublicLibraryLoadState('failed');
+      });
+    };
+
     useImperativeHandle(ref, () => ({
+      refreshPublicLibraries,
       showModal: ({ type, attrInfo, subTitle, title }) => {
         setModelVisible(true);
         setSubTitle(subTitle);
         setType(type);
         setTitle(title);
-        setPublicLibraryLoadState('unloaded');
-        getPublicEnumLibraries().then((res: any) => {
-          setPublicLibraries(res || []);
-          setPublicLibraryLoadState('ready');
-        }).catch(() => {
-          setPublicLibraryLoadState('failed');
-        });
+        refreshPublicLibraries();
+
         if (type === 'add') {
           Object.assign(attrInfo, {
-            is_required: false,
-            editable: true,
-            is_only: false,
-            default_value: [],
+            is_required: false, editable: true, is_only: false, default_value: [],
           });
-          setEnumList([
-            {
-              id: '',
-              name: '',
-            },
-          ]);
-          setTableColumnList([
-            {
-              column_id: '',
-              column_name: '',
-              column_type: 'str',
-              order: 1,
-            },
-          ]);
-          setTagList([{ key: '', value: '' }]);
-          setIsTagBatchEdit(false);
-          setTagBatchText('');
-          setEnumRuleType('custom');
+        }
+        const editType = type === 'add' ? undefined : attrInfo.attr_type;
+        const option = attrInfo.option;
+        const rule = editType === 'enum' ? attrInfo.enum_rule_type || 'custom' : 'custom';
+        setEnumRuleType(rule);
+        setEnumSelectMode(editType === 'enum' ? attrInfo.enum_select_mode || 'single' : 'single');
+        if (rule === 'public_library') {
+          setPublicLibraryId(attrInfo.public_library_id || '');
+        } else if (editType !== 'enum') {
           setPublicLibraryId('');
-          setEnumSelectMode('single');
-        } else {
-          const option = attrInfo.option;
-          if (attrInfo.attr_type === 'enum') {
-            const ruleType = attrInfo.enum_rule_type || 'custom';
-            setEnumRuleType(ruleType);
-            setEnumSelectMode(attrInfo.enum_select_mode || 'single');
-            if (ruleType === 'public_library') {
-              setPublicLibraryId(attrInfo.public_library_id || '');
-              setEnumList([{ id: '', name: '' }]);
-            } else if (Array.isArray(option)) {
-              setEnumList(option.length > 0 ? option : [{ id: '', name: '' }]);
-            } else {
-              setEnumList([{ id: '', name: '' }]);
-            }
-          } else {
-            setEnumList([{ id: '', name: '' }]);
-            setEnumRuleType('custom');
-            setPublicLibraryId('');
-            setEnumSelectMode('single');
-          }
-          if (attrInfo.attr_type === 'table' && Array.isArray(option)) {
-            setTableColumnList(option.length > 0 ? option : [{ column_id: '', column_name: '', column_type: 'str', order: 1 }]);
-          } else {
-            setTableColumnList([{ column_id: '', column_name: '', column_type: 'str', order: 1 }]);
-          }
-          if (attrInfo.attr_type === 'tag' && option && typeof option === 'object' && !Array.isArray(option)) {
-            const tagOption = option as TagAttrOption;
-            const opt = Array.isArray(tagOption.options) ? tagOption.options : [];
-            setTagList(opt.length > 0 ? opt : [{ key: '', value: '' }]);
-            attrInfo.tag_mode = tagOption.mode || 'free';
-          } else {
-            setTagList([{ key: '', value: '' }]);
-          }
-          setIsTagBatchEdit(false);
-          setTagBatchText('');
-          if (attrInfo.attr_type === 'str' && option && typeof option === 'object' && !Array.isArray(option)) {
-            const strOption = option as StrAttrOption;
-            attrInfo.validation_type = strOption.validation_type;
-            attrInfo.custom_regex = strOption.custom_regex;
-            attrInfo.widget_type = strOption.widget_type;
-          } else if (attrInfo.attr_type === 'time' && option && typeof option === 'object' && !Array.isArray(option)) {
-            const timeOption = option as TimeAttrOption;
-            attrInfo.display_format = timeOption.display_format;
-          } else if (attrInfo.attr_type === 'int' && option && typeof option === 'object' && !Array.isArray(option)) {
-            const intOption = option as IntAttrOption;
-            attrInfo.min_value = intOption.min_value;
-            attrInfo.max_value = intOption.max_value;
+        }
+        enums.reset(editType === 'enum' && rule !== 'public_library' ? option : undefined);
+        columns.reset(editType === 'table' ? option : undefined);
+        const detail = option && typeof option === 'object' && !Array.isArray(option) ? option : null;
+        tags.reset(editType === 'tag' ? detail?.options : undefined);
+        setIsTagBatchEdit(false);
+        setTagBatchText('');
+
+        if (detail) {
+          switch (editType) {
+            case 'tag':
+              attrInfo.tag_mode = detail.mode || 'free';
+              break;
+            case 'str':
+              attrInfo.validation_type = detail.validation_type;
+              attrInfo.custom_regex = detail.custom_regex;
+              attrInfo.widget_type = detail.widget_type;
+              break;
+            case 'time':
+              attrInfo.display_format = detail.display_format;
+              break;
+            case 'int':
+              attrInfo.min_value = detail.min_value;
+              attrInfo.max_value = detail.max_value;
           }
         }
         setAttrInfo(attrInfo);
       },
-      refreshPublicLibraries: () => {
-        setPublicLibraryLoadState('unloaded');
-        getPublicEnumLibraries().then((res: any) => {
-          setPublicLibraries(res || []);
-          setPublicLibraryLoadState('ready');
-        }).catch(() => {
-          setPublicLibraryLoadState('failed');
-        });
-      },
     }));
+
+    const hasEnumValues = () => enumList.every((item) => item.id && item.name);
+    const hasColumnValues = () => tableColumnList.every((item) => item.column_id && item.column_name);
 
     const handleSubmit = () => {
       formRef.current?.validateFields().then((values) => {
@@ -300,27 +261,14 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
           (group) => group.id === values.group_id,
         );
 
-        let option:
-          | EnumList[]
-          | StrAttrOption
-          | TimeAttrOption
-          | IntAttrOption
-          | TableColumnSpec[]
-          | TagAttrOption
-          | Record<string, unknown> = {};
+        let option: AttrOption = {};
 
         if (values.attr_type === 'enum') {
-          if (enumRuleType === 'public_library') {
-            option = [];
-          } else {
-            const enumArray = Array.isArray(enumList) ? enumList : [];
-            const flag = enumArray.every((item) => !!item.id && !!item.name);
-            option = flag ? enumArray : [];
-          }
+          option = enumRuleType !== 'public_library' && hasEnumValues() ? enumList : [];
         } else if (values.attr_type === 'table') {
-          const tableArray = Array.isArray(tableColumnList) ? tableColumnList : [];
-          const flag = tableArray.every((item) => !!item.column_id && !!item.column_name);
-          option = flag ? tableArray.map((col, idx) => ({ ...col, order: idx + 1 })) : [];
+          option = hasColumnValues()
+            ? tableColumnList.map((col, idx) => ({ ...col, order: idx + 1 }))
+            : [];
         } else if (values.attr_type === 'str') {
           option = {
             validation_type: values.validation_type || 'unrestricted',
@@ -339,7 +287,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         } else if (values.attr_type === 'tag') {
           option = {
             mode: values.tag_mode || 'free',
-            options: (Array.isArray(tagList) ? tagList : [])
+            options: tagList
               .filter((item) => item.key)
               .map((item) => ({ key: item.key.trim(), value: item.value.trim() })),
           } as TagAttrOption;
@@ -355,14 +303,10 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         }
 
         const restValues = { ...values };
-        delete restValues.validation_type;
-        delete restValues.custom_regex;
-        delete restValues.widget_type;
-        delete restValues.display_format;
-        delete restValues.min_value;
-        delete restValues.max_value;
-        delete restValues.tag_mode;
-        delete restValues.default_value;
+        for (const key of [
+          'validation_type', 'custom_regex', 'widget_type', 'display_format',
+          'min_value', 'max_value', 'tag_mode', 'default_value',
+        ]) delete restValues[key];
 
         let submitParams: Record<string, unknown> = {
           ...restValues,
@@ -405,8 +349,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
         }
         return Promise.resolve();
       }
-      const enumArray = Array.isArray(enumList) ? enumList : [];
-      if (enumArray.some((item) => !item.id || !item.name)) {
+      if (!hasEnumValues()) {
         return Promise.reject(new Error(t('valueValidate')));
       }
       return Promise.resolve();
@@ -416,44 +359,11 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       setModelVisible(false);
     };
 
-    const addEnumItem = () => {
-      const enumTypeList = deepClone(enumList);
-      enumTypeList.push({
-        id: '',
-        name: '',
-      });
-      setEnumList(enumTypeList);
-    };
-
-    const deleteEnumItem = (index: number) => {
-      const enumTypeList = deepClone(enumList);
-      enumTypeList.splice(index, 1);
-      setEnumList(enumTypeList);
-    };
-
-    const onEnumKeyChange = (
-      e: React.ChangeEvent<HTMLInputElement>,
-      index: number
-    ) => {
-      const enumTypeList = deepClone(enumList);
-      enumTypeList[index].id = e.target.value;
-      setEnumList(enumTypeList);
-    };
-    const onEnumValChange = (
-      e: React.ChangeEvent<HTMLInputElement>,
-      index: number
-    ) => {
-      const enumTypeList = deepClone(enumList);
-      enumTypeList[index].name = e.target.value;
-      setEnumList(enumTypeList);
-    };
-
     const validateTableColumns = async () => {
-      const columnArray = Array.isArray(tableColumnList) ? tableColumnList : [];
-      if (columnArray.some((item) => !item.column_id || !item.column_name)) {
+      if (!hasColumnValues()) {
         return Promise.reject(new Error(t('required')));
       }
-      const columnIds = columnArray.map(c => c.column_id);
+      const columnIds = tableColumnList.map(c => c.column_id);
       if (new Set(columnIds).size !== columnIds.length) {
         return Promise.reject(new Error(t('Model.columnIdsMustBeUnique')));
       }
@@ -472,20 +382,14 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
 
     const validateTagList = async () => {
       if (isTagBatchEdit) return Promise.resolve();
-      const list = Array.isArray(tagList) ? tagList : [];
       const seen = new Set<string>();
       const errors: Record<number, { key?: boolean; value?: boolean }> = {};
       let firstErr: string | null = null;
-      for (let i = 0; i < list.length; i++) {
-        const item = list[i];
+      for (const [i, item] of tagList.entries()) {
         const key = (item.key || '').trim();
         const value = (item.value || '').trim();
-        if (!key) {
-          errors[i] = { key: true };
-          if (!firstErr) firstErr = t('required');
-        } else if (tagHasNewline(key) || tagHasNewline(value)) {
-          if (!firstErr) firstErr = t('Model.tagValueFormatError');
-        }
+        if (!key) errors[i] = { key: true };
+        if (!firstErr) firstErr = validateSingleTagItem(key, value);
         const pair = encodeCollectedTag(key, value);
         if (seen.has(pair)) {
           if (!firstErr) firstErr = t('Model.tagDuplicateError');
@@ -498,12 +402,6 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       }
       setTagErrors({});
       return Promise.resolve();
-    };
-
-    const addTagItem = () => {
-      const list = deepClone(tagList);
-      list.push({ key: '', value: '' });
-      setTagList(list);
     };
 
     const serializeTagList = (list: Array<{ key: string; value: string }>) => {
@@ -556,7 +454,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
     const onApplyTagBatchEdit = () => {
       try {
         const parsed = parseTagBatchText(tagBatchText);
-        setTagList(parsed);
+        tags.reset(parsed);
         setTagBatchError('');
         setIsTagBatchEdit(false);
       } catch (error) {
@@ -574,16 +472,8 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       setTagBatchError('');
     };
 
-    const deleteTagItem = (index: number) => {
-      const list = deepClone(tagList);
-      list.splice(index, 1);
-      setTagList(list.length ? list : [{ key: '', value: '' }]);
-    };
-
     const onTagChange = (field: 'key' | 'value', value: string, index: number) => {
-      const list = deepClone(tagList);
-      list[index][field] = value;
-      setTagList(list);
+      tags.update(index, { [field]: value });
       if (tagErrors[index]?.[field]) {
         setTagErrors((prev) => {
           const next = { ...prev };
@@ -595,65 +485,14 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
       }
     };
 
-    const addTableColumn = () => {
-      const columnList = deepClone(tableColumnList);
-      columnList.push({
-        column_id: '',
-        column_name: '',
-        column_type: 'str',
-        order: columnList.length + 1,
-      });
-      setTableColumnList(columnList);
-    };
-
-    const deleteTableColumn = (index: number) => {
-      const columnList = deepClone(tableColumnList);
-      columnList.splice(index, 1);
-      setTableColumnList(columnList);
-    };
-
-    const onTableColumnChange = (
-      field: keyof TableColumnSpec,
-      value: string,
-      index: number
-    ) => {
-      const columnList = deepClone(tableColumnList);
-      if (field === 'column_type') {
-        columnList[index][field] = value as 'str' | 'number';
-      } else {
-        columnList[index][field] = value as any;
-      }
-      setTableColumnList(columnList);
-    };
-
     const onTableRowKeyChange = (index: number, checked: boolean) => {
-      setTableColumnList((columns) => columns.map((column, columnIndex) => ({
+      columns.setItems((items) => items.map((column, columnIndex) => ({
         ...column,
         is_row_key: checked && columnIndex === index,
       })));
     };
 
-    const onTableDragEnd = (event: any) => {
-      const { active, over } = event;
-      if (!over) return;
-      const oldIndex = parseInt(active.id as string, 10);
-      const newIndex = parseInt(over.id as string, 10);
-      if (oldIndex !== newIndex) {
-        setTableColumnList((items) => arrayMove(items, oldIndex, newIndex));
-      }
-    };
-
     const sensors = useSensors(useSensor(PointerSensor));
-
-    const onDragEnd = (event: any) => {
-      const { active, over } = event;
-      if (!over) return;
-      const oldIndex = parseInt(active.id as string, 10);
-      const newIndex = parseInt(over.id as string, 10);
-      if (oldIndex !== newIndex) {
-        setEnumList((items) => arrayMove(items, oldIndex, newIndex));
-      }
-    };
 
     const operateAttr = async (params: AttrFieldType) => {
       try {
@@ -735,11 +574,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               }
             }}
           >
-            <Form.Item<AttrFieldType>
-              label={t('name')}
-              name="attr_name"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('name')} name="attr_name" rules={required(t('required'))}>
               <Input />
             </Form.Item>
             <Form.Item
@@ -768,11 +603,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                 </Form.Item>
               )}
             </Form.Item>
-            <Form.Item<AttrFieldType>
-              label={t('Model.attrGroup')}
-              name="group_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('Model.attrGroup')} name="group_id" rules={required(t('required'))}>
               <Select placeholder={t('common.selectMsg')}>
                 {props.groups.map((group) => (
                   <Option value={group.id} key={group.id}>
@@ -782,11 +613,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
               </Select>
             </Form.Item>
             <div className="border-t border-[var(--color-border-1)] my-4" />
-            <Form.Item<AttrFieldType>
-              label={t('type')}
-              name="attr_type"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AttrFieldType> label={t('type')} name="attr_type" rules={required(t('required'))}>
               <Select disabled={type === 'edit'}>
                 {attrTypeList.map((item) => {
                   return (
@@ -922,16 +749,8 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                   className="mt-3 [&_.ant-table-cell]:!py-1.5"
                                   style={{ width: 'calc(100% - 40px)' }}
                                   columns={[
-                                    {
-                                      title: t('PublicEnumLibrary.optionId'),
-                                      dataIndex: 'id',
-                                      key: 'id',
-                                    },
-                                    {
-                                      title: t('PublicEnumLibrary.optionName'),
-                                      dataIndex: 'name',
-                                      key: 'name',
-                                    },
+                                    recordColumn('id', t('PublicEnumLibrary.optionId')),
+                                    recordColumn('name', t('PublicEnumLibrary.optionName')),
                                   ]}
                                 />
                               );
@@ -941,7 +760,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                         <DndContext
                           sensors={sensors}
                           collisionDetection={closestCenter}
-                          onDragEnd={onDragEnd}
+                          onDragEnd={enums.onDragEnd}
                         >
                           <SortableContext
                             items={enumList.map((_, idx) => idx.toString())}
@@ -950,12 +769,9 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             <ul>
                               <li className="flex items-center mb-2 text-sm text-[var(--color-text-secondary)]">
                                 <span className="mr-[4px] w-[14px]"></span>
-                                <span className="mr-[10px] w-2/5">
-                                  {t('PublicEnumLibrary.optionId')}
-                                </span>
-                                <span className="mr-[10px] w-2/5">
-                                  {t('PublicEnumLibrary.optionName')}
-                                </span>
+                                {enumFields.map(({ key, label }) => (
+                                  <span key={key} className="mr-[10px] w-2/5">{t(label)}</span>
+                                ))}
                               </li>
                               {enumList.map((enumItem, index) => (
                                 <SortableItem
@@ -964,32 +780,23 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                   index={index}
                                 >
                                   <HolderOutlined className="mr-[4px]" />
-                                  <Input
-                                    placeholder={
-                                      t('common.inputTip') +
-                                      t('PublicEnumLibrary.optionId')
-                                    }
-                                    className="mr-[10px] w-2/5"
-                                    value={enumItem.id}
-                                    onChange={(e) => onEnumKeyChange(e, index)}
-                                  />
-                                  <Input
-                                    placeholder={
-                                      t('common.inputTip') +
-                                      t('PublicEnumLibrary.optionName')
-                                    }
-                                    className="mr-[10px] w-2/5"
-                                    value={enumItem.name}
-                                    onChange={(e) => onEnumValChange(e, index)}
-                                  />
+                                  {enumFields.map(({ key, label }) => (
+                                    <Input
+                                      key={key}
+                                      placeholder={t('common.inputTip') + t(label)}
+                                      className="mr-[10px] w-2/5"
+                                      value={enumItem[key]}
+                                      onChange={(e) => enums.update(index, { [key]: e.target.value })}
+                                    />
+                                  ))}
                                   <PlusOutlined
                                     className="edit mr-[10px] cursor-pointer text-[var(--color-primary)]"
-                                    onClick={addEnumItem}
+                                    onClick={enums.add}
                                   />
                                   {enumList.length > 1 && (
                                     <MinusOutlined
                                       className="delete cursor-pointer text-[var(--color-primary)]"
-                                      onClick={() => deleteEnumItem(index)}
+                                      onClick={() => enums.remove(index)}
                                     />
                                   )}
                                 </SortableItem>
@@ -1092,7 +899,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                       <DndContext
                         sensors={sensors}
                         collisionDetection={closestCenter}
-                        onDragEnd={onTableDragEnd}
+                        onDragEnd={columns.onDragEnd}
                       >
                         <SortableContext
                           items={tableColumnList.map((_, idx) =>
@@ -1104,20 +911,12 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             <li className="flex items-center mb-2 text-sm text-[var(--color-text-secondary)]">
                               <span className="mr-[4px] w-[14px]"></span>
                               <span
-                                style={{
-                                  width: 120,
-                                  marginRight: 10,
-                                  flexShrink: 0,
-                                }}
+                                style={columnFieldStyle}
                               >
                                 {t('Model.columnId')}
                               </span>
                               <span
-                                style={{
-                                  width: 120,
-                                  marginRight: 10,
-                                  flexShrink: 0,
-                                }}
+                                style={columnFieldStyle}
                               >
                                 {t('Model.columnName')}
                               </span>
@@ -1134,35 +933,15 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                 <HolderOutlined className="mr-[4px]" />
                                 <Input
                                   placeholder={t('Model.enterColumnId')}
-                                  style={{
-                                    width: 120,
-                                    marginRight: 10,
-                                    flexShrink: 0,
-                                  }}
+                                  style={columnFieldStyle}
                                   value={column.column_id}
-                                  onChange={(e) =>
-                                    onTableColumnChange(
-                                      'column_id',
-                                      e.target.value,
-                                      index,
-                                    )
-                                  }
+                                  onChange={(e) => columns.update(index, { column_id: e.target.value })}
                                 />
                                 <Input
                                   placeholder={t('Model.enterColumnName')}
-                                  style={{
-                                    width: 120,
-                                    marginRight: 10,
-                                    flexShrink: 0,
-                                  }}
+                                  style={columnFieldStyle}
                                   value={column.column_name}
-                                  onChange={(e) =>
-                                    onTableColumnChange(
-                                      'column_name',
-                                      e.target.value,
-                                      index,
-                                    )
-                                  }
+                                  onChange={(e) => columns.update(index, { column_name: e.target.value })}
                                 />
                                 <Select
                                   style={{
@@ -1171,13 +950,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                     flexShrink: 0,
                                   }}
                                   value={column.column_type}
-                                  onChange={(value) =>
-                                    onTableColumnChange(
-                                      'column_type',
-                                      value,
-                                      index,
-                                    )
-                                  }
+                                  onChange={(value) => columns.update(index, { column_type: value })}
                                 >
                                   <Option value="str">{t('string')}</Option>
                                   <Option value="number">{t('number')}</Option>
@@ -1193,12 +966,12 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                                 </Tooltip>
                                 <PlusOutlined
                                   className="mr-[10px] cursor-pointer text-[var(--color-primary)]"
-                                  onClick={addTableColumn}
+                                  onClick={columns.add}
                                 />
                                 {tableColumnList.length > 1 && (
                                   <MinusOutlined
                                     className="cursor-pointer text-[var(--color-primary)]"
-                                    onClick={() => deleteTableColumn(index)}
+                                    onClick={() => columns.remove(index)}
                                   />
                                 )}
                               </SortableItem>
@@ -1248,12 +1021,7 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                             <Form.Item<AttrFieldType>
                               name="custom_regex"
                               className="mb-3"
-                              rules={[
-                                {
-                                  required: true,
-                                  message: t('Model.customRegexRequired'),
-                                },
-                              ]}
+                              rules={required(t('Model.customRegexRequired'))}
                             >
                               <Input
                                 placeholder={t('Model.customRegexRequired')}
@@ -1396,12 +1164,12 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                               />
                               <PlusOutlined
                                 className="edit mr-[10px] cursor-pointer text-[var(--color-primary)]"
-                                onClick={addTagItem}
+                                onClick={tags.add}
                               />
                               {tagList.length > 1 && (
                                 <MinusOutlined
                                   className="delete cursor-pointer text-[var(--color-primary)]"
-                                  onClick={() => deleteTagItem(index)}
+                                  onClick={() => tags.remove(index)}
                                 />
                               )}
                             </li>
@@ -1486,44 +1254,23 @@ const AttributesModal = forwardRef<AttrModalRef, AttrModalProps>(
                         {t('Model.fieldBehavior')}
                       </div>
                       <div className="flex items-start gap-8">
-                        <div className="flex flex-col gap-1">
-                          <Form.Item<AttrFieldType>
-                            name="is_required"
-                            valuePropName="checked"
-                            noStyle
-                          >
-                            <Checkbox
-                              className="whitespace-nowrap"
-                              disabled={unsupportedHint}
-                            >
-                              {t('required')}
-                            </Checkbox>
-                          </Form.Item>
-                          {unsupportedHint && (
-                            <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
-                              {t('Model.unsupported')}
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex flex-col gap-1">
-                          <Form.Item<AttrFieldType>
-                            name="is_only"
-                            valuePropName="checked"
-                            noStyle
-                          >
-                            <Checkbox
-                              className="whitespace-nowrap"
-                              disabled={unsupportedHint}
-                            >
-                              {t('unique')}
-                            </Checkbox>
-                          </Form.Item>
-                          {unsupportedHint && (
-                            <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
-                              {t('Model.unsupported')}
-                            </span>
-                          )}
-                        </div>
+                        {([
+                          { name: 'is_required', label: 'required' },
+                          { name: 'is_only', label: 'unique' },
+                        ] as const).map(({ name, label }) => (
+                          <div key={name} className="flex flex-col gap-1">
+                            <Form.Item<AttrFieldType> name={name} valuePropName="checked" noStyle>
+                              <Checkbox className="whitespace-nowrap" disabled={unsupportedHint}>
+                                {t(label)}
+                              </Checkbox>
+                            </Form.Item>
+                            {unsupportedHint && (
+                              <span className="pl-6 text-xs text-[var(--color-text-tertiary)]">
+                                {t('Model.unsupported')}
+                              </span>
+                            )}
+                          </div>
+                        ))}
                         <Form.Item<AttrFieldType>
                           name="editable"
                           valuePropName="checked"

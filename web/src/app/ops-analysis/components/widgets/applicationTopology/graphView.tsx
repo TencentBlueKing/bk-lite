@@ -1,7 +1,9 @@
 'use client';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
+import { copyFields } from '@/utils/copyFields';
 import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Button, Tooltip } from 'antd';
+import { Tooltip } from 'antd';
 import {
   ApiOutlined,
   AppstoreOutlined,
@@ -14,7 +16,7 @@ import {
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
-import { getIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import InteractionDataMenu from '@/app/ops-analysis/components/interactionDataMenu';
 import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';
@@ -467,46 +469,30 @@ const ApplicationTopologyGraphView = ({
       </div>
       <div className="pointer-events-none absolute top-2.5 right-2.5 z-20 opacity-0 transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 focus-within:pointer-events-auto focus-within:opacity-100">
         <div className="pointer-events-auto flex items-center gap-1 rounded-lg border border-(--color-border-2) bg-[color-mix(in_srgb,var(--color-bg-1)_92%,transparent)] p-1 shadow-sm">
-          <Tooltip title={t('dashboard.networkTopoZoomOut')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('dashboard.networkTopoZoomOut')}
-              icon={<ZoomOutOutlined />}
-              onClick={() => zoomBy(-APPLICATION_TOPOLOGY_SCALE.step)}
-            />
-          </Tooltip>
-          <Tooltip title={t('dashboard.networkTopoZoomIn')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('dashboard.networkTopoZoomIn')}
-              icon={<ZoomInOutlined />}
-              onClick={() => zoomBy(APPLICATION_TOPOLOGY_SCALE.step)}
-            />
-          </Tooltip>
-          <Tooltip title={t('topology.fitView')}>
-            <Button
-              size="small"
-              type="text"
-              aria-label={t('topology.fitView')}
-              icon={<FullscreenOutlined />}
-              onClick={() => {
-                userAdjustedRef.current = true;
-                fitView();
-              }}
-            />
-          </Tooltip>
+          <TooltipIconButton
+            label={t('dashboard.networkTopoZoomOut')}
+            icon={<ZoomOutOutlined />}
+            onClick={() => zoomBy(-APPLICATION_TOPOLOGY_SCALE.step)}
+          />
+          <TooltipIconButton
+            label={t('dashboard.networkTopoZoomIn')}
+            icon={<ZoomInOutlined />}
+            onClick={() => zoomBy(APPLICATION_TOPOLOGY_SCALE.step)}
+          />
+          <TooltipIconButton
+            label={t('topology.fitView')}
+            icon={<FullscreenOutlined />}
+            onClick={() => {
+              userAdjustedRef.current = true;
+              fitView();
+            }}
+          />
           {onRefresh ? (
-            <Tooltip title={t('common.refresh')}>
-              <Button
-                size="small"
-                type="text"
-                aria-label={t('common.refresh')}
-                icon={<ReloadOutlined />}
-                onClick={onRefresh}
-              />
-            </Tooltip>
+            <TooltipIconButton
+              label={t('common.refresh')}
+              icon={<ReloadOutlined />}
+              onClick={onRefresh}
+            />
           ) : null}
         </div>
       </div>
@@ -768,11 +754,7 @@ const ApplicationTopologyGraphView = ({
                   setLinkMenu({
                     x: event.clientX,
                     y: event.clientY,
-                    point: applicationTopologyLinkPoint({
-                      id: node.id,
-                      name: node.name,
-                      modelId: node.modelId,
-                    }),
+                    point: applicationTopologyLinkPoint(copyFields(node, ['id', 'name', 'modelId'])),
                   });
                 }}
               >

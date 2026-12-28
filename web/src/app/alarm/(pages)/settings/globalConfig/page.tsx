@@ -1,5 +1,6 @@
 'use client';
 
+import { confirmDelete } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import { useSettingApi } from '@/app/alarm/api/settings';
 import { useCommon } from '@/app/alarm/context/common';
@@ -11,7 +12,7 @@ import {
   NotifyOption,
   LevelFormItem,
 } from '@/app/alarm/types/settings';
-import { Card, Form, Spin, Modal, message } from 'antd';
+import { Card, Form, Spin, message } from 'antd';
 import { LevelItem } from '@/app/alarm/types/index';
 import { BRAND } from '@/app/alarm/constants/colors';
 import { channelOptionValue } from '@/app/alarm/utils/channelIdentity';
@@ -223,13 +224,7 @@ export default function UnallocatedNotificationConfig() {
   };
 
   const handleDeleteLevel = (row: LevelItem) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: async () => {
         await deleteLevel(row.id);
         await refreshLevels();

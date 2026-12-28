@@ -84,7 +84,7 @@ export const reconcileComponentSwitchValue = (
   value: ParamItem['value'] | undefined,
   options?: InputOption[],
 ): ParamItem['value'] | undefined => {
-  if (!options) return value;
+  if (!options || options.length === 0) return value;
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   return options.some((option) => getTypedValueKey(option.value) === getTypedValueKey(value))
     ? value
@@ -94,7 +94,7 @@ export const reconcileComponentSwitchValue = (
 /**
  * 通用查询参数与选项对齐：多选数组保留仍存在于选项中的值；
  * 标量与组件切换一致：不在选项里则清空，不落到 options[0]。
- * `options` 未传入表示还在加载，保留现值；空数组表示上游为空或已经没有候选项，清空失效值。
+ * `options` 未传入表示还在加载，保留现值；空数组表示候选成功但没有可选项，不把旧值当成已确认，也不清空。
  */
 export const sameParamValue = (
   left: ParamItem['value'] | undefined,
@@ -112,7 +112,7 @@ export const reconcileComponentParamValue = (
   value: ParamItem['value'] | undefined,
   options?: InputOption[],
 ): ParamItem['value'] | undefined => {
-  if (options == null) return value;
+  if (options == null || options.length === 0) return value;
   if (Array.isArray(value)) {
     const optionKeys = new Set(
       options.map((option) => getTypedValueKey(option.value)),
@@ -137,13 +137,23 @@ export const reconcileComponentSwitchResult = (
 const isSwitchScalar = (value: unknown): value is string | number =>
   typeof value === 'string' || typeof value === 'number';
 
+export const readSavedSwitchValue = (
+  raw: unknown,
+  multiple: boolean,
+): ComponentSwitchRuntimeValue | undefined => {
+  if (isSwitchScalar(raw)) return multiple ? [raw] : raw;
+  if (!multiple || !Array.isArray(raw)) return undefined;
+  const items = raw.filter(isSwitchScalar);
+  return items.length > 0 && items.length === raw.length ? items : undefined;
+};
+
 /** 组件内切换的当前选择。多选必须整组都在选项里，否则整组清空。 */
 export const reconcileComponentSwitchSelection = (
   value: ParamItem['value'] | undefined,
   options: InputOption[] | undefined,
   multiple: boolean,
 ): ParamItem['value'] | null | undefined => {
-  if (options == null) return value;
+  if (options == null || options.length === 0) return value;
   if (!multiple) return reconcileComponentSwitchValue(value, options);
   const items = Array.isArray(value)
     ? value

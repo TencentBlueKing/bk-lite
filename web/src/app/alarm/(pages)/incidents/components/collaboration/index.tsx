@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { Spin, Tag, Button, Avatar, Tooltip, message, Modal, Drawer, Select, Input, Checkbox } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -10,7 +12,6 @@ import {
   DeleteOutlined,
   UserAddOutlined,
   PaperClipOutlined,
-  SearchOutlined,
   MessageOutlined,
   DownOutlined,
   UpOutlined,
@@ -18,6 +19,7 @@ import {
 import { useTranslation } from '@/utils/i18n';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { useCommon } from '@/app/alarm/context/common';
+import KeywordSearch from '@/components/keyword-search';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import PermissionWrapper from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
@@ -188,12 +190,9 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
   };
 
   const handleDeleteUpdate = (updateId: number) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('common.delete'),
       content: t('common.deleteConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         try {
           await deleteIncidentUpdate(incidentPk, updateId);
@@ -225,12 +224,9 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
   };
 
   const handleRemoveCollaborator = (username: string) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('incidents.removeCollaborator'),
       content: t('incidents.imGroup.removeCollaboratorWarning'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         try {
           const newCollaborators = collaborators.filter((u: string) => u !== username);
@@ -388,33 +384,29 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
 
           {/* Actions */}
           <div className="flex items-center gap-0 shrink-0 pt-0.5">
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="text"
-                size="small"
-                className="text-xs text-gray-500 hover:text-blue-500 px-1.5"
-                icon={item.is_key_info
-                  ? <StarFilled className="text-[13px] text-yellow-500" />
-                  : <StarOutlined className="text-[13px]" />}
-                onClick={() => handleToggleKeyInfo(item.id)}
-              >
-                {t('incidents.markAsKeyInfo')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="text"
-                size="small"
-                className="text-xs text-gray-500 hover:text-blue-500 px-1.5"
-                icon={<MessageOutlined className="text-[13px]" />}
-                onClick={() => {
-                  setReplyingTo(isReplying ? null : item.id);
-                  setReplyContent('');
-                }}
-              >
-                {t('incidents.reply')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit"
+              type="text"
+              size="small"
+              className="text-xs text-gray-500 hover:text-blue-500 px-1.5"
+              icon={item.is_key_info
+                ? <StarFilled className="text-[13px] text-yellow-500" />
+                : <StarOutlined className="text-[13px]" />}
+              onClick={() => handleToggleKeyInfo(item.id)}
+            >
+              {t('incidents.markAsKeyInfo')}
+            </PermissionButton>
+            <PermissionButton permission="Edit"
+              type="text"
+              size="small"
+              className="text-xs text-gray-500 hover:text-blue-500 px-1.5"
+              icon={<MessageOutlined className="text-[13px]" />}
+              onClick={() => {
+                setReplyingTo(isReplying ? null : item.id);
+                setReplyContent('');
+              }}
+            >
+              {t('incidents.reply')}
+            </PermissionButton>
             <PermissionWrapper requiredPermissions={['Edit']}>
               <MoreActionsDropdown
                 items={moreMenuItems}
@@ -495,16 +487,14 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
           {/* Header */}
           <div className="flex justify-between items-center mb-3">
             <h4 className="text-sm font-semibold m-0">{t('incidents.structuredUpdates')}</h4>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="primary"
-                size="small"
-                icon={<PlusOutlined />}
-                onClick={() => setDrawerVisible(true)}
-              >
-                {t('incidents.addUpdate')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit"
+              type="primary"
+              size="small"
+              icon={<PlusOutlined />}
+              onClick={() => setDrawerVisible(true)}
+            >
+              {t('incidents.addUpdate')}
+            </PermissionButton>
           </div>
 
           {/* Filter bar */}
@@ -518,12 +508,12 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
               onChange={(val) => setFilterType(val || undefined)}
               options={typeFilterOptions}
             />
-            <Input
+            <KeywordSearch
+              live
               size="small"
               allowClear
               placeholder={t('incidents.searchContent')}
-              prefix={<SearchOutlined className="text-gray-300" />}
-              className="w-[220px]"
+              className="w-60"
               value={searchKeyword}
               onChange={(e) => setSearchKeyword(e.target.value)}
             />
@@ -603,34 +593,30 @@ const CollaborationTab: React.FC<CollaborationTabProps> = ({
                   <div className="flex-1 min-w-0">
                     <div className="text-[13px] font-medium leading-tight truncate">{displayName}</div>
                   </div>
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button
-                      type="text"
-                      size="small"
-                      danger
-                      className="opacity-0 group-hover:opacity-100 transition-opacity"
-                      icon={<DeleteOutlined className="text-xs" />}
-                      onClick={() => handleRemoveCollaborator(username)}
-                    />
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit"
+                    type="text"
+                    size="small"
+                    danger
+                    className="opacity-0 group-hover:opacity-100 transition-opacity"
+                    icon={<DeleteOutlined className="text-xs" />}
+                    onClick={() => handleRemoveCollaborator(username)}
+                  />
                 </div>
               );
             })
           )}
 
           {/* Invite button at bottom */}
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="dashed"
-              size="small"
-              block
-              className="mt-1"
-              icon={<UserAddOutlined />}
-              onClick={() => setInviteVisible(true)}
-            >
-              {t('incidents.inviteCollaborator')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="dashed"
+            size="small"
+            block
+            className="mt-1"
+            icon={<UserAddOutlined />}
+            onClick={() => setInviteVisible(true)}
+          >
+            {t('incidents.inviteCollaborator')}
+          </PermissionButton>
         </div>
       </div>
 

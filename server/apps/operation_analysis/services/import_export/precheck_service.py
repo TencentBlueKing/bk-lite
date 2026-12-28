@@ -30,14 +30,15 @@ from apps.operation_analysis.constants.import_export import (
     is_sensitive_field_name,
 )
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, NameSpace
-from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 from apps.operation_analysis.schemas.import_export_schema import (
     ImportExportValidationError,
     YAMLDocument,
+    iter_canvas_sections,
     count_objects,
     detect_db_id_references,
     validate_date_range_params,
 )
+from apps.operation_analysis.services.import_export.object_models import OBJECT_MODELS
 from apps.operation_analysis.services.user_messages import oa_message
 
 
@@ -56,16 +57,7 @@ class PrecheckService:
     8. 生成 counts/conflicts/warnings/errors
     """
 
-    MODEL_MAP = {
-        ObjectType.DASHBOARD: Dashboard,
-        ObjectType.TOPOLOGY: Topology,
-        ObjectType.ARCHITECTURE: Architecture,
-        ObjectType.SCREEN: Screen,
-        ObjectType.REPORT: Report,
-        ObjectType.NETWORK_TOPOLOGY: NetworkTopology,
-        ObjectType.DATASOURCE: DataSourceAPIModel,
-        ObjectType.NAMESPACE: NameSpace,
-    }
+    MODEL_MAP = OBJECT_MODELS.copy()
 
     @staticmethod
     def check_size_threshold(yaml_content: str) -> list[dict]:
@@ -412,16 +404,7 @@ class PrecheckService:
                     )
 
         # 检查画布依赖的数据源和命名空间
-        all_canvases = [
-            (doc.dashboards, ObjectType.DASHBOARD),
-            (doc.topologies, ObjectType.TOPOLOGY),
-            (doc.architectures, ObjectType.ARCHITECTURE),
-            (doc.screens, ObjectType.SCREEN),
-            (doc.reports, ObjectType.REPORT),
-            (doc.network_topologies, ObjectType.NETWORK_TOPOLOGY),
-        ]
-
-        for canvas_list, obj_type in all_canvases:
+        for obj_type, canvas_list in iter_canvas_sections(doc):
             for canvas in canvas_list:
                 for ds_key in canvas.refs.datasource_keys:
                     if ds_key not in declared_ds_keys:
@@ -566,16 +549,8 @@ class PrecheckService:
                     }
                 )
 
-        canvas_checks = [
-            (doc.dashboards, ObjectType.DASHBOARD, Dashboard),
-            (doc.topologies, ObjectType.TOPOLOGY, Topology),
-            (doc.architectures, ObjectType.ARCHITECTURE, Architecture),
-            (doc.screens, ObjectType.SCREEN, Screen),
-            (doc.reports, ObjectType.REPORT, Report),
-            (doc.network_topologies, ObjectType.NETWORK_TOPOLOGY, NetworkTopology),
-        ]
-
-        for canvas_list, obj_type, model in canvas_checks:
+        for obj_type, canvas_list in iter_canvas_sections(doc):
+            model = OBJECT_MODELS[obj_type]
             existing_canvases = {canvas.name: canvas for canvas in model.objects.filter(name__in=[item.name for item in canvas_list])}
             for canvas in canvas_list:
                 existing = existing_canvases.get(canvas.name)
@@ -614,7 +589,7 @@ class PrecheckService:
     @classmethod
     def has_canvas_objects(cls, doc: YAMLDocument) -> bool:
         """检查YAML是否包含画布对象"""
-        return bool(doc.dashboards or doc.topologies or doc.architectures or doc.screens or doc.reports or doc.network_topologies)
+        return any(canvas_list for _, canvas_list in iter_canvas_sections(doc))
 
     @classmethod
     def precheck(

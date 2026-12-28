@@ -465,20 +465,20 @@ export const prepareEnterpriseRoutes = async () => {
     console.warn('  ⚠️ ai-pilots generation failed (non-blocking):', error);
   }
 
+  await cleanupGenerated();
+  // 仅安装其他产品时，不创建缺少本地仪表盘类型的监控模块。
+  const hasMonitorDashboards = await fs.pathExists(path.join(monitorDashboardsObjectsRoot, '../shared/types.ts'));
   if (!(await fs.pathExists(enterpriseWebRoot))) {
-    await cleanupGenerated();
     // community 模式：清掉上次 enterprise 启动注入到 web/public/assets/icons/ 的 EE 副本
     const removedIcons = await removeInjectedEnterpriseIcons();
     if (removedIcons.length) {
       console.log(`  🧹 Public icons: ${removedIcons.length} enterprise icons removed (community mode)`);
     }
-    await writeEmptyMonitorDashboardsRegistry();
+    if (hasMonitorDashboards) await writeEmptyMonitorDashboardsRegistry();
     await updateTsconfigPaths([]);
     console.log('ℹ️ No web/enterprise link found, skipping enterprise preparation.');
     return;
   }
-
-  await cleanupGenerated();
 
   // EE source directories are linked into this Next.js app, but module
   // resolution follows their real path. Reuse the CE Web dependency tree so
@@ -497,11 +497,10 @@ export const prepareEnterpriseRoutes = async () => {
   // 1) Junctions for api/types/etc under {module}/(enterprise)/
   const linkedModules = await generateEnterpriseJunctions();
 
-  // 1.5) Link monitor dashboards (enterprise) subtree
-  await linkMonitorDashboardsEnterprise();
-
-  // 1.6) Generate monitor dashboards registry shim
-  await generateMonitorDashboardsRegistry();
+  if (hasMonitorDashboards) {
+    await linkMonitorDashboardsEnterprise();
+    await generateMonitorDashboardsRegistry();
+  }
 
   // 2) Route shims: copy page source into CE route tree
   if (await fs.pathExists(routesManifestPath)) {

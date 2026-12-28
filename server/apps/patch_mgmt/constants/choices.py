@@ -1,5 +1,7 @@
 """补丁管理模块常量定义"""
 
+from apps.core.target_protocols import SSHCredentialType, WinRMScheme, WinRMTransport  # noqa: F401 - 保留 choices 模块的导入路径
+
 
 class PatchSourceType:
     """补丁源类型"""
@@ -126,46 +128,6 @@ class ConnectivityStatus:
         (UNKNOWN, "未检测"),
         (CONNECTED, "连通"),
         (FAILED, "失败"),
-    )
-
-
-class SSHCredentialType:
-    """SSH 凭据类型"""
-
-    PASSWORD = "password"
-    KEY = "key"
-
-    CHOICES = (
-        (PASSWORD, "密码"),
-        (KEY, "密钥"),
-    )
-
-
-class WinRMScheme:
-    """WinRM 连接协议"""
-
-    HTTP = "http"
-    HTTPS = "https"
-
-    CHOICES = (
-        (HTTP, "HTTP"),
-        (HTTPS, "HTTPS"),
-    )
-
-
-class WinRMTransport:
-    """WinRM 认证传输方式"""
-
-    BASIC = "basic"
-    NTLM = "ntlm"
-    KERBEROS = "kerberos"
-    CREDSSP = "credssp"
-
-    CHOICES = (
-        (BASIC, "Basic"),
-        (NTLM, "NTLM"),
-        (KERBEROS, "Kerberos"),
-        (CREDSSP, "CredSSP"),
     )
 
 

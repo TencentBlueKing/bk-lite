@@ -15,7 +15,7 @@ describe('rum alert alignment page skeleton', () => {
   it('locks alert tabs, filters, columns, empty headers, and the event query', () => {
     expect(alerts).toContain("t('rum.alertEvents.tabActive', '活跃告警')");
     expect(alerts).toContain("t('rum.alertEvents.tabHistory', '历史告警')");
-    expect(alerts).toContain("t('rum.alertEvents.searchPlaceholder', '搜索告警…')");
+    expect(alerts).toContain("t('rum.alertEvents.searchPlaceholder', '搜索告警')");
     expect(alerts).toContain("t('rum.filter.allApps', '全部应用')");
     expect(alerts).toContain("t('rum.alertEvents.name', '名称')");
     expect(alerts).toContain("t('rum.alertEvents.severity', '级别')");

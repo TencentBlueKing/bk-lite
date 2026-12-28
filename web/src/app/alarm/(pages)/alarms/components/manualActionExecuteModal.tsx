@@ -1,6 +1,7 @@
 'use client';
 
-import { Input, Modal } from 'antd';
+import { confirmCentered } from '@/utils/confirmCentered';
+import { Input } from 'antd';
 import { ActionRuleListItem } from '@/app/alarm/types/settings';
 import { adjustableConstBindings } from '@/app/alarm/utils/actionParamBindings';
 
@@ -27,11 +28,8 @@ export async function runManualActionTrigger(options: {
   );
 
   return new Promise((resolve) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('settings.actionExecuteParams'),
-      centered: true,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       content: (
         <div className="flex flex-col gap-3">
           <div className="text-sm text-[var(--color-text-3)]">

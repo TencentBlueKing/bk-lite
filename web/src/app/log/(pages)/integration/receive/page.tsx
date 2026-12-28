@@ -1,8 +1,11 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
+  Alert,
   Button,
-  Input,
   message,
   Dropdown,
   Popconfirm,
@@ -13,6 +16,7 @@ import {
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
+import KeywordSearch from '@/components/keyword-search';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
 import { useTranslation } from '@/utils/i18n';
@@ -31,7 +35,7 @@ import { useCommon } from '@/app/log/context/common';
 import { useAssetMenuItems } from '@/app/log/hooks/integration/common/other';
 import { showGroupName } from '@/app/log/utils/common';
 import EditConfig from './updateConfig';
-import ReassignCollectorModal from './reassignCollectorModal';
+import ReassignCollectorModal from '@/components/reassign-collector-modal';
 import EditK8sConfig from './updateK8sConfig';
 import EditInstance from './editInstance';
 import Permission from '@/components/permission';
@@ -77,7 +81,6 @@ const Asset = () => {
   const commonContext = useCommon();
   const organizationList: Organization[] =
     commonContext?.authOrganizations || [];
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const configRef = useRef<ModalRef>(null);
   const k8sConfigRef = useRef<ModalRef>(null);
   const instanceRef = useRef<ModalRef>(null);
@@ -86,18 +89,17 @@ const Asset = () => {
   const treeAbortControllerRef = useRef<AbortController | null>(null);
   const treeRequestIdRef = useRef<number>(0);
   const assetMenuItems = useAssetMenuItems();
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [statusById, setStatusById] = useState<
     Record<string, CollectInstanceStatus>
   >({});
   const [statusFailed, setStatusFailed] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
+  const appliedSearchRef = useRef(appliedSearch);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [frequence, setFrequence] = useState<number>(0);
   const [confirmLoading, setConfirmLoading] = useState(false);
@@ -106,6 +108,7 @@ const Asset = () => {
   const [categoryEnum, setCategoryEnum] = useState<{ id: string; name: string }[]>([]);
   const [objectId, setObjectId] = useState<React.Key>('');
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [collectTypeMap, setCollectTypeMap] = useState<Record<number, string>>(
     {}
   );
@@ -159,10 +162,7 @@ const Asset = () => {
   };
 
   const columns: ColumnItem[] = [
-    {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('common.name'), {
       render: (name: string, record: TableDataItem) => (
         <Button
           type="link"
@@ -178,11 +178,8 @@ const Asset = () => {
           {name}
         </Button>
       )
-    },
-    {
-      title: t('log.integration.collectionNode'),
-      dataIndex: 'node_name',
-      key: 'node_name',
+    }),
+    tableColumn('node_name', t('log.integration.collectionNode'), {
       render: (_: string, record: TableDataItem) => {
         if (!record.collector_node_removed) {
           return record.node_name || '--';
@@ -224,11 +221,8 @@ const Asset = () => {
           </div>
         );
       }
-    },
-    {
-      title: t('log.integration.collectionMethod'),
-      dataIndex: 'collect_type__name',
-      key: 'collect_type__name',
+    }),
+    tableColumn('collect_type__name', t('log.integration.collectionMethod'), {
       render: (_: string, record: TableDataItem) => {
         return (
           collectTypeMap[record.collect_type_id] ||
@@ -236,11 +230,8 @@ const Asset = () => {
           '--'
         );
       }
-    },
-    {
-      title: t('log.integration.collector'),
-      dataIndex: 'collect_type__collector',
-      key: 'collect_type__collector',
+    }),
+    tableColumn('collect_type__collector', t('log.integration.collector'), {
       render: (collector: string, record: TableDataItem) => {
         const name = collector || '--';
         const cells = cellsFor(record);
@@ -267,23 +258,15 @@ const Asset = () => {
           </div>
         );
       }
-    },
-    {
-      title: t('log.integration.collectStatus.configPublishTime'),
-      dataIndex: 'config_publish',
-      key: 'config_publish',
+    }),
+    tableColumn('config_publish', t('log.integration.collectStatus.configPublishTime'), {
       render: (_: unknown, record: TableDataItem) => cellsFor(record).publishText
-    },
-    {
-      title: t('log.integration.collectStatus.lastIngestedColumn'),
-      dataIndex: 'last_log',
-      key: 'last_log',
+    }),
+    tableColumn('last_log', t('log.integration.collectStatus.lastIngestedColumn'), {
       render: (_: unknown, record: TableDataItem) => cellsFor(record).lastLogText
-    },
+    }),
     {
-      title: t('common.belongingGroup'),
-      dataIndex: 'organization',
-      key: 'organization',
+      ...tableColumn('organization', t('common.belongingGroup')),
       render: (_, { organization }) => (
         <EllipsisWithTooltip
           className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
@@ -391,26 +374,21 @@ const Asset = () => {
   }, []);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getAssetInsts('timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     pagination.current,
     pagination.pageSize,
-    searchText,
+    appliedSearch,
     objectId,
     unassignedOnly
   ]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     const extractorId = searchParams.get('extractor');
     if (!extractorId || isLoading) return;
     const matched = tableData.find((row) => String(row.id) === extractorId);
@@ -426,11 +404,10 @@ const Asset = () => {
       return;
     }
     extractorQueryHandled.current = extractorId;
-    let cancelled = false;
     (async () => {
       try {
         const list = await getLogExtractors({ collect_instance: extractorId });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const canOperate = list.can_operate === true;
         const shouldCreate = searchParams.get('create') === '1';
         if (shouldCreate && !canOperate) {
@@ -459,14 +436,11 @@ const Asset = () => {
             (shouldCreate ? searchParams.get('source_field') : null)
         );
       } catch {
-        if (!cancelled) {
+        if (isCurrent()) {
           message.error(t('log.extractor.instanceUnavailable'));
         }
       }
     })();
-    return () => {
-      cancelled = true;
-    };
   }, [isLoading, searchParams, tableData]);
 
   const viewLog = (row: TableDataItem) => {
@@ -486,6 +460,7 @@ const Asset = () => {
     const currentRequestId = ++treeRequestIdRef.current;
     try {
       setTreeLoading(true);
+      setTreeLoadError(false);
       const [data, categoryEnum] = await Promise.all([
         getCollectTypes(
           { add_instance_count: true },
@@ -514,6 +489,18 @@ const Asset = () => {
         }))
       );
       setCategoryEnum(categoryEnum || []);
+      setTreeLoadError(false);
+    } catch (error: any) {
+      if (currentRequestId !== treeRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setTreeLoadError(true);
+      setCollectTypes([]);
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === treeRequestIdRef.current) {
@@ -554,11 +541,6 @@ const Asset = () => {
         });
       }
     });
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {
@@ -602,13 +584,14 @@ const Asset = () => {
     const currentRequestId = ++instanceRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      if (type !== 'timer') setListLoadError(false);
       setStatusById({});
       setStatusFailed(false);
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
         collect_type_id: objectId === 'all' ? '' : String(objectId),
-        name: type === 'clear' ? '' : searchText,
+        name: type === 'clear' ? '' : appliedSearchRef.current,
         ...(unassignedOnly ? { unassigned: true } : {})
       };
       const data = await getInstanceList(params, {
@@ -617,6 +600,7 @@ const Asset = () => {
       // 只有最新请求才处理数据
       if (currentRequestId !== instanceRequestIdRef.current) return;
       const items = data?.items || [];
+      setListLoadError(false);
       setTableData(items);
       setPagination((prev: Pagination) => ({
         ...prev,
@@ -655,6 +639,16 @@ const Asset = () => {
         setStatusById({});
         setStatusFailed(true);
       }
+    } catch (error: any) {
+      if (currentRequestId !== instanceRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       // 只有最新请求才控制 loading
       if (currentRequestId === instanceRequestIdRef.current) {
@@ -684,9 +678,18 @@ const Asset = () => {
     }
   };
 
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts('clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({
+        ...prev,
+        current: 1
+      }));
+      return;
+    }
+    getAssetInsts(value ? undefined : 'clear');
   };
 
   //判断是否禁用按钮
@@ -713,6 +716,18 @@ const Asset = () => {
 
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden">
+      {treeLoadError ? (
+        <Alert
+          type="error"
+          showIcon
+          message={t('common.loadFailed')}
+          action={(
+            <Button size="small" onClick={() => void getObjects()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : (
       <TreeSelector
         data={treeData}
         loading={treeLoading}
@@ -721,23 +736,19 @@ const Asset = () => {
         onNodeSelect={handleObjectChange}
         style={{ width: 236, height: 'calc(100vh - 146px)' }}
       />
-      <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-[20px]">
+      )}
+      <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-4">
         <ToolbarSplitShell
           leading={(
-            <Input.Search
-              allowClear
-              enterButton
-              className="w-60"
-              placeholder={t('common.searchPlaceHolder')}
-              value={searchText}
-              onChange={(event) => setSearchText(event.target.value)}
-              onPressEnter={() => getAssetInsts()}
-              onSearch={() => getAssetInsts()}
-              onClear={clearText}
-            />
-          )}
-          trailing={(
             <>
+              <KeywordSearch
+                allowClear
+                className="w-60"
+                placeholder={t('common.search')}
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                onSearch={submitSearch}
+              />
               <CatalogScopeSegmented
                 unassignedOnly={unassignedOnly}
                 onChange={(checked) => {
@@ -746,6 +757,10 @@ const Asset = () => {
                   setPagination((prev) => ({ ...prev, current: 1 }));
                 }}
               />
+            </>
+          )}
+          trailing={(
+            <>
               <Dropdown
                 overlayClassName="customMenu"
                 menu={assetMenuProps}
@@ -766,6 +781,20 @@ const Asset = () => {
             </>
           )}
         />
+        {listLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getAssetInsts()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {listLoadError && !tableData.length ? null : (
         <CustomTable
           className="w-full"
           scroll={{ y: 'calc(100vh - 321px)', x: 'max-content' }}
@@ -777,6 +806,7 @@ const Asset = () => {
           onChange={handleTableChange}
           rowSelection={rowSelection}
         ></CustomTable>
+        )}
         <ReassignCollectorModal
           open={Boolean(reassignInstanceId)}
           title={t('log.integration.reassignCollectorNode')}

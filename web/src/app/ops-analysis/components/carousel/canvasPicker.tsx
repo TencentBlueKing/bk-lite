@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Select, Tree, message } from 'antd';
+import { Button, Empty, Select, Tree, message } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { DataNode } from 'antd/lib/tree';
 import OperateDrawer from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
@@ -224,11 +225,12 @@ const CanvasPicker: React.FC<CanvasPickerProps> = ({
       )}
     >
       <div className="mb-3 flex items-center gap-2">
-        <Input.Search
+        <KeywordSearch
+          live
           allowClear
           value={keyword}
           placeholder={t('common.search')}
-          className="min-w-0 flex-1"
+          className="w-60"
           onChange={(event) => setKeyword(event.target.value)}
         />
         <Select<TypeFilter>

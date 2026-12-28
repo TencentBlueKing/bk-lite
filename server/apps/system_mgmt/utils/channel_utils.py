@@ -26,10 +26,9 @@ from apps.core.logger import system_mgmt_logger as logger
 from apps.core.utils.internal_event_auth import sign_internal_event
 from apps.core.utils.safe_requests import SafeRequestsError, safe_post
 from apps.core.utils.ssrf_validator import SSRFError, SSRFValidator
-from apps.rpc.workflow import MANAGED_NATS_ACTOR, MANAGED_NATS_TRIGGER_SCOPE
+from apps.rpc.workflow import MANAGED_NATS_ACTOR, MANAGED_NATS_TRIGGER_SCOPE, build_nats_trigger_subject
 from apps.system_mgmt.models import Channel
 from apps.system_mgmt.utils.network_whitelist_error import build_network_whitelist_error_payload
-from apps.workflow.services.nats_contracts import build_nats_trigger_subject
 
 try:
     from apps.system_mgmt.enterprise import nats_notifications

@@ -23,6 +23,7 @@ from typing import Any, BinaryIO, Iterable
 from rest_framework import serializers
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.job_mgmt.constants import ScriptType
 from apps.job_mgmt.models import Script
 from apps.job_mgmt.serializers.script import ScriptCreateSerializer, validate_script_name_unique_in_organizations
@@ -224,10 +225,7 @@ class ScriptPackService:
             params = strip_encrypted_defaults(draft.params)
             serializer = ScriptCreateSerializer(
                 data={
-                    "name": draft.name,
-                    "description": draft.description,
-                    "script_type": draft.script_type,
-                    "content": draft.content,
+                    **pick_attrs(draft, "name", "description", "script_type", "content"),
                     "params": params,
                     "timeout": draft.timeout,
                     "team": team,

@@ -1,3 +1,4 @@
+import { cleanLabel } from '@/components/ai-page-context/domSnapshot';
 import type {
   AiContextSection,
   AiPageContext,
@@ -9,8 +10,6 @@ import { redactSensitiveText } from '@/components/ai-page-context/redact-sensiti
 const TITLE_PREFIX = 'log-search:';
 /** 与 `page.tsx` Segmented options 顺序一致：list / overview(终端)。 */
 const LOG_SEARCH_VIEW_VALUES = ['list', 'overview'] as const;
-
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
 
 const selectedSegmentedValue = (values: readonly string[]): string => {
   const inputs = Array.from(document.querySelectorAll<HTMLInputElement>('.ant-segmented-item-input'));

@@ -135,7 +135,6 @@ const SearchView: React.FC = () => {
   const startTime = searchParams.get('startTime') || '';
   const endTime = searchParams.get('endTime') || '';
   const urlLogGroups = searchParams.getAll('log_groups');
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const terminalRef = useRef<LogTerminalRef | null>(null);
   const timeSelectorRef = useRef<TimeSelectorRef>(null);
   const conditionRef = useRef<ModalRef>(null);
@@ -237,16 +236,11 @@ const SearchView: React.FC = () => {
   }, [columnFields]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getLogData('timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [frequence, groups, limit]);
 
   useEffect(() => {
@@ -258,11 +252,6 @@ const SearchView: React.FC = () => {
       window.removeEventListener('resize', handleResize);
     };
   }, []);
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
-  };
 
   const onTabChange = (val: string) => {
     if (val === 'list') {

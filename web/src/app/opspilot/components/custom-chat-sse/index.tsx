@@ -1,6 +1,8 @@
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import { findRegenerationMessage } from '@bk-lite/chat-content/regeneration';
 import { deriveChatTurnStatus, isInlineTurnStatus } from '@bk-lite/chat-content/core';
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {Dropdown, Image, Input, message as antMessage, Modal, Popconfirm, Tooltip, Upload} from 'antd';
 import {HistoryOutlined, DeleteOutlined, DownloadOutlined, FullscreenExitOutlined, FullscreenOutlined, LoadingOutlined, PaperClipOutlined, SendOutlined} from '@ant-design/icons';
 import { FileDeliveryStatus, ChatMarkdownBody, ConversationActions, ConversationEdit, ConversationComposer, ConversationReceipt, ConversationFollow, ConversationEmpty, timelineAnswer, ChatContentProvider, ChatTurnStatus, ExecutionPlanPanel, normalizeThinkingText, renderChatMarkdown, sanitizeChatHtml as sanitizeHtml } from '@bk-lite/chat-content/ui';
@@ -697,21 +699,13 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     setStagedDistributeFiles([]);
   }, [distributeFilesEnabled, distributeSessionId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!distributeFilesEnabled || !distributeSessionId) {
       return;
     }
-    let cancelled = false;
     listJobDistributeFiles(token, distributeSessionId)
-      .then((files) => {
-        if (!cancelled) {
-          setStagedDistributeFiles(files);
-        }
-      })
+      .then(guard((files) => { setStagedDistributeFiles(files); }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [distributeFilesEnabled, distributeSessionId, stagedListVersion, token]);
 
   const stageDistributeFile = useCallback(async (file: File, distributeNow: boolean) => {
@@ -892,80 +886,10 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
     const renderContentWithInlineComponents = () => {
       // 规划执行时正文常为空，仍要渲染 userChoice / approval 卡片
       const markerPattern = /<!--(CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):([^>]+)-->/g;
-      const hasMarkers = markerPattern.test(replacedContent);
-
-      if (!hasMarkers) {
-        const html = replacedContent.trim()
-          ? sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(renderChatMarkdown(replacedContent, true)), reportFileDownloads))
-          : '';
-        return (
-          <>
-            {html ? (
-              <ChatMarkdownBody sanitizedHtml={html} onClick={handleMarkdownBodyClick} />
-            ) : null}
-            {Array.isArray(configDiffReports) && configDiffReports.length > 0 && (
-              <div className="mt-2">
-                {[...configDiffReports].sort((a, b) => (a.received_at || 0) - (b.received_at || 0)).map(report => (
-                  <DiffReportCard key={report.report_id} report={report} />
-                ))}
-              </div>
-            )}
-            {Array.isArray(configAnalysisReports) && configAnalysisReports.length > 0 && (
-              <div className="mt-2">
-                {[...configAnalysisReports].sort((a, b) => (a.received_at || 0) - (b.received_at || 0)).map(report => (
-                  <ConfigAnalysisReportCard key={report.report_id} report={report} />
-                ))}
-              </div>
-            )}
-            {visibleReportFileDownloads.length > 0 && (
-              <div className="mt-2">
-                {visibleReportFileDownloads.map(dl => (
-                  <ReportDownloadCard key={dl.download_id} download={dl} />
-                ))}
-              </div>
-            )}
-            {Array.isArray(repairCommands) && repairCommands.length > 0 && (
-              <div className="mt-2">
-                {repairCommands.map(cmd => (
-                  <RepairCommandsCard key={cmd.commands_id} commands={cmd} />
-                ))}
-              </div>
-            )}
-            {Array.isArray(approvalRequests) && approvalRequests.length > 0 && (
-              <div className="mt-2">
-                {approvalRequests.map(renderApproval)}
-              </div>
-            )}
-            {Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0 && (
-              <div className="mt-2">
-                {wikiMaterialWrites.map(item => (
-                  <WikiMaterialWriteCard
-                    key={item.material_id}
-                    materialId={item.material_id}
-                    phase={item.phase}
-                    summary={item.summary}
-                    readOnly={mode === 'display'}
-                  />
-                ))}
-              </div>
-            )}
-            {Array.isArray(userChoiceRequests) && userChoiceRequests.length > 0 && (
-              <div className="mt-2">
-                {userChoiceRequests.map(renderChoice)}
-              </div>
-            )}
-          </>
-        );
-      }
-
-      // Has markers — split and interleave
-      const segments = replacedContent.split(/<!--(?:CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):[^>]+-->/);
-      const markers: Array<{ type: string; id: string }> = [];
-      let match;
-      const re = /<!--(CONFIG_DIFF|CONFIG_ANALYSIS|USER_CHOICE):([^>]+)-->/g;
-      while ((match = re.exec(replacedContent)) !== null) {
-        markers.push({ type: match[1], id: match[2] });
-      }
+      const markers = Array.from(replacedContent.matchAll(markerPattern), match => ({
+        type: match[1], id: match[2], start: match.index, end: match.index + match[0].length,
+      }));
+      const hasMarkers = markers.length > 0;
 
       // Track which reports/choices are rendered inline
       const renderedDiffIds = new Set<string>();
@@ -973,33 +897,36 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       const renderedChoiceIds = new Set<string>();
 
       const elements: React.ReactNode[] = [];
-      for (let i = 0; i < segments.length; i++) {
-        const segment = segments[i].trim();
-        if (segment) {
+      let start = 0;
+      for (let i = 0; i <= markers.length; i++) {
+        const marker = markers[i];
+        const segment = hasMarkers ? replacedContent.slice(start, marker?.start).trim() : replacedContent;
+        if (segment.trim()) {
           const segHtml = sanitizeHtml(hydrateGeneratedFileLinks(sanitizeHtml(renderChatMarkdown(segment, true)), reportFileDownloads));
-          elements.push(
-            <ChatMarkdownBody key={`seg-${i}`} sanitizedHtml={segHtml} onClick={handleMarkdownBodyClick} />
+          if (hasMarkers || segHtml) elements.push(
+            <ChatMarkdownBody key={hasMarkers ? `seg-${i}` : undefined} sanitizedHtml={segHtml} onClick={handleMarkdownBodyClick} />
           );
         }
         // Render the marker component after this segment
-        if (i < markers.length) {
-          const marker = markers[i];
+        if (marker) {
+          const { id } = marker;
+          start = marker.end;
           if (marker.type === 'CONFIG_DIFF') {
-            const report = configDiffReports?.find(r => r.report_id === marker.id);
+            const report = configDiffReports?.find(r => r.report_id === id);
             if (report) {
-              renderedDiffIds.add(marker.id);
-              elements.push(<DiffReportCard key={`diff-${marker.id}`} report={report} />);
+              renderedDiffIds.add(id);
+              elements.push(<DiffReportCard key={`diff-${id}`} report={report} />);
             }
           } else if (marker.type === 'CONFIG_ANALYSIS') {
-            const report = configAnalysisReports?.find(r => r.report_id === marker.id);
+            const report = configAnalysisReports?.find(r => r.report_id === id);
             if (report) {
-              renderedConfigAnalysisIds.add(marker.id);
-              elements.push(<ConfigAnalysisReportCard key={`config-analysis-${marker.id}`} report={report} />);
+              renderedConfigAnalysisIds.add(id);
+              elements.push(<ConfigAnalysisReportCard key={`config-analysis-${id}`} report={report} />);
             }
           } else if (marker.type === 'USER_CHOICE') {
-            const req = userChoiceRequests?.find(r => r.choice_id === marker.id);
+            const req = userChoiceRequests?.find(r => r.choice_id === id);
             if (req) {
-              renderedChoiceIds.add(marker.id);
+              renderedChoiceIds.add(id);
               elements.push(renderChoice(req));
             }
           }
@@ -1007,78 +934,83 @@ const CustomChatSSE: React.FC<CustomChatSSEProps> = ({
       }
 
       // Render any remaining items not matched by markers (fallback)
-      const remainingDiffs = configDiffReports?.filter(r => !renderedDiffIds.has(r.report_id)) || [];
-      const remainingConfigAnalysisReports = configAnalysisReports?.filter(
-        r => !renderedConfigAnalysisIds.has(r.report_id)
-      ) || [];
-      const remainingChoices = userChoiceRequests?.filter(r => !renderedChoiceIds.has(r.choice_id)) || [];
-
-      if (remainingDiffs.length > 0) {
-        elements.push(
-          <div key="remaining-diffs" className="mt-2">
-            {remainingDiffs.map(report => (
-              <DiffReportCard key={report.report_id} report={report} />
-            ))}
-          </div>
-        );
-      }
-      if (remainingConfigAnalysisReports.length > 0) {
-        elements.push(
-          <div key="remaining-config-analysis" className="mt-2">
-            {remainingConfigAnalysisReports.map(report => (
-              <ConfigAnalysisReportCard key={report.report_id} report={report} />
-            ))}
-          </div>
-        );
-      }
-      if (visibleReportFileDownloads.length > 0) {
-        elements.push(
-          <div key="file-downloads" className="mt-2">
-            {visibleReportFileDownloads.map(dl => (
-              <ReportDownloadCard key={dl.download_id} download={dl} />
-            ))}
-          </div>
-        );
-      }
-      if (Array.isArray(repairCommands) && repairCommands.length > 0) {
-        elements.push(
-          <div key="repair-commands" className="mt-2">
-            {repairCommands.map(cmd => (
-              <RepairCommandsCard key={cmd.commands_id} commands={cmd} />
-            ))}
-          </div>
-        );
-      }
-      if (Array.isArray(approvalRequests) && approvalRequests.length > 0) {
-        elements.push(
-          <div key="approvals" className="mt-2">
-            {approvalRequests.map(renderApproval)}
-          </div>
-        );
-      }
-      if (Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0) {
-        elements.push(
-          <div key="wiki-material-writes" className="mt-2">
-            {wikiMaterialWrites.map(item => (
-              <WikiMaterialWriteCard
-                key={item.material_id}
-                materialId={item.material_id}
-                phase={item.phase}
-                summary={item.summary}
-                readOnly={mode === 'display'}
-              />
-            ))}
-          </div>
-        );
-      }
-      if (remainingChoices.length > 0) {
-        elements.push(
-          <div key="remaining-choices" className="mt-2">
-            {remainingChoices.map(renderChoice)}
-          </div>
-        );
+      const remainingDiffs = Array.isArray(configDiffReports)
+        ? configDiffReports.filter(r => !renderedDiffIds.has(r.report_id)) : [];
+      const remainingConfigAnalysisReports = Array.isArray(configAnalysisReports)
+        ? configAnalysisReports.filter(r => !renderedConfigAnalysisIds.has(r.report_id)) : [];
+      const remainingChoices = Array.isArray(userChoiceRequests)
+        ? userChoiceRequests.filter(r => !renderedChoiceIds.has(r.choice_id)) : [];
+      if (!hasMarkers) {
+        remainingDiffs.sort((a, b) => (a.received_at || 0) - (b.received_at || 0));
+        remainingConfigAnalysisReports.sort((a, b) => (a.received_at || 0) - (b.received_at || 0));
       }
 
+      const diffCards = remainingDiffs.length > 0 && (
+        <div key={hasMarkers ? 'remaining-diffs' : undefined} className="mt-2">
+          {remainingDiffs.map(report => (
+            <DiffReportCard key={report.report_id} report={report} />
+          ))}
+        </div>
+      );
+      const analysisCards = remainingConfigAnalysisReports.length > 0 && (
+        <div key={hasMarkers ? 'remaining-config-analysis' : undefined} className="mt-2">
+          {remainingConfigAnalysisReports.map(report => (
+            <ConfigAnalysisReportCard key={report.report_id} report={report} />
+          ))}
+        </div>
+      );
+      const downloadCards = visibleReportFileDownloads.length > 0 && (
+        <div key={hasMarkers ? 'file-downloads' : undefined} className="mt-2">
+          {visibleReportFileDownloads.map(dl => (
+            <ReportDownloadCard key={dl.download_id} download={dl} />
+          ))}
+        </div>
+      );
+      const repairCards = Array.isArray(repairCommands) && repairCommands.length > 0 && (
+        <div key={hasMarkers ? 'repair-commands' : undefined} className="mt-2">
+          {repairCommands.map(cmd => (
+            <RepairCommandsCard key={cmd.commands_id} commands={cmd} />
+          ))}
+        </div>
+      );
+      const approvalCards = Array.isArray(approvalRequests) && approvalRequests.length > 0 && (
+        <div key={hasMarkers ? 'approvals' : undefined} className="mt-2">
+          {approvalRequests.map(renderApproval)}
+        </div>
+      );
+      const wikiWriteCards = Array.isArray(wikiMaterialWrites) && wikiMaterialWrites.length > 0 && (
+        <div key={hasMarkers ? 'wiki-material-writes' : undefined} className="mt-2">
+          {wikiMaterialWrites.map(item => (
+            <WikiMaterialWriteCard
+              key={item.material_id}
+              materialId={item.material_id}
+              phase={item.phase}
+              summary={item.summary}
+              readOnly={mode === 'display'}
+            />
+          ))}
+        </div>
+      );
+      const choiceCards = remainingChoices.length > 0 && (
+        <div key={hasMarkers ? 'remaining-choices' : undefined} className="mt-2">
+          {remainingChoices.map(renderChoice)}
+        </div>
+      );
+
+      if (!hasMarkers) {
+        return <>
+          {elements[0]}
+          {diffCards}
+          {analysisCards}
+          {downloadCards}
+          {repairCards}
+          {approvalCards}
+          {wikiWriteCards}
+          {choiceCards}
+        </>;
+      }
+
+      elements.push(...[diffCards, analysisCards, downloadCards, repairCards, approvalCards, wikiWriteCards, choiceCards].filter(Boolean));
       return <>{elements}</>;
     };
 

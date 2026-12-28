@@ -1,10 +1,9 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   DeleteOutlined,
   PlusOutlined,
-  SearchOutlined,
   WarningOutlined,
 } from '@ant-design/icons';
 import {
@@ -29,8 +28,9 @@ import CustomTable from '@/components/custom-table';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 function formatWhen(iso: string): string {
   const d = new Date(iso);
@@ -51,7 +51,6 @@ export default function RumCompliancePage() {
   const [searchUser, setSearchUser] = useState('');
   const [records, setRecords] = useState<RumEraseJob[]>([]);
   const [applications, setApplications] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const [listFailed, setListFailed] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -59,46 +58,21 @@ export default function RumCompliancePage() {
   const [formUserId, setFormUserId] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
-  const loadJobs = useCallback(async () => {
-    setPending(true);
-    try {
+  const { pending, load: loadJobs } = useRumPageLoad(authReady, {
+    request: () => {
       const params: Record<string, string> = {};
       if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
-      setRecords(await listEraseJobs(params));
+      return listEraseJobs(params);
+    },
+    onSuccess: (jobs) => {
+      setRecords(jobs);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setRecords([]);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }, [listEraseJobs, selectedApp]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      const params: Record<string, string> = {};
-      if (selectedApp && selectedApp !== 'all') params.application = selectedApp;
-      void listEraseJobs(params)
-        .then((next) => {
-          if (!isCancelled()) {
-            setRecords(next);
-            setListFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setRecords([]);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [listEraseJobs, selectedApp],
-  );
+  }, [listEraseJobs, selectedApp]);
 
   useRumAuthedEffect(
     authReady,
@@ -214,8 +188,16 @@ export default function RumCompliancePage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
-            trailing={
+            leading={
               <>
+                <KeywordSearch
+                  live
+                  value={searchUser}
+                  onChange={(e) => setSearchUser(e.target.value)}
+                  placeholder={t('rum.compliance.searchPlaceholder', '按终端用户 ID 搜索')}
+                  className="w-60"
+                  allowClear
+                />
                 <Select
                   value={selectedApp}
                   onChange={setSelectedApp}
@@ -225,14 +207,10 @@ export default function RumCompliancePage() {
                     ...applications.map((app) => ({ value: app, label: app })),
                   ]}
                 />
-                <Input
-                  value={searchUser}
-                  onChange={(e) => setSearchUser(e.target.value)}
-                  placeholder={t('rum.compliance.searchPlaceholder', '按终端用户 ID 搜索')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  className="!h-8 w-60 !items-center !py-0"
-                  allowClear
-                />
+              </>
+            }
+            trailing={
+              <>
                 <RumPermission resource="compliance" action="Operate">
                   <Button
                     type="primary"

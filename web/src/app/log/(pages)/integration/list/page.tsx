@@ -1,7 +1,7 @@
 'use client';
 import React, { useEffect, useState, useMemo } from 'react';
-import { Button } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import { Alert, Button } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import SearchActionBar from '@/components/search-action-bar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import GridEntityCard from '@/components/grid-entity-card';
@@ -10,7 +10,7 @@ import useIntegrationApi from '@/app/log/api/integration';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 
-import { useCollectTypeInfo } from '@/app/log/hooks/integration/common/getCollectTypeConfig';
+import { getCollectorIcon } from '@/app/log/hooks/integration/collectors/catalog';
 import { useScreenAwareRouter } from '@/console-layout';
 import { CollectTypeItem } from '@/app/log/types/integration';
 import { TableDataItem, TreeItem } from '@/app/log/types';
@@ -23,8 +23,8 @@ const Integration = () => {
   const { getCollectTypes, getDisplayCategoryEnum } = useIntegrationApi();
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
-  const { getIcon } = useCollectTypeInfo();
   const [pageLoading, setPageLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [searchText, setSearchText] = useState<string>('');
   const [collectTypeList, setCollectTypeList] = useState<CollectTypeItem[]>([]);
   const [activeGroup, setActiveGroup] = useState<React.Key>('all');
@@ -78,6 +78,7 @@ const Integration = () => {
     const isInit = type === 'init';
     setPageLoading(true);
     setTreeLoading(isInit);
+    setListLoadError(false);
     try {
       const [data, categoryEnum] = await Promise.all([
         getCollectTypes(rest),
@@ -98,6 +99,12 @@ const Integration = () => {
         setCategoryOrder(categoryEnum.map((item: { id: string }) => item.id));
         setTreeData(getTreeData(data || [], categoryEnum));
         setDefaultSelectObj('all');
+      }
+    } catch {
+      setListLoadError(true);
+      setCollectTypeList([]);
+      if (isInit) {
+        setTreeData([]);
       }
     } finally {
       setPageLoading(false);
@@ -142,7 +149,7 @@ const Integration = () => {
 
   const linkToDetial = (app: CollectTypeItem) => {
     const row: TableDataItem = {
-      icon: app.icon || getIcon(app.name, app.collector),
+      icon: app.icon || getCollectorIcon(app.name, app.collector),
       name: app.name,
       collector: app.collector,
       id: app.id,
@@ -168,17 +175,28 @@ const Integration = () => {
         searchPlaceholder={t('log.integration.searchCategory')}
         onNodeSelect={handleObjectChange}
       />
-      <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-5">
+      <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-4">
         <SearchActionBar
+          layout="split"
           searchProps={{
             allowClear: true,
-            enterButton: true,
             placeholder: t('log.integration.searchCollectType'),
             onSearch: onTxtPressEnter,
           }}
         />
         {pageLoading ? (
           <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" />
+        ) : listLoadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => getCollectTypeList({ type: 'init' })}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
         ) : collectTypes.length ? (
           <div className="grid h-[calc(100vh-236px)] w-full auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {collectTypes.map((app) => {
@@ -191,7 +209,7 @@ const Integration = () => {
                   description={app.display_description || app.description}
                   icon={
                     <img
-                      src={`/assets/icons/${app.icon || getIcon(app.name, app.collector)}.svg`}
+                      src={`/assets/icons/${app.icon || getCollectorIcon(app.name, app.collector)}.svg`}
                       alt=""
                       className="h-8 w-8 object-contain"
                       onError={(e) => {
@@ -209,7 +227,6 @@ const Integration = () => {
                     >
                       <Button
                         icon={<PlusOutlined />}
-                        type="primary"
                         className="w-full"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -225,7 +242,7 @@ const Integration = () => {
             })}
           </div>
         ) : (
-          <CompactEmptyState description={t('common.noData')} />
+          <StandardEmptyState description={t('common.noData')} />
         )}
       </div>
     </div>

@@ -117,9 +117,8 @@ export interface CollectTask {
   [permission: string]: any;
 }
 
-export interface TreeNode {
+interface DiscoveryModelFields {
   id: string;
-  model_id?: string;
   target_model_id?: string;
   supports_host_discovery?: boolean;
   classification_id?: string;
@@ -141,35 +140,16 @@ export interface TreeNode {
   credential_type_keys?: string[];
   tag?: string[];
   desc?: string;
-  children?: TreeNode[];
   tabItems?: TreeNode[];
 }
 
-export interface ModelItem {
-  id: string;
+export interface TreeNode extends DiscoveryModelFields {
+  model_id?: string;
+  children?: TreeNode[];
+}
+
+export interface ModelItem extends DiscoveryModelFields {
   model_id: string;
-  target_model_id?: string;
-  supports_host_discovery?: boolean;
-  classification_id?: string;
-  default_timeout?: number;
-  key: string;
-  name: string;
-  type?: string;
-  task_type?: string;
-  os_type?: string;
-  custom_plugin_pk?: number;
-  credential_protocol?: string;
-  credential_kind?: string;
-  credential_default_port?: number;
-  credential_tip_key?: string;
-  encrypted_fields?: string[];
-  credential_schema?: CredentialSchema;
-  credential_category?: string | null;
-  credential_binding?: string | null;
-  credential_type_keys?: string[];
-  tag?: string[];
-  desc?: string;
-  tabItems?: TreeNode[];
 };
 
 export interface TaskStatusStats {

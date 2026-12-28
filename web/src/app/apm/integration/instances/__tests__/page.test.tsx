@@ -75,9 +75,10 @@ describe('APM 接入实例目录', () => {
 
     await screen.findByText('pod-a');
     expect(screen.queryByText('默认显示活跃实例；切换状态或时间范围可查看静默、归档与历史实例。')).toBeNull();
-    expect(screen.getByText('已接入 1 个实例').nextElementSibling).toBe(
-      document.querySelector('[aria-label="接入上报时间范围"]')
-    );
+    const timeRange = document.querySelector('[aria-label="接入上报时间范围"]');
+    const count = screen.getByText('已接入 1 个实例');
+    expect(timeRange).toBeTruthy();
+    expect(timeRange && (timeRange.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     await waitFor(() => expect(api.getInstancePage).toHaveBeenCalledWith(expect.objectContaining({
       page: 1,
       page_size: 20,
@@ -144,7 +145,7 @@ describe('APM 接入实例目录', () => {
   it('普通用户不展示未归属开关', async () => {
     renderPage();
     await screen.findByText('pod-a');
-    expect(screen.queryByRole('button', { name: /未归属/ })).toBeNull();
+    expect(screen.queryByRole('checkbox', { name: '仅看未归属' })).toBeNull();
     expect(api.getInstancePage).not.toHaveBeenCalledWith(expect.objectContaining({ unassigned: true }));
   });
 
@@ -154,7 +155,7 @@ describe('APM 接入实例目录', () => {
     renderPage();
     await screen.findByText('pod-a');
 
-    await user.click(screen.getByRole('button', { name: /未归属/ }));
+    await user.click(screen.getByRole('checkbox', { name: '仅看未归属' }));
 
     await waitFor(() => expect(api.getInstancePage).toHaveBeenCalledWith(expect.objectContaining({
       unassigned: true,

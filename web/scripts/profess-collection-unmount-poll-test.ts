@@ -188,9 +188,9 @@ function assertPageUsesGeneration(pageSource: string, utilSource: string) {
   );
   assert.match(pageSource, /name:\s*stateRef\.current\.searchText/, '搜索 name 必须保留');
   assert.match(pageSource, /requiredPermissions=\{?\['Add'\]\}?/, '新增任务权限必须保留');
-  assert.match(pageSource, /placeholder:\s*t\('Collection\.inputTaskPlaceholder'\)/, '搜索框文案 key 必须保留');
+  assert.match(pageSource, /t\('Collection\.inputTaskPlaceholder'\)/, '搜索框文案 key 必须保留');
   assert.match(pageSource, /t\('Collection\.addTaskTitle'\)/, '新增任务按钮文案 key 必须保留');
-  assert.match(pageSource, /name:\s*'全部'/, '分类名「全部」必须保留');
+  assert.match(pageSource, /name:\s*t\('all'\)/, '分类名必须走 i18n');
 }
 
 function assertRealCopy() {
@@ -199,7 +199,7 @@ function assertRealCopy() {
   assert.match(menuSource, /"title": "管理"/, '菜单必须含「管理」');
   assert.match(menuSource, /"title": "自动发现"/, '菜单必须含「自动发现」');
   assert.match(menuSource, /"title": "采集"/, '菜单必须含「采集」');
-  assert.match(zhSource, /"inputTaskPlaceholder": "请输入任务名称"/, '搜索框必须是「请输入任务名称」');
+  assert.match(zhSource, /"inputTaskPlaceholder": "搜索任务名称"/, '搜索框必须是「搜索任务名称」');
   assert.match(zhSource, /"addTaskTitle": "新增任务"/, '按钮必须是「新增任务」');
 }
 

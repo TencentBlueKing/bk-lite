@@ -6,6 +6,7 @@ from apps.apm.services.contracts import CatalogDiscovery, CatalogReconcileResult
 from apps.apm.services.deployments import DeploymentEventRecorder, ObservedVersion
 from apps.apm.services.identity import normalize_identity
 from apps.core.logger import apm_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 MAX_UNKNOWN_APPLICATION_SAMPLES = 20
 MAX_INVALID_IDENTITY_SAMPLES = 20
@@ -77,12 +78,7 @@ class TelemetryCatalogReconciler:
                     invalid_activities += 1
                     if len(invalid_identity_samples) < MAX_INVALID_IDENTITY_SAMPLES:
                         invalid_identity_samples.append(
-                            {
-                                "field": outcome.field,
-                                "reason": outcome.reason,
-                                "length": outcome.length,
-                                "limit": outcome.limit,
-                            }
+                            pick_attrs(outcome, "field", "reason", "length", "limit")
                         )
                     continue
                 if isinstance(outcome, BaseException):

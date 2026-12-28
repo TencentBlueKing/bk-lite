@@ -33,12 +33,30 @@ export interface ViewInstancePickerProps {
 }
 
 interface InstanceOption {
-  value: string;
-  label: string;
-  model_id: string;
+  inst_uuid: string;
   inst_name: string;
-  room_name?: string;
+  model_id: string;
 }
+
+interface InstancePage {
+  options: InstanceOption[];
+  rooms: RackPickerRoomGroup[];
+  page: number;
+  total: number;
+}
+
+const emptyPage: InstancePage = { options: [], rooms: [], page: 1, total: 0 };
+
+const toOptions = (item: Partial<InstanceOption>, modelId: string): InstanceOption[] => {
+  const uuid = resolveCmdbInstUuid(item.inst_uuid);
+  if (!uuid) return [];
+  return [{ inst_uuid: uuid, inst_name: item.inst_name || uuid, model_id: modelId }];
+};
+
+const appendOptions = (prev: InstanceOption[], next: InstanceOption[]) => {
+  const seen = new Set(prev.map((item) => item.inst_uuid));
+  return [...prev, ...next.filter((item) => !seen.has(item.inst_uuid))];
+};
 
 const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
   viewType,
@@ -66,35 +84,33 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
     focus?.model_id
   );
   const [selectedModelIds, setSelectedModelIds] = useState<string[]>([]);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [roomGroups, setRoomGroups] = useState<RackPickerRoomGroup[]>([]);
+  const [instances, setInstances] = useState(emptyPage);
+  const { options: instanceOptions, rooms: roomGroups } = instances;
   const [loading, setLoading] = useState(false);
-  const [instancePage, setInstancePage] = useState(1);
-  const [instanceTotal, setInstanceTotal] = useState(0);
   const [instanceKeyword, setInstanceKeyword] = useState('');
   const [dropdownOpen, setDropdownOpen] = useState(false);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const searchSeqRef = useRef(0);
-  // useInstanceApi() returns a new searchInstances each render — keep a ref so
-  // fetch effects do not re-fire into an instance/search request storm.
-  const searchInstancesRef = useRef(searchInstances);
-  searchInstancesRef.current = searchInstances;
-  const getRacksGroupedByRoomRef = useRef(getRacksGroupedByRoom);
-  getRacksGroupedByRoomRef.current = getRacksGroupedByRoom;
-  /** Last model+keyword pair that completed a non-append page-1 load. */
+  // 接口对象每次渲染都可能变化，避免下拉打开时重复请求。
+  const api = useRef({ searchInstances, getRacksGroupedByRoom });
+  api.current = { searchInstances, getRacksGroupedByRoom };
   const loadedQueryRef = useRef<string | null>(null);
 
+  const models = useMemo(() => {
+    const byId = new Map<string, ModelItem>();
+    for (const model of modelList) {
+      if (!byId.has(model.model_id)) byId.set(model.model_id, model);
+    }
+    return byId;
+  }, [modelList]);
+
   const modelOptions = useMemo(
-    () =>
-      eligibleModelIds.map((modelId) => {
-        const model = modelList.find((item) => item.model_id === modelId);
-        return {
-          value: modelId,
-          label: model?.model_name || modelId,
-        };
-      }),
-    [eligibleModelIds, modelList]
+    () => eligibleModelIds.map((value) => ({
+      value,
+      label: models.get(value)?.model_name || value,
+    })),
+    [eligibleModelIds, models]
   );
 
   const recentItems = useMemo(() => {
@@ -149,259 +165,92 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
     });
   }, [allowCrossModel, eligibleModelIds, selectedFocuses]);
 
-  const resolveModelMeta = useCallback(
-    (modelId: string) => {
-      const model = modelList.find((item) => item.model_id === modelId);
-      return {
-        model_name: model?.model_name,
-        icn: model?.icn,
-      };
-    },
-    [modelList]
-  );
+  const query = useMemo(() => {
+    const ids = allowCrossModel ? selectedModelIds : selectedModelId ? [selectedModelId] : [];
+    if (!ids.length) return null;
+    return {
+      ids,
+      keyword: instanceKeyword,
+      grouped: groupByRoom,
+      key: `${[...ids].sort().join(',')}::${instanceKeyword}`,
+    };
+  }, [allowCrossModel, selectedModelId, selectedModelIds, instanceKeyword, groupByRoom]);
 
-  const queryKey = (modelId: string, keyword: string) =>
-    `${modelId}::${keyword}`;
+  const fetchInstances = useCallback(async (page: number) => {
+    if (!query) return;
+    const { ids, keyword, grouped, key } = query;
+    const append = page > 1;
+    const seq = ++searchSeqRef.current;
+    setLoading(true);
+    try {
+      let options: InstanceOption[];
+      let rooms: RackPickerRoomGroup[] = [];
+      let total = 0;
 
-  const fetchInstances = useCallback(
-    async ({
-      modelId,
-      modelIds,
-      keyword,
-      page,
-      append,
-      grouped,
-    }: {
-      modelId: string;
-      modelIds?: string[];
-      keyword: string;
-      page: number;
-      append: boolean;
-      grouped: boolean;
-    }) => {
-      if (!modelId) {
-        setInstanceOptions([]);
-        setRoomGroups([]);
-        setInstancePage(1);
-        setInstanceTotal(0);
-        loadedQueryRef.current = null;
-        return;
-      }
-      const seq = ++searchSeqRef.current;
-      setLoading(true);
-      try {
-        if (grouped) {
-          const data = await getRacksGroupedByRoomRef.current({
-            search: keyword,
-            page,
-            page_size: SEARCH_PAGE_SIZE,
-          });
-          if (seq !== searchSeqRef.current) return;
-          const nextGroups: RackPickerRoomGroup[] = (
-            Array.isArray(data?.groups) ? data.groups : []
-          ).map((group: {
-            room_uuid?: string | null;
-            room_name?: string;
-            racks?: { inst_uuid?: string; inst_name?: string; model_id?: string }[];
-          }) => ({
-            room_uuid: group.room_uuid || null,
-            room_name: group.room_name || '',
-            racks: (Array.isArray(group.racks) ? group.racks : [])
-              .map((rack) => {
-                const instUuid = resolveCmdbInstUuid(rack.inst_uuid);
-                if (!instUuid) return null;
-                return {
-                  inst_uuid: instUuid,
-                  inst_name: rack.inst_name || instUuid,
-                  model_id: rack.model_id || modelId,
-                };
-              })
-              .filter((item): item is NonNullable<typeof item> => item != null),
-          }));
-          setRoomGroups((prev) => mergeRackRoomGroups(prev, nextGroups, append));
-          const nextOptions: InstanceOption[] = nextGroups.flatMap((group) =>
-            group.racks.map((rack) => ({
-              value: rack.inst_uuid,
-              label: rack.inst_name,
-              model_id: rack.model_id || modelId,
-              inst_name: rack.inst_name,
-              room_name: group.room_name,
-            }))
-          );
-          setInstanceOptions((prev) => {
-            if (!append) return nextOptions;
-            const seen = new Set(prev.map((item) => item.value));
-            return [
-              ...prev,
-              ...nextOptions.filter((item) => !seen.has(item.value)),
-            ];
-          });
-          setInstancePage(page);
-          setInstanceTotal((prev) =>
-            Number(data?.count)
-            || (append ? prev : nextGroups.length)
-          );
-          if (!append) {
-            loadedQueryRef.current = queryKey(modelId, keyword);
-          }
-          return;
-        }
-
-        if (modelIds && modelIds.length > 1) {
-          const pages = await Promise.all(
-            modelIds.map((id) => searchInstancesRef.current({
-              model_id: id,
-              query_list: keyword
-                ? [{ field: 'inst_name', type: 'str*', value: keyword }]
-                : [],
-              page,
-              page_size: SEARCH_PAGE_SIZE,
-              order: '',
-              role: '',
-              case_sensitive: false,
-            }))
-          );
-          if (seq !== searchSeqRef.current) return;
-          const nextOptions: InstanceOption[] = [];
-          let total = 0;
-          modelIds.forEach((id, index) => {
-            const pageData = pages[index];
-            total += Number(pageData?.count) || 0;
-            const insts = Array.isArray(pageData?.insts) ? pageData.insts : [];
-            insts.forEach((item: { inst_uuid?: string; inst_name?: string }) => {
-              const instUuid = resolveCmdbInstUuid(item.inst_uuid);
-              if (!instUuid) return;
-              nextOptions.push({
-                value: instUuid,
-                label: item.inst_name || instUuid,
-                model_id: id,
-                inst_name: item.inst_name || instUuid,
-              });
-            });
-          });
-          setRoomGroups([]);
-          setInstanceOptions((prev) => {
-            if (!append) return nextOptions;
-            const seen = new Set(prev.map((item) => item.value));
-            return [
-              ...prev,
-              ...nextOptions.filter((item) => !seen.has(item.value)),
-            ];
-          });
-          setInstancePage(page);
-          setInstanceTotal((prev) => total || (append ? prev : nextOptions.length));
-          if (!append) {
-            loadedQueryRef.current = queryKey([...modelIds].sort().join(','), keyword);
-          }
-          return;
-        }
-
-        const data = await searchInstancesRef.current({
-          model_id: modelId,
-          query_list: keyword
-            ? [{ field: 'inst_name', type: 'str*', value: keyword }]
-            : [],
+      if (grouped) {
+        const data = await api.current.getRacksGroupedByRoom({
+          search: keyword,
+          page,
+          page_size: SEARCH_PAGE_SIZE,
+        });
+        if (seq !== searchSeqRef.current) return;
+        const groups: Partial<RackPickerRoomGroup>[] = Array.isArray(data?.groups) ? data.groups : [];
+        const normalized = groups.map((group) => ({
+          room_uuid: group.room_uuid || null,
+          room_name: group.room_name || '',
+          racks: (Array.isArray(group.racks) ? group.racks : [])
+            .flatMap((rack) => toOptions(rack, rack.model_id || ids[0])),
+        }));
+        rooms = normalized;
+        options = normalized.flatMap((group) => group.racks);
+        total = Number(data?.count);
+      } else {
+        const load = (model_id: string) => api.current.searchInstances({
+          model_id,
+          query_list: keyword ? [{ field: 'inst_name', type: 'str*', value: keyword }] : [],
           page,
           page_size: SEARCH_PAGE_SIZE,
           order: '',
           role: '',
           case_sensitive: false,
         });
+        const pages = ids.length === 1 ? [await load(ids[0])] : await Promise.all(ids.map(load));
         if (seq !== searchSeqRef.current) return;
-        const insts = Array.isArray(data?.insts) ? data.insts : [];
-        const nextOptions: InstanceOption[] = insts
-          .map((item: { inst_uuid?: string; inst_name?: string }) => {
-            const instUuid = resolveCmdbInstUuid(item.inst_uuid);
-            if (!instUuid) return null;
-            return {
-              value: instUuid,
-              label: item.inst_name || instUuid,
-              model_id: modelId,
-              inst_name: item.inst_name || instUuid,
-            };
-          })
-          .filter((item): item is InstanceOption => item != null);
-        setRoomGroups([]);
-        setInstanceOptions((prev) => {
-          if (!append) return nextOptions;
-          const seen = new Set(prev.map((item) => item.value));
-          return [
-            ...prev,
-            ...nextOptions.filter((item) => !seen.has(item.value)),
-          ];
+        options = pages.flatMap((data, index) => {
+          total += Number(data?.count) || 0;
+          const items: Partial<InstanceOption>[] = Array.isArray(data?.insts) ? data.insts : [];
+          return items.flatMap((item) => toOptions(item, ids[index]));
         });
-        setInstancePage(page);
-        setInstanceTotal((prev) =>
-          Number(data?.count)
-          || (append ? prev : nextOptions.length)
-        );
-        if (!append) {
-          loadedQueryRef.current = queryKey(modelId, keyword);
-        }
-      } catch {
-        if (seq !== searchSeqRef.current) return;
-        if (!append) {
-          setInstanceOptions([]);
-          setRoomGroups([]);
-          setInstanceTotal(0);
-          loadedQueryRef.current = null;
-        }
-      } finally {
-        if (seq === searchSeqRef.current) {
-          setLoading(false);
-        }
       }
-    },
-    []
-  );
 
-  const resetInstanceList = useCallback(() => {
-    setInstanceOptions([]);
-    setRoomGroups([]);
-    setInstancePage(1);
-    setInstanceTotal(0);
-    setInstanceKeyword('');
-    loadedQueryRef.current = null;
-  }, []);
-
-  // Only fetch when the instance dropdown is open — avoid loading large lists
-  // just because the model changed while the user is looking at the canvas.
-  useEffect(() => {
-    if (!dropdownOpen) return;
-    if (allowCrossModel) {
-      if (!selectedModelIds.length) return;
-      const modelKey = [...selectedModelIds].sort().join(',');
-      const key = queryKey(modelKey, instanceKeyword);
-      if (loadedQueryRef.current === key) return;
-      void fetchInstances({
-        modelId: selectedModelIds[0],
-        modelIds: selectedModelIds.length > 1 ? selectedModelIds : undefined,
-        keyword: instanceKeyword,
-        page: 1,
-        append: false,
-        grouped: false,
-      });
-      return;
+      // 分组接口按机房分页，其余接口按实例分页。
+      const count = grouped ? rooms.length : options.length;
+      setInstances((prev) => ({
+        options: append ? appendOptions(prev.options, options) : options,
+        rooms: grouped ? mergeRackRoomGroups(prev.rooms, rooms, append) : [],
+        page,
+        total: total || (append ? prev.total : count),
+      }));
+      if (!append) loadedQueryRef.current = key;
+    } catch {
+      if (seq !== searchSeqRef.current || append) return;
+      setInstances((prev) => ({ ...emptyPage, page: prev.page }));
+      loadedQueryRef.current = null;
+    } finally {
+      if (seq === searchSeqRef.current) setLoading(false);
     }
-    if (!selectedModelId) return;
-    const key = queryKey(selectedModelId, instanceKeyword);
-    if (loadedQueryRef.current === key) return;
-    void fetchInstances({
-      modelId: selectedModelId,
-      keyword: instanceKeyword,
-      page: 1,
-      append: false,
-      grouped: groupByRoom,
-    });
-  }, [
-    dropdownOpen,
-    allowCrossModel,
-    selectedModelId,
-    selectedModelIds,
-    instanceKeyword,
-    fetchInstances,
-    groupByRoom,
-  ]);
+  }, [query]);
+
+  const resetInstanceList = (keyword = '') => {
+    setInstances(emptyPage);
+    setInstanceKeyword(keyword);
+    loadedQueryRef.current = null;
+  };
+
+  useEffect(() => {
+    if (!dropdownOpen || !query || loadedQueryRef.current === query.key) return;
+    void fetchInstances(1);
+  }, [dropdownOpen, query, fetchInstances]);
 
   useEffect(
     () => () => {
@@ -415,24 +264,15 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
     instId: string,
     instName?: string
   ): ViewFocus => {
-    const meta = resolveModelMeta(modelId);
+    const model = models.get(modelId);
     return {
       model_id: modelId,
       inst_uuid: instId,
       inst_name: instName,
-      model_name: meta.model_name,
-      icn: meta.icn,
+      model_name: model?.model_name,
+      icn: model?.icn,
       ...(viewType === 'rack-room' && mode ? { mode } : {}),
     };
-  };
-
-  const resolveFocusName = (instId: string) => {
-    const fromSearch = instanceOptions.find((item) => item.value === instId);
-    const fromRecent = recentItems.find((item) => item.inst_uuid === instId);
-    const fromSelected = selectedFocuses.find((item) => item.inst_uuid === instId);
-    return fromSearch?.inst_name
-      || fromRecent?.inst_name
-      || fromSelected?.inst_name;
   };
 
   const emitFocuses = (next: ViewFocus[]) => {
@@ -458,96 +298,50 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
   const handleInstanceSearch = (value: string) => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const keyword = value.trim();
-    debounceRef.current = setTimeout(() => {
-      setInstanceKeyword(keyword);
-      // Force a fresh page-1 fetch for the new keyword even if options linger.
-      loadedQueryRef.current = null;
-      setInstanceOptions([]);
-      setRoomGroups([]);
-      setInstancePage(1);
-      setInstanceTotal(0);
-    }, SEARCH_DEBOUNCE_MS);
+    debounceRef.current = setTimeout(() => resetInstanceList(keyword), SEARCH_DEBOUNCE_MS);
   };
 
   const handleInstancePopupScroll = (event: React.UIEvent<HTMLDivElement>) => {
-    const activeModelId = allowCrossModel ? selectedModelIds[0] : selectedModelId;
-    if (!activeModelId || loading) return;
-    const loadedCount = groupByRoom ? roomGroups.length : instanceOptions.length;
-    const hasMore = loadedCount < instanceTotal;
-    if (!hasMore) return;
+    if (!query || loading) return;
+    const loaded = groupByRoom ? roomGroups.length : instanceOptions.length;
+    if (loaded >= instances.total) return;
     const target = event.currentTarget;
-    const isNearBottom =
-      target.scrollTop + target.offsetHeight
-      >= target.scrollHeight - SELECT_SCROLL_LOAD_OFFSET;
-    if (!isNearBottom) return;
-    void fetchInstances({
-      modelId: activeModelId,
-      modelIds: allowCrossModel && selectedModelIds.length > 1 ? selectedModelIds : undefined,
-      keyword: instanceKeyword,
-      page: instancePage + 1,
-      append: true,
-      grouped: allowCrossModel ? false : groupByRoom,
-    });
+    if (target.scrollTop + target.offsetHeight >= target.scrollHeight - SELECT_SCROLL_LOAD_OFFSET) {
+      void fetchInstances(instances.page + 1);
+    }
   };
 
   const handleDropdownVisibleChange = (open: boolean) => {
     setDropdownOpen(open);
-    if (!open) {
-      // Drop search filter when closing so the next open starts from page 1
-      // of the full list (recent + first page), not a stale keyword filter.
-      if (debounceRef.current) clearTimeout(debounceRef.current);
-      if (instanceKeyword) {
-        setInstanceKeyword('');
-        loadedQueryRef.current = null;
-        setInstanceOptions([]);
-        setRoomGroups([]);
-        setInstancePage(1);
-        setInstanceTotal(0);
-      }
-    }
+    if (open) return;
+    if (debounceRef.current) clearTimeout(debounceRef.current);
+    if (instanceKeyword) resetInstanceList();
   };
 
-  const resolveInstanceModel = (instId: string) => (
-    instanceOptions.find((item) => item.value === instId)?.model_id
-    || recentItems.find((item) => item.inst_uuid === instId)?.model_id
-    || selectedFocuses.find((item) => item.inst_uuid === instId)?.model_id
-  );
-
   const handleInstanceChange = (value: string | string[] | undefined) => {
-    const instIds = Array.isArray(value)
-      ? value.filter(Boolean)
-      : (value ? [value] : []);
-    if (allowCrossModel) {
-      if (instIds.length > NODE_LIMIT) {
-        message.warning(t('Model.networkTopoNodeLimit'));
-        return;
-      }
-      emitFocuses(instIds.flatMap((instId) => {
-        const modelId = resolveInstanceModel(instId);
-        if (!modelId) return [];
-        return [buildFocus(modelId, instId, resolveFocusName(instId))];
-      }));
+    const ids = Array.isArray(value) ? value.filter(Boolean) : value ? [value] : [];
+    if (allowCrossModel && ids.length > NODE_LIMIT) {
+      message.warning(t('Model.networkTopoNodeLimit'));
       return;
     }
-    if (!selectedModelId) {
-      emitFocuses([]);
-      return;
-    }
-    if (!instIds.length) {
-      emitFocuses([]);
-      return;
-    }
-    emitFocuses(instIds.map((instId) => buildFocus(
-      selectedModelId,
-      instId,
-      resolveFocusName(instId),
-    )));
+
+    emitFocuses(ids.flatMap((id) => {
+      const found = instanceOptions.find((item) => item.inst_uuid === id);
+      const recent = recentItems.find((item) => item.inst_uuid === id);
+      const selected = selectedFocuses.find((item) => item.inst_uuid === id);
+      const modelId = allowCrossModel
+        ? found?.model_id || recent?.model_id || selected?.model_id
+        : selectedModelId;
+      if (!modelId) return [];
+      const name = found?.inst_name || recent?.inst_name || selected?.inst_name;
+      return [buildFocus(modelId, id, name)];
+    }));
   };
 
   const selectOptions = useMemo(() => {
     const optionLabel = (modelId: string, instName: string) => {
       if (!allowCrossModel) return instName;
-      const modelName = modelList.find((item) => item.model_id === modelId)?.model_name || modelId;
+      const modelName = models.get(modelId)?.model_name || modelId;
       return `${modelName} / ${instName}`;
     };
 
@@ -578,64 +372,35 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
       });
     }
 
-    if (allowCrossModel) {
-      const recentIds = new Set(
-        instanceKeyword ? [] : recentItems.map((item) => item.inst_uuid)
-      );
-      selectedModelIds.forEach((modelId) => {
-        const modelName = modelList.find((item) => item.model_id === modelId)?.model_name || modelId;
-        const options = instanceOptions
-          .filter((item) => item.model_id === modelId && !recentIds.has(item.value))
-          .map((item) => ({
-            label: optionLabel(modelId, item.inst_name),
-            value: item.value,
-          }));
-        selectedFocuses
-          .filter((item) =>
-            item.model_id === modelId
-            && !recentIds.has(item.inst_uuid)
-            && !instanceOptions.some((opt) => opt.value === item.inst_uuid)
-          )
-          .forEach((item) => {
-            options.unshift({
-              label: optionLabel(modelId, item.inst_name || item.inst_uuid),
-              value: item.inst_uuid,
-            });
-          });
-        if (options.length) {
-          groups.push({ label: modelName, options });
+    const recentIds = new Set(instanceKeyword ? [] : recentItems.map((item) => item.inst_uuid));
+    const loadedIds = new Set(instanceOptions.map((item) => item.inst_uuid));
+    const modelIds = allowCrossModel ? selectedModelIds : [selectedModelId];
+
+    for (const modelId of modelIds) {
+      const options = instanceOptions
+        .filter((item) =>
+          (!allowCrossModel || item.model_id === modelId) && !recentIds.has(item.inst_uuid)
+        )
+        .map((item) => ({
+          label: optionLabel(item.model_id, item.inst_name),
+          value: item.inst_uuid,
+        }));
+
+      for (const item of selectedFocuses) {
+        if (item.model_id !== modelId || recentIds.has(item.inst_uuid) || loadedIds.has(item.inst_uuid)) {
+          continue;
         }
-      });
-      return groups;
-    }
-
-    const recentIds = new Set(
-      instanceKeyword ? [] : recentItems.map((item) => item.inst_uuid)
-    );
-    const searchOpts = instanceOptions
-      .filter((item) => !recentIds.has(item.value))
-      .map((item) => ({
-        label: item.label,
-        value: item.value,
-      }));
-
-    selectedFocuses
-      .filter((item) =>
-        item.model_id === selectedModelId
-        && !recentIds.has(item.inst_uuid)
-        && !instanceOptions.some((opt) => opt.value === item.inst_uuid)
-      )
-      .forEach((item) => {
-        searchOpts.unshift({
-          label: item.inst_name || item.inst_uuid,
+        options.unshift({
+          label: optionLabel(item.model_id, item.inst_name || item.inst_uuid),
           value: item.inst_uuid,
         });
-      });
-
-    groups.push({
-      label: t('ViewsHub.selectInstance'),
-      options: searchOpts,
-    });
+      }
+      if (allowCrossModel && !options.length) continue;
+      const label = allowCrossModel && modelId
+        ? models.get(modelId)?.model_name || modelId
+        : t('ViewsHub.selectInstance');
+      groups.push({ label, options });
+    }
 
     return groups;
   }, [
@@ -647,7 +412,7 @@ const ViewInstancePicker: React.FC<ViewInstancePickerProps> = ({
     selectedFocuses,
     selectedModelId,
     selectedModelIds,
-    modelList,
+    models,
     instanceKeyword,
     t,
   ]);

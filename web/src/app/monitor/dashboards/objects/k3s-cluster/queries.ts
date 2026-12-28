@@ -1,25 +1,12 @@
-import type { MetricUnit } from '../../shared/types';
+import type { ClusterQuery } from '../common/kubernetes/clusterMetrics';
 
-// 健康色与阈值(命名常量)
-export const HEALTH_GREEN = '#27c274';
-export const HEALTH_AMBER = '#faad14';
-export const HEALTH_RED = '#ff4d4f';
-export const NEUTRAL_BLUE = '#2f6bff';
-export const RING_REST = '#e8edf5';
-export const RING_DONE = '#dfe5ef';    // 良性终态(Succeeded):更浅的中性
-export const NEUTRAL_INK = '#1f2937';  // KPI 数值「健康/中性」深色
-export const SATURATION_WARN = 70;
-export const SATURATION_CRIT = 85;
 // 排行榜统一展示条数:同时驱动 topk(N) 拉取与前端 buildTopBars 截断,
 // 避免「后端取 8、前端只显示 5」式的取多丢少和散落的魔法数 5。
 export const TOP_N = 5;
+export const NS_TOP_N = TOP_N;
+export const NS_LABEL = 'namespace';
 
 const L = '{instance_type="k3s",__$labels__}';
-
-export interface ClusterQuery {
-  query: string;
-  unit: MetricUnit;
-}
 
 // 标量/聚合查询(取 latest);趋势查询(memPct/cpuPct/diskPct)同时用于 hero 饱和度 latest 与趋势图。
 export const QUERIES: Record<string, ClusterQuery> = {
@@ -64,19 +51,3 @@ export const QUERIES: Record<string, ClusterQuery> = {
   cpuPct: { query: `100 - avg(cpu_usage_idle{instance_type="k3s",cpu="cpu-total",__$labels__})`, unit: 'percent' },
   diskPct: { query: `100 * sum(any(disk_used${L}) by (instance_id, device)) / sum(any(disk_total${L}) by (instance_id, device))`, unit: 'percent' }
 };
-
-// 趋势图的三条线 metric 配置(用于 toMetricSeries / buildMetricItem)
-export const TREND_METRICS = [
-  { name: 'memPct', display_name: '内存使用率', description: '集群内存使用率。', unit: 'percent' as MetricUnit, query: QUERIES.memPct.query, color: HEALTH_GREEN },
-  { name: 'cpuPct', display_name: 'CPU 使用率', description: '集群 CPU 使用率。', unit: 'percent' as MetricUnit, query: QUERIES.cpuPct.query, color: NEUTRAL_BLUE },
-  { name: 'diskPct', display_name: '磁盘使用率', description: '集群磁盘使用率。', unit: 'percent' as MetricUnit, query: QUERIES.diskPct.query, color: '#ff8a1f' }
-];
-
-// 并发与分组(hero 先到,面板后到)
-export const QUERY_CONCURRENCY = 6;
-export const QUERY_GROUPS: Record<string, string[]> = {
-  hero: ['collection', 'nodesReady', 'nodesTotal', 'podPhase', 'podsTotal', 'namespaces', 'deployTotal', 'deployDegraded', 'dsTotal', 'dsDegraded', 'stsTotal', 'stsDegraded', 'crashloop', 'restarts1h', 'memPct', 'cpuPct', 'diskPct'],
-  panels: ['deployPct', 'stsPct', 'dsPct', 'cpuAllocatable', 'cpuRequests', 'cpuUsedCores', 'memAllocatable', 'memRequests', 'memUsedBytes', 'nodeMemTop', 'restartTop', 'topPodCpu', 'topPodMem', 'topNsMem']
-};
-
-export const NS_LABEL = 'namespace';

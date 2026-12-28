@@ -6,10 +6,13 @@ export interface ToolbarSplitShellProps {
   className?: string;
   leadingClassName?: string;
   trailingClassName?: string;
+  spacing?: 'default' | 'flush';
 }
 
 const joinClassNames = (...values: Array<string | undefined>) =>
   values.filter(Boolean).join(' ');
+
+const hasGapClass = (value?: string) => Boolean(value && /(?:^|\s)gap(?:-[xy])?-/.test(value));
 
 const ToolbarSplitShell: React.FC<ToolbarSplitShellProps> = ({
   leading,
@@ -17,17 +20,20 @@ const ToolbarSplitShell: React.FC<ToolbarSplitShellProps> = ({
   className,
   leadingClassName,
   trailingClassName,
+  spacing = 'default',
 }) => {
   const justifyClassName = leading && trailing
     ? 'justify-between'
     : trailing
       ? 'justify-end'
       : 'justify-start';
+  const spacingClassName = spacing === 'flush' ? undefined : 'mb-4';
 
   return (
     <div
       className={joinClassNames(
-        'mb-4 flex flex-wrap items-center gap-x-4 gap-y-3',
+        spacingClassName,
+        'flex flex-wrap items-center gap-x-4 gap-y-3',
         justifyClassName,
         className,
       )}
@@ -35,7 +41,8 @@ const ToolbarSplitShell: React.FC<ToolbarSplitShellProps> = ({
       {leading ? (
         <div
           className={joinClassNames(
-            'flex min-w-0 flex-wrap items-center gap-3',
+            'flex min-w-0 flex-wrap items-center',
+            hasGapClass(leadingClassName) ? undefined : 'gap-2',
             leadingClassName,
           )}
         >
@@ -45,7 +52,8 @@ const ToolbarSplitShell: React.FC<ToolbarSplitShellProps> = ({
       {trailing ? (
         <div
           className={joinClassNames(
-            'flex flex-wrap items-center justify-end gap-2',
+            'flex flex-wrap items-center justify-end',
+            hasGapClass(trailingClassName) ? undefined : 'gap-2',
             trailingClassName,
           )}
         >

@@ -27,7 +27,6 @@ from django.utils import timezone
 
 from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.mixinx import EncryptMixin
-from apps.node_mgmt.utils.s3 import delete_s3_file, upload_file_to_s3
 from apps.patch_mgmt.constants import (
     ComplianceStatus,
     GovernanceTaskStatus,
@@ -70,6 +69,7 @@ from apps.patch_mgmt.services.windows_package_identity import WindowsPackageIden
 from apps.patch_mgmt.utils.i18n import patch_message
 from apps.rpc.ansible import AnsibleExecutor
 from apps.rpc.executor import Executor
+from apps.rpc.object_store import delete_s3_file, upload_file_to_s3
 from config.components.nats import NATS_NAMESPACE
 
 DEFAULT_TIMEOUT = 3600

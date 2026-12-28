@@ -1945,3 +1945,46 @@ def test_update_rejects_unmanaged_new_team_before_external_preflight(
 
     assert response.status_code == status.HTTP_403_FORBIDDEN
     assert unexpected_calls == []
+
+
+@pytest.mark.parametrize("action", ["list", "retrieve", "stop", "remove"])
+def test_runtime_webhook_failure_preserves_state_and_logs_once(mlops_api_client, mlops_user, monkeypatch, action):
+    import logging
+    from unittest.mock import Mock
+
+    from apps.mlops.views import timeseries_predict as views
+
+    read = action in {"list", "retrieve"}
+    permission = "View" if read else action.title()
+    mlops_user.permission["mlops"].add(f"timeseries_predict-{permission}")
+    serving = _create_serving(port=3000)
+    monkeypatch.setattr(views.TimeSeriesPredictServingViewSet, "get_has_permission", lambda *args, **kwargs: True)
+    monkeypatch.setattr("apps.core.utils.viewset_utils.get_permission_rules", lambda *args, **kwargs: {"team": [1], "instance": []})
+    failure = views.WebhookError("PRIVATE_RUNTIME_SENTINEL")
+    container_id = f"TimeseriesPredict_Serving_{serving.id}"
+    records = []
+    monkeypatch.setattr(views.logger, "handle", records.append)
+    query = Mock(return_value=[{"id": container_id, "status": "success", "state": "terminating"}])
+    monkeypatch.setattr(views.WebhookClient, "get_status", query)
+    url = "/api/v1/mlops/timeseries_predict_servings/"
+    if read:
+        query.side_effect = failure
+        response = mlops_api_client.get(url if action == "list" else f"{url}{serving.id}/")
+        assert response.status_code == 200
+        rows = response.data if isinstance(response.data, list) else response.data.get("items", [response.data])
+        assert rows[0]["container_info"]["_query_failed"] is True
+    else:
+        monkeypatch.setattr(views.WebhookClient, action, Mock(side_effect=failure))
+        response = mlops_api_client.post(f"{url}{serving.id}/{action}/", {}, format="json")
+        assert response.status_code == 500
+    query.assert_called_once_with([container_id])
+    serving.refresh_from_db()
+    assert serving.container_info["state"] == ("running" if read else "terminating")
+    assert serving.container_info["_runtime_generation"] == (1 if read else 2)
+    assert "PRIVATE_RUNTIME_SENTINEL" not in str(response.data)
+    (error,) = [record for record in records if record.levelno == logging.ERROR]
+    assert error.msg == "event=mlops_serving_failed prefix=%s serving_id=%s failed_stage=%s error_type=%s"
+    assert error.args == ("TimeseriesPredict", str(serving.id), action, "WebhookError")
+    assert error.getMessage() == f"event=mlops_serving_failed prefix=TimeseriesPredict serving_id={serving.id} failed_stage={action} error_type=WebhookError"
+    assert error.exc_info[2] is failure.__traceback__
+    assert "PRIVATE_RUNTIME_SENTINEL" not in logging.Formatter().format(error)

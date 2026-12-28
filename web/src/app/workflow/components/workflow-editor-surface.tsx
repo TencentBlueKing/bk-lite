@@ -8,13 +8,13 @@ import {
   FormOutlined,
   PlayCircleOutlined,
   PlusOutlined,
-  SearchOutlined,
   ThunderboltOutlined,
   ZoomInOutlined,
   ZoomOutOutlined,
 } from '@ant-design/icons';
 import { useReactFlow } from '@xyflow/react';
-import { Alert, Button, Empty, Input, Segmented, Spin, Tag, Tooltip } from 'antd';
+import { Alert, Button, Empty, Segmented, Spin, Tag, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useMemo, useState, type ReactNode } from 'react';
 
 import OperateDrawer from '@/components/operate-drawer';
@@ -145,11 +145,13 @@ export function WorkflowNodePickerPanel({
       onClose={onClose}
     >
       <div className="px-5 py-4">
-        <Input
+        <KeywordSearch
+          live
           autoFocus
           allowClear
-          prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-          placeholder={t('workflowOrchestration.editor.searchNodes', '搜索节点…')}
+          size="small"
+          className="w-full"
+          placeholder={t('workflowOrchestration.editor.searchNodes', '搜索节点')}
           value={query}
           onChange={(event) => onQueryChange(event.target.value)}
         />
@@ -430,7 +432,7 @@ export function WorkflowNodeInspector({
         {hideUpstreamInput ? null : <section aria-label={t('workflowOrchestration.editor.nodeInput', '节点输入')} className="flex min-h-0 flex-col bg-[var(--color-fill-1)]">
           <div className="border-b border-[var(--color-border-1)] p-4">
             <div className="mb-3 text-xs font-semibold uppercase tracking-wide text-[var(--color-text-3)]">{t('workflowOrchestration.editor.inputData', '输入')}</div>
-            <Input.Search allowClear placeholder={t('workflowOrchestration.editor.searchPreviousFields', '搜索上游字段')} value={inputQuery} onChange={(event) => setInputQuery(event.target.value)} />
+            <KeywordSearch live allowClear size="small" className="w-full" placeholder={t('workflowOrchestration.editor.searchPreviousFields', '搜索上游字段')} value={inputQuery} onChange={(event) => setInputQuery(event.target.value)} />
             <Segmented block className="mt-3" options={segmentedOptions} value={inputView} onChange={(value) => setInputView(value as DataViewMode)} />
           </div>
           <div className={`min-h-0 flex-1 p-4 ${inputView === 'json' ? 'overflow-hidden' : 'overflow-y-auto'}`}>
@@ -481,7 +483,7 @@ export function WorkflowNodeInspector({
         <section aria-label={t('workflowOrchestration.editor.nodeOutput', '节点输出')} className="flex min-h-0 flex-col bg-[var(--color-fill-1)]">
           <div className="border-b border-[var(--color-border-1)] p-4">
             <div className="mb-3 flex items-center justify-between gap-3"><span className="text-xs font-semibold uppercase tracking-wide text-[var(--color-text-3)]">{t('workflowOrchestration.editor.outputData', '输出')}</span>{outputData !== undefined ? <Tag color="success">{t('workflowOrchestration.editor.lastTestOutput', '上次测试')}</Tag> : null}</div>
-            <Input.Search allowClear placeholder={t('workflowOrchestration.editor.searchOutputFields', '搜索输出字段')} value={outputQuery} onChange={(event) => setOutputQuery(event.target.value)} />
+            <KeywordSearch live allowClear size="small" className="w-full" placeholder={t('workflowOrchestration.editor.searchOutputFields', '搜索输出字段')} value={outputQuery} onChange={(event) => setOutputQuery(event.target.value)} />
             <Segmented block className="mt-3" options={segmentedOptions} value={outputView} onChange={(value) => setOutputView(value as DataViewMode)} />
           </div>
           <div className={`min-h-0 flex-1 p-4 ${outputView === 'json' ? 'overflow-hidden' : 'overflow-y-auto'}`}>

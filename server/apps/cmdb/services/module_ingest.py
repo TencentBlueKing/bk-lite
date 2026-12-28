@@ -24,7 +24,7 @@ from apps.cmdb.services.instance_identity import optional_inst_uuid
 from apps.cmdb.services.node_mgmt_sync_service import NodeMgmtSyncService
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
+from apps.core.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
 
 # 一期 ingest 支持的模型（physcial_server 拼写与存量模型 id 对齐）
 SUPPORTED_INGEST_MODELS = frozenset(

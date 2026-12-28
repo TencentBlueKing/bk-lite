@@ -240,7 +240,7 @@ export default function HostAlertDrawer({
   return (
     <Drawer
       title={(
-        <span className="inline-flex items-center gap-2.5 text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
+        <span className="inline-flex items-center gap-2.5 text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">
           {title}
           {showBadge ? (
             <span

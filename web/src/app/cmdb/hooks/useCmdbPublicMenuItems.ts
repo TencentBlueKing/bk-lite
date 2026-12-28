@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import { useInstanceApi } from '@/app/cmdb/api';
 import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
@@ -22,29 +23,21 @@ export function useCmdbPublicMenuItems() {
   const [monitorId, setMonitorId] = useState('');
   const [nodeId, setNodeId] = useState('');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instUuid) {
       setMonitorId('');
       setNodeId('');
       return;
     }
-    let cancelled = false;
     instanceApiRef.current.getInstanceDetail(instUuid)
-      .then((detail: { monitor_id?: string; node_id?: string }) => {
-        if (!cancelled) {
-          setMonitorId(String(detail?.monitor_id || '').trim());
-          setNodeId(String(detail?.node_id || '').trim());
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setMonitorId('');
-          setNodeId('');
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((detail: { monitor_id?: string; node_id?: string }) => {
+        setMonitorId(String(detail?.monitor_id || '').trim());
+        setNodeId(String(detail?.node_id || '').trim());
+      }))
+      .catch(guard(() => {
+        setMonitorId('');
+        setNodeId('');
+      }));
   }, [instUuid]);
 
   const widgets = useMemo<Partial<Record<AppWidgetKey, boolean>>>(

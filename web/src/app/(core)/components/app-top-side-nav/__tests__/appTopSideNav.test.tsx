@@ -97,6 +97,14 @@ describe('AppTopSideNav', () => {
     const activeItem = screen.getByRole('link', { name: '作业执行' });
     expect(activeItem.className).toContain('rounded-[10px]');
     expect(activeItem.className).toContain('nav-button-bg-active');
+    expect(activeItem.className).toContain('text-[14.5px]');
+    expect(activeItem.className).not.toContain('text-sm');
+    expect(activeItem.className).toContain('font-medium');
+    expect(activeItem.className).not.toContain('font-normal');
+    expect(screen.getByRole('link', { name: '首页' }).className).toContain('text-[14.5px]');
+    expect(screen.getByRole('link', { name: '首页' }).className).not.toContain('text-sm');
+    expect(screen.getByRole('link', { name: '首页' }).className).toContain('font-normal');
+    expect(screen.getByRole('link', { name: '首页' }).className).not.toContain('font-medium');
     expect(screen.getByTestId('app-top-side-nav').className).not.toContain('side-nav-bg');
   });
 
@@ -110,7 +118,10 @@ describe('AppTopSideNav', () => {
     currentPath = '/opspilot/studio/detail/settings';
     render(<AppTopSideNav menus={opspilotMenus} pathname={currentPath} />);
     expect(screen.getByRole('link', { name: '工作台' }).className).toContain('nav-button-bg-active');
+    expect(screen.getByRole('link', { name: '工作台' }).className).toContain('font-medium');
     expect(screen.getByRole('link', { name: '知识库' }).className).not.toContain('nav-button-bg-active');
+    expect(screen.getByRole('link', { name: '知识库' }).className).toContain('font-normal');
+    expect(screen.getByRole('link', { name: '知识库' }).className).not.toContain('font-medium');
   });
 
   it('highlights the first-layer group when the leaf is a sibling of the group url', () => {

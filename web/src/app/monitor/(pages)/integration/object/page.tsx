@@ -1,8 +1,10 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-object-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
-import { Button, Switch, Popconfirm, message } from 'antd';
+import { Alert, Button, Switch, Popconfirm, message } from 'antd';
 import { PlusOutlined, EditOutlined, DeleteOutlined } from '@ant-design/icons';
 import SearchActionBar from '@/components/search-action-bar';
 import SourceOriginBadge from '@/components/source-origin-badge';
@@ -28,7 +30,7 @@ import ObjectModal from './objectModal';
 import DisplayFieldsModal from './displayFieldsModal';
 import useObjectApi from './api';
 import TreeSelector from '@/app/monitor/components/treeSelector';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import {
   buildMonitorObjectTypeSidebarTree,
   expandCloudFamilyTypeSortData,
@@ -46,7 +48,6 @@ const ObjectPage = () => {
   const {
     getObjectTypes,
     getObjects,
-    updateObjectTypeOrder,
     updateObjectOrder,
     updateObjectVisibility,
     deleteObject,
@@ -60,6 +61,7 @@ const ObjectPage = () => {
 
   // 对象类型相关状态
   const [typeLoading, setTypeLoading] = useState(false);
+  const [typeLoadError, setTypeLoadError] = useState(false);
   const [typeList, setTypeList] = useState<MonitorObjectType[]>([]);
   const [selectedType, setSelectedType] = useState<MonitorObjectType | null>(
     null
@@ -68,13 +70,11 @@ const ObjectPage = () => {
 
   // 对象列表相关状态
   const [objectLoading, setObjectLoading] = useState(false);
+  const [objectLoadError, setObjectLoadError] = useState(false);
   const [objectList, setObjectList] = useState<MonitorObjectItem[]>([]);
   const [objectSearchText, setObjectSearchText] = useState('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [appliedObjectSearch, setAppliedObjectSearch] = useState('');
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   // 将对象类型列表转换为 TreeSelector 需要的数据格式
   const treeData: TreeItem[] = useMemo(
@@ -85,10 +85,7 @@ const ObjectPage = () => {
   // 表格列配置
   const columns: ColumnItem[] = useMemo(
     () => [
-      {
-        title: t('monitor.object.objectName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('monitor.object.objectName'), {
         render: (_: unknown, record: TableDataItem) => (
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 rounded flex items-center justify-center bg-[var(--color-fill-2)]">
@@ -111,17 +108,11 @@ const ObjectPage = () => {
             </span>
           </div>
         )
-      },
-      {
-        title: t('monitor.object.objectId'),
-        dataIndex: 'name',
-        key: 'name',
+      }),
+      tableColumn('name', t('monitor.object.objectId'), {
         width: 180
-      },
-      {
-        title: t('monitor.object.childObjectCount'),
-        dataIndex: 'children_count',
-        key: 'children_count',
+      }),
+      tableColumn('children_count', t('monitor.object.childObjectCount'), {
         width: 100,
         render: (_: unknown, record: TableDataItem) => {
           const count = (record as MonitorObjectItem).children_count ?? 0;
@@ -131,11 +122,8 @@ const ObjectPage = () => {
             </span>
           );
         }
-      },
-      {
-        title: t('monitor.object.source'),
-        dataIndex: 'is_builtin',
-        key: 'is_builtin',
+      }),
+      tableColumn('is_builtin', t('monitor.object.source'), {
         width: 80,
         render: (_: unknown, record: TableDataItem) => {
           const isBuiltin = (record as MonitorObjectItem).is_builtin;
@@ -150,11 +138,8 @@ const ObjectPage = () => {
             />
           );
         }
-      },
-      {
-        title: t('monitor.object.visible'),
-        dataIndex: 'is_visible',
-        key: 'is_visible',
+      }),
+      tableColumn('is_visible', t('monitor.object.visible'), {
         width: 100,
         render: (_: unknown, record: TableDataItem) => (
           <Switch
@@ -164,7 +149,7 @@ const ObjectPage = () => {
             }
           />
         )
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'action',
@@ -212,7 +197,7 @@ const ObjectPage = () => {
                   }
                   disabled={isBuiltin}
                 >
-                  <Button type="link" size="small" disabled={isBuiltin}>
+                  <Button type="link" size="small" danger disabled={isBuiltin}>
                     {t('common.delete')}
                   </Button>
                 </Popconfirm>
@@ -266,6 +251,7 @@ const ObjectPage = () => {
   const fetchObjectTypes = async () => {
     try {
       setTypeLoading(true);
+      setTypeLoadError(false);
       const data = await getObjectTypes();
       setTypeList(data || []);
       if (data?.length > 0 && !selectedType) {
@@ -277,6 +263,8 @@ const ObjectPage = () => {
         setSelectedType(initial);
         setDefaultSelectedKey(resolveMonitorObjectTypeTreeKey(data[0].id));
       }
+    } catch {
+      setTypeLoadError(true);
     } finally {
       setTypeLoading(false);
     }
@@ -296,6 +284,7 @@ const ObjectPage = () => {
     abortControllerRef.current = controller;
 
     setObjectLoading(true);
+    setObjectLoadError(false);
     try {
       const typeIds = resolveCloudFamilyTypeQueryValues(currentTypeId);
       const pages = await Promise.all(
@@ -305,7 +294,7 @@ const ObjectPage = () => {
               type_id,
               page: pagination.current,
               page_size: pagination.pageSize,
-              name: objectSearchText || undefined
+              name: appliedObjectSearch || undefined
             },
             controller.signal
           )
@@ -328,9 +317,9 @@ const ObjectPage = () => {
       if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
         return;
       }
-      // 其他错误时关闭 loading
+      // 其他错误时关闭 loading，并与空列表区分
       setObjectLoading(false);
-      throw error;
+      setObjectLoadError(true);
     }
   };
 
@@ -347,6 +336,7 @@ const ObjectPage = () => {
       setObjectLoading(true);
       setSelectedType(type);
       setObjectSearchText('');
+      setAppliedObjectSearch('');
       setPagination((prev) => ({ ...prev, current: 1 }));
     }
   };
@@ -356,7 +346,7 @@ const ObjectPage = () => {
     try {
       // sortData 格式: [{ type: 类型ID, object_list: [] }, ...]
       // 唯一「云」叶展开回 Tencent Cloud / Aliyun Cloud / Cloud 原 id
-      await updateObjectTypeOrder(
+      await updateObjectOrder(
         expandCloudFamilyTypeSortData(
           sortData,
           typeList.map((item) => item.id)
@@ -466,17 +456,14 @@ const ObjectPage = () => {
   };
 
   // 搜索对象
-  const handleSearchObject = () => {
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    fetchObjects();
-  };
-
-  // 清空搜索
-  const handleClearSearch = () => {
-    setObjectSearchText('');
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    // 直接传空字符串查询，避免状态异步更新导致使用旧值
-    fetchObjectsWithSearch('');
+  const handleSearchObject = (value = objectSearchText) => {
+    setObjectSearchText(value);
+    setAppliedObjectSearch(value);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    fetchObjectsWithSearch(value);
   };
 
   // 带搜索参数的获取对象列表
@@ -496,6 +483,7 @@ const ObjectPage = () => {
     abortControllerRef.current = controller;
 
     setObjectLoading(true);
+    setObjectLoadError(false);
     try {
       const typeIds = resolveCloudFamilyTypeQueryValues(currentTypeId);
       const pages = await Promise.all(
@@ -529,9 +517,9 @@ const ObjectPage = () => {
       if (error?.name === 'CanceledError' || error?.code === 'ERR_CANCELED') {
         return;
       }
-      // 其他错误时关闭 loading
+      // 其他错误时关闭 loading，并与空列表区分
       setObjectLoading(false);
-      throw error;
+      setObjectLoadError(true);
     }
   };
 
@@ -571,81 +559,103 @@ const ObjectPage = () => {
     fetchObjectTypes();
   };
 
+  const typeToolbarActions = (
+    <>
+      {selectedType && !selectedType.is_builtin ? (
+        <>
+          <Permission requiredPermissions={['Edit']}>
+            <Button
+              size="small"
+              type="text"
+              icon={<EditOutlined />}
+              onClick={() => openTypeModal('edit', selectedType)}
+              title={t('monitor.object.editType')}
+              aria-label={t('monitor.object.editType')}
+            />
+          </Permission>
+          <Permission requiredPermissions={['Delete']}>
+            <Popconfirm
+              title={t('common.delConfirm')}
+              description={t('monitor.object.deleteTypeConfirm')}
+              okText={t('common.confirm')}
+              cancelText={t('common.cancel')}
+              onConfirm={handleDeleteType}
+            >
+              <Button
+                size="small"
+                type="text"
+                icon={<DeleteOutlined />}
+                title={t('monitor.object.deleteType')}
+                aria-label={t('monitor.object.deleteType')}
+              />
+            </Popconfirm>
+          </Permission>
+        </>
+      ) : null}
+      <Permission requiredPermissions={['Add']}>
+        <Button
+          size="small"
+          icon={<PlusOutlined />}
+          onClick={() => openTypeModal('add')}
+          title={t('monitor.object.addType')}
+          aria-label={t('monitor.object.addType')}
+        />
+      </Permission>
+    </>
+  );
+
   return (
-    <div className="flex h-full min-h-0 w-full min-w-0 gap-2.5 overflow-hidden">
+    <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       {/* 左侧对象类型列表 */}
       <ResizableSidebar collapseStorageKey="monitor.integration.object.sidebarCollapsed">
-        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-[var(--color-bg-1)] px-2.5 py-5">
-          <div className="mb-4 flex shrink-0 items-center justify-between">
-            <span className="font-semibold">
-              {t('monitor.object.objectType')}
-            </span>
-            <div className="flex items-center gap-1">
-              {selectedType && !selectedType.is_builtin ? (
-                <>
-                  <Permission requiredPermissions={['Edit']}>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<EditOutlined />}
-                      onClick={() => openTypeModal('edit', selectedType)}
-                      title={t('monitor.object.editType')}
-                    />
-                  </Permission>
-                  <Permission requiredPermissions={['Delete']}>
-                    <Popconfirm
-                      title={t('common.delConfirm')}
-                      description={t('monitor.object.deleteTypeConfirm')}
-                      okText={t('common.confirm')}
-                      cancelText={t('common.cancel')}
-                      onConfirm={handleDeleteType}
-                    >
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<DeleteOutlined />}
-                        title={t('monitor.object.deleteType')}
-                      />
-                    </Popconfirm>
-                  </Permission>
-                </>
-              ) : null}
-              <Permission requiredPermissions={['Add']}>
-                <Button
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => openTypeModal('add')}
-                  title={t('monitor.object.addType')}
+        <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] pt-4 pb-3 pl-3">
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {typeLoadError && typeList.length === 0 ? (
+              <div className="flex h-full min-h-0 flex-col">
+                <div className="mb-3 flex shrink-0 items-center justify-end gap-1">
+                  {typeToolbarActions}
+                </div>
+                <Alert
+                  type="error"
+                  showIcon
+                  message={t('common.loadFailed')}
+                  action={(
+                    <Button size="small" onClick={() => void fetchObjectTypes()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
                 />
-              </Permission>
-            </div>
-          </div>
-          <div className="min-h-0 flex-1 overflow-y-auto">
+              </div>
+            ) : (
             <TreeSelector
               data={treeData}
               defaultSelectedKey={defaultSelectedKey}
               loading={typeLoading}
               draggable
+              flat
               allowParentSelect
+              searchPlaceholder={t('monitor.object.searchType')}
+              toolbarActions={typeToolbarActions}
               onNodeSelect={handleNodeSelect}
               onNodeDrag={handleNodeDrag}
             />
+            )}
           </div>
         </div>
       </ResizableSidebar>
 
       {/* 右侧对象列表 */}
-      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-5">
+      <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg)] p-4">
         <SearchActionBar
+          layout="split"
           searchProps={{
             placeholder: t('monitor.object.searchObjectId'),
             value: objectSearchText,
             allowClear: true,
             onChange: (e) => setObjectSearchText(e.target.value),
             onSearch: handleSearchObject,
-            onClear: handleClearSearch,
           }}
-          searchClassName="w-80"
+          searchClassName="w-60"
           actions={(
             <Permission requiredPermissions={['Add']}>
               <Button
@@ -661,6 +671,20 @@ const ObjectPage = () => {
 
         {/* 对象表格 */}
         <div className="min-h-0 min-w-0 flex-1">
+          {objectLoadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadListFailed')}
+              action={(
+                <Button size="small" onClick={() => selectedType && void fetchObjects(selectedType.id)}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {objectLoadError && !objectList.length ? null : (
           <CustomTable
             columns={columns}
             dataSource={objectList}
@@ -669,9 +693,11 @@ const ObjectPage = () => {
             rowKey="id"
             rowDraggable={true}
             expandable={{ childrenColumnName: '_no_children_' }}
+            scroll={{ x: 'max-content' }}
             onRowDragEnd={onRowDragEnd}
             onChange={handleTableChange}
           />
+          )}
         </div>
       </div>
 

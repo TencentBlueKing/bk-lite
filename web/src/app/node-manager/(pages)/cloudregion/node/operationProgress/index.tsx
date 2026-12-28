@@ -1,4 +1,5 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
 import React, { useCallback, useEffect, useState, useRef, useMemo } from 'react';
 import { Button, Tag, notification, Modal, Alert, Progress, Tooltip } from 'antd';
 import type { TableColumnsType } from 'antd';
@@ -169,11 +170,7 @@ const OperationProgress: React.FC<OperationProgressProps> = ({
   const collectorRetryTaskIdsRef = useRef<Map<string, string>>(new Map());
   const [pageLoading, setPageLoading] = useState<boolean>(false);
   const [tableData, setTableData] = useState<ControllerInstallProgressRow[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const paginationRef = useRef(pagination);
   paginationRef.current = pagination;
   // 使用 ref 保存 currentViewingNode 的最新值，避免闭包问题

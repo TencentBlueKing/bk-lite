@@ -1,9 +1,10 @@
+import { toChartNumber } from '../chartData';
 import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import ChartEmptyState from '@/components/chart-empty-state';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
-import useChartColors from '../docker/useChartColors';
+import useChartColors from '@/hooks/useChartColors';
 import { createSoftLineArea } from '../chartStyle';
 import {
   type HttpStatusCategoryKey,
@@ -13,11 +14,6 @@ import {
 type HttpStatusTrendPoint = {
   _time: string;
 } & Record<HttpStatusCategoryKey, number>;
-
-const toNumber = (value: unknown) => {
-  const num = Number.parseFloat(String(value ?? 0));
-  return Number.isNaN(num) ? 0 : num;
-};
 
 const HttpStatusTrend: React.FC<any> = ({
   rawData,
@@ -58,7 +54,7 @@ const HttpStatusTrend: React.FC<any> = ({
         }
 
         acc[timeKey][category] =
-          toNumber(acc[timeKey][category]) + toNumber(item.reqcount);
+          toChartNumber(acc[timeKey][category]) + toChartNumber(item.reqcount);
         return acc;
       },
       {}

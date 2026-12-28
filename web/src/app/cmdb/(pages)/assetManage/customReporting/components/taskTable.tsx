@@ -1,7 +1,10 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Button, Modal, Space, Switch, Tag, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Modal, Space, Switch, Tag, Typography, message } from 'antd';
+import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { ColumnsType } from 'antd/es/table';
 import dayjs from 'dayjs';
 import CustomTable from '@/components/custom-table';
@@ -71,6 +74,7 @@ export default function TaskTable({
   const { getTaskList, getStats, deleteTask, updateTask, rotateCredential } =
     useCustomReportingApi();
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [searchName, setSearchName] = useState('');
   const [dataSource, setDataSource] = useState<CustomReportingTask[]>([]);
   const [stats, setStats] = useState<CustomReportingStats>({
@@ -123,6 +127,9 @@ export default function TaskTable({
           pageSize: nextPagination.pageSize,
           total: data?.count || 0,
         }));
+        setLoadError(false);
+      } catch {
+        setLoadError(true);
       } finally {
         setLoading(false);
       }
@@ -136,13 +143,10 @@ export default function TaskTable({
   }, [refreshToken]);
 
   const handleDelete = (task: CustomReportingTask) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('deleteTitle'),
       content: t('deleteContent'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         await deleteTask(task.id);
         message.success(t('successfullyDeleted'));
@@ -176,12 +180,9 @@ export default function TaskTable({
       message.warning(t('CustomReporting.noCredential'));
       return;
     }
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('CustomReporting.rotateCredential'),
       content: t('CustomReporting.rotateConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: async () => {
         const data = await rotateCredential(task.id, credentialId);
         if (data?.token) {
@@ -200,22 +201,13 @@ export default function TaskTable({
   };
 
   const columns: ColumnsType<CustomReportingTask> = [
-    {
-      title: t('id'),
-      dataIndex: 'id',
-      key: 'id',
+    recordColumn('id', t('id'), {
       width: 80,
-    },
-    {
-      title: t('name'),
-      dataIndex: 'name',
-      key: 'name',
+    }),
+    recordColumn('name', t('name'), {
       width: 220,
-    },
-    {
-      title: t('CustomReporting.teamScope'),
-      dataIndex: 'team',
-      key: 'team',
+    }),
+    recordColumn('team', t('CustomReporting.teamScope'), {
       width: 240,
       render: (team: number[]) => {
         const labels = getGroupLabels(team);
@@ -225,7 +217,7 @@ export default function TaskTable({
           </Space>
         );
       },
-    },
+    }),
     {
       title: t('CustomReporting.mode'),
       key: 'mode',
@@ -253,14 +245,11 @@ export default function TaskTable({
         return t(`CustomReporting.cleanupLabel.${strategy}`);
       },
     },
-    {
-      title: t('CustomReporting.lastReportedAt'),
-      dataIndex: 'last_reported_at',
-      key: 'last_reported_at',
+    recordColumn('last_reported_at', t('CustomReporting.lastReportedAt'), {
       width: 180,
       render: (value: string) =>
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    },
+    }),
     {
       title: t('CustomReporting.recentBatches24h'),
       key: 'trend',
@@ -298,38 +287,46 @@ export default function TaskTable({
         />
       ),
     },
-    {
-      title: t('updateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    recordColumn('updated_at', t('updateTime'), {
       width: 180,
       render: (value: string) =>
         value ? dayjs(value).format('YYYY-MM-DD HH:mm:ss') : '--',
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'action',
-      width: 320,
+      width: 180,
       fixed: 'right',
       render: (_, task) => (
-        <Space size={0} wrap>
-          <Button type="link" onClick={() => onView(task)}>
+        <Space size={0}>
+          <Button type="link" size="small" onClick={() => onView(task)}>
             {t('common.detail')}
           </Button>
-          <Button type="link" onClick={() => onEdit(task)}>
+          <Button type="link" size="small" onClick={() => onEdit(task)}>
             {t('common.edit')}
           </Button>
-          <Tooltip title={t('CustomReporting.batchReview')}>
-            <Button type="link" onClick={() => onOpenBatchReview(task)}>
-              {t('CustomReporting.batch')}
-            </Button>
-          </Tooltip>
-          <Button type="link" onClick={() => handleRotateCredential(task)}>
-            {t('CustomReporting.rotateCredential')}
-          </Button>
-          <Button danger type="link" onClick={() => handleDelete(task)}>
-            {t('common.delete')}
-          </Button>
+          <MoreActionsDropdown
+            buttonType="link"
+            ariaLabel={t('common.more')}
+            items={[
+              {
+                key: 'batch',
+                label: t('CustomReporting.batch'),
+                onClick: () => onOpenBatchReview(task),
+              },
+              {
+                key: 'rotate',
+                label: t('CustomReporting.rotateCredential'),
+                onClick: () => handleRotateCredential(task),
+              },
+              {
+                key: 'delete',
+                label: t('common.delete'),
+                danger: true,
+                onClick: () => handleDelete(task),
+              },
+            ]}
+          />
         </Space>
       ),
     },
@@ -363,14 +360,15 @@ export default function TaskTable({
           </div>
         </div>
       </div>
-      <div className="mb-[12px] flex shrink-0 items-center gap-[12px]">
+      <div className="mb-4 flex shrink-0 items-center justify-between gap-4">
         <div className="text-[14px] font-[600]">
           {t('CustomReporting.taskList')}
         </div>
         <SearchActionBar
-          className="min-w-0 flex-1"
+          layout="grouped"
+          className="min-w-0"
           spacing="flush"
-          searchClassName="!w-[240px]"
+          searchClassName="!w-60"
           searchProps={{
             allowClear: true,
             placeholder: t('CustomReporting.searchPlaceholder'),
@@ -381,18 +379,32 @@ export default function TaskTable({
             },
           }}
           actions={(
-            <>
+            <div className="flex items-center gap-4">
               <Button onClick={() => void loadTasks()}>
                 {t('common.refresh')}
               </Button>
               <Button type="primary" onClick={onCreate}>
                 {t('common.new')}
               </Button>
-            </>
+            </div>
           )}
         />
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => void loadTasks()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
       <div className="min-h-0 min-w-0 flex-1 overflow-hidden">
+        {loadError && !dataSource.length ? null : (
         <CustomTable<CustomReportingTask>
           rowKey="id"
           loading={loading}
@@ -411,6 +423,7 @@ export default function TaskTable({
           }}
           scroll={{ x: 1560 }}
         />
+        )}
       </div>
     </div>
   );

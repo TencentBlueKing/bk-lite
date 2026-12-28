@@ -10,7 +10,7 @@ import { isFlowCollectType } from '../shared/utils/flow-dashboard-route';
 import { normalizeDashboardKey } from '../shared/utils';
 import { preserveDashboardDisplayMode } from '../shared/utils/display-mode-route';
 import { preserveDashboardReturnContext } from '../shared/utils';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import { ObjectItem, TreeItem } from '@/app/monitor/types';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';

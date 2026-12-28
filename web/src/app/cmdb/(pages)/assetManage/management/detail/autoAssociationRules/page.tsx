@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Modal, Space, Switch, Tag, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -46,6 +47,7 @@ const AutoAssociationRulesPage: React.FC = () => {
   } = useModelApi();
 
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [submittingRuleId, setSubmittingRuleId] = useState<string>('');
   const [rules, setRules] = useState<ModelAutoAssociationRuleItem[]>([]);
   const [editableAssociations, setEditableAssociations] = useState<AutoAssociationRuleFormAssociationItem[]>([]);
@@ -74,6 +76,7 @@ const AutoAssociationRulesPage: React.FC = () => {
   const loadData = async () => {
     if (!modelId) return;
     setLoading(true);
+    setLoadError(false);
     try {
       const [ruleData, attrData, associationData] = await Promise.all([
         getModelAutoAssociationRules(modelId) as Promise<ModelAutoAssociationRuleListResponse>,
@@ -94,6 +97,8 @@ const AutoAssociationRulesPage: React.FC = () => {
       );
       const targetAttrs = await getModelAttrListBatch(targetModelIds);
       setAllModelAttrsMap(targetAttrs as Record<string, AttrFieldType[]>);
+    } catch {
+      setLoadError(true);
     } finally {
       setLoading(false);
     }
@@ -174,12 +179,9 @@ const AutoAssociationRulesPage: React.FC = () => {
   };
 
   const columns: ColumnsType<ModelAutoAssociationRuleItem> = [
-    {
-      title: t('name', 'Name'),
-      dataIndex: 'model_asst_id',
-      key: 'model_asst_id',
+    tableColumn('model_asst_id', t('name', 'Name'), {
       render: (_, record) => getAssociationName(record),
-    },
+    }),
     {
       title: t('Model.sourceModel', 'Source Model'),
       key: 'src_model_id',
@@ -190,12 +192,9 @@ const AutoAssociationRulesPage: React.FC = () => {
       key: 'target_model_id',
       render: (_, record) => getModelName(record.dst_model_id),
     },
-    {
-      title: t('Model.constraint', 'Constraint'),
-      dataIndex: 'mapping',
-      key: 'mapping',
+    tableColumn('mapping', t('Model.constraint', 'Constraint'), {
       render: (_, record) => CONSTRAINT_List.find((item) => item.id === record.mapping)?.name || record.mapping || '--',
-    },
+    }),
     {
       title: t('Model.matchPairs', 'Match Pairs'),
       key: 'match_pairs',
@@ -221,8 +220,7 @@ const AutoAssociationRulesPage: React.FC = () => {
           <Switch
             checked={enabled}
             loading={submittingRuleId === `${record.model_asst_id}-${record.rule_id}`}
-            checkedChildren={t('Model.enabled', 'Enabled')}
-            unCheckedChildren={t('Model.disabled', 'Disabled')}
+            aria-label={t('Model.ruleStatus', 'Rule Status')}
             onChange={(checked) => handleToggle(record, checked)}
           />
         );
@@ -284,6 +282,20 @@ const AutoAssociationRulesPage: React.FC = () => {
           </Button>
         </PermissionWrapper>
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('common.loadListFailed')}
+          action={(
+            <Button size="small" onClick={() => loadData()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {loadError && !rules.length ? null : (
       <CustomTable
         size="middle"
         columns={columns}
@@ -293,6 +305,7 @@ const AutoAssociationRulesPage: React.FC = () => {
         pagination={false}
         scroll={{ y: 'calc(100vh - 450px)' }}
       />
+      )}
       <AutoAssociationRuleModal
         ref={modalRef}
         onSubmit={async (payload, editingRule) => {

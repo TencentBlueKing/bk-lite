@@ -18,7 +18,11 @@ const listPages = [
 
 describe('alarm settings list pages fill remaining pane height', () => {
   it.each(listPages)('%s stretches the table card instead of hugging rows', (relativePath) => {
-    const source = readFileSync(resolve(root, relativePath), 'utf8');
+    const page = readFileSync(resolve(root, relativePath), 'utf8');
+    const source = page.includes("import RuleList from '../components/ruleList'")
+      ? page + readFileSync(resolve(root, 'components/ruleList.tsx'), 'utf8')
+      : page;
+    if (source !== page) expect(page).toContain('<RuleList');
     expect(source).toMatch(/flex min-h-0 flex-1 flex-col/);
     expect(source).toMatch(/min-h-0 flex-1/);
     expect(source).not.toMatch(/scroll=\{\{\s*y:\s*['"]auto['"]/);

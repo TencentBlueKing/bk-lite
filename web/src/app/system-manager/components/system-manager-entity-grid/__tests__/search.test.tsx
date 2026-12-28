@@ -40,14 +40,15 @@ describe('SystemManagerEntityGrid search', () => {
 
     expect(screen.getByText('用户同步')).toBeTruthy();
     expect(screen.getByText('接入主身份数据')).toBeTruthy();
-    expect(screen.getByRole('searchbox')).toBeTruthy();
+    expect(screen.getByRole('textbox')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'common.search' })).toBeTruthy();
   });
 
   it('filters cards by name when the search button is clicked', () => {
     renderGrid();
 
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '企微' } });
-    fireEvent.click(screen.getByRole('button', { name: 'search' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '企微' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
 
     expect(screen.getByText('企微测试')).toBeTruthy();
     expect(screen.queryByText('AD目录测试')).toBeNull();
@@ -57,8 +58,8 @@ describe('SystemManagerEntityGrid search', () => {
   it('shows empty state when no card name matches', () => {
     renderGrid();
 
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '1' } });
-    fireEvent.click(screen.getByRole('button', { name: 'search' }));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'common.search' }));
 
     expect(screen.getByText('common.noData')).toBeTruthy();
     expect(screen.queryByText('企微测试')).toBeNull();

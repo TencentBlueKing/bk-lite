@@ -1,13 +1,15 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, Modal, Popover, Spin, Tooltip } from 'antd';
+import { Button, Modal, Popover, Spin, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import { useTranslation } from '@/utils/i18n';
+import type { FilterQueryItem } from '@/app/system-manager/types/permission';
 import { grantObjectCopy, uniqueGrantInstances, type GrantScopeInstance } from '@/app/system-manager/utils/ruleRange';
-import { instancePermission, scanResourceRows, withLiveResource, type GrantPermission, type PickerRow } from '@/app/system-manager/utils/grantEditor';
+import { instancePermission, scanResourceRows, validQueryList, withLiveResource, type GrantPermission, type PickerRow } from '@/app/system-manager/utils/grantEditor';
 
 interface GrantResourceDetailProps {
   open: boolean;
@@ -17,8 +19,9 @@ interface GrantResourceDetailProps {
   subModule?: string;
   clientId?: string | null;
   formGroupId?: string;
-  scope?: 'all' | 'specific';
+  scope?: 'all' | 'specific' | 'condition';
   instances: Array<GrantScopeInstance & { permission?: GrantPermission }>;
+  queryList?: FilterQueryItem[];
   permission: GrantPermission;
   onClose: () => void;
 }
@@ -131,6 +134,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
   formGroupId,
   scope = 'specific',
   instances,
+  queryList,
   permission,
   onClose,
 }) => {
@@ -139,9 +143,11 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
   const getAppDataRef = useRef(getAppData);
   getAppDataRef.current = getAppData;
   const copy = grantObjectCopy(module, t);
-  const isAll = scope === 'all';
+  const isAll = scope === 'all' || scope === 'condition';
+  const conditionQuery = JSON.stringify(validQueryList(queryList));
   const serverSearch = Boolean(clientId && SERVER_SEARCH_APPS.has(clientId));
   const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [page, setPage] = useState(1);
   const [knownIds, setKnownIds] = useState<Set<string>>(new Set());
   const [liveRows, setLiveRows] = useState<Map<string, PickerRow>>(new Map());
@@ -162,7 +168,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
       : specificRows.some((row) => row.ip)
   );
   const filteredSpecific = specificRows.filter((row) => {
-    const needle = query.trim().toLowerCase();
+    const needle = appliedQuery.trim().toLowerCase();
     if (!needle) {
       return true;
     }
@@ -179,6 +185,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
       return undefined;
     }
     setQuery('');
+    setAppliedQuery('');
     setPage(1);
     setAllRows([]);
     setAllTotal(0);
@@ -253,7 +260,8 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         page,
         page_size: DETAIL_PAGE_SIZE,
         group_id: formGroupId,
-        ...(serverSearch && query.trim() ? { query: query.trim() } : {}),
+        ...(serverSearch && appliedQuery.trim() ? { query: appliedQuery.trim() } : {}),
+        ...(scope === 'condition' ? { query_list: conditionQuery } : {}),
       },
     }).then((data: { items?: Array<{ id?: string; name?: string; ip?: string }>; count?: number }) => {
       if (cancelled || requestSeq.current !== seq) {
@@ -265,7 +273,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         name: item.name || String(item.id),
         ip: item.ip,
       }));
-      const needle = query.trim().toLowerCase();
+      const needle = appliedQuery.trim().toLowerCase();
       const visible = !serverSearch && needle
         ? mapped.filter((row) => (
           (row.name || '').toLowerCase().includes(needle)
@@ -286,7 +294,7 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [clientId, formGroupId, isAll, module, open, page, query, reloadKey, serverSearch, subModule]);
+  }, [appliedQuery, clientId, conditionQuery, formGroupId, isAll, module, open, page, reloadKey, scope, serverSearch, subModule]);
 
   return (
     <Modal
@@ -305,13 +313,16 @@ const GrantResourceDetail: React.FC<GrantResourceDetailProps> = ({
         </p>
       ) : null}
       <div className="mb-3 flex justify-end">
-        <Input.Search
+        <KeywordSearch
           allowClear
-          className="w-[230px] max-w-full"
+          className="w-60 max-w-full"
           placeholder={copy.searchPlaceholder}
+          aria-label={copy.searchPlaceholder}
           value={query}
-          onChange={(event) => {
-            setQuery(event.target.value);
+          onChange={(event) => setQuery(event.target.value)}
+          onSearch={(value) => {
+            setQuery(value);
+            setAppliedQuery(value);
             setPage(1);
           }}
         />

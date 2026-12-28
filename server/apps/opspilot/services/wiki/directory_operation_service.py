@@ -8,8 +8,6 @@ never asks an LLM to merge page content.
 
 from __future__ import annotations
 
-import hashlib
-import json
 import unicodedata
 import uuid
 from copy import deepcopy
@@ -18,11 +16,10 @@ from datetime import timedelta
 from django.core import signing
 from django.core.cache import cache
 from django.db import transaction
-from django.db.models import Max
 from django.utils import timezone
-from jsonschema import Draft202012Validator
 
-from apps.opspilot.models import PageDirectoryChange, WikiDirectory, WikiGeneration, WikiGenerationPage, WikiKnowledgeBase, WikiStructureRevision
+from apps.core.utils.projection import pick_attrs
+from apps.opspilot.models import PageDirectoryChange, WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.services.wiki.directory_service import DirectoryServiceError, _active_pair, _generation_error
 from apps.opspilot.services.wiki.generation_service import (
     GenerationServiceError,
@@ -32,6 +29,13 @@ from apps.opspilot.services.wiki.generation_service import (
     put_generation_member,
 )
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
+from apps.opspilot.services.wiki.governance_validation import contract_issues
+from apps.opspilot.services.wiki.structure_projection import (
+    create_governance_candidate,
+    create_structure_revision,
+    refresh_generation_breadcrumbs,
+    snapshot_fingerprint,
+)
 
 PREVIEW_REQUEST_SCHEMA = get_schema(SchemaName.DIRECTORY_OPERATION_PREVIEW_REQUEST)
 PREVIEW_RESPONSE_SCHEMA = get_schema(SchemaName.DIRECTORY_OPERATION_PREVIEW_RESPONSE)
@@ -43,27 +47,10 @@ OPERATION_PIPELINE_VERSION = "wiki-directory-operation-v1"
 UNCLASSIFIED_DIRECTORY_KEY = "__unclassified__"
 
 
-def _schema_path(error):
-    return ".".join(str(part) for part in error.absolute_path) or "$"
-
-
 def _validate_contract(payload, schema, *, request):
-    errors = sorted(
-        Draft202012Validator(schema).iter_errors(payload),
-        key=lambda error: (
-            tuple(str(part) for part in error.absolute_path),
-            error.message,
-        ),
-    )
-    if not errors:
+    issues = contract_issues(payload, schema)
+    if not issues:
         return
-    issues = [
-        {
-            "path": _schema_path(error),
-            "message": error.message,
-        }
-        for error in errors[:20]
-    ]
     raise DirectoryServiceError(
         ("directory_operation_request_invalid" if request else "directory_operation_response_invalid"),
         ("目录操作请求不符合版本化契约" if request else "目录操作响应不符合版本化契约"),
@@ -290,32 +277,19 @@ def _operation_state(
         "source": _directory_ref(source),
         "target": (_directory_ref(target) if target is not None else None),
         "members": [
-            {
-                "page_id": member.page_id,
-                "page_version_id": (member.page_version_id),
-                "directory_id": (member.directory_id),
-                "assignment_mode": (member.assignment_mode),
-            }
+            pick_attrs(member, "page_id", "page_version_id", "directory_id", "assignment_mode")
             for member in members
         ],
         "children": [
             {
                 "id": directory.pk,
-                "key": directory.key,
-                "name": directory.name,
-                "parent_id": directory.parent_id,
+                **pick_attrs(directory, "key", "name", "parent_id"),
             }
             for directory in child_directories
         ],
         "conflicts": conflicts,
         "block_reasons": block_reasons,
     }
-    canonical = json.dumps(
-        hash_state,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
     return {
         "knowledge_base": knowledge_base,
         "revision": revision,
@@ -326,7 +300,7 @@ def _operation_state(
         "direct_members": direct_members,
         "child_directories": child_directories,
         "impact": impact,
-        "impact_hash": hashlib.sha256(canonical).hexdigest(),
+        "impact_hash": snapshot_fingerprint(hash_state),
         "can_execute": (not conflicts and not block_reasons),
     }
 
@@ -448,67 +422,6 @@ def _snapshot_after_operation(state, action):
     return snapshot
 
 
-def _snapshot_fingerprint(snapshot):
-    canonical = json.dumps(
-        snapshot,
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    ).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def _breadcrumb(directory_id, directories_by_id):
-    result = []
-    visited = set()
-    current_id = directory_id
-    while current_id is not None:
-        if current_id in visited:
-            raise DirectoryServiceError(
-                "directory_cycle",
-                "目录父链存在循环",
-                details={"directory_id": directory_id},
-            )
-        visited.add(current_id)
-        directory = directories_by_id.get(current_id)
-        if directory is None:
-            raise DirectoryServiceError(
-                "directory_parent_missing",
-                "目录父链不完整",
-                details={
-                    "directory_id": directory_id,
-                    "missing_directory_id": (current_id),
-                },
-            )
-        result.append(_directory_ref(directory) | {"name": directory.name})
-        current_id = directory.parent_id
-    result.reverse()
-    return result
-
-
-def _refresh_candidate_breadcrumbs(
-    candidate,
-    directories,
-):
-    directories_by_id = {directory.pk: directory for directory in directories}
-    members = list(candidate.page_members.select_related("directory").order_by("id"))
-    for member in members:
-        member.directory_key_snapshot = member.directory.key
-        member.directory_breadcrumb_snapshot = _breadcrumb(
-            member.directory_id,
-            directories_by_id,
-        )
-    if members:
-        WikiGenerationPage.objects.bulk_update(
-            members,
-            [
-                "directory_key_snapshot",
-                "directory_breadcrumb_snapshot",
-            ],
-            batch_size=500,
-        )
-
-
 def _execute_locked(
     knowledge_base_id,
     request_payload,
@@ -542,33 +455,19 @@ def _execute_locked(
             state,
             action,
         )
-        fingerprint = _snapshot_fingerprint(snapshot)
+        fingerprint = snapshot_fingerprint(snapshot)
         actor = unicodedata.normalize(
             "NFKC",
             str(operator or ""),
         ).strip()[:32]
-        revision_no = (WikiStructureRevision.objects.filter(knowledge_base=locked).aggregate(value=Max("revision_no"))["value"] or 0) + 1
-        revision = WikiStructureRevision.objects.create(
-            knowledge_base=locked,
-            revision_no=revision_no,
-            structure_snapshot=snapshot,
-            fingerprint=fingerprint,
-            created_by=actor,
-            updated_by=actor,
-        )
-        candidate = WikiGeneration.objects.create(
-            knowledge_base=locked,
-            build_record=None,
-            structure_revision=revision,
+        revision = create_structure_revision(locked, snapshot, fingerprint, actor)
+        candidate = create_governance_candidate(
+            locked,
+            revision,
             base_generation=state["generation"],
-            rollback_of=None,
-            kind="governance",
-            structure_fingerprint=fingerprint,
-            pipeline_version=(OPERATION_PIPELINE_VERSION),
-            source_fingerprints=deepcopy(state["generation"].source_fingerprints or []),
-            status="preparing",
-            created_by=actor,
-            updated_by=actor,
+            source_fingerprints=state["generation"].source_fingerprints or [],
+            pipeline_version=OPERATION_PIPELINE_VERSION,
+            actor=actor,
         )
 
         source.status = {
@@ -630,11 +529,7 @@ def _execute_locked(
                             updated_by=actor,
                         )
                     )
-            refreshed_directories = list(WikiDirectory.objects.filter(knowledge_base=locked).order_by("id"))
-            _refresh_candidate_breadcrumbs(
-                candidate,
-                refreshed_directories,
-            )
+            refresh_generation_breadcrumbs(candidate, error_type=DirectoryServiceError, missing_field="missing_directory_id")
             if changes:
                 PageDirectoryChange.objects.bulk_create(
                     changes,

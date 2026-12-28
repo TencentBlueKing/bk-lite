@@ -175,6 +175,11 @@ error:
   user_ids_list_required: user_ids must be a non-empty list
   invalid_user_status_action: Action must be one of enable, disable, or unlock
   invalid_user_ids: 'Invalid user IDs: {ids}'
+  batch_update_identity_fields_forbidden: Batch edit cannot change user identity or profile fields
+  batch_update_invalid_rule_ids: 'Invalid rule IDs: {ids}'
+  batch_update_invalid_overwrite: overwrite_conflicts must be a boolean
+  batch_update_empty_changes: Append at least one organization, role, or rule
+  batch_update_duplicate_org_app_rule: Only one rule can be granted for the same organization and app
   import_users_empty: No users available to import
   import_users_limit: You can import at most 500 users at a time
   import_users_invalid_row: Invalid data format

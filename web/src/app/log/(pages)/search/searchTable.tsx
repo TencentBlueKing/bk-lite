@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useMemo } from 'react';
 import { CopyTwoTone, CaretDownFilled } from '@ant-design/icons';
 import { Button } from 'antd';
@@ -51,10 +52,7 @@ const SearchTable: React.FC<SearchTableProps> = ({
     // 根据 fields 顺序动态生成列
     const columns = orderedFields.map((item: string) => {
       if (item === 'timestamp') {
-        return {
-          title: 'timestamp',
-          dataIndex: '_time',
-          key: '_time',
+        return tableColumn('_time', 'timestamp', {
           width: 160,
           render: (val: string) => (
             <EllipsisWithTooltip
@@ -62,20 +60,17 @@ const SearchTable: React.FC<SearchTableProps> = ({
               className="w-full overflow-hidden text-ellipsis whitespace-nowrap"
             ></EllipsisWithTooltip>
           )
-        };
+        });
       }
       if (item === 'message') {
-        return {
-          title: 'message',
-          dataIndex: 'message',
-          key: 'message',
+        return tableColumn('message', 'message', {
           render: (val: string) => (
             <span className="break-all">
               <SearchHighlight text={val} terms={highlightTerms} />
             </span>
           ),
           width: 800
-        };
+        });
       }
       return {
         title: item,

@@ -11,6 +11,12 @@ import { SourceFeild } from '@/app/monitor/types/event';
 import { InstanceItem } from '@/app/monitor/types/search';
 import { sanitizeGroupBy } from '@/app/monitor/utils/metricDimensions';
 import { isStringArray } from '@/app/monitor/utils/common';
+import {
+  buildCompareFields,
+  type CompareInput,
+  COUNT_IF_ALGORITHM,
+  PER_SERIES_ALGORITHMS
+} from './strategyDetailUtils';
 
 export type MetricExpressionMode = 'metric' | 'formula' | 'multi' | 'auto';
 export type MetricExpressionQueryType = 'metric' | 'formula' | 'multi';
@@ -143,8 +149,6 @@ export const shouldShowConditionSourceSwitch = (
   count: ConditionCount
 ): boolean => count === 'single' || count === 'multi';
 
-const FORMULA_PER_SERIES_ALGORITHMS = new Set(['rate', 'changes', 'deriv']);
-
 export const isFormulaConditionRow = (row: MetricExpressionRow): boolean =>
   row.source === 'formula';
 
@@ -182,7 +186,7 @@ export const switchConditionSource = (
       expression: row.expression || `${operands[0].ref} / ${operands[1].ref} * 100`,
       operands: operands.map((operand) => ({ ...operand, groupBy: row.groupBy })),
       metricUnit: '',
-      algorithm: FORMULA_PER_SERIES_ALGORITHMS.has(row.algorithm || '')
+      algorithm: PER_SERIES_ALGORITHMS.includes(row.algorithm || '')
         ? 'avg_over_time'
         : row.algorithm
     };
@@ -842,6 +846,15 @@ export const validateMetricExpressionPayload = ({
   return Array.from(new Set(errors));
 };
 
+const buildMetricOperand = (row: MetricExpressionRow) => ({
+  ref: row.ref,
+  metric_id: row.metricId,
+  ...(row.metricName ? { metric_name: row.metricName } : {}),
+  filter: row.filters,
+  group_algorithm: row.groupAlgorithm,
+  group_by: row.groupBy
+});
+
 export const buildFormulaQueryCondition = ({
   resultName,
   expression,
@@ -865,14 +878,7 @@ export const buildFormulaQueryCondition = ({
     type: 'formula',
     result_name: resultName.trim(),
     expression: expression.trim(),
-    queries: rows.map((row) => ({
-      ref: row.ref,
-      metric_id: row.metricId,
-      ...(row.metricName ? { metric_name: row.metricName } : {}),
-      filter: row.filters,
-      group_algorithm: row.groupAlgorithm,
-      group_by: row.groupBy
-    }))
+    queries: rows.map(buildMetricOperand)
   };
 };
 
@@ -1009,7 +1015,7 @@ const validateFormulaConditionRow = (row: MetricExpressionRow): string[] => {
     errors.push(`条件 ${row.ref} 至少需要两个操作数`);
   }
   errors.push(...validateMetricRows(operands));
-  if (FORMULA_PER_SERIES_ALGORITHMS.has(row.algorithm || '')) {
+  if (PER_SERIES_ALGORITHMS.includes(row.algorithm || '')) {
     errors.push(`条件 ${row.ref} 不能使用逐序列算法`);
   }
   const expression = String(row.expression || '').trim();
@@ -1166,48 +1172,28 @@ export const buildMultiQueryCondition = ({
           method: item.method,
           value: item.value
         }));
-      const countPredicate =
-        row.algorithm === 'count_if_over_time' && row.countPredicate?.method
-          ? { count_predicate: row.countPredicate }
-          : {};
-      if (row.source === 'formula') {
-        return {
+      const formula = row.source === 'formula';
+      const query = formula
+        ? {
           ref: row.ref,
           source: 'formula' as const,
           metric_name: String(row.resultName || '').trim(),
           expression: String(row.expression || '').trim(),
-          operands: (row.operands || []).map((operand) => ({
-            ref: operand.ref,
-            metric_id: operand.metricId,
-            ...(operand.metricName ? { metric_name: operand.metricName } : {}),
-            filter: operand.filters,
-            group_algorithm: operand.groupAlgorithm,
-            group_by: operand.groupBy
-          })),
-          group_by: row.groupBy,
-          algorithm: row.algorithm || '',
-          metric_unit: '',
-          calculation_unit: row.calculationUnit || '',
-          threshold_unit: row.thresholdUnit || '',
-          role: row.role || 'level',
-          threshold,
-          ...countPredicate
-        };
-      }
+          operands: (row.operands || []).map(buildMetricOperand),
+          group_by: row.groupBy
+        }
+        : buildMetricOperand(row);
       return {
-        ref: row.ref,
-        metric_id: row.metricId,
-        ...(row.metricName ? { metric_name: row.metricName } : {}),
-        filter: row.filters,
-        group_algorithm: row.groupAlgorithm,
-        group_by: row.groupBy,
+        ...query,
         algorithm: row.algorithm || '',
-        metric_unit: row.metricUnit || '',
+        metric_unit: formula ? '' : row.metricUnit || '',
         calculation_unit: row.calculationUnit || '',
         threshold_unit: row.thresholdUnit || '',
         role: row.role || 'level',
         threshold,
-        ...countPredicate
+        ...(row.algorithm === COUNT_IF_ALGORITHM && row.countPredicate?.method
+          ? { count_predicate: row.countPredicate }
+          : {})
       };
     })
   };
@@ -1345,6 +1331,24 @@ const findMetricForRow = (
       (!!row.metricName && item.name === row.metricName)
   );
 
+type PreviewInstance = Pick<InstanceItem, 'instance_id' | 'instance_id_values'>;
+
+// 多条件的算法、分组和阈值随各条件发送，不能再镜像到顶层。
+type PreviewPayload = Partial<ReturnType<typeof buildCompareFields>> & {
+  monitor_object: string | number;
+  query_condition: MetricExpressionQueryCondition;
+  source: SourceFeild;
+  period: { type: string; value: number };
+  preview: PreviewInstance & { duration_points: number };
+  algorithm?: string;
+  group_algorithm?: string;
+  group_by?: string[];
+  threshold?: ThresholdField[];
+  metric_unit?: string;
+  calculation_unit?: string;
+  threshold_unit?: string;
+};
+
 export const buildMetricExpressionPreviewPayload = ({
   monitorObjId,
   source,
@@ -1362,14 +1366,8 @@ export const buildMetricExpressionPreviewPayload = ({
   threshold = [],
   calculationUnit,
   thresholdUnit,
-  compareMode,
-  compareValueKind,
-  countPredicate,
-  forecastTarget,
-  forecastTargetUnit,
-  forecastLookback,
-  compareOffsetHours
-}: {
+  ...comparison
+}: CompareInput & {
   monitorObjId: string | number | null;
   source: SourceFeild;
   metrics: MetricItem[];
@@ -1377,10 +1375,7 @@ export const buildMetricExpressionPreviewPayload = ({
   resultName: string;
   expression: string;
   rows: MetricExpressionRow[];
-  selectedInstance: Pick<
-    InstanceItem,
-    'instance_id' | 'instance_id_values'
-  > | null;
+  selectedInstance: PreviewInstance | null;
   period: number | null;
   periodUnit: string;
   algorithm: string | null;
@@ -1389,51 +1384,37 @@ export const buildMetricExpressionPreviewPayload = ({
   threshold?: ThresholdField[];
   calculationUnit?: string | null;
   thresholdUnit?: string | null;
-  compareMode?: string | null;
-  compareValueKind?: string | null;
-  countPredicate?: { method?: string; value?: number | null } | null;
-  forecastTarget?: number | null;
-  forecastTargetUnit?: string | null;
-  forecastLookback?: { type: string; value: number } | null;
-  compareOffsetHours?: number | null;
-}) => {
-  if (mode === 'multi') {
-    if (!monitorObjId || !selectedInstance) {
-      return null;
-    }
-    const queryCondition = buildMultiQueryCondition({ resultName, rows });
-    rows.forEach((row) => {
-      const carriers = row.source === 'formula' ? row.operands || [] : [row];
-      if (carriers.some((item) => !findMetricForRow(item, metrics))) {
-        throw new Error(METRIC_NOT_READY_MESSAGE);
-      }
-    });
-    return {
-      monitor_object: monitorObjId,
-      query_condition: queryCondition,
-      source,
-      period: {
-        type: periodUnit,
-        value: period || 5
-      },
-      preview: {
-        instance_id: selectedInstance.instance_id,
-        instance_id_values: selectedInstance.instance_id_values,
-        duration_points: 30
-      }
-    };
-  }
-
-  if (!monitorObjId || !selectedInstance || !algorithm) {
+}): PreviewPayload | null => {
+  if (!monitorObjId || !selectedInstance || (mode !== 'multi' && !algorithm)) {
     return null;
   }
-
   const queryCondition = buildMetricExpressionQueryCondition({
     mode,
     resultName,
     expression,
     rows
   });
+  const base = {
+    monitor_object: monitorObjId,
+    query_condition: queryCondition,
+    source,
+    period: { type: periodUnit, value: period || 5 }
+  };
+  const preview = {
+    instance_id: selectedInstance.instance_id,
+    instance_id_values: selectedInstance.instance_id_values,
+    duration_points: 30
+  };
+  if (queryCondition.type === 'multi') {
+    rows.forEach((row) => {
+      const carriers = row.source === 'formula' ? row.operands || [] : [row];
+      if (carriers.some((item) => !findMetricForRow(item, metrics))) {
+        throw new Error(METRIC_NOT_READY_MESSAGE);
+      }
+    });
+    return { ...base, preview };
+  }
+
   const anchorRow = rows[0] || createMetricRow(0);
   const anchorMetric = findMetricForRow(anchorRow, metrics);
 
@@ -1452,7 +1433,6 @@ export const buildMetricExpressionPreviewPayload = ({
     });
   }
 
-  const previewQueryCondition = queryCondition;
   const payloadGroupBy = isFormula
     ? sanitizeGroupBy(anchorRow.groupBy || [])
     : sanitizeGroupBy(groupBy);
@@ -1465,9 +1445,8 @@ export const buildMetricExpressionPreviewPayload = ({
     calculationUnit,
     thresholdUnit
   });
-  const resolvedCompareMode = compareMode || 'absolute';
-  const resolvedCompareKind =
-    resolvedCompareMode === 'absolute' ? '' : compareValueKind || '';
+  const comparisonFields = buildCompareFields({ ...comparison, algorithm }, 'preview');
+  const resolvedCompareKind = comparisonFields.compare_value_kind;
   const previewThresholdUnit =
     resolvedCompareKind === 'percent'
       ? 'percent'
@@ -1476,13 +1455,7 @@ export const buildMetricExpressionPreviewPayload = ({
         : units.thresholdUnit;
 
   return {
-    monitor_object: monitorObjId,
-    query_condition: previewQueryCondition,
-    source,
-    period: {
-      type: periodUnit,
-      value: period || 5
-    },
+    ...base,
     algorithm,
     group_algorithm: payloadGroupAlgorithm,
     group_by: payloadGroupBy,
@@ -1492,49 +1465,7 @@ export const buildMetricExpressionPreviewPayload = ({
     metric_unit: units.metricUnit,
     calculation_unit: units.calculationUnit,
     threshold_unit: previewThresholdUnit,
-    compare_mode: resolvedCompareMode,
-    compare_value_kind: resolvedCompareKind,
-    compare_offset_hours:
-      resolvedCompareMode === 'offset_hours' &&
-      compareOffsetHours != null &&
-      Number.isFinite(compareOffsetHours) &&
-      compareOffsetHours >= 1
-        ? Math.floor(compareOffsetHours)
-        : null,
-    compare_offset_days:
-      (resolvedCompareMode === 'offset_days' ||
-        resolvedCompareMode === 'baseline_days') &&
-      compareOffsetHours != null &&
-      Number.isFinite(compareOffsetHours) &&
-      compareOffsetHours >= 1
-        ? Math.floor(compareOffsetHours)
-        : null,
-    compare_baseline_weeks:
-      resolvedCompareMode === 'baseline_weeks' &&
-      compareOffsetHours != null &&
-      Number.isFinite(compareOffsetHours) &&
-      compareOffsetHours >= 1
-        ? Math.floor(compareOffsetHours)
-        : null,
-    count_predicate:
-      algorithm === 'count_if_over_time' && countPredicate?.method
-        ? {
-          method: countPredicate.method,
-          value: countPredicate.value
-        }
-        : {},
-    forecast_target:
-      resolvedCompareMode === 'timeleft' ? forecastTarget ?? null : null,
-    forecast_target_unit:
-      resolvedCompareMode === 'timeleft' ? forecastTargetUnit || '' : '',
-    forecast_lookback:
-      resolvedCompareMode === 'timeleft'
-        ? forecastLookback || { type: 'hour', value: 1 }
-        : {},
-    preview: {
-      instance_id: selectedInstance.instance_id,
-      instance_id_values: selectedInstance.instance_id_values,
-      duration_points: 30
-    }
+    ...comparisonFields,
+    preview
   };
 };

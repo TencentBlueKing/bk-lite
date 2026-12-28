@@ -1,9 +1,10 @@
 'use client';
 
 import '../register-dashboard-pilot';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useParams } from 'next/navigation';
 import type { ComponentType } from 'react';
 import { loadDashboardComponent } from '@/app/monitor/dashboards/component-loaders';
@@ -19,13 +20,11 @@ export default function ProfessionalDashboardPage() {
 
   useResolveObjectId(params?.objectKey || '');
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setLoadState('loading');
 
     loadDashboardComponent(objectKey)
-      .then((component) => {
-        if (!active) return;
+      .then(guard((component) => {
         if (component) {
           setDashboardComponent(() => component);
           setLoadedObjectKey(objectKey);
@@ -35,17 +34,12 @@ export default function ProfessionalDashboardPage() {
           setLoadedObjectKey('');
           setLoadState('missing');
         }
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setDashboardComponent(null);
         setLoadedObjectKey('');
         setLoadState('missing');
-      });
-
-    return () => {
-      active = false;
-    };
+      }));
   }, [objectKey]);
 
   if (DashboardComponent && loadedObjectKey === objectKey) {
@@ -61,9 +55,9 @@ export default function ProfessionalDashboardPage() {
   }
 
   return (
-    <CompactEmptyState
+    <StandardEmptyState
+      fill
       description="未找到对应的专业仪表盘"
-      className="mx-auto my-[120px]"
     />
   );
 }

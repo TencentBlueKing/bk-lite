@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import { Button, Empty, Input, Select } from 'antd';
+import { Button, Empty, Select } from 'antd';
 import type { TableRowSelection } from 'antd/es/table/interface';
-import { SearchOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import type { BindingSearchHit, BindingSearchPage, ModelOption } from '../binding/model';
 import { bindingModelLabel, bindingSearchMode } from '../binding/model';
@@ -152,6 +152,14 @@ const ResourcePicker = ({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col" data-testid="architecture-resource-picker">
       <div className="mb-3 flex shrink-0 gap-2">
+        <KeywordSearch
+          live
+          allowClear
+          placeholder={t('opsAnalysis.architecture.bindingSearch')}
+          value={keyword}
+          onChange={(event) => changeKeyword(event.target.value)}
+          className="w-60"
+        />
         <Select
           allowClear
           showSearch
@@ -164,13 +172,6 @@ const ResourcePicker = ({
             label: model.model_name,
           }))}
           onChange={(value) => changeModel(value || '')}
-        />
-        <Input
-          allowClear
-          prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-          placeholder={t('opsAnalysis.architecture.bindingSearch')}
-          value={keyword}
-          onChange={(event) => changeKeyword(event.target.value)}
         />
       </div>
       <div className="min-h-0 flex-1" data-testid="architecture-binding-results">

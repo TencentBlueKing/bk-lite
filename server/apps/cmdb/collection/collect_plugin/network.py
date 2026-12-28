@@ -7,7 +7,6 @@ from collections import defaultdict
 
 from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.collect_plugin.topology import build_pipeline_aggregate, parse_aggregate_result
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.constants import NETWORK_INTERFACES_RELATIONS, NETWORK_SN_METRICS, NETWORK_TOPOLOGY_FACTS
 from apps.cmdb.collection.interface_nic_link import (
     _ENSURE_FAILED_STAGE,
@@ -235,11 +234,8 @@ class CollectNetworkMetrics(CollectBase):
 
             value = index_data["value"]
             _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
+            if not self._accept_sample_time(_time):
+                break
 
             index_dict = dict(
                 index_key=metric_name,

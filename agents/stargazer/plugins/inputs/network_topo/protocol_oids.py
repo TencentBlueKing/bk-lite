@@ -20,336 +20,149 @@ def _parse_scalar_index(oid, root_oid):
     return ""
 
 
+_INDEX_PARSERS = {
+    "default": _parse_default_index,
+    "ipaddr": _parse_ipaddr_index,
+    "suffix": _parse_suffix_index,
+    "scalar": _parse_scalar_index,
+}
+
+
+def _oids(group, index_kind, ifindex_type, entries):
+    """同一张表的各列共享索引解析方式和拓扑分组。"""
+    return [
+        {
+            "key": key,
+            "tag": tag,
+            "ifindex_type": ifindex_type,
+            "index_kind": index_kind,
+            "index_parser": _INDEX_PARSERS[ifindex_type],
+            "group": group,
+        }
+        for key, tag in entries
+    ]
+
+
 PROTOCOL_OID_GROUPS = {
     "system": {
-        "oids": [
-            {
-                "key": "1.3.6.1.2.1.1.5",
-                "tag": "System-SysName",
-                "ifindex_type": "scalar",
-                "index_kind": "scalar",
-                "index_parser": _parse_scalar_index,
-                "group": "system",
-            },
-        ],
+        "oids": _oids("system", "scalar", "scalar", [("1.3.6.1.2.1.1.5", "System-SysName")]),
     },
     "arp": {
         "default_confidence": 0.6,
-        "oids": [
-            {
-                "key": "1.3.6.1.2.1.4.22.1.1",
-                "tag": "ARP-IfIndex",
-                "ifindex_type": "ipaddr",
-                "index_kind": "ipaddr",
-                "index_parser": _parse_ipaddr_index,
-                "group": "arp",
-            },
-            {
-                "key": "1.3.6.1.2.1.4.22.1.2",
-                "tag": "ARP-PhysAddress",
-                "ifindex_type": "ipaddr",
-                "index_kind": "ipaddr",
-                "index_parser": _parse_ipaddr_index,
-                "group": "arp",
-            },
-        ],
+        "oids": _oids(
+            "arp",
+            "ipaddr",
+            "ipaddr",
+            [
+                ("1.3.6.1.2.1.4.22.1.1", "ARP-IfIndex"),
+                ("1.3.6.1.2.1.4.22.1.2", "ARP-PhysAddress"),
+            ],
+        ),
     },
     "lldp": {
         "default_confidence": 0.95,
         "oids": [
-            {
-                "key": "1.0.8802.1.1.2.1.3.7.1.2",
-                "tag": "LLDP-LocPortIdSubtype",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_local_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.3.7.1.3",
-                "tag": "LLDP-LocPortId",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_local_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.3.7.1.4",
-                "tag": "LLDP-LocPortDesc",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_local_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.4",
-                "tag": "LLDP-RemChassisIdSubtype",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.5",
-                "tag": "LLDP-RemChassisId",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.6",
-                "tag": "LLDP-RemPortIdSubtype",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.7",
-                "tag": "LLDP-RemPortId",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.8",
-                "tag": "LLDP-RemPortDesc",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_port",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.0.8802.1.1.2.1.4.1.1.9",
-                "tag": "LLDP-RemSysName",
-                "ifindex_type": "suffix",
-                "index_kind": "lldp_remote_system",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
+            *_oids(
+                "neighbors",
+                "lldp_local_port",
+                "suffix",
+                [
+                    ("1.0.8802.1.1.2.1.3.7.1.2", "LLDP-LocPortIdSubtype"),
+                    ("1.0.8802.1.1.2.1.3.7.1.3", "LLDP-LocPortId"),
+                    ("1.0.8802.1.1.2.1.3.7.1.4", "LLDP-LocPortDesc"),
+                ],
+            ),
+            *_oids(
+                "neighbors",
+                "lldp_remote_port",
+                "suffix",
+                [
+                    ("1.0.8802.1.1.2.1.4.1.1.4", "LLDP-RemChassisIdSubtype"),
+                    ("1.0.8802.1.1.2.1.4.1.1.5", "LLDP-RemChassisId"),
+                    ("1.0.8802.1.1.2.1.4.1.1.6", "LLDP-RemPortIdSubtype"),
+                    ("1.0.8802.1.1.2.1.4.1.1.7", "LLDP-RemPortId"),
+                    ("1.0.8802.1.1.2.1.4.1.1.8", "LLDP-RemPortDesc"),
+                ],
+            ),
+            *_oids("neighbors", "lldp_remote_system", "suffix", [("1.0.8802.1.1.2.1.4.1.1.9", "LLDP-RemSysName")]),
         ],
     },
     "cdp": {
         "default_confidence": 0.9,
-        "oids": [
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.3",
-                "tag": "CDP-AddressType",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.4",
-                "tag": "CDP-Address",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.6",
-                "tag": "CDP-DeviceId",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.7",
-                "tag": "CDP-DevicePort",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.8",
-                "tag": "CDP-Platform",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.9.9.23.1.2.1.1.17",
-                "tag": "CDP-SysName",
-                "ifindex_type": "suffix",
-                "index_kind": "cdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-        ],
+        "oids": _oids(
+            "neighbors",
+            "cdp_cache",
+            "suffix",
+            [
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.3", "CDP-AddressType"),
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.4", "CDP-Address"),
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.6", "CDP-DeviceId"),
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.7", "CDP-DevicePort"),
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.8", "CDP-Platform"),
+                ("1.3.6.1.4.1.9.9.23.1.2.1.1.17", "CDP-SysName"),
+            ],
+        ),
     },
     "fdp": {
         "default_confidence": 0.9,
-        "oids": [
-            {
-                "key": "1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.3",
-                "tag": "FDP-DeviceId",
-                "ifindex_type": "suffix",
-                "index_kind": "fdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.6",
-                "tag": "FDP-Version",
-                "ifindex_type": "suffix",
-                "index_kind": "fdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.7",
-                "tag": "FDP-DevicePort",
-                "ifindex_type": "suffix",
-                "index_kind": "fdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.8",
-                "tag": "FDP-Platform",
-                "ifindex_type": "suffix",
-                "index_kind": "fdp_cache",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-        ],
+        "oids": _oids(
+            "neighbors",
+            "fdp_cache",
+            "suffix",
+            [
+                ("1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.3", "FDP-DeviceId"),
+                ("1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.6", "FDP-Version"),
+                ("1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.7", "FDP-DevicePort"),
+                ("1.3.6.1.4.1.1991.1.1.3.20.1.2.1.1.8", "FDP-Platform"),
+            ],
+        ),
     },
     "huawei_ndp": {
         "default_confidence": 0.92,
-        "oids": [
-            {
-                "key": "1.3.6.1.4.1.2011.6.7.5.6.1.1",
-                "tag": "HNDP-RemDeviceId",
-                "ifindex_type": "suffix",
-                "index_kind": "huawei_ndp_neighbor",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.2011.6.7.5.6.1.2",
-                "tag": "HNDP-RemPortName",
-                "ifindex_type": "suffix",
-                "index_kind": "huawei_ndp_neighbor",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-            {
-                "key": "1.3.6.1.4.1.2011.6.7.5.6.1.3",
-                "tag": "HNDP-RemDeviceName",
-                "ifindex_type": "suffix",
-                "index_kind": "huawei_ndp_neighbor",
-                "index_parser": _parse_suffix_index,
-                "group": "neighbors",
-            },
-        ],
+        "oids": _oids(
+            "neighbors",
+            "huawei_ndp_neighbor",
+            "suffix",
+            [
+                ("1.3.6.1.4.1.2011.6.7.5.6.1.1", "HNDP-RemDeviceId"),
+                ("1.3.6.1.4.1.2011.6.7.5.6.1.2", "HNDP-RemPortName"),
+                ("1.3.6.1.4.1.2011.6.7.5.6.1.3", "HNDP-RemDeviceName"),
+            ],
+        ),
     },
     "fdb": {
         "default_confidence": 0.7,
         "oids": [
-            {
-                "key": "1.3.6.1.2.1.17.1.4.1.2",
-                "tag": "BRIDGE-BasePortIfIndex",
-                "ifindex_type": "default",
-                "index_kind": "bridge_port",
-                "index_parser": _parse_default_index,
-                "group": "bridge",
-            },
-            {
-                "key": "1.3.6.1.2.1.17.4.3.1.1",
-                "tag": "FDB-MacAddress",
-                "ifindex_type": "suffix",
-                "index_kind": "mac_address",
-                "index_parser": _parse_suffix_index,
-                "group": "fdb",
-            },
-            {
-                "key": "1.3.6.1.2.1.17.4.3.1.2",
-                "tag": "FDB-Port",
-                "ifindex_type": "suffix",
-                "index_kind": "mac_address",
-                "index_parser": _parse_suffix_index,
-                "group": "fdb",
-            },
-            {
-                "key": "1.3.6.1.2.1.17.4.3.1.3",
-                "tag": "FDB-Status",
-                "ifindex_type": "suffix",
-                "index_kind": "mac_address",
-                "index_parser": _parse_suffix_index,
-                "group": "fdb",
-            },
-            {
-                "key": "1.3.6.1.2.1.17.7.1.2.2.1.2",
-                "tag": "QBRIDGE-FdbPort",
-                "ifindex_type": "suffix",
-                "index_kind": "mac_address",
-                "index_parser": _parse_suffix_index,
-                "group": "fdb",
-            },
-            {
-                "key": "1.3.6.1.2.1.17.7.1.2.2.1.3",
-                "tag": "QBRIDGE-FdbStatus",
-                "ifindex_type": "suffix",
-                "index_kind": "mac_address",
-                "index_parser": _parse_suffix_index,
-                "group": "fdb",
-            },
+            *_oids("bridge", "bridge_port", "default", [("1.3.6.1.2.1.17.1.4.1.2", "BRIDGE-BasePortIfIndex")]),
+            *_oids(
+                "fdb",
+                "mac_address",
+                "suffix",
+                [
+                    ("1.3.6.1.2.1.17.4.3.1.1", "FDB-MacAddress"),
+                    ("1.3.6.1.2.1.17.4.3.1.2", "FDB-Port"),
+                    ("1.3.6.1.2.1.17.4.3.1.3", "FDB-Status"),
+                    ("1.3.6.1.2.1.17.7.1.2.2.1.2", "QBRIDGE-FdbPort"),
+                    ("1.3.6.1.2.1.17.7.1.2.2.1.3", "QBRIDGE-FdbStatus"),
+                ],
+            ),
         ],
     },
     "interface": {
-        "oids": [
-            {
-                "key": "1.3.6.1.2.1.31.1.1.1.1",
-                "tag": "IFXTable-IfName",
-                "ifindex_type": "default",
-                "index_kind": "ifindex",
-                "index_parser": _parse_default_index,
-                "group": "interfaces",
-            },
-            {
-                "key": "1.3.6.1.2.1.2.2.1.2",
-                "tag": "IFTable-IfDescr",
-                "ifindex_type": "default",
-                "index_kind": "ifindex",
-                "index_parser": _parse_default_index,
-                "group": "interfaces",
-            },
-            {
-                "key": "1.3.6.1.2.1.2.2.1.6",
-                "tag": "IFTable-PhysAddress",
-                "ifindex_type": "default",
-                "index_kind": "ifindex",
-                "index_parser": _parse_default_index,
-                "group": "interfaces",
-            },
-            {
-                "key": "1.3.6.1.2.1.31.1.1.1.18",
-                "tag": "IFTable-IfAlias",
-                "ifindex_type": "default",
-                "index_kind": "ifindex",
-                "index_parser": _parse_default_index,
-                "group": "interfaces",
-            },
-        ],
+        "oids": _oids(
+            "interfaces",
+            "ifindex",
+            "default",
+            [
+                ("1.3.6.1.2.1.31.1.1.1.1", "IFXTable-IfName"),
+                ("1.3.6.1.2.1.2.2.1.2", "IFTable-IfDescr"),
+                ("1.3.6.1.2.1.2.2.1.6", "IFTable-PhysAddress"),
+                ("1.3.6.1.2.1.31.1.1.1.18", "IFTable-IfAlias"),
+            ],
+        ),
     },
     "ipaddr": {
-        "oids": [
-            {
-                "key": "1.3.6.1.2.1.4.20.1.1",
-                "tag": "IpAddr-IpAddr",
-                "ifindex_type": "ipaddr",
-                "index_kind": "ipaddr",
-                "index_parser": _parse_ipaddr_index,
-                "group": "ip",
-            },
-        ],
+        "oids": _oids("ip", "ipaddr", "ipaddr", [("1.3.6.1.2.1.4.20.1.1", "IpAddr-IpAddr")]),
     },
 }
 

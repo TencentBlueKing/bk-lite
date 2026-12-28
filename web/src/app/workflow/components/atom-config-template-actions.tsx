@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { FolderOpenOutlined, SaveOutlined } from '@ant-design/icons';
 import { App, Button, Form, Input, Popconfirm, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -12,6 +13,7 @@ import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
 import type { AtomConfigTemplateRecord, PaginatedResponse } from '../lib/types';
 import { WorkflowPermission } from './workflow-permission';
+import KeywordSearch from '@/components/keyword-search';
 
 const API = '/workflow/api/atom-config-templates';
 const PAGE_SIZE = 10;
@@ -132,12 +134,9 @@ export function AtomConfigTemplateActions({
   };
 
   const columns: ColumnsType<AtomConfigTemplateRecord> = [
-    {
-      title: t('workflowOrchestration.editor.configTemplateName', '模板名称'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('workflowOrchestration.editor.configTemplateName', '模板名称'), {
       ellipsis: true,
-    },
+    }),
     {
       title: t('workflowOrchestration.editor.configTemplateUpdatedBy', '更新人'),
       key: 'updated_by',
@@ -145,13 +144,10 @@ export function AtomConfigTemplateActions({
       ellipsis: true,
       render: (_: unknown, template) => template.updated_by || template.created_by || '--',
     },
-    {
-      title: t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    tableColumn('updated_at', t('workflowOrchestration.editor.configTemplateUpdatedAt', '更新时间'), {
       width: 160,
       render: (value: string | null | undefined) => (value ? convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm') : '--'),
-    },
+    }),
     {
       title: t('common.actions', '操作'),
       key: 'actions',
@@ -242,9 +238,9 @@ export function AtomConfigTemplateActions({
         <p className="mb-0 shrink-0 text-[11px] leading-4 text-[var(--color-text-4)]">
           {t('workflowOrchestration.editor.sharedConfigTemplateHint', '当前组织成员共享这些模板；选用后会覆盖当前节点参数。')}
         </p>
-        <Input.Search
+        <KeywordSearch
           allowClear
-          className="w-full shrink-0"
+          className="w-60 shrink-0"
           placeholder={t('workflowOrchestration.editor.searchConfigTemplates', '搜索配置模板')}
           value={query}
           onChange={(event) => setQuery(event.target.value)}

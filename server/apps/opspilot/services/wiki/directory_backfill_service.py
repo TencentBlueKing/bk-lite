@@ -27,13 +27,13 @@ from apps.opspilot.models import (
 from apps.opspilot.services.wiki.directory_readiness_service import KNOWN_PAGE_STATUSES
 from apps.opspilot.services.wiki.generation_service import GenerationServiceError, activate_generation, mark_generation_ready, put_generation_member
 from apps.opspilot.services.wiki.governance_contract import DirectoryMigrationState, advance_migration_state
+from apps.opspilot.services.wiki.structure_projection import snapshot_fingerprint
 from apps.opspilot.services.wiki.structure_service import (
     UNCLASSIFIED_DIRECTORY_KEY,
     UNCLASSIFIED_DIRECTORY_NAME,
     _apply_projection,
     _bootstrap_snapshot,
     _bootstrap_template_nodes,
-    _fingerprint,
 )
 from apps.opspilot.services.wiki.title_service import title_identity_key
 
@@ -233,7 +233,7 @@ def begin_backfill(knowledge_base_id: int, *, operator: str = "") -> BackfillCon
 
     bootstrap_directories = list(WikiDirectory.objects.filter(knowledge_base=locked).order_by("id"))
     snapshot = _bootstrap_snapshot(bootstrap_directories, locked.template_key)
-    fingerprint = _fingerprint(snapshot)
+    fingerprint = snapshot_fingerprint(snapshot)
     revision = WikiStructureRevision.objects.create(
         knowledge_base=locked,
         revision_no=1,

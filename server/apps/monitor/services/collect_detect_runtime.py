@@ -314,12 +314,10 @@ def _connect_status_value(raw_line: str):
     prometheus = _PROMETHEUS_CONNECT_STATUS.match(line)
     if prometheus:
         return _parse_metric_number(prometheus.group(2))
-    split_at = _first_unescaped_space(line)
-    if split_at is None:
+    head, fields = _influx_line_parts(line)
+    if not fields:
         return None
-    head = line[:split_at]
-    fields = _strip_influx_timestamp(line[split_at + 1 :].strip())
-    measurement = _measurement_name(head)
+    measurement = _unescape_influx_token(head, stop_at=",")
     if measurement in _CONNECT_STATUS_NAMES:
         return _connect_field_value(fields)
     if measurement != "prometheus":
@@ -409,52 +407,21 @@ def _is_influx_metric_line(raw_line: str) -> bool:
     line = str(raw_line or "").strip()
     if not line or line.startswith("#"):
         return False
-    split_at = _first_unescaped_space(line)
-    if split_at is None:
+    head, fields = _influx_line_parts(line)
+    if not head or head[0] in {",", "="} or not _unescape_influx_token(head, stop_at=","):
         return False
-    head = line[:split_at]
-    tail = line[split_at + 1 :].strip()
-    if not head or head[0] in {",", "="}:
-        return False
-    if not _measurement_name(head):
-        return False
-    fields = _strip_influx_timestamp(tail)
     return _influx_fields_valid(fields)
 
 
-def _measurement_name(head: str) -> str:
-    chars = []
-    escaped = False
-    for char in head:
-        if escaped:
-            chars.append(char)
-            escaped = False
-            continue
-        if char == "\\":
-            escaped = True
-            continue
-        if char == ",":
-            break
-        chars.append(char)
-    return "".join(chars).strip()
+def _influx_line_parts(line: str):
+    head, _, tail = _split_once_unescaped(line, " ")
+    return head, _strip_influx_timestamp(tail.strip())
 
 
 def _strip_influx_timestamp(tail: str) -> str:
-    last_space = None
-    escaped = False
-    in_quotes = False
-    for index, char in enumerate(tail):
-        if escaped:
-            escaped = False
-            continue
-        if char == "\\":
-            escaped = True
-            continue
-        if char == '"':
-            in_quotes = not in_quotes
-            continue
-        if char == " " and not in_quotes:
-            last_space = index
+    if " " not in tail:
+        return tail
+    last_space = max(_separator_positions(tail, " "), default=None)
     if last_space is None:
         return tail
     maybe_timestamp = tail[last_space + 1 :]
@@ -482,7 +449,7 @@ def _influx_fields_valid(fields: str) -> bool:
     return True
 
 
-def _unescape_influx_token(token: str) -> str:
+def _unescape_influx_token(token: str, *, stop_at=None) -> str:
     chars = []
     escaped = False
     for char in str(token or ""):
@@ -493,73 +460,42 @@ def _unescape_influx_token(token: str) -> str:
         if char == "\\":
             escaped = True
             continue
+        if char == stop_at:
+            break
         chars.append(char)
     return "".join(chars).strip()
 
 
-def _first_unescaped_space(text: str):
-    escaped = False
-    in_quotes = False
+def _separator_positions(text: str, separator: str):
+    """引号内和反斜线后的分隔符属于值。这里不反转义，保留后续键值拆分需要的原文。"""
+    escaped = in_quotes = False
     for index, char in enumerate(text):
         if escaped:
             escaped = False
-            continue
-        if char == "\\":
+        elif char == "\\":
             escaped = True
-            continue
-        if char == '"':
+        elif char == '"':
             in_quotes = not in_quotes
-            continue
-        if char == " " and not in_quotes:
-            return index
-    return None
+        elif char == separator and not in_quotes:
+            yield index
 
 
 def _split_unescaped(text: str, separator: str) -> list:
+    if "\\" not in text and '"' not in text:
+        return text.split(separator)
     parts = []
-    buf = []
-    escaped = False
-    in_quotes = False
-    for char in text:
-        if escaped:
-            buf.append(char)
-            escaped = False
-            continue
-        if char == "\\":
-            buf.append(char)
-            escaped = True
-            continue
-        if char == '"':
-            in_quotes = not in_quotes
-            buf.append(char)
-            continue
-        if char == separator and not in_quotes:
-            parts.append("".join(buf))
-            buf = []
-            continue
-        buf.append(char)
-    parts.append("".join(buf))
+    start = 0
+    for index in _separator_positions(text, separator):
+        parts.append(text[start:index])
+        start = index + 1
+    parts.append(text[start:])
     return parts
 
 
 def _split_once_unescaped(text: str, separator: str):
-    buf = []
-    escaped = False
-    in_quotes = False
-    for index, char in enumerate(text):
-        if escaped:
-            buf.append(char)
-            escaped = False
-            continue
-        if char == "\\":
-            buf.append(char)
-            escaped = True
-            continue
-        if char == '"':
-            in_quotes = not in_quotes
-            buf.append(char)
-            continue
-        if char == separator and not in_quotes:
-            return "".join(buf), separator, text[index + 1 :]
-        buf.append(char)
-    return text, "", ""
+    if "\\" not in text and '"' not in text:
+        return text.partition(separator)
+    index = next(_separator_positions(text, separator), None)
+    if index is None:
+        return text, "", ""
+    return text[:index], separator, text[index + 1 :]

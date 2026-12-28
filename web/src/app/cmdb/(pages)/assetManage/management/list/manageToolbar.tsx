@@ -17,13 +17,13 @@ const ManageToolbar: React.FC<Props> = ({ manageMode, dirty, saving, onEnter, on
   const { t } = useTranslation();
   if (!manageMode) {
     return (
-      <Button onClick={onEnter} className="ml-[8px]">
+      <Button onClick={onEnter}>
         {t('Model.manageLayout') || '排序与可见性'}
       </Button>
     );
   }
   return (
-    <Space className="ml-[8px]">
+    <Space>
       <Button onClick={onCancel} disabled={saving}>
         {t('common.cancel')}
       </Button>

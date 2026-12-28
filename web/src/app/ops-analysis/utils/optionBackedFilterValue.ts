@@ -64,6 +64,7 @@ export const reconcileOptionBackedFilterValue = (
   mode: OptionBackedFilterReconcileMode = 'live',
 ): FilterValue | undefined => {
   if (mode === 'live' && current === null) return undefined;
+  if (options.length === 0) return undefined;
   const source = current === undefined || current === null
     ? (definition.defaultValue ?? null)
     : current;

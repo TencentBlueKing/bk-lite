@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin, Tag, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -50,6 +51,7 @@ const OpenApiDocsPage: React.FC = () => {
   const { fetchOpenApiDocs } = useSettingsApi();
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState('');
+  const [appliedQuery, setAppliedQuery] = useState('');
   const [serviceFilter, setServiceFilter] = useState<string>('all');
   const [methodFilter, setMethodFilter] = useState<string>('ALL');
   const [kindFilter, setKindFilter] = useState<string>('all');
@@ -111,18 +113,18 @@ const OpenApiDocsPage: React.FC = () => {
   const filteredRows = useMemo(
     () =>
       filterOpenApiRows(rows, {
-        query,
+        query: appliedQuery,
         service: serviceFilter,
         method: methodFilter,
         kind: kindFilter,
         serviceLabel,
       }),
-    [rows, query, serviceFilter, methodFilter, kindFilter, t]
+    [rows, appliedQuery, serviceFilter, methodFilter, kindFilter, t]
   );
 
   useEffect(() => {
     setPagination((prev) => ({ ...prev, current: 1, total: filteredRows.length }));
-  }, [filteredRows.length, query, serviceFilter, methodFilter, kindFilter]);
+  }, [filteredRows.length, appliedQuery, serviceFilter, methodFilter, kindFilter]);
 
   const pagedRows = useMemo(() => {
     const start = (pagination.current - 1) * pagination.pageSize;
@@ -146,6 +148,7 @@ const OpenApiDocsPage: React.FC = () => {
 
   const handleResetFilters = () => {
     setQuery('');
+    setAppliedQuery('');
     setServiceFilter('all');
     setMethodFilter('ALL');
     setKindFilter('all');
@@ -221,13 +224,10 @@ const OpenApiDocsPage: React.FC = () => {
   };
 
   const hasActiveFilters =
-    Boolean(query) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
+    Boolean(appliedQuery) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
 
   const columns: ColumnsType<OpenAPIDocRow> = [
-    {
-      title: t('system.settings.openapiDocs.method'),
-      dataIndex: 'method',
-      key: 'method',
+    tableColumn('method', t('system.settings.openapiDocs.method'), {
       width: 80,
       render: (method: string, row) => (
         <div className="relative flex items-center pl-1">
@@ -237,11 +237,8 @@ const OpenApiDocsPage: React.FC = () => {
           {renderMethodBadge(method, row.kind)}
         </div>
       ),
-    },
-    {
-      title: t('system.settings.openapiDocs.path'),
-      dataIndex: 'path',
-      key: 'path',
+    }),
+    tableColumn('path', t('system.settings.openapiDocs.path'), {
       width: 220,
       ellipsis: { showTitle: false },
       render: (path: string) => {
@@ -264,11 +261,8 @@ const OpenApiDocsPage: React.FC = () => {
           </div>
         );
       },
-    },
-    {
-      title: t('system.settings.openapiDocs.service'),
-      dataIndex: 'service',
-      key: 'service',
+    }),
+    tableColumn('service', t('system.settings.openapiDocs.service'), {
       width: 112,
       ellipsis: { showTitle: false },
       render: (service: string) => (
@@ -278,11 +272,8 @@ const OpenApiDocsPage: React.FC = () => {
           getPopupContainer={() => document.body}
         />
       ),
-    },
-    {
-      title: t('system.settings.openapiDocs.summary'),
-      dataIndex: 'summary',
-      key: 'summary',
+    }),
+    tableColumn('summary', t('system.settings.openapiDocs.summary'), {
       width: 400,
       ellipsis: { showTitle: false },
       render: (summary: string, row) => {
@@ -310,7 +301,7 @@ const OpenApiDocsPage: React.FC = () => {
           />
         );
       },
-    },
+    }),
   ];
 
   return (
@@ -326,6 +317,10 @@ const OpenApiDocsPage: React.FC = () => {
         <OpenApiDocsToolbar
           query={query}
           onQueryChange={setQuery}
+          onSearch={(value) => {
+            setQuery(value);
+            setAppliedQuery(value);
+          }}
           serviceFilter={serviceFilter}
           onServiceFilterChange={setServiceFilter}
           methodFilter={methodFilter}

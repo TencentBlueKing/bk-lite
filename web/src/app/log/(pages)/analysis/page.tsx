@@ -8,17 +8,19 @@ import React, {
   useCallback
 } from 'react';
 import Dashboard, { DashboardRef } from './dashBoard';
-import { Input, Spin } from 'antd';
+import { Alert, Button, Spin } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useBuildInDashBoards } from '../../hooks/analysis';
 import useApiClient from '@/utils/request';
 import useLogApi from '@/app/log/api/integration';
-import { useCollectTypeInfo } from '@/app/log/hooks/integration/common/getCollectTypeConfig';
-import ResizableSidebar from '@/components/resizable-sidebar';
+import { getCollectorIcon } from '@/app/log/hooks/integration/collectors/catalog';
+import ResizableSidebar, { SidebarToolbar } from '@/components/resizable-sidebar';
 import { TreeItem } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
 import { useTranslation } from '@/utils/i18n';
+import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import CompactEmptyState from '@/components/compact-empty-state';
 
-const { Search } = Input;
 
 /** 扁平列表项 */
 interface FlatItem {
@@ -43,7 +45,6 @@ const Analysis: React.FC = () => {
   const menuItems = useBuildInDashBoards();
   const { isLoading } = useApiClient();
   const { getCollectTypes, getDisplayCategoryEnum } = useLogApi();
-  const { getIcon } = useCollectTypeInfo();
   const dashboardRef = useRef<DashboardRef>(null);
   const [dashboardId, setDashboardId] = useState<string>('');
   const [dashboardCollectTypeIdMap, setDashboardCollectTypeIdMap] = useState<
@@ -57,7 +58,10 @@ const Analysis: React.FC = () => {
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [flatList, setFlatList] = useState<FlatItem[]>([]);
   const [searchValue, setSearchValue] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [treeLoading, setTreeLoading] = useState<boolean>(true);
+  const [treeLoadError, setTreeLoadError] = useState(false);
+  const [treeReloadKey, setTreeReloadKey] = useState(0);
 
   const selectedDashboard = useMemo(() => {
     return menuItems.find((item) => item.id === dashboardId) || null;
@@ -105,7 +109,7 @@ const Analysis: React.FC = () => {
           flat.push({
             key: String(dashboard.id),
             title: nodeLabel,
-            icon: getIcon(item.name, item.collector)
+            icon: getCollectorIcon(item.name, item.collector)
           });
           if (!acc[category]) {
             acc[category] = {
@@ -147,7 +151,7 @@ const Analysis: React.FC = () => {
         .filter((cat) => groupedData[cat.id])
         .map((cat) => groupedData[cat.id]);
     },
-    [dashboardMap, getIcon]
+    [dashboardMap]
   );
 
   useEffect(() => {
@@ -155,17 +159,22 @@ const Analysis: React.FC = () => {
     const fetchTreeData = async () => {
       try {
         setTreeLoading(true);
+        setTreeLoadError(false);
         const [collectTypes, categoryEnum] = await Promise.all([
           getCollectTypes(),
           getDisplayCategoryEnum()
         ]);
         setTreeData(buildTreeData(collectTypes || [], categoryEnum || []));
+      } catch {
+        setTreeLoadError(true);
+        setTreeData([]);
+        setFlatList([]);
       } finally {
         setTreeLoading(false);
       }
     };
     fetchTreeData();
-  }, [isLoading]);
+  }, [isLoading, treeReloadKey]);
 
   useEffect(() => {
     setSelectedCollectTypeId(dashboardCollectTypeIdMap[dashboardId] || null);
@@ -195,7 +204,7 @@ const Analysis: React.FC = () => {
   };
 
   return (
-    <div className="flex w-full h-[calc(100vh-90px)] relative rounded-lg">
+    <div className="flex w-full h-[calc(100vh-82px)] relative rounded-lg">
       <ResizableSidebar
         storageKey="log.analysis.sidebar.width"
         collapseStorageKey="log.analysis.sidebarCollapsed"
@@ -203,37 +212,59 @@ const Analysis: React.FC = () => {
         minWidth={140}
         maxWidth={320}
       >
-        <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)]">
-          <div className="flex-shrink-0 px-2 pb-2 pt-4">
-            <Search
-              placeholder={t('common.searchPlaceHolder', '搜索...')}
+        <div className="flex h-full flex-col overflow-hidden bg-[var(--color-bg-1)] pt-4 pb-3 pl-3">
+          <SidebarToolbar className="mb-3 shrink-0">
+            <KeywordSearch
+              size="small"
+              className="w-full"
+              placeholder={t('common.search')}
               value={searchValue}
               onChange={(e) => setSearchValue(e.target.value)}
+              onSearch={(value) => {
+                setSearchValue(value);
+                setAppliedSearch(value);
+              }}
               allowClear
             />
-          </div>
-          <div className="flex-1 overflow-x-hidden overflow-y-auto px-1 pb-2">
+          </SidebarToolbar>
+          <div className="flex-1 overflow-x-hidden overflow-y-auto pr-2">
+            {treeLoadError ? (
+              <Alert
+                className="mx-2"
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => setTreeReloadKey((value) => value + 1)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
             <Spin spinning={treeLoading}>
-              {flatList
-                .filter((item) =>
-                  searchValue
+              {(() => {
+                const visibleItems = flatList.filter((item) =>
+                  appliedSearch
                     ? item.title
                       .toLowerCase()
-                      .includes(searchValue.toLowerCase())
+                      .includes(appliedSearch.toLowerCase())
                     : true
-                )
-                .map((item) => {
+                );
+                if (!visibleItems.length) {
+                  return <CompactEmptyState description={t('common.noData')} />;
+                }
+                return visibleItems.map((item) => {
                   const isSelected = item.key === dashboardId;
                   return (
                     <div
                       key={item.key}
                       onClick={() => handleNodeSelect(item.key)}
                       className={`
-                          flex items-center gap-2 px-2 py-2 rounded-lg cursor-pointer
+                          flex items-center gap-2 px-2 py-1 rounded-lg cursor-pointer
                           transition-colors duration-150 mb-0.5
                           ${
                             isSelected
-                              ? 'bg-[var(--color-fill-2)] text-[var(--color-primary-6)]'
+                              ? 'bg-[var(--color-fill-2)] font-medium text-[var(--color-primary-6)]'
                               : 'text-[var(--color-text-1)] hover:bg-[var(--color-fill-1)]'
                           }
                         `}
@@ -253,16 +284,16 @@ const Analysis: React.FC = () => {
                           }}
                         />
                       </span>
-                      <span
-                        className="min-w-0 break-words text-xs leading-tight"
-                        style={{ wordBreak: 'break-all' }}
-                      >
-                        {item.title}
-                      </span>
+                      <EllipsisWithTooltip
+                        className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap text-[14px] leading-5"
+                        text={item.title}
+                      />
                     </div>
                   );
-                })}
+                });
+              })()}
             </Spin>
+            )}
           </div>
         </div>
       </ResizableSidebar>

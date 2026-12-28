@@ -7,18 +7,20 @@ import os
 import re
 import secrets
 import stat
-import unicodedata
 import uuid
 import zipfile
+from contextlib import contextmanager, nullcontext
 from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import timedelta
+from functools import cache
 from pathlib import PurePosixPath
 
 from django.db import transaction
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs, pick_items
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, PageVersion, WikiGeneration, WikiImportPreflight, WikiKnowledgeBase
 from apps.opspilot.services.wiki.build_generation_service import (
     begin_build_generation,
@@ -29,9 +31,9 @@ from apps.opspilot.services.wiki.build_generation_service import (
 from apps.opspilot.services.wiki.build_service import _invoke_llm
 from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_page_directory
 from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
-from apps.opspilot.services.wiki.markdown_import_service import parse_markdown_document
+from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError
 from apps.opspilot.services.wiki.material_build_queue_service import kb_has_user_build_in_progress
 from apps.opspilot.services.wiki.okf_import_service import (
     OkfParseError,
@@ -44,6 +46,7 @@ from apps.opspilot.services.wiki.okf_import_service import (
     plan_okf_images,
     prepare_okf_documents,
     read_okf_version,
+    retained_okf_images,
     strip_bundle_root,
 )
 from apps.opspilot.services.wiki.parsed_media_service import (
@@ -69,27 +72,10 @@ MAX_COMPRESSION_RATIO = 1000
 # 大包二次上传需要时间，但不能无限有效。
 TOKEN_TTL_MINUTES = 120
 _MARKDOWN_SUFFIXES = {".md", ".markdown"}
-_ERROR_DETAIL_TEXT_LIMIT = 160
 
 
-class MarkdownImportGovernanceError(Exception):
-    def __init__(self, code, message, *, status_code=422, retryable=False, details=None):
-        self.code = str(code)
-        self.status_code = int(status_code)
-        self.retryable = bool(retryable)
-        self.details = dict(details or {})
-        super().__init__(message)
-
-
-def _bounded_text_details(field, value):
-    text = "" if value is None else str(value)
-    bounded_text = "".join("\ufffd" if unicodedata.category(character) == "Cs" else character for character in text[:_ERROR_DETAIL_TEXT_LIMIT])
-    return {
-        field: bounded_text,
-        f"{field}_length": len(text),
-        f"{field}_sha256": hashlib.sha256(text.encode("utf-8", errors="surrogatepass")).hexdigest(),
-        f"{field}_truncated": len(text) > _ERROR_DETAIL_TEXT_LIMIT,
-    }
+class MarkdownImportGovernanceError(WikiGovernanceError):
+    """Markdown 导入预检或执行失败。"""
 
 
 @dataclass(frozen=True)
@@ -153,23 +139,6 @@ def _decode_utf8(payload, path):
         ) from error
 
 
-def _document(path, payload, *, metadata=None):
-    text = _decode_utf8(payload, path)
-    parsed = parse_markdown_document(path, text)
-    metadata = dict(metadata or {})
-    return {
-        "archive_path": path,
-        "title": parsed.title,
-        "page_type": parsed.page_type,
-        "tags": parsed.tags,
-        "body": parsed.body,
-        "original_id": parsed.original_id,
-        "directory_key": metadata.get("directory_key") or "",
-        "directory_assignment_mode": metadata.get("directory_assignment_mode") or "auto",
-        "content_sha256": hashlib.sha256(payload).hexdigest(),
-    }
-
-
 def _okf_document(path, payload):
     try:
         text = _decode_utf8(payload, path)
@@ -188,13 +157,7 @@ def _okf_document(path, payload):
         "directory_key": "",
         "directory_assignment_mode": "auto",
         "content_sha256": hashlib.sha256(payload).hexdigest(),
-        "concept_id": parsed["concept_id"],
-        "okf_original_title": parsed["okf_original_title"],
-        "okf_type": parsed["okf_type"],
-        "description": parsed["description"],
-        "verified": parsed["verified"],
-        "okf_status": parsed["okf_status"],
-        "okf_frontmatter": parsed["okf_frontmatter"],
+        **pick_items(parsed, "concept_id", "okf_original_title", "okf_type", "description", "verified", "okf_status", "okf_frontmatter"),
     }
 
 
@@ -224,11 +187,9 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
     skipped_details = []
     documents = []
     okf_version = ""
-    extra_skipped = 0
     for path, payload in sorted(payloads.items()):
         relative = strip_bundle_root(path, bundle_root)
         if not relative or PurePosixPath(relative).suffix.casefold() not in _MARKDOWN_SUFFIXES:
-            extra_skipped += 1
             continue
         if is_reserved_okf_path(relative):
             if PurePosixPath(relative).as_posix() == "index.md":
@@ -238,16 +199,13 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
                     if error.code != "archive_text_not_utf8":
                         raise
                     skipped_details.append({"path": relative, "reason": "not_utf8"})
-                    extra_skipped += 1
                     continue
             skipped_details.append({"path": relative, "reason": "reserved"})
-            extra_skipped += 1
             continue
         try:
             documents.append(_okf_document(relative, payload))
         except OkfParseError as error:
             skipped_details.append({"path": relative, "reason": error.reason})
-            extra_skipped += 1
     if not documents:
         raise _okf_no_concepts_error(skipped_details)
     return InspectedArchive(
@@ -255,7 +213,7 @@ def _inspect_okf_archive(payloads, skipped, archive_sha256, member_paths):
         documents=tuple(documents),
         manifest={},
         structure={},
-        skipped_entries=skipped + extra_skipped,
+        skipped_entries=skipped + len(payloads) - len(documents),
         archive_sha256=archive_sha256,
         bundle_root=bundle_root,
         import_layer_name=import_layer_name(bundle_root),
@@ -293,10 +251,19 @@ def _ensure_okf_prepared(knowledge_base, inspected):
     )
 
 
-def _okf_zip_member_index(content, bundle_root):
-    lookup = {}
-    archive = zipfile.ZipFile(io.BytesIO(content))
-    with archive:
+def _missing_images_error(missing):
+    return MarkdownImportGovernanceError(
+        "okf_images_missing",
+        "OKF 归档中有正文引用了缺失或无效的本地图片",
+        details=bound_okf_image_missing(missing),
+    )
+
+
+@contextmanager
+def _okf_image_reader(content, bundle_root, *, required=False):
+    """预检允许按页报告缺图。上传只读已通过预检的清单，任一缺图立即失败。"""
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        lookup = {}
         for info in archive.infolist():
             if info.is_dir():
                 continue
@@ -304,91 +271,62 @@ def _okf_zip_member_index(content, bundle_root):
             relative = strip_bundle_root(name, bundle_root)
             if relative:
                 lookup[relative.casefold()] = info.filename
-    return lookup
+
+        def read_member(relative):
+            name = lookup.get(str(relative or "").replace("\\", "/").casefold())
+            if name:
+                try:
+                    return archive.read(name)
+                except KeyError:
+                    if required:
+                        raise
+            if required:
+                raise _missing_images_error([{"archive_path": "", "image_path": relative, "reason": "not_found"}])
+            return None
+
+        yield read_member
 
 
 def _attach_okf_images(knowledge_base, inspected, content):
     if inspected.archive_kind != "okf":
         return inspected
-    member_index = _okf_zip_member_index(content, inspected.bundle_root)
-    archive = zipfile.ZipFile(io.BytesIO(content))
+    with _okf_image_reader(content, inspected.bundle_root) as read_member:
+        documents, images, uploads, missing = plan_okf_images(inspected.documents, knowledge_base_id=knowledge_base.pk, read_member=read_member)
 
-    def read_member(relative):
-        zip_name = member_index.get(str(relative or "").replace("\\", "/").casefold())
-        if not zip_name:
-            return None
-        try:
-            payload = archive.read(zip_name)
-        except KeyError:
-            return None
-        return payload
-
-    with archive:
-        documents, image_stats, uploads, missing = plan_okf_images(
-            inspected.documents,
-            knowledge_base_id=knowledge_base.pk,
-            read_member=read_member,
-        )
-    if not missing:
-        stats = dict(inspected.okf_stats or {})
-        stats["images"] = image_stats
-        return replace(
-            inspected,
-            documents=tuple(documents),
-            okf_stats=stats,
-            okf_image_uploads=tuple(uploads),
-        )
-    bad_paths = {item["archive_path"] for item in missing if item.get("archive_path")}
-    kept = [document for document in documents if document["archive_path"] not in bad_paths]
-    if not kept:
-        raise MarkdownImportGovernanceError(
-            "okf_images_missing",
-            "OKF 归档中有正文引用了缺失或无效的本地图片",
-            details=bound_okf_image_missing(missing),
-        )
-    kept_uploads = [item for item in uploads if any(item["locator"] in (document.get("body") or "") for document in kept)]
-    skipped = [dict(item) for item in inspected.skipped_details]
-    skipped.extend({"path": path, "reason": "images_missing"} for path in sorted(bad_paths))
-    stats = dict(inspected.okf_stats or {})
-    stats["images"] = {
-        "count": len(kept_uploads),
-        "bytes": sum(item.get("bytes") or 0 for item in kept_uploads),
-        "pages": sum(1 for document in kept if any(item["locator"] in (document.get("body") or "") for item in kept_uploads)),
-        "html_unchecked": image_stats.get("html_unchecked") or 0,
-    }
-    stats["skipped"] = skipped
+    stats = dict(inspected.okf_stats or {}, images=images)
+    skipped = inspected.skipped_details
+    skipped_count = inspected.skipped_entries
+    if missing:
+        bad_paths = {item["archive_path"] for item in missing if item.get("archive_path")}
+        documents = [document for document in documents if document["archive_path"] not in bad_paths]
+        if not documents:
+            raise _missing_images_error(missing)
+        uploads, stats["images"] = retained_okf_images(documents, uploads, images.get("html_unchecked") or 0)
+        skipped = [dict(item) for item in skipped]
+        skipped.extend({"path": path, "reason": "images_missing"} for path in sorted(bad_paths))
+        skipped_count += len(bad_paths)
+        stats["skipped"] = skipped
     return replace(
         inspected,
-        documents=tuple(kept),
+        documents=tuple(documents),
         skipped_details=tuple(skipped),
-        skipped_entries=inspected.skipped_entries + len(bad_paths),
+        skipped_entries=skipped_count,
         okf_stats=stats,
-        okf_image_uploads=tuple(kept_uploads),
+        okf_image_uploads=tuple(uploads),
     )
 
 
 def _upload_okf_page_images(knowledge_base, inspected, archive_content):
-    uploads = list(inspected.okf_image_uploads or ())
-    if not uploads:
+    if not inspected.okf_image_uploads:
         return []
-    member_index = _okf_zip_member_index(archive_content or b"", inspected.bundle_root)
     created = []
-    archive = zipfile.ZipFile(io.BytesIO(archive_content or b""))
     try:
-        with archive:
-            for item in uploads:
-                relative = item["relative"]
-                zip_name = member_index.get(str(relative).replace("\\", "/").casefold())
-                if not zip_name:
-                    raise MarkdownImportGovernanceError(
-                        "okf_images_missing",
-                        "OKF 归档中有正文引用了缺失或无效的本地图片",
-                        details=bound_okf_image_missing([{"archive_path": "", "image_path": relative, "reason": "not_found"}]),
-                    )
-                payload = archive.read(zip_name)
-                _locator, was_new = save_page_media_bytes(knowledge_base.pk, payload, item["content_type"])
+        with _okf_image_reader(archive_content or b"", inspected.bundle_root, required=True) as read_member:
+            for item in inspected.okf_image_uploads:
+                payload = read_member(item["relative"])
+                locator, was_new = save_page_media_bytes(knowledge_base.pk, payload, item["content_type"])
                 if was_new:
-                    created.append(_locator)
+                    created.append(locator)
         return created
     except Exception:
         for locator in created:
@@ -410,14 +348,7 @@ def _gc_okf_page_media(knowledge_base, released_locators):
             delete_media_locator(locator)
 
 
-def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C901
-    if not is_okf_import_format(import_format):
-        raise MarkdownImportGovernanceError(
-            "import_format_unsupported",
-            "批量知识导入仅支持 OKF",
-            status_code=400,
-            details={"import_format": str(import_format or "")},
-        )
+def _archive_bytes(content):
     if not isinstance(content, (bytes, bytearray)):
         raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
     content = bytes(content)
@@ -433,6 +364,18 @@ def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C
             f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
             details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
         )
+    return content
+
+
+def inspect_markdown_archive(content, filename="", import_format=""):  # noqa: C901
+    if not is_okf_import_format(import_format):
+        raise MarkdownImportGovernanceError(
+            "import_format_unsupported",
+            "批量知识导入仅支持 OKF",
+            status_code=400,
+            details={"import_format": str(import_format or "")},
+        )
+    content = _archive_bytes(content)
     archive_sha256 = hashlib.sha256(content).hexdigest()
     suffix = PurePosixPath(filename or "").suffix.casefold()
     if suffix != ".zip":
@@ -500,19 +443,14 @@ def _folder_path(document):
     return "" if parent == "." else parent
 
 
-def _path_suggestion(knowledge_base, document, options):
-    explicit_id = options.get("target_directory_id")
-    if explicit_id:
-        directory = knowledge_base.directories.filter(pk=explicit_id).first()
-        return directory.key if directory is not None else None
-    mappings = options.get("path_mappings") or {}
-    folder = _folder_path(document)
-    value = mappings.get(folder)
+def _path_suggestion(document, options, directory_key):
+    if options.get("target_directory_id"):
+        return directory_key()
+    value = (options.get("path_mappings") or {}).get(_folder_path(document))
     if value is None:
         return document.get("directory_key") or None
     if type(value) is int:
-        directory = knowledge_base.directories.filter(pk=value).first()
-        return directory.key if directory is not None else None
+        return directory_key(value)
     return str(value or "").strip() or None
 
 
@@ -529,9 +467,11 @@ def _reject_structure_restore(options):
         )
 
 
-def _drop_retired_import_options(options):
+def _import_options(options, filename):
     cleaned = dict(options or {})
     cleaned.pop("path_mappings", None)
+    if filename and not cleaned.get("filename"):
+        cleaned["filename"] = filename
     return cleaned
 
 
@@ -571,56 +511,107 @@ def _folder_parent_token(parent):
     return ("new", parent.get("client_ref"))
 
 
-def _anchor_from_sibling(hit):
-    if "id" in hit:
-        return {"id": hit["id"], "key": hit["key"]}
-    return {"client_ref": hit["client_ref"]}
+class _ImportFolderTree:
+    """本次导入共享的兄弟目录索引。已有节点以 id、新建节点以 client_ref 为锚点。"""
+
+    def __init__(self, directories):
+        self.nodes = [{"kind": "existing", **node} for node in directories]
+        self.existing = {node["id"]: node for node in self.nodes}
+        self.depths = {}
+        self.children = {}
+        self.created = []
+        for node in self.nodes:
+            if node.get("status") != "active" or node.get("key") == MATERIALS_ROOT_KEY:
+                continue
+            parent = node.get("parent")
+            parent_token = ("existing", parent["id"]) if parent else None
+            self.children[parent_token, normalize_folder_name(node["name"])] = {"id": node["id"], "key": node["key"]}
+
+    def _depth(self, parent):
+        if parent is None:
+            return 0
+        if "client_ref" in parent:
+            return self.depths[parent["client_ref"]]
+        visited = set()
+        while parent is not None:
+            directory_id = parent["id"]
+            if directory_id in visited:
+                raise MarkdownImportGovernanceError("directory_cycle", "现有目录父链存在循环", details={"directory_id": directory_id})
+            visited.add(directory_id)
+            if directory_id not in self.existing:
+                raise MarkdownImportGovernanceError("directory_parent_missing", "现有目录父链不完整", details={"directory_id": directory_id})
+            parent = self.existing[directory_id].get("parent")
+        return len(visited)
+
+    def ensure_child(self, parent, name, folder_path):
+        display_name = import_folder_display_name(name, parent_is_root=parent is None)
+        key = (_folder_parent_token(parent), normalize_folder_name(display_name))
+        if key in self.children:
+            return self.children[key]
+
+        client_ref = _folder_client_ref(folder_path)
+        depth = self._depth(parent) + 1
+        if depth > 8:
+            raise MarkdownImportGovernanceError(
+                "directory_depth_exceeded",
+                "从文件夹创建目录后将超过最大深度 8",
+                details={"folder": folder_path, "depth": depth},
+            )
+        node = {
+            "kind": "new",
+            "client_ref": client_ref,
+            "name": display_name,
+            "description": f"由 OKF 归档文件夹 {folder_path} 创建",
+            "order": len(self.nodes),
+            "rules": {"allowed_page_types": [], "default_for_page_types": []},
+            "parent": deepcopy(parent),
+        }
+        self.nodes.append(node)
+        self.depths[client_ref] = depth
+        self.created.append({"folder_path": folder_path, "client_ref": client_ref, "name": display_name})
+        anchor = {"client_ref": client_ref}
+        self.children[key] = anchor
+        return anchor
+
+    def align_path(self, parent, parts):
+        for depth, name in enumerate(parts, start=1):
+            # 合并到知识根时先匹配已有普通知识目录，再考虑保留名「来源」的改名规则。
+            if parent is None and (existing := self.children.get((None, normalize_folder_name(name)))):
+                parent = existing
+            else:
+                parent = self.ensure_child(parent, name, "/".join(parts[:depth]))
+        return parent
 
 
 def _binding_from_anchor(anchor):
-    if "id" in anchor:
-        return {"kind": "existing", "id": anchor["id"], "key": anchor["key"]}
-    return {"kind": "new", "client_ref": anchor["client_ref"]}
+    return {"kind": "existing" if "id" in anchor else "new", **anchor}
 
 
-def _walk_named_folder_children(names, start_parent, sibling_names):
-    parent = start_parent
-    matched = 0
-    for name in names:
-        hit = sibling_names.get((_folder_parent_token(parent), normalize_folder_name(name)))
-        if hit is None:
-            break
-        parent = _anchor_from_sibling(hit)
-        matched += 1
-    return matched, parent
-
-
-def _okf_has_loose_pages(inspected):
-    return any(len(PurePosixPath(document["archive_path"]).parts) == 1 for document in inspected.documents)
-
-
-def _okf_first_level_folders(inspected):
-    folders = []
-    seen = set()
+def _import_folder_paths(inspected, *, explicit_target):
+    folders = set()
+    roots = {}
+    loose = False
     for document in inspected.documents:
-        parts = PurePosixPath(document["archive_path"]).parts
+        path = PurePosixPath(document["archive_path"])
+        parts = path.parts
         if len(parts) < 2:
+            loose = True
             continue
-        name = parts[0]
-        identity = normalize_folder_name(name)
-        if identity in seen:
-            continue
-        seen.add(identity)
-        folders.append(name)
-    return folders
+        if explicit_target:
+            # 手选目标时，所有中间层也要写入绑定表。
+            for end in range(1, len(parts)):
+                folders.add(PurePosixPath(*parts[:end]).as_posix())
+        else:
+            folders.add(path.parent.as_posix())
+            roots.setdefault(normalize_folder_name(parts[0]), parts[0])
 
-
-def _okf_alignment_mode(inspected):
-    if _okf_has_loose_pages(inspected):
-        return "new_root"
-    if any(match_frozen_knowledge_root_name(name) for name in _okf_first_level_folders(inspected)):
-        return "merge"
-    return "new_root"
+    reports = []
+    if not explicit_target and not loose and any(match_frozen_knowledge_root_name(name) for name in roots.values()):
+        for name in roots.values():
+            spec = match_frozen_knowledge_root_name(name)
+            target = spec["name"] if spec else import_folder_display_name(name, parent_is_root=True)
+            reports.append({"folder": name, "action": "merge" if spec else "create", "target": target})
+    return folders, reports
 
 
 def _okf_layer_display_name(inspected, options):
@@ -632,27 +623,7 @@ def _okf_layer_display_name(inspected, options):
     return stem or "imported"
 
 
-def _align_okf_folder_parts(parts, sibling_names, root_parent, *, mode):
-    if mode == "new_root":
-        if not parts:
-            return root_parent, ()
-        matched, parent = _walk_named_folder_children(parts, root_parent, sibling_names)
-        return parent, parts[matched:]
-    if not parts:
-        return None, ()
-    spec = match_frozen_knowledge_root_name(parts[0])
-    if spec is not None:
-        hit = sibling_names.get((None, normalize_folder_name(spec["name"])))
-        if hit is None:
-            return None, parts
-        start = _anchor_from_sibling(hit)
-        matched, parent = _walk_named_folder_children(parts[1:], start, sibling_names)
-        return parent, parts[1 + matched :]
-    matched, parent = _walk_named_folder_children(parts, None, sibling_names)
-    return parent, parts[matched:]
-
-
-def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
+def _folder_structure_plan(knowledge_base, inspected, options):
     if inspected.archive_kind != "okf":
         raise MarkdownImportGovernanceError(
             "folder_structure_requires_okf",
@@ -668,175 +639,32 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
         )
 
     snapshot = deepcopy(revision.structure_snapshot or {})
-    existing_nodes = []
-    existing_by_id = {}
-    for raw in snapshot.get("directories") or []:
-        node = {"kind": "existing", **deepcopy(raw)}
-        existing_nodes.append(node)
-        existing_by_id[node["id"]] = node
-
-    target = _resolve_existing_directory(
-        knowledge_base,
-        options.get("target_directory_id"),
-        field="target_directory_id",
-    )
-    if target is not None:
-        root_parent = {"id": target.pk, "key": target.key}
-    else:
-        root_parent = None
-    path_mappings = {}
-    folders = set()
-    for document in inspected.documents:
-        folder = _folder_path(document)
-        if not folder:
-            continue
-        parts = PurePosixPath(folder).parts
-        for index in range(1, len(parts) + 1):
-            folders.add(PurePosixPath(*parts[:index]).as_posix())
-
-    def existing_depth(directory_id, visiting=None):
-        visiting = set(visiting or ())
-        if directory_id in visiting:
-            raise MarkdownImportGovernanceError(
-                "directory_cycle",
-                "现有目录父链存在循环",
-                details={"directory_id": directory_id},
-            )
-        visiting.add(directory_id)
-        node = existing_by_id.get(directory_id)
-        if node is None:
-            raise MarkdownImportGovernanceError(
-                "directory_parent_missing",
-                "现有目录父链不完整",
-                details={"directory_id": directory_id},
-            )
-        parent = node.get("parent")
-        return 1 if parent is None else existing_depth(parent["id"], visiting) + 1
-
-    anchors = {}
+    tree = _ImportFolderTree(snapshot.get("directories") or [])
+    target = _resolve_existing_directory(knowledge_base, options.get("target_directory_id"), field="target_directory_id")
+    folders, alignment_reports = _import_folder_paths(inspected, explicit_target=target is not None)
     directory_bindings = {}
-    new_nodes = []
-    new_depths = {}
-    sibling_names = {}
-    for node in existing_nodes:
-        if node.get("status") != "active":
-            continue
-        if node.get("key") == MATERIALS_ROOT_KEY:
-            continue
-        parent = node.get("parent")
-        parent_token = ("existing", parent["id"]) if parent else None
-        sibling_names[(parent_token, normalize_folder_name(node["name"]))] = {
-            "id": node["id"],
-            "key": node["key"],
-        }
+    if target is not None:
+        alignment_mode = ""
+        root_parent = {"id": target.pk, "key": target.key}
+    elif alignment_reports:
+        alignment_mode = "merge"
+        root_parent = None
+    else:
+        alignment_mode = "new_root"
+        layer_name = _okf_layer_display_name(inspected, options)
+        root_parent = tree.ensure_child(None, layer_name, layer_name)
+        alignment_reports.append({"folder": "", "action": "new_root", "target": layer_name})
+        directory_bindings[""] = _binding_from_anchor(root_parent)
 
-    okf_align_structure = target is None
-    alignment_mode = _okf_alignment_mode(inspected) if okf_align_structure else ""
-    alignment_reports = []
-    created_reports = []
-
-    def ensure_child(parent, name, folder_path):
-        display_name = import_folder_display_name(name, parent_is_root=parent is None)
-        parent_token = _folder_parent_token(parent)
-        collision = sibling_names.get((parent_token, normalize_folder_name(display_name)))
-        if collision is not None:
-            return _anchor_from_sibling(collision)
-        client_ref = _folder_client_ref(folder_path)
-        if parent is None:
-            depth = 1
-        elif "id" in parent:
-            depth = existing_depth(parent["id"]) + 1
+    paths = [(folder, PurePosixPath(folder)) for folder in folders]
+    anchors = {}
+    for folder, path in sorted(paths, key=lambda item: (len(item[1].parts), item[0].casefold())):
+        if target is None:
+            anchor = tree.align_path(root_parent, path.parts)
         else:
-            depth = new_depths[parent["client_ref"]] + 1
-        if depth > 8:
-            raise MarkdownImportGovernanceError(
-                "directory_depth_exceeded",
-                "从文件夹创建目录后将超过最大深度 8",
-                details={"folder": folder_path, "depth": depth},
-            )
-        node = {
-            "kind": "new",
-            "client_ref": client_ref,
-            "name": display_name,
-            "description": f"由 OKF 归档文件夹 {folder_path} 创建",
-            "order": len(existing_nodes) + len(new_nodes),
-            "rules": {
-                "allowed_page_types": [],
-                "default_for_page_types": [],
-            },
-            "parent": deepcopy(parent),
-        }
-        new_nodes.append(node)
-        anchor = {"client_ref": client_ref}
-        new_depths[client_ref] = depth
-        sibling_names[(parent_token, normalize_folder_name(display_name))] = anchor
-        created_reports.append(
-            {
-                "folder_path": folder_path,
-                "client_ref": client_ref,
-                "name": display_name,
-            }
-        )
-        return anchor
-
-    if okf_align_structure:
-        folders = {_folder_path(document) for document in inspected.documents if _folder_path(document)}
-        if alignment_mode == "new_root":
-            layer_name = _okf_layer_display_name(inspected, options)
-            root_parent = ensure_child(None, layer_name, layer_name)
-            alignment_reports.append({"folder": "", "action": "new_root", "target": layer_name})
-            directory_bindings[""] = _binding_from_anchor(root_parent)
-        else:
-            for name in _okf_first_level_folders(inspected):
-                spec = match_frozen_knowledge_root_name(name)
-                if spec is not None:
-                    alignment_reports.append({"folder": name, "action": "merge", "target": spec["name"]})
-                else:
-                    alignment_reports.append(
-                        {
-                            "folder": name,
-                            "action": "create",
-                            "target": import_folder_display_name(name, parent_is_root=True),
-                        }
-                    )
-
-    for folder in sorted(
-        folders,
-        key=lambda value: (len(PurePosixPath(value).parts), value.casefold()),
-    ):
-        mapped = path_mappings.get(folder)
-        if mapped not in (None, ""):
-            directory = _resolve_existing_directory(
-                knowledge_base,
-                mapped,
-                field=f"path_mappings.{folder}",
-            )
-            anchor = {"id": directory.pk, "key": directory.key}
+            parent = path.parent.as_posix()
+            anchor = tree.ensure_child(root_parent if parent == "." else anchors.get(parent), path.name, folder)
             anchors[folder] = anchor
-            directory_bindings[folder] = {"kind": "existing", **anchor}
-            continue
-
-        if okf_align_structure:
-            parent, remainder = _align_okf_folder_parts(
-                PurePosixPath(folder).parts,
-                sibling_names,
-                root_parent,
-                mode=alignment_mode,
-            )
-            current = parent
-            created = list(PurePosixPath(folder).parts[: len(PurePosixPath(folder).parts) - len(remainder)])
-            for name in remainder:
-                created.append(name)
-                current = ensure_child(current, name, "/".join(created))
-            anchors[folder] = current
-            directory_bindings[folder] = _binding_from_anchor(current)
-            continue
-
-        parent_folder = PurePosixPath(folder).parent.as_posix()
-        parent = anchors.get(parent_folder) if parent_folder != "." else root_parent
-        name = PurePosixPath(folder).name
-        anchor = ensure_child(parent, name, folder)
-        anchors[folder] = anchor
         directory_bindings[folder] = _binding_from_anchor(anchor)
     return {
         "payload": {
@@ -845,15 +673,39 @@ def _folder_structure_plan(knowledge_base, inspected, options):  # noqa: C901
             "structure": {
                 "format_version": 1,
                 "page_types": list(snapshot.get("page_types") or []),
-                "directories": [*existing_nodes, *new_nodes],
+                "directories": tree.nodes,
             },
         },
         "directory_bindings": directory_bindings,
-        "new_directories": list(created_reports),
+        "new_directories": tree.created,
         "alignment": alignment_reports,
         "alignment_mode": alignment_mode,
         "bundle_root": inspected.bundle_root,
         "import_layer_name": getattr(inspected, "import_layer_name", "") or "",
+    }
+
+
+def _folder_assignment_trace(binding, folder, revision):
+    pending = binding["kind"] == "new"
+    key = None if pending else binding["key"]
+    return {
+        "directory_id": None if pending else binding["id"],
+        "directory_key": "" if pending else key,
+        **({"pending_client_ref": binding["client_ref"]} if pending else {}),
+        "assignment_mode": "auto",
+        "source": "okf_folder_preview" if pending else "okf_folder_existing_directory",
+        "trace": ["okf_folder", folder, binding["client_ref"] if pending else key],
+        "route_reason": "create_manual_directory_from_folder" if pending else "okf_folder_existing_directory",
+        "suggestion": {
+            "key": key,
+            "source": "okf_folder",
+            "reason": folder,
+            "confidence": 1,
+            "schema_mismatch": False,
+            "low_confidence": False,
+        },
+        "redirect_chain": [],
+        "structure_revision": {"id": revision.pk, "revision_no": revision.revision_no, "fingerprint": revision.fingerprint},
     }
 
 
@@ -866,6 +718,14 @@ def build_import_preview(knowledge_base, inspected, options=None):
     rows = []
     rejected = []
     revision = knowledge_base.active_structure_revision
+    directory_batch = DirectoryBatch(revision)
+
+    @cache
+    def directory_key(mapped_id=None):
+        # 显式目标仍经 ORM 做主键转换，路径映射中仅整数按 ID 查找。
+        target_id = mapped_id if mapped_id is not None else options["target_directory_id"]
+        return knowledge_base.directories.filter(pk=target_id).values_list("key", flat=True).first()
+
     creating_folders = _create_folders_requested(options)
     structure_preview = None
     folder_plan = None
@@ -907,60 +767,10 @@ def build_import_preview(knowledge_base, inspected, options=None):
             row["renamed_from"] = document["renamed_from"]
         if revision is None:
             raise MarkdownImportGovernanceError("active_structure_missing", "知识库缺少 active structure")
-        if creating_folders and folder_plan["directory_bindings"].get(_folder_path(document)):
-            binding = folder_plan["directory_bindings"][_folder_path(document)]
-            folder = _folder_path(document)
-            if binding["kind"] == "new":
-                row["directory"] = {
-                    "directory_id": None,
-                    "directory_key": "",
-                    "pending_client_ref": binding["client_ref"],
-                    "assignment_mode": "auto",
-                    "source": "okf_folder_preview",
-                    "trace": [
-                        "okf_folder",
-                        folder,
-                        binding["client_ref"],
-                    ],
-                    "route_reason": "create_manual_directory_from_folder",
-                    "suggestion": {
-                        "key": None,
-                        "source": "okf_folder",
-                        "reason": folder,
-                        "confidence": 1,
-                        "schema_mismatch": False,
-                        "low_confidence": False,
-                    },
-                    "redirect_chain": [],
-                    "structure_revision": {
-                        "id": revision.pk,
-                        "revision_no": revision.revision_no,
-                        "fingerprint": revision.fingerprint,
-                    },
-                }
-            else:
-                row["directory"] = {
-                    "directory_id": binding["id"],
-                    "directory_key": binding["key"],
-                    "assignment_mode": "auto",
-                    "source": "okf_folder_existing_directory",
-                    "trace": ["okf_folder", folder, binding["key"]],
-                    "route_reason": "okf_folder_existing_directory",
-                    "suggestion": {
-                        "key": binding["key"],
-                        "source": "okf_folder",
-                        "reason": folder,
-                        "confidence": 1,
-                        "schema_mismatch": False,
-                        "low_confidence": False,
-                    },
-                    "redirect_chain": [],
-                    "structure_revision": {
-                        "id": revision.pk,
-                        "revision_no": revision.revision_no,
-                        "fingerprint": revision.fingerprint,
-                    },
-                }
+        folder = _folder_path(document) if creating_folders else ""
+        binding = folder_plan["directory_bindings"].get(folder) if creating_folders else None
+        if binding:
+            row["directory"] = _folder_assignment_trace(binding, folder, revision)
         else:
             assignment = resolve_page_directory(
                 knowledge_base=knowledge_base,
@@ -968,7 +778,8 @@ def build_import_preview(knowledge_base, inspected, options=None):
                 page_type=document["page_type"],
                 assignment_mode=page.directory_assignment_mode if page is not None else "auto",
                 current_directory=page.directory if page is not None else None,
-                suggested_key=_path_suggestion(knowledge_base, document, options),
+                directory_rows=directory_batch,
+                suggested_key=_path_suggestion(document, options, directory_key),
                 suggestion_source="native_import",
                 classification_root_id=options.get("classification_root_id"),
                 suggestion_reason="okf folder alignment",
@@ -1015,34 +826,54 @@ def _fingerprint(value):
     return hashlib.sha256(payload).hexdigest()
 
 
-@transaction.atomic
-def preflight_markdown_import(knowledge_base, content, *, filename="", actor="", options=None):
-    options = _drop_retired_import_options(options)
-    if filename and not options.get("filename"):
-        options["filename"] = filename
-    inspected = inspect_markdown_archive(content, filename, import_format=options.get("import_format"))
-    knowledge_base = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
+def _token_hash(token):
+    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+
+
+def _prepare_import_preview(knowledge_base, inspected, content, options):
     inspected = _ensure_okf_prepared(knowledge_base, inspected)
     inspected = _attach_okf_images(knowledge_base, inspected, content)
-    preview = build_import_preview(knowledge_base, inspected, options=options)
-    token = secrets.token_urlsafe(32)
+    return inspected, build_import_preview(knowledge_base, inspected, options=options)
+
+
+def _store_import_preflight(knowledge_base, token, *, actor, filename, options, archive_sha256, archive_kind, preview=None):
+    """Direct imports defer inspection to the worker and have no preview fingerprint."""
     WikiImportPreflight.objects.create(
         knowledge_base=knowledge_base,
-        token_hash=hashlib.sha256(token.encode("utf-8")).hexdigest(),
+        token_hash=_token_hash(token),
         actor=str(actor or "")[:150],
-        archive_sha256=inspected.archive_sha256,
+        archive_sha256=archive_sha256,
         filename=PurePosixPath(filename or "import").name[:255],
-        archive_kind=inspected.archive_kind,
+        archive_kind=archive_kind,
         base_generation=knowledge_base.active_generation,
         structure_revision=knowledge_base.active_structure_revision,
         structure_version=getattr(knowledge_base.active_structure_revision, "revision_no", None),
         classification_root_id=options.get("classification_root_id") or None,
         options=options,
-        preview=preview,
-        preview_fingerprint=_fingerprint(preview),
+        preview=preview if preview is not None else {},
+        preview_fingerprint=_fingerprint(preview) if preview is not None else "",
         expires_at=timezone.now() + timedelta(minutes=TOKEN_TTL_MINUTES),
         created_by=str(actor or "")[:32],
         updated_by=str(actor or "")[:32],
+    )
+
+
+@transaction.atomic
+def preflight_markdown_import(knowledge_base, content, *, filename="", actor="", options=None):
+    options = _import_options(options, filename)
+    inspected = inspect_markdown_archive(content, filename, import_format=options.get("import_format"))
+    knowledge_base = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
+    inspected, preview = _prepare_import_preview(knowledge_base, inspected, content, options)
+    token = secrets.token_urlsafe(32)
+    _store_import_preflight(
+        knowledge_base,
+        token,
+        actor=actor,
+        filename=filename,
+        options=options,
+        archive_sha256=inspected.archive_sha256,
+        archive_kind=inspected.archive_kind,
+        preview=preview,
     )
     return {
         "token": token,
@@ -1265,10 +1096,7 @@ def _import_one_document(
     count_key = "created" if staged.action == "create" else "updated"
     counts[count_key] += 1
     action = {
-        "page_id": staged.page_id,
-        "page_version_id": staged.page_version_id,
-        "title": staged.title,
-        "action": staged.action,
+        **pick_attrs(staged, "page_id", "page_version_id", "title", "action"),
         "archive_path": document["archive_path"],
         "directory_id": staged.directory_id,
     }
@@ -1522,23 +1350,31 @@ def _maybe_run_markdown_import_search_enrichment(knowledge_base, result, *, defe
     return result
 
 
+def _check_preflight_owner(record, knowledge_base):
+    if record is None or record.knowledge_base_id != knowledge_base.pk:
+        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+
+
+def _check_import_binding(record, actor, archive_sha256):
+    if record.actor != str(actor or "")[:150] or record.archive_sha256 != archive_sha256:
+        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+
+
 def _claim_preflight(knowledge_base, token, inspected, actor, preview, *, preflight_id=None):
     """Consume a one-shot preflight. Consumed is fail-and-rerequest, not same-id resume."""
-    token_hash = hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
+    token_hash = _token_hash(token)
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
         if preflight_id:
             record = WikiImportPreflight.objects.select_for_update().filter(pk=preflight_id, knowledge_base=current).first()
         else:
             record = WikiImportPreflight.objects.select_for_update().filter(token_hash=token_hash).first()
-        if record is None or record.knowledge_base_id != knowledge_base.pk:
-            raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+        _check_preflight_owner(record, knowledge_base)
         if record.status != "active":
             raise MarkdownImportGovernanceError("preflight_token_consumed", "导入预检 token 已使用", status_code=409)
         if record.expires_at <= timezone.now():
             raise MarkdownImportGovernanceError("preflight_token_expired", "导入预检 token 已过期", status_code=409)
-        if record.actor != str(actor or "")[:150] or record.archive_sha256 != inspected.archive_sha256:
-            raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+        _check_import_binding(record, actor, inspected.archive_sha256)
         if (
             current.active_generation_id != record.base_generation_id
             or current.active_structure_revision_id != record.structure_revision_id
@@ -1783,17 +1619,6 @@ def _accepted_import_payload(build):
     }
 
 
-def _token_hash(token):
-    return hashlib.sha256(str(token or "").encode("utf-8")).hexdigest()
-
-
-def _validate_preflight_for_enqueue(record, knowledge_base, *, actor, archive_sha256):
-    if record is None or record.knowledge_base_id != knowledge_base.pk:
-        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
-    if record.actor != str(actor or "")[:150] or record.archive_sha256 != archive_sha256:
-        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
-
-
 def accept_markdown_import(
     knowledge_base,
     content,
@@ -1803,47 +1628,22 @@ def accept_markdown_import(
     options=None,
 ):
     """Queue one import. The worker inspects the archive once; the API does not build a preview."""
-    options = _drop_retired_import_options(options)
-    if filename and not options.get("filename"):
-        options["filename"] = filename
-    if not isinstance(content, (bytes, bytearray)):
-        raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
-    content = bytes(content)
-    if not content:
-        raise MarkdownImportGovernanceError(
-            "archive_empty",
-            "导入归档为空",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": 0},
-        )
-    if len(content) > MAX_ARCHIVE_BYTES:
-        raise MarkdownImportGovernanceError(
-            "archive_size_exceeded",
-            f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
-        )
+    options = _import_options(options, filename)
+    content = _archive_bytes(content)
     archive_sha256 = hashlib.sha256(content).hexdigest()
     token = secrets.token_urlsafe(32)
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
-        WikiImportPreflight.objects.create(
-            knowledge_base=current,
-            token_hash=_token_hash(token),
-            actor=str(actor or "")[:150],
-            archive_sha256=archive_sha256,
-            filename=PurePosixPath(filename or "import").name[:255],
-            archive_kind="okf" if options.get("import_format") == "okf" else "markdown",
-            base_generation=current.active_generation,
-            structure_revision=current.active_structure_revision,
-            structure_version=getattr(current.active_structure_revision, "revision_no", None),
-            classification_root_id=options.get("classification_root_id") or None,
+        _store_import_preflight(
+            current,
+            token,
+            actor=actor,
+            filename=filename,
             options=options,
-            preview={},
-            preview_fingerprint="",
-            expires_at=timezone.now() + timedelta(minutes=TOKEN_TTL_MINUTES),
-            created_by=str(actor or "")[:32],
-            updated_by=str(actor or "")[:32],
+            archive_sha256=archive_sha256,
+            archive_kind="okf" if options.get("import_format") == "okf" else "markdown",
         )
-    return enqueue_markdown_import(knowledge_base, token, content, filename=filename, actor=actor)
+    return _enqueue_validated_archive(knowledge_base, _token_hash(token), content, archive_sha256, filename=filename, actor=actor)
 
 
 def enqueue_markdown_import(
@@ -1854,25 +1654,16 @@ def enqueue_markdown_import(
     filename="",
     actor="",
 ):
-    if not isinstance(content, (bytes, bytearray)):
-        raise MarkdownImportGovernanceError("archive_content_invalid", "导入内容必须为 bytes")
-    content = bytes(content)
-    if not content:
-        raise MarkdownImportGovernanceError(
-            "archive_empty",
-            "导入归档为空",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": 0},
-        )
-    if len(content) > MAX_ARCHIVE_BYTES:
-        raise MarkdownImportGovernanceError(
-            "archive_size_exceeded",
-            f"ZIP 超过大小限制（上限 {MAX_ARCHIVE_BYTES // (1024 * 1024)}MB）",
-            details={"max_bytes": MAX_ARCHIVE_BYTES, "actual_bytes": len(content)},
-        )
+    content = _archive_bytes(content)
     token_hash = _token_hash(token)
     archive_sha256 = hashlib.sha256(content).hexdigest()
+    return _enqueue_validated_archive(knowledge_base, token_hash, content, archive_sha256, filename=filename, actor=actor)
+
+
+def _enqueue_validated_archive(knowledge_base, token_hash, content, archive_sha256, *, filename, actor):
     probe = WikiImportPreflight.objects.filter(token_hash=token_hash, knowledge_base=knowledge_base).first()
-    _validate_preflight_for_enqueue(probe, knowledge_base, actor=actor, archive_sha256=archive_sha256)
+    _check_preflight_owner(probe, knowledge_base)
+    _check_import_binding(probe, actor, archive_sha256)
     replay = _preflight_execution_result(probe)
     if replay is not None:
         return dict(replay), None
@@ -1881,7 +1672,8 @@ def enqueue_markdown_import(
     with transaction.atomic():
         current = WikiKnowledgeBase.objects.select_for_update().get(pk=knowledge_base.pk)
         record = WikiImportPreflight.objects.select_for_update().filter(token_hash=token_hash).first()
-        _validate_preflight_for_enqueue(record, current, actor=actor, archive_sha256=archive_sha256)
+        _check_preflight_owner(record, current)
+        _check_import_binding(record, actor, archive_sha256)
         replay = _preflight_execution_result(record)
         if replay is not None:
             return dict(replay), None
@@ -1950,6 +1742,56 @@ def enqueue_markdown_import(
         return _accepted_import_payload(build), _markdown_import_dispatch(build)
 
 
+def _apply_import_folders(current, inspected, options, actor):
+    folder_plan = _folder_structure_plan(current, inspected, options)
+    structure_result = None
+    if folder_plan["new_directories"]:
+        try:
+            structure_result = save_structure(current, folder_plan["payload"], operator=actor)
+        except StructureServiceError as error:
+            raise MarkdownImportGovernanceError(
+                error.code,
+                str(error),
+                status_code=error.status_code,
+                retryable=error.retryable,
+                details=error.details,
+            ) from error
+
+    current = WikiKnowledgeBase.objects.select_related("active_structure_revision", "active_generation").get(pk=current.pk)
+    routed_options = dict(options or {})
+    routed_options["create_directories_from_folders"] = False
+
+    folder_report = []
+    created_by_ref = {item["client_ref"]: item for item in (structure_result or {}).get("client_ref_map", [])}
+    path_mappings = dict(routed_options.get("path_mappings") or {})
+    for folder, binding in folder_plan["directory_bindings"].items():
+        directory = binding
+        if binding["kind"] != "existing":
+            directory = created_by_ref.get(binding["client_ref"])
+            if directory is None:
+                raise MarkdownImportGovernanceError(
+                    "folder_directory_mapping_missing",
+                    "结构发布后缺少文件夹目录映射",
+                    details={
+                        "folder": folder,
+                        "client_ref": binding["client_ref"],
+                    },
+                )
+        path_mappings[folder] = directory["id"]
+        folder_report.append(
+            {
+                "folder_path": folder,
+                "directory_id": directory["id"],
+                "directory_key": directory["key"],
+                "created": binding["kind"] == "new",
+            }
+        )
+    routed_options["path_mappings"] = path_mappings
+
+    routed_preview = build_import_preview(current, inspected, options=routed_options)
+    return current, routed_preview, folder_report, structure_result
+
+
 def execute_markdown_import(
     knowledge_base,
     token,
@@ -1966,112 +1808,39 @@ def execute_markdown_import(
         probe = WikiImportPreflight.objects.filter(pk=preflight_id, knowledge_base=knowledge_base).first()
     else:
         probe = WikiImportPreflight.objects.filter(
-            token_hash=hashlib.sha256(str(token or "").encode("utf-8")).hexdigest(),
+            token_hash=_token_hash(token),
             knowledge_base=knowledge_base,
         ).first()
-    if probe is None:
-        raise MarkdownImportGovernanceError("preflight_token_invalid", "导入预检 token 无效", status_code=409)
+    _check_preflight_owner(probe, knowledge_base)
     inspected = inspect_markdown_archive(
         content,
         filename,
         import_format=(probe.options or {}).get("import_format"),
     )
-    if probe.actor != str(actor or "")[:150] or probe.archive_sha256 != inspected.archive_sha256:
-        raise MarkdownImportGovernanceError("preflight_binding_mismatch", "导入归档或操作者与预检不一致", status_code=409)
+    _check_import_binding(probe, actor, inspected.archive_sha256)
     replay = _preflight_execution_result(probe)
     if replay is not None:
         return replay
     current = WikiKnowledgeBase.objects.select_related("active_structure_revision", "active_generation").get(pk=knowledge_base.pk)
-    inspected = _ensure_okf_prepared(current, inspected)
-    inspected = _attach_okf_images(current, inspected, content)
-    preview = build_import_preview(current, inspected, options=probe.options)
-    if _create_folders_requested(probe.options):
-        with transaction.atomic():
-            record, current = _claim_preflight(
-                current,
-                token,
-                inspected,
-                actor,
-                preview,
-                preflight_id=probe.pk,
-            )
-            folder_plan = _folder_structure_plan(
-                current,
-                inspected,
-                record.options,
-            )
-            structure_result = None
-            if folder_plan["new_directories"]:
-                try:
-                    structure_result = save_structure(
-                        current,
-                        folder_plan["payload"],
-                        operator=actor,
-                    )
-                except StructureServiceError as error:
-                    raise MarkdownImportGovernanceError(
-                        error.code,
-                        str(error),
-                        status_code=error.status_code,
-                        retryable=error.retryable,
-                        details=error.details,
-                    ) from error
+    inspected, preview = _prepare_import_preview(current, inspected, content, probe.options)
+    create_folders = _create_folders_requested(probe.options)
+    # Folder imports roll back the claim with the generation. A plain import consumes the claim even on failure.
+    with transaction.atomic() if create_folders else nullcontext():
+        record, current = _claim_preflight(current, token, inspected, actor, preview, preflight_id=probe.pk)
+        if create_folders:
+            current, preview, folder_report, structure_result = _apply_import_folders(current, inspected, record.options, actor)
 
-            current = WikiKnowledgeBase.objects.select_related(
-                "active_structure_revision",
-                "active_generation",
-            ).get(pk=current.pk)
-            routed_options = dict(record.options or {})
-            routed_options["create_directories_from_folders"] = False
-
-            folder_report = []
-            created_by_ref = {
-                item["client_ref"]: item for item in (structure_result.get("client_ref_map", []) if structure_result is not None else [])
-            }
-            path_mappings = dict(routed_options.get("path_mappings") or {})
-            for folder, binding in folder_plan["directory_bindings"].items():
-                if binding["kind"] == "existing":
-                    directory_id = binding["id"]
-                    directory_key = binding["key"]
-                else:
-                    created = created_by_ref.get(binding["client_ref"])
-                    if created is None:
-                        raise MarkdownImportGovernanceError(
-                            "folder_directory_mapping_missing",
-                            "结构发布后缺少文件夹目录映射",
-                            details={
-                                "folder": folder,
-                                "client_ref": binding["client_ref"],
-                            },
-                        )
-                    directory_id = created["id"]
-                    directory_key = created["key"]
-                path_mappings[folder] = directory_id
-                folder_report.append(
-                    {
-                        "folder_path": folder,
-                        "directory_id": directory_id,
-                        "directory_key": directory_key,
-                        "created": binding["kind"] == "new",
-                    }
-                )
-            routed_options["path_mappings"] = path_mappings
-
-            routed_preview = build_import_preview(
-                current,
-                inspected,
-                options=routed_options,
-            )
-            result = _execute_generation_import(
-                current,
-                inspected,
-                routed_preview,
-                operator=actor,
-                preflight_record_id=record.pk,
-                completion_build_record_id=completion_build_record_id,
-                existing_build_record_id=existing_build_record_id,
-                archive_content=content,
-            )
+        result = _execute_generation_import(
+            current,
+            inspected,
+            preview,
+            operator=actor,
+            preflight_record_id=record.pk,
+            completion_build_record_id=completion_build_record_id,
+            existing_build_record_id=existing_build_record_id,
+            archive_content=content,
+        )
+        if create_folders:
             result["folder_structure"] = {
                 "created_directory_count": sum(item["created"] for item in folder_report),
                 "directories": folder_report,
@@ -2079,30 +1848,6 @@ def execute_markdown_import(
                 "governance_generation": (structure_result["active_generation"] if structure_result is not None else None),
             }
             _store_preflight_execution_result(record.pk, result)
-        return _maybe_run_markdown_import_search_enrichment(
-            current,
-            result,
-            deferred=defer_search_enrichment,
-        )
-
-    _record, current = _claim_preflight(
-        current,
-        token,
-        inspected,
-        actor,
-        preview,
-        preflight_id=probe.pk,
-    )
-    result = _execute_generation_import(
-        current,
-        inspected,
-        preview,
-        operator=actor,
-        preflight_record_id=_record.pk,
-        completion_build_record_id=completion_build_record_id,
-        existing_build_record_id=existing_build_record_id,
-        archive_content=content,
-    )
     return _maybe_run_markdown_import_search_enrichment(
         current,
         result,

@@ -1,3 +1,4 @@
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { useMemo } from 'react';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -22,18 +23,6 @@ export interface ChartDimensionTableProps {
   detailColumnTitle?: string;
   scroll?: { x?: number | string; y?: number | string };
 }
-
-const getChartAreaKeys = (arr: Array<Record<string, any>>) => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
 
 const defaultDetailSummary = (detailItems: ListItem[]) =>
   detailItems

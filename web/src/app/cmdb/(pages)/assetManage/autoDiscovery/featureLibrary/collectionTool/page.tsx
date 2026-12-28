@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Tabs, Alert, Spin } from 'antd';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { Tabs, Alert, Button, Spin } from 'antd';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useCollectApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
@@ -39,10 +40,12 @@ const CollectionToolPage: React.FC = () => {
   const [accessPointOptions, setAccessPointOptions] = useState<
     AccessPointOption[]
   >([]);
+  const [accessPointLoadError, setAccessPointLoadError] = useState(false);
+  const [accessPointReloadKey, setAccessPointReloadKey] = useState(0);
   const isStrippingTaskIdRef = useRef(false);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
+    setAccessPointLoadError(false);
 
     collectApi
       .getCollectNodes({
@@ -51,7 +54,7 @@ const CollectionToolPage: React.FC = () => {
         name: '',
       })
       .then((data: any) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
 
@@ -64,16 +67,8 @@ const CollectionToolPage: React.FC = () => {
           }));
         setAccessPointOptions(options);
       })
-      .catch(() => {
-        if (!cancelled) {
-          setAccessPointOptions([]);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+      .catch(guard(() => { setAccessPointLoadError(true); }));
+  }, [accessPointReloadKey]);
 
   useEffect(() => {
     if (!taskIdParam) {
@@ -205,6 +200,19 @@ const CollectionToolPage: React.FC = () => {
         content={t('CollectTool.pageDesc')}
       />
       <div className="min-h-0 flex-1 overflow-hidden pb-4">
+        {accessPointLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => setAccessPointReloadKey((key) => key + 1)}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
         <Tabs
           activeKey={activeTab}
           onChange={setActiveTab}

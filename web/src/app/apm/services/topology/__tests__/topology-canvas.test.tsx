@@ -475,7 +475,7 @@ describe('APM 服务拓扑画布', () => {
     expect(screen.queryByRole('combobox', { name: '按请求状态切片' })).toBeNull();
     expect(screen.queryByRole('textbox', { name: '按操作名切片' })).toBeNull();
     const callsBeforeAnomaly = api.getTopology.mock.calls.length;
-    fireEvent.click(screen.getByRole('button', { name: '只看异常' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: '只看异常' }));
     expect(api.getTopology.mock.calls.length).toBe(callsBeforeAnomaly);
     await waitFor(() => {
       expect(result.container.querySelector('[data-node-id="storefront"]')).toBeNull();

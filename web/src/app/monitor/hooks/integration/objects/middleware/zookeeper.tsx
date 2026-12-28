@@ -1,11 +1,6 @@
-export const useZookeeperConfig = () => {
-  return {
-    instance_type: 'zookeeper',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Zookeeper-Exporter': 'exporter',
-      Zookeeper: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useZookeeperConfig = basicObjectConfig('zookeeper', {
+  'Zookeeper-Exporter': 'exporter',
+  Zookeeper: 'middleware',
+});

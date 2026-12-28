@@ -1,3 +1,6 @@
+from apps.core import constants as core_constants
+
+
 class NodeConstants:
     """节点相关常量"""
 
@@ -26,16 +29,10 @@ class NodeConstants:
     LINUX_OS = "linux"
     WINDOWS_OS = "windows"
 
-    X86_64_ARCH = "x86_64"
-    ARM64_ARCH = "arm64"
+    X86_64_ARCH = core_constants.X86_64_ARCH
+    ARM64_ARCH = core_constants.ARM64_ARCH
     UNKNOWN_ARCH = ""
-
-    CPU_ARCH_ALIASES = {
-        "x86_64": X86_64_ARCH,
-        "amd64": X86_64_ARCH,
-        "arm64": ARM64_ARCH,
-        "aarch64": ARM64_ARCH,
-    }
+    CPU_ARCH_ALIASES = core_constants.CPU_ARCH_ALIASES
 
     # 操作系统显示名称
     LINUX_OS_DISPLAY = "Linux"

@@ -1,21 +1,23 @@
+import * as organizationTree from '@/utils/organizationTree';
+import { getRecentTimeRange as resolveRecentTimeRange } from '@/utils/relativeTime';
+import { isJsonArray } from '@/utils/jsonArray';
+import { createUniqueColorGenerator } from '@/utils/chartStyle';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import {
   CascaderItem,
   OriginOrganization,
   OriginSubGroupItem,
-  SubGroupItem,
   ListItem,
   ViewQueryKeyValuePairs,
   ChartData,
   TreeItem,
   TableDataItem,
-  TimeValuesProps,
   ChartProps,
   ObjectItem,
   MetricItem,
   ChartDataItem,
   OrganizationNode
 } from '@/app/monitor/types';
-import { Group } from '@/types';
 import {
   APPOINT_METRIC_IDS,
   OBJECT_DEFAULT_ICON
@@ -25,17 +27,22 @@ import {
   isDerivativeObject,
   isResourceNamedObject
 } from '@/app/monitor/utils/monitorObject';
-import { useLocalizedTime } from '@/hooks/useLocalizedTime';
+import { useChartTime } from '@/hooks/useChartTime';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import dayjs from 'dayjs';
 
-// EE 端运行时注入的 BRANDS:由 web/scripts/prepare-enterprise.mjs 生成
-// /public/__enterprise-brands.js 由 next layout.tsx 的 defer script 加载后挂到这里。
-// 类型契约:每条 brand 的 match/label/icon 字段与下方 BRANDS 项同型。
+export const isStringArray = isJsonArray;
+export const { findGroupNameById, showGroupName, transformTreeData } = organizationTree;
+export const getRecentTimeRange = resolveRecentTimeRange;
+
+interface MonitorBrand {
+  match: RegExp;
+  label: string;
+  icon?: string;
+}
+
 declare global {
-   
   interface Window {
-    __ENTERPRISE_BRANDS?: Array<{ match: RegExp; label: string; icon?: string }>;
+    __ENTERPRISE_BRANDS?: MonitorBrand[];
   }
 }
 
@@ -46,22 +53,7 @@ export const getRandomColor = () => {
   return colors[randomIndex];
 };
 
-// 获取随机颜色
-export const generateUniqueRandomColor = (() => {
-  const generatedColors = new Set<string>();
-  return (): string => {
-    const letters = '0123456789ABCDEF';
-    let color;
-    do {
-      color = '#';
-      for (let i = 0; i < 6; i++) {
-        color += letters[Math.floor(Math.random() * 16)];
-      }
-    } while (generatedColors.has(color));
-    generatedColors.add(color);
-    return color;
-  };
-})();
+export const generateUniqueRandomColor = createUniqueColorGenerator();
 
 // 针对层级组件，当值为最后一级的value时的回显，需要找到其所有父value并转成的数组格式vaule
 export const findCascaderPath = (
@@ -154,92 +146,9 @@ export const filterNodesWithAllParents = (
   return result;
 };
 
-// 根据分组id找出分组名称(单个id展示)
-export const findGroupNameById = (
-  arr: Array<SubGroupItem>,
-  value: unknown
-): string | null => {
-  for (let i = 0; i < arr.length; i++) {
-    if (arr[i].value === value) {
-      return arr[i].label || null;
-    }
-    if (arr[i].children && arr[i].children?.length) {
-      const label = findGroupNameById(arr[i]?.children || [], value);
-      if (label) {
-        return label;
-      }
-    }
-  }
-  return null;
-};
+export const useFormatTime = () => useChartTime('seconds');
 
-// 根据分组id找出分组名称(多个id展示)
-export const showGroupName = (
-  groupIds: string[],
-  organizationList: Array<SubGroupItem>
-) => {
-  if (!groupIds?.length) return '--';
-  const groupNames: (string | null)[] = [];
-  groupIds.forEach((el) => {
-    groupNames.push(findGroupNameById(organizationList, Number(el)));
-  });
-  return groupNames.filter((item) => !!item).join(',') || '--';
-};
-
-// 图标中x轴的时间回显处理
-export const useFormatTime = () => {
-  const { convertToLocalizedTime } = useLocalizedTime();
-  const formatTime = (timestamp: number, minTime: number, maxTime: number) => {
-    const totalTimeSpan = maxTime - minTime;
-    const time = new Date(timestamp * 1000) + '';
-    if (totalTimeSpan === 0) {
-      return convertToLocalizedTime(time, 'YYYY-MM-DD HH:mm:ss');
-    }
-    if (totalTimeSpan <= 24 * 60 * 60) {
-      // 如果时间跨度在一天以内，显示小时分钟
-      return convertToLocalizedTime(time, 'HH:mm:ss');
-    }
-    if (totalTimeSpan <= 30 * 24 * 60 * 60) {
-      // 如果时间跨度在一个月以内，显示月日
-      return convertToLocalizedTime(time, 'MM-DD HH:mm');
-    }
-    if (totalTimeSpan <= 365 * 24 * 60 * 60) {
-      // 如果时间跨度在一年以内，显示年月日
-      return convertToLocalizedTime(time, 'YYYY-MM-DD');
-    }
-    // 否则显示年月
-    return convertToLocalizedTime(time, 'YYYY-MM');
-  };
-  return { formatTime };
-};
-
-// 柱形图或者折线图单条线时，获取其最大值、最小值、平均值和最新值
-export const calculateMetrics = (
-  data: Record<string, number | null | undefined>[],
-  key = 'value1'
-) => {
-  if (!data || data.length === 0) return {};
-  const values = data
-    .map((item) => item[key])
-    .filter(
-      (val): val is number =>
-        typeof val === 'number' && !isNaN(val) && val !== null
-    );
-  if (values.length === 0) return {};
-
-  const maxValue = Math.max(...values);
-  const minValue = Math.min(...values);
-  const sumValue = values.reduce((sum, value) => sum + value, 0);
-  const avgValue = sumValue / values.length;
-  const latestValue = values[values.length - 1];
-  return {
-    maxValue,
-    minValue,
-    avgValue,
-    sumValue,
-    latestValue
-  };
-};
+export { calculateMetrics } from './chartMetrics';
 
 // 树形组件根据 id 查 label（监控对象 name）。
 // TreeSelector 的 onNodeSelect 会 String(key)，而建树时常用数字 id 作 key，
@@ -261,22 +170,6 @@ export const findLabelById = (
     }
   }
   return null;
-};
-
-// 判断一个字符串是否是字符串的数组
-export const isStringArray = (input: string): boolean => {
-  try {
-    if (typeof input !== 'string') {
-      return false;
-    }
-    const parsed = JSON.parse(input);
-    if (!Array.isArray(parsed)) {
-      return false;
-    }
-    return true;
-  } catch {
-    return false;
-  }
 };
 
 const matchEnumOption = (options: ListItem[], id: number | string) => {
@@ -307,20 +200,6 @@ export const getEnumColor = (metric: MetricItem, id: number | string) => {
     return matchEnumOption(JSON.parse(input), id)?.color || '';
   }
   return '';
-};
-
-export const transformTreeData = (nodes: Group[]): CascaderItem[] => {
-  return nodes.map((node) => {
-    const transformedNode: CascaderItem = {
-      value: node.id,
-      label: node.name,
-      children: []
-    };
-    if (node.children?.length) {
-      transformedNode.children = transformTreeData(node.children);
-    }
-    return transformedNode;
-  });
 };
 
 export const mergeViewQueryKeyValues = (
@@ -586,18 +465,12 @@ export const getBaseInstanceColumn = (config: {
     columnItems.splice(
       1,
       0,
-      {
-        title: config.t('monitor.views.processName'),
-        dataIndex: 'process_name',
-        key: 'process_name',
+      tableColumn('process_name', config.t('monitor.views.processName'), {
         onCell: () => ({ style: { minWidth: 120 } }),
         render: (_: unknown, record: TableDataItem) =>
           renderAssetText(showProcessName(record))
-      },
-      {
-        title: config.t('monitor.views.hostName'),
-        dataIndex: 'base_instance_name',
-        key: 'base_instance_name',
+      }),
+      tableColumn('base_instance_name', config.t('monitor.views.hostName'), {
         onCell: () => ({ style: { minWidth: 150 } }),
         filterMultiple: true,
         filterSearch: true,
@@ -615,7 +488,7 @@ export const getBaseInstanceColumn = (config: {
           }
           return renderAssetText(displayName);
         }
-      }
+      })
     );
   }
   if (isDerivative) {
@@ -669,7 +542,7 @@ export const getIconByObjectName = (objectName = '', objects: ObjectItem[]) => {
 
 // 品牌专属采集模板/实例（如思科交换机）的品牌识别：按名称匹配 → 提供品牌标签（及可选 logo 图标）。
 // icon 可选：未提供时集成卡片回退到监控对象默认图标，仪表盘头部仍展示品牌文字标签。
-const BRANDS: { match: RegExp; label: string; icon?: string }[] = [
+const BRANDS: MonitorBrand[] = [
   { match: /ciscosb|cisco\s*small\s*business/i, label: 'Cisco Small Business', icon: 'mm-ciscosb_ciscosb' },
   { match: /cisco_waas|cisco\s*waas|cisco\s*wave/i, label: 'Cisco WAAS / WAVE', icon: 'mm-cisco_思科' },
   { match: /^(?!.*san_cisco).*cisco/i, label: 'Cisco', icon: 'mm-cisco_思科' },
@@ -1013,47 +886,21 @@ const BRANDS: { match: RegExp; label: string; icon?: string }[] = [
   { match: /riverbed|steelhead/i, label: 'Riverbed SteelHead' }
 ];
 
-// 失败降级:window undefined / __ENTERPRISE_BRANDS 缺失 → 返回 [],等价走纯 CE BRANDS。
-const getEnterpriseBrands = (): Array<{ match: RegExp; label: string; icon?: string }> => {
-  if (typeof window !== 'undefined' && Array.isArray(window.__ENTERPRISE_BRANDS)) {
-    return window.__ENTERPRISE_BRANDS;
+// 企业品牌表可能在首次查询后才注入或被替换，只缓存静态社区表的匹配结果。
+const communityBrandCache = new Map<string, MonitorBrand | undefined>();
+
+const findBrand = (name: string): MonitorBrand | undefined => {
+  if (!communityBrandCache.has(name)) {
+    communityBrandCache.set(name, BRANDS.find((brand) => brand.match.test(name)));
   }
-  return [];
+  const communityBrand = communityBrandCache.get(name);
+  if (communityBrand || typeof window === 'undefined') {
+    return communityBrand;
+  }
+  const brands = window.__ENTERPRISE_BRANDS;
+  return Array.isArray(brands) ? brands.find((brand) => brand.match.test(name)) : undefined;
 };
 
-const brandIconCache = new Map<string, string | undefined>();
-const brandLabelCache = new Map<string, string | undefined>();
+export const getPluginBrandIcon = (pluginName = ''): string | undefined => findBrand(pluginName)?.icon;
 
-// 按插件名取品牌 logo 图标;命中 CE BRANDS 或运行时注入的 EE __ENTERPRISE_BRANDS 任一即返回。
-// 失败降级:都未命中 → undefined,调用方回退到监控对象 icon。
-export const getPluginBrandIcon = (pluginName = ''): string | undefined => {
-  if (brandIconCache.has(pluginName)) {
-    return brandIconCache.get(pluginName);
-  }
-  const all = [...BRANDS, ...getEnterpriseBrands()];
-  const icon = all.find((brand) => brand.match.test(pluginName))?.icon;
-  brandIconCache.set(pluginName, icon);
-  return icon;
-};
-
-// 按名称(实例名/插件名)取品牌标签,用于仪表盘头部标识;同 getPluginBrandIcon 拼接策略。
-export const getBrandLabel = (text = ''): string | undefined => {
-  if (brandLabelCache.has(text)) {
-    return brandLabelCache.get(text);
-  }
-  const all = [...BRANDS, ...getEnterpriseBrands()];
-  const label = all.find((brand) => brand.match.test(text))?.label;
-  brandLabelCache.set(text, label);
-  return label;
-};
-
-export const getRecentTimeRange = (timeValues: TimeValuesProps) => {
-  if (timeValues.originValue) {
-    const beginTime: number = dayjs()
-      .subtract(timeValues.originValue, 'minute')
-      .valueOf();
-    const lastTime: number = dayjs().valueOf();
-    return [beginTime, lastTime];
-  }
-  return timeValues.timeRange;
-};
+export const getBrandLabel = (text = ''): string | undefined => findBrand(text)?.label;

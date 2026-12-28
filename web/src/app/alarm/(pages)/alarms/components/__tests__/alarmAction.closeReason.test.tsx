@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { Modal } from 'antd';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 
@@ -106,7 +106,9 @@ const waitForPreviewReady = async () => {
 
 const openCloseDialog = async () => {
   render(<AlarmAction rowData={[processingAlert]} onAction={vi.fn()} />);
-  fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  await act(async () => {
+    fireEvent.click(screen.getByRole('button', { name: '关闭' }));
+  });
   await screen.findByText('关闭原因');
   await waitForPreviewReady();
   return screen.getByPlaceholderText('请输入关闭原因');

@@ -6,6 +6,9 @@ export interface StatusBadgePalette {
   backgroundColor: string;
 }
 
+export const STATUS_BADGE_NEUTRAL_BACKGROUND =
+  'color-mix(in srgb, var(--color-fill-4) 32%, transparent)';
+
 export interface StatusBadgeShellProps {
   label: ReactNode;
   palette: StatusBadgePalette;

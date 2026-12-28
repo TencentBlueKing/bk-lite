@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo } from 'react';
 import { Form, InputNumber, Select } from 'antd';
 import dayjs from 'dayjs';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -122,11 +123,7 @@ const AdjustBatchModal: React.FC<AdjustBatchModalProps> = ({
           required
         >
           <div className="flex flex-wrap items-center gap-2">
-            <Form.Item
-              name="expires_count"
-              noStyle
-              rules={[{ required: true, message: t('node-manager.cloudregion.node.bulkExpireInvalid') }]}
-            >
+            <Form.Item name="expires_count" noStyle rules={required(t('node-manager.cloudregion.node.bulkExpireInvalid'))}>
               <InputNumber min={1} precision={0} className="w-[120px]" />
             </Form.Item>
             <Form.Item name="expires_unit" noStyle>
@@ -157,7 +154,7 @@ const AdjustBatchModal: React.FC<AdjustBatchModalProps> = ({
         <Form.Item
           name="max_success_count"
           label={t('node-manager.cloudregion.installPage.maxSuccess')}
-          rules={[{ required: true, message: t('common.required') }]}
+          rules={required(t('common.required'))}
         >
           <Select
             className="w-[300px]"
@@ -170,7 +167,7 @@ const AdjustBatchModal: React.FC<AdjustBatchModalProps> = ({
         <Form.Item
           name="package_id"
           label={t('node-manager.cloudregion.installPage.package')}
-          rules={[{ required: true, message: t('common.required') }]}
+          rules={required(t('common.required'))}
         >
           <Select
             className="w-[300px]"

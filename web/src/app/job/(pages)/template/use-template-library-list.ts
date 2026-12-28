@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import type { TablePaginationConfig } from 'antd';
 import useBatchSelection from '@/app/job/components/use-batch-selection';
 import useApiClient from '@/utils/request';
@@ -28,14 +29,13 @@ export default function useTemplateLibraryList<T>({ resource, loadPage, loadIds 
     loadIds: () => loadIds(appliedSearch ? { name: appliedSearch } : {}),
   });
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (waitingForApi) return;
-    let active = true;
     setLoading(true);
     const fetchPage = async () => {
       try {
         const result = await loadPage({ page: current, page_size: pageSize, ...(appliedSearch && { name: appliedSearch }) });
-        if (!active) return;
+        if (!isCurrent()) return;
         setTotal(result.count);
         const lastPage = Math.max(1, Math.ceil(result.count / pageSize));
         if (current > lastPage) {
@@ -44,15 +44,14 @@ export default function useTemplateLibraryList<T>({ resource, loadPage, loadIds 
         }
         setData(result.items);
       } catch {
-        if (!active) return;
+        if (!isCurrent()) return;
         setData([]);
         setTotal(0);
       } finally {
-        if (active) setLoading(false);
+        if (isCurrent()) setLoading(false);
       }
     };
     void fetchPage();
-    return () => { active = false; };
   }, [loadPage, waitingForApi, current, pageSize, appliedSearch, revision]);
 
   const fetchData = () => setRevision(value => value + 1);

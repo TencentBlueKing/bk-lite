@@ -163,7 +163,7 @@ function assertPageUsesGeneration(source: string) {
 function assertApiAcceptsHitsConfig(source: string) {
   assert.match(
     source,
-    /const getHits = async \(data: SearchParams, config\?: AxiosRequestConfig\)/,
+    /getHits: async \(data: SearchParams, config\?: AxiosRequestConfig\)/,
     'getHits 必须接受 AxiosRequestConfig',
   );
   assert.match(

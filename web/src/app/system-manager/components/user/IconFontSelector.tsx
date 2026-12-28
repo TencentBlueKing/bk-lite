@@ -1,8 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Input, InputRef, Tooltip } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, InputRef, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 
 import Icon from '@/components/icon';
 import { useTranslation } from '@/utils/i18n';
@@ -122,12 +122,13 @@ const IconFontSelector: React.FC<IconFontSelectorProps> = ({
               : 'absolute left-0 right-0 z-50 mt-2 max-h-[300px] overflow-y-auto rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 shadow-lg'
           }
         >
-          <Input
+          <KeywordSearch
             ref={searchInputRef}
             placeholder={t('system.application.searchIcon')}
-            prefix={<SearchOutlined />}
+            aria-label={t('system.application.searchIcon')}
             value={searchValue}
             onChange={(e) => setSearchValue(e.target.value)}
+            onSearch={setSearchValue}
             className="mb-3"
             allowClear
           />

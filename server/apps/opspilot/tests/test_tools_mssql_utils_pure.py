@@ -77,6 +77,18 @@ class TestMssqlEnrichUnitFields:
         out = ms_utils.enrich_unit_fields({"size_mb": 1})
         assert "size_formatted" in out
 
+    def test_unit_conversion_and_alias_collision(self):
+        out = ms_utils.enrich_unit_fields({"growth_mb": -3, "size_mb": 1, "last_size_mb": 2, "DURATION_SECONDS": 1.5, "wait_time_s": 61})
+        assert out["growth_formatted"] == out["growth_mb_display"] == "3.00 MB"
+        assert out["size_formatted"] == "2.00 MB"
+        assert out["DURATION_SECONDS_display"] == out["duration_formatted"] == "1.50s"
+        assert out["wait_time_formatted"] == "1.02min"
+
+    def test_preexisting_alias_takes_precedence(self):
+        out = ms_utils.enrich_unit_fields({"size_formatted": "original", "last_size_mb": 4})
+        assert out["size_formatted"] == out["size_display"] == "original"
+        assert out["last_size_mb_display"] == "4.00 MB"
+
     def test_bool_not_treated_as_numeric(self):
         out = ms_utils.enrich_unit_fields({"usage_percent": True})
         assert "usage_percent_display" not in out

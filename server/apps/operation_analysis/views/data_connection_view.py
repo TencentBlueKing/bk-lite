@@ -6,6 +6,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.operation_analysis.common.datasource_visibility import expand_datasource_org_query
 from apps.operation_analysis.models.datasource_models import DataConnection, DataSourceAPIModel
@@ -73,7 +74,7 @@ class DataConnectionViewSet(AuthViewSet):
         instance = self.get_object()
         current_team = self._parse_current_team_cookie(request)
         if current_team not in (instance.groups or []):
-            return Response({"detail": oa_message("messages.connection_delete_denied", "无权删除当前数据连接")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.connection_delete_denied", "无权删除当前数据连接"), status=status.HTTP_403_FORBIDDEN)
         try:
             return super().destroy(request, *args, **kwargs)
         except ProtectedError:
@@ -93,7 +94,7 @@ class DataConnectionViewSet(AuthViewSet):
         instance = self.get_object()
         current_team = self._parse_current_team_cookie(request)
         if current_team not in (instance.groups or []):
-            return Response({"detail": oa_message("messages.connection_view_denied", "无权查看当前数据连接")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.connection_view_denied", "无权查看当前数据连接"), status=status.HTTP_403_FORBIDDEN)
         queryset = visible_connection_references(instance, current_team)[:REFERENCE_SUMMARY_LIMIT]
         return Response(DataConnectionReferenceSerializer(queryset, many=True).data)
 
@@ -144,13 +145,13 @@ class DataConnectionViewSet(AuthViewSet):
         instance = self.get_object()
         current_team = self._parse_current_team_cookie(request)
         if current_team not in (instance.groups or []):
-            return Response({"detail": oa_message("messages.connection_test_denied", "无权测试当前数据连接")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(oa_message("messages.connection_test_denied", "无权测试当前数据连接"), status=status.HTTP_403_FORBIDDEN)
         if not instance.is_active:
-            return Response({"detail": oa_message("messages.connection_disabled", "数据连接已停用")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(oa_message("messages.connection_disabled", "数据连接已停用"), status=status.HTTP_400_BAD_REQUEST)
 
         requested_type = request.data.get("connection_type")
         if requested_type not in (None, instance.connection_type):
-            return Response({"detail": oa_message("messages.connection_type_immutable", "连接类型创建后不可修改")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(oa_message("messages.connection_type_immutable", "连接类型创建后不可修改"), status=status.HTTP_400_BAD_REQUEST)
 
         incoming_config = request.data.get("config")
         if incoming_config is None:

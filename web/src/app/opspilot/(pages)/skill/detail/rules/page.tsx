@@ -1,6 +1,7 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useCallback } from 'react';
-import { Table, Input, Spin, Button, Pagination, Switch, message, Popconfirm } from 'antd';
+import { Table, Spin, Button, Pagination, Switch, message, Popconfirm } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -8,8 +9,7 @@ import { useSearchParams } from 'next/navigation';
 import ModifyRuleModal from './modifyRuleModal';
 import PermissionWrapper from '@/components/permission';
 import { useSkillApi } from '@/app/opspilot/api/skill';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface SkillRule {
   key: string;
@@ -131,26 +131,12 @@ const SkillRules: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('skill.rules.table.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('skill.rules.table.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('name', t('skill.rules.table.name')),
+    tableColumn('created_at', t('skill.rules.table.createdAt'), {
       render: (text: string) => convertToLocalizedTime(text),
-    },
-    {
-      title: t('skill.rules.table.creator'),
-      dataIndex: 'created_by',
-      key: 'created_by',
-    },
-    {
-      title: t('skill.rules.table.state'),
-      dataIndex: 'is_enabled',
-      key: 'is_enabled',
+    }),
+    tableColumn('created_by', t('skill.rules.table.creator')),
+    tableColumn('is_enabled', t('skill.rules.table.state'), {
       render: (text: boolean, record: SkillRule) => (
         <Switch
           size='small'
@@ -159,7 +145,7 @@ const SkillRules: React.FC = () => {
           onChange={(checked) => handleSwitchChange(checked, record)}
         />
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -193,13 +179,12 @@ const SkillRules: React.FC = () => {
 
   return (
     <div className='h-full flex flex-col'>
-      <div className='mb-[20px] flex items-center justify-end'>
-        <Search
-          placeholder={`${t('common.search')}...`}
+      <div className='mb-4 flex items-center justify-between gap-x-4'>
+        <KeywordSearch
+          placeholder={t('common.search')}
           allowClear
           onSearch={handleSearch}
-          enterButton
-          className='w-60 mr-2'
+          className='w-60'
         />
         <PermissionWrapper
           requiredPermissions={['Add']}

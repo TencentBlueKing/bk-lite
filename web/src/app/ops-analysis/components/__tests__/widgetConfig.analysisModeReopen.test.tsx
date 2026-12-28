@@ -72,7 +72,7 @@ vi.mock(
   }),
 );
 
-vi.mock('@/app/cmdb/(pages)/assetManage/management/list/selectIcon', () => ({
+vi.mock('@/components/model-icons/selectIcon', () => ({
   default: () => null,
 }));
 

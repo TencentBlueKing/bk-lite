@@ -7,7 +7,7 @@ import IntegrationK8sConfigurationShell from '@/components/integration-k8s-confi
 import { createLogK8sAccessCompletePreset } from '@/components/integration-access-complete';
 import AccessConfig from './accessConfig';
 import CollectorInstall from './collectorInstall';
-import type { K8sDaemonSetToleration } from '@/app/monitor/components/k8s-collector-install-step';
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 
 export interface K8sCommandData {
   command?: string;

@@ -324,80 +324,49 @@ def authorize_node_ids(request, node_ids, required_permission="Operate"):
     return [node_map[node_id] for node_id in normalized_ids], None
 
 
-def authorize_collector_configuration_ids(request, config_ids, permission=None):
-    normalized_ids = normalize_ids(config_ids)
+def _authorize_config_ids(request, ids, permission, *, child: bool, mutable: bool):
+    normalized_ids = normalize_ids(ids)
     if not normalized_ids:
-        return None, WebUtils.response_error(error_message="collector_configuration_ids is required")
+        key = "child_config_ids" if child else "collector_configuration_ids"
+        return None, WebUtils.response_error(error_message=f"{key} is required")
 
-    configurations = list(CollectorConfiguration.objects.filter(id__in=normalized_ids).distinct())
-    configuration_map = {str(config.id): config for config in configurations}
-    if any(config_id not in configuration_map for config_id in normalized_ids):
-        return None, WebUtils.response_error(error_message="collector configuration does not exist")
+    # 先验证整批记录存在，避免在授权前载入配置正文和环境变量。
+    if child:
+        candidates = ChildConfig.objects.filter(id__in=normalized_ids).select_related("collector_config").only("id", "collector_config__id")
+        scope = get_mutable_child_config_queryset if mutable else get_authorized_child_config_queryset
+    else:
+        candidates = CollectorConfiguration.objects.filter(id__in=normalized_ids).only("id")
+        scope = get_mutable_collector_configuration_queryset if mutable else get_authorized_collector_configuration_queryset
 
-    authorized_configurations = list(get_authorized_collector_configuration_queryset(request, permission).filter(id__in=normalized_ids).distinct())
-    authorized_map = {str(config.id): config for config in authorized_configurations}
-    unauthorized_ids = [config_id for config_id in normalized_ids if config_id not in authorized_map]
-    if unauthorized_ids:
-        return None, WebUtils.response_403("User does not have permission to operate this configuration")
+    existing = {str(config.id) for config in candidates.distinct()}
+    if any(config_id not in existing for config_id in normalized_ids):
+        missing = "child config does not exist" if child else "collector configuration does not exist"
+        return None, WebUtils.response_error(error_message=missing)
 
-    return [authorized_map[config_id] for config_id in normalized_ids], None
+    authorized = scope(request, permission).filter(id__in=normalized_ids).distinct()
+    by_id = {str(config.id): config for config in authorized}
+    if any(config_id not in by_id for config_id in normalized_ids):
+        action = "modify" if mutable else "operate"
+        subject = "child configuration" if child else "configuration"
+        return None, WebUtils.response_403(f"User does not have permission to {action} this {subject}")
+
+    return [by_id[config_id] for config_id in normalized_ids], None
+
+
+def authorize_collector_configuration_ids(request, config_ids, permission=None):
+    return _authorize_config_ids(request, config_ids, permission, child=False, mutable=False)
 
 
 def authorize_mutable_collector_configuration_ids(request, config_ids, permission=None):
-    normalized_ids = normalize_ids(config_ids)
-    if not normalized_ids:
-        return None, WebUtils.response_error(error_message="collector_configuration_ids is required")
-
-    configurations = list(CollectorConfiguration.objects.filter(id__in=normalized_ids).distinct())
-    configuration_map = {str(config.id): config for config in configurations}
-    if any(config_id not in configuration_map for config_id in normalized_ids):
-        return None, WebUtils.response_error(error_message="collector configuration does not exist")
-
-    writable_configurations = list(get_mutable_collector_configuration_queryset(request, permission).filter(id__in=normalized_ids).distinct())
-    writable_map = {str(config.id): config for config in writable_configurations}
-    unauthorized_ids = [config_id for config_id in normalized_ids if config_id not in writable_map]
-    if unauthorized_ids:
-        return None, WebUtils.response_403("User does not have permission to modify this configuration")
-
-    return [writable_map[config_id] for config_id in normalized_ids], None
+    return _authorize_config_ids(request, config_ids, permission, child=False, mutable=True)
 
 
 def authorize_child_config_ids(request, child_config_ids, permission=None):
-    normalized_ids = normalize_ids(child_config_ids)
-    if not normalized_ids:
-        return None, WebUtils.response_error(error_message="child_config_ids is required")
-
-    child_configs = list(ChildConfig.objects.filter(id__in=normalized_ids).select_related("collector_config").distinct())
-    child_config_map = {str(config.id): config for config in child_configs}
-    if any(config_id not in child_config_map for config_id in normalized_ids):
-        return None, WebUtils.response_error(error_message="child config does not exist")
-
-    authorized_child_configs = list(get_authorized_child_config_queryset(request, permission).filter(id__in=normalized_ids).distinct())
-    authorized_map = {str(config.id): config for config in authorized_child_configs}
-    unauthorized_ids = [config_id for config_id in normalized_ids if config_id not in authorized_map]
-    if unauthorized_ids:
-        return None, WebUtils.response_403("User does not have permission to operate this child configuration")
-
-    return [authorized_map[config_id] for config_id in normalized_ids], None
+    return _authorize_config_ids(request, child_config_ids, permission, child=True, mutable=False)
 
 
 def authorize_mutable_child_config_ids(request, child_config_ids, permission=None):
-    normalized_ids = normalize_ids(child_config_ids)
-    if not normalized_ids:
-        return None, WebUtils.response_error(error_message="child_config_ids is required")
-
-    child_configs = list(ChildConfig.objects.filter(id__in=normalized_ids).select_related("collector_config").distinct())
-    child_config_map = {str(config.id): config for config in child_configs}
-    if any(config_id not in child_config_map for config_id in normalized_ids):
-        return None, WebUtils.response_error(error_message="child config does not exist")
-
-    writable_child_configs = list(get_mutable_child_config_queryset(request, permission).filter(id__in=normalized_ids).distinct())
-    writable_map = {str(config.id): config for config in writable_child_configs}
-    unauthorized_ids = [config_id for config_id in normalized_ids if config_id not in writable_map]
-    if unauthorized_ids:
-        return None, WebUtils.response_403("User does not have permission to modify this child configuration")
-
-    return [writable_map[config_id] for config_id in normalized_ids], None
+    return _authorize_config_ids(request, child_config_ids, permission, child=True, mutable=True)
 
 
 def authorize_target_organizations(request, node, organizations):

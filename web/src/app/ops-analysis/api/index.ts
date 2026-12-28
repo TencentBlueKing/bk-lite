@@ -23,39 +23,30 @@ const getEndpoint = (type: DirectoryType) => {
 export const useDirectoryApi = () => {
   const { get, post, patch, del } = useApiClient();
 
-  const getDirectoryTree = async (params?: any) => {
-    return get('/operation_analysis/api/directory/tree/', { params });
-  };
-
-  const createItem = async (type: DirectoryType, data: any) => {
-    const endpoint = getEndpoint(type);
-    return post(endpoint, data);
-  };
-
-  const updateItem = async (type: DirectoryType, id: number | string, data: any) => {
-    const endpoint = getEndpoint(type);
-    return patch(`${endpoint}${id}/`, data);
-  };
-
-  const deleteItem = async (type: DirectoryType, id: number | string) => {
-    const endpoint = getEndpoint(type);
-    return del(`${endpoint}${id}/`);
-  };
-
-  const copyItem = async (
-    type: DirectoryType,
-    id: number | string,
-    data: { directory: number; groups: number[] },
-  ) => {
-    const endpoint = getEndpoint(type);
-    return post(`${endpoint}${id}/copy/`, data);
-  };
-
   return {
-    getDirectoryTree,
-    createItem,
-    updateItem,
-    deleteItem,
-    copyItem,
+    getDirectoryTree: async (params?: any) => get('/operation_analysis/api/directory/tree/', { params }),
+    createItem: async (type: DirectoryType, data: any) => {
+      const endpoint = getEndpoint(type);
+      return post(endpoint, data);
+    },
+
+    updateItem: async (type: DirectoryType, id: number | string, data: any) => {
+      const endpoint = getEndpoint(type);
+      return patch(`${endpoint}${id}/`, data);
+    },
+
+    deleteItem: async (type: DirectoryType, id: number | string) => {
+      const endpoint = getEndpoint(type);
+      return del(`${endpoint}${id}/`);
+    },
+
+    copyItem: async (
+      type: DirectoryType,
+      id: number | string,
+      data: { directory: number; groups: number[] },
+    ) => {
+      const endpoint = getEndpoint(type);
+      return post(`${endpoint}${id}/copy/`, data);
+    },
   };
 };

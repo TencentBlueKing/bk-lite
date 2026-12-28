@@ -6,6 +6,7 @@ const IMPOSED_PARENT_SLACK_PX = 8;
 type TableSize = 'small' | 'middle' | 'large';
 
 interface ResolveTableDimensionsOptions {
+  measuredScrollY?: boolean;
   scrollY: number | string | undefined;
   viewportHeight: number;
   parentHeight: number;
@@ -32,10 +33,10 @@ const TABLE_HEADER_BOX: Record<TableSize, number> = {
   large: 63,
 };
 
-// small、middle 的页码和「条/页」高 28。large 保持 32。槽再加上面 8、下面 1。
+// small、middle 的页码和「条/页」高 26。large 保持 32。槽再加上面 8、下面 1。
 const PAGER_CONTROL_HEIGHT: Record<TableSize, number> = {
-  small: 28,
-  middle: 28,
+  small: 26,
+  middle: 26,
   large: 32,
 };
 const PAGER_GAP_ABOVE = 8;
@@ -70,6 +71,7 @@ const parseScrollY = (
 };
 
 export const resolveTableDimensions = ({
+  measuredScrollY = false,
   scrollY,
   viewportHeight,
   parentHeight,
@@ -79,7 +81,7 @@ export const resolveTableDimensions = ({
   const headerHeight = TABLE_HEADER_HEIGHT[size];
   const paginationHeight = hasPagination ? paginationSlotHeight(size) : 0;
   const fixedHeight = headerHeight + paginationHeight;
-  const bodyExtra = TABLE_HEADER_BOX[size] - headerHeight;
+  const bodyExtra = measuredScrollY ? 0 : TABLE_HEADER_BOX[size] - headerHeight;
 
   if (scrollY === 'auto') {
     return { tableHeight: undefined, containerHeight: undefined };

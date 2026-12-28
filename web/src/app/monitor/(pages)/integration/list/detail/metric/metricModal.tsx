@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   useRef,
@@ -26,8 +27,10 @@ import {
 } from 'antd';
 import { AggregationColor } from 'antd/es/color-picker/color';
 import { PlusOutlined, MinusOutlined, CloseOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import { useCommon } from '@/app/monitor/context/common';
 import OperateModal from '@/components/operate-modal';
+import KeywordSearch from '@/components/keyword-search';
 import type { FormInstance } from 'antd';
 import useApiClient, { HandledRequestError } from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
@@ -518,7 +521,8 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
       const requestType = type === 'add' ? post : put;
       try {
         await requestType(url, params, {
-          suppressErrorNotification: true
+          suppressErrorNotification: true,
+          metricRequestSlot: type === 'add'
         });
       } catch (error) {
         if (!applyMetricSaveFieldErrors(error)) {
@@ -829,12 +833,14 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
 
     const metricPickerContent = (
       <div className="w-[min(520px,80vw)] min-w-[280px]">
-        <Input
+        <KeywordSearch
           allowClear
           value={metricSearch}
           placeholder={t('monitor.integrations.searchMetricNamePlaceholder')}
+          aria-label={t('monitor.integrations.searchMetricNamePlaceholder')}
           onChange={(e) => handleMetricSearch(e.target.value)}
-          className="mb-2"
+          onSearch={(value) => handleMetricSearch(value)}
+          className="mb-2 w-60"
         />
         <p className="mb-2 text-xs leading-5 text-[var(--color-text-3)]">
           {t('monitor.integrations.selectMetricRawOnlyHint')}
@@ -906,17 +912,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
             isView ? (
               <Button onClick={handleCancel}>{t('common.close')}</Button>
             ) : (
-              <div>
-                <Button
-                  className="mr-[10px]"
-                  type="primary"
-                  loading={confirmLoading}
-                  onClick={handleSubmit}
-                >
-                  {t('common.confirm')}
-                </Button>
-                <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-              </div>
+              renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
             )
           }
         >
@@ -1052,7 +1048,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.metricGroup')}
                 name="metric_group"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
               >
                 <ScriptMetricGroupSelect
                   allowClear={false}
@@ -1074,7 +1070,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.formula')}
                 name="query"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
                 extra={
                   <div className="mt-1 flex gap-4">
                     <Popover
@@ -1143,7 +1139,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
               <Form.Item<MetricInfo>
                 label={t('monitor.integrations.dataType')}
                 name="data_type"
-                rules={[{ required: true, message: t('common.required') }]}
+                rules={required(t('common.required'))}
               >
                 <Select>
                   <Option value="Number">
@@ -1164,13 +1160,7 @@ const MetricModal = forwardRef<ModalRef, ModalProps>(
                   const dataType = getFieldValue('data_type');
                   if (!dataType) return null;
                   return dataType === 'Number' ? (
-                    <Form.Item<MetricInfo>
-                      label={t('common.unit')}
-                      name="unit"
-                      rules={[
-                        { required: true, message: t('common.required') }
-                      ]}
-                    >
+                    <Form.Item<MetricInfo> label={t('common.unit')} name="unit" rules={required(t('common.required'))}>
                       <Cascader showSearch options={unitList} />
                     </Form.Item>
                   ) : (

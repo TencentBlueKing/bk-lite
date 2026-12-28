@@ -74,6 +74,7 @@ def test_model_config_quick_filter_matches_seed():
     assert ("rack", "contains", "security_device") in enabled
     assert ("server_room", "run", "rack") in enabled
     assert ("application", "run", "host") in enabled
+    assert ("application", "run", "k8s_workload") in enabled
     assert ("qcloud_cvm", "belong", "qcloud") in enabled
 
 

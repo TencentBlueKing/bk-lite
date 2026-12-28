@@ -29,7 +29,7 @@ vi.mock('@/hooks/useLocalizedTime', () => ({
   useLocalizedTime: () => ({ convertToLocalizedTime: (value: string) => value })
 }));
 
-vi.mock('@/components/heat-map', () => ({
+vi.mock('@/app/log/components/heat-map', () => ({
   default: ({ data }: { data: Array<{ id?: string }> }) => (
     <div data-testid="event-heat-map">{data.map((item) => item.id).join(',')}</div>
   ),
@@ -168,6 +168,8 @@ describe('日志告警详情事件序列', () => {
       expect(screen.getByText('error keyword')).toBeTruthy();
       expect(screen.getByTestId('event-heat-map').textContent).toBe('hit-1');
       expect(screen.getAllByRole('button', { name: '详情' })).toHaveLength(1);
+      expect(document.querySelector('.rc-virtual-list-holder')?.getAttribute('style'))
+        .toContain('height: 790px');
     },
     15000
   );

@@ -1,5 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Tree, Spin, Input, Empty } from 'antd';
+import { Tree, Spin } from 'antd';
+import CompactEmptyState from '@/components/compact-empty-state';
+import { CaretDownFilled } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
+import { SidebarToolbar } from '@/components/resizable-sidebar';
 import { TreeItem, TableDataItem, TreeSortData } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
 import type { TreeProps, TreeDataNode } from 'antd';
@@ -16,8 +20,6 @@ import {
 import styles from './index.module.scss';
 import { shouldNotifyTreeNodeSelect } from './selectionNotify';
 
-const { Search } = Input;
-
 interface TreeComponentProps {
   data: TreeItem[];
   defaultSelectedKey?: React.Key;
@@ -26,6 +28,10 @@ interface TreeComponentProps {
   showAllMenu?: boolean;
   /** 允许选中带 children 的一级分类（如「数据库」），用于按分类展示全部能力 */
   allowParentSelect?: boolean;
+  searchPlaceholder?: string;
+  toolbarActions?: React.ReactNode;
+  /** 数据只有一层时按列表展示，去掉缩进、连线和展开箭头 */
+  flat?: boolean;
   onNodeSelect?: (key: string) => void;
   onNodeDrag?: (sortNodes: TreeSortData[], nodes: TreeDataNode[]) => void;
 }
@@ -37,6 +43,9 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   draggable = false,
   showAllMenu = false,
   allowParentSelect = false,
+  searchPlaceholder,
+  toolbarActions,
+  flat = false,
   onNodeSelect,
   onNodeDrag
 }) => {
@@ -48,6 +57,7 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const lastNotifiedKeyRef = useRef('');
   const appliedSearchRef = useRef('');
+  const expandedKeysBeforeSearchRef = useRef<React.Key[] | null>(null);
   const {
     hideEmptyModels,
     hideEmptyModelsRef,
@@ -166,6 +176,7 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   useEffect(() => {
     setOriginalTreeData(data);
     appliedSearchRef.current = '';
+    expandedKeysBeforeSearchRef.current = null;
     const next = buildVisibleTree(data, '', hideEmptyModelsRef.current);
     setTreeData(next);
     setExpandedKeys(next.map((item) => item.key));
@@ -179,9 +190,17 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
       hideEmptyModelsRef.current
     );
     setTreeData(next);
+    if (value) {
+      if (expandedKeysBeforeSearchRef.current === null) {
+        expandedKeysBeforeSearchRef.current = expandedKeys;
+      }
+      setExpandedKeys(collectKeysWithChildren(next));
+      return;
+    }
     setExpandedKeys(
-      value ? collectKeysWithChildren(next) : next.map((item) => item.key)
+      expandedKeysBeforeSearchRef.current ?? next.map((item) => item.key)
     );
+    expandedKeysBeforeSearchRef.current = null;
   };
 
   const handleHideEmptyModelsChange = (hide: boolean) => {
@@ -320,18 +339,32 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
   const showEmptyModelToggle = preferenceReady && treeHasInstanceCounts(data);
 
   return (
-    <div className="h-full">
-      <Spin spinning={loading}>
-        <Search
-          className="mb-[10px]"
-          placeholder={t('common.searchPlaceHolder')}
-          value={treeSearchValue}
-          enterButton
-          onChange={(e) => setTreeSearchValue(e.target.value)}
-          onSearch={handleSearchTree}
-        />
+    <div className="flex h-full min-h-0 flex-col">
+      <Spin
+        spinning={loading}
+        wrapperClassName="flex h-full min-h-0 flex-1 flex-col [&_.ant-spin-container]:flex [&_.ant-spin-container]:h-full [&_.ant-spin-container]:min-h-0 [&_.ant-spin-container]:flex-1 [&_.ant-spin-container]:flex-col"
+      >
+        <SidebarToolbar className="mb-3 shrink-0">
+          <div className="flex min-w-0 items-center gap-2">
+            <KeywordSearch
+              size="small"
+              className="min-w-0 flex-1"
+              allowClear
+              placeholder={searchPlaceholder || t('monitor.object.searchObject')}
+              aria-label={searchPlaceholder || t('monitor.object.searchObject')}
+              value={treeSearchValue}
+              onChange={(e) => setTreeSearchValue(e.target.value)}
+              onSearch={handleSearchTree}
+            />
+            {toolbarActions ? (
+              <div className="flex shrink-0 items-center gap-1">
+                {toolbarActions}
+              </div>
+            ) : null}
+          </div>
+        </SidebarToolbar>
         {showEmptyModelToggle ? (
-          <div className="mb-[10px] flex items-center">
+          <div className="mb-3 flex shrink-0 items-center pr-2">
             <EmptyModelVisibilityToggle
               hideEmptyModels={hideEmptyModels}
               onChange={handleHideEmptyModelsChange}
@@ -339,9 +372,10 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
           </div>
         ) : null}
         {treeData.length ? (
-          <div className={styles.treeWrap}>
+          <div className={`${styles.treeWrap} ${flat ? styles.flatList : ''} min-h-0 flex-1 overflow-x-hidden overflow-y-auto pr-2`}>
             <Tree
-              showLine
+              showLine={flat ? false : { showLeafIcon: false }}
+              switcherIcon={flat ? null : <CaretDownFilled className="!text-[12px] text-[var(--color-text-3)]" />}
               draggable={draggable}
               selectedKeys={selectedKeys}
               expandedKeys={expandedKeys}
@@ -353,7 +387,9 @@ const TreeComponent: React.FC<TreeComponentProps> = ({
             />
           </div>
         ) : (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            <CompactEmptyState description={t('common.noData')} />
+          </div>
         )}
       </Spin>
     </div>

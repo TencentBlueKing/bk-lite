@@ -1,9 +1,11 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Alert, Drawer, Tag, Button, Modal, message, Tooltip } from 'antd';
 import { DisconnectOutlined } from '@ant-design/icons';
 import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useThemeMode } from '@/theme';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -93,15 +95,13 @@ const RoomFloorPlan: React.FC<Props> = ({
     });
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!modelId || !instUuid) return;
-    let cancelled = false;
     setLoading(true);
     getRoomLayout(modelId, instUuid)
-      .then((res: RoomLayoutData) => !cancelled && setData(res))
-      .catch(() => !cancelled && setData(null))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .then((res: RoomLayoutData) => isCurrent() && setData(res))
+      .catch(() => isCurrent() && setData(null))
+      .finally(() => isCurrent() && setLoading(false));
      
   }, [modelId, instUuid, reloadNonce]);
 
@@ -122,7 +122,7 @@ const RoomFloorPlan: React.FC<Props> = ({
   }, [highlightRackId, data, loading]);
 
   if (loading) return <div className="p-[60px] text-center"><Spin spinning /></div>;
-  if (!data) return <CompactEmptyState description={t('Model.noRoomLayout')} />;
+  if (!data) return <StandardEmptyState fill description={t('Model.noRoomLayout')} />;
 
   const missingLocationRacks = data.unplaced.filter(
     (rack) => rack.unplaced_reason === 'missing_location'

@@ -3,8 +3,8 @@
 import { useTranslation } from '@/utils/i18n';
 import { ProSection, ThinTimeSeries } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
-import { MssqlHint } from './hint';
-import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE } from './queries';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
+import { MSSQL_PRO_NAMES, mssqlTrendSeries } from './queries';
 import { mssqlDeferEmpty } from './card-face';
 import { MSSQL_SIDE_PLOT_PX } from './display-units';
 import { clerkChart, type MssqlMetricMap } from './series';
@@ -38,12 +38,7 @@ export default function BufferPane({
             title="缓冲池命中率"
             body={HIT_BODY}
             percent
-            series={[{
-              name: MSSQL_PRO_NAMES.hit,
-              label: '缓冲池命中率',
-              color: MSSQL_PRO_PALETTE.emerald,
-              unit: 'percent'
-            }]}
+            series={[mssqlTrendSeries('hit')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -52,12 +47,7 @@ export default function BufferPane({
             anchor="ple"
             title="页生命周期期望"
             body="数据页在缓冲池中预计可停留的时间。明显变短通常意味着内存压力上升。"
-            series={[{
-              name: MSSQL_PRO_NAMES.pageLife,
-              label: '页生命周期期望',
-              color: MSSQL_PRO_PALETTE.cyan,
-              unit: 's'
-            }]}
+            series={[mssqlTrendSeries('pageLife')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -74,18 +64,8 @@ export default function BufferPane({
               '当前已提交给 SQL Server 的内存，以及实例希望使用的目标内存。两者接近属于常见稳态；出现持续缺口时再关注内存配置与负载。'
             )}
             series={[
-              {
-                name: MSSQL_PRO_NAMES.totalMemory,
-                label: t('monitor.dashboards.text.mssqlMemoryCurrent', '当前'),
-                color: MSSQL_PRO_PALETTE.indigo,
-                unit: 'kibibytes'
-              },
-              {
-                name: MSSQL_PRO_NAMES.targetMemory,
-                label: t('monitor.dashboards.text.mssqlMemoryTarget', '目标'),
-                color: MSSQL_PRO_PALETTE.neutral,
-                unit: 'kibibytes'
-              }
+              mssqlTrendSeries('totalMemory', t('monitor.dashboards.text.mssqlMemoryCurrent', '当前')),
+              mssqlTrendSeries('targetMemory', t('monitor.dashboards.text.mssqlMemoryTarget', '目标'))
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -96,18 +76,8 @@ export default function BufferPane({
             title="检查点与惰性写入"
             body="检查点写回脏页的速率，以及内存紧张时惰性写入腾出缓冲的速率。"
             series={[
-              {
-                name: MSSQL_PRO_NAMES.checkpoint,
-                label: '检查点',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'cps'
-              },
-              {
-                name: MSSQL_PRO_NAMES.lazyWrites,
-                label: '惰性写入',
-                color: MSSQL_PRO_PALETTE.indigo,
-                unit: 'cps'
-              }
+              mssqlTrendSeries('checkpoint', '检查点'),
+              mssqlTrendSeries('lazyWrites')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -123,18 +93,8 @@ export default function BufferPane({
             body="已获得工作区内存的请求数，以及仍在排队等待授予的请求数。等待数持续大于 0，说明查询在争用内存。"
             counts
             series={[
-              {
-                name: MSSQL_PRO_NAMES.grantsOutstanding,
-                label: '已授予',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'counts'
-              },
-              {
-                name: MSSQL_PRO_NAMES.grantsPending,
-                label: '等待授予',
-                color: MSSQL_PRO_PALETTE.orange,
-                unit: 'counts'
-              }
+              mssqlTrendSeries('grantsOutstanding', '已授予'),
+              mssqlTrendSeries('grantsPending', '等待授予')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -145,18 +105,8 @@ export default function BufferPane({
             title="编译与重编译"
             body="每秒新编译与重新编译的语句计划数。重编译偏高时，计划缓存可能不够稳定。"
             series={[
-              {
-                name: MSSQL_PRO_NAMES.compilations,
-                label: '编译',
-                color: MSSQL_PRO_PALETTE.cyan,
-                unit: 'cps'
-              },
-              {
-                name: MSSQL_PRO_NAMES.recompilations,
-                label: '重编译',
-                color: MSSQL_PRO_PALETTE.amber,
-                unit: 'cps'
-              }
+              mssqlTrendSeries('compilations', '编译'),
+              mssqlTrendSeries('recompilations', '重编译')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -172,7 +122,7 @@ export default function BufferPane({
               <ThinTimeSeries
                 title="内存用途构成"
                 hintNode={(
-                  <MssqlHint
+                  <DatabaseInfoHint
                     kind="mssql-clerks"
                     title="内存用途构成"
                     body="按用途查看各类内存占用的大小，便于判断内存主要花在哪里。"

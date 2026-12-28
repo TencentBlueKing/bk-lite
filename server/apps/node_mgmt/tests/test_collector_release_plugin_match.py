@@ -52,3 +52,44 @@ def test_export_selects_telegraf_host_and_keeps_single_plugin():
     single = load_builtin_plugin_files("Oracle-Exporter")
     assert single["metrics"]["plugin"] == "Oracle-Exporter"
     assert not load_builtin_plugin_files("Telegraf")
+
+
+def test_catalog_preserves_first_match_for_flags_and_requires_unique_export(tmp_path, settings):
+    from apps.monitor.constants.plugin import PluginConstants
+    from apps.node_mgmt.services.collector_release import allowlist
+
+    settings.BASE_DIR = tmp_path
+    collector = "catalog-test"
+    for root, label in [(PluginConstants.DIRECTORY, "base"), (PluginConstants.ENTERPRISE_DIRECTORY, "extra")]:
+        path = tmp_path / root / collector / "host" / "cpu"
+        path.mkdir(parents=True)
+        (path / "metrics.json").write_text(json.dumps({"plugin": "CPU", "collector": collector}))
+        (path / "UI.json").write_text(json.dumps({"form_fields": [{"name": label}]}))
+
+    allowlist.load_builtin_plugin_files.cache_clear()
+    try:
+        builtin = allowlist.builtin_allowlist(collector)
+        assert builtin["ui"]["form_fields"] == [{"name": "base"}]
+        assert builtin["form_fields"] == {"base", "extra"}
+        assert not load_builtin_plugin_files(collector, plugin="CPU", collect_type="host")
+    finally:
+        allowlist.load_builtin_plugin_files.cache_clear()
+
+
+def test_missing_monitor_source_does_not_hide_a_broken_dependency(monkeypatch):
+    import builtins
+
+    original = builtins.__import__
+    missing = "apps.monitor"
+
+    def load(name, *args, **kwargs):
+        if name == "apps.monitor.constants.plugin":
+            raise ModuleNotFoundError(name=missing)
+        return original(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", load)
+    assert not load_builtin_plugin_files("Telegraf")
+    missing = "other_dependency"
+    with pytest.raises(ModuleNotFoundError) as exc:
+        load_builtin_plugin_files("Telegraf")
+    assert exc.value.name == missing

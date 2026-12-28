@@ -1,7 +1,7 @@
 from rest_framework import serializers
 from rest_framework.fields import empty
 
-from apps.core.utils.serializers import TeamSerializer
+from apps.core.utils.serializers import AuthSerializer, TeamSerializer
 from apps.opspilot.models.model_provider_mgmt import ModelVendor
 
 
@@ -13,9 +13,6 @@ class CustomProviderSerializer(TeamSerializer):
         super().__init__(instance=instance, data=data, **kwargs)
         vendor_list = ModelVendor.objects.all().values("id", "name", "vendor_type", "enabled")
         self.vendor_map = {item["id"]: {"name": item["name"], "vendor_type": item["vendor_type"], "enabled": item["enabled"]} for item in vendor_list}
-
-    def get_fields(self):
-        return super().get_fields()
 
     def get_vendor_name(self, instance):
         if getattr(instance, "vendor_id", None):
@@ -31,6 +28,36 @@ class CustomProviderSerializer(TeamSerializer):
         if getattr(instance, "vendor_id", None):
             return bool(self.vendor_map.get(instance.vendor_id, {}).get("enabled", False))
         return False
+
+
+class ModelProviderSerializer(AuthSerializer, CustomProviderSerializer):
+    """模型供应商绑定与派生字段。OCR 单独处理 Azure 的模型名规则。"""
+
+    class Meta:
+        fields = [
+            "id",
+            "name",
+            "enabled",
+            "team",
+            "is_build_in",
+            "vendor",
+            "model",
+            "permissions",
+            "team_name",
+            "vendor_name",
+            "vendor_type",
+        ]
+
+    def validate(self, attrs):
+        attrs = super().validate(attrs)
+        if not attrs.get("vendor") and not getattr(self.instance, "vendor_id", None):
+            raise serializers.ValidationError({"vendor": "供应商不能为空"})
+        self._validate_model_binding(attrs)
+        return attrs
+
+    def _validate_model_binding(self, attrs):
+        if not attrs.get("model") and not getattr(self.instance, "model", None):
+            raise serializers.ValidationError({"model": "模型不能为空"})
 
 
 class ModelVendorSerializer(serializers.ModelSerializer):

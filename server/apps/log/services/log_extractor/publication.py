@@ -9,6 +9,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.logger import log_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.log.models import LogExtractor, SystemVectorConfigState
 from apps.log.services.log_extractor.compiler import compile_system_vector_config, get_system_vector_config_contract_version
 
@@ -200,13 +201,7 @@ def get_publication_status() -> dict:
             "last_error": "",
             "last_published_at": None,
         }
-    return {
-        "desired_generation": state.desired_generation,
-        "published_generation": state.published_generation,
-        "status": state.status,
-        "last_error": state.last_error,
-        "last_published_at": state.last_published_at,
-    }
+    return pick_attrs(state, "desired_generation", "published_generation", "status", "last_error", "last_published_at")
 
 
 def retry_publication() -> int | None:

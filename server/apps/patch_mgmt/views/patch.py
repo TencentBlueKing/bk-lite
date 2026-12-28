@@ -11,6 +11,7 @@ from rest_framework.parsers import FormParser, JSONParser, MultiPartParser
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 from apps.patch_mgmt.constants import GovernanceTaskStatus, OSType, PackageStatus
 from apps.patch_mgmt.exceptions import PatchBusinessError
@@ -61,25 +62,34 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
                 metadata["team"] = [current_team]
         return metadata
 
-    def _patch_response(self, patch, *, response_status=status.HTTP_200_OK):
+    def _patch_data(self, patch):
         patch = self.get_queryset().get(pk=patch.pk)
-        return Response(
-            PatchDetailSerializer(patch, context=self.get_serializer_context()).data,
-            status=response_status,
-        )
+        return PatchDetailSerializer(patch, context=self.get_serializer_context()).data
 
-    def _storage_failure_response(self, failure):
-        patch = self.get_queryset().get(pk=failure.patch.pk)
-        return Response(
-            {
-                "detail": failure.detail,
-                "patch": PatchDetailSerializer(
-                    patch,
-                    context=self.get_serializer_context(),
-                ).data,
-            },
-            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-        )
+    def _write_manual_windows_patch(self, request, *, creating):
+        metadata = self._manual_windows_metadata(request)
+        audit = log_patch_created if creating else log_patch_updated
+        save = create_manual_windows_patch if creating else update_manual_windows_patch
+        try:
+            target = {} if creating else {"patch": self.get_object()}
+            patch = save(
+                **target,
+                metadata=metadata,
+                uploaded_file=request.FILES.get("file"),
+                context=self.get_serializer_context(),
+            )
+        except ManualWindowsPatchStorageFailure as failure:
+            # 元数据已经写入，保留审计和失败记录，供用户在编辑时重试。
+            audit(request, metadata.get("title", ""))
+            return Response(
+                {"detail": failure.detail, "patch": self._patch_data(failure.patch)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except PatchBusinessError as exc:
+            raise ValidationError({exc.field or "detail": render_business_error(request, exc)}) from exc
+
+        audit(request, metadata.get("title", ""))
+        return Response(self._patch_data(patch), status=status.HTTP_201_CREATED if creating else status.HTTP_200_OK)
 
     def get_serializer_class(self):
         if self.action == "retrieve":
@@ -102,23 +112,7 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
     @HasPermission("patch-Add")
     def create(self, request, *args, **kwargs):
         if "metadata" in request.data:
-            metadata = self._manual_windows_metadata(request)
-            try:
-                patch = create_manual_windows_patch(
-                    metadata=metadata,
-                    uploaded_file=request.FILES.get("file"),
-                    context=self.get_serializer_context(),
-                )
-            except ManualWindowsPatchStorageFailure as failure:
-                log_patch_created(request, metadata.get("title", ""))
-                return self._storage_failure_response(failure)
-            except PatchBusinessError as exc:
-                raise ValidationError({exc.field or "detail": render_business_error(request, exc)}) from exc
-            log_patch_created(request, metadata.get("title", ""))
-            return self._patch_response(
-                patch,
-                response_status=status.HTTP_201_CREATED,
-            )
+            return self._write_manual_windows_patch(request, creating=True)
 
         request.data["pkg_status"] = PackageStatus.DOWNLOADING if request.data.get("os_type") == OSType.WINDOWS else PackageStatus.READY
         if "team" not in request.data or not request.data.get("team"):
@@ -132,21 +126,7 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
     @HasPermission("patch-Edit")
     def update(self, request, *args, **kwargs):
         if "metadata" in request.data:
-            metadata = self._manual_windows_metadata(request)
-            try:
-                patch = update_manual_windows_patch(
-                    patch=self.get_object(),
-                    metadata=metadata,
-                    uploaded_file=request.FILES.get("file"),
-                    context=self.get_serializer_context(),
-                )
-            except ManualWindowsPatchStorageFailure as failure:
-                log_patch_updated(request, metadata.get("title", ""))
-                return self._storage_failure_response(failure)
-            except PatchBusinessError as exc:
-                raise ValidationError({exc.field or "detail": render_business_error(request, exc)}) from exc
-            log_patch_updated(request, metadata.get("title", ""))
-            return self._patch_response(patch)
+            return self._write_manual_windows_patch(request, creating=False)
 
         response = super().update(request, *args, **kwargs)
         log_patch_updated(request, request.data.get("title", ""))
@@ -168,8 +148,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             id__in=patch_ids,
             baseline_requirements__isnull=False,
         ).exists():
-            return Response(
-                {"detail": patch_message(request, "error.patch_referenced", "Remove this patch from all baselines before deleting it")},
+            return drf_detail(
+                patch_message(request, "error.patch_referenced", "Remove this patch from all baselines before deleting it"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -179,14 +159,12 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             external_references |= build_json_membership_query(candidate_references, "dependency_ids", [patch_id])
             external_references |= build_json_membership_query(candidate_references, "replacement_ids", [patch_id])
         if candidate_references.filter(external_references).exists():
-            return Response(
-                {
-                    "detail": patch_message(
-                        request,
-                        "error.patch_dependency_referenced",
-                        "This patch is referenced by another patch dependency or replacement relationship",
-                    )
-                },
+            return drf_detail(
+                patch_message(
+                    request,
+                    "error.patch_dependency_referenced",
+                    "This patch is referenced by another patch dependency or replacement relationship",
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -198,8 +176,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             active_reference |= Q(patch_list__contains=[patch_id])
             active_reference |= Q(risk_snapshot__contains=[{"patch_id": patch_id}])
         if active_tasks.filter(active_reference).exists():
-            return Response(
-                {"detail": patch_message(request, "error.patch_in_active_task", "This patch is in an active task and cannot be deleted")},
+            return drf_detail(
+                patch_message(request, "error.patch_in_active_task", "This patch is in an active task and cannot be deleted"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -215,8 +193,8 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
             try:
                 detail.package_file.delete(save=False)
             except Exception:
-                return Response(
-                    {"detail": patch_message(request, "error.patch_file_delete_failed", "Failed to delete the patch file; try again later")},
+                return drf_detail(
+                    patch_message(request, "error.patch_file_delete_failed", "Failed to delete the patch file; try again later"),
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -238,15 +216,13 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
         patches_by_id = self.get_queryset().in_bulk(ids)
         missing_ids = [patch_id for patch_id in ids if patch_id not in patches_by_id]
         if missing_ids:
-            return Response(
-                {
-                    "detail": patch_message(
-                        request,
-                        "error.patch_not_found",
-                        "Some selected patches do not exist: {ids}",
-                        ids=", ".join(str(value) for value in missing_ids),
-                    )
-                },
+            return drf_detail(
+                patch_message(
+                    request,
+                    "error.patch_not_found",
+                    "Some selected patches do not exist: {ids}",
+                    ids=", ".join(str(value) for value in missing_ids),
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
         return self._delete_patches(request, [patches_by_id[patch_id] for patch_id in ids])
@@ -254,45 +230,25 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     @HasPermission("patch-Edit")
     def upload_package(self, request, pk=None):
-        patch = self.get_object()
-        uploaded_file = request.FILES.get("file")
-        if uploaded_file is None:
-            return Response(
-                {"detail": patch_message(request, "error.patch_package_required", "Select a patch package")}, status=status.HTTP_400_BAD_REQUEST
-            )
-        try:
-            store_windows_package(
-                patch,
-                uploaded_file,
-                declared_dotnet_version=str(request.data.get("dotnet_version") or ""),
-            )
-        except WindowsPackageError as exc:
-            return Response(
-                {"detail": patch_message(request, f"error.{exc.code}", exc.default, **exc.params)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        patch.refresh_from_db()
-        return Response(PatchDetailSerializer(patch, context={"request": request}).data)
+        return self._write_package(request, store_windows_package)
 
     @action(detail=True, methods=["post"], parser_classes=[MultiPartParser])
     @HasPermission("patch-Edit")
     def replace_package(self, request, pk=None):
+        return self._write_package(request, replace_failed_windows_package)
+
+    def _write_package(self, request, save):
         patch = self.get_object()
         uploaded_file = request.FILES.get("file")
         if uploaded_file is None:
-            return Response(
-                {"detail": patch_message(request, "error.patch_package_required", "Select a patch package")}, status=status.HTTP_400_BAD_REQUEST
-            )
+            return drf_detail(patch_message(request, "error.patch_package_required", "Select a patch package"), status=status.HTTP_400_BAD_REQUEST)
         try:
-            replace_failed_windows_package(
+            save(
                 patch,
                 uploaded_file,
                 declared_dotnet_version=str(request.data.get("dotnet_version") or ""),
             )
         except WindowsPackageError as exc:
-            return Response(
-                {"detail": patch_message(request, f"error.{exc.code}", exc.default, **exc.params)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(patch_message(request, f"error.{exc.code}", exc.default, **exc.params), status=status.HTTP_400_BAD_REQUEST)
         patch.refresh_from_db()
         return Response(PatchDetailSerializer(patch, context={"request": request}).data)

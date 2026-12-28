@@ -4,7 +4,6 @@
 """
 
 import base64
-import io
 import time
 
 import xmltodict
@@ -18,10 +17,10 @@ from wechatpy.utils import check_signature, to_binary, to_text
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.tasks import process_wechat_official_message
-from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
+from apps.opspilot.utils.wechat_flow import WechatFlow, parse_wechat_xml
 
 
-class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
+class WechatOfficialChatFlowUtils(WechatFlow):
     """微信公众号 ChatFlow 工具类"""
 
     # 渠道配置
@@ -41,83 +40,19 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
         if not text:
             return
 
-        wechat_client = WeChatClient(appid, secret)
-
-        # 公众号客服消息单次最大长度2048字符
-        max_length = 1800
-
-        if len(text) <= max_length:
-            wechat_client.message.send_text(openid, text)
-            logger.info(f"微信公众号发送单条消息成功，Bot {self.bot_id}")
-            return
-
-        # 按最大长度切分消息
-        chunk_count = (len(text) + max_length - 1) // max_length
-        logger.info(f"微信公众号消息过长，需分{chunk_count}片发送，Bot {self.bot_id}")
-
-        start = 0
-        chunk_index = 1
-        while start < len(text):
-            end = start + max_length
-            chunk = text[start:end]
-            time.sleep(0.2)  # 避免发送过快
-            wechat_client.message.send_text(openid, chunk)
-            logger.info(f"微信公众号发送第{chunk_index}/{chunk_count}片消息成功，Bot {self.bot_id}")
-            start = end
-            chunk_index += 1
+        client = WeChatClient(appid, secret)
+        limit = 1800
+        for start in range(0, len(text), limit):
+            if len(text) > limit:
+                time.sleep(0.2)
+            client.message.send_text(openid, text[start : start + limit])
 
     @staticmethod
     def parse_message(xml):
-        """解析微信公众号消息
-
-        Args:
-            xml: XML格式的消息
-
-        Returns:
-            解析后的消息对象
-        """
-        if not xml:
-            return None
-
-        message = xmltodict.parse(to_text(xml))["xml"]
-        message_type = message["MsgType"].lower()
-
-        if message_type == "event":
-            event_type = message["Event"].lower()
-            message_class = EVENT_TYPES.get(event_type, UnknownMessage)
-        else:
-            message_class = MESSAGE_TYPES.get(message_type, UnknownMessage)
-
-        return message_class(message)
+        return parse_wechat_xml(xml, EVENT_TYPES, MESSAGE_TYPES, UnknownMessage)
 
     def get_wechat_official_node_config(self, bot_chat_flow):
-        """从ChatFlow中获取微信公众号节点配置
-
-        Returns:
-            tuple: (wechat_config_dict, error_response)
-                   成功时返回配置字典和None，失败时返回None和错误响应
-        """
-        flow_nodes = bot_chat_flow.flow_json.get("nodes", [])
-        wechat_nodes = [node for node in flow_nodes if node.get("type") == "wechat_official"]
-
-        if not wechat_nodes:
-            logger.error(f"微信公众号ChatFlow执行失败：Bot {self.bot_id} 工作流中没有微信公众号节点")
-            return None, HttpResponse("success")
-
-        wechat_node = wechat_nodes[0]
-        wechat_data = wechat_node.get("data", {})
-        wechat_config = wechat_data.get("config", {})
-
-        # 验证必需参数（安全模式需要 token, appid, secret, aes_key）
-        required_params = ["token", "appid", "secret", "aes_key"]
-        missing_params = [p for p in required_params if not wechat_config.get(p)]
-        wechat_config["node_id"] = wechat_node["id"]
-
-        if missing_params:
-            logger.error(f"微信公众号ChatFlow执行失败：Bot {self.bot_id} 缺少配置参数: {', '.join(missing_params)}")
-            return None, HttpResponse("success")
-
-        return wechat_config, None
+        return self._node_config(bot_chat_flow, "wechat_official", ("token", "appid", "secret", "aes_key"))
 
     def handle_url_verification(self, signature, timestamp, nonce, echostr, token, aes_key, appid):
         """处理微信公众号URL验证（GET请求）
@@ -134,21 +69,17 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
         Returns:
             HttpResponse: URL验证响应
         """
-        logger.info(f"微信公众号URL验证开始，Bot {self.bot_id}")
-
         if not echostr:
-            logger.error(f"微信公众号URL验证失败：缺少echostr参数，Bot {self.bot_id}")
+            logger.warning("event=wechat_echo_missing channel=%s bot_id=%s", self.channel_code, self.bot_id)
             return HttpResponse("fail")
-
         try:
             check_signature(token, signature, timestamp, nonce)
             return HttpResponse(echostr)
         except InvalidSignatureException:
-            logger.error(f"微信公众号URL验证失败：签名验证失败，Bot {self.bot_id}")
+            logger.warning("event=wechat_signature_rejected channel=%s bot_id=%s", self.channel_code, self.bot_id)
             return HttpResponse("fail")
-        except Exception as e:
-            logger.error(f"微信公众号URL验证失败，Bot {self.bot_id}，错误: {str(e)}")
-            logger.exception(e)
+        except Exception as exc:
+            self._log_failure("verify_url", exc)
             return HttpResponse("fail")
 
     def send_reply(self, reply_text: str, sender_id: str, config: dict):
@@ -160,7 +91,7 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
             config: 微信公众号配置，包含 appid, secret
         """
         if not reply_text:
-            logger.warning(f"微信公众号回复消息为空，Bot {self.bot_id}")
+            logger.warning("event=wechat_reply_empty channel=%s bot_id=%s", self.channel_code, self.bot_id)
             return
 
         appid = config["appid"]
@@ -172,10 +103,9 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
         try:
             # 使用客服消息接口发送
             self.send_message_chunks(sender_id, reply_text, appid, secret)
-            logger.info(f"微信公众号消息发送成功，Bot {self.bot_id}")
-        except Exception as e:
-            logger.error(f"微信公众号发送消息失败，Bot {self.bot_id}，错误: {str(e)}")
-            logger.exception(e)
+            logger.info("event=wechat_reply_sent channel=%s bot_id=%s", self.channel_code, self.bot_id)
+        except Exception as exc:
+            self._log_failure("send_reply", exc)
 
     def send_image_reply(self, image, sender_id: str, config: dict):
         """公众号客服图片消息。"""
@@ -183,11 +113,7 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
         appid = config["appid"]
         secret = config["secret"]
         client = WeChatClient(appid, secret)
-        name = f"{(getattr(image, 'alt', None) or 'image').strip() or 'image'}.png"
-        media = client.media.upload("image", (name, io.BytesIO(image.content)))
-        media_id = media.get("media_id") if isinstance(media, dict) else getattr(media, "media_id", None)
-        if not media_id:
-            raise RuntimeError("微信公众号图片上传未返回 media_id")
+        media_id = self._upload_image(client, image, platform="微信公众号")
         client.message.send_image(sender_id, media_id)
 
     def decrypt(self, encrypt, aes_key, appid):
@@ -213,63 +139,31 @@ class WechatOfficialChatFlowUtils(BaseChatFlowUtils):
         Returns:
             HttpResponse: 消息处理响应
         """
-        signature = request.GET.get("signature", "") or request.GET.get("msg_signature", "")
-        timestamp = request.GET.get("timestamp", "")
-        nonce = request.GET.get("nonce", "")
-
-        logger.info(f"微信公众号收到POST请求，Bot {self.bot_id}")
-
-        # 验证参数完整性
-        if not signature or not timestamp or not nonce:
-            logger.error(f"微信公众号消息处理失败：缺少签名参数，Bot {self.bot_id}")
+        params = self._signature_params(request)
+        if not params:
             return HttpResponse("success")
-
+        signature, timestamp, nonce = params
+        stage = "decode"
         try:
             xml_msg = xmltodict.parse(to_text(request.body))["xml"]
             decode_msg = self.decrypt(xml_msg["Encrypt"], wechat_config["aes_key"], wechat_config["appid"])
             msg = parse_message(decode_msg)
-
             if not msg:
-                logger.warning(f"微信公众号消息解析失败，Bot {self.bot_id}")
+                logger.warning("event=wechat_parse_empty channel=%s bot_id=%s", self.channel_code, self.bot_id)
                 return HttpResponse("success")
-
-            logger.info(f"微信公众号消息解析成功，Bot {self.bot_id}，消息类型: {msg.type}")
-
-            # 只处理文本消息
-            if msg.type != "text":
-                logger.info(f"微信公众号收到非文本消息，类型: {msg.type}，Bot {self.bot_id}，忽略处理")
+            text = self._text_message(msg, timestamp)
+            if not text:
                 return HttpResponse("success")
-
-            # 获取消息内容和发送者OpenID
-            message = getattr(msg, "content", "")
-            openid = getattr(msg, "source", "")
-            msg_id = getattr(msg, "id", "") or f"{openid}:{hash(message)}:{timestamp}"
-
-            if not message:
-                logger.warning(f"微信公众号收到空消息，Bot {self.bot_id}")
-                return HttpResponse("success")
-
-            # 消息去重检查（使用基类方法）
+            msg_id, message, sender_id = text
+            stage = "deduplicate"
             if self.is_message_processed(msg_id):
-                logger.info(f"微信公众号消息已处理，跳过重复消息，Bot {self.bot_id}，MsgId {msg_id}")
                 return HttpResponse("success")
 
-            # 使用 Celery 任务异步处理（替代不存在的 process_message_async）
-            process_wechat_official_message.delay(
-                self.bot_id,
-                msg_id,
-                message,
-                openid,
-                wechat_config,
-            )
-
-            logger.info(f"微信公众号消息已接收，Celery 任务已投递，Bot {self.bot_id}，MsgId {msg_id}")
-            return HttpResponse("success")
-
+            stage = "dispatch"
+            process_wechat_official_message.delay(self.bot_id, msg_id, message, sender_id, wechat_config)
+            logger.info("event=wechat_message_queued channel=%s bot_id=%s", self.channel_code, self.bot_id)
         except InvalidSignatureException:
-            logger.error(f"微信公众号消息签名验证失败，Bot {self.bot_id}")
-            return HttpResponse("success")
-        except Exception as e:
-            logger.error(f"微信公众号ChatFlow流程执行失败，Bot {self.bot_id}，错误: {str(e)}")
-            logger.exception(e)
-            return HttpResponse("success")
+            logger.warning("event=wechat_signature_rejected channel=%s bot_id=%s", self.channel_code, self.bot_id)
+        except Exception as exc:
+            self._log_failure(stage, exc)
+        return HttpResponse("success")

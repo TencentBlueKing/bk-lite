@@ -1178,7 +1178,7 @@
     "actionExecFailed": "失败",
     "actionExecSkipped": "已跳过",
     "actionExecConfigError": "未执行",
-    "actionRecordsAll": "全部",
+    "actionRecordsAll": "全部状态",
     "actionRecordsRuleName": "规则名",
     "actionRecordsAlert": "告警",
     "actionRecordsTriggerType": "触发方式",

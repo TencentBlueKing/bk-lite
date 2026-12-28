@@ -1,3 +1,6 @@
+/* 独立加载时仍由 Tailwind 为主机告警色生成 color-mix 的兼容声明。 */
+@reference "tailwindcss";
+
 /* application3D overlay chrome — kept as a real stylesheet, not Tailwind source. */
 @keyframes app3d-toolbar-in {
   from { opacity: 0; }

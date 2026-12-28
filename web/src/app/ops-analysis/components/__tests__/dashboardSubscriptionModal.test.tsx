@@ -75,8 +75,8 @@ vi.mock('@/app/ops-analysis/api/dashboardSubscription', () => ({
   useDashboardSubscriptionApi: () => api,
 }));
 
-vi.mock('@/app/system-manager/api/channel', () => ({
-  useChannelApi: () => channelApi,
+vi.mock('@/app/module-link/notificationChannels', () => ({
+  useNotificationChannels: () => channelApi,
 }));
 
 const translate = (

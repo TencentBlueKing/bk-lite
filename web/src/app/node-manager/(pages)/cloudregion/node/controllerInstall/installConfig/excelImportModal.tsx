@@ -1,4 +1,7 @@
 'use client';
+
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import React, {
   useState,
   forwardRef,
@@ -574,14 +577,9 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
       const blob = new Blob([buffer], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
-      const url = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${t(
+      triggerDetachedBlobDownload(blob, () => `${t(
         'node-manager.cloudregion.node.installController'
-      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`;
-      link.click();
-      window.URL.revokeObjectURL(url);
+      )}_${t('node-manager.cloudregion.integrations.template')}.xlsx`);
     };
 
     const handleCancel = () => {
@@ -616,18 +614,12 @@ const ExcelImportModal = forwardRef<ExcelImportModalRef, ExcelImportModalProps>(
         onClose={handleCancel}
         width={600}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              disabled={!parsedData || parsedData.length === 0}
-              loading={confirmLoading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            handleSubmit,
+            handleCancel,
+            { disabled: !parsedData || parsedData.length === 0, loading: confirmLoading }
+          )
         }
       >
         <div>

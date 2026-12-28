@@ -1,3 +1,15 @@
+import {
+  dashboardMetrics,
+  display,
+  formulaMetric,
+  higherIsBetter,
+  instanceMax,
+  instanceSum,
+  lowerIsBetter,
+  metricGuide,
+  palette,
+  telegrafDashboard
+} from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 const CONSUL_STATUS_ENUM = {
@@ -6,117 +18,61 @@ const CONSUL_STATUS_ENUM = {
   2: { label: '危险', color: '#ff4d4f' }
 };
 
+const { metrics, series, card, comparisonCard, chart } = dashboardMetrics([
+  instanceMax('consul_checks_overall', '整体健康状态',
+    display('none', palette.green, 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。'),
+    'consul_health_checks_status'
+  ),
+  formulaMetric('consul_checks_total', '检查总数',
+    display('counts', palette.blue, 'Consul 节点上的健康检查总数量（按检查序列计数聚合）。'),
+    'count by (instance_id) (consul_health_checks_status{__$labels__})'
+  ),
+  instanceSum('consul_checks_passing', '通过检查数',
+    display('counts', palette.green, '当前处于「通过」状态的健康检查数量（按逐检查通过标志求和聚合）。'),
+    'consul_health_checks_passing'
+  ),
+  instanceSum('consul_checks_warning', '警告检查数',
+    display('counts', palette.orange, '当前处于「警告」状态的健康检查数量（按逐检查警告标志求和聚合）。'),
+    'consul_health_checks_warning'
+  ),
+  instanceSum('consul_checks_critical', '危险检查数',
+    display('counts', palette.red, '当前处于「危险」状态的健康检查数量（按逐检查危险标志求和聚合），非零即需立即排查。'),
+    'consul_health_checks_critical'
+  ),
+  formulaMetric('consul_checks_pass_ratio', '通过率',
+    display('percent', palette.green, '通过检查数占检查总数的比例（passing/total）。'),
+    'clamp_max(100 * sum by (instance_id) (consul_health_checks_passing{__$labels__}) / clamp_min(count by (instance_id) (consul_health_checks_status{__$labels__}), 1), 100)'
+  )
+]);
+
 export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
-  routeKey: 'consul',
-  pageTitle: 'Consul 监控仪表盘',
-  objectFallbackName: 'Consul',
-  instanceType: 'consul',
-  collectionStatusQuery: "count({instance_type='consul', collect_type='middleware', __$labels__}) by (instance_id)",
-  metaItems: ['Telegraf', 'middleware', 'Health Check'],
-  metrics: [
-    {
-      name: 'consul_checks_overall',
-      display_name: '整体健康状态',
-      description: 'Consul 节点所有健康检查的最坏状态（0 通过 / 1 警告 / 2 危险），由各检查状态取最大值聚合得出。',
-      unit: 'none',
-      query: 'max by (instance_id) (consul_health_checks_status{__$labels__})',
-      color: '#27c274'
-    },
-    {
-      name: 'consul_checks_total',
-      display_name: '检查总数',
-      description: 'Consul 节点上的健康检查总数量（按检查序列计数聚合）。',
-      unit: 'counts',
-      query: 'count by (instance_id) (consul_health_checks_status{__$labels__})',
-      color: '#2f6bff'
-    },
-    {
-      name: 'consul_checks_passing',
-      display_name: '通过检查数',
-      description: '当前处于「通过」状态的健康检查数量（按逐检查通过标志求和聚合）。',
-      unit: 'counts',
-      query: 'sum by (instance_id) (consul_health_checks_passing{__$labels__})',
-      color: '#27c274'
-    },
-    {
-      name: 'consul_checks_warning',
-      display_name: '警告检查数',
-      description: '当前处于「警告」状态的健康检查数量（按逐检查警告标志求和聚合）。',
-      unit: 'counts',
-      query: 'sum by (instance_id) (consul_health_checks_warning{__$labels__})',
-      color: '#ff8a1f'
-    },
-    {
-      name: 'consul_checks_critical',
-      display_name: '危险检查数',
-      description: '当前处于「危险」状态的健康检查数量（按逐检查危险标志求和聚合），非零即需立即排查。',
-      unit: 'counts',
-      query: 'sum by (instance_id) (consul_health_checks_critical{__$labels__})',
-      color: '#ff4d4f'
-    },
-    {
-      name: 'consul_checks_pass_ratio',
-      display_name: '通过率',
-      description: '通过检查数占检查总数的比例（passing/total）。',
-      unit: 'percent',
-      query: 'clamp_max(100 * sum by (instance_id) (consul_health_checks_passing{__$labels__}) / clamp_min(count by (instance_id) (consul_health_checks_status{__$labels__}), 1), 100)',
-      color: '#27c274'
-    }
-  ],
+  ...telegrafDashboard('consul', 'Consul', 'middleware', 'Health Check'),
+  metrics,
   summaryCards: [
-    {
-      title: '整体健康状态',
-      metric: 'consul_checks_overall',
-      color: '#27c274',
+    card('consul_checks_overall', {
+      unit: false,
       icon: 'api',
       enumMap: CONSUL_STATUS_ENUM,
-      guide: [{ label: '整体状态', detail: '所有健康检查的最坏状态：通过 / 警告 / 危险。有任一检查进入警告或危险，整体即降级；细节看右侧警告/危险检查数。' }]
-    },
-    {
-      title: '通过率',
-      metric: 'consul_checks_pass_ratio',
-      unit: 'percent',
-      color: '#27c274',
-      icon: 'node',
-      compare: true,
-      compareFavorableDirection: 'up',
-      guide: [{ label: '通过率', detail: '通过检查数占检查总数的比例，越接近 100% 越健康；下跌时结合警告/危险检查定位异常服务。' }]
-    },
-    {
-      title: '警告检查数',
-      metric: 'consul_checks_warning',
-      unit: 'counts',
-      color: '#ff8a1f',
-      icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '警告检查数', detail: '当前处于「警告」状态的健康检查数量，持续抬升预示检查正在劣化。' }]
-    },
-    {
-      title: '危险检查数',
-      metric: 'consul_checks_critical',
-      unit: 'counts',
-      color: '#ff4d4f',
-      icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'down',
-      guide: [{ label: '危险检查', detail: '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。' }]
-    }
+      guide: metricGuide('整体状态', '所有健康检查的最坏状态：通过 / 警告 / 危险。有任一检查进入警告或危险，整体即降级；细节看右侧警告/危险检查数。')
+    }),
+    comparisonCard('consul_checks_pass_ratio', 'node', higherIsBetter,
+      '通过检查数占检查总数的比例，越接近 100% 越健康；下跌时结合警告/危险检查定位异常服务。'
+    ),
+    comparisonCard('consul_checks_warning', 'api', lowerIsBetter,
+      '当前处于「警告」状态的健康检查数量，持续抬升预示检查正在劣化。'
+    ),
+    comparisonCard('consul_checks_critical', 'api', lowerIsBetter,
+      metricGuide('危险检查', '处于危险状态的检查数量，非零代表有服务不可用，需立即排查。')
+    )
   ],
   charts: [
-    {
-      title: '健康检查趋势',
-      subtitle: '通过 / 警告 / 危险 计数',
-      metric: 'consul_checks_passing',
-      guide: [{ label: '健康趋势', detail: '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。' }],
-      series: [
-        { metric: 'consul_checks_passing', label: '通过', color: '#27c274', unit: 'counts' },
-        { metric: 'consul_checks_warning', label: '警告', color: '#ff8a1f', unit: 'counts' },
-        { metric: 'consul_checks_critical', label: '危险', color: '#ff4d4f', unit: 'counts' }
-      ]
-    }
+    chart('健康检查趋势', '通过 / 警告 / 危险 计数',
+      metricGuide('健康趋势', '通过/警告/危险检查数随时间变化，回答「检查何时开始劣化」。危险或警告曲线抬升即需关注。'),
+      series('consul_checks_passing', '通过'),
+      series('consul_checks_warning', '警告'),
+      series('consul_checks_critical', '危险')
+    )
   ],
-  statusPanels: [],
   details: [],
   ringPanels: [
     {
@@ -125,7 +81,7 @@ export const CONSUL_DASHBOARD_CONFIG: SimpleDashboardConfig = {
       centerMetric: 'consul_checks_total',
       centerCaption: '检查总数',
       centerUnit: 'counts',
-      guide: [{ label: '状态分布', detail: '按通过/警告/危险拆分全部健康检查，中心为检查总数。绿环占满即全部健康。' }],
+      guide: metricGuide('状态分布', '按通过/警告/危险拆分全部健康检查，中心为检查总数。绿环占满即全部健康。'),
       segments: [
         { label: '通过', metric: 'consul_checks_passing', color: '#27c274', unit: 'counts' },
         { label: '警告', metric: 'consul_checks_warning', color: '#ff8a1f', unit: 'counts' },

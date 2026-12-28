@@ -12,7 +12,7 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, coerce_int, pod_containers_ready, prepare_context
 
 
 def _log_operation(operation: str, namespace: str, resource_type: str, resource_name: str):
@@ -166,15 +166,9 @@ def restart_pod(
                     new_pod_uid = new_pod.metadata.uid
 
                     # 确保是新的Pod
-                    if new_pod_uid != old_pod_uid:
-                        # 检查Pod是否就绪
-                        if new_pod.status.phase == "Running":
-                            # 检查所有容器是否就绪
-                            if new_pod.status.container_statuses:
-                                all_ready = all(c.ready for c in new_pod.status.container_statuses)
-                                if all_ready:
-                                    new_pod_ready = True
-                                    break
+                    if new_pod_uid != old_pod_uid and pod_containers_ready(new_pod):
+                        new_pod_ready = True
+                        break
 
                     time.sleep(2)
                 except ApiException as e:
@@ -766,25 +760,21 @@ def wait_for_pod_ready(pod_name, namespace, timeout: int = 60, instance_name=Non
             try:
                 pod = core_v1.read_namespaced_pod(pod_name, namespace)
 
-                if pod.status.phase == "Running":
-                    # 检查所有容器是否就绪
-                    if pod.status.container_statuses:
-                        all_ready = all(c.ready for c in pod.status.container_statuses)
-                        if all_ready:
-                            wait_time = int(time.time() - start_time)
-                            result = {
-                                "success": True,
-                                "pod_name": pod_name,
-                                "namespace": namespace,
-                                "status": "ready",
-                                "wait_time_seconds": wait_time,
-                                "pod_ip": pod.status.pod_ip,
-                                "node": pod.spec.node_name,
-                            }
-                            logger.info(f"Pod已就绪: {namespace}/{pod_name}, 等待时间: {wait_time}秒")
-                            return json.dumps(result, ensure_ascii=False, indent=2)
+                if pod_containers_ready(pod):
+                    wait_time = int(time.time() - start_time)
+                    result = {
+                        "success": True,
+                        "pod_name": pod_name,
+                        "namespace": namespace,
+                        "status": "ready",
+                        "wait_time_seconds": wait_time,
+                        "pod_ip": pod.status.pod_ip,
+                        "node": pod.spec.node_name,
+                    }
+                    logger.info(f"Pod已就绪: {namespace}/{pod_name}, 等待时间: {wait_time}秒")
+                    return json.dumps(result, ensure_ascii=False, indent=2)
 
-                elif pod.status.phase in ["Failed", "Unknown"]:
+                if pod.status.phase in ["Failed", "Unknown"]:
                     return json.dumps(
                         {
                             "success": False,

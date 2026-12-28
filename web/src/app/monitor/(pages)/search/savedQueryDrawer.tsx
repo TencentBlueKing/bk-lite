@@ -1,5 +1,7 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -63,28 +65,19 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     const [tableLoading, setTableLoading] = useState<boolean>(false);
     const [confirmLoading, setConfirmLoading] = useState(false);
     const [searchText, setSearchText] = useState<string>('');
-    const [pagination, setPagination] = useState({
-      current: 1,
-      total: 0,
-      pageSize: 20
-    });
+    const [appliedSearch, setAppliedSearch] = useState<string>('');
+    const [pagination, setPagination] = useState(createPagination(20));
 
     const columns = [
-      {
-        title: t('common.name'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('common.name'), {
         width: 200
-      },
-      {
-        title: t('monitor.search.saveTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      tableColumn('created_at', t('monitor.search.saveTime'), {
         width: 200,
         render: (text: string) => (
           <>{text ? convertToLocalizedTime(text) : '--'}</>
         )
-      },
+      }),
       {
         title: t('common.action'),
         key: 'action',
@@ -127,7 +120,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
 
     const getParams = () => {
       return {
-        name: searchText,
+        name: appliedSearch,
         page: pagination.current,
         page_size: pagination.pageSize
       };
@@ -149,6 +142,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
 
     const handleSearch = (val: string) => {
       setSearchText(val);
+      setAppliedSearch(val);
       setPagination((prev) => ({ ...prev, current: 1 }));
       fetchData({
         ...getParams(),
@@ -186,6 +180,7 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
     const handleClose = () => {
       setVisible(false);
       setSearchText('');
+      setAppliedSearch('');
       setTableData([]);
     };
 
@@ -211,7 +206,8 @@ const SavedQueryDrawer = forwardRef<SavedQueryDrawerRef, SavedQueryDrawerProps>(
         onClose={handleClose}
       >
         <SearchActionBar
-          searchClassName="!w-[300px]"
+          layout="split"
+          searchClassName="!w-60"
           searchProps={{
             allowClear: true,
             placeholder: t('monitor.search.searchByName'),

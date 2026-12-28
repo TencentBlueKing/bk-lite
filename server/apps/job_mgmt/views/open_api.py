@@ -12,12 +12,13 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.drf_response import drf_detail
 from apps.job_mgmt.models import DistributionFile, JobExecution
 from apps.job_mgmt.nats_api import job_detail_query, job_list, job_script_execute, job_status_batch_query
 from apps.job_mgmt.utils.i18n import job_message
 from apps.job_mgmt.utils.team_authz import is_team_authorized
 from apps.job_mgmt.views.mixins import TeamResolveMixin
-from apps.node_mgmt.utils.s3 import delete_s3_file, upload_file_to_s3
+from apps.rpc.object_store import delete_s3_file, upload_file_to_s3
 
 # 文件过期天数：默认值与上下限
 DEFAULT_EXPIRE_DAYS = 7
@@ -91,40 +92,29 @@ class OpenFileUploadView(TeamResolveMixin, APIView):
         # 优先使用 current_team cookie，否则使用 group_list[0]
         user_team, error = self.resolve_user_team(request)
         if error:
-            return Response(
-                {"detail": error},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(error, status=status.HTTP_400_BAD_REQUEST)
 
         # 文件校验
         file = request.FILES.get("file")
         if not file:
-            return Response(
-                {"detail": job_message(request, "error.no_file_uploaded", "No file uploaded")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(job_message(request, "error.no_file_uploaded", "No file uploaded"), status=status.HTTP_400_BAD_REQUEST)
 
         # 单文件大小上界（防超大单文件在过期前占满存储）
         if getattr(file, "size", 0) and file.size > MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024:
-            return Response(
-                {
-                    "detail": job_message(
-                        request,
-                        "error.file_size_exceeds_limit",
-                        "File size exceeds the limit ({size}MB)",
-                        size=MAX_UPLOAD_FILE_SIZE_MB,
-                    )
-                },
+            return drf_detail(
+                job_message(
+                    request,
+                    "error.file_size_exceeds_limit",
+                    "File size exceeds the limit ({size}MB)",
+                    size=MAX_UPLOAD_FILE_SIZE_MB,
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         # 解析 expire_days 参数（默认 7 天，范围 1-365）
         expire_days, expire_error = _parse_expire_days(request.data.get("expire_days"))
         if expire_error:
-            return Response(
-                {"detail": expire_error},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(expire_error, status=status.HTTP_400_BAD_REQUEST)
         expire_at = timezone.now() + timedelta(days=expire_days)
 
         original_name = file.name
@@ -142,10 +132,7 @@ class OpenFileUploadView(TeamResolveMixin, APIView):
             async_to_sync(upload_file_to_s3)(file, file_key)
         except Exception as e:
             logger.error(f"[open_upload_file] 文件上传失败: {e}")
-            return Response(
-                {"detail": job_message(request, "error.file_upload_failed", "File upload failed")},
-                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            )
+            return drf_detail(job_message(request, "error.file_upload_failed", "File upload failed"), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
 
         # 创建数据库记录
         distribution_file = DistributionFile.objects.create(
@@ -182,19 +169,13 @@ class OpenFileDeleteView(TeamResolveMixin, APIView):
     def delete(self, request):
         files = request.data.get("files", [])
         if not files:
-            return Response(
-                {"detail": job_message(request, "error.files_required", "files is required")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(job_message(request, "error.files_required", "files is required"), status=status.HTTP_400_BAD_REQUEST)
 
         # 获取当前用户的 team（用于权限校验）
         # 优先使用 current_team cookie，否则使用 group_list[0]
         user_team, error = self.resolve_user_team(request)
         if error:
-            return Response(
-                {"detail": error},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(error, status=status.HTTP_400_BAD_REQUEST)
 
         # 校验格式并匹配删除
         deleted_count = 0
@@ -240,7 +221,7 @@ class OpenFileDeleteView(TeamResolveMixin, APIView):
 def _resolve_open_team(view, request):
     user_team, error = view.resolve_user_team(request)
     if error:
-        return None, Response({"detail": error}, status=status.HTTP_400_BAD_REQUEST)
+        return None, drf_detail(error, status=status.HTTP_400_BAD_REQUEST)
     return user_team, None
 
 
@@ -270,7 +251,7 @@ class OpenJobListView(TeamResolveMixin, APIView):
             }
         )
         if not result.get("result"):
-            return Response({"detail": result.get("message") or job_message(request, "error.query_failed", "查询失败")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(result.get("message") or job_message(request, "error.query_failed", "查询失败"), status=status.HTTP_400_BAD_REQUEST)
         return Response(result.get("data") or {}, status=status.HTTP_200_OK)
 
 
@@ -296,7 +277,7 @@ class OpenScriptExecuteView(TeamResolveMixin, APIView):
             message = result.get("message") or "脚本执行失败"
             http_status = status.HTTP_503_SERVICE_UNAVAILABLE if "调度服务" in message else status.HTTP_400_BAD_REQUEST
             logger.warning("Open script execute failed: team=%s, message=%s", user_team, message)
-            return Response({"detail": job_message(request, "error.script_execute_failed", "脚本执行失败")}, status=http_status)
+            return drf_detail(job_message(request, "error.script_execute_failed", "脚本执行失败"), status=http_status)
         return Response(result.get("data") or {}, status=status.HTTP_201_CREATED)
 
 
@@ -318,13 +299,13 @@ class OpenJobStatusView(TeamResolveMixin, APIView):
 
         task_ids = request.data.get("task_ids") or []
         if not isinstance(task_ids, list) or not task_ids:
-            return Response({"detail": job_message(request, "error.task_ids_required", "task_ids 不能为空")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(job_message(request, "error.task_ids_required", "task_ids 不能为空"), status=status.HTTP_400_BAD_REQUEST)
         if len(task_ids) > 100:
-            return Response({"detail": job_message(request, "error.task_ids_limit", "task_ids 最多 100 个")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(job_message(request, "error.task_ids_limit", "task_ids 最多 100 个"), status=status.HTTP_400_BAD_REQUEST)
 
         result = job_status_batch_query({"task_ids": task_ids})
         if not result.get("result"):
-            return Response({"detail": result.get("message") or job_message(request, "error.query_failed", "查询失败")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(result.get("message") or job_message(request, "error.query_failed", "查询失败"), status=status.HTTP_400_BAD_REQUEST)
 
         owned_ids = {execution.id for execution in JobExecution.objects.filter(id__in=task_ids) if is_team_authorized(execution.team, {user_team})}
         items = []
@@ -354,8 +335,5 @@ class OpenJobDetailView(TeamResolveMixin, APIView):
 
         result = job_detail_query({"task_id": task_id, "team": [user_team]})
         if not result.get("result"):
-            return Response(
-                {"detail": job_message(request, "error.task_not_found", "Task not found")},
-                status=status.HTTP_404_NOT_FOUND,
-            )
+            return drf_detail(job_message(request, "error.task_not_found", "Task not found"), status=status.HTTP_404_NOT_FOUND)
         return Response(result.get("data") or {}, status=status.HTTP_200_OK)

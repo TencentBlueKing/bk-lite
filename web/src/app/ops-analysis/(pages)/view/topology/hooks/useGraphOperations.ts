@@ -120,12 +120,6 @@ export const useGraphOperations = (
     }
   }, [graphInstance, selectedCells, setSelectedCells]);
 
-  const handleSelectMode = useCallback(() => {
-    if (graphInstance) {
-      graphInstance.enableSelection();
-    }
-  }, [graphInstance]);
-
   const resizeCanvas = useCallback(
     (width?: number, height?: number) => {
       if (!graphInstance) return;
@@ -157,15 +151,9 @@ export const useGraphOperations = (
     zoomOut,
     handleFit,
     handleDelete,
-    handleSelectMode,
-    handleSave,
-    addNewNode: nodeOperations.addNewNode,
-    handleNodeUpdate: nodeOperations.handleNodeUpdate,
-    handleViewConfigConfirm: nodeOperations.handleViewConfigConfirm,
-    handleAddChartNode: nodeOperations.handleAddChartNode,
+    ...nodeOperations,
     resizeCanvas,
     toggleEditMode,
-    handleNodeEditClose: nodeOperations.handleNodeEditClose,
     undo,
     redo,
     canUndo,
@@ -173,17 +161,5 @@ export const useGraphOperations = (
     finishInitialization,
     startInitialization,
     clearOperationHistory,
-    refreshAllSingleValueNodes: nodeOperations.refreshAllSingleValueNodes,
-    updateSingleNodeData: nodeOperations.updateSingleNodeData,
-    loading: nodeOperations.loading,
-    setLoading: nodeOperations.setLoading,
-    handleSaveTopology: nodeOperations.handleSaveTopology,
-    handleLoadTopology: nodeOperations.handleLoadTopology,
-    loadTopologyData: nodeOperations.loadTopologyData,
-    serializeTopologyData: nodeOperations.serializeTopologyData,
-    loadChartNodeData: nodeOperations.loadChartNodeData,
-    refreshAllChartNodes: nodeOperations.refreshAllChartNodes,
-    abortInflightChartRequests: nodeOperations.abortInflightChartRequests,
-    abortInflightSingleValueRequests: nodeOperations.abortInflightSingleValueRequests,
   };
 };

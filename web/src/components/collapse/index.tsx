@@ -86,7 +86,7 @@ const Collapse: React.FC<AccordionProps> = ({
             <span className="text-[var(--color-text-3)] mr-[6px]">
               {open ? <CaretDownOutlined /> : <CaretRightOutlined />}
             </span>
-            <span className="font-semibold text-[14px] title">{title}</span>
+            <span className="font-semibold text-[14.5px] title">{title}</span>
           </div>
         </div>
         {icon && (

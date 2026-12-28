@@ -1,7 +1,8 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Checkbox, Input, Modal, Tooltip } from 'antd';
+import { Button, Checkbox, Modal, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { CaretDownOutlined, CaretRightOutlined, CloseOutlined } from '@ant-design/icons';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
@@ -376,8 +377,8 @@ const TypePickerModal: React.FC<TypePickerModalProps> = ({
         </div>
       )}
     >
-      <div className="flex h-[520px] max-h-[calc(100vh-220px)] min-h-[320px] min-w-0 flex-row gap-3">
-        <div className="flex min-h-0 min-w-0 w-2/3 flex-none flex-col">
+      <div className="flex h-[520px] max-h-[calc(100vh-220px)] min-h-[320px] min-w-0 flex-row">
+        <div className="flex min-h-0 min-w-0 w-2/3 flex-none flex-col pr-4">
           {showTabs ? (
             <div className="mb-2 flex min-w-0 gap-4 overflow-x-auto">
               {categories.map((category) => {
@@ -410,12 +411,14 @@ const TypePickerModal: React.FC<TypePickerModalProps> = ({
               })}
             </div>
           ) : null}
-          <Input.Search
+          <KeywordSearch
             allowClear
             value={query}
             placeholder={searchPlaceholder(showTabs ? activeCategory?.module : undefined, t)}
+            aria-label={searchPlaceholder(showTabs ? activeCategory?.module : undefined, t)}
             onChange={(event) => changeQuery(event.target.value)}
-            className="mb-2"
+            onSearch={changeQuery}
+            className="mb-2 w-60"
           />
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-3">

@@ -1,47 +1,20 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { formatMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useMemo } from 'react';
 import OperateModal from './components/operateModal';
-import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
-import TopSection from '@/components/top-section';
-import SearchActionBar from '@/components/search-action-bar';
+import RuleList from '../components/ruleList';
 import { ActionRuleListItem } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Switch, Tag, Tooltip } from 'antd';
-import { PlusOutlined } from '@ant-design/icons';
+import { Tag, Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { ACTION_TRIGGER_EVENTS, ACTION_TYPES } from '@/app/alarm/constants/settings';
-import { useSettingsTable } from '@/app/alarm/hooks/useSettingsTable';
 
 const ActionRules: React.FC = () => {
   const { t } = useTranslation();
   const { getActionRuleList, deleteActionRule, patchActionRule } = useSettingApi();
-
-  const {
-    tableLoading,
-    loadingIds,
-    operateVisible,
-    setOperateVisible,
-    searchKey,
-    setSearchKey,
-    dataList,
-    currentRow,
-    pagination,
-    handleEdit,
-    handleDelete,
-    handleFilterChange,
-    handleFilterClear,
-    handleTableChange,
-    handleStatusToggle,
-    refreshList,
-  } = useSettingsTable<ActionRuleListItem>({
-    fetchList: getActionRuleList,
-    deleteItem: deleteActionRule,
-    patchItem: patchActionRule,
-  });
 
   const triggerEventLabelMap = useMemo(
     () => Object.fromEntries(ACTION_TRIGGER_EVENTS.map(({ value, labelKey }) => [value, t(labelKey)])),
@@ -60,16 +33,10 @@ const ActionRules: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('settings.actionRuleName'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('settings.actionRuleName'), {
         width: 150,
-      },
-      {
-        title: t('settings.actionTriggerEvent'),
-        dataIndex: 'trigger_events',
-        key: 'trigger_events',
+      }),
+      tableColumn('trigger_events', t('settings.actionTriggerEvent'), {
         width: 220,
         render: (events: string[]) =>
           events && events.length > 0 ? (
@@ -81,11 +48,8 @@ const ActionRules: React.FC = () => {
           ) : (
             '--'
           ),
-      },
-      {
-        title: t('settings.assignStrategy.formMatchingRules'),
-        dataIndex: 'match_rules',
-        key: 'match_rules',
+      }),
+      tableColumn('match_rules', t('settings.assignStrategy.formMatchingRules'), {
         width: 250,
         render: (matchRules: ActionRuleListItem['match_rules']) => (
           <Tooltip title={renderMatchRulesSummary(matchRules)}>
@@ -94,106 +58,27 @@ const ActionRules: React.FC = () => {
             </span>
           </Tooltip>
         ),
-      },
-      {
-        title: t('settings.actionType'),
-        dataIndex: 'action_type',
-        key: 'action_type',
+      }),
+      tableColumn('action_type', t('settings.actionType'), {
         width: 120,
         render: (type: ActionRuleListItem['action_type']) => (
           <Tag>{actionTypeLabelMap[type] || type}</Tag>
         ),
-      },
-      {
-        title: t('settings.assignStartStop'),
-        dataIndex: 'is_active',
-        key: 'is_active',
-        width: 110,
-        render: (val: boolean, row: ActionRuleListItem) => (
-          <Switch
-            loading={!!loadingIds[row.id]}
-            checked={val}
-            onChange={(checked) => handleStatusToggle(row, checked)}
-          />
-        ),
-      },
-      {
-        title: t('settings.assignActions'),
-        key: 'operation',
-        width: 130,
-        render: (_: unknown, row: ActionRuleListItem) => (
-          <div className="flex gap-4">
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type="link"
-                size="small"
-                onClick={() => handleEdit('edit', row)}
-              >
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Delete']}>
-              <Button
-                type="link"
-                size="small"
-                danger
-                onClick={() => handleDelete(row)}
-              >
-                {t('common.delete')}
-              </Button>
-            </PermissionWrapper>
-          </div>
-        ),
-      },
+      }),
     ],
-    [t, loadingIds, handleStatusToggle, handleEdit, handleDelete, triggerEventLabelMap, actionTypeLabelMap]
+    [t, triggerEventLabelMap, actionTypeLabelMap]
   );
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
-      <TopSection
-        className="mb-4"
-        title={t('settings.actionRuleTitle')}
-        content={t('settings.actionRuleMessage')}
-      />
-      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4">
-        <SearchActionBar
-          searchProps={{
-            placeholder: t('common.search'),
-            allowClear: true,
-            value: searchKey,
-            onChange: (e) => setSearchKey(e.target.value),
-            onPressEnter: handleFilterChange,
-            onSearch: handleFilterChange,
-            onClear: handleFilterClear,
-          }}
-          actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
-          )}
-        />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <CustomTable
-            size="middle"
-            rowKey="id"
-            loading={tableLoading}
-            columns={columns}
-            dataSource={dataList}
-            pagination={pagination}
-            onChange={handleTableChange}
-          />
-        </div>
-        <OperateModal
-          open={operateVisible}
-          onClose={() => setOperateVisible(false)}
-          currentRow={currentRow}
-          onSuccess={() => refreshList({ current: 1 })}
-        />
-      </div>
-    </div>
+    <RuleList<ActionRuleListItem>
+      title={t('settings.actionRuleTitle')}
+      content={t('settings.actionRuleMessage')}
+      columns={columns}
+      editor={OperateModal}
+      fetchList={getActionRuleList}
+      deleteItem={deleteActionRule}
+      patchItem={patchActionRule}
+    />
   );
 };
 

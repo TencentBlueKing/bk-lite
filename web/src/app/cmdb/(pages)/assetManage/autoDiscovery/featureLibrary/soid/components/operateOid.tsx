@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import type { FormInstance } from 'antd';
 import { Drawer, Button, Form, Input, Select, message } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { useOidApi } from '@/app/cmdb/api';
 
@@ -141,11 +142,7 @@ const OperateOid: React.FC<OperateOidProps> = ({
         initialValues={formData}
         onValuesChange={(changedValues, values) => setFormData(values)}
       >
-        <Form.Item
-          name="device_type"
-          label={t('OidLibrary.deviceType')}
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item name="device_type" label={t('OidLibrary.deviceType')} rules={required(t('required'))}>
           <Select placeholder={t('common.selectTip')}>
             {deviceTypeList.map((option) => (
               <Select.Option key={option.key} value={option.key}>
@@ -154,25 +151,13 @@ const OperateOid: React.FC<OperateOidProps> = ({
             ))}
           </Select>
         </Form.Item>
-        <Form.Item
-          name="oid"
-          label="sysObjectID"
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item name="oid" label="sysObjectID" rules={required(t('required'))}>
           <Input allowClear placeholder={t('common.inputTip')} />
         </Form.Item>
-        <Form.Item
-          name="brand"
-          label={t('OidLibrary.brand')}
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item name="brand" label={t('OidLibrary.brand')} rules={required(t('required'))}>
           <Input allowClear placeholder={t('common.inputTip')} />
         </Form.Item>
-        <Form.Item
-          name="model"
-          label={t('OidLibrary.model')}
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item name="model" label={t('OidLibrary.model')} rules={required(t('required'))}>
           <Input allowClear placeholder={t('common.inputTip')} />
         </Form.Item>
       </Form>

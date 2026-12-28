@@ -149,7 +149,7 @@ export default function GridEntityCard({
           <div className="min-w-0 flex-1">
             <EllipsisWithTooltip
               text={name}
-              className="truncate text-[15px] font-semibold leading-snug tracking-[-0.01em] text-[var(--color-text-1)]"
+              className="truncate text-[14.5px] font-semibold leading-[22px] tracking-[-0.01em] text-[var(--color-text-1)]"
             />
             {hasSubline ? (
               <div className="mt-1 flex min-h-5 min-w-0 items-center gap-2">

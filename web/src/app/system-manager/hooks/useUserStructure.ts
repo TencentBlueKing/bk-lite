@@ -11,6 +11,7 @@ import { useUserApi } from '@/app/system-manager/api/user/index';
 import { useGroupApi } from '@/app/system-manager/api/group/index';
 import { useUserInfoContext } from '@/context/userInfo';
 import { shouldBlockBatchDelete } from '@/app/system-manager/utils/userDeleteGuards';
+import { rememberSelectedUsers, selectedUsersFromKeys } from '@/app/system-manager/utils/userBatchSelection';
 import {
   ExtendedTreeDataNode,
   convertGroupsToTreeData,
@@ -119,6 +120,7 @@ interface UseUserTableResult {
   employmentStatus: string;
   setEmploymentStatus: (value: string) => void;
   selectedRowKeys: React.Key[];
+  selectedUsers: UserDataType[];
   fetchUsers: (params?: any) => Promise<void>;
   handleUserSearch: (value: string) => void;
   handleTableChange: (page: number, pageSize: number) => void;
@@ -141,7 +143,11 @@ export function useUserTable(
   const [searchValue, setSearchValue] = useState<string>('');
   const [employmentStatus, setEmploymentStatus] = useState<string>('');
   const employmentStatusRef = useRef('');
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
+  const [selectedRowKeys, setSelectedRowKeysState] = useState<React.Key[]>([]);
+  const selectedRowKeysRef = useRef<React.Key[]>([]);
+  const selectedUsersRef = useRef<Map<string, UserDataType>>(new Map());
+  const [selectedUsers, setSelectedUsers] = useState<UserDataType[]>([]);
+  selectedRowKeysRef.current = selectedRowKeys;
 
   const { getUsersList, deleteUser, changeUserStatus } = useUserApi();
   const { confirm } = Modal;
@@ -188,6 +194,12 @@ export function useUserTable(
       }));
       setTableData(data);
       setTotal(res.count);
+      selectedUsersRef.current = rememberSelectedUsers(
+        selectedUsersRef.current,
+        selectedRowKeysRef.current,
+        data,
+      );
+      setSelectedUsers(selectedUsersFromKeys(selectedUsersRef.current, selectedRowKeysRef.current));
     } catch {
       message.error(t('common.fetchFailed'));
     } finally {
@@ -197,8 +209,8 @@ export function useUserTable(
 
   const handleUserSearch = useCallback((value: string) => {
     setSearchValue(value);
-    fetchUsers({ search: value, page: currentPage, page_size: pageSize });
-  }, [fetchUsers, currentPage, pageSize]);
+    setCurrentPage(1);
+  }, []);
 
   const handleTableChange = useCallback((page: number, newPageSize: number) => {
     setCurrentPage(page);
@@ -230,8 +242,8 @@ export function useUserTable(
       return;
     }
 
-    const selectedUsers = tableData.filter((user) => selectedRowKeys.includes(user.key));
-    if (action === 'delete' && shouldBlockBatchDelete(selectedUsers)) {
+    const currentSelectedUsers = selectedUsersFromKeys(selectedUsersRef.current, selectedRowKeys);
+    if (action === 'delete' && shouldBlockBatchDelete(currentSelectedUsers)) {
       message.error(t('system.user.deleteBlockedBySyncSource'));
       return;
     }
@@ -252,7 +264,9 @@ export function useUserTable(
             message.success(t('common.updateSuccess'));
           }
 
-          setSelectedRowKeys([]);
+          selectedUsersRef.current = new Map();
+          setSelectedUsers([]);
+          setSelectedRowKeysState([]);
           fetchUsers({ search: searchValue, page: currentPage, page_size: pageSize });
         } catch {
           message.error(t(action === 'delete' ? 'common.delFailed' : 'common.operationFailed'));
@@ -268,7 +282,6 @@ export function useUserTable(
     searchValue,
     currentPage,
     pageSize,
-    tableData,
     t,
     getStatusConfirmTitle,
   ]);
@@ -296,13 +309,21 @@ export function useUserTable(
       setCurrentPage(1);
     },
     selectedRowKeys,
+    selectedUsers,
     fetchUsers,
     handleUserSearch,
     handleTableChange,
     handleDeleteUser,
     handleChangeUserStatus,
     handleBatchUserStatus,
-    setSelectedRowKeys,
+    setSelectedRowKeys: (value) => {
+      setSelectedRowKeysState((previous) => {
+        const next = typeof value === 'function' ? value(previous) : value;
+        selectedUsersRef.current = rememberSelectedUsers(selectedUsersRef.current, next, tableData);
+        setSelectedUsers(selectedUsersFromKeys(selectedUsersRef.current, next));
+        return next;
+      });
+    },
     setCurrentPage,
   };
 }

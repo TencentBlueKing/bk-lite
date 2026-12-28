@@ -5,14 +5,14 @@ from datetime import datetime, timezone
 from kubernetes import client
 from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
+from apps.opspilot.metis.llm.tools.kubernetes import utils
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, parse_resource_quantity, prepare_context
 
 
-@tool()
+@point_tool
 def check_scaling_capacity(namespace, replicas: int, resource_requirements=None, instance_name=None, config: RunnableConfig = None):
     """
     扩容前的容量校验，避免资源不足导致Pending
@@ -67,9 +67,6 @@ def check_scaling_capacity(namespace, replicas: int, resource_requirements=None,
     - 不考虑节点亲和性、污点等高级调度策略
     - 实际调度结果可能因调度器策略而异
     """
-    config, err = prepare_point_instance(config, instance_name)
-    if err:
-        return err
     try:
         replicas = coerce_int(replicas, lo=0, hi=10000)
     except ValueError:
@@ -92,38 +89,13 @@ def check_scaling_capacity(namespace, replicas: int, resource_requirements=None,
                 continue
 
             # 检查节点是否Ready
-            is_ready = False
-            for condition in node.status.conditions or []:
-                if condition.type == "Ready" and condition.status == "True":
-                    is_ready = True
-                    break
-
-            if not is_ready:
+            if not any(condition.type == "Ready" and condition.status == "True" for condition in node.status.conditions or []):
                 continue
 
             node_name = node.metadata.name
-            allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-            allocatable_pods = int(allocatable.get("pods", "110"))
+            allocatable_cpu, allocatable_memory, allocatable_pods = utils.node_allocatable(node, "110")
 
-            # 计算已使用的资源
-            used_cpu = 0
-            used_memory = 0
-            used_pods = 0
-
-            for pod in pods.items:
-                if pod.spec.node_name == node_name and pod.status.phase in ["Running", "Pending"]:
-                    used_pods += 1
-                    if pod.spec.containers:
-                        for container in pod.spec.containers:
-                            if container.resources and container.resources.requests:
-                                cpu_request = container.resources.requests.get("cpu", "0")
-                                memory_request = container.resources.requests.get("memory", "0")
-                                used_cpu += parse_resource_quantity(cpu_request)
-                                used_memory += parse_resource_quantity(memory_request)
-
-            # 计算可用资源
+            used_cpu, used_memory, used_pods = utils.scheduling_requests(pods.items, node_name)
             available_cpu = allocatable_cpu - used_cpu
             available_memory = allocatable_memory - used_memory
             available_pods = allocatable_pods - used_pods
@@ -204,7 +176,7 @@ def check_scaling_capacity(namespace, replicas: int, resource_requirements=None,
         return json.dumps({"error": f"检查扩容容量失败: {str(e)}", "namespace": namespace})
 
 
-@tool()
+@point_tool
 def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = None, instance_name=None):
     """
     检查Pod分布情况，评估高可用性和单点故障风险
@@ -257,9 +229,6 @@ def check_pod_distribution(deployment_name, namespace, config: RunnableConfig = 
     - 单副本应用无需关注分布问题
     - StatefulSet的Pod分布受Volume Zone影响
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 
@@ -434,7 +403,7 @@ def _read_probe_containers_with_fallback(kind, name, namespace):
             raise fallback_exc
 
 
-@tool()
+@point_tool
 def validate_probe_configuration(
     deployment_name=None,
     namespace=None,
@@ -499,9 +468,6 @@ def validate_probe_configuration(
     - initialDelaySeconds应大于应用启动时间
     - 对于慢启动应用（如Java），建议配置Startup探针
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     kind, name, target_error = _resolve_probe_target(deployment_name, namespace, resource_type, resource_name)
     if target_error:
@@ -704,7 +670,7 @@ def _serialize_probe(probe) -> dict:
     return payload
 
 
-@tool()
+@point_tool
 def compare_deployment_revisions(deployment_name, namespace, revision1: int, revision2: int, instance_name=None, config: RunnableConfig = None):
     """
     对比Deployment版本差异，理解变更内容
@@ -763,9 +729,6 @@ def compare_deployment_revisions(deployment_name, namespace, revision1: int, rev
     步骤4: 建议回滚到rev2
     ```
     """
-    config, err = prepare_point_instance(config, instance_name)
-    if err:
-        return err
     try:
         revision1 = coerce_int(revision1, lo=1, hi=10_000_000)
         revision2 = coerce_int(revision2, lo=1, hi=10_000_000)

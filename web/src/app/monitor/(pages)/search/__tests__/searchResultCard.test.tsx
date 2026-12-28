@@ -418,6 +418,40 @@ describe('搜索结果卡片读法', () => {
     fireEvent.mouseUp(document);
     expect(col()?.getAttribute('style') || '').toContain('400');
   });
+
+  it('刷新失败时保留旧图，并提示本次加载失败', () => {
+    render(
+      <SearchResultCard
+        item={{ ...item, loadError: true }}
+        layoutMode="single"
+        presentation={{ view: 'line', tableKind: null, emphasizedKeys: null }}
+        showApplyAll={false}
+        onPresentationChange={vi.fn()}
+        onApplyAll={vi.fn()}
+        onXRangeChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('common.loadFailed')).toBeTruthy();
+    expect(screen.getByTestId('line-chart')).toBeTruthy();
+  });
+
+  it('首次加载失败且没有旧数据时只显示失败提示', () => {
+    render(
+      <SearchResultCard
+        item={{ ...item, data: [], loadError: true }}
+        layoutMode="single"
+        presentation={{ view: 'line', tableKind: null, emphasizedKeys: null }}
+        showApplyAll={false}
+        onPresentationChange={vi.fn()}
+        onApplyAll={vi.fn()}
+        onXRangeChange={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText('common.loadFailed')).toBeTruthy();
+    expect(screen.queryByTestId('line-chart')).toBeNull();
+  });
 });
 
 const pointRow = (time: number, value1: number, value2: number) => ({

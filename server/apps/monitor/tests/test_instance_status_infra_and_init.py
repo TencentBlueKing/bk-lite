@@ -58,8 +58,8 @@ def test_infra_render_from_cloud_region_requires_env_and_posts_yaml():
     resp.json.return_value = {"yaml": "kind: Pod"}
     with (
         patch("apps.monitor.services.infra.NodeMgmt") as rpc,
-        patch("apps.monitor.services.infra.requests.post", return_value=resp) as post,
-        patch("apps.monitor.services.infra.get_webhook_tls_verify", return_value=True),
+        patch("requests.post", return_value=resp) as post,
+        patch("apps.core.utils.k8s_render.get_webhook_tls_verify", return_value=True),
     ):
         rpc.return_value.get_cloud_region_envconfig.return_value = env
         yaml = InfraService.render_config_from_cloud_region("c1", "9", config_type="metric")
@@ -74,33 +74,33 @@ def test_infra_render_from_api_error_paths(monkeypatch):
         InfraService.render_config_from_api({}, None)
 
     bad = MagicMock(status_code=500, text="oops")
-    monkeypatch.setattr("apps.monitor.services.infra.requests.post", lambda *a, **k: bad)
+    monkeypatch.setattr("requests.post", lambda *a, **k: bad)
     with pytest.raises(BaseAppException, match="Infra API returned status 500"):
         InfraService.render_config_from_api({"a": 1}, "https://wh")
 
     empty = MagicMock(status_code=200)
     empty.json.return_value = {}
-    monkeypatch.setattr("apps.monitor.services.infra.requests.post", lambda *a, **k: empty)
+    monkeypatch.setattr("requests.post", lambda *a, **k: empty)
     with pytest.raises(BaseAppException, match="missing 'yaml' field"):
         InfraService.render_config_from_api({"a": 1}, "https://wh")
 
     def timeout(*a, **k):
         raise requests.Timeout("slow")
 
-    monkeypatch.setattr("apps.monitor.services.infra.requests.post", timeout)
+    monkeypatch.setattr("requests.post", timeout)
     with pytest.raises(BaseAppException, match="Infra API request timeout"):
         InfraService.render_config_from_api({"a": 1}, "https://wh")
 
     def conn(*a, **k):
         raise requests.ConnectionError("down")
 
-    monkeypatch.setattr("apps.monitor.services.infra.requests.post", conn)
+    monkeypatch.setattr("requests.post", conn)
     with pytest.raises(BaseAppException, match="Infra API request failed"):
         InfraService.render_config_from_api({"a": 1}, "https://wh")
 
     boom = MagicMock(status_code=200)
     boom.json.side_effect = ValueError("bad json")
-    monkeypatch.setattr("apps.monitor.services.infra.requests.post", lambda *a, **k: boom)
+    monkeypatch.setattr("requests.post", lambda *a, **k: boom)
     with pytest.raises(BaseAppException, match="Failed to parse response"):
         InfraService.render_config_from_api({"a": 1}, "https://wh")
 

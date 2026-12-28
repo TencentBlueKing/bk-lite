@@ -54,7 +54,7 @@ describe('跨组织导入的动态选项默认值', () => {
     ).toBeUndefined();
     expect(
       reconcileOptionBackedFilterValue(hostFilter(['host-a']), ['host-a'], []),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       reconcileOptionBackedFilterValue(hostFilter(['host-a']), ['user-kept'], HOSTS),
     ).toBeNull();
@@ -63,7 +63,7 @@ describe('跨组织导入的动态选项默认值', () => {
     ).toEqual(['host-b']);
     expect(
       reconcileOptionBackedFilterValue(hostFilter(0), 0, []),
-    ).toBeNull();
+    ).toBeUndefined();
     expect(
       reconcileOptionBackedFilterValue(hostFilter(0), 0, [{ label: '零', value: 0 }]),
     ).toBeUndefined();

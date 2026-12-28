@@ -1,10 +1,12 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { DownloadOutlined, ReloadOutlined, RightOutlined } from '@ant-design/icons';
 import { Alert, App, Button, Descriptions, Empty, Input, Popconfirm, Skeleton, Tag } from 'antd';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import OperateDrawer from '@/components/operate-drawer';
+import KeywordSearch from '@/components/keyword-search';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
@@ -107,14 +109,8 @@ function ArtifactDownloadButton({ artifact, showFilename = false }: { artifact: 
   const { t } = useTranslation();
   const { get } = useApiClient();
   const [busy, setBusy] = useState(false);
-  const download = async () => {
-    setBusy(true);
-    try {
-      await downloadExecutionArtifact(get, artifact);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const download = () =>
+    runWithLoading(setBusy, () => downloadExecutionArtifact(get, artifact));
   return <Button
     type={showFilename ? 'link' : 'default'}
     size={showFilename ? 'small' : 'middle'}
@@ -426,9 +422,11 @@ export function ExecutionDetailDrawer({ executionId, initialNodeReference, initi
             </section>
             <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden border-t border-[var(--color-border-1)]">
               <nav aria-label={t('workflowOrchestration.node.workflowNodes', '流程节点')} className="w-[310px] shrink-0 overflow-y-auto border-r border-[var(--color-border-1)] p-3">
-                <Input.Search
+                <KeywordSearch
+                  live
+                  size="small"
                   allowClear
-                  className="mb-3"
+                  className="mb-3 w-full"
                   placeholder={t('workflowOrchestration.node.searchPlaceholder', '节点名称 / 标识')}
                   value={nodeSearch}
                   onChange={(event) => setNodeSearch(event.target.value)}

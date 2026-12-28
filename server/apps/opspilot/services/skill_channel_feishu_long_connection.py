@@ -3,30 +3,31 @@
 from __future__ import annotations
 
 import threading
-import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.services.skill_channel_aibot_long_connection import LeaderLock
 from apps.opspilot.services.skill_channel_feishu import feishu_long_connection_credentials, speaker_session_id
 from apps.opspilot.services.skill_channel_im_media import FEISHU_IMAGE_FAILED_TEXT, feishu_outbound, strip_markdown_images
-from apps.opspilot.services.skill_channel_tool_organization import actor_or_none, incoming_message_is_org_control
-from apps.opspilot.services.user_text_limit import refusal_for_user_text
+from apps.opspilot.services.skill_channel_long_connection import (
+    EMPTY_ANSWER_TEXT,
+    FAILURE_TEXT,
+    LEADER_LOCK_TTL_SECONDS,
+    STREAM_DEADLINE_SECONDS,
+    STREAM_FINISH_LEAD_SECONDS as STREAM_FINISH_LEAD_SECONDS,
+    TIMEOUT_TEXT as TIMEOUT_TEXT,
+    UNSUPPORTED_TEXT,
+    LeaderLock,
+    LongConnectionSession,
+    MonotonicClock,
+    TurnRequest,
+)
 
 LEADER_LOCK_KEY = "opspilot:feishu-long-connection:leader"
-LEADER_LOCK_TTL_SECONDS = 30
-
-TIMEOUT_TEXT = "处理超时，请再发一次"
-UNSUPPORTED_TEXT = "当前仅支持文本消息"
-FAILURE_TEXT = "处理失败，请稍后重试"
-EMPTY_ANSWER_TEXT = "处理完成，但未产生可展示内容"
 FILE_FAILED_TEXT = "文件发送失败，请稍后重试"
 
-STREAM_DEADLINE_SECONDS = 10 * 60
-STREAM_FINISH_LEAD_SECONDS = 30
 SEEN_LIMIT = 2048
 SEEN_TTL_SECONDS = float(STREAM_DEADLINE_SECONDS)
 
@@ -88,34 +89,11 @@ def _feishu_visible_text(text: str) -> str:
     return visible or "附图"
 
 
-class AnswerRequest:
-    """一轮智能体执行。取消后后续 publish/finish/fail 不再改飞书消息。"""
-
-    def __init__(self, session: FeishuConnection, turn: Turn):
-        self.session = session
-        self.turn = turn
-        self.channel = session.channel
-        self.user_message = turn.user_message
-        self.external_user_id = turn.external_user_id
-        self.session_id = turn.session_id
-        self.cancelled = False
-
+class AnswerRequest(TurnRequest):
     @property
     def wiki_sender_id(self) -> str:
         """写入知识库只用飞书 open_id。会话键可以退回 message_id，这里不能。"""
         return (getattr(self.turn, "person_sender_id", "") or "").strip()
-
-    def publish(self, text: str) -> None:
-        self.session.note_generated(self.turn, text or "")
-
-    def finish(self) -> None:
-        self.session.complete_turn(self.turn)
-
-    def add_generated_file(self, filename: str, content: bytes) -> None:
-        self.session.note_file(self.turn, filename, content)
-
-    def fail(self, message: str | None = None) -> None:
-        self.session.fail_turn(self.turn, message)
 
 
 @dataclass
@@ -132,6 +110,10 @@ class Turn:
     request: AnswerRequest | None = None
     files: list[tuple[str, bytes]] = field(default_factory=list)
 
+    @property
+    def session_key(self) -> str:
+        return self.chat_id
+
 
 @dataclass
 class LiveConnection:
@@ -142,17 +124,15 @@ class LiveConnection:
     session: FeishuConnection
 
 
-class FeishuConnection:
+class FeishuConnection(LongConnectionSession):
     """处理一条飞书长连接的入站消息与最终回复。"""
 
+    reply_finished_log = REPLY_FINISHED_LOG_TEMPLATE
+
     def __init__(self, channel, gateway, agent_runner: Callable[[AnswerRequest], None], clock=None, *, sync_agents: bool = False):
-        self.channel = channel
+        super().__init__(channel, agent_runner, clock)
         self.gateway = gateway
-        self.agent_runner = agent_runner
-        self.clock = clock or _MonotonicClock()
         self.sync_agents = sync_agents
-        self._lock = threading.Lock()
-        self._turns: dict[str, Turn] = {}
         self._seen = _SeenIds(self.clock)
         self._workers: list[threading.Thread] = []
 
@@ -191,26 +171,7 @@ class FeishuConnection:
 
     def tick(self) -> None:
         self._reap_workers()
-        now = self.clock.now()
-        with self._lock:
-            for turn in list(self._turns.values()):
-                self._apply_deadline(turn, now)
-
-    def note_generated(self, turn: Turn, text: str) -> None:
-        with self._lock:
-            if turn.closed or (turn.request and turn.request.cancelled):
-                return
-            turn.generated = text
-
-    def note_file(self, turn: Turn, filename: str, content: bytes) -> None:
-        if not isinstance(content, bytes) or not content:
-            return
-        with self._lock:
-            if turn.closed or (turn.request and turn.request.cancelled):
-                return
-            if any(existing == filename for existing, _content in turn.files):
-                return
-            turn.files.append((filename, content))
+        super().tick()
 
     def complete_turn(self, turn: Turn) -> None:
         files: list[tuple[str, bytes]] = []
@@ -220,7 +181,7 @@ class FeishuConnection:
             turn.closed = True
             content = (turn.generated or "").strip() or EMPTY_ANSWER_TEXT
             files = list(turn.files)
-            self._reply(turn.user_message_id, content)
+            self._send_final(turn, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.chat_id, None)
         self._deliver_files(turn, files)
@@ -233,7 +194,7 @@ class FeishuConnection:
                 return
             turn.closed = True
             content = (message or "").strip() or FAILURE_TEXT
-            self._reply(turn.user_message_id, content)
+            self._send_final(turn, content)
             self._persist_assistant(turn, content)
             self._turns.pop(turn.chat_id, None)
         logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "failed")
@@ -264,22 +225,9 @@ class FeishuConnection:
                 started_at=now,
             )
             request = AnswerRequest(self, turn)
-            turn.request = request
-            self._turns[event.chat_id] = turn
-            refusal = None
-            if not incoming_message_is_org_control(
-                self.channel,
-                actor_or_none(self.channel, turn.external_user_id),
-                turn.user_message,
-            ):
-                refusal = refusal_for_user_text(turn.user_message)
-                if refusal:
-                    turn.closed = True
-                    self._turns.pop(event.chat_id, None)
-                else:
-                    self._persist_user(turn)
+            refusal = self._register_locked(request)
         if refusal:
-            self._reply(turn.user_message_id, refusal)
+            self._send_final(turn, refusal)
             return
         if self.sync_agents:
             self._run_agent(request)
@@ -319,25 +267,8 @@ class FeishuConnection:
             logger.warning(REPLY_FAILED_LOG_TEMPLATE, self.channel.id, "agent", type(exc).__name__)
             request.fail(None)
 
-    def _interrupt_locked(self, turn: Turn) -> None:
-        if turn.request is not None:
-            turn.request.cancelled = True
-        turn.closed = True
-        self._turns.pop(turn.chat_id, None)
-        logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "interrupted")
-
-    def _apply_deadline(self, turn: Turn, now: float) -> None:
-        if turn.closed:
-            return
-        if now - turn.started_at < STREAM_DEADLINE_SECONDS - STREAM_FINISH_LEAD_SECONDS:
-            return
-        if turn.request is not None:
-            turn.request.cancelled = True
-        turn.closed = True
-        self._reply(turn.user_message_id, TIMEOUT_TEXT)
-        self._persist_assistant(turn, TIMEOUT_TEXT)
-        self._turns.pop(turn.chat_id, None)
-        logger.info(REPLY_FINISHED_LOG_TEMPLATE, self.channel.id, "timeout")
+    def _send_final(self, turn: Turn, content: str) -> None:
+        self._reply(turn.user_message_id, content)
 
     def _reply(self, message_id: str, text: str) -> None:
         try:
@@ -404,25 +335,12 @@ class FeishuConnection:
             )
 
     def _persist_user(self, turn: Turn) -> None:
-        if getattr(self.channel, "skill", None) is None:
-            return
-        # 对话服务很重，只在真正落历史时导入。
-        from apps.opspilot.models import SkillConversationMessage
-        from apps.opspilot.services.skill_channel_chat_service import append_message, get_or_create_conversation
-
-        conversation = get_or_create_conversation(self.channel, turn.external_user_id, turn.session_id or None)
-        append_message(conversation, SkillConversationMessage.ROLE_USER, turn.user_message)
+        if getattr(self.channel, "skill", None) is not None:
+            super()._persist_user(turn)
 
     def _persist_assistant(self, turn: Turn, content: str) -> None:
-        if getattr(self.channel, "skill", None) is None:
-            return
-        from apps.opspilot.models import SkillConversationMessage
-        from apps.opspilot.services.skill_channel_chat_service import append_message, get_or_create_conversation
-        from apps.opspilot.services.skill_memory_service import maybe_schedule_skill_memory_write
-
-        conversation = get_or_create_conversation(self.channel, turn.external_user_id, turn.session_id or None)
-        append_message(conversation, SkillConversationMessage.ROLE_ASSISTANT, content)
-        maybe_schedule_skill_memory_write(conversation)
+        if getattr(self.channel, "skill", None) is not None:
+            super()._persist_assistant(turn, content)
 
 
 def _transport_connected(transport) -> bool:
@@ -439,7 +357,7 @@ class FeishuLongConnectionLeader:
         self.lock = lock
         self.opener = opener
         self.agent_runner = agent_runner
-        self.clock = clock or _MonotonicClock()
+        self.clock = clock or MonotonicClock()
         self._live: dict[str, LiveConnection] = {}
 
     def reconcile(self, channels) -> None:
@@ -564,11 +482,6 @@ class _SeenIds:
             if oldest is None:
                 return
             self._items.pop(oldest, None)
-
-
-class _MonotonicClock:
-    def now(self) -> float:
-        return time.monotonic()
 
 
 def new_leader_lock(redis, token: str | None = None) -> LeaderLock:

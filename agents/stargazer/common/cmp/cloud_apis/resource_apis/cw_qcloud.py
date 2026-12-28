@@ -36,6 +36,7 @@ from tencentcloud.vpc.v20170312 import models as vpc_models
 from tencentcloud.vpc.v20170312 import vpc_client
 
 from common.cmp.cloud_apis.constant import CloudType
+from common.cmp.cloud_apis.resource_apis.request_errors import cloud_request
 from common.cmp.cloud_apis.resource_apis.resource_format.common.base_format import get_format_method
 from common.cmp.cloud_apis.resource_apis.resource_format.qcloud.qcloud_constant import (
     qcloud_bucket_cn_dict,
@@ -135,6 +136,39 @@ RESOURCE_HANDLE_DICT = {
         "resp": "Clusters",
     },
 }
+
+
+def _monitor_batches(ids, size):
+    # 既有 20 台接口在整批时仍查询空尾批；负载接口则跳过。保留各自请求次数。
+    return [ids[i : i + size] for i in range(0, len(ids) + 1, size)]
+
+
+def _monitor_window(params, *, offset_minutes=0):
+    timestamp_format = "%Y-%m-%dT%H:%M:%S+08:00"
+    end = (datetime.datetime.now() - datetime.timedelta(minutes=5)).strftime(timestamp_format)
+    start = (datetime.datetime.now() - datetime.timedelta(minutes=10)).strftime(timestamp_format)
+    offset = datetime.timedelta(minutes=offset_minutes)
+
+    def format_time(value):
+        return (datetime.datetime.strptime(value, "%Y-%m-%d %H:%M:%S") + offset).strftime(timestamp_format)
+
+    return format_time(params.get("StartTime", start)), format_time(params.get("EndTime", end))
+
+
+def _monitor_instances(ids):
+    return [{"Dimensions": [{"Name": "InstanceId", "Value": resource_id}]} for resource_id in ids]
+
+
+def _cvm_series(driver, ids, start_time, end_time, *, include_load=False):
+    instances = _monitor_instances(ids)
+    metrics = {"cpu_data": "CPUUsage", "memory_data": "MemUsage"}
+    if include_load:
+        metrics["load_data"] = "Cpuloadavg5m"
+    # 先完成同批全部查询，再解析第一份响应，保持异常时的请求顺序。
+    return {
+        field: driver.monitor_data("QCE/CVM", metric, instances, period=300, start_time=start_time, end_time=end_time)["data"]
+        for field, metric in metrics.items()
+    }
 
 
 class CwQcloud(object):
@@ -505,36 +539,33 @@ class Qcloud(object):
         )
         return {"result": True, "data": storage_list}
 
+    @cloud_request
     def get_spec_price(self, **kwargs):
         """
         获取实例规格对应价格
         :param kwargs:
         :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.DescribeImagesRequest()
-            resp = client.DescribeImages(req)
-            image_id = resp.ImageSet[0].ImageId
-            params = {
-                "InstanceChargeType": "PREPAID",
-                "InstanceChargePrepaid": {"Period": 1},
-                "Placement": {"Zone": kwargs["zone"]},
-                "ImageId": image_id,
-                "InstanceType": kwargs["spec"],
-            }
-            if kwargs.get("SystemDisk"):
-                params["SystemDisk"] = kwargs["SystemDisk"]
-            if kwargs.get("DataDisks"):
-                params["DataDisks"] = kwargs["DataDisks"]
-            req = model.InquiryPriceRunInstancesRequest()
-            req.from_json_string(json.dumps(params))
-            resp = client.InquiryPriceRunInstances(req)
-            return {"result": True, "data": resp.Price.InstancePrice.DiscountPrice}
-        except Exception as e:
-            logger.exception("get_spec_price error")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.DescribeImagesRequest()
+        resp = client.DescribeImages(req)
+        image_id = resp.ImageSet[0].ImageId
+        params = {
+            "InstanceChargeType": "PREPAID",
+            "InstanceChargePrepaid": {"Period": 1},
+            "Placement": {"Zone": kwargs["zone"]},
+            "ImageId": image_id,
+            "InstanceType": kwargs["spec"],
+        }
+        if kwargs.get("SystemDisk"):
+            params["SystemDisk"] = kwargs["SystemDisk"]
+        if kwargs.get("DataDisks"):
+            params["DataDisks"] = kwargs["DataDisks"]
+        req = model.InquiryPriceRunInstancesRequest()
+        req.from_json_string(json.dumps(params))
+        resp = client.InquiryPriceRunInstances(req)
+        return {"result": True, "data": resp.Price.InstancePrice.DiscountPrice}
 
     @classmethod
     def get_project_list(cls, secret_id, secret_key, region_id):
@@ -821,6 +852,7 @@ class Qcloud(object):
             logger.exception("restart_vm(instance_id):" + vm_id)
             return {"result": False, "message": e.message}
 
+    @cloud_request
     def reset_instances_password(self, **kwargs):
         r"""
             将实例操作系统的密码重置为用户指定的密码。
@@ -853,18 +885,14 @@ class Qcloud(object):
                     默认取值：FALSE。
             :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.ResetInstancesPasswordRequest()
-            # list_optional_params = ["InstanceIds", "Password", "UserName", "ForceStop"]
-            list_optional_params = ["InstanceIds", "Password"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            client.ResetInstancesPassword(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("reset_instances_password")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.ResetInstancesPasswordRequest()
+        # list_optional_params = ["InstanceIds", "Password", "UserName", "ForceStop"]
+        list_optional_params = ["InstanceIds", "Password"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        client.ResetInstancesPassword(req)
+        return {"result": True}
 
     def renew_vm(self, vm_id, period):
         """
@@ -945,6 +973,7 @@ class Qcloud(object):
             logger.exception("remote_vm(instance_id):" + kwargs["vm_id"])
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def reset_instances_internet_max_bandwidth(self, **kwargs):
         """
         调整实例公网带宽上限。
@@ -956,19 +985,15 @@ class Qcloud(object):
                     EndTime：类型：String。描述：带宽生效的终止时间。格式：`YYYY-MM-DD。
         :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.ResetInstancesInternetMaxBandwidthRequest()
-            list_optional_params = ["StartTime", "EndTime"]
-            list_required_params = ["InstanceIds", "InternetAccessible"]
-            req = set_required_params(req, list_required_params, kwargs)
-            req = set_optional_params(req, list_optional_params, kwargs)
-            client.ResetInstancesInternetMaxBandwidth(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("reset_instances_internet_max_bandwidth")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.ResetInstancesInternetMaxBandwidthRequest()
+        list_optional_params = ["StartTime", "EndTime"]
+        list_required_params = ["InstanceIds", "InternetAccessible"]
+        req = set_required_params(req, list_required_params, kwargs)
+        req = set_optional_params(req, list_optional_params, kwargs)
+        client.ResetInstancesInternetMaxBandwidth(req)
+        return {"result": True}
 
     def get_available_flavor(self, **kwargs):
         """
@@ -997,6 +1022,7 @@ class Qcloud(object):
             logger.exception("get_available_flavor")
             return {"result": False, "message": e.message}
 
+    @cloud_request
     def modify_instances_vpc_attribute(self, **kwargs):
         """
         修改实例vpc属性，如私有网络ip。
@@ -1006,19 +1032,15 @@ class Qcloud(object):
                     ForceStop：类型：String。是否对运行中的实例选择强制关机。默认为TRUE。
         :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.ModifyInstancesVpcAttributeRequest()
-            list_optional_params = ["ForceStop"]
-            list_required_params = ["InstanceIds", "VirtualPrivateCloud"]
-            req = set_required_params(req, list_required_params, kwargs)
-            req = set_optional_params(req, list_optional_params, kwargs)
-            client.ModifyInstancesVpcAttribute(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_instances_vpc_attribute")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.ModifyInstancesVpcAttributeRequest()
+        list_optional_params = ["ForceStop"]
+        list_required_params = ["InstanceIds", "VirtualPrivateCloud"]
+        req = set_required_params(req, list_required_params, kwargs)
+        req = set_optional_params(req, list_optional_params, kwargs)
+        client.ModifyInstancesVpcAttribute(req)
+        return {"result": True}
 
     def monitor_data(self, namespace, metric_name, instances, period=300, start_time=None, end_time=None):
         """
@@ -1075,219 +1097,113 @@ class Qcloud(object):
             logger.exception(f"describe_statistic_data:{e}")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def get_monitor_data(self, **kwargs):
         """
         获取监控信息详情
         :param kwargs:
         :return:
         """
-        try:
-            now_time = (datetime.datetime.now() + datetime.timedelta(minutes=-5)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            hour_time = (datetime.datetime.now() + datetime.timedelta(minutes=-10)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            start_time = kwargs.get("StartTime", hour_time)
-            start_time = datetime.datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            end_time = kwargs.get("EndTime", now_time)
-            end_time = datetime.datetime.strptime(end_time, "%Y-%m-%d %H:%M:%S").strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            namespace = "QCE/CVM"
-            resource_id = kwargs.get("resourceId", "")
-            vm_list_all = resource_id.split(",")
-            res = {}
-            vm_lists = []
-            # 可能是一次只能拿20个实例的监控数据
-            for i in range(len(vm_list_all) // 20 + 1):
-                vm_lists.append(vm_list_all[i * 20 : (i + 1) * 20])
-            for vm_list in vm_lists:
-                instances = []
-                for i in vm_list:
-                    instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                    res[i] = {}
-                cpu_metric_name = "CPUUsage"
-                memory_metric_name = "MemUsage"
-                cpu_result = self.monitor_data(
-                    namespace, cpu_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                memory_result = self.monitor_data(
-                    namespace, memory_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                disk_data = []
-                for n in cpu_result:
-                    cpu_data = []
-                    vm_id = n["Dimensions"][0]["Value"]
-                    for k, i in enumerate(n["Timestamps"]):
-                        rate = "%.2f" % (n["Values"][k])
-                        cpu_data.append([i, float(rate)])
-                    res[vm_id]["cpu_data"] = cpu_data
-                for n in memory_result:
-                    memory_data = []
-                    vm_id = n["Dimensions"][0]["Value"]
-                    for k, i in enumerate(n["Timestamps"]):
-                        rate = "%.2f" % (n["Values"][k])
-                        memory_data.append([i, float(rate)])
-                    res[vm_id]["memory_data"] = memory_data
-                    res[vm_id]["disk_data"] = disk_data
-            res["result"] = True
-            return res
-        except Exception as e:
-            logger.exception("get_monitor_data")
-            return {"result": False, "message": str(e)}
+        start_time, end_time = _monitor_window(kwargs)
+        res = {}
+        for ids in _monitor_batches(kwargs.get("resourceId", "").split(","), 20):
+            res.update({resource_id: {} for resource_id in ids})
+            series = _cvm_series(self, ids, start_time, end_time)
+            disk_data = []
+            for field, samples in series.items():
+                for sample in samples:
+                    vm_id = sample["Dimensions"][0]["Value"]
+                    values = [[ts, float("%.2f" % sample["Values"][index])] for index, ts in enumerate(sample["Timestamps"])]
+                    res[vm_id][field] = values
+                    if field == "memory_data":
+                        res[vm_id]["disk_data"] = disk_data
+        res["result"] = True
+        return res
 
+    @cloud_request
     def get_load_monitor_data(self, **kwargs):
         """
         获取监控信息详情
         :param kwargs:
         :return:
         """
-        try:
-            start_time = str(kwargs.get("StartTime", datetime.datetime.now() + datetime.timedelta(minutes=-10)))
-            end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-5)))
+        start_time = str(kwargs.get("StartTime", datetime.datetime.now() + datetime.timedelta(minutes=-10)))
+        end_time = str(kwargs.get("EndTime", datetime.datetime.now() + datetime.timedelta(minutes=-5)))
 
-            namespace = "QCE/CVM"
-            vm_list_all = list(set(kwargs["resourceId"]))
-            res = {}
-            vm_lists = []
+        res = {}
+        for ids in _monitor_batches(list(set(kwargs["resourceId"])), 10):
+            if not ids:
+                continue
+            res.update({resource_id: {} for resource_id in ids})
+            series = _cvm_series(self, ids, start_time, end_time, include_load=True)
+            for field, samples in series.items():
+                for sample in samples:
+                    vm_id = sample["Dimensions"][0]["Value"]
+                    res[vm_id][field] = sample["Values"]
+        return {"result": True, "data": res}
 
-            # 一次最多拉取10个实例的监控数据  1台机器4小时最多48条数据
-            for i in range(len(vm_list_all) // 10 + 1):
-                vm_lists.append(vm_list_all[i * 10 : (i + 1) * 10])
-            for vm_list in vm_lists:
-                if not vm_list:
-                    continue
-                instances = []
-                for i in vm_list:
-                    instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                    res[i] = {}
-                # 负载维度
-                cpu_metric_name = "CPUUsage"
-                memory_metric_name = "MemUsage"
-                load_metric_name = "Cpuloadavg5m"
-
-                cpu_result = self.monitor_data(
-                    namespace, cpu_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                memory_result = self.monitor_data(
-                    namespace, memory_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                load_result = self.monitor_data(
-                    namespace, load_metric_name, instances, period=300, start_time=start_time, end_time=end_time
-                )["data"]
-                for n in cpu_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["cpu_data"] = n["Values"]
-
-                for n in memory_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["memory_data"] = n["Values"]
-
-                for n in load_result:
-                    vm_id = n["Dimensions"][0]["Value"]
-                    res[vm_id]["load_data"] = n["Values"]
-
-                # disk_data = []
-                # for n in cpu_result:
-                #     cpu_data = []
-                #     vm_id = n["Dimensions"][0]["Value"]
-                #     for k, i in enumerate(n["Timestamps"]):
-                #         rate = "%.2f" % (n["Values"][k])
-                #         cpu_data.append([i, float(rate)])
-                #     res[vm_id]["cpu_data"] = cpu_data
-                # for n in memory_result:
-                #     memory_data = []
-                #     vm_id = n["Dimensions"][0]["Value"]
-                #     for k, i in enumerate(n["Timestamps"]):
-                #         rate = "%.2f" % (n["Values"][k])
-                #         memory_data.append([i, float(rate)])
-                #     res[vm_id]["memory_data"] = memory_data
-                #     res[vm_id]["disk_data"] = disk_data
-            return {"result": True, "data": res}
-
-        except Exception as e:
-            logger.exception("get_monitor_data")
-            return {"result": False, "message": str(e)}
-
+    @cloud_request
     def get_weops_monitor_data(self, **kwargs):
         """
         获取监控信息详情(weops专属)
         :param kwargs:
         :return:
         """
-        try:
-            now_time = (datetime.datetime.now() + datetime.timedelta(minutes=-5)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            hour_time = (datetime.datetime.now() + datetime.timedelta(minutes=-10)).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            start_time = kwargs.get("StartTime", hour_time)
-            start_time = (
-                datetime.datetime.strptime(start_time, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(minutes=-1)
-            ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
-            end_time = kwargs.get("EndTime", now_time)
-            end_time = (
-                datetime.datetime.strptime(end_time, "%Y-%m-%d %H:%M:%S") + datetime.timedelta(minutes=-1)
-            ).strftime("%Y-%m-%dT%H:%M:%S+08:00")
+        start_time, end_time = _monitor_window(kwargs, offset_minutes=-1)
+        period = kwargs.get("Period", 300)
+        resource_id = kwargs.get("resourceId", "")
+        obj_list_all = resource_id.split(",")
+        if not obj_list_all:
+            return {"result": False, "message": "缺少监控对象"}
 
-            period = kwargs.get("Period", 300)
-            resource_id = kwargs.get("resourceId", "")
-            obj_list_all = resource_id.split(",")
-            if not obj_list_all:
-                return {"result": False, "message": "缺少监控对象"}
-
-            resources = kwargs.get("context", {}).get("resources", [])
-            bk_obj_id = resources[0]["bk_obj_id"]
-            namespace = self.BK_OBJ_ID_NS_MAP.get(bk_obj_id)
-            default_metrics = self.BK_OBJ_ID_METRICS.get(bk_obj_id)
-            metrics = kwargs.get("Metrics", default_metrics) or default_metrics
-            if not metrics:
-                return {"result": False, "message": "缺少监控指标"}
-            res = {}
-            obj_data = {}
-            obj_lists = []
-            # 可能是一次只能拿20个实例的监控数据
-            for i in range(len(obj_list_all) // 20 + 1):
-                obj_lists.append(obj_list_all[i * 20 : (i + 1) * 20])
-            for obj_list in obj_lists:
-                if namespace == "QCE/TKE2":
-                    conditions = [{"Key": "tke_cluster_instance_id", "Operator": "in", "Value": obj_list}]
-                    result = self.describe_statistic_data(
-                        namespace, metrics, period, start_time, end_time, conditions=conditions
+        resources = kwargs.get("context", {}).get("resources", [])
+        bk_obj_id = resources[0]["bk_obj_id"]
+        namespace = self.BK_OBJ_ID_NS_MAP.get(bk_obj_id)
+        default_metrics = self.BK_OBJ_ID_METRICS.get(bk_obj_id)
+        metrics = kwargs.get("Metrics", default_metrics) or default_metrics
+        if not metrics:
+            return {"result": False, "message": "缺少监控指标"}
+        obj_data = {}
+        for obj_list in _monitor_batches(obj_list_all, 20):
+            if namespace == "QCE/TKE2":
+                conditions = [{"Key": "tke_cluster_instance_id", "Operator": "in", "Value": obj_list}]
+                result = self.describe_statistic_data(
+                    namespace, metrics, period, start_time, end_time, conditions=conditions
+                )
+                if not result["result"]:
+                    continue
+                result = result.get("data", [])
+                for _result in result:
+                    metric = _result["MetricName"]
+                    points = _result["Points"]
+                    for point in points:
+                        obj_id = point["Dimensions"][0]["Value"]
+                        ts_values = point["Values"]
+                        for ts in ts_values:
+                            metric_value = ts["Value"]
+                            timestamp = ts["Timestamp"]
+                            if metric_value is None:
+                                continue
+                            obj_data.setdefault(obj_id, {}).setdefault(
+                                self.rename_metric_key(bk_obj_id, metric), []
+                            ).append([timestamp, float(metric_value)])
+            else:
+                instances = _monitor_instances(obj_list)
+                obj_data.update({resource_id: {} for resource_id in obj_list})
+                for metric in metrics:
+                    new_metric = self.rename_metric_key(bk_obj_id, metric, revert=True)
+                    result = self.monitor_data(
+                        namespace, new_metric, instances, period=period, start_time=start_time, end_time=end_time
                     )
                     if not result["result"]:
                         continue
-                    result = result.get("data", [])
-                    for _result in result:
-                        metric = _result["MetricName"]
-                        points = _result["Points"]
-                        for point in points:
-                            obj_id = point["Dimensions"][0]["Value"]
-                            ts_values = point["Values"]
-                            for ts in ts_values:
-                                metric_value = ts["Value"]
-                                timestamp = ts["Timestamp"]
-                                if metric_value is None:
-                                    continue
-                                obj_data.setdefault(obj_id, {}).setdefault(
-                                    self.rename_metric_key(bk_obj_id, metric), []
-                                ).append([timestamp, float(metric_value)])
-                else:
-                    instances = []
-                    for i in obj_list:
-                        instances.append({"Dimensions": [{"Name": "InstanceId", "Value": i}]})
-                        obj_data[i] = {}
-                    for metric in metrics:
-                        new_metric = self.rename_metric_key(bk_obj_id, metric, revert=True)
-                        result = self.monitor_data(
-                            namespace, new_metric, instances, period=period, start_time=start_time, end_time=end_time
-                        )
-                        if not result["result"]:
-                            continue
-                        result = result["data"]
-                        for n in result:
-                            obj_id = n["Dimensions"][0]["Value"]
-                            for k, i in enumerate(n["Timestamps"]):
-                                rate = "%.2f" % (n["Values"][k])
-                                obj_data[obj_id].setdefault(metric, []).append([i, float(rate)])
-            res["data"] = obj_data
-            res["result"] = True
-            return res
-        except Exception as e:
-            logger.exception("get_weops_monitor_data")
-            return {"result": False, "message": str(e)}
+                    result = result["data"]
+                    for n in result:
+                        obj_id = n["Dimensions"][0]["Value"]
+                        for k, i in enumerate(n["Timestamps"]):
+                            rate = "%.2f" % (n["Values"][k])
+                            obj_data[obj_id].setdefault(metric, []).append([i, float(rate)])
+        return {"data": obj_data, "result": True}
 
     def instance_security_group_action(self, **kwargs):
         """
@@ -1313,6 +1229,7 @@ class Qcloud(object):
 
     # -----------------------标签--------------------------------
 
+    @cloud_request
     def create_tag(self, **kwargs):
         """
         创建标签
@@ -1326,18 +1243,15 @@ class Qcloud(object):
                       }
                     }
         """
-        try:
-            client = self.tag_client
-            model = tag_models
-            req = model.CreateTagRequest()
-            req.TagKey = kwargs["TagKey"]
-            req.TagValue = kwargs["TagValue"]
-            client.CreateTag(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("create_tag")
-            return {"result": False, "message": str(e)}
+        client = self.tag_client
+        model = tag_models
+        req = model.CreateTagRequest()
+        req.TagKey = kwargs["TagKey"]
+        req.TagValue = kwargs["TagValue"]
+        client.CreateTag(req)
+        return {"result": True}
 
+    @cloud_request
     def delete_tag(self, **kwargs):
         """
         删除标签
@@ -1346,18 +1260,15 @@ class Qcloud(object):
                     TagValue：类型：String。必选。描述：标签值
         :return:
         """
-        try:
-            client = self.tag_client
-            model = tag_models
-            req = model.DeleteTagRequest()
-            req.TagKey = kwargs["TagKey"]
-            req.TagValue = kwargs["TagValue"]
-            client.DeleteTag(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("delete_tag")
-            return {"result": False, "message": str(e)}
+        client = self.tag_client
+        model = tag_models
+        req = model.DeleteTagRequest()
+        req.TagKey = kwargs["TagKey"]
+        req.TagValue = kwargs["TagValue"]
+        client.DeleteTag(req)
+        return {"result": True}
 
+    @cloud_request
     def update_resource_tag_value(self, **kwargs):
         """
         修改资源已关联的标签值（标签键不变）
@@ -1372,19 +1283,16 @@ class Qcloud(object):
                       }
                     }
         """
-        try:
-            client = self.tag_client
-            model = tag_models
-            req = model.UpdateResourceTagValueRequest()
-            req.TagKey = kwargs["TagKey"]
-            req.TagValue = kwargs["TagValue"]
-            req.Resource = kwargs["Resource"]
-            client.UpdateResourceTagValue(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("update_resource_tag_value")
-            return {"result": False, "message": str(e)}
+        client = self.tag_client
+        model = tag_models
+        req = model.UpdateResourceTagValueRequest()
+        req.TagKey = kwargs["TagKey"]
+        req.TagValue = kwargs["TagValue"]
+        req.Resource = kwargs["Resource"]
+        client.UpdateResourceTagValue(req)
+        return {"result": True}
 
+    @cloud_request
     def add_resource_tag(self, **kwargs):
         """
         给标签关联资源。
@@ -1394,19 +1302,16 @@ class Qcloud(object):
                     Resource：类型：String。必选。描述：资源的六段式描述。示例：Resource=qcs::cvm:ap-beijing:uin/1234567:instance/ins-123
         :return:
         """
-        try:
-            client = self.tag_client
-            model = tag_models
-            req = model.AddResourceTagRequest()
-            req.TagKey = kwargs["TagKey"]
-            req.TagValue = kwargs["TagValue"]
-            req.Resource = kwargs["Resource"]
-            client.AddResourceTag(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("add_resource_tag")
-            return {"result": False, "message": str(e)}
+        client = self.tag_client
+        model = tag_models
+        req = model.AddResourceTagRequest()
+        req.TagKey = kwargs["TagKey"]
+        req.TagValue = kwargs["TagValue"]
+        req.Resource = kwargs["Resource"]
+        client.AddResourceTag(req)
+        return {"result": True}
 
+    @cloud_request
     def delete_resource_tag(self, **kwargs):
         """
         标签解绑资源
@@ -1415,17 +1320,13 @@ class Qcloud(object):
                     Resource：类型：String。必选。描述：资源的六段式描述。示例：Resource=qcs::cvm:ap-beijing:uin/1234567:instance/ins-123
         :return:
         """
-        try:
-            client = self.tag_client
-            model = tag_models
-            req = model.DeleteResourceTagRequest()
-            req.TagKey = kwargs["TagKey"]
-            req.Resource = kwargs["Resource"]
-            client.DeleteResourceTag(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("delete_resource_tag")
-            return {"result": False, "message": str(e)}
+        client = self.tag_client
+        model = tag_models
+        req = model.DeleteResourceTagRequest()
+        req.TagKey = kwargs["TagKey"]
+        req.Resource = kwargs["Resource"]
+        client.DeleteResourceTag(req)
+        return {"result": True}
 
     def list_resource_tags(self, **kwargs):
         """
@@ -1475,6 +1376,7 @@ class Qcloud(object):
 
     # ------------------------镜像---------------------------------
 
+    @cloud_request
     def create_image(self, **kwargs):
         """
         将实例的系统盘制作为新镜像，创建后的镜像可以用于创建实例。
@@ -1496,27 +1398,23 @@ class Qcloud(object):
                       }
                     }
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.CreateImageRequest()
-            list_optional_params = [
-                "InstanceId",
-                "ImageDescription",
-                "ForcePoweroff",
-                "Sysprep",
-                "Reboot",
-                "DataDiskIds",
-                "DryRun",
-            ]
-            req.ImageName = kwargs["ImageName"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateImage(req)
-            qcloud_result = json.loads(resp.to_json_string())
-            return {"result": True, "data": qcloud_result["ImageId"]}
-        except Exception as e:
-            logger.exception("create_image")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.CreateImageRequest()
+        list_optional_params = [
+            "InstanceId",
+            "ImageDescription",
+            "ForcePoweroff",
+            "Sysprep",
+            "Reboot",
+            "DataDiskIds",
+            "DryRun",
+        ]
+        req.ImageName = kwargs["ImageName"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateImage(req)
+        qcloud_result = json.loads(resp.to_json_string())
+        return {"result": True, "data": qcloud_result["ImageId"]}
 
     def delete_images(self, **kwargs):
         """
@@ -1680,36 +1578,33 @@ class Qcloud(object):
             logger.exception("destroy disk(DiskIds): {}".format(disk_ids))
             return {"result": False, "message": e.message}
 
+    @cloud_request
     def add_vm_disk(self, **kwargs):
         """
          绑定磁盘
         :param kwargs:
         :return:
         """
-        try:
-            disk_type_raw = kwargs["config"][0]
-            if disk_type_raw == "普通磁盘":
-                disk_type = "CLOUD_BASIC"
-            elif disk_type_raw == "固态磁盘":
-                disk_type = "CLOUD_SSD"
-            else:
-                disk_type = "CLOUD_PREMIUM"
-            kwargs["DiskType"] = disk_type
-            kwargs["DiskSize"] = int(kwargs["config"][1])
-            new_disk = self.create_disk(**kwargs)
-            if new_disk["result"]:
-                kwargs["DiskIds"] = new_disk["data"]
-            else:
-                return new_disk
-            attach_result = self.attach_disk(**kwargs)
-            if attach_result:
-                return {"result": True}
-            else:
-                self.delete_disk(kwargs["DiskIds"])
-                return {"result": False, "message": "主机不支持绑定改类型磁盘"}
-        except Exception as e:
-            logger.exception("add_vm_disk")
-            return {"result": False, "message": str(e)}
+        disk_type_raw = kwargs["config"][0]
+        if disk_type_raw == "普通磁盘":
+            disk_type = "CLOUD_BASIC"
+        elif disk_type_raw == "固态磁盘":
+            disk_type = "CLOUD_SSD"
+        else:
+            disk_type = "CLOUD_PREMIUM"
+        kwargs["DiskType"] = disk_type
+        kwargs["DiskSize"] = int(kwargs["config"][1])
+        new_disk = self.create_disk(**kwargs)
+        if new_disk["result"]:
+            kwargs["DiskIds"] = new_disk["data"]
+        else:
+            return new_disk
+        attach_result = self.attach_disk(**kwargs)
+        if attach_result:
+            return {"result": True}
+        else:
+            self.delete_disk(kwargs["DiskIds"])
+            return {"result": False, "message": "主机不支持绑定改类型磁盘"}
 
     def resize_instance_disks(self, **kwargs):
         """
@@ -1913,27 +1808,24 @@ class Qcloud(object):
         request = set_optional_params(request, list_optional_params, kwargs)
         return self._handle_list_request("cbs_client", request, "auto_snapshot_policy", True)
 
+    @cloud_request
     def create_auto_snapshot_policy(self, **kwargs):
         """创建定期快照策略"""
-        try:
-            required_list = ["Policy"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.cbs_client
-            req = cbs_models.CreateAutoSnapshotPolicyRequest()
-            list_optional_params = [
-                "Policy",
-                "AutoSnapshotPolicyName",
-                "IsActivated",
-                "IsPermanent",
-                "RetentionDays",
-                "DryRun",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateAutoSnapshotPolicy(req)
-            return {"result": True, "data": resp.AutoSnapshotPolicyId}
-        except Exception as e:
-            logger.exception("fail create_auto_snapshot_policy:")
-            return {"result": False, "message": str(e)}
+        required_list = ["Policy"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.cbs_client
+        req = cbs_models.CreateAutoSnapshotPolicyRequest()
+        list_optional_params = [
+            "Policy",
+            "AutoSnapshotPolicyName",
+            "IsActivated",
+            "IsPermanent",
+            "RetentionDays",
+            "DryRun",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateAutoSnapshotPolicy(req)
+        return {"result": True, "data": resp.AutoSnapshotPolicyId}
 
     def delete_auto_snapshot_policy(self, ids, **kwargs):
         """批量删除定期快照策略"""
@@ -2072,6 +1964,7 @@ class Qcloud(object):
     # ********************************网络****************************
 
     # ---------------------VPC------------------------
+    @cloud_request
     def create_vpc(self, **kwargs):
         """
         创建VPC
@@ -2101,19 +1994,15 @@ class Qcloud(object):
                           }
                         }
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.CreateVpcRequest()
-            req.VpcName = kwargs["VpcName"]
-            req.CidrBlock = kwargs["CidrBlock"]
-            list_optional_params = ["EnableMulticast", "DnsServers", "DomainName", "Tags"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            data = client.CreateVpc(req).Vpc.VpcId
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("create_vpc")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.CreateVpcRequest()
+        req.VpcName = kwargs["VpcName"]
+        req.CidrBlock = kwargs["CidrBlock"]
+        list_optional_params = ["EnableMulticast", "DnsServers", "DomainName", "Tags"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        data = client.CreateVpc(req).Vpc.VpcId
+        return {"result": True, "data": data}
 
     def delete_vpc(self, vpc_id):
         """
@@ -2161,20 +2050,17 @@ class Qcloud(object):
         request = set_optional_params(req, list_optional_params, kwargs)
         return self._handle_list_request("vpc_client", request, "route_table", True)
 
+    @cloud_request
     def create_route_table(self, **kwargs):
         """创建路由表"""
-        try:
-            required_list = ["VpcId", "RouteTableName"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.vpc_client
-            req = vpc_models.CreateRouteTableRequest()
-            list_optional_params = ["VpcId", "RouteTableName", "Tags"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateRouteTable(req)
-            return {"result": True, "data": resp.RouteTable.RouteTableId}
-        except Exception as e:
-            logger.exception("fail create_route_table")
-            return {"result": False, "message": str(e)}
+        required_list = ["VpcId", "RouteTableName"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.vpc_client
+        req = vpc_models.CreateRouteTableRequest()
+        list_optional_params = ["VpcId", "RouteTableName", "Tags"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateRouteTable(req)
+        return {"result": True, "data": resp.RouteTable.RouteTableId}
 
     def delete_route_table(self, rt_id):
         """删除路由表"""
@@ -2188,57 +2074,48 @@ class Qcloud(object):
             logger.exception("fail delete_route_table")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def modify_route_table(self, **kwargs):
         """修改路由表属性"""
-        try:
-            required_list = ["RouteTableId", "RouteTableName"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.vpc_client
-            req = vpc_models.ModifyRouteTableAttributeRequest()
-            list_optional_params = required_list
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.ModifyRouteTableAttribute(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail modify_route_table")
-            return {"result": False, "message": str(e)}
+        required_list = ["RouteTableId", "RouteTableName"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.vpc_client
+        req = vpc_models.ModifyRouteTableAttributeRequest()
+        list_optional_params = required_list
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.ModifyRouteTableAttribute(req)
+        return {"result": True, "data": resp.RequestId}
 
     # ---------------------路由表策略------------------------
+    @cloud_request
     def list_route_entry(self, **kwargs):
         """查询路由策略列表"""
-        try:
-            if "RouteTableIds" not in kwargs:
-                kwargs["RouteTableIds"] = [kwargs.get("RouteTableId")] if kwargs.get("RouteTableId") else []
-            client = self.vpc_client
-            req = vpc_models.DescribeRouteTablesRequest()
-            list_optional_params = ["RouteTableIds", "_Filters", "Offset", "Limit"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DescribeRouteTables(req)
-            data = self.__parse_result(resp.RouteTableSet[0].RouteSet, "route_entry", **kwargs)
-            # data = self.__parse_result(resp.RouteTableSet, "route_entry", **kwargs)
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("fail list_route_table_entry")
-            return {"result": False, "message": str(e)}
+        if "RouteTableIds" not in kwargs:
+            kwargs["RouteTableIds"] = [kwargs.get("RouteTableId")] if kwargs.get("RouteTableId") else []
+        client = self.vpc_client
+        req = vpc_models.DescribeRouteTablesRequest()
+        list_optional_params = ["RouteTableIds", "_Filters", "Offset", "Limit"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DescribeRouteTables(req)
+        data = self.__parse_result(resp.RouteTableSet[0].RouteSet, "route_entry", **kwargs)
+        # data = self.__parse_result(resp.RouteTableSet, "route_entry", **kwargs)
+        return {"result": True, "data": data}
 
+    @cloud_request
     def create_route_table_entry(self, **kwargs):
         """创建路由策略"""
-        try:
-            required_list = ["RouteTableId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.vpc_client
-            req = vpc_models.CreateRoutesRequest()
-            list_optional_params = ["RouteTableId", "Routes"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateRoutes(req)
-            data = resp.RouteTableSet.RouteSet[0].RouteItemId
-            if kwargs.get("RouteItemId"):
-                route_item_id = kwargs.get("RouteItemId")
-                data = [item for item in data if item.resource_id == route_item_id]
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("fail create_route_table_entry")
-            return {"result": False, "message": str(e)}
+        required_list = ["RouteTableId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.vpc_client
+        req = vpc_models.CreateRoutesRequest()
+        list_optional_params = ["RouteTableId", "Routes"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateRoutes(req)
+        data = resp.RouteTableSet.RouteSet[0].RouteItemId
+        if kwargs.get("RouteItemId"):
+            route_item_id = kwargs.get("RouteItemId")
+            data = [item for item in data if item.resource_id == route_item_id]
+        return {"result": True, "data": data}
 
     def delete_route_table_entry(self, rt_id, routes, **kwargs):
         """删除路由策略"""
@@ -2254,6 +2131,7 @@ class Qcloud(object):
             return {"result": False, "message": str(e)}
 
     # -------------------子网---------------------
+    @cloud_request
     def create_subnet(self, **kwargs):
         """
             创建子网。子网创建成功后，子网网段不能修改。子网网段必须在VPC网段内，可以和VPC网段相同（VPC有且只有一个子网时），
@@ -2286,17 +2164,13 @@ class Qcloud(object):
                           }
                         }
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.CreateSubnetRequest()
-            list_required_params = ["VpcId", "SubnetName", "CidrBlock", "Zone"]
-            set_required_params(req, list_required_params, kwargs)
-            data = client.CreateSubnet(req).Subnet.SubnetId
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("create_subnet")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.CreateSubnetRequest()
+        list_required_params = ["VpcId", "SubnetName", "CidrBlock", "Zone"]
+        set_required_params(req, list_required_params, kwargs)
+        data = client.CreateSubnet(req).Subnet.SubnetId
+        return {"result": True, "data": data}
 
     def delete_subnet(self, **kwargs):
         """
@@ -2333,6 +2207,7 @@ class Qcloud(object):
 
     # ------------------弹性公网---------------------
 
+    @cloud_request
     def create_eip(self, **kwargs):
         """
         创建弹性公网IP。 腾讯云目前仅支持POSTPAID_BY_HOUR一种计费模式 调接口时不传递参数
@@ -2355,26 +2230,23 @@ class Qcloud(object):
                       }
                     }
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.AllocateAddressesRequest()
-            list_optional_params = [
-                "AddressCount",
-                "InternetServiceProvider",
-                "InternetChargeType",
-                "InternetMaxBandwidthOut",
-                "AddressType",
-                "AnycastZone",
-                "BandwidthPackageId",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.AllocateAddresses(req)
-            return {"result": True, "data": resp.AddressSet[0]}
-        except Exception as e:
-            logger.exception("create_eip")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.AllocateAddressesRequest()
+        list_optional_params = [
+            "AddressCount",
+            "InternetServiceProvider",
+            "InternetChargeType",
+            "InternetMaxBandwidthOut",
+            "AddressType",
+            "AnycastZone",
+            "BandwidthPackageId",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.AllocateAddresses(req)
+        return {"result": True, "data": resp.AddressSet[0]}
 
+    @cloud_request
     def associate_address(self, **kwargs):
         """
         将弹性公网IP（简称 EIP）绑定到实例或弹性网卡的指定内网 IP 上。
@@ -2385,20 +2257,16 @@ class Qcloud(object):
                     PrivateIpAddress：类型：String。描述：要绑定的内网 IP。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.AssociateAddressRequest()
-            req.AddressId = kwargs["eip_id"]
-            if "instance_id" in kwargs:
-                req.InstanceId = kwargs["instance_id"]
-            list_optional_params = ["InstanceId", "NetworkInterfaceId", "PrivateIpAddress"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            client.AssociateAddress(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("associate_address")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.AssociateAddressRequest()
+        req.AddressId = kwargs["eip_id"]
+        if "instance_id" in kwargs:
+            req.InstanceId = kwargs["instance_id"]
+        list_optional_params = ["InstanceId", "NetworkInterfaceId", "PrivateIpAddress"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        client.AssociateAddress(req)
+        return {"result": True}
 
     def disassociate_address(self, **kwargs):
         """
@@ -2494,6 +2362,7 @@ class Qcloud(object):
         request._Filters = [filters]
         return self._handle_list_request("vpc_client", request, "security_group", True)
 
+    @cloud_request
     def create_security_group(self, **kwargs):
         """
         创建安全组
@@ -2504,18 +2373,14 @@ class Qcloud(object):
         :return:
         :rtype:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.CreateSecurityGroupRequest()
-            req.GroupName = kwargs["GroupName"]
-            req.GroupDescription = kwargs["GroupDescription"]
-            res = client.CreateSecurityGroup(req)
-            qcloud_result = json.loads(res.to_json_string())
-            return {"result": True, "data": qcloud_result["SecurityGroup"]["SecurityGroupId"]}
-        except Exception as e:
-            logger.exception("create_security_group")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.CreateSecurityGroupRequest()
+        req.GroupName = kwargs["GroupName"]
+        req.GroupDescription = kwargs["GroupDescription"]
+        res = client.CreateSecurityGroup(req)
+        qcloud_result = json.loads(res.to_json_string())
+        return {"result": True, "data": qcloud_result["SecurityGroup"]["SecurityGroupId"]}
 
     def delete_security_group(self, security_group_id):
         """
@@ -2538,6 +2403,7 @@ class Qcloud(object):
             logger.exception("create_security_group")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def associate_security_groups(self, **kwargs):
         """
         绑定安全组到指定实例。
@@ -2546,18 +2412,15 @@ class Qcloud(object):
                     InstanceIds：类型：list of str。必选。被绑定的`实例ID`，类似ins-lesecurk，支持指定多个实例。
         :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.AssociateSecurityGroupsRequest()
-            req.SecurityGroupIds = kwargs["SecurityGroupIds"]
-            req.InstanceIds = kwargs["InstanceIds"]
-            client.AssociateSecurityGroups(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("associate_security_groups")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.AssociateSecurityGroupsRequest()
+        req.SecurityGroupIds = kwargs["SecurityGroupIds"]
+        req.InstanceIds = kwargs["InstanceIds"]
+        client.AssociateSecurityGroups(req)
+        return {"result": True}
 
+    @cloud_request
     def disassociate_security_groups(self, **kwargs):
         """
         解绑实例的指定安全组。
@@ -2566,18 +2429,15 @@ class Qcloud(object):
                     InstanceIds：类型：list of str。必选。被解绑的`实例ID`，类似ins-lesecurk，支持指定多个实例。
         :return:
         """
-        try:
-            client = self.cvm_client
-            model = cvm_models
-            req = model.DisassociateSecurityGroupsRequest()
-            req.SecurityGroupIds = kwargs["SecurityGroupIds"]
-            req.InstanceIds = kwargs["InstanceIds"]
-            client.DisassociateSecurityGroups(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("disassociate_security_groups")
-            return {"result": False, "message": str(e)}
+        client = self.cvm_client
+        model = cvm_models
+        req = model.DisassociateSecurityGroupsRequest()
+        req.SecurityGroupIds = kwargs["SecurityGroupIds"]
+        req.InstanceIds = kwargs["InstanceIds"]
+        client.DisassociateSecurityGroups(req)
+        return {"result": True}
 
+    @cloud_request
     def modify_security_group_attribute(self, **kwargs):
         """
         修改安全组属性
@@ -2587,18 +2447,14 @@ class Qcloud(object):
                     GroupDescription：类型：String。描述：安全组备注，最多100个字符。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.ModifySecurityGroupAttributeRequest()
-            req.SecurityGroupId = kwargs["SecurityGroupId"]
-            list_optional_params = ["GroupName", "GroupName"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            client.ModifySecurityGroupAttribute(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_security_group_attribute")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.ModifySecurityGroupAttributeRequest()
+        req.SecurityGroupId = kwargs["SecurityGroupId"]
+        list_optional_params = ["GroupName", "GroupName"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        client.ModifySecurityGroupAttribute(req)
+        return {"result": True}
 
     def list_security_group_rules(self, security_group_id, **kwargs):
         """
@@ -2683,6 +2539,7 @@ class Qcloud(object):
         )
         return {"result": True, "data": data}
 
+    @cloud_request
     def create_security_group_rules(self, **kwargs):
         """
         安全组添加规则
@@ -2692,18 +2549,15 @@ class Qcloud(object):
                 描述：安全组规则集合。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.CreateSecurityGroupPoliciesRequest()
-            req.SecurityGroupId = kwargs["SecurityGroupId"]
-            req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
-            client.CreateSecurityGroupPolicies(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("create_security_group_rules")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.CreateSecurityGroupPoliciesRequest()
+        req.SecurityGroupId = kwargs["SecurityGroupId"]
+        req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
+        client.CreateSecurityGroupPolicies(req)
+        return {"result": True}
 
+    @cloud_request
     def delete_security_group_rule(self, **kwargs):
         """
         删除安全组规则
@@ -2718,18 +2572,15 @@ class Qcloud(object):
                 描述：安全组规则集合。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.DeleteSecurityGroupPoliciesRequest()
-            req.SecurityGroupId = kwargs["SecurityGroupId"]
-            req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
-            client.DeleteSecurityGroupPolicies(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("destroy security group rules failed.")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.DeleteSecurityGroupPoliciesRequest()
+        req.SecurityGroupId = kwargs["SecurityGroupId"]
+        req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
+        client.DeleteSecurityGroupPolicies(req)
+        return {"result": True}
 
+    @cloud_request
     def modify_security_group_policies(self, **kwargs):
         """
         重置安全组出站和入站规则
@@ -2739,18 +2590,15 @@ class Qcloud(object):
                 描述：安全组规则集合。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.ModifySecurityGroupPoliciesRequest()
-            req.SecurityGroupId = kwargs["SecurityGroupId"]
-            req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
-            client.ModifySecurityGroupPolicies(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("modify_security_group_policies")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.ModifySecurityGroupPoliciesRequest()
+        req.SecurityGroupId = kwargs["SecurityGroupId"]
+        req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
+        client.ModifySecurityGroupPolicies(req)
+        return {"result": True}
 
+    @cloud_request
     def replace_security_group_policy(self, **kwargs):
         """
         替换单条安全组路由规则
@@ -2760,47 +2608,40 @@ class Qcloud(object):
                 描述：安全组规则集合。
         :return:
         """
-        try:
-            client = self.vpc_client
-            model = vpc_models
-            req = model.ReplaceSecurityGroupPolicyRequest()
-            req.SecurityGroupId = kwargs["SecurityGroupId"]
-            req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
-            client.ReplaceSecurityGroupPolicy(req)
-            return {"result": True}
-        except Exception as e:
-            logger.exception("replace_security_group_policy")
-            return {"result": False, "message": str(e)}
+        client = self.vpc_client
+        model = vpc_models
+        req = model.ReplaceSecurityGroupPolicyRequest()
+        req.SecurityGroupId = kwargs["SecurityGroupId"]
+        req.SecurityGroupPolicySet = kwargs["SecurityGroupPolicySet"]
+        client.ReplaceSecurityGroupPolicy(req)
+        return {"result": True}
 
     # *************************负载均衡*******************************
+    @cloud_request
     def create_load_balancer(self, **kwargs):
         """创建负载均衡"""
-        try:
-            required_list = ["LoadBalancerType"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.CreateLoadBalancerRequest()
-            list_optional_params = [
-                "LoadBalancerType",
-                "Forward",
-                "LoadBalancerName",
-                "VpcId",
-                "SubnetId",
-                "ProjectId",
-                "AddressIPVersion",
-                "Number",
-                "MasterZoneId",
-                "ZoneId",
-                "VipIsp",
-                "Vip",
-                "BandwidthPackageId",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateLoadBalancer(req)
-            return {"result": True, "data": resp.LoadBalancerIds[0]}
-        except Exception as e:
-            logger.exception("fail create_load_balancer")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerType"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.CreateLoadBalancerRequest()
+        list_optional_params = [
+            "LoadBalancerType",
+            "Forward",
+            "LoadBalancerName",
+            "VpcId",
+            "SubnetId",
+            "ProjectId",
+            "AddressIPVersion",
+            "Number",
+            "MasterZoneId",
+            "ZoneId",
+            "VipIsp",
+            "Vip",
+            "BandwidthPackageId",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateLoadBalancer(req)
+        return {"result": True, "data": resp.LoadBalancerIds[0]}
 
     def delete_load_balancer(self, lb_ids):
         """删除负载均衡"""
@@ -2814,28 +2655,25 @@ class Qcloud(object):
             logger.exception("fail delete_load_balancer")
             return {"result": False, "message": str(e)}
 
+    @cloud_request
     def modify_load_balancers(self, **kwargs):
         """修改负载均衡实例的属性"""
-        try:
-            required_list = ["LoadBalancerId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.ModifyLoadBalancerAttributesRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "LoadBalancerName",
-                "TargetRegionInfo",
-                "InternetChargeInfo",
-                "LoadBalancerPassToTarget",
-                "SnatPro",
-                "DeleteProtect",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.ModifyLoadBalancerAttributes(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.ModifyLoadBalancerAttributesRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "LoadBalancerName",
+            "TargetRegionInfo",
+            "InternetChargeInfo",
+            "LoadBalancerPassToTarget",
+            "SnatPro",
+            "DeleteProtect",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.ModifyLoadBalancerAttributes(req)
+        return {"result": True, "data": resp.RequestId}
 
     def list_load_balancers(self, ids=None, **kwargs):
         """查询负载均衡列表"""
@@ -2874,229 +2712,196 @@ class Qcloud(object):
         resp = client.DescribeTargets(req)  # noqa
         # todo 后端服务器如何与负载均衡绑定
 
+    @cloud_request
     def associate_backend_server(self, **kwargs):
         """绑定后端机器到监听器上"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId", "Targets"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.RegisterTargetsRequest()
-            list_optional_params = ["LoadBalancerId", "ListenerId", "Targets", "LocationId", "Domain", "Url"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.RegisterTargets(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail associate_backend_server")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId", "Targets"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.RegisterTargetsRequest()
+        list_optional_params = ["LoadBalancerId", "ListenerId", "Targets", "LocationId", "Domain", "Url"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.RegisterTargets(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def disassociate_backend_server(self, **kwargs):
         """从负载均衡监听器上解绑后端服务"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId", "Targets"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.DeregisterTargetsRequest()
-            list_optional_params = ["LoadBalancerId", "ListenerId", "Targets", "LocationId", "Domain", "Url"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DeregisterTargets(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail disassociate_backend_server")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId", "Targets"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.DeregisterTargetsRequest()
+        list_optional_params = ["LoadBalancerId", "ListenerId", "Targets", "LocationId", "Domain", "Url"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DeregisterTargets(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def list_listeners(self, **kwargs):
         """查询负载均衡的监听器列表"""
-        try:
-            required_list = ["LoadBalancerId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.DescribeListenersRequest()
-            list_optional_params = ["LoadBalancerId", "ListenerIds", "Protocol", "Port"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DescribeListeners(req)
-            data = self.__parse_result(resp.Listeners, "listener", **kwargs)
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("fail list_listeners")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.DescribeListenersRequest()
+        list_optional_params = ["LoadBalancerId", "ListenerIds", "Protocol", "Port"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DescribeListeners(req)
+        data = self.__parse_result(resp.Listeners, "listener", **kwargs)
+        return {"result": True, "data": data}
 
+    @cloud_request
     def create_listener(self, **kwargs):
         """批量创建负载均衡监听器"""
-        try:
-            required_list = ["LoadBalancerId", "Ports", "Protocol"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.CreateListenerRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "Ports",
-                "Protocol",
-                "ListenerNames",
-                "HealthCheck",
-                "Certificate",
-                "SessionExpireTime",
-                "Scheduler",
-                "SniSwitch",
-                "TargetType",
-                "SessionType",
-                "KeepaliveEnable",
-                "EndPort",
-                "DeregisterTargetRst",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateListener(req)
-            return {"result": True, "data": resp.ListenerIds}
-        except Exception as e:
-            logger.exception("fail create_listener")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "Ports", "Protocol"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.CreateListenerRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "Ports",
+            "Protocol",
+            "ListenerNames",
+            "HealthCheck",
+            "Certificate",
+            "SessionExpireTime",
+            "Scheduler",
+            "SniSwitch",
+            "TargetType",
+            "SessionType",
+            "KeepaliveEnable",
+            "EndPort",
+            "DeregisterTargetRst",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateListener(req)
+        return {"result": True, "data": resp.ListenerIds}
 
+    @cloud_request
     def delete_listener(self, **kwargs):
         """批量删除负载均衡多个监听器"""
-        try:
-            required_list = ["LoadBalancerId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.DeleteLoadBalancerListenersRequest()
-            list_optional_params = ["LoadBalancerId", "ListenerIds"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DeleteLoadBalancerListeners(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail delete_listener")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.DeleteLoadBalancerListenersRequest()
+        list_optional_params = ["LoadBalancerId", "ListenerIds"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DeleteLoadBalancerListeners(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def modify_listener(self, **kwargs):
         """修改负载均衡监听器属性"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.ModifyListenerRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerId",
-                "ListenerName",
-                "SessionExpireTime",
-                "HealthCheck",
-                "Certificate",
-                "Scheduler",
-                "SniSwitch",
-                "KeepaliveEnable",
-                "DeregisterTargetRst",
-                "SessionType",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.ModifyListener(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail modify_listener")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.ModifyListenerRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "ListenerId",
+            "ListenerName",
+            "SessionExpireTime",
+            "HealthCheck",
+            "Certificate",
+            "Scheduler",
+            "SniSwitch",
+            "KeepaliveEnable",
+            "DeregisterTargetRst",
+            "SessionType",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.ModifyListener(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def list_rules(self, **kwargs):
         """查询转发规则列表"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerIds"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.DescribeListenersRequest()
-            list_optional_params = ["LoadBalancerId", "ListenerIds", "Protocol", "Port"]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DescribeListeners(req)
-            data = self.__parse_result(resp.Listeners.Rules, "rule", **kwargs)
-            if kwargs.get("LocationIds"):
-                location_ids = kwargs.get("LocationIds")
-                data = [item for item in data if item.resource_id in location_ids]
-            return {"result": True, "data": data}
-        except Exception as e:
-            logger.exception("fail list_listeners")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerIds"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.DescribeListenersRequest()
+        list_optional_params = ["LoadBalancerId", "ListenerIds", "Protocol", "Port"]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DescribeListeners(req)
+        data = self.__parse_result(resp.Listeners.Rules, "rule", **kwargs)
+        if kwargs.get("LocationIds"):
+            location_ids = kwargs.get("LocationIds")
+            data = [item for item in data if item.resource_id in location_ids]
+        return {"result": True, "data": data}
 
+    @cloud_request
     def create_rule(self, **kwargs):
         """创建转发规则"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId", "Rules"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.CreateRuleRequest()
-            list_optional_params = required_list
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.CreateRule(req)
-            return {"result": True, "data": resp.LocationIds}
-        except Exception as e:
-            logger.exception("fail create_rule")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId", "Rules"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.CreateRuleRequest()
+        list_optional_params = required_list
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.CreateRule(req)
+        return {"result": True, "data": resp.LocationIds}
 
+    @cloud_request
     def modify_rule(self, **kwargs):
         """更新转发规则"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId", "LocationId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.ModifyRuleRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerId",
-                "LocationId",
-                "Url",
-                "HealthCheck",
-                "Scheduler",
-                "SessionExpireTime",
-                "ForwardType",
-                "TrpcCallee",
-                "TrpcFunc",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.ModifyRule(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("fail modify_rule")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId", "LocationId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.ModifyRuleRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "ListenerId",
+            "LocationId",
+            "Url",
+            "HealthCheck",
+            "Scheduler",
+            "SessionExpireTime",
+            "ForwardType",
+            "TrpcCallee",
+            "TrpcFunc",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.ModifyRule(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def modify_rule_domain(self, **kwargs):
         """修改负载均衡七层监听器转发规则的域名级别属性"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId", "Domain"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.ModifyDomainAttributesRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerId",
-                "Domain",
-                "NewDomain",
-                "Certificate",
-                "Http2",
-                "DefaultServer",
-                "NewDefaultServerDomain",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.ModifyDomainAttributes(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId", "Domain"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.ModifyDomainAttributesRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "ListenerId",
+            "Domain",
+            "NewDomain",
+            "Certificate",
+            "Http2",
+            "DefaultServer",
+            "NewDefaultServerDomain",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.ModifyDomainAttributes(req)
+        return {"result": True, "data": resp.RequestId}
 
+    @cloud_request
     def delete_rule(self, **kwargs):
         """删除转发规则"""
-        try:
-            required_list = ["LoadBalancerId", "ListenerId"]
-            checkout_required_parameters(required_list, kwargs)
-            client = self.clb_client
-            req = clb_models.DeleteRuleRequest()
-            list_optional_params = [
-                "LoadBalancerId",
-                "ListenerId",
-                "LocationIds",
-                "Domain",
-                "Url",
-                "NewDefaultServerDomain",
-            ]
-            req = set_optional_params(req, list_optional_params, kwargs)
-            resp = client.DeleteRule(req)
-            return {"result": True, "data": resp.RequestId}
-        except Exception as e:
-            logger.exception("")
-            return {"result": False, "message": str(e)}
+        required_list = ["LoadBalancerId", "ListenerId"]
+        checkout_required_parameters(required_list, kwargs)
+        client = self.clb_client
+        req = clb_models.DeleteRuleRequest()
+        list_optional_params = [
+            "LoadBalancerId",
+            "ListenerId",
+            "LocationIds",
+            "Domain",
+            "Url",
+            "NewDefaultServerDomain",
+        ]
+        req = set_optional_params(req, list_optional_params, kwargs)
+        resp = client.DeleteRule(req)
+        return {"result": True, "data": resp.RequestId}
 
     # *************************费用*******************************
     # def get_realcost(self, **kwargs):
@@ -3145,70 +2950,67 @@ class Qcloud(object):
     #         logger.exception("monitor_data")
     #         return {"result": False, "message": str(e)}
 
+    @cloud_request
     def get_realcost(self, **kwargs):
         """
         查看账单明细数据
         :param kwargs:tcloud DescribeBillDetail api param, see https://cloud.tencent.com/document/api
         :return:cost列表
         """
-        try:
-            client = self.billing_client
-            model = billing_models
-            req = model.DescribeBillDetailRequest()
-            req.Month = kwargs["BillingCycle"]
-            # kwargs["BillingDate"] = "2021-03-15"
-            req.BeginTime = kwargs["BillingDate"] + " 00:00:00"
-            req.EndTime = kwargs["BillingDate"] + " 23:59:59"
-            req.PeriodType = "byPayTime"
-            req.Limit = 100  # 最大100
-            req.Offset = 0
-            resp = client.DescribeBillDetail(req)
-            result_dic = json.loads(resp.to_json_string())
-            data = []
-            ins_list = []
-            if "Error" not in list(result_dic.keys()):
-                while result_dic["DetailSet"]:
-                    data.extend(result_dic["DetailSet"])
-                    total = len(result_dic["DetailSet"])
-                    if total >= 100:
-                        req.Offset += 100
-                        resp = client.DescribeBillDetail(req)
-                        result_dic = json.loads(resp.to_json_string())
-                    else:
-                        break
-                for item in data:
-                    original_price = 0
-                    current_price = 0
+        client = self.billing_client
+        model = billing_models
+        req = model.DescribeBillDetailRequest()
+        req.Month = kwargs["BillingCycle"]
+        # kwargs["BillingDate"] = "2021-03-15"
+        req.BeginTime = kwargs["BillingDate"] + " 00:00:00"
+        req.EndTime = kwargs["BillingDate"] + " 23:59:59"
+        req.PeriodType = "byPayTime"
+        req.Limit = 100  # 最大100
+        req.Offset = 0
+        resp = client.DescribeBillDetail(req)
+        result_dic = json.loads(resp.to_json_string())
+        data = []
+        ins_list = []
+        if "Error" not in list(result_dic.keys()):
+            while result_dic["DetailSet"]:
+                data.extend(result_dic["DetailSet"])
+                total = len(result_dic["DetailSet"])
+                if total >= 100:
+                    req.Offset += 100
+                    resp = client.DescribeBillDetail(req)
+                    result_dic = json.loads(resp.to_json_string())
+                else:
+                    break
+            for item in data:
+                original_price = 0
+                current_price = 0
 
-                    for component in item["ComponentSet"]:
-                        original_price += float(component["Cost"])
-                        current_price += float(component["CashPayAmount"])
+                for component in item["ComponentSet"]:
+                    original_price += float(component["Cost"])
+                    current_price += float(component["CashPayAmount"])
 
-                    if float(current_price) > 0.0:
-                        ins_list.append(
-                            {
-                                "serial_number": generate_serial_number(current_price),
-                                "resource_id": item.get("ResourceId"),
-                                "resource_name": item.get("ResourceName"),
-                                # "resource_type": item.get("ProductCodeName"),
-                                "resource_type": format_public_cloud_resource_type(
-                                    CloudType.QClOUD.value, item.get("BusinessCodeName")
-                                )
-                                or item.get("ProductCodeName"),
-                                "product_detail": item.get("BusinessCodeName"),
-                                "mode": item.get("PayModeName"),
-                                "original_price": original_price,
-                                "discount": current_price - original_price,
-                                "current_price": current_price,
-                                "result_time": kwargs["BillingDate"],
-                            }
-                        )
-                return {"result": True, "data": ins_list}
-            else:
-                return {"result": False, "message": result_dic["message"]}
-        except Exception as e:
-            logger.exception("monitor_data")
-            return {"result": False, "message": str(e)}
+                if float(current_price) > 0.0:
+                    ins_list.append(
+                        {
+                            "serial_number": generate_serial_number(current_price),
+                            "resource_id": item.get("ResourceId"),
+                            "resource_name": item.get("ResourceName"),
+                            # "resource_type": item.get("ProductCodeName"),
+                            "resource_type": format_public_cloud_resource_type(
+                                CloudType.QClOUD.value, item.get("BusinessCodeName")
+                            )
+                            or item.get("ProductCodeName"),
+                            "product_detail": item.get("BusinessCodeName"),
+                            "mode": item.get("PayModeName"),
+                            "original_price": original_price,
+                            "discount": current_price - original_price,
+                            "current_price": current_price,
+                            "result_time": kwargs["BillingDate"],
+                        }
+                    )
+            return {"result": True, "data": ins_list}
+        else:
+            return {"result": False, "message": result_dic["message"]}
 
     # def get_virtual_cost(self, **kwargs):
     #     """
@@ -3489,29 +3291,14 @@ class Qcloud(object):
         return _map.get(bk_obj_id, {}).get(raw_key) or raw_key
 
     def list_all_resources(self, **kwargs):
-        cvm_rsp = self.list_vms(**kwargs)
-        cdb_mysql_rsp = self.list_cdb_mysql(**kwargs)
-        rocketmq_cluster_rsp = self.list_rocketmq_cluster(**kwargs)
-        tke_serverless_cluster_rsp = self.list_tke_serverless_cluster(**kwargs)
-        cvm = []
-        cdb = []
-        rocketmq = []
-        serverless = []
-        if cvm_rsp["result"]:
-            cvm = cvm_rsp["data"]
-        if cdb_mysql_rsp["result"]:
-            cdb = cdb_mysql_rsp["data"]
-        if rocketmq_cluster_rsp["result"]:
-            rocketmq = rocketmq_cluster_rsp["data"]
-        if tke_serverless_cluster_rsp["result"]:
-            serverless = tke_serverless_cluster_rsp["data"]
-        all_data = {
-            "qcloud_cvm": cvm,
-            "qcloud_mysql": cdb,
-            "qcloud_rocketmq": rocketmq,
-            "qcloud_serverless": serverless,
+        responses = {
+            "qcloud_cvm": self.list_vms(**kwargs),
+            "qcloud_mysql": self.list_cdb_mysql(**kwargs),
+            "qcloud_rocketmq": self.list_rocketmq_cluster(**kwargs),
+            "qcloud_serverless": self.list_tke_serverless_cluster(**kwargs),
         }
-        return {"result": True, "data": all_data}
+        data = {key: response["data"] if response["result"] else [] for key, response in responses.items()}
+        return {"result": True, "data": data}
 
 
 # ***********************Common****************************************

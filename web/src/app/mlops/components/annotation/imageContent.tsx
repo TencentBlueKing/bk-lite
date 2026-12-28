@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useTranslation } from "@/utils/i18n";
 import { Spin, message, Image, Button, Input, Upload, type UploadProps, type UploadFile, Tag, } from "antd";
 import React, { useEffect, useState, useMemo, useRef } from "react";
@@ -5,8 +6,8 @@ import useMlopsManageApi from "@/app/mlops/api/manage";
 import { useSearchParams } from "next/navigation";
 import { useAuth } from "@/context/auth";
 import JSZip from 'jszip';
-import { LeftOutlined, RightOutlined, PlusOutlined, SearchOutlined, MinusCircleOutlined } from "@ant-design/icons";
-import PermissionWrapper from '@/components/permission';
+import { LeftOutlined, RightOutlined, PlusOutlined, MinusCircleOutlined } from "@ant-design/icons";
+import KeywordSearch from '@/components/keyword-search';
 import styles from './index.module.scss';
 import { hashColor } from "@/app/mlops/utils/common";
 import { DatasetType } from '@/app/mlops/types';
@@ -494,11 +495,13 @@ const ImageContent = () => {
             </div>
             <div className="flex flex-col justify-center items-start mb-2 gap-1 py-1">
               {/* 搜索框 */}
-              <Input
-                placeholder={t('common.inputMsg')}
-                prefix={<SearchOutlined />}
+              <KeywordSearch
+                live
+                placeholder={t('common.search')}
                 value={searchValue}
                 onChange={(e) => setSearchValue(e.target.value)}
+                size="small"
+                className="w-full"
               />
               <div>
                 <a className="ml-1 text-blue-600 text-xs" onClick={() => { setLoadingState((prev) => ({ ...prev, showAddLabel: true })) }}>{t('datasets.addLabel')}</a>
@@ -530,9 +533,7 @@ const ImageContent = () => {
 
             <div className="flex justify-end gap-2 mt-4">
               <Button className="mr-2" onClick={handleCancel}>{t('common.cancel')}</Button>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</PermissionButton>
             </div>
           </div>
         </div>

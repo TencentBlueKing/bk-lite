@@ -1,8 +1,9 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, {useCallback, useEffect, useState} from 'react';
 import { useScreenAwareRouter } from '@/console-layout';
-import {Button, Form, Input, Menu, message, Modal} from 'antd';
+import {Form, Menu, message, Modal} from 'antd';
 import {PlusOutlined} from '@ant-design/icons';
 import PermissionWrapper from '@/components/permission';
 import OperateModal from '@/components/operate-modal';
@@ -15,8 +16,7 @@ import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import { formatRelativeTime, pickEntityTimestamp } from '@/utils/relativeTime';
 import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 const MEMORY_ICON_POOL = ['jiyi1', 'icon_chaojijiyi'];
 
@@ -210,23 +210,20 @@ const MemoryPage = () => {
       <ListPageHeader
         title={t('memory.pageTitle')}
         description={t('memory.pageDescription')}
-        actions={
-          <>
-            <Search
-              allowClear
-              enterButton
-              placeholder={`${t('common.search')}...`}
-              onSearch={(value) => setSearchTerm(value)}
-              onChange={(e) => !e.target.value && setSearchTerm('')}
-              className="w-60"
-            />
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
-          </>
-        }
+        filters={(
+          <KeywordSearch
+            allowClear
+            placeholder={t('common.search')}
+            onSearch={(value) => setSearchTerm(value)}
+            onChange={(e) => !e.target.value && setSearchTerm('')}
+            className="w-60"
+          />
+        )}
+        actions={(
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+            {t('common.new')}
+          </PermissionButton>
+        )}
       />
 
       {loading ? (

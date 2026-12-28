@@ -70,219 +70,54 @@ class UnitConverterConstants:
         },
     }
 
-    # 单位ID到单位名称的映射（用于标准化）
+    # 目录仅含可选单位。hour 只用于兼容历史显示，us 归一后使用 µs。
+    SYSTEM_DESCRIPTIONS = {
+        "percent": "百分比体系",
+        "count": "计数体系 (1000进制)",
+        "data_bits": "数据-比特体系 (1000进制)",
+        "data_bytes": "数据-字节体系 (1024进制)",
+        "data_rate_bits": "数据速率-比特体系 (1000进制)",
+        "datarate_bytes": "数据速率-字节体系 (1024进制)",
+        "time": "时间体系",
+        "hertz": "频率体系 (1000进制)",
+        "standalone": "独立单位（不支持转换）",
+    }
+    STANDALONE_UNITS = ["none", "cps", "msps", "celsius", "fahrenheit", "kelvin", "watts", "volts"]
+    SYSTEM_BY_UNIT = {unit: name for name, system in UNIT_SYSTEMS.items() for unit in system["units"]}
     UNIT_ID_TO_NAME = {
-        # Base
-        'none': 'none',
-        'percentunit': 'percentunit',
-        'percent': 'percent',
-
-        # Count
-        'counts': 'counts',
-        'thousand': 'thousand',
-        'million': 'million',
-        'billion': 'billion',
-        'trillion': 'trillion',
-        'quadrillion': 'quadrillion',
-        'quintillion': 'quintillion',
-        'sextillion': 'sextillion',
-        'septillion': 'septillion',
-
-        # Data (bits)
-        'bits': 'bits',
-        'kilobits': 'kilobits',
-        'megabits': 'megabits',
-        'gigabits': 'gigabits',
-        'terabits': 'terabits',
-        'petabits': 'petabits',
-
-        # Data (bytes)
-        'bytes': 'bytes',
-        'kibibytes': 'kibibytes',
-        'mebibytes': 'mebibytes',
-        'gibibytes': 'gibibytes',
-        'tebibytes': 'tebibytes',
-        'pebibytes': 'pebibytes',
-
-        # Data Rate (bits)
-        'bitps': 'bitps',
-        'kbitps': 'kbitps',
-        'mbitps': 'mbitps',
-        'gbitps': 'gbitps',
-        'tbitps': 'tbitps',
-        'pbitps': 'pbitps',
-
-        # Data Rate (bytes)
-        'byteps': 'byteps',
-        'kibyteps': 'kibyteps',
-        'mibyteps': 'mibyteps',
-        'gibyteps': 'gibyteps',
-        'tibyteps': 'tibyteps',
-        'pibyteps': 'pibyteps',
-
-        # Time
-        'ns': 'ns',
-        'µs': 'µs',
-        'us': 'µs',  # 别名
-        'ms': 'ms',
-        's': 's',
-        'm': 'm',
-        'h': 'h',
-        'hour': 'hour',
-        'd': 'd',
-
-        # Rate
-        'cps': 'cps',
-        'hertz': 'hertz',
-        'kilohertz': 'kilohertz',
-        'megahertz': 'megahertz',
-        'msps': 'msps',
-
-        # Temperature
-        'celsius': 'celsius',
-        'fahrenheit': 'fahrenheit',
-        'kelvin': 'kelvin',
-
-        # Other
-        'watts': 'watts',
-        'volts': 'volts',
+        **{unit: unit for unit in SYSTEM_BY_UNIT},
+        **{unit: unit for unit in STANDALONE_UNITS},
+        "us": "µs",
+        "hour": "hour",
     }
-
-    # 展示单位映射（单位ID -> 展示格式）
     DISPLAY_UNIT_MAPPING = {
-        'percentunit': '%',
-        'percent': '%',
-        'hour': '小时',
-        'counts': '',
-        'thousand': 'K',
-        'million': 'Mil',
-        'billion': 'Bil',
-        'trillion': 'Tri',
-        'quadrillion': 'Quadr',
-        'quintillion': 'Quint',
-        'sextillion': 'Sext',
-        'septillion': 'Sept',
-        'bits': 'b',
-        'kilobits': 'Kb',
-        'megabits': 'Mb',
-        'gigabits': 'Gb',
-        'terabits': 'Tb',
-        'petabits': 'Pb',
-        'bytes': 'B',
-        'kibibytes': 'KiB',
-        'mebibytes': 'MiB',
-        'gibibytes': 'GiB',
-        'tebibytes': 'TiB',
-        'pebibytes': 'PiB',
-        'bitps': 'b/s',
-        'kbitps': 'Kb/s',
-        'mbitps': 'Mb/s',
-        'gbitps': 'Gb/s',
-        'tbitps': 'Tb/s',
-        'pbitps': 'Pb/s',
-        'byteps': 'B/s',
-        'kibyteps': 'KiB/s',
-        'mibyteps': 'MiB/s',
-        'gibyteps': 'GiB/s',
-        'tibyteps': 'TiB/s',
-        'pibyteps': 'PiB/s',
-        'ns': 'ns',
-        'µs': 'µs',
-        'ms': 'ms',
-        's': 's',
-        'm': 'min',
-        'h': 'hour',
-        'd': 'day',
-        'cps': 'cps',
-        'hertz': 'Hz',
-        'kilohertz': 'KHz',
-        'megahertz': 'MHz',
-        'msps': 'ms/s',
-        'celsius': '°C',
-        'fahrenheit': '°F',
-        'kelvin': 'K',
-        'watts': 'W',
-        'volts': 'V',
-        'none': '',
+        unit: symbol
+        for system in UNIT_SYSTEMS.values()
+        for unit, symbol in zip(system["units"], system["display_units"], strict=True)
     }
-
-    # 不支持转换的单位（独立单位）
-    STANDALONE_UNITS = ['none', 'cps', 'msps', 'celsius', 'fahrenheit', 'kelvin', 'watts', 'volts']
-
-    # 单位分类映射（对应前端展示分类）
+    DISPLAY_UNIT_MAPPING.update({
+        "hour": "小时",
+        "none": "",
+        "cps": "cps",
+        "msps": "ms/s",
+        "celsius": "°C",
+        "fahrenheit": "°F",
+        "kelvin": "K",
+        "watts": "W",
+        "volts": "V",
+    })
     UNIT_CATEGORY_MAPPING = {
-        # Base 类别
-        'none': 'Base',
-        'percentunit': 'Base',
-        'percent': 'Base',
-
-        # Count 类别
-        'counts': 'Count',
-        'thousand': 'Count',
-        'million': 'Count',
-        'billion': 'Count',
-        'trillion': 'Count',
-        'quadrillion': 'Count',
-        'quintillion': 'Count',
-        'sextillion': 'Count',
-        'septillion': 'Count',
-
-        # Data (bits) 类别
-        'bits': 'Data (bits)',
-        'kilobits': 'Data (bits)',
-        'megabits': 'Data (bits)',
-        'gigabits': 'Data (bits)',
-        'terabits': 'Data (bits)',
-        'petabits': 'Data (bits)',
-
-        # Data (bytes) 类别
-        'bytes': 'Data (bytes)',
-        'kibibytes': 'Data (bytes)',
-        'mebibytes': 'Data (bytes)',
-        'gibibytes': 'Data (bytes)',
-        'tebibytes': 'Data (bytes)',
-        'pebibytes': 'Data (bytes)',
-
-        # Data Rate (bits) 类别
-        'bitps': 'Data Rate（bits）',
-        'kbitps': 'Data Rate（bits）',
-        'mbitps': 'Data Rate（bits）',
-        'gbitps': 'Data Rate（bits）',
-        'tbitps': 'Data Rate（bits）',
-        'pbitps': 'Data Rate（bits）',
-
-        # Data Rate (bytes) 类别
-        'byteps': 'Data Rate（bytes）',
-        'kibyteps': 'Data Rate（bytes）',
-        'mibyteps': 'Data Rate（bytes）',
-        'gibyteps': 'Data Rate（bytes）',
-        'tibyteps': 'Data Rate（bytes）',
-        'pibyteps': 'Data Rate（bytes）',
-
-        # Time 类别
-        'ns': 'Time',
-        'µs': 'Time',
-        'ms': 'Time',
-        's': 'Time',
-        'm': 'Time',
-        'h': 'Time',
-        'd': 'Time',
-
-        # Rate 类别
-        'cps': 'Rate',
-        'hertz': 'Rate',
-        'kilohertz': 'Rate',
-        'megahertz': 'Rate',
-        'msps': 'Rate',
-
-        # Temperature 类别
-        'celsius': 'Temperature',
-        'fahrenheit': 'Temperature',
-        'kelvin': 'Temperature',
-
-        # Other 类别
-        'watts': 'Other',
-        'volts': 'Other',
+        "none": "Base",
+        **dict.fromkeys(UNIT_SYSTEMS["percent"]["units"], "Base"),
+        **dict.fromkeys(UNIT_SYSTEMS["count"]["units"], "Count"),
+        **dict.fromkeys(UNIT_SYSTEMS["data_bits"]["units"], "Data (bits)"),
+        **dict.fromkeys(UNIT_SYSTEMS["data_bytes"]["units"], "Data (bytes)"),
+        **dict.fromkeys(UNIT_SYSTEMS["data_rate_bits"]["units"], "Data Rate（bits）"),
+        **dict.fromkeys(UNIT_SYSTEMS["datarate_bytes"]["units"], "Data Rate（bytes）"),
+        **dict.fromkeys(UNIT_SYSTEMS["time"]["units"], "Time"),
+        **dict.fromkeys(["cps", *UNIT_SYSTEMS["hertz"]["units"], "msps"], "Rate"),
+        **dict.fromkeys(["celsius", "fahrenheit", "kelvin"], "Temperature"),
+        **dict.fromkeys(["watts", "volts"], "Other"),
     }
 
     # 单位建议策略配置

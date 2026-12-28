@@ -1,11 +1,12 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Popconfirm, Select, Switch, type TableColumnsType } from 'antd';
+import { PlusOutlined } from '@ant-design/icons';
+import { Button, Empty, Popconfirm, Select, Switch, type TableColumnsType } from 'antd';
 
 import { useRumQueries, type RumMonitorItem } from '@/app/rum/api';
+import KeywordSearch from '@/components/keyword-search';
 import RumIconAction from '@/app/rum/components/rum-icon-action';
 import RumListToolbar from '@/app/rum/components/rum-list-toolbar';
 import { RumSingleWorkbench } from '@/app/rum/components/rum-dual-workbench';
@@ -13,7 +14,7 @@ import RumPermission from '@/app/rum/components/rum-permission';
 import { RumDegradedEmpty } from '@/app/rum/components/pipeline-degraded';
 import { RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import CustomTable from '@/components/custom-table';
 import SemanticBadge from '@/components/semantic-badge';
@@ -45,67 +46,28 @@ export default function RumMonitorsPage() {
   const { listMonitors, updateMonitor, deleteMonitor, listApplications, authReady } = useRumQueries();
 
   const [items, setItems] = useState<RumMonitorItem[]>([]);
-  const [apps, setApps] = useState<string[]>([]);
   const [selectedApp, setSelectedApp] = useState(appFromUrl);
   const [query, setQuery] = useState('');
-  const [pending, setPending] = useState(true);
   const [listFailed, setListFailed] = useState(false);
   const [acting, setActing] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setItems(await listMonitors());
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listMonitors(),
+    onSuccess: (items) => {
+      setItems(items);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setItems([]);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
-  }, [listMonitors]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listMonitors()
-        .then((next) => {
-          if (!isCancelled()) {
-            setItems(next);
-            setListFailed(false);
-          }
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setItems([]);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [listMonitors],
-  );
+  }, [listMonitors]);
 
   useEffect(() => {
     setSelectedApp(appFromUrl);
   }, [appFromUrl]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((list) => {
-          if (!isCancelled()) setApps(list.map((a) => a.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   async function toggleEnabled(item: RumMonitorItem) {
     setActing(item.id);
@@ -364,8 +326,16 @@ export default function RumMonitorsPage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
-            trailing={
+            leading={
               <>
+                <KeywordSearch
+                  live
+                  allowClear
+                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略')}
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  className="w-60"
+                />
                 <Select
                   allowClear
                   placeholder={t('rum.filter.allApps', '全部应用')}
@@ -374,24 +344,18 @@ export default function RumMonitorsPage() {
                   className="min-w-40 w-44"
                   options={appOptions}
                 />
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.monitors.searchPlaceholder', '搜索策略…')}
-                  value={query}
-                  onChange={(e) => setQuery(e.target.value)}
-                  className="!h-8 w-60 !items-center !py-0"
-                />
-                <RumPermission resource="monitors" action="Operate">
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined aria-hidden="true" />}
-                    onClick={() => router.push('/rum/monitors/new')}
-                  >
-                    {t('common.new', '新建')}
-                  </Button>
-                </RumPermission>
               </>
+            }
+            trailing={
+              <RumPermission resource="monitors" action="Operate">
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  onClick={() => router.push('/rum/monitors/new')}
+                >
+                  {t('common.new', '新建')}
+                </Button>
+              </RumPermission>
             }
           />
         }

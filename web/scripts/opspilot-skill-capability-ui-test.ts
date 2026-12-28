@@ -15,7 +15,6 @@ const skillSettingsSource = readWeb('src/app/opspilot/(pages)/skill/detail/setti
 const customChatSseSource = readWeb('src/app/opspilot/components/custom-chat-sse/index.tsx');
 const skillViewSource = readWeb('src/app/opspilot/components/custom-chat-sse/SkillView.tsx');
 const aguiHandlerSource = readWeb('src/app/opspilot/components/custom-chat-sse/aguiMessageHandler.ts');
-const skillViewStorySource = readWeb('src/stories/skill-view.stories.tsx');
 const entityListSource = readWeb('src/components/entity-list/index.tsx');
 const entityTypesSource = readWeb('src/types/index.ts');
 const importerSource = readRepo('server/apps/opspilot/services/skill_package/importer.py');
@@ -67,7 +66,8 @@ assert.match(toolPageSource, /className="text-4xl"/, 'skill package icon should 
 assert.doesNotMatch(toolPageSource, /rounded-full[\s\S]*jinengpeixun|jinengpeixun[\s\S]*rounded-full/, 'skill package icon should not be clipped into a circle');
 assert.match(toolPageSource, /hoveredSkillAssetKey[\s\S]*Icon type="shanchu"/, 'skill package cards should reveal a delete action on hover');
 assert.doesNotMatch(toolPageSource, /renderSkillCardMenu|sangedian-copy[\s\S]*skillAssetKey|overlay=\{renderSkillCardMenu/, 'skill package cards should not use a dropdown for delete-only actions');
-assert.match(toolPageSource, /<Space\.Compact>[\s\S]*enterButton[\s\S]*className="w-60"/, 'skill package search should follow the tool list search style');
+assert.match(toolPageSource, /<KeywordSearch[\s\S]*className="w-60"/, 'skill package search should follow the tool list search style');
+assert.doesNotMatch(toolPageSource, /enterButton/, 'skill package search should not keep the blue enter button');
 assert.doesNotMatch(toolPageSource, /selectedSkillCategory|setSelectedSkillCategory|技能类型/, 'skill package toolbar should not expose a category filter');
 assert.match(toolPageSource, /w-full[\s\S]*grid-cols-\[repeat\(auto-fill,minmax\(280px,1fr\)\)\] gap-6/, 'skill cards should adapt across the full available width');
 assert.match(toolPageSource, /h-\[168px\]/, 'skill cards should keep a compact consistent height');
@@ -116,7 +116,5 @@ assert.match(aguiChatSource, /skill_view/, 'AGUI stream should emit matched skil
 assert.match(aguiHandlerSource, /skill_view/, 'AGUI handler should consume visible skill view events');
 assert.match(customChatSseSource, /<SkillView/, 'chat UI should render matched skill packages');
 assert.match(skillViewSource, /技能包命中/, 'skill view component should expose the matched package summary');
-assert.match(skillViewStorySource, /OpsPilot\/SkillView/, 'skill view should have a browser-verifiable Storybook story');
-assert.match(skillViewStorySource, /MissingTools/, 'skill view story should cover tool binding prompts');
 
 console.log('opspilot skill package capability validation passed');

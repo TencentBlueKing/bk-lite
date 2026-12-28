@@ -14,7 +14,7 @@ from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.models import DistributionFile
 from apps.job_mgmt.serializers.distribution_file import DistributionFileSerializer, DistributionFileUploadSerializer
-from apps.node_mgmt.utils.s3 import upload_file_to_s3
+from apps.rpc.object_store import upload_file_to_s3
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
 

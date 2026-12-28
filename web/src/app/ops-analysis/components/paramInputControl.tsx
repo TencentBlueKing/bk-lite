@@ -111,19 +111,10 @@ export const ParamInputControl: React.FC<ParamInputControlProps> = ({
       return;
     }
     if (!onOptionsResolvedRef.current) return;
-    if (state.status === 'success' && state.resultKey) {
+    if (state.status === 'success' && (state.resultKey || state.options.length === 0)) {
       notifierRef.current.notify(
-        state.resultKey,
+        state.resultKey || `empty:${getParamInputConfigKey(inputConfig)}`,
         state.options,
-        onOptionsResolvedRef.current,
-      );
-      return;
-    }
-    // 数据源明确返回空列表时也要通知，否则导入来的 ID 会一直挂在控件上。
-    if (state.status === 'error' && !state.errorMessage) {
-      notifierRef.current.notify(
-        `empty:${getParamInputConfigKey(inputConfig)}`,
-        [],
         onOptionsResolvedRef.current,
       );
       return;

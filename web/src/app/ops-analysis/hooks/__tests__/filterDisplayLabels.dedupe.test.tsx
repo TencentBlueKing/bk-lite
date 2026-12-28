@@ -355,8 +355,9 @@ describe('筛选标题复用筛选栏选项', () => {
       expect(getSourceDataByApiId.mock.calls.filter((call) => call[0] === 11)).toHaveLength(1);
     });
     const spinCount = (label: string) => (
-      screen.getByText(`${label}:`).parentElement?.querySelectorAll('.ant-spin').length ?? 0
+      screen.getByText(`${label}:`).parentElement?.querySelectorAll('.ant-select-loading .ant-select-arrow .anticon-loading').length ?? 0
     );
+    expect(view.container.querySelector('.ant-spin')).toBeNull();
     expect(spinCount('业务')).toBe(1);
     expect(spinCount('机房')).toBe(0);
     expect(spinCount('环境')).toBe(0);
@@ -367,6 +368,7 @@ describe('筛选标题复用筛选栏选项', () => {
     releaseV2?.();
     await waitFor(() => {
       expect(screen.getByTestId('resolved').textContent).toBe('织云 / 一号机房');
+      expect(spinCount('业务')).toBe(0);
     });
     expect(getSourceDataByApiId.mock.calls.filter((call) => call[0] === 11)).toHaveLength(1);
     expect(getSourceDataByApiId.mock.calls.filter((call) => call[0] === 8)).toHaveLength(1);

@@ -56,95 +56,39 @@ export const buildSideBySideDiffRows = (
     }
   }
 
+  const nextStatus = (left: number, right: number): DiffRow['status'] => {
+    if (left === leftLength) return 'added';
+    if (right === rightLength) return 'removed';
+    if (leftLines[left] === rightLines[right]) return 'same';
+
+    // 两个方向的最长公共子序列等长时，保持原有的同行修改对齐。
+    const skipLeft = dp[left + 1][right];
+    const skipRight = dp[left][right + 1];
+    if (skipLeft === skipRight) return 'changed';
+    return skipLeft > skipRight ? 'removed' : 'added';
+  };
+
   const rows: DiffRow[] = [];
-  let leftIndex = 0;
-  let rightIndex = 0;
-  let leftNumber = 1;
-  let rightNumber = 1;
-
-  while (leftIndex < leftLength && rightIndex < rightLength) {
-    if (leftLines[leftIndex] === rightLines[rightIndex]) {
-      rows.push({
-        key: `${leftIndex}-${rightIndex}`,
-        leftNumber,
-        rightNumber,
-        leftText: leftLines[leftIndex],
-        rightText: rightLines[rightIndex],
-        status: 'same',
-      });
-      leftIndex += 1;
-      rightIndex += 1;
-      leftNumber += 1;
-      rightNumber += 1;
-      continue;
-    }
-
-    if (dp[leftIndex + 1][rightIndex] === dp[leftIndex][rightIndex + 1]) {
-      rows.push({
-        key: `${leftIndex}-${rightIndex}`,
-        leftNumber,
-        rightNumber,
-        leftText: leftLines[leftIndex],
-        rightText: rightLines[rightIndex],
-        status: 'changed',
-      });
-      leftIndex += 1;
-      rightIndex += 1;
-      leftNumber += 1;
-      rightNumber += 1;
-      continue;
-    }
-
-    if (dp[leftIndex + 1][rightIndex] > dp[leftIndex][rightIndex + 1]) {
-      rows.push({
-        key: `${leftIndex}-left`,
-        leftNumber,
-        rightNumber: null,
-        leftText: leftLines[leftIndex],
-        rightText: '',
-        status: 'removed',
-      });
-      leftIndex += 1;
-      leftNumber += 1;
-      continue;
-    }
+  let left = 0;
+  let right = 0;
+  while (left < leftLength || right < rightLength) {
+    const status = nextStatus(left, right);
+    const takeLeft = status !== 'added';
+    const takeRight = status !== 'removed';
+    let key = `${left}-${right}`;
+    if (status === 'removed') key = `${left}-left${right === rightLength ? '-tail' : ''}`;
+    if (status === 'added') key = `${right}-right${left === leftLength ? '-tail' : ''}`;
 
     rows.push({
-      key: `${rightIndex}-right`,
-      leftNumber: null,
-      rightNumber,
-      leftText: '',
-      rightText: rightLines[rightIndex],
-      status: 'added',
+      key,
+      leftNumber: takeLeft ? left + 1 : null,
+      rightNumber: takeRight ? right + 1 : null,
+      leftText: takeLeft ? leftLines[left] : '',
+      rightText: takeRight ? rightLines[right] : '',
+      status,
     });
-    rightIndex += 1;
-    rightNumber += 1;
-  }
-
-  while (leftIndex < leftLength) {
-    rows.push({
-      key: `${leftIndex}-left-tail`,
-      leftNumber,
-      rightNumber: null,
-      leftText: leftLines[leftIndex],
-      rightText: '',
-      status: 'removed',
-    });
-    leftIndex += 1;
-    leftNumber += 1;
-  }
-
-  while (rightIndex < rightLength) {
-    rows.push({
-      key: `${rightIndex}-right-tail`,
-      leftNumber: null,
-      rightNumber,
-      leftText: '',
-      rightText: rightLines[rightIndex],
-      status: 'added',
-    });
-    rightIndex += 1;
-    rightNumber += 1;
+    if (takeLeft) left += 1;
+    if (takeRight) right += 1;
   }
 
   return { kind: 'aligned', rows };

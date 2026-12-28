@@ -30,14 +30,11 @@
         flex-direction: column;
         align-items: center;
         padding-top: 12%;
-        background-image: url('../../public/asset-search.png');
-        background-repeat: no-repeat;
-        background-position: center;
-        background-size: auto;
+        background: transparent;
 
         .searchTitle {
             font-weight: 600;
-            font-size: 25px;
+            font-size: 16px;
             margin-bottom: 25px;
         }
 
@@ -55,7 +52,7 @@
                 justify-content: space-between;
 
                 .historyName {
-                    font-size: 16px;
+                    font-size: 14.5px;
                     font-weight: 800;
                     margin-bottom: 25px;
                 }
@@ -77,6 +74,17 @@
     .searchDetail {
         min-height: 0;
 
+        :global(.ant-tabs-content-holder),
+        :global(.ant-tabs-content),
+        :global(.ant-tabs-tabpane) {
+            height: 100%;
+            min-height: 0;
+        }
+
+        :global(.ant-tabs-content-holder) {
+            flex: 1 1 auto;
+        }
+
         .input {
             width: 100%;
             min-width: 0;
@@ -91,22 +99,21 @@
 
             .list {
                 background: var(--color-bg);
-                padding: 10px;
+                padding: 12px;
                 flex: 1;
                 min-height: 0;
                 min-width: 0;
                 overflow-y: auto;
 
                 .active {
-                    background: var(--color-fill-1);
-                    border-left: 2px solid var(--color-primary) !important;
+                    background: var(--color-primary-bg-active);
                 }
 
                 .listItem {
-                    margin-bottom: 10px;
+                    margin-bottom: 8px;
                     cursor: pointer;
-                    padding: 10px;
-                    border-left: 2px solid var(--color-bg-1);
+                    padding: 12px;
+                    border-left: 0;
                     border-top: 0;
                     border-right: 0;
                     border-bottom: 0;
@@ -131,11 +138,11 @@
             }
 
             .detail {
-                width: 400px;
-                padding: 10px 20px;
+                width: 100%;
+                height: 100%;
+                padding: 16px;
                 border-left: 1px solid var(--color-border-1);
                 background: var(--color-bg);
-                margin-left: 20px;
                 min-height: 0;
                 overflow-y: auto;
 
@@ -188,7 +195,7 @@
 
 .landing {
     display: grid;
-    grid-template-rows: 208px minmax(0, 1fr) 142px;
+    grid-template-rows: auto minmax(0, 1fr) 142px;
     gap: 12px;
     height: 100%;
     min-height: 0;
@@ -199,31 +206,24 @@
 .hero {
     position: relative;
     overflow: hidden;
-    min-height: 0;
+    min-height: 188px;
     border: 0;
     border-radius: 8px;
     background: var(--color-bg);
 
-    &::before,
     &::after {
         position: absolute;
-        inset: -10px 24px -10px auto;
-        width: 40%;
-        min-width: 565px;
+        inset: -8px 20px -8px auto;
+        width: 38%;
+        min-width: 420px;
+        max-width: 560px;
         background-image: url('../../public/asset-search.png');
         background-repeat: no-repeat;
-        background-position: center;
+        background-position: right center;
         background-size: contain;
         content: '';
         pointer-events: none;
-    }
-
-    &::before {
-        display: none;
-    }
-
-    &::after {
-        filter: saturate(1.35);
+        filter: saturate(1.18);
         opacity: 1;
     }
 }
@@ -231,13 +231,13 @@
 .heroContent {
     position: relative;
     z-index: 1;
-    width: min(860px, calc(100% - 360px));
-    padding: 22px 34px 18px;
+    width: min(860px, calc(100% - 340px));
+    padding: 24px 28px;
 
     h1 {
-        margin: 0 0 13px;
+        margin: 0 0 16px;
         color: var(--color-text-1);
-        font-size: 18px;
+        font-size: 20px;
         font-weight: 600;
         line-height: 1.22;
         letter-spacing: 0;
@@ -276,7 +276,7 @@
     }
 
     :global(.ant-input::placeholder) {
-        color: var(--color-text-3);
+        color: var(--color-text-4);
     }
 
     :global(.ant-input-suffix) {
@@ -321,7 +321,7 @@
     gap: 10px;
     width: fit-content;
     max-width: 100%;
-    margin-top: 13px;
+    margin-top: 12px;
     padding: 1px 0 0 2px;
 }
 
@@ -433,8 +433,8 @@
         height: 32px;
         padding: 6px 10px;
         color: var(--color-text-3);
-        font-size: 12px;
-        font-weight: 700;
+        font-size: 13px;
+        font-weight: 500;
         line-height: 20px;
         background: var(--color-fill-1);
     }
@@ -444,7 +444,7 @@
         padding: 5px 10px;
         border-color: var(--color-border-1);
         color: var(--color-text-1);
-        font-size: 13px;
+        font-size: 14px;
         font-weight: 400;
     }
 
@@ -503,9 +503,9 @@
 }
 
 .activeChangeFilter {
-    color: var(--color-bg) !important;
-    background: var(--color-primary) !important;
-    box-shadow: 0 3px 8px color-mix(in srgb, var(--color-primary) 14%, transparent);
+    color: var(--color-primary) !important;
+    background: var(--color-primary-bg-active) !important;
+    box-shadow: none;
 }
 
 .changesPanel {
@@ -740,7 +740,7 @@
         margin-bottom: 2px;
         color: var(--color-text-1);
         font-size: 13px;
-        font-weight: 700;
+        font-weight: 500;
     }
 
     :global(.ant-list-item-meta-description) {
@@ -869,8 +869,8 @@
     min-width: 0;
     overflow: hidden;
     color: var(--color-text-1);
-    font-size: 12px;
-    font-weight: 700;
+    font-size: 13px;
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
@@ -909,7 +909,7 @@
     min-width: 48px;
     margin-left: 10px;
     overflow: hidden;
-    color: var(--color-text-3);
+    color: var(--color-text-4);
     font-size: 12px;
     line-height: 12px;
 
@@ -920,7 +920,7 @@
         justify-content: center;
         width: 10px;
         height: 10px;
-        color: var(--color-text-3);
+        color: var(--color-text-4);
         font-size: 10px;
         line-height: 0;
         vertical-align: 0;
@@ -948,10 +948,10 @@
     width: 28px;
     height: 28px;
     overflow: hidden;
-    border: 1px solid var(--color-border-1);
+    border: 0;
     border-radius: 8px;
-    color: var(--color-primary);
-    background: var(--color-fill-1);
+    color: var(--color-text-3);
+    background: transparent;
 
     img {
         width: 24px;
@@ -974,17 +974,16 @@
     gap: 12px;
     min-height: 66px;
     padding: 12px 16px;
-    border: 1px solid var(--color-border-1);
+    border: 0;
     border-radius: 8px;
     color: var(--color-text-1);
     text-align: left;
-    background: var(--color-bg);
+    background: var(--color-fill-1);
     cursor: pointer;
-    transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+    transition: background 0.2s ease, color 0.2s ease;
 
     &:hover {
-        border-color: color-mix(in srgb, var(--color-primary) 36%, var(--color-border-1));
-        background: var(--color-bg);
+        background: var(--color-primary-bg-active);
     }
 
     strong,
@@ -1029,11 +1028,11 @@
     justify-content: center;
     width: 46px;
     height: 46px;
-    border: 1px solid var(--color-border-1);
+    border: 0;
     border-radius: 10px;
     color: var(--color-primary);
     font-size: 25px;
-    background: linear-gradient(180deg, var(--color-fill-1), var(--color-fill-2));
+    background: var(--color-bg);
 
     img {
         width: 28px;
@@ -1099,9 +1098,18 @@
 }
 
 @media (max-width: 1280px) {
+    .hero {
+        &::after {
+            width: 34%;
+            min-width: 280px;
+            max-width: 380px;
+            opacity: 0.88;
+        }
+    }
+
     .heroContent {
-        width: 70%;
-        padding-left: 28px;
+        width: min(100%, calc(100% - 260px));
+        padding: 24px;
     }
 
     .contentGrid {
@@ -1110,6 +1118,18 @@
 
     .categoryGrid {
         grid-template-columns: repeat(3, minmax(160px, 1fr));
+    }
+}
+
+@media (max-width: 1100px) {
+    .hero {
+        &::after {
+            display: none;
+        }
+    }
+
+    .heroContent {
+        width: 100%;
     }
 }
 
@@ -1126,10 +1146,10 @@
 
     .heroContent {
         width: 100%;
-        padding: 24px;
+        padding: 20px 16px;
 
         h1 {
-            font-size: 22px;
+            font-size: 18px;
         }
     }
 

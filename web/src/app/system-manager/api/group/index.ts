@@ -1,3 +1,4 @@
+import { bindPost } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 import type {
   ArchivedGroupChildNode,
@@ -63,14 +64,13 @@ export const useGroupApi = () => {
     const data = await post('/system_mgmt/group/create_group/', params);
     return data;
   }
-  async function updateGroup(params: { group_id: string | number; group_name: string; role_ids: number[]; allow_inherit_roles?: boolean }) {
-    return await post('/system_mgmt/group/update_group/', params);
-  }
+  const updateGroup = bindPost<{ group_id: string | number; group_name: string; role_ids: number[]; allow_inherit_roles?: boolean }>(
+    post,
+    '/system_mgmt/group/update_group/'
+  );
 
   /** 语义已为软归档（后端 delete_groups → ArchiveService） */
-  async function deleteTeam(params: { id: number }) {
-    return await post('/system_mgmt/group/delete_groups/', params);
-  }
+  const deleteTeam = bindPost<{ id: number }>(post, '/system_mgmt/group/delete_groups/');
 
   async function listArchivedGroups(params?: { page?: number; pageSize?: number }): Promise<ArchivedGroupListPage> {
     const data = await get('/system_mgmt/group/list_archived_groups/', {
@@ -82,19 +82,19 @@ export const useGroupApi = () => {
     return parseArchivedListPage(data);
   }
 
-  async function restoreArchivedGroup(params: { id: number }) {
-    return await post('/system_mgmt/group/restore_archived_groups/', params);
-  }
+  const restoreArchivedGroup = bindPost<{ id: number }>(post, '/system_mgmt/group/restore_archived_groups/');
 
-  async function permanentlyDeleteArchivedGroup(params: { id: number }) {
-    return await post('/system_mgmt/group/permanently_delete_archived_groups/', params);
-  }
+  const permanentlyDeleteArchivedGroup = bindPost<{ id: number }>(
+    post,
+    '/system_mgmt/group/permanently_delete_archived_groups/'
+  );
 
-  async function getGroupRoles(params: { group_ids: number[] }): Promise<{ id: number; name: string; app: string }[]> {
-    return await post('/system_mgmt/role/get_groups_roles/', params);
-  }
+  const getGroupRoles = bindPost<{ group_ids: number[] }, { id: number; name: string; app: string }[]>(
+    post,
+    '/system_mgmt/role/get_groups_roles/'
+  );
 
-  async function getGroupDetailWithRoles(params: { group_id: number | string }): Promise<{
+  const getGroupDetailWithRoles = bindPost<{ group_id: number | string }, {
     group_id: number;
     group_name: string;
     allow_inherit_roles: boolean;
@@ -102,11 +102,9 @@ export const useGroupApi = () => {
     inherited_role_ids: number[];
     inherited_role_source: string;
     inherited_role_source_map: Record<string, string>;
-  }> {
-    return await post('/system_mgmt/group/get_group_detail_with_roles/', params);
-  }
+  }>(post, '/system_mgmt/group/get_group_detail_with_roles/');
 
-  async function batchGetGroupDetailWithRoles(params: { group_ids: (number | string)[] }): Promise<{
+  const batchGetGroupDetailWithRoles = bindPost<{ group_ids: (number | string)[] }, {
     group_id: number;
     group_name: string;
     allow_inherit_roles: boolean;
@@ -114,9 +112,7 @@ export const useGroupApi = () => {
     inherited_role_ids: number[];
     inherited_role_source: string;
     inherited_role_source_map: Record<string, string>;
-  }[]> {
-    return await post('/system_mgmt/group/batch_get_group_detail_with_roles/', params);
-  }
+  }[]>(post, '/system_mgmt/group/batch_get_group_detail_with_roles/');
 
   return {
     getTeamData,

@@ -13,6 +13,8 @@ from apps.cmdb.services.instance import InstanceManage
 from apps.cmdb.services.module_push import CmdbToMonitorPushService, build_cmdb_push_actor_scope
 from apps.cmdb.services.monitor_link import CANDIDATE_LIMIT, MonitorLinkService
 from apps.core.logger import module_link_logger as logger
+from apps.core.utils.numeric import int_or_default
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.team_utils import collect_group_tree_ids, get_current_team
 from apps.module_link.constants import (
     BATCH_LIMIT,
@@ -140,10 +142,7 @@ def _snapshot(entity: dict[str, Any] | None, inst_uuid: str) -> dict[str, Any]:
 def _as_int_or_none(value: Any) -> int | None:
     if value in (None, ""):
         return None
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(value)
 
 
 def _draft_row(item: MonitorLinkTaskItem) -> dict[str, Any]:
@@ -312,22 +311,13 @@ def serialize_task(task: MonitorLinkTask) -> dict[str, Any]:
     drafts = list(task.drafts.all())
     return {
         "id": str(task.id),
-        "status": task.status,
-        "operator": task.operator,
-        "team": task.team,
-        "summary": task.summary,
+        **pick_attrs(task, "status", "operator", "team", "summary"),
         "retain_until": task.retain_until.isoformat() if task.retain_until else None,
         "created_at": task.created_at.isoformat() if task.created_at else None,
         "items": [
             {
                 "id": str(item.id),
-                "inst_uuid": item.inst_uuid,
-                "model_id": item.model_id,
-                "object_name": item.object_name,
-                "inst_name": item.inst_name,
-                "ip": item.ip,
-                "status": item.status,
-                "monitor_id": item.monitor_id,
+                **pick_attrs(item, "inst_uuid", "model_id", "object_name", "inst_name", "ip", "status", "monitor_id"),
                 "message": item.message or "",
             }
             for item in items
@@ -395,7 +385,7 @@ class CmdbMonitorTaskService:
         """本团队已配过监控对象映射的模型 id。
 
         这些模型即使没有内置一对一映射，也算「监控中心有对端对象」，
-        CMDB 列表页要保留联动入口（见 cmdb.constants.monitor_link 的可联动目录）。
+        CMDB 列表页要保留联动入口（见 module_link.monitor_catalog 的可联动目录）。
         """
         if team is None:
             return set()

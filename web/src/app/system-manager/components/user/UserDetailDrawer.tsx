@@ -196,7 +196,7 @@ const CardSection: React.FC<{
   <div className="mb-2.5 rounded-lg border border-[var(--color-border-2)] bg-[var(--color-bg)] p-3.5 shadow-[0_1px_3px_rgba(0,0,0,0.03)] last:mb-0">
     <div className="mb-2.5 flex items-center gap-2">
       <span className="text-[16px] text-[var(--color-primary)]">{icon}</span>
-      <span className="text-[15px] font-semibold text-[var(--color-text-1)]">{title}</span>
+      <span className="text-[14.5px] font-semibold leading-[22px] text-[var(--color-text-1)]">{title}</span>
     </div>
     {children}
   </div>

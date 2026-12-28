@@ -2,14 +2,13 @@
 # @File: qcloud.py
 # @Time: 2025/11/12 14:17
 # @Author: windyzhao
-from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
-from apps.cmdb.collection.plugins import get_collection_plugin
+from apps.cmdb.collection.collect_plugin.registered import RegisteredMetricCollector
 from apps.cmdb.constants.constants import CollectPluginTypes
 from apps.core.logger import cmdb_logger as logger
 
 
-class QCloudCollectMetrics(CollectBase):
+class QCloudCollectMetrics(RegisteredMetricCollector):
+    _PLUGIN_TYPE = CollectPluginTypes.CLOUD
     _MODEL_ID = "qcloud"
     MODEL_ID_ALIASES = {
         "qcloud_pulsar_cluster": "qcloud_plusar_cluster",
@@ -37,11 +36,6 @@ class QCloudCollectMetrics(CollectBase):
         super().__init__(inst_name, inst_id, task_id, *args, **kwargs)
         self.model_resource_id_mapping = {}
         self._reset_peer_indexes()
-
-    @property
-    def _metrics(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls._metrics.fget(self)
 
     @staticmethod
     def set_instance_inst_name(data, *args, **kwargs):
@@ -124,31 +118,8 @@ class QCloudCollectMetrics(CollectBase):
                 result.append(self._peer("qcloud_nat_gateway", "qcloud_eip", eip_inst, "connect"))
         return result
 
-    @property
-    def model_field_mapping(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls.model_field_mapping.fget(self)
-
     def format_data(self, data):
-        """格式化数据"""
-        for index_data in data["result"]:
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
-
-            index_dict = dict(
-                index_key=metric_name,
-                index_value=value,
-                **index_data["metric"],
-            )
-
-            self.collection_metrics_dict[metric_name].append(index_dict)
+        self._group_metric_samples(data["result"], require_success=False)
 
     def _order_index(self, metric_key):
         raw_model_id = metric_key.split("_info_gauge")[0]

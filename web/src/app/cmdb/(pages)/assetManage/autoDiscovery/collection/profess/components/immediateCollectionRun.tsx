@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useEffect, useRef, useState } from 'react';
 import { ArrowLeftOutlined, CheckCircleFilled, CloseCircleFilled, LoadingOutlined, ReloadOutlined } from '@ant-design/icons';
 import { Button, Spin, Steps, message } from 'antd';
@@ -122,10 +123,8 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const { t } = useTranslation();
   const router = useScreenAwareRouter();
   const collectApi = useCollectApi();
-  const collectApiRef = useRef(collectApi);
-  collectApiRef.current = collectApi;
-  const tRef = useRef(t);
-  tRef.current = t;
+  const collectApiRef = useLatestRef(collectApi);
+  const tRef = useLatestRef(t);
   const [loading, setLoading] = useState(true);
   const [task, setTask] = useState<ImmediateTaskView | null>(null);
   const [pluginName, setPluginName] = useState('');
@@ -252,7 +251,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const noteKey = kubernetes ? 'k8s' : progressNoteKey(run, task?.task_type || '');
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)] p-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)]">
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="text"

@@ -50,40 +50,17 @@ export const resolveCollectionFieldHint = (
   const rawGuide = guideShort || tooltipText || description;
   const inlineSeparate = description && description !== rawGuide ? description : '';
 
-  if (name === 'interval') {
-    if (!rawGuide && !inlineSeparate) {
-      return {
-        guideTip: appendSentence(copy.intervalIntro, copy.intervalSupplement),
-        inlineDescription: ''
-      };
-    }
+  if (name === 'interval' || name === 'timeout') {
+    const supplement = name === 'interval' ? copy.intervalSupplement : copy.timeoutSupplement;
     if (inlineSeparate) {
       return {
         guideTip: rawGuide,
-        inlineDescription: appendSentence(inlineSeparate, copy.intervalSupplement)
+        inlineDescription: appendSentence(inlineSeparate, supplement)
       };
     }
+    const intro = rawGuide || (name === 'interval' ? copy.intervalIntro : '');
     return {
-      guideTip: appendSentence(rawGuide, copy.intervalSupplement),
-      inlineDescription: ''
-    };
-  }
-
-  if (name === 'timeout') {
-    if (!rawGuide && !inlineSeparate) {
-      return {
-        guideTip: asText(copy.timeoutSupplement),
-        inlineDescription: ''
-      };
-    }
-    if (inlineSeparate) {
-      return {
-        guideTip: rawGuide,
-        inlineDescription: appendSentence(inlineSeparate, copy.timeoutSupplement)
-      };
-    }
-    return {
-      guideTip: appendSentence(rawGuide, copy.timeoutSupplement),
+      guideTip: appendSentence(intro, supplement),
       inlineDescription: ''
     };
   }

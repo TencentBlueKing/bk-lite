@@ -1,7 +1,8 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
-import { Input, Button, Popconfirm, message, TablePaginationConfig } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Popconfirm, message, TablePaginationConfig } from 'antd';
 import TopSection from '@/components/top-section';
 import CustomTable from '@/components/custom-table';
 import PermissionWrapper from '@/components/permission';
@@ -10,8 +11,7 @@ import QuotaModal from './quotaModal';
 import { useQuotaApi } from '@/app/opspilot/api/settings';
 import { QuotaFormValues } from '@/app/opspilot/types/settings';
 import { ColumnsType } from 'antd/es/table';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface QuotaRecord {
   id: number;
@@ -124,30 +124,18 @@ const QuotaManagementPage: React.FC = () => {
   };
 
   const columns: ColumnsType<QuotaRecord> = [
-    {
-      title: t('settings.manageQuota.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('settings.manageQuota.skill'),
-      dataIndex: 'skill',
-      key: 'skill',
+    recordColumn('name', t('settings.manageQuota.name')),
+    recordColumn('skill', t('settings.manageQuota.skill'), {
       render: (text, record) => record.skill_count,
-    },
-    {
-      title: t('settings.manageQuota.bot'),
-      dataIndex: 'bot',
-      key: 'bot',
+    }),
+    recordColumn('bot', t('settings.manageQuota.bot'), {
       render: (text, record) => record.bot_count,
-    },
+    }),
     {
       title: t('common.actions'),
       render: (text, record) => (
         <>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button type="link" className="mr-[8px]" onClick={() => showModal('edit', record)}>{t('common.edit')}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit" type="link" className="mr-[8px]" onClick={() => showModal('edit', record)}>{t('common.edit')}</PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('common.delConfirm')}
@@ -165,24 +153,21 @@ const QuotaManagementPage: React.FC = () => {
   return (
     <>
       <div className="h-full w-full">
-        <div className="mb-4">
+        <div className="mb-3">
           <TopSection
             title={t('settings.manageQuota.title')}
             content={t('settings.manageQuota.content')}
           />
         </div>
         <div className="p-4 rounded-md bg-[var(--color-bg)]">
-          <div className="flex justify-end mb-4">
-            <Search
-              placeholder={`${t('common.search')}...`}
+          <div className="mb-4 flex justify-end gap-x-4">
+            <KeywordSearch
+              placeholder={t('common.search')}
               onSearch={handleSearch}
-              enterButton={<SearchOutlined />}
-              className="mr-2 w-60"
+              className="w-60"
               onChange={(e) => setSearchKey(e.target.value)}
             />
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="primary" onClick={() => showModal('add')}>+ {t('common.add')}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="primary" onClick={() => showModal('add')}>+ {t('common.add')}</PermissionButton>
           </div>
           <CustomTable
             scroll={{ y: 'calc(100vh - 406px)' }}

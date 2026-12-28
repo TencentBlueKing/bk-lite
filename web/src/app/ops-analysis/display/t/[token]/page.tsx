@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
 import { useParams, useRouter } from 'next/navigation';
 import { activateScreenDisplay } from '@/app/ops-analysis/api/screenDisplay';
@@ -21,29 +22,23 @@ export default function ScreenDisplayActivatePage() {
   const [reason, setReason] = useState<string | null>(null);
   useLocaleFromSearch();
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const token = params.token;
     if (!token) {
       setReason('invalid');
       return;
     }
-    let cancelled = false;
     activateScreenDisplay(decodeURIComponent(token))
-      .then(() => {
-        if (!cancelled) {
-          const locale = new URLSearchParams(window.location.search).get('locale');
-          const next = locale
-            ? `/ops-analysis/display/view?locale=${encodeURIComponent(normalizeLocale(locale))}`
-            : '/ops-analysis/display/view';
-          router.replace(next);
-        }
-      })
-      .catch((error: { reason?: string }) => {
-        if (!cancelled) setReason(error.reason || 'invalid');
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard(() => {
+        const locale = new URLSearchParams(window.location.search).get('locale');
+        const next = locale
+          ? `/ops-analysis/display/view?locale=${encodeURIComponent(normalizeLocale(locale))}`
+          : '/ops-analysis/display/view';
+        router.replace(next);
+      }))
+      .catch(guard((error: { reason?: string }) => {
+        setReason(error.reason || 'invalid');
+      }));
   }, [params.token, router]);
 
   if (reason) {

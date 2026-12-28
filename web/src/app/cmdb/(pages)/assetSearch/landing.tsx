@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import {
   ApartmentOutlined,
@@ -13,6 +14,7 @@ import {
   StarOutlined,
 } from '@ant-design/icons';
 import {
+  Alert,
   Button,
   Card,
   Checkbox,
@@ -33,7 +35,7 @@ import {
   type ChangeOperationTone,
 } from '@/app/cmdb/utils/assetSearchDisplay';
 import type { RecentChangeFilter } from '@/app/cmdb/utils/assetSearchLandingData';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
@@ -90,6 +92,9 @@ export interface AssetSearchLandingProps {
   loading?: boolean;
   followedLoading?: boolean;
   changesLoading?: boolean;
+  recentChangeLoadError?: boolean;
+  followedLoadError?: boolean;
+  categoryLoadError?: boolean;
   recentChangeHasMore: boolean;
   recentChangeLoadingMore: boolean;
   recentChangeResetKey: number;
@@ -105,6 +110,9 @@ export interface AssetSearchLandingProps {
   onOpenAsset: (item: FollowedAssetViewItem) => void;
   onToggleFollow: (item: FollowedAssetViewItem) => void;
   onRefreshFollowedAssets: () => void;
+  onRetryFollowedAssets?: () => void;
+  onRetryCategoryEntries?: () => void;
+  onRetryRecentChanges?: () => void;
   onOpenCategory: (item: CategoryEntryItem) => void;
   onViewAllChanges?: () => void;
   onRefreshRecentChanges: () => void;
@@ -143,6 +151,9 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
   loading,
   followedLoading,
   changesLoading,
+  recentChangeLoadError,
+  followedLoadError,
+  categoryLoadError,
   recentChangeHasMore,
   recentChangeLoadingMore,
   recentChangeResetKey,
@@ -158,6 +169,9 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
   onOpenAsset,
   onToggleFollow,
   onRefreshFollowedAssets,
+  onRetryFollowedAssets,
+  onRetryCategoryEntries,
+  onRetryRecentChanges,
   onOpenCategory,
   onViewAllChanges,
   onRefreshRecentChanges,
@@ -202,10 +216,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
   };
 
   const changeColumns: ColumnsType<RecentChangeItem> = [
-    {
-      title: t('AssetSearch.operationType'),
-      dataIndex: 'operationLabelKey',
-      key: 'operationLabelKey',
+    recordColumn('operationLabelKey', t('AssetSearch.operationType'), {
       width: 92,
       render: (_: string, record) => (
         <span className={`${assetSearchStyle.operationBadge} ${operationToneClassMap[record.operationTone]}`}>
@@ -213,19 +224,13 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           {t(record.operationLabelKey)}
         </span>
       ),
-    },
-    {
-      title: t('AssetSearch.object'),
-      dataIndex: 'target',
-      key: 'target',
+    }),
+    recordColumn('target', t('AssetSearch.object'), {
       width: '48%',
       ellipsis: true,
       render: renderChangeTarget,
-    },
-    {
-      title: t('AssetSearch.type'),
-      dataIndex: 'typeLabel',
-      key: 'typeLabel',
+    }),
+    recordColumn('typeLabel', t('AssetSearch.type'), {
       width: 114,
       className: assetSearchStyle.typeCell,
       ellipsis: { showTitle: false },
@@ -234,20 +239,14 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
           <EllipsisWithTooltip text={value} className={assetSearchStyle.typePillText} />
         </span>
       ),
-    },
-    {
-      title: t('AssetSearch.operator'),
-      dataIndex: 'operator',
-      key: 'operator',
+    }),
+    recordColumn('operator', t('AssetSearch.operator'), {
       width: 76,
       ellipsis: true,
-    },
-    {
-      title: t('AssetSearch.time'),
-      dataIndex: 'time',
-      key: 'time',
+    }),
+    recordColumn('time', t('AssetSearch.time'), {
       width: 132,
-    },
+    }),
   ];
 
   return (
@@ -262,6 +261,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
               value={searchText}
               className={assetSearchStyle.heroSearch}
               placeholder={t('AssetSearch.heroPlaceholder')}
+              aria-label={t('AssetSearch.heroPlaceholder')}
               prefix={<SearchOutlined className={assetSearchStyle.searchPrefix} />}
               suffix={(
                 <Button
@@ -384,6 +384,18 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
             className={assetSearchStyle.changeList}
             onScroll={handleRecentChangeScroll}
           >
+            {recentChangeLoadError && !recentChanges.length ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={onRetryRecentChanges}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
             <Table
               className={assetSearchStyle.changeTable}
               size="small"
@@ -403,6 +415,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
                 ),
               }}
             />
+            )}
             {recentChangeLoadingMore && (
               <div className={assetSearchStyle.lazyLoadingIndicator}>
                 <Spin size="small" />
@@ -428,6 +441,18 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
             </Tooltip>
           )}
         >
+          {followedLoadError && !followedAssets.length ? (
+            <Alert
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={onRetryFollowedAssets}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : (
           <List
             className={assetSearchStyle.followedList}
             loading={followedLoading || loading}
@@ -507,6 +532,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
               </List.Item>
             )}
           />
+          )}
         </Card>
       </div>
 
@@ -514,7 +540,22 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
         title={t('AssetSearch.assetCategories')}
         className={`${assetSearchStyle.panel} ${assetSearchStyle.categoryPanel}`}
       >
-        {categoryEntries.length > 0 ? (
+        {loading && !categoryEntries.length && !categoryLoadError ? (
+          <div className="flex justify-center py-6">
+            <Spin />
+          </div>
+        ) : categoryLoadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={onRetryCategoryEntries}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : categoryEntries.length > 0 ? (
           <div className={assetSearchStyle.categoryGrid}>
             {categoryEntries.map((item) => (
               <button
@@ -545,7 +586,7 @@ const AssetSearchLanding: React.FC<AssetSearchLandingProps> = ({
             ))}
           </div>
         ) : (
-          <CompactEmptyState description={t('common.noData')} />
+          <StandardEmptyState description={t('common.noData')} />
         )}
       </Card>
     </div>

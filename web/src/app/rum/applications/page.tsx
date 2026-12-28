@@ -1,17 +1,15 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   GlobalOutlined,
   PlusOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import {
   Button,
   Empty,
-  Input,
   Select,
   Tag,
   Tooltip,
@@ -33,9 +31,10 @@ import RumPageError from '@/app/rum/components/rum-page-error';
 import RumPermission from '@/app/rum/components/rum-permission';
 import RumRangeSegmented from '@/app/rum/components/rum-range-segmented';
 import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
+import KeywordSearch from '@/components/keyword-search';
 import { RumKpiSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import {
   appExperienceTone,
   CWV_THRESHOLDS,
@@ -53,7 +52,7 @@ import SemanticBadge from '@/components/semantic-badge';
 import { degradationReason } from '@/app/rum/lib/degradation';
 import { resolveRumPageState } from '@/app/rum/lib/page-state';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import CustomTable from '@/components/custom-table';
 import { useLocale } from '@/context/locale';
@@ -100,36 +99,12 @@ export default function RumApplicationsPage() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('health');
   const [page, setPage] = useState<RumApplicationsCatalog | null>(null);
-  const [pending, setPending] = useState(true);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setPage(await getAnalyticsCatalog(range));
-    } catch {
-      setPage(null);
-    } finally {
-      setPending(false);
-    }
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => getAnalyticsCatalog(range),
+    onSuccess: setPage,
+    onFailure: () => setPage(null),
   }, [getAnalyticsCatalog, range]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void getAnalyticsCatalog(range)
-        .then((next) => {
-          if (!isCancelled()) setPage(next);
-        })
-        .catch(() => {
-          if (!isCancelled()) setPage(null);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [getAnalyticsCatalog, range],
-  );
 
   const applications = page?.applications || [];
   const renderNow = Date.now();
@@ -354,33 +329,39 @@ export default function RumApplicationsPage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
+            trailingClassName="gap-x-4"
             trailing={
               <>
-                <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
-                <Select
-                  value={sort}
-                  onChange={(value) => setSort(value as SortKey)}
-                  className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
-                  options={[
-                    { value: 'health', label: t('rum.applications.sortHealth', '按健康') },
-                    { value: 'sessions', label: t('rum.applications.sortSessions', '按会话') },
-                    { value: 'errorRate', label: t('rum.applications.sortErrorRate', '按错误率') },
-                  ]}
-                />
-                <Input
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用…')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  allowClear
-                  className="!h-8 w-60 !items-center !py-0"
-                />
-                <RumRefreshButton loading={pending} onClick={() => void load()} />
-                <RumPermission resource="applications" action="Operate">
-                  <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setCreateOpen(true)}>
-                    {t('common.new', '新建')}
-                  </Button>
-                </RumPermission>
+                <div className="flex flex-wrap items-center gap-2">
+                  <KeywordSearch
+                    live
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={t('rum.applications.searchPlaceholder', '搜索应用')}
+                    allowClear
+                    className="w-60"
+                  />
+                  <Select
+                    value={sort}
+                    aria-label={t('rum.common.sort', '排序')}
+                    onChange={(value) => setSort(value as SortKey)}
+                    className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
+                    options={[
+                      { value: 'health', label: t('rum.applications.sortHealth', '按健康') },
+                      { value: 'sessions', label: t('rum.applications.sortSessions', '按会话') },
+                      { value: 'errorRate', label: t('rum.applications.sortErrorRate', '按错误率') },
+                    ]}
+                  />
+                  <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <RumRefreshButton loading={pending} onClick={() => void load()} />
+                  <RumPermission resource="applications" action="Operate">
+                    <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setCreateOpen(true)}>
+                      {t('common.new', '新建')}
+                    </Button>
+                  </RumPermission>
+                </div>
               </>
             }
           />

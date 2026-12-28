@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Input, Popconfirm, Spin, Switch, message } from 'antd';
+import { Button, Popconfirm, Spin, Switch, message } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { DeleteOutlined, EditOutlined, PlusOutlined } from '@ant-design/icons';
 import { useProviderApi } from '@/app/opspilot/api/provider';
@@ -11,8 +11,7 @@ import { CONFIG_MAP, MODEL_TABS, isVendorSyncSupported } from '@/app/opspilot/co
 import type { Model, ModelVendor, ProviderResourceType } from '@/app/opspilot/types/provider';
 import { useThemeMode } from '@/theme';
 import { useTranslation } from '@/utils/i18n';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 interface ProviderModelManagementProps {
   vendorId: number;
@@ -231,12 +230,11 @@ const ProviderModelManagement: React.FC<ProviderModelManagementProps> = ({ vendo
   return (
     <div className="flex h-full flex-col gap-4">
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <Search
+        <KeywordSearch
           allowClear
-          enterButton
           value={searchValue}
           placeholder={t('provider.model.searchPlaceholder')}
-          className="w-full max-w-[320px]"
+          className="w-60"
           onChange={(event) => setSearchValue(event.target.value)}
           onSearch={handleSearch}
         />

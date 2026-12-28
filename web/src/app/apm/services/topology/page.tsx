@@ -1,8 +1,10 @@
 'use client';
 
-import { ReloadOutlined, SearchOutlined, WarningOutlined } from '@ant-design/icons';
-import { Alert, Button, Input, InputNumber, Segmented, Select } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Checkbox, InputNumber, Segmented, Select } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useApmApi from '@/app/apm/api';
 import ApmRouteShell, { ApmSurface } from '@/app/apm/components/apm-route-shell';
 import CatalogState, { catalogErrorKind, type CatalogStateKind } from '@/app/apm/components/catalog-state';
@@ -132,7 +134,7 @@ export default function ApmTopologyPage() {
     return undefined;
   }, [selection, visibleGraph.nodes]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!sampleNode || selectedSamples.length) {
       setTraces([]);
       setTracesLoading(false);
@@ -143,7 +145,6 @@ export default function ApmTopologyPage() {
       setTracesLoading(false);
       return;
     }
-    let active = true;
     setTracesLoading(true);
     getTraces({
       service_namespace: sampleNode.service_namespace,
@@ -154,18 +155,9 @@ export default function ApmTopologyPage() {
       min_duration_ms: slice.min_duration_ms,
       limit: 5,
     })
-      .then((page) => {
-        if (active) setTraces(page.items);
-      })
-      .catch(() => {
-        if (active) setTraces([]);
-      })
-      .finally(() => {
-        if (active) setTracesLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((page) => { setTraces(page.items); }))
+      .catch(guard(() => { setTraces([]); }))
+      .finally(guard(() => { setTracesLoading(false); }));
   }, [getTraces, range.endedAt, range.startedAt, sampleNode, selectedSamples.length, slice.min_duration_ms]);
 
   return (
@@ -209,8 +201,6 @@ export default function ApmTopologyPage() {
               <Segmented<TimeWindow> aria-label={t('apm.topology.window', '拓扑时间窗口')} options={['15m', '1h', '4h', '1d', '7d']} value={timeWindow} onChange={setTimeWindow} />
               <Select allowClear aria-label={t('apm.topology.filterEnvironment', '按环境筛选拓扑')} className="w-36" placeholder={t('apm.common.allEnvironments', '全部环境')} options={environmentOptions} value={environment} onChange={setEnvironment} />
 
-              <div className="h-4 w-px shrink-0 bg-[var(--color-border)]" aria-hidden="true" />
-
               <InputNumber
                 aria-label={t('apm.topology.minDuration', '耗时下限')}
                 className="w-36"
@@ -224,7 +214,7 @@ export default function ApmTopologyPage() {
                   {t('apm.topology.clearSlice', '清空切片')}
                 </Button>
               ) : null}
-              <Button danger={anomalyOnly} icon={<WarningOutlined aria-hidden="true" />} type={anomalyOnly ? 'primary' : 'default'} onClick={() => setAnomalyOnly((value) => !value)}>{t('apm.topology.anomalyOnly', '只看异常')}</Button>
+              <Checkbox checked={anomalyOnly} onChange={(event) => setAnomalyOnly(event.target.checked)}>{t('apm.topology.anomalyOnly', '只看异常')}</Checkbox>
 
               <div className="ml-auto flex items-center">
                 <Button aria-label={t('apm.topology.refresh', '刷新拓扑')} icon={<ReloadOutlined aria-hidden="true" />} loading={state === 'loading'} onClick={() => void load()} />
@@ -241,11 +231,11 @@ export default function ApmTopologyPage() {
                   nodes={visibleGraph.nodes}
                   selected={selection}
                   toolbar={(
-                    <Input
+                    <KeywordSearch
+                      live
                       allowClear
-                      aria-label={t('apm.topology.locate', '定位拓扑节点')}
                       placeholder={t('apm.topology.locatePlaceholder', '定位节点')}
-                      prefix={<SearchOutlined aria-hidden="true" />}
+                      className="w-full"
                       value={keyword}
                       onChange={(event) => setKeyword(event.target.value)}
                     />

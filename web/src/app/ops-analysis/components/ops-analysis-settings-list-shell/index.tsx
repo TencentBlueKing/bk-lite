@@ -61,17 +61,16 @@ const OpsAnalysisSettingsListShell: React.FC<OpsAnalysisSettingsListShellProps> 
       <TopSection
         title={introTitle}
         content={introDescription}
-        className="mb-4 shrink-0"
+        className="mb-3 shrink-0"
       />
 
-      <div className={fillTable ? 'flex min-h-0 flex-1 flex-col px-6 pb-4' : 'px-6 pb-4'}>
+      <div className={fillTable ? 'flex min-h-0 flex-1 flex-col px-4 pb-4' : 'px-4 pb-4'}>
         <SearchActionBar
           className={fillTable ? 'shrink-0' : undefined}
           filters={filters}
           searchProps={{
             value: searchValue,
             placeholder: searchPlaceholder,
-            enterButton: true,
             onChange: (event) => onSearchValueChange(event.target.value),
             onSearch,
             onClear: onSearchClear,

@@ -1,3 +1,5 @@
+import { copyFields } from '@/utils/copyFields';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import CustomTable from '@/components/custom-table';
 import FieldGuideTip from '@/components/field-guide-tip';
@@ -55,10 +57,7 @@ const EventTable: React.FC<EventTableProps> = ({
 
   const columns: ColumnsType<EventTableItem> = [
     { title: 'ID', dataIndex: 'id', key: 'id', width: 110 },
-    {
-      title: t('alarms.level'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('alarms.level'), {
       width: 110,
       render: (_: any, { level }) => {
         const target = levelListEvent.find(
@@ -72,7 +71,7 @@ const EventTable: React.FC<EventTableProps> = ({
           />
         );
       },
-    },
+    }),
     {
       title: timeColumnTitle(
         t('alarms.receivedTime'),
@@ -93,10 +92,7 @@ const EventTable: React.FC<EventTableProps> = ({
       width: 180,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '--'),
     },
-    {
-      title: t('alarms.eventTitle'),
-      dataIndex: 'title',
-      key: 'title',
+    tableColumn('title', t('alarms.eventTitle'), {
       width: 230,
       render: (text: string, record: EventTableItem) => (
         <div>
@@ -104,18 +100,12 @@ const EventTable: React.FC<EventTableProps> = ({
           <ShieldReplayNote raw={record.raw_data} />
         </div>
       ),
-    },
-    {
-      title: t('alarms.object'),
-      dataIndex: 'resource_type',
-      key: 'resource_type',
+    }),
+    tableColumn('resource_type', t('alarms.object'), {
       width: 120,
-    },
+    }),
     ...getMonitorIdentityColumns<EventTableItem>(t),
-    {
-      title: t('alarms.state'),
-      dataIndex: 'status',
-      key: 'status',
+    tableColumn('status', t('alarms.state'), {
       width: 100,
       render: (_: any, { status }: EventTableItem) => (
         <AlarmStatusText
@@ -124,32 +114,20 @@ const EventTable: React.FC<EventTableProps> = ({
           label={STATE_MAP[status as keyof typeof STATE_MAP] || '--'}
         />
       ),
-    },
-    {
-      title: t('alarms.metricName'),
-      dataIndex: 'item',
-      key: 'item',
+    }),
+    tableColumn('item', t('alarms.metricName'), {
       width: 120,
-    },
-    {
-      title: t('alarms.metricValue'),
-      dataIndex: 'value',
-      key: 'value',
+    }),
+    tableColumn('value', t('alarms.metricValue'), {
       width: 120,
-    },
-    {
-      title: t('alarms.source'),
-      dataIndex: 'source_name',
-      key: 'source_name',
+    }),
+    tableColumn('source_name', t('alarms.source'), {
       width: 120,
-    },
-    {
-      title: t('integration.pushSourceId'),
-      dataIndex: 'push_source_id',
-      key: 'push_source_id',
+    }),
+    tableColumn('push_source_id', t('integration.pushSourceId'), {
       width: 140,
       render: (text: string) => text || '--',
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',
@@ -171,11 +149,7 @@ const EventTable: React.FC<EventTableProps> = ({
         columns={columns}
         dataSource={dataSource}
         scroll={{ x: 'max-content', y: tableScrollY }}
-        pagination={{
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          total: pagination.total,
-        }}
+        pagination={copyFields(pagination, ['current', 'pageSize', 'total'])}
         onChange={(pag) =>
           onChange({
             current: pag.current ?? pagination.current,

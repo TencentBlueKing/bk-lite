@@ -1,6 +1,9 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
-import { Input, Button, Tag, message, Segmented, Popconfirm } from 'antd';
+import { Alert as AntAlert, Button, Tag, message, Segmented, Popconfirm } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import useApiClient from '@/utils/request';
 import useMonitorApi from '@/app/monitor/api';
 import { useTranslation } from '@/utils/i18n';
@@ -50,13 +53,11 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   const userList: UserItem[] = commonContext?.userList || [];
   const timerRef = useRef<NodeJS.Timeout | null>(null);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
     originValue: 10080
@@ -73,9 +74,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
 
   const columns: ColumnItem[] = [
     {
-      title: t('monitor.events.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('monitor.events.level')),
       width: 100,
       render: (_, { level }) => (
         <Tag color={LEVEL_MAP[level] as string}>
@@ -93,9 +92,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       }]
       : []),
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       width: 160,
       sorter: (a: any, b: any) => a.id - b.id,
       render: (_, { updated_at }) => (
@@ -103,15 +100,11 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       )
     },
     {
-      title: t('monitor.events.alertName'),
-      dataIndex: 'content',
-      key: 'content',
+      ...tableColumn('content', t('monitor.events.alertName')),
       width: 120
     },
     {
-      title: t('monitor.events.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('monitor.events.state')),
       width: 80,
       render: (_, { status }) => (
         <Tag color={status === 'new' ? 'blue' : 'var(--color-text-4)'}>
@@ -173,7 +166,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
     frequence,
     timeValues,
     activeTab,
-    searchText,
+    appliedSearch,
     pagination.current,
     pagination.pageSize
   ]);
@@ -224,7 +217,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
     const recentTimeRange = getRecentTimeRange(timeValues);
     return applyProcessHostAlertScope({
       monitor_instance_id: form.instance_id,
-      content: searchText,
+      content: appliedSearch,
       page: pagination.current,
       page_size: pagination.pageSize,
       monitor_object_id: monitorObject,
@@ -237,7 +230,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
     setPagination(pagination);
   };
 
-  const getAssetInsts = async (type: string, text?: string) => {
+  const getAssetInsts = async (type: string, text?: string, keyword?: string) => {
     abortControllerRef.current?.abort();
     const abortController = new AbortController();
     abortControllerRef.current = abortController;
@@ -245,6 +238,8 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
     const params: any = getParams();
     if (text) {
       params.content = '';
+    } else if (typeof keyword === 'string') {
+      params.content = keyword;
     }
     if (activeTab === 'activeAlarms') {
       params.created_at_before = '';
@@ -260,10 +255,23 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       });
       if (currentRequestId !== requestIdRef.current) return;
       setTableData(data.results);
+      setListLoadError(false);
       setPagination((pre) => ({
         ...pre,
         total: data.count
       }));
+    } catch (error: unknown) {
+      const name = error && typeof error === 'object' && 'name' in error
+        ? String((error as { name?: unknown }).name || '')
+        : '';
+      const code = error && typeof error === 'object' && 'code' in error
+        ? String((error as { code?: unknown }).code || '')
+        : '';
+      if (name === 'CanceledError' || name === 'AbortError' || code === 'ERR_CANCELED' || abortController.signal.aborted) {
+        return;
+      }
+      if (currentRequestId !== requestIdRef.current) return;
+      setListLoadError(true);
     } finally {
       if (currentRequestId === requestIdRef.current) {
         setTableLoading(false);
@@ -272,6 +280,11 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   };
 
   const onTimeChange = (val: number[], originValue: number | null) => {
+    timeDefaultValue.selectValue = originValue ?? 0;
+    timeDefaultValue.rangePickerVaule =
+      originValue == null || originValue === 0
+        ? [dayjs(val[0]), dayjs(val[1])]
+        : null;
     setTimeValues({
       timeRange: val,
       originValue
@@ -297,13 +310,14 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
     });
   };
 
-  const enterText = () => {
-    getAssetInsts('refresh');
-  };
-
-  const clearText = () => {
-    setSearchText('');
-    getAssetInsts('refresh', 'clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    if (pagination.current !== 1) {
+      setPagination((prev) => ({ ...prev, current: 1 }));
+      return;
+    }
+    getAssetInsts('refresh', value ? undefined : 'clear', value);
   };
 
   const onFrequenceChange = (val: number) => {
@@ -313,7 +327,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   return (
     <div className={fillContainer ? 'flex h-full min-h-0 w-full flex-col' : 'w-full'}>
       <Segmented
-        className="mb-[16px]"
+        className="mb-4"
         value={activeTab}
         options={[
           {
@@ -327,24 +341,47 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
         ]}
         onChange={changeTab}
       />
-      <div className="flex justify-between mb-[10px]">
-        <Input
-          allowClear
-          className="w-[350px]"
-          placeholder={t('common.searchPlaceHolder')}
-          onChange={(e) => setSearchText(e.target.value)}
-          onPressEnter={enterText}
-          onClear={clearText}
-        />
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t('monitor.events.searchAlertContent')}
+            aria-label={t('monitor.events.searchAlertContent')}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onSearch={submitSearch}
+          />
+          {activeTab === 'historicalAlarms' ? (
+            <TimeSelector
+              onlyTimeSelect
+              defaultValue={timeDefaultValue}
+              onChange={onTimeChange}
+            />
+          ) : null}
+        </div>
         <TimeSelector
+          onlyRefresh
           defaultValue={timeDefaultValue}
-          onlyRefresh={activeTab === 'activeAlarms'}
           onFrequenceChange={onFrequenceChange}
-          onChange={onTimeChange}
           onRefresh={onRefresh}
         />
       </div>
       <div className={fillContainer ? 'min-h-0 flex-1' : ''}>
+        {listLoadError ? (
+          <AntAlert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => getAssetInsts('refresh')}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {listLoadError && !tableData.length ? null : (
         <CustomTable
           scroll={fillContainer ? { x: 890 } : { y: 'calc(100vh - 401px)', x: 890 }}
           columns={columns}
@@ -354,6 +391,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
           rowKey="id"
           onChange={handleTableChange}
         />
+        )}
       </div>
       <AlertDetail
         ref={detailRef}

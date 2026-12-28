@@ -9,7 +9,7 @@ from uuid import uuid4
 
 import pytest
 
-import apps.node_mgmt  # noqa: F401 - MonitorPolicyViewSet 的运行时模型依赖
+import apps.node_mgmt  # noqa: F401
 from apps.monitor.nats import monitor as nm
 
 
@@ -339,13 +339,13 @@ class TestExecuteNatsCreate:
 
         from apps.monitor.models.monitor_object import MonitorObject
         from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
-        from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
+        from apps.monitor.services import policy_lifecycle
 
         monitor_object = MonitorObject.objects.create(name=f"nats-policy-object-{uuid4().hex[:8]}", level="base")
         policy_name = f"nats-policy-{uuid4().hex[:8]}"
         before_tasks = set(PeriodicTask.objects.values_list("id", flat=True))
         before_schedules = set(CrontabSchedule.objects.values_list("id", flat=True))
-        failing_write = mocker.patch.object(MonitorPolicyViewSet, failing_method, side_effect=RuntimeError("late failure"))
+        failing_write = mocker.patch.object(policy_lifecycle, failing_method, side_effect=RuntimeError("late failure"))
         payload = {
             "name": policy_name,
             "monitor_object": monitor_object.id,
@@ -432,6 +432,28 @@ class TestSearchAndDeleteMonitorPolicy:
         assert not MonitorPolicy.objects.filter(id=policy_id).exists()
         assert not PeriodicTask.objects.filter(name=f"scan_policy_task_{policy_id}").exists()
         assert not PolicyOrganization.objects.filter(policy_id=policy_id).exists()
+
+    def test_delete_closes_only_open_alerts_and_notifies_after_commit(self, mocker, django_capture_on_commit_callbacks):
+        from apps.monitor.models import MonitorAlert, MonitorEvent
+        from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALL_CONFIGURED, AlertLifecycleNotifier
+
+        queue = mocker.patch.object(AlertLifecycleNotifier, "enqueue_alert_center_deliveries")
+        notify = mocker.patch.object(AlertLifecycleNotifier, "notify_alerts")
+        policy_id = self._make_policy("demo-host-cpu-high").id
+        active = MonitorAlert.objects.create(policy_id=policy_id, monitor_instance_id="h1", status="new")
+        recovered = MonitorAlert.objects.create(policy_id=policy_id, monitor_instance_id="h2", status="recovered")
+        with django_capture_on_commit_callbacks(execute=True):
+            result = nm.delete_monitor_policy(policy_id=policy_id, user_info=self._user_info())
+            assert result == {"result": True, "data": {"id": policy_id}, "message": ""}
+            queue.assert_called_once_with([active], "closed", operator="a", reason="policy_deleted")
+            notify.assert_not_called()
+
+        active.refresh_from_db()
+        recovered.refresh_from_db()
+        assert (active.status, recovered.status) == ("closed", "recovered")
+        closed = MonitorEvent.objects.filter(policy_id=policy_id, action=MonitorEvent.Action.CLOSED)
+        assert list(closed.values_list("alert_id", flat=True)) == [active.id]
+        notify.assert_called_once_with((active,), action="closed", operator="a", reason="policy_deleted", notify_scope=NOTIFY_SCOPE_ALL_CONFIGURED)
 
     def test_delete_hides_out_of_org_policy(self):
         from apps.monitor.models.monitor_policy import MonitorPolicy

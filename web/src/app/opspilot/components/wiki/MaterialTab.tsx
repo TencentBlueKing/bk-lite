@@ -1,6 +1,8 @@
 "use client";
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 import {
   Alert,
   App,
@@ -29,6 +31,7 @@ import {
   buildWikiMaterialListPath,
 } from "@/app/opspilot/utils/wikiMaterialRoutes";
 import { useTranslation } from "@/utils/i18n";
+import KeywordSearch from "@/components/keyword-search";
 import { HandledRequestError } from "@/utils/request";
 import { useWikiApi } from "@/app/opspilot/api/wiki";
 import {
@@ -253,19 +256,11 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     },
     [kbId, page, pageSize, nameQuery, statusGroups],
   );
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setDirectoryTree(null);
     fetchDirectoryTree(kbId)
-      .then((result) => {
-        if (active) setDirectoryTree(result);
-      })
-      .catch(() => {
-        if (active) setDirectoryTree(null);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((result) => { setDirectoryTree(result); }))
+      .catch(guard(() => { setDirectoryTree(null); }));
      
   }, [kbId]);
 
@@ -495,27 +490,17 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
     }
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!materialId) {
       setDetail(null);
       setDetailLoading(false);
       return;
     }
-    let active = true;
     setDetailLoading(true);
     void fetchMaterialInfo(materialId)
-      .then((info) => {
-        if (active) setDetail(info);
-      })
-      .catch(() => {
-        if (active) setDetail(null);
-      })
-      .finally(() => {
-        if (active) setDetailLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((info) => { setDetail(info); }))
+      .catch(guard(() => { setDetail(null); }))
+      .finally(guard(() => { setDetailLoading(false); }));
      
   }, [materialId]);
 
@@ -768,28 +753,19 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
 
   // 名称列不设 width，吃满剩余宽度；类型/状态/时间/操作固定窄列，避免最小宽加总撑出横向滚动
   const columns: ColumnsType<Material> = [
-    {
-      title: t("wiki.name"),
-      dataIndex: "name",
-      key: "name",
+    recordColumn("name", t("wiki.name"), {
       ellipsis: { showTitle: false },
       render: (name: string) => (
         <div className="min-w-0 truncate" title={name}>
           {name}
         </div>
       ),
-    },
-    {
-      title: t("wiki.materialType"),
-      dataIndex: "material_type",
-      key: "material_type",
+    }),
+    recordColumn("material_type", t("wiki.materialType"), {
       width: 100,
       render: (type: MaterialType) => materialTypeLabel(type),
-    },
-    {
-      title: t("wiki.status"),
-      dataIndex: "status",
-      key: "status",
+    }),
+    recordColumn("status", t("wiki.status"), {
       width: 120,
       render: (s: string) => {
         const meta = MATERIAL_STATUS_META[materialDisplayStatus(s)];
@@ -804,28 +780,19 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
           </Tag>
         );
       },
-    },
-    {
-      title: t("wiki.buildStartedAt"),
-      dataIndex: "build_started_at",
-      key: "build_started_at",
+    }),
+    recordColumn("build_started_at", t("wiki.buildStartedAt"), {
       width: 170,
       render: (v: string | null | undefined) => formatWikiTime(v),
-    },
-    {
-      title: t("wiki.buildFinishedAt"),
-      dataIndex: "build_finished_at",
-      key: "build_finished_at",
+    }),
+    recordColumn("build_finished_at", t("wiki.buildFinishedAt"), {
       width: 170,
       render: (v: string | null | undefined) => formatWikiTime(v),
-    },
-    {
-      title: t("wiki.buildDuration"),
-      dataIndex: "build_duration_seconds",
-      key: "build_duration_seconds",
+    }),
+    recordColumn("build_duration_seconds", t("wiki.buildDuration"), {
       width: 110,
       render: (v: number | null | undefined) => formatWikiDuration(v),
-    },
+    }),
     {
       // AI 解读列只做单行预览:自定义 render 绕过 CustomTable 的 EllipsisWithTooltip,
       // 并 showTitle:false 关闭原生提示——超长内容不再 hover 弹出全文撑出滚动条,完整内容见详情页
@@ -956,58 +923,63 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-end gap-2">
-        <Select
-          mode="multiple"
-          allowClear
-          className="min-w-[200px] max-w-full sm:min-w-[240px] sm:max-w-[360px]"
-          placeholder={t("wiki.filterStatusAll")}
-          value={statusDraft}
-          options={MATERIAL_DISPLAY_STATUS_OPTIONS.map((value) => ({
-            value,
-            label: t(MATERIAL_STATUS_META[value].key),
-          }))}
-          maxTagCount="responsive"
-          onChange={(values: MaterialDisplayStatus[] | undefined) => {
-            const next = values || [];
-            setStatusDraft(next);
-            applyMaterialFilters({
-              name: nameDraft,
-              status: next,
-            });
-          }}
-        />
-        <Input.Search
-          allowClear
-          enterButton
-          className="w-60"
-          placeholder={t("wiki.filterNamePlaceholder")}
-          value={nameDraft}
-          onChange={(event) => setNameDraft(event.target.value)}
-          onSearch={(value) =>
-            applyMaterialFilters({
-              name: value,
-              status: statusDraft,
-            })
-          }
-        />
-        <Button
-          disabled={!selectedRowKeys.length || deleteSubmitting}
-          loading={batchBuilding}
-          onClick={() => void handleBatchBuild()}
-        >
-          {t("wiki.batchBuild")}
-        </Button>
-        <Button
-          danger
-          disabled={!selectedRowKeys.length || batchBuilding}
-          onClick={() => void openBatchDeleteImpact()}
-        >
-          {t("wiki.batchDelete")}
-        </Button>
-        <Button type="primary" onClick={openCreate}>
-          {t("wiki.addMaterial")}
-        </Button>
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t("wiki.filterNamePlaceholder")}
+            value={nameDraft}
+            onChange={(event) => setNameDraft(event.target.value)}
+            onSearch={(value) =>
+              applyMaterialFilters({
+                name: value,
+                status: statusDraft,
+              })
+            }
+          />
+          <Select
+            mode="multiple"
+            allowClear
+            className="min-w-[200px] max-w-full sm:min-w-[240px] sm:max-w-[360px]"
+            placeholder={t("wiki.filterStatusAll")}
+            value={statusDraft}
+            options={MATERIAL_DISPLAY_STATUS_OPTIONS.map((value) => ({
+              value,
+              label: t(MATERIAL_STATUS_META[value].key),
+            }))}
+            maxTagCount="responsive"
+            onChange={(values: MaterialDisplayStatus[] | undefined) => {
+              const next = values || [];
+              setStatusDraft(next);
+              applyMaterialFilters({
+                name: nameDraft,
+                status: next,
+              });
+            }}
+          />
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">
+            <Button
+              disabled={!selectedRowKeys.length || deleteSubmitting}
+              loading={batchBuilding}
+              onClick={() => void handleBatchBuild()}
+            >
+              {t("wiki.batchBuild")}
+            </Button>
+            <Button
+              danger
+              disabled={!selectedRowKeys.length || batchBuilding}
+              onClick={() => void openBatchDeleteImpact()}
+            >
+              {t("wiki.batchDelete")}
+            </Button>
+          </div>
+          <Button type="primary" onClick={openCreate}>
+            {t("wiki.addMaterial")}
+          </Button>
+        </div>
       </div>
       {/* flex-1 容器给表格确定高度,使分页时 CustomTable 自动算出的 scroll.y 稳定;
           autoScrollX 关闭后名称列吃剩余宽度，避免列最小宽加总撑出横向滚动 */}

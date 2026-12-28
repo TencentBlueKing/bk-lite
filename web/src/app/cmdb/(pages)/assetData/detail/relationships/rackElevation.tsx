@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Alert, message } from 'antd';
 import { useScreenAwareRouter } from '@/console-layout';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useThemeMode } from '@/theme';
 import { useInstanceApi } from '@/app/cmdb/api/instance';
@@ -49,15 +50,13 @@ const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, 
   const hasEdit = hasPermission(['Edit']);
   const canPlace = canPlaceOnEmpty({ hasAdd, hasEdit });
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!modelId || !instUuid) return;
-    let cancelled = false;
     setLoading(true);
     getRackLayout(modelId, instUuid)
-      .then((res: RackLayoutData) => !cancelled && setData(res))
-      .catch(() => !cancelled && setData(null))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .then((res: RackLayoutData) => isCurrent() && setData(res))
+      .catch(() => isCurrent() && setData(null))
+      .finally(() => isCurrent() && setLoading(false));
      
   }, [modelId, instUuid, reloadNonce]);
 
@@ -86,7 +85,7 @@ const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, 
     );
   }
   if (!data || !data.u_count) {
-    return <CompactEmptyState description={t('Model.noRackLayout')} />;
+    return <StandardEmptyState fill description={t('Model.noRackLayout')} />;
   }
 
   const u = data.u_count;

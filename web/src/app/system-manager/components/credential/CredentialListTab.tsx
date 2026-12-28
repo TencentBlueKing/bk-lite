@@ -1,8 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { Button, Empty, message, Popconfirm, Space, Switch, Tabs, Tag } from 'antd';
+import { Button, message, Popconfirm, Space, Switch, Tabs, Tag } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import GroupTreeSelect from '@/components/group-tree-select';
 import {
   AppstoreOutlined,
@@ -239,9 +242,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
 
   const columns: ColumnItem[] = [
     {
-      title: t('system.credential.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('system.credential.name')),
       width: 220,
       render: (_, record: CredentialItem) => (
         <Button
@@ -253,28 +254,19 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         </Button>
       ),
     },
-    {
-      title: t('system.credential.type'),
-      dataIndex: 'type',
-      key: 'type',
+    tableColumn('type', t('system.credential.type'), {
       width: 140,
       render: (key: string) => (
         <span className="text-sm text-[var(--color-text-2)]">
           {types.find((item) => item.key === key)?.name || key}
         </span>
       ),
-    },
-    {
-      title: t('system.credential.organization'),
-      dataIndex: 'group_id',
-      key: 'group_id',
+    }),
+    tableColumn('group_id', t('system.credential.organization'), {
       width: 140,
       render: (id: number) => <span className="text-sm text-[var(--color-text-2)]">{groupName(id)}</span>,
-    },
-    {
-      title: t('system.credential.refs'),
-      dataIndex: 'refs',
-      key: 'refs',
+    }),
+    tableColumn('refs', t('system.credential.refs'), {
       width: 110,
       render: (refs: unknown) => {
         const display = classifyCredentialRefs(refs);
@@ -312,11 +304,8 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         }
         return <span className="text-sm text-[var(--color-text-2)]">{display.value}</span>;
       },
-    },
-    {
-      title: t('system.credential.enabled'),
-      dataIndex: 'disabled',
-      key: 'disabled',
+    }),
+    tableColumn('disabled', t('system.credential.enabled'), {
       width: 90,
       align: 'center',
       render: (disabled: boolean, record: CredentialItem) => (
@@ -351,7 +340,7 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
           </span>
         )
       ),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -361,15 +350,13 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         <Space>
           {canManageOwner(record.group_id) ? (
             <>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button
-                  type="link"
-                  size="small"
-                  onClick={() => openRecord(record, 'edit')}
-                >
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit"
+                type="link"
+                size="small"
+                onClick={() => openRecord(record, 'edit')}
+              >
+                {t('common.edit')}
+              </PermissionButton>
               <PermissionWrapper requiredPermissions={['Delete']}>
                 <Popconfirm title={t('common.delConfirm')} onConfirm={() => confirmDelete(record.credential_id)}>
                   <Button
@@ -397,10 +384,10 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
   ];
 
   return (
-    <div className="flex h-full min-h-0 gap-4">
+    <div className="flex h-full min-h-0">
       {/* Left side: Category Navigation Bar (Primary Level) */}
       <div className="flex h-full w-[16%] min-w-[180px] max-w-[220px] shrink-0 flex-col overflow-hidden border-r border-[var(--color-border-2)] bg-[var(--color-bg)]">
-        <div className="min-h-0 flex-1 overflow-y-auto p-2">
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 pt-4">
           {navCategories.map((id) => {
             const active = category === id;
             return (
@@ -465,15 +452,9 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
           />
           <div className="py-3">
             <SearchActionBar
+              layout="grouped"
               spacing="flush"
-              searchProps={{
-                placeholder: t('system.credential.searchPlaceholder'),
-                onSearch: (value) => {
-                  setSearch(value);
-                  void loadList({ page: 1, keyword: value });
-                },
-              }}
-              filters={(
+              scope={(
                 <div className="w-48">
                   <GroupTreeSelect
                     multiple={false}
@@ -490,12 +471,17 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
                   />
                 </div>
               )}
+              searchProps={{
+                placeholder: t('system.credential.searchPlaceholder'),
+                onSearch: (value) => {
+                  setSearch(value);
+                  void loadList({ page: 1, keyword: value });
+                },
+              }}
               actions={(
-                <PermissionWrapper requiredPermissions={['Add']}>
-                  <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                    {t('common.new')}
-                  </Button>
-                </PermissionWrapper>
+                <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                  {t('common.new')}
+                </PermissionButton>
               )}
             />
           </div>
@@ -505,19 +491,11 @@ const CredentialListTab: React.FC<CredentialListTabProps> = ({ onGoTypes, active
         <SystemManagerFillTable>
           {!typesInCategory.length && !loading ? (
             <div className="flex h-full min-h-[300px] flex-col items-center justify-center rounded-lg border border-dashed border-[var(--color-border-2)] bg-[var(--color-fill-1)]/20 p-8 text-center">
-              <Empty
-                image={Empty.PRESENTED_IMAGE_SIMPLE}
-                description={(
-                  <div className="space-y-3">
-                    <p className="text-sm text-[var(--color-text-3)]">
-                      {t('system.credential.noTypeHint')}
-                    </p>
-                    <Button type="primary" ghost size="small" onClick={onGoTypes}>
-                      {t('system.credential.goTypes')}
-                    </Button>
-                  </div>
-                )}
-              />
+              <StandardEmptyState description={t('system.credential.noTypeHint')}>
+                <Button type="primary" ghost size="small" onClick={onGoTypes}>
+                  {t('system.credential.goTypes')}
+                </Button>
+              </StandardEmptyState>
             </div>
           ) : (
             <CustomTable

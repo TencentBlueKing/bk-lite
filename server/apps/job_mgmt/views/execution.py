@@ -7,6 +7,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import job_logger as logger
+from apps.core.utils.drf_response import drf_error
 from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.job_mgmt.constants import ExecutionStatus
@@ -371,9 +372,9 @@ class JobExecutionViewSet(AuthViewSet):
                 authorized_team_ids=self._get_authorized_team_ids(request),
             )
         except ExecutionCancellationAuthorizationError as error:
-            return Response({"error": str(error)}, status=status.HTTP_403_FORBIDDEN)
+            return drf_error(str(error), status=status.HTTP_403_FORBIDDEN)
         except ExecutionCancellationError as error:
-            return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_error(str(error), status=status.HTTP_400_BAD_REQUEST)
         log_operation(request, "execute", "job", f"取消执行: {execution.id}")
         return Response({"message": message, "status": execution.status})
 

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useParams } from 'next/navigation';
 import { Spin } from 'antd';
 
@@ -20,14 +21,10 @@ export default function DashboardExecutionRenderPage() {
     useState<DashboardExecutionRenderInput | null>(null);
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     getExecutionRenderInput(executionId)
-      .then((input) => {
-        if (active) setRenderInput(input);
-      })
-      .catch(() => {
-        if (!active) return;
+      .then(guard((input) => { setRenderInput(input); }))
+      .catch(guard(() => {
         setFailed(true);
         emitDashboardRenderSignal({
           type: 'report-failed',
@@ -35,10 +32,7 @@ export default function DashboardExecutionRenderPage() {
           widgets: [],
           error: 'Render input load failed',
         });
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [executionId, getExecutionRenderInput]);
 
   if (failed) {

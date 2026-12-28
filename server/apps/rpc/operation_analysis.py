@@ -2,8 +2,8 @@
 # @File: operation_analysis.py
 # @Time: 2025/11/5 15:30
 # @Author: windyzhao
-from apps.operation_analysis.nats.auth import sign_module_data_request
 from apps.rpc.base import RpcClient
+from apps.rpc.operation_analysis_auth import sign_module_data_request
 
 
 class OperationAnalysisRPC:
@@ -23,9 +23,7 @@ class OperationAnalysisRPC:
             page_size=kwargs.get("page_size"),
             group_id=kwargs.get("group_id"),
         )
-        return_data = self.client.run("get_operation_analysis_module_data_v2", **kwargs)
-        return return_data
+        return self.client.run("get_operation_analysis_module_data_v2", **kwargs)
 
     def get_module_list(self, **kwargs):
-        return_data = self.client.run("get_operation_analysis_module_list", **kwargs)
-        return return_data
+        return self.client.run("get_operation_analysis_module_list", **kwargs)

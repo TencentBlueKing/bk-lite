@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import dayjs from 'dayjs';
 import {
   Tabs,
@@ -9,7 +10,6 @@ import {
   Collapse,
   Empty,
   Card,
-  Input,
   Tag,
   Tooltip,
   Pagination,
@@ -26,6 +26,7 @@ import {
 import { useCollectApi, useModelApi } from '@/app/cmdb/api';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
+import KeywordSearch from '@/components/keyword-search';
 import TopologyGraphModal from './topologyGraphModal';
 import UnknownSoidPanel from './unknownSoidPanel';
 import styles from '../index.module.scss';
@@ -175,10 +176,9 @@ const TaskTable: React.FC<TaskTableProps> = ({ columns, data }) => {
   return (
     <div className="flex flex-col h-full">
       <div className="mb-4">
-        <Input.Search
-          placeholder={
-            t('common.inputMsg') + t('Collection.taskDetail.instanceName')
-          }
+        <KeywordSearch
+          placeholder={t('Collection.taskDetail.searchInstance')}
+          aria-label={t('Collection.taskDetail.searchInstance')}
           className="w-60"
           allowClear
           value={pendingSearchText}
@@ -299,23 +299,22 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
     raw_data: { data: [], count: 0 },
   });
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     const fetchDetailData = async () => {
       try {
         setLoading(true);
         const response = (await collectApi.getCollectInfo(task.id.toString())) as TaskDetailData;
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setDetailData(response);
         onDetailLoadedRef.current?.(response);
       } catch (error) {
-        if (!cancelled) {
+        if (isCurrent()) {
           console.error('Failed to fetch task detail data:', error);
         }
       } finally {
-        if (!cancelled) {
+        if (isCurrent()) {
           setLoading(false);
           if (reloadToken > 0) {
             onSyncReloadSettledRef.current?.(reloadToken);
@@ -324,9 +323,6 @@ const TaskDetail: React.FC<TaskDetailProps> = ({
       }
     };
     void fetchDetailData();
-    return () => {
-      cancelled = true;
-    };
   }, [task.id, detailVersion, reloadToken]);
 
   useEffect(() => {

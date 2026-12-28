@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import {
   DashboardSectionLabel,
@@ -48,12 +49,11 @@ export default function HostLegacyLayout({
   const idValuesKey = JSON.stringify(idValues);
   const timeKey = JSON.stringify(timeValues);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!isDashboardMode || !idValues.length) {
       setTopBars({});
       return;
     }
-    let active = true;
     runWithConcurrency(HOST_TOP_QUERIES, TOP_CONCURRENCY, async (query) =>
       getInstanceQuery(
         buildSearchParams(
@@ -70,12 +70,7 @@ export default function HostLegacyLayout({
       )
         .then((result) => [query.key, topLabelBars(result, query.unit, query.color, query.labelKeys)] as const)
         .catch(() => [query.key, [] as BarItem[]] as const)
-    ).then((entries) => {
-      if (active) setTopBars(Object.fromEntries(entries));
-    });
-    return () => {
-      active = false;
-    };
+    ).then(guard((entries) => { setTopBars(Object.fromEntries(entries)); }));
   }, [
     currentInstanceInterval,
     dashboard.instanceId,

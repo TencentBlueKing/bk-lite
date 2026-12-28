@@ -5,31 +5,29 @@ import { useTranslation } from '@/utils/i18n';
 import {
   ArrowLeftOutlined,
   ArrowRightOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
 import {
   AssetListItem,
   SearchStatsResponse,
   SearchByModelResponse,
-  TabJsxItem,
   ModelStat,
-  InstDetailItem,
 } from '@/app/cmdb/types/assetSearch';
 import {
   Alert,
   Skeleton,
-  Input,
   Tabs,
   Button,
   Pagination,
   Checkbox,
   message,
 } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import KeywordSearch from '@/components/keyword-search';
+import StandardEmptyState from '@/components/standard-empty-state';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import useApiClient from '@/utils/request';
 import { useCommon, useCmdbUserList } from '@/app/cmdb/context/common';
-import { deepClone, getFieldItem } from '@/app/cmdb/utils/common';
+import { buildResultRows } from './resultRows';
 import {
   useChangeRecordApi,
   useClassificationApi,
@@ -37,7 +35,6 @@ import {
   useInstanceApi,
 } from '@/app/cmdb/api';
 import TagCapsuleGroup from '@/components/tag-capsule-group';
-import { normalizeTagValues } from '@/app/cmdb/utils/tag';
 import { resolveCmdbInstUuid } from '@/app/cmdb/utils/instUuid';
 import { applySameOriginNavigation, useScreenAwareRouter } from '@/console-layout';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -63,7 +60,6 @@ import {
   type HighRiskChangeType,
   type RecentChangeFilter,
 } from '@/app/cmdb/utils/assetSearchLandingData';
-const { Search } = Input;
 
 const RECENT_CHANGE_LIMIT = 10;
 const FOLLOWED_ASSET_LIMIT = 12;
@@ -119,6 +115,23 @@ const AssetSearchResultSkeleton = () => (
   </div>
 );
 
+function assetDetailUrl(item: Partial<FollowedAssetViewItem> & { model_id: string }) {
+  const instUuid = resolveCmdbInstUuid(item.inst_uuid);
+  if (!instUuid) {
+    message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
+    return;
+  }
+  const query = new URLSearchParams({
+    icn: item.icn || '',
+    model_name: item.model_name || '',
+    model_id: item.model_id,
+    classification_id: item.classification_id || '',
+    inst_uuid: instUuid,
+    inst_name: String(item.inst_name),
+  });
+  return `/cmdb/assetData/detail/baseInfo?${query}`;
+}
+
 const AssetSearch = () => {
   const { t } = useTranslation();
   const { isLoading } = useApiClient();
@@ -147,8 +160,9 @@ const AssetSearch = () => {
   const modelList = commonContext?.modelList || [];
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [activeTab, setActiveTab] = useState<string>('');
-  const [items, setItems] = useState<TabJsxItem[]>([]);
+  const [resultContent, setResultContent] = useState<React.ReactElement | null>(null);
   const [showSearch, setShowSearch] = useState<boolean>(true);
   const [pageLoading, setPageLoading] = useState<boolean>(false);
   const [activeInstItem, setActiveInstItem] = useState<number>(-1);
@@ -168,15 +182,14 @@ const AssetSearch = () => {
   const [followedLoading, setFollowedLoading] = useState<boolean>(false);
   const [recentChanges, setRecentChanges] = useState<RecentChangeItem[]>([]);
   const [recentChangeFilter, setRecentChangeFilter] = useState<RecentChangeFilter>('all');
+  const [recentChangeLoadError, setRecentChangeLoadError] = useState(false);
   const [followedAssets, setFollowedAssets] = useState<FollowedAssetViewItem[]>([]);
+  const [followedLoadError, setFollowedLoadError] = useState(false);
   const [searchError, setSearchError] = useState(false);
   const [categoryEntries, setCategoryEntries] = useState<CategoryEntryItem[]>([]);
+  const [categoryLoadError, setCategoryLoadError] = useState(false);
   const recentChangesFetchingRef = useRef(false);
   const followedAssetsLoadedRef = useRef(false);
-
-  useEffect(() => {
-    if (isLoading || !modelList.length) return;
-  }, [isLoading, modelList]);
 
   useEffect(() => {
     const histories = localStorage.getItem('assetSearchHistory');
@@ -210,8 +223,8 @@ const AssetSearch = () => {
 
   useEffect(() => {
     if (propertyList.length && currentModelData.length) {
-      const tabJsx = getInstDetial(currentModelData, propertyList);
-      setItems(tabJsx);
+      // 只在结果数据或选择变化时更新，未提交的输入不改变当前结果的高亮。
+      setResultContent(renderResults());
     }
   }, [propertyList, currentModelData, activeInstItem, activeTab]);
 
@@ -275,6 +288,7 @@ const AssetSearch = () => {
       setChangesLoadingMore(true);
     } else {
       setChangesLoading(true);
+      setRecentChangeLoadError(false);
     }
     try {
       const operator = username || '';
@@ -309,9 +323,11 @@ const AssetSearch = () => {
       appendRecentChanges(list, append);
       setRecentChangePage(page);
       setRecentChangeHasMore(canLazyLoadRecentChanges(filter) && hasMore);
+      if (!append) setRecentChangeLoadError(false);
     } catch {
       if (!append) {
         setRecentChanges([]);
+        setRecentChangeLoadError(true);
       }
       setRecentChangeHasMore(false);
     } finally {
@@ -323,6 +339,7 @@ const AssetSearch = () => {
 
   const loadFollowedAssets = async (sourceItems = followedItems) => {
     setFollowedLoading(true);
+    setFollowedLoadError(false);
     try {
       const resolvedAssets = await resolveVisibleFollowedAssets<FollowedAssetDetailResponse>(
         sourceItems,
@@ -357,14 +374,17 @@ const AssetSearch = () => {
           } as FollowedAssetViewItem;
         })
       );
+      setFollowedLoadError(false);
     } catch {
       setFollowedAssets([]);
+      setFollowedLoadError(true);
     } finally {
       setFollowedLoading(false);
     }
   };
 
   const loadCategoryEntries = async () => {
+    setCategoryLoadError(false);
     try {
       const [groups, instCount] = await Promise.all([
         getClassificationList(),
@@ -379,21 +399,27 @@ const AssetSearch = () => {
       setCategoryEntries(entries);
     } catch {
       setCategoryEntries([]);
+      setCategoryLoadError(true);
     }
   };
 
-  const resetToLanding = () => {
-    setSearchText('');
-    setShowSearch(true);
+  const clearResults = () => {
     setModelStats([]);
     setCurrentModelData([]);
-    setItems([]);
+    setResultContent(null);
     setPropertyList([]);
     setActiveTab('');
     setActiveInstItem(-1);
     setCurrentPage(1);
     setTotalCount(0);
     setPageLoading(false);
+  };
+
+  const resetToLanding = () => {
+    setSearchText('');
+    setAppliedSearch('');
+    setShowSearch(true);
+    clearResults();
     setSearchError(false);
   };
 
@@ -412,16 +438,12 @@ const AssetSearch = () => {
       return;
     }
     setSearchText(nextSearchText);
+    setAppliedSearch(nextSearchText);
     setShowSearch(false);
     setSearchError(false);
 
-    const histories = deepClone(historyList);
-    if (
-      !histories.length ||
-      (histories.length && !histories.includes(nextSearchText))
-    ) {
-      histories.push(nextSearchText);
-    }
+    const histories = [...historyList];
+    if (!histories.includes(nextSearchText)) histories.push(nextSearchText);
     localStorage.setItem('assetSearchHistory', JSON.stringify(histories));
     setHistoryList(histories);
 
@@ -433,15 +455,7 @@ const AssetSearch = () => {
       });
 
       if (!stats.model_stats || stats.model_stats.length === 0) {
-        setModelStats([]);
-        setCurrentModelData([]);
-        setItems([]);
-        setPropertyList([]);
-        setActiveTab('');
-        setActiveInstItem(-1);
-        setTotalCount(0);
-        setCurrentPage(1);
-        setPageLoading(false);
+        clearResults();
         return;
       }
 
@@ -460,15 +474,7 @@ const AssetSearch = () => {
       );
     } catch (error) {
       console.error('Search failed:', error);
-      setModelStats([]);
-      setCurrentModelData([]);
-      setItems([]);
-      setPropertyList([]);
-      setActiveTab('');
-      setActiveInstItem(-1);
-      setTotalCount(0);
-      setCurrentPage(1);
-      setPageLoading(false);
+      clearResults();
       setSearchError(true);
     }
   };
@@ -477,7 +483,7 @@ const AssetSearch = () => {
     modelId: string,
     page: number,
     size: number,
-    keyword = searchText,
+    keyword = appliedSearch,
     statsList: ModelStat[] = modelStats
   ) => {
     setPageLoading(true);
@@ -513,271 +519,133 @@ const AssetSearch = () => {
     }
   };
 
-  const getInstDetial = (
-    data: AssetListItem[],
-    properties: AttrFieldType[]
-  ) => {
-    if (!data || data.length === 0) return [];
+  const renderResults = () => {
+    const rows = buildResultRows(currentModelData, propertyList, userList, appliedSearch);
+    const selected = rows[activeInstItem];
+    const detail = selected || rows[0];
+    const model = modelList.find((item) => item.model_id === activeTab);
+    const title = (name?: string) => `${model?.model_name || activeTab} - ${name || '--'}`;
 
-    const descItems: InstDetailItem[][] = data.map((desc: AssetListItem) => {
-      const arr = Object.entries(desc)
-        .map(([key, value]) => {
-          return {
-            key: key,
-            label: properties.find((item) => item.attr_id === key)?.attr_name,
-            children: value,
-            id: resolveCmdbInstUuid(desc.inst_uuid) || '',
-            inst_uuid: resolveCmdbInstUuid(desc.inst_uuid) || undefined,
-          };
-        })
-        .filter((desc) => !!desc.label);
-      return arr;
-    });
-
-    // 计算当前要显示的详情索引
-    const detailIndex =
-      activeInstItem >= 0 && activeInstItem < descItems.length
-        ? activeInstItem
-        : 0;
-    const currentDetail =
-      descItems.length > 0 ? descItems[detailIndex] || [] : [];
-
-    const modelName =
-      modelList.find((model) => model.model_id === activeTab)?.model_name ||
-      activeTab;
-
-    const result: TabJsxItem[] = [
-      {
-        key: activeTab,
-        label: `${modelName}(${totalCount})`,
-        children: (
-          <div className={assetSearchStyle.searchResult}>
-            <div className={assetSearchStyle.list}>
-              <div style={{ flex: 1, overflow: 'auto' }}>
-                {descItems.map((target: InstDetailItem[], index: number) => (
-                  <button
-                    type="button"
-                    key={index}
-                    className={`${assetSearchStyle.listItem} ${
-                      index === activeInstItem ? assetSearchStyle.active : ''
-                    }`}
-                    onClick={() => checkInstDetail(index)}
-                  >
-                    <div className={assetSearchStyle.title}>{`${modelName} - ${
-                      target.find(
-                        (title: InstDetailItem) => title.key === 'inst_name'
-                      )?.children || '--'
-                    }`}</div>
-                    <ul>
-                      {target.map((list: InstDetailItem) => {
-                        const fieldItem: any =
-                          propertyList.find(
-                            (property) => property.attr_id === list.key
-                          ) || {};
-                        const fieldVal: string =
-                          getFieldItem({
-                            fieldItem,
-                            userList,
-                            isEdit: false,
-                            value: list.children,
-                            hideUserAvatar: true,
-                          }) || '--';
-                        const isTagField = fieldItem.attr_type === 'tag';
-                        const tagValues = isTagField ? normalizeTagValues(list.children) : [];
-                        const isTagMatch = isTagField
-                          ? tagValues.some((tag) => tag.includes(searchText))
-                          : false;
-                        const isStrField =
-                          typeof fieldVal === 'string' &&
-                          fieldVal.includes(searchText);
-                        return isStrField ||
-                          isTagMatch ||
-                          ['inst_name', 'organization'].includes(list.key) ? (
-                          <li key={list.key}>
-                            <span>{list.label}</span>：
-                            <span
-                              className={
-                                isStrField ? 'text-[var(--color-primary)]' : ''
-                              }
-                            >
-                              {isTagField ? <TagCapsuleGroup value={tagValues} maxVisible={2} compact /> : fieldVal}
-                            </span>
-                          </li>
-                          ) : null;
-                      })}
-                    </ul>
-                  </button>
-                ))}
-              </div>
-              {totalCount > 0 && (
-                <div
-                  style={{
-                    padding: '12px 16px',
-                    borderTop: '1px solid var(--color-border-2)',
-                    flexShrink: 0,
-                    display: 'flex',
-                    justifyContent: 'flex-end',
-                  }}
-                >
-                  <Pagination
-                    current={currentPage}
-                    pageSize={pageSize}
-                    total={totalCount}
-                    onChange={handlePageChange}
-                    showSizeChanger
-                    showTotal={(total) =>
-                      `${t('common.total')} ${total} ${t('common.items')}`
-                    }
-                    pageSizeOptions={[10, 20, 50, 100]}
-                  />
-                </div>
-              )}
-            </div>
-            <div className={assetSearchStyle.detail}>
-              <div className={assetSearchStyle.detailTile}>
-                <div className={assetSearchStyle.title}>{`${modelName} - ${
-                  currentDetail.find(
-                    (title: InstDetailItem) => title.key === 'inst_name'
-                  )?.children || '--'
-                }`}</div>
-                <Button
-                  type="link"
-                  iconPosition="end"
-                  icon={<ArrowRightOutlined />}
-                  onClick={linkToDetail}
-                >
-                  {t('seeMore')}
-                </Button>
-              </div>
-              <ul>
-                {currentDetail.map((list: InstDetailItem) => {
-                  const fieldItem: any =
-                    propertyList.find(
-                      (property) => property.attr_id === list.key
-                    ) || {};
-                  const fieldVal: string =
-                    getFieldItem({
-                      fieldItem,
-                      userList,
-                      isEdit: false,
-                      value: list.children,
-                      hideUserAvatar: true,
-                    }) || '--';
-                  const isTagField = fieldItem.attr_type === 'tag';
-                  const tagValues = isTagField ? normalizeTagValues(list.children) : [];
-                  const isStrField =
-                    typeof fieldVal === 'string' &&
-                    fieldVal.includes(searchText);
-                  return (
-                    <li
-                      key={list.key}
-                      className={assetSearchStyle.detailListItem}
-                    >
-                      <span className={assetSearchStyle.listItemLabel}>
-                        <span
-                          className={assetSearchStyle.label}
-                          title={list.label}
-                        >
-                          {list.label}
-                        </span>
-                        <span className={assetSearchStyle.labelColon}>：</span>
-                      </span>
-                      {isTagField ? (
-                        <span className={assetSearchStyle.listItemTagValue}>
-                          <TagCapsuleGroup value={tagValues} maxVisible={2} compact />
-                        </span>
-                      ) : (
-                        <span
-                          title={fieldVal}
-                          className={`${
-                            isStrField ? 'text-[var(--color-primary)]' : ''
-                          } ${assetSearchStyle.listItemValue}`}
-                        >
-                          {fieldVal}
-                        </span>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          </div>
-        ),
-      },
-    ];
-
-    return result;
-  };
-
-  const getModelTabs = () => {
-    return modelStats.map((stat) => {
-      const modelName =
-        modelList.find((model) => model.model_id === stat.model_id)
-          ?.model_name || stat.model_id;
-
-      const isActive = stat.model_id === activeTab;
-      const content = isActive && items.length > 0 ? items[0].children : null;
-
-      return {
-        key: stat.model_id,
-        label: `${modelName}(${stat.count})`,
-        children: content,
-      };
-    });
-  };
-
-  const currentInstDetail = useMemo(() => {
-    if (activeInstItem < 0 || !currentModelData[activeInstItem]) return [];
-    const currentInst = currentModelData[activeInstItem];
-    return Object.entries(currentInst)
-      .map(([key, value]) => ({
-        key: key,
-        label: propertyList.find((item) => item.attr_id === key)?.attr_name,
-        children: value,
-        id: resolveCmdbInstUuid(currentInst.inst_uuid) || '',
-        inst_uuid: resolveCmdbInstUuid(currentInst.inst_uuid) || undefined,
-      }))
-      .filter((desc) => !!desc.label);
-  }, [activeInstItem, currentModelData, propertyList]);
-
-  const linkToDetail = () => {
-    if (currentInstDetail.length === 0) return;
-    const instUuid = resolveCmdbInstUuid(
-      currentInstDetail[0]?.inst_uuid || currentInstDetail[0]?.id
-    );
-    if (!instUuid) {
-      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
-      return;
-    }
-    const params: any = {
-      icn: '',
-      model_name:
-        modelList.find((model) => model.model_id === activeTab)?.model_name ||
-        '--',
-      model_id: activeTab,
-      classification_id: '',
-      inst_uuid: instUuid,
-      inst_name: currentInstDetail.find(
-        (title: InstDetailItem) => title.key === 'inst_name'
-      )?.children,
+    const linkToDetail = () => {
+      if (!selected?.fields.length) return;
+      const url = assetDetailUrl({
+        model_id: activeTab,
+        model_name: model?.model_name || '--',
+        inst_uuid: selected.inst_uuid,
+        inst_name: selected.inst_name,
+      });
+      if (url) applySameOriginNavigation(url, {
+        currentSearch: window.location.search,
+        preferNewTab: true,
+      });
     };
-    const queryString = new URLSearchParams(params).toString();
-    const url = `/cmdb/assetData/detail/baseInfo?${queryString}`;
-    applySameOriginNavigation(url, {
-      currentSearch: window.location.search,
-      preferNewTab: true,
-    });
+
+    return (
+      <div className={assetSearchStyle.searchResult}>
+        <div className={assetSearchStyle.list}>
+          <div style={{ flex: 1, overflow: 'auto' }}>
+            {rows.map((row, index) => (
+              <button
+                type="button"
+                key={index}
+                className={`${assetSearchStyle.listItem} ${index === activeInstItem ? assetSearchStyle.active : ''}`}
+                onClick={() => setActiveInstItem(index)}
+              >
+                <div className={assetSearchStyle.title}>{title(row.inst_name)}</div>
+                <ul>
+                  {row.fields.map(({ key, label, value, tags, visible, highlighted }) => visible ? (
+                    <li key={key}>
+                      <span>{label}</span>：
+                      <span className={highlighted ? 'text-[var(--color-primary)]' : ''}>
+                        {tags ? <TagCapsuleGroup value={tags} maxVisible={2} compact /> : value}
+                      </span>
+                    </li>
+                  ) : null)}
+                </ul>
+              </button>
+            ))}
+          </div>
+          {totalCount > 0 && (
+            <div
+              style={{
+                padding: '12px 16px',
+                borderTop: '1px solid var(--color-border-2)',
+                flexShrink: 0,
+                display: 'flex',
+                justifyContent: 'flex-end',
+              }}
+            >
+              <Pagination
+                current={currentPage}
+                pageSize={pageSize}
+                total={totalCount}
+                onChange={handlePageChange}
+                showSizeChanger
+                showTotal={(total) =>
+                  `${t('common.total')} ${total} ${t('common.items')}`
+                }
+                pageSizeOptions={[10, 20, 50, 100]}
+              />
+            </div>
+          )}
+        </div>
+        <ResizableSidebar
+          placement="end"
+          collapsible={false}
+          storageKey="cmdb.assetSearch.detail.width"
+          defaultWidth={400}
+          minWidth={280}
+          maxWidth={640}
+        >
+          <div className={assetSearchStyle.detail}>
+            <div className={assetSearchStyle.detailTile}>
+              <div className={assetSearchStyle.title}>{title(detail.inst_name)}</div>
+              <Button type="link" iconPosition="end" icon={<ArrowRightOutlined />} onClick={linkToDetail}>
+                {t('seeMore')}
+              </Button>
+            </div>
+            <ul>
+              {detail.fields.map(({ key, label, value, tags, highlighted }) => (
+                <li key={key} className={assetSearchStyle.detailListItem}>
+                  <span className={assetSearchStyle.listItemLabel}>
+                    <span className={assetSearchStyle.label} title={label}>{label}</span>
+                    <span className={assetSearchStyle.labelColon}>：</span>
+                  </span>
+                  {tags ? (
+                    <span className={assetSearchStyle.listItemTagValue}>
+                      <TagCapsuleGroup value={tags} maxVisible={2} compact />
+                    </span>
+                  ) : (
+                    <span
+                      title={value}
+                      className={`${highlighted ? 'text-[var(--color-primary)]' : ''} ${assetSearchStyle.listItemValue}`}
+                    >
+                      {value}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </ResizableSidebar>
+      </div>
+    );
   };
+
+  const getModelTabs = () => modelStats.map(({ model_id, count }) => {
+    const name = modelList.find((model) => model.model_id === model_id)?.model_name;
+    return {
+      key: model_id,
+      label: `${name || model_id}(${count})`,
+      children: model_id === activeTab ? resultContent : null,
+    };
+  });
 
   const onTabChange = async (key: string) => {
     setActiveTab(key);
     setCurrentPage(1);
     setActiveInstItem(-1);
     await loadModelData(key, 1, pageSize);
-  };
-
-  const checkInstDetail = (index: number) => {
-    setActiveInstItem(index);
   };
 
   const handlePageChange = (page: number, size: number) => {
@@ -797,20 +665,8 @@ const AssetSearch = () => {
   };
 
   const openFollowedAsset = (item: FollowedAssetViewItem) => {
-    const instUuid = resolveCmdbInstUuid(item.inst_uuid);
-    if (!instUuid) {
-      message.warning('实例缺少合法 inst_uuid，请先完成 UUID 存量清洗');
-      return;
-    }
-    const params: any = {
-      icn: item.icn || '',
-      model_name: item.model_name || '',
-      model_id: item.model_id,
-      classification_id: item.classification_id || '',
-      inst_uuid: instUuid,
-      inst_name: item.inst_name,
-    };
-    router.push(`/cmdb/assetData/detail/baseInfo?${new URLSearchParams(params).toString()}`);
+    const url = assetDetailUrl(item);
+    if (url) router.push(url);
   };
 
   const toggleFollowedAsset = async (item: FollowedAssetViewItem) => {
@@ -892,6 +748,9 @@ const AssetSearch = () => {
             loading={landingLoading}
             changesLoading={changesLoading}
             followedLoading={followedLoading}
+            recentChangeLoadError={recentChangeLoadError}
+            followedLoadError={followedLoadError}
+            categoryLoadError={categoryLoadError}
             caseSensitive={caseSensitive}
             recentChangeFilter={recentChangeFilter}
             recentChangeHasMore={recentChangeHasMore}
@@ -903,7 +762,7 @@ const AssetSearch = () => {
             onHistoryClick={(value) => void handleSearch(value)}
             onClearHistories={clearHistories}
             onClearHistoryItem={(index) => {
-              const histories = deepClone(historyList);
+              const histories = [...historyList];
               histories.splice(index, 1);
               setHistoryList(histories);
               localStorage.setItem('assetSearchHistory', JSON.stringify(histories));
@@ -912,6 +771,9 @@ const AssetSearch = () => {
             onOpenAsset={openFollowedAsset}
             onToggleFollow={(item) => void toggleFollowedAsset(item)}
             onRefreshFollowedAssets={() => void refreshFollowedAssets()}
+            onRetryFollowedAssets={() => void loadFollowedAssets()}
+            onRetryCategoryEntries={() => void loadCategoryEntries()}
+            onRetryRecentChanges={() => void loadRecentChanges({ filter: recentChangeFilter, page: 1, append: false })}
             onOpenCategory={openCategory}
             onViewAllChanges={() => router.push('/cmdb/assetManage/operationLog')}
             onRefreshRecentChanges={refreshRecentChanges}
@@ -919,7 +781,7 @@ const AssetSearch = () => {
             onRecentChangeFilterChange={handleRecentChangeFilterChange}
           />
         ) : (
-          <div className={`${assetSearchStyle.searchDetail} flex h-full min-h-0 flex-col p-3`}>
+          <div className={`${assetSearchStyle.searchDetail} flex h-full min-h-0 flex-col`}>
             <div className="mb-3 flex shrink-0 items-center justify-between gap-4 rounded-lg bg-[var(--color-bg)] p-3">
               <Button
                 type="text"
@@ -929,19 +791,14 @@ const AssetSearch = () => {
                 {t('common.backToHome')}
               </Button>
               <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-                <Search
-                  className={`${assetSearchStyle.input} !w-80 max-w-full`}
+                <KeywordSearch
+                  className="w-60 max-w-full"
                   value={searchText}
                   allowClear
-                  placeholder={t('assetSearchTxt')}
-                  enterButton={(
-                    <span className={assetSearchStyle.searchBtn}>
-                      <SearchOutlined className="pr-[8px]" />
-                      {t('common.search')}
-                    </span>
-                  )}
+                  placeholder={t('AssetSearch.heroPlaceholder')}
+                  aria-label={t('AssetSearch.heroPlaceholder')}
                   onChange={handleTextChange}
-                  onSearch={() => void handleSearch()}
+                  onSearch={(value) => void handleSearch(value)}
                 />
                 <div className="shrink-0 whitespace-nowrap rounded-md border border-[var(--color-border-2)] bg-[var(--color-bg)] px-3 py-1">
                   <Checkbox
@@ -953,7 +810,7 @@ const AssetSearch = () => {
                 </div>
               </div>
             </div>
-            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-3">
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
               {pageLoading ? (
                 <AssetSearchResultSkeleton />
               ) : searchError ? (
@@ -969,12 +826,13 @@ const AssetSearch = () => {
                 />
               ) : modelStats.length ? (
                 <Tabs
+                  className="flex h-full min-h-0 flex-col"
                   activeKey={activeTab}
                   items={getModelTabs()}
                   onChange={onTabChange}
                 />
               ) : (
-                <CompactEmptyState description={t('common.noData')} />
+                <StandardEmptyState fill description={t('AssetSearch.noMatches')} />
               )}
             </div>
           </div>

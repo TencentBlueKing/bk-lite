@@ -1,6 +1,7 @@
 from rest_framework import viewsets
 
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.current_team_scope import _normalize_organization_ids
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.filters.monitor_object import MonitorObjectOrganizationRuleFilter
@@ -9,8 +10,8 @@ from apps.monitor.operation_log import log_monitor, log_saved
 from apps.monitor.serializers.monitor_object import MonitorObjectOrganizationRuleSerializer
 from apps.monitor.services.node_mgmt import InstanceConfigService
 from apps.monitor.services.organization_rule import OrganizationRule
-from apps.monitor.views.monitor_instance import _build_actor_context, _ensure_operate_instances, _ensure_target_organizations
-from apps.system_mgmt.models.operation_log import OperationLog
+from apps.monitor.utils.actor_context import build_actor_context as _build_actor_context
+from apps.monitor.views.monitor_instance import _ensure_operate_instances, _ensure_target_organizations
 from config.drf.pagination import CustomPageNumberPagination
 
 
@@ -146,7 +147,7 @@ class MonitorObjectOrganizationRuleViewSet(viewsets.ModelViewSet):
         return log_saved(
             request,
             super().create(request, *args, **kwargs),
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增组织规则",
             target_type="organization_rule",
         )
@@ -166,7 +167,7 @@ class MonitorObjectOrganizationRuleViewSet(viewsets.ModelViewSet):
         return log_saved(
             request,
             super().update(request, *args, **kwargs),
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑组织规则",
             target_type="organization_rule",
             target_id=rule.id,
@@ -184,7 +185,7 @@ class MonitorObjectOrganizationRuleViewSet(viewsets.ModelViewSet):
         OrganizationRule.del_organization_rule(rule_id=rule.id, del_instance_org=del_instance_org)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除组织规则",
             target_type="organization_rule",
             target_id=rule_id,

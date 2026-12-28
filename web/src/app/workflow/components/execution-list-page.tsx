@@ -1,12 +1,13 @@
 'use client';
 
 import { DownloadOutlined, FileOutlined, ReloadOutlined } from '@ant-design/icons';
-import { Button, Empty, Input, Tabs, Tag } from 'antd';
+import { Button, Empty, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import CustomTable from '@/components/custom-table';
+import StandardEmptyState from '@/components/standard-empty-state';
 import OperateDrawer from '@/components/operate-drawer';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Icon from '@/components/icon';
@@ -22,6 +23,7 @@ import type { DownloadableArtifact, ExecutionRecord, ExecutionStatus, PaginatedR
 import { ExecutionDetailDrawer } from './execution-detail-drawer';
 import { WorkflowTablePanel } from './workflow-table-panel';
 import { WorkflowPermission } from './workflow-permission';
+import KeywordSearch from '@/components/keyword-search';
 
 const API = '/workflow/api';
 function ArtifactIcon({ format }: { format: string }) {
@@ -72,11 +74,13 @@ function ExecutionArtifactDrawer({
       }}
     >
       <div className="flex flex-col gap-3">
-        <Input.Search
+        <KeywordSearch
+          live
           allowClear
           value={keyword}
           placeholder={t('workflowOrchestration.execution.artifactSearch', '搜索文件')}
           onChange={(event) => setKeyword(event.target.value)}
+          className="w-60"
         />
         {visible.length ? (
           <div className="grid grid-cols-2 gap-3">
@@ -271,7 +275,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
   ];
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-3">
+    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-4">
       <Tabs
         className="shrink-0 [&_.ant-tabs-nav]:mb-3"
         activeKey={filters.mine ? 'mine' : 'all'}
@@ -282,12 +286,12 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
         ]}
       />
       <WorkflowTablePanel
+        layout="grouped"
         filters={(
           <>
-            <Input.Search
+            <KeywordSearch
               allowClear
-              enterButton
-              className="w-[220px]"
+              className="w-60"
               placeholder={t('workflowOrchestration.workflow.searchPlaceholder', '搜索流程名称')}
               value={queryDraft}
               onChange={(event) => {
@@ -313,7 +317,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
           columns={columns}
           dataSource={executions}
           className="[&_.ant-table-cell]:whitespace-nowrap"
-          locale={{ emptyText: <Empty description={t('workflowOrchestration.execution.empty', '暂无匹配的执行记录')} /> }}
+          locale={{ emptyText: <StandardEmptyState description={t('workflowOrchestration.execution.empty', '暂无匹配的执行记录')} /> }}
           onChange={(_, tableFilters, __, extra) => {
             if (extra.action !== 'filter') return;
             setFilters((current) => ({

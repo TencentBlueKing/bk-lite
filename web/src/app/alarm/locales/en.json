@@ -1178,7 +1178,7 @@
     "actionExecFailed": "Failed",
     "actionExecSkipped": "Skipped",
     "actionExecConfigError": "Not run",
-    "actionRecordsAll": "All",
+    "actionRecordsAll": "All statuses",
     "actionRecordsRuleName": "Rule",
     "actionRecordsAlert": "Alert",
     "actionRecordsTriggerType": "Trigger",

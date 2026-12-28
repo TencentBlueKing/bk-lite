@@ -1,16 +1,19 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-asset-pilot';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
+  Alert,
   Button,
-  Input,
   message,
   Dropdown,
   Space,
   Tooltip,
   Modal,
   Pagination as AntdPagination,
-  Switch
+  Checkbox
 } from 'antd';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import { StatusToneBadge } from '@/app/monitor/utils/statusTone';
@@ -49,7 +52,7 @@ import { useUserInfoContext } from '@/context/userInfo';
 import { useClientData } from '@/context/client';
 import { useAssetMenuItems } from '@/app/monitor/hooks/integration/common/assetMenuItems';
 import { useModuleLinkApi } from '@/app/module-link/api';
-import { canOpenCmdbLink } from '@/app/cmdb/utils/systemLinkage';
+import { canOpenCmdbLink } from '@/app/module-link/monitorCmdb';
 import {
   showGroupName,
   getBaseInstanceColumn
@@ -61,7 +64,7 @@ import EditInstance from './editInstance';
 import TemplateConfigDrawer from './templateConfigDrawer';
 import { canUnbindCollectTemplate } from './templateConfigDrawerLogic';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import Permission from '@/components/permission';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
@@ -69,7 +72,7 @@ import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import type { TableProps, MenuProps } from 'antd';
 import type { FilterValue } from 'antd/es/table/interface';
 import { cloneDeep } from 'lodash';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { resolveEntryDashboardUrl } from '@/app/monitor/dashboards/registry';
 import { buildAssetViewUrl } from './viewRoute';
 import {
@@ -79,8 +82,9 @@ import {
 import { useAssetInstanceDeepLink } from './assetInstanceDeepLink';
 import PluginTooltipContent, { PluginTooltipTrigger } from './pluginTooltip';
 import { CollectorNodeColumn } from './collectorNodes';
-import ReassignCollectorModal from './reassignCollectorModal';
+import ReassignCollectorModal from '@/components/reassign-collector-modal';
 import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
+import KeywordSearch from '@/components/keyword-search';
 
 type TableRowSelection<T extends object = object> =
   TableProps<T>['rowSelection'];
@@ -187,7 +191,6 @@ const Asset = () => {
   });
   const authList = useRef(commonContext?.authOrganizations || []);
   const organizationList: Organization[] = authList.current;
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const configRef = useRef<ModalRef>(null);
   const assetAbortControllerRef = useRef<AbortController | null>(null);
   const assetRequestIdRef = useRef<number>(0);
@@ -196,21 +199,23 @@ const Asset = () => {
   const [chainProblem, setChainProblem] = useState(false);
   const [chainTarget, setChainTarget] = useState<{ id: string; name: string } | null>(null);
   const assetMenuItems = useAssetMenuItems();
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const { isSuperUser } = useUserInfoContext();
   const { clientData, loading: clientLoading } = useClientData();
   const { createMonitorCmdbTask } = useModuleLinkApi();
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [searchText, setSearchText] = useState<string>(() => (
     deepInstanceId ? instanceConfigSearchKeyword(deepInstanceId, deepInstanceName) : ''
   ));
+  const [appliedSearch, setAppliedSearch] = useState<string>(() => (
+    deepInstanceId ? instanceConfigSearchKeyword(deepInstanceId, deepInstanceName) : ''
+  ));
+  const appliedSearchRef = useRef(appliedSearch);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [unassignedCount, setUnassignedCount] = useState<number | undefined>(undefined);
   const [objects, setObjects] = useState<ObjectItem[]>([]);
@@ -400,9 +405,7 @@ const Asset = () => {
   const columns = useMemo(() => {
     const columnItems: ColumnItem[] = [
       {
-        title: t('monitor.integrations.collectionTemplate'),
-        dataIndex: 'plugins',
-        key: 'plugins',
+        ...tableColumn('plugins', t('monitor.integrations.collectionTemplate')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -519,9 +522,7 @@ const Asset = () => {
         }
       },
       {
-        title: t('monitor.integrations.collectionNode'),
-        dataIndex: 'collector_nodes',
-        key: 'collector_nodes',
+        ...tableColumn('collector_nodes', t('monitor.integrations.collectionNode')),
         onCell: () => ({
           style: {
             overflow: 'hidden'
@@ -558,9 +559,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.group'),
-        dataIndex: 'organization',
-        key: 'organization',
+        ...tableColumn('organization', t('monitor.group')),
         onCell: () => ({
           style: {
             minWidth: 120
@@ -578,9 +577,7 @@ const Asset = () => {
         )
       },
       {
-        title: t('monitor.views.externalId'),
-        dataIndex: 'external_id',
-        key: 'external_id',
+        ...tableColumn('external_id', t('monitor.views.externalId')),
         width: 80,
         ellipsis: true,
         onHeaderCell: () => ({
@@ -897,7 +894,7 @@ const Asset = () => {
   }, [selectedAssetIps]);
 
   // 与监控视图一致：有 asset.ip 摘要列时拉取去重候选 IP。
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!objectId || !needsAssetIpFilter) {
       setIpFilterOptions([]);
       setBaseInstanceOptions([]);
@@ -905,10 +902,8 @@ const Asset = () => {
     }
     const objName = findByMonitorId(objects, objectId)?.name;
     if (!objName) return;
-    let cancelled = false;
     getInstanceQueryParams(objName, { monitor_object_id: objectId })
-      .then((data) => {
-        if (cancelled) return;
+      .then(guard((data) => {
         setIpFilterOptions(
           normalizeIpList(
             Array.isArray(data?.asset_ips) ? data.asset_ips : []
@@ -919,35 +914,26 @@ const Asset = () => {
         setBaseInstanceOptions(
           Array.isArray(data?.cluster) ? data.cluster : []
         );
-      })
-      .catch(() => {
-        if (cancelled) return;
+      }))
+      .catch(guard(() => {
         setIpFilterOptions([]);
         setBaseInstanceOptions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }));
   }, [objectId, needsAssetIpFilter, objects, getInstanceQueryParams]);
 
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       getObjects('timer');
       getAssetInsts(objectId, 'timer');
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
     pagination.current,
     pagination.pageSize,
-    searchText,
+    appliedSearch,
     unassignedOnly,
     needUpdateOnly,
     stalePluginId,
@@ -957,11 +943,6 @@ const Asset = () => {
   const onRefresh = () => {
     getObjects();
     getAssetInsts(objectId);
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {
@@ -1053,11 +1034,12 @@ const Asset = () => {
     const currentRequestId = ++assetRequestIdRef.current;
     try {
       setTableLoading(type !== 'timer');
+      if (type !== 'timer') setListLoadError(false);
       const selectedIps = selectedAssetIpsRef.current;
       const params = {
         page: pagination.current,
         page_size: pagination.pageSize,
-        name: type === 'clear' ? '' : searchText,
+        name: type === 'clear' ? '' : appliedSearchRef.current,
         id: String(objectId),
         ...(unassignedOnly ? { unassigned: true } : {}),
         ...(selectedIps.length
@@ -1078,6 +1060,7 @@ const Asset = () => {
       });
       if (currentRequestId !== assetRequestIdRef.current) return;
       const results: TableDataItem[] = data?.results || [];
+      setListLoadError(false);
       setTableData(results);
       const totalCount = data?.count || 0;
       setPagination((prev: Pagination) => ({
@@ -1123,6 +1106,16 @@ const Asset = () => {
           );
         })
         .catch(() => undefined);
+    } catch (error: any) {
+      if (currentRequestId !== assetRequestIdRef.current) return;
+      if (
+        error?.name === 'CanceledError' ||
+        error?.code === 'ERR_CANCELED' ||
+        abortController.signal.aborted
+      ) {
+        return;
+      }
+      setListLoadError(true);
     } finally {
       if (currentRequestId === assetRequestIdRef.current) {
         setTableLoading(false);
@@ -1138,6 +1131,7 @@ const Asset = () => {
   const getObjects = async (type?: string) => {
     try {
       setTreeLoading(type !== 'timer');
+      if (type !== 'timer') setTreeLoadError(false);
       const params = {
         name: '',
         add_instance_count: true
@@ -1146,6 +1140,7 @@ const Asset = () => {
       setObjects(data);
       const _treeData = getTreeData(cloneDeep(data));
       setTreeData(_treeData);
+      setTreeLoadError(false);
       const defaultKey = resolveMonitorObjectQueryId({
         searchParams: searchparams,
         objects: data,
@@ -1153,6 +1148,12 @@ const Asset = () => {
       });
       if (defaultKey) {
         setDefaultSelectObj(toMonitorIdString(defaultKey));
+      }
+    } catch {
+      if (type !== 'timer') {
+        setTreeLoadError(true);
+        setObjects([]);
+        setTreeData([]);
       }
     } finally {
       setTreeLoading(false);
@@ -1303,9 +1304,11 @@ const Asset = () => {
     getAssetInsts(objectId, type);
   };
 
-  const clearText = () => {
-    setSearchText('');
-    reloadFromFirstPage('clear');
+  const submitSearch = (value: string) => {
+    setSearchText(value);
+    setAppliedSearch(value);
+    appliedSearchRef.current = value;
+    reloadFromFirstPage(value ? undefined : 'clear');
   };
 
   const openHandEditedConfig = (record: any) => {
@@ -1713,48 +1716,60 @@ const Asset = () => {
       <div className={assetStyle.asset}>
         <ResizableSidebar collapseStorageKey="monitor.integration.asset.sidebarCollapsed">
           <div className={assetStyle.tree}>
+            {treeLoadError ? (
+              <Alert
+                type="error"
+                showIcon
+                message={t('common.loadFailed')}
+                action={(
+                  <Button size="small" onClick={() => void getObjects()}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : (
             <TreeSelector
               data={treeData}
               defaultSelectedKey={defaultSelectObj as string}
               onNodeSelect={handleObjectChange}
               loading={treeLoading}
             />
+            )}
           </div>
         </ResizableSidebar>
         <div className={assetStyle.table}>
           <div className={assetStyle.search}>
-            <Input
-              allowClear
-              placeholder={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
-              className="w-full max-w-[420px] min-w-0"
-              value={searchText}
-              onChange={(e) => setSearchText(e.target.value)}
-              onPressEnter={() => reloadFromFirstPage()}
-              onClear={clearText}
-            />
-            <div className="flex shrink-0 items-center gap-3">
-              <label className="inline-flex h-8 items-center gap-1.5 text-[var(--color-text-2)]">
-                <Switch
-                  size="small"
-                  checked={needUpdateOnly}
-                  onChange={setNeedUpdateFilter}
-                />
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <KeywordSearch
+                allowClear
+                placeholder={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
+                aria-label={t(getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId)))}
+                className="w-60 max-w-full min-w-0"
+                value={searchText}
+                onChange={(e) => setSearchText(e.target.value)}
+                onSearch={submitSearch}
+              />
+              <Checkbox
+                checked={needUpdateOnly}
+                onChange={(event) => setNeedUpdateFilter(event.target.checked)}
+              >
                 {t('monitor.integrations.needUpdateFilter')}
-              </label>
+              </Checkbox>
+              <CatalogScopeSegmented
+                unassignedOnly={unassignedOnly}
+                onChange={handleCatalogScopeChange}
+                count={unassignedCount}
+                resourceName={t('monitor.integrations.monitorInstance', '监控实例')}
+              />
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
               <div className="flex items-center gap-2">
-                <CatalogScopeSegmented
-                  unassignedOnly={unassignedOnly}
-                  onChange={handleCatalogScopeChange}
-                  count={unassignedCount}
-                  resourceName={t('monitor.integrations.monitorInstance', '监控实例')}
+                <TimeSelector
+                  onlyRefresh
+                  className="[&>div]:!ml-0"
+                  onFrequenceChange={onFrequenceChange}
+                  onRefresh={onRefresh}
                 />
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={goToIntegration}
-                >
-                  {t('monitor.integrations.access')}
-                </Button>
                 <Dropdown
                   overlayClassName="customMenu"
                   menu={assetMenuProps}
@@ -1767,16 +1782,31 @@ const Asset = () => {
                     </Space>
                   </Button>
                 </Dropdown>
-                <TimeSelector
-                  onlyRefresh
-                  className="[&>div]:!ml-0"
-                  onFrequenceChange={onFrequenceChange}
-                  onRefresh={onRefresh}
-                />
               </div>
+              <Button
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={goToIntegration}
+              >
+                {t('monitor.integrations.access')}
+              </Button>
             </div>
           </div>
           <div className="min-h-0 min-w-0 flex-1">
+            {listLoadError ? (
+              <Alert
+                className="mb-3"
+                type="error"
+                showIcon
+                message={t('common.loadListFailed')}
+                action={(
+                  <Button size="small" onClick={() => getAssetInsts(objectId)}>
+                    {t('common.retry')}
+                  </Button>
+                )}
+              />
+            ) : null}
+            {listLoadError && !tableData.length ? null : (
             <CustomTable
               key={String(objectId || 'asset-table')}
               scroll={{ x: 'max-content' }}
@@ -1789,7 +1819,7 @@ const Asset = () => {
               rowSelection={rowSelection}
               locale={{
                 emptyText: needUpdateOnly ? (
-                  <CompactEmptyState
+                  <StandardEmptyState
                     description={t('monitor.integrations.needUpdateEmpty')}
                   >
                     <Button
@@ -1798,10 +1828,11 @@ const Asset = () => {
                     >
                       {t('monitor.integrations.needUpdateEmptyAction')}
                     </Button>
-                  </CompactEmptyState>
+                  </StandardEmptyState>
                 ) : undefined
               }}
             />
+            )}
           </div>
         </div>
       </div>

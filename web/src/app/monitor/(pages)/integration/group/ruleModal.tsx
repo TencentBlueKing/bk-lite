@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   useRef,
@@ -9,6 +10,7 @@ import React, {
   ReactNode
 } from 'react';
 import { Input, Button, Form, message, Select, Tooltip } from 'antd';
+import { required } from '@/utils/formRules';
 import Icon from '@/components/icon';
 import OperateModal from '@/components/operate-modal';
 import type { FormInstance } from 'antd';
@@ -284,17 +286,7 @@ const RuleModal = forwardRef<ModalRef, ModalProps>(
           visible={groupVisible}
           onCancel={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                loading={confirmLoading}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
           }
         >
           <Form
@@ -303,18 +295,10 @@ const RuleModal = forwardRef<ModalRef, ModalProps>(
             labelCol={{ span: 4 }}
             wrapperCol={{ span: 18 }}
           >
-            <Form.Item<RuleInfo>
-              label={t('common.name')}
-              name="name"
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item<RuleInfo> label={t('common.name')} name="name" rules={required(t('common.required'))}>
               <Input />
             </Form.Item>
-            <Form.Item<RuleInfo>
-              label={t('monitor.metric')}
-              name="metric"
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item<RuleInfo> label={t('monitor.metric')} name="metric" rules={required(t('common.required'))}>
               <Select
                 allowClear
                 placeholder={t('monitor.metric')}
@@ -411,11 +395,7 @@ const RuleModal = forwardRef<ModalRef, ModalProps>(
                 )}
               </div>
             </Form.Item>
-            <Form.Item<RuleInfo>
-              label={t('monitor.group')}
-              name="organizations"
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item<RuleInfo> label={t('monitor.group')} name="organizations" rules={required(t('common.required'))}>
               <GroupTreeSelector placeholder={t('common.selectMsg')} />
             </Form.Item>
           </Form>

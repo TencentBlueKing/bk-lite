@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import KeywordSearch from '@/components/keyword-search';
 import { ES_LINE_COLORS } from './palette';
 import EsPlot from './line-chart';
 import { RankCard, TrendFrame, spanClass } from './board';
@@ -104,11 +105,16 @@ export default function NodePair({
                   </button>
                   {listOpen ? (
                     <div className="absolute right-0 z-10 mt-1 w-44 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 shadow-sm">
-                      <input
+                      <KeywordSearch
+                        live
+                        size="small"
                         aria-label="搜索节点"
+                        placeholder="搜索节点"
                         value={query}
                         onChange={(event) => setQuery(event.target.value)}
-                        className="mb-1 h-7 w-full rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 text-[12px]"
+                        onSearch={setQuery}
+                        allowClear
+                        className="mb-1 w-full"
                       />
                       <ul className="mb-0 max-h-40 list-none overflow-y-auto p-0">
                         {filtered.map((label) => (

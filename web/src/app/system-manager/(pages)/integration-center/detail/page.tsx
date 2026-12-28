@@ -1,6 +1,7 @@
 // Route: /system-manager/integration-center/detail?id=<instance_id>
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeftOutlined, CloseCircleFilled, CopyOutlined } from '@ant-design/icons';
@@ -459,7 +460,7 @@ const IntegrationDetailPage: React.FC = () => {
                       key={group.key}
                       className={idx < baseGroups.length - 1 ? 'border-b border-[var(--color-border)] py-4' : 'pt-4'}
                     >
-                      <div className="mb-4 text-[16px] font-semibold text-[var(--color-text)]">{group.title}</div>
+                      <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">{group.title}</div>
                       {group.description ? (
                         <div className="mb-4 text-[14px] text-[var(--color-text-3)]">{group.description}</div>
                       ) : null}
@@ -470,7 +471,7 @@ const IntegrationDetailPage: React.FC = () => {
                   <>
                     {fieldBuckets.credentialFields.length > 0 ? (
                       <div className="border-b border-[var(--color-border)] py-4">
-                        <div className="mb-4 text-[16px] font-semibold text-[var(--color-text)]">
+                        <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
                           {t('system.integrationCenter.applicationCredential')}
                         </div>
                         {fieldBuckets.credentialFields.map((field) => renderTemplateField(field))}
@@ -479,7 +480,7 @@ const IntegrationDetailPage: React.FC = () => {
 
                     {fieldBuckets.publicInterfaceFields.length > 0 ? (
                       <div className={fieldBuckets.credentialFields.length > 0 ? 'py-4' : 'pt-4'}>
-                        <div className="mb-4 text-[16px] font-semibold text-[var(--color-text)]">
+                        <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
                           {t('system.integrationCenter.requestConfig')}
                         </div>
                         {fieldBuckets.publicInterfaceFields.map((field) => renderTemplateField(field))}
@@ -503,7 +504,7 @@ const IntegrationDetailPage: React.FC = () => {
                 )}
               />
               <div className="rounded-md border border-[var(--color-border)] px-5 py-4">
-                <div className="mb-3 text-[16px] font-semibold text-[var(--color-text)]">
+                <div className="mb-3 text-[14.5px] font-semibold text-[var(--color-text)]">
                   {t('system.integrationCenter.imGroupPreparationTitle')}
                 </div>
                 <ul className="list-disc space-y-2 pl-5 text-[14px] leading-6 text-[var(--color-text-2)]">
@@ -521,7 +522,7 @@ const IntegrationDetailPage: React.FC = () => {
             <div className="pt-1">
               <Form form={form} layout="vertical" onValuesChange={() => setIsFormDirty(true)}>
                 <div className="py-4">
-                  <div className="mb-4 text-[16px] font-semibold text-[var(--color-text)]">
+                  <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">
                     {t('system.integrationCenter.interfaceConfig')}
                   </div>
                   {activeFields.length > 0 ? (
@@ -540,7 +541,7 @@ const IntegrationDetailPage: React.FC = () => {
                                 <button
                                   type="button"
                                   aria-label={t('common.copy')}
-                                  className="inline-flex items-center justify-center text-[var(--color-primary)] hover:text-[#1F5DE0]"
+                                  className="inline-flex items-center justify-center text-[var(--color-primary)] hover:text-[var(--color-primary)]"
                                   onClick={handleCopyLoginAuthCallbackUrl}
                                 >
                                   <CopyOutlined />
@@ -585,11 +586,9 @@ const IntegrationDetailPage: React.FC = () => {
               </Button>
               <div className="flex flex-wrap items-center gap-3">
                 {activeTab !== 'im_group' ? (
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button onClick={handleSave} loading={saving}>
-                      {t('common.save')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit" onClick={handleSave} loading={saving}>
+                    {t('common.save')}
+                  </PermissionButton>
                 ) : null}
                 <PermissionWrapper requiredPermissions={['Edit']}>
                   <Tooltip title={testDisabled ? t('system.integrationCenter.baseConnectionRequired') : undefined}>
@@ -603,16 +602,14 @@ const IntegrationDetailPage: React.FC = () => {
                   </Tooltip>
                 </PermissionWrapper>
                 {activeTab !== 'base' && (
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button
-                      onClick={() => handleToggleCapability(!instance.capability_enabled?.[activeTab])}
-                      loading={saving}
-                    >
-                      {instance.capability_enabled?.[activeTab]
-                        ? t('system.integrationCenter.disableCapability')
-                        : t('system.integrationCenter.enableCapability')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit"
+                    onClick={() => handleToggleCapability(!instance.capability_enabled?.[activeTab])}
+                    loading={saving}
+                  >
+                    {instance.capability_enabled?.[activeTab]
+                      ? t('system.integrationCenter.disableCapability')
+                      : t('system.integrationCenter.enableCapability')}
+                  </PermissionButton>
                 )}
               </div>
             </div>
@@ -620,7 +617,7 @@ const IntegrationDetailPage: React.FC = () => {
         </div>
 
         <aside className="border-l border-[var(--color-border)] px-5 py-5">
-          <div className="mb-4 text-base font-semibold text-[var(--color-text)]">{t('system.integrationCenter.statusSummary')}</div>
+          <div className="mb-4 text-[14.5px] font-semibold text-[var(--color-text)]">{t('system.integrationCenter.statusSummary')}</div>
           <div className="space-y-3">
             {summaryItems.map((item) => (
               <div

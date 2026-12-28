@@ -9,8 +9,12 @@
 给大模型的调用约束写在各 @tool(description=...) 中，运行时从代码加载。
 """
 
-from apps.opspilot.metis.llm.tools.monitor.alerts import monitor_list_active_alerts, monitor_query_alert_segments
-from apps.opspilot.metis.llm.tools.monitor.metrics import (
+
+from .alerts import (
+    monitor_list_active_alerts,
+    monitor_query_alert_segments,
+)
+from .metrics import (
     monitor_get_host_resource_snapshot,
     monitor_get_host_resource_top_by_time,
     monitor_list_instance_metrics,
@@ -18,8 +22,11 @@ from apps.opspilot.metis.llm.tools.monitor.metrics import (
     monitor_query_metric_data,
     monitor_summarize_metric_trend,
 )
-from apps.opspilot.metis.llm.tools.monitor.objects import monitor_list_object_instances, monitor_list_objects
-from apps.opspilot.metis.llm.tools.monitor.policies import (
+from .objects import (
+    monitor_list_object_instances,
+    monitor_list_objects,
+)
+from .policies import (
     monitor_apply_policy_change,
     monitor_get_instance_policy,
     monitor_get_policy_group,

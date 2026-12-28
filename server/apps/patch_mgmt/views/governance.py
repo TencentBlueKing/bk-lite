@@ -9,6 +9,7 @@ from rest_framework.exceptions import MethodNotAllowed
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail, drf_detail
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
 from apps.patch_mgmt.exceptions import PatchBusinessError
@@ -127,15 +128,13 @@ class GovernanceTaskViewSet(AuthViewSet):
         require_target_ids(request, target_list, "Operate")
 
         if task_type == GovernanceTaskType.VERIFY:
-            return Response(
-                {
-                    "code": "manual_verify_not_supported",
-                    "detail": patch_message(
-                        request,
-                        "error.manual_verify_not_supported",
-                        "Verification is created automatically after reboot",
-                    ),
-                },
+            return drf_coded_detail(
+                "manual_verify_not_supported",
+                patch_message(
+                    request,
+                    "error.manual_verify_not_supported",
+                    "Verification is created automatically after reboot",
+                ),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -151,7 +150,7 @@ class GovernanceTaskViewSet(AuthViewSet):
                     status=status.HTTP_409_CONFLICT,
                 )
             except PatchBusinessError as exc:
-                return Response({"code": exc.code, "detail": render_business_error(request, exc)}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_coded_detail(exc.code, render_business_error(request, exc), status=status.HTTP_400_BAD_REQUEST)
 
             # service 已写 team，此处仅作防御性兜底
             if not task.team:
@@ -172,22 +171,18 @@ class GovernanceTaskViewSet(AuthViewSet):
         scoped_task = self.get_object()
         reason = str(request.data.get("reason") or "").strip()
         if not reason:
-            return Response(
-                {
-                    "code": "cancel_reason_required",
-                    "detail": patch_message(request, "error.cancel_reason_required", "Cancellation reason is required"),
-                },
+            return drf_coded_detail(
+                "cancel_reason_required",
+                patch_message(request, "error.cancel_reason_required", "Cancellation reason is required"),
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         with transaction.atomic():
             task = GovernanceTask.objects.select_for_update().get(pk=scoped_task.pk)
             if task.status not in GovernanceTaskStatus.ACTIVE_STATES:
-                return Response(
-                    {
-                        "code": "task_finished_not_cancellable",
-                        "detail": patch_message(request, "error.task_finished_not_cancellable", "The task has finished and cannot be cancelled"),
-                    },
+                return drf_coded_detail(
+                    "task_finished_not_cancellable",
+                    patch_message(request, "error.task_finished_not_cancellable", "The task has finished and cannot be cancelled"),
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -212,13 +207,11 @@ class GovernanceTaskViewSet(AuthViewSet):
                 can_retry=False,
             )
             if cancelled_count == 0:
-                return Response(
-                    {
-                        "code": "no_waiting_hosts_to_cancel",
-                        "detail": patch_message(
-                            request, "error.no_waiting_hosts_to_cancel", "There are no waiting targets to cancel; current executions will continue"
-                        ),
-                    },
+                return drf_coded_detail(
+                    "no_waiting_hosts_to_cancel",
+                    patch_message(
+                        request, "error.no_waiting_hosts_to_cancel", "There are no waiting targets to cancel; current executions will continue"
+                    ),
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
@@ -256,21 +249,19 @@ class GovernanceTaskViewSet(AuthViewSet):
         task = self.get_object()
         risk_item_id = str(request.data.get("risk_item_id") or "")
         if not risk_item_id:
-            return Response(
-                {"detail": patch_message(request, "error.risk_item_id_required", "risk_item_id is required")}, status=status.HTTP_400_BAD_REQUEST
-            )
+            return drf_detail(patch_message(request, "error.risk_item_id_required", "risk_item_id is required"), status=status.HTTP_400_BAD_REQUEST)
         snapshot = next(
             (item for item in (task.risk_snapshot or []) if str(item.get("id")) == risk_item_id),
             None,
         )
         if snapshot is None:
-            return Response({"detail": patch_message(request, "error.risk_item_not_found", "Risk item not found")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(patch_message(request, "error.risk_item_not_found", "Risk item not found"), status=status.HTTP_404_NOT_FOUND)
         target_id = int(snapshot.get("host_id") or 0)
         require_target_ids(request, [target_id], "Operate")
         try:
             new_task = create_retry_task(request, task, risk_item_id)
         except PatchBusinessError as exc:
-            return Response({"code": exc.code, "detail": render_business_error(request, exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_detail(exc.code, render_business_error(request, exc), status=status.HTTP_400_BAD_REQUEST)
         return Response(
             {
                 "task_id": new_task.id,
@@ -288,9 +279,7 @@ class GovernanceTaskViewSet(AuthViewSet):
 
         risk_item_id = request.query_params.get("risk_item_id")
         if not risk_item_id:
-            return Response(
-                {"detail": patch_message(request, "error.risk_item_id_required", "risk_item_id is required")}, status=status.HTTP_400_BAD_REQUEST
-            )
+            return drf_detail(patch_message(request, "error.risk_item_id_required", "risk_item_id is required"), status=status.HTTP_400_BAD_REQUEST)
         task = self.get_object()
         visible_target_ids = set(target_access_scope(request).queryset("View").values_list("id", flat=True))
         selected = next(
@@ -298,9 +287,9 @@ class GovernanceTaskViewSet(AuthViewSet):
             None,
         )
         if selected is None or int(selected.get("host_id") or 0) not in visible_target_ids:
-            return Response({"detail": patch_message(request, "error.risk_item_not_found", "Risk item not found")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(patch_message(request, "error.risk_item_not_found", "Risk item not found"), status=status.HTTP_404_NOT_FOUND)
         task._visible_target_ids = visible_target_ids
         detail = build_risk_item_detail(task, risk_item_id, request)
         if detail is None:
-            return Response({"detail": patch_message(request, "error.risk_item_not_found", "Risk item not found")}, status=status.HTTP_404_NOT_FOUND)
+            return drf_detail(patch_message(request, "error.risk_item_not_found", "Risk item not found"), status=status.HTTP_404_NOT_FOUND)
         return Response(detail)

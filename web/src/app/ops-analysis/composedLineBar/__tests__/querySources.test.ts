@@ -1,6 +1,9 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { buildFiltersFromDashboardLayout } from '@/app/ops-analysis/(pages)/view/dashBoard/hooks/useDashboardLayoutSync';
+import {
+  buildFiltersFromDashboardLayout,
+  syncDashboardLayoutFilterBindings,
+} from '@/app/ops-analysis/(pages)/view/dashBoard/hooks/useDashboardLayoutSync';
 import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
 import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
 import {
@@ -147,6 +150,31 @@ describe('dashboard filter scan', () => {
       dataSources: [],
     });
     expect(filters.map((item) => item.key).sort()).toEqual(['organization', 'region']);
+  });
+
+  it('再次发现筛选时只保留仍跟随的组合图数据源', () => {
+    expect(composed.ok).toBe(true);
+    if (!composed.ok) return;
+    const valueConfig = applyQuerySourcePatch(composed.valueConfig, [
+      { slot: 0, filterBindings: { organization__string: true, stale__string: true } },
+      { slot: 1, filterBindings: { region__string: false } },
+    ]);
+    const layout = [{ i: 'card', x: 0, y: 0, w: 8, h: 6, name: '组合图', valueConfig }];
+    const filters = buildFiltersFromDashboardLayout({ layout, previousDefinitions: [], dataSources: [] });
+    expect(filters.map((entry) => entry.key)).toEqual(['organization']);
+
+    const synced = syncDashboardLayoutFilterBindings(layout, filters, []);
+    const card = synced[0];
+    const sources = readWidgetQuerySources('valueConfig' in card ? card.valueConfig : undefined);
+    expect(sources.map((source) => source.filterBindings)).toEqual([
+      { organization__string: true },
+      { region__string: false },
+    ]);
+    expect(buildFiltersFromDashboardLayout({
+      layout: synced,
+      previousDefinitions: filters,
+      dataSources: [],
+    })).toEqual(filters);
   });
 
   it('writes a filter patch back onto the matching source', () => {

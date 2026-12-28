@@ -13,6 +13,7 @@ from nats.js.errors import ObjectNotFoundError
 from apps.node_mgmt.services import package as package_service
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.utils import s3
+from apps.rpc import object_store
 
 pytestmark = pytest.mark.unit
 
@@ -52,7 +53,7 @@ async def test_single_object_helpers_close_connection_when_operation_fails(
         async def list_objects(self, *args, **kwargs):
             raise RuntimeError("operation failed")
 
-    monkeypatch.setattr(s3, "JetStreamService", FailingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", FailingJetStreamService)
 
     with pytest.raises(RuntimeError, match="operation failed"):
         if operation == "upload":
@@ -89,7 +90,7 @@ async def test_single_object_helper_closes_partially_initialized_connection(
         async def close(self):
             self.close_count += 1
 
-    monkeypatch.setattr(s3, "JetStreamService", FailingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", FailingJetStreamService)
 
     with pytest.raises(RuntimeError, match="object store initialization failed"):
         await s3.download_file_by_s3("packages/agent.tar.gz")
@@ -113,7 +114,7 @@ async def test_close_failure_does_not_replace_object_operation_failure(
         async def close(self):
             raise RuntimeError("close failed")
 
-    monkeypatch.setattr(s3, "JetStreamService", FailingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", FailingJetStreamService)
 
     with pytest.raises(RuntimeError, match="operation failed"):
         await s3.download_file_by_s3("packages/agent.tar.gz")
@@ -135,7 +136,7 @@ async def test_close_cancellation_does_not_replace_object_operation_failure(
         async def close(self):
             raise asyncio.CancelledError
 
-    monkeypatch.setattr(s3, "JetStreamService", CancelledClosingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", CancelledClosingJetStreamService)
 
     with pytest.raises(RuntimeError, match="operation failed"):
         await s3.download_file_by_s3("packages/agent.tar.gz")
@@ -156,7 +157,7 @@ async def test_cancellation_during_close_is_not_swallowed(monkeypatch):
             close_started.set()
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(s3, "JetStreamService", SlowClosingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", SlowClosingJetStreamService)
 
     download = asyncio.create_task(s3.download_file_by_s3("packages/agent.tar.gz"))
     await close_started.wait()
@@ -186,7 +187,7 @@ async def test_cancellation_during_operation_still_closes_connection(monkeypatch
         async def close(self):
             self.close_count += 1
 
-    monkeypatch.setattr(s3, "JetStreamService", CancelledJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", CancelledJetStreamService)
 
     download = asyncio.create_task(s3.download_file_by_s3("packages/agent.tar.gz"))
     await operation_started.wait()
@@ -215,8 +216,8 @@ async def test_close_timeout_is_bounded_and_does_not_replace_success(
             close_started.set()
             await asyncio.Event().wait()
 
-    monkeypatch.setattr(s3, "JetStreamService", HangingCloseJetStreamService)
-    monkeypatch.setattr(s3, "JETSTREAM_CLOSE_TIMEOUT_SECONDS", 0.01)
+    monkeypatch.setattr(object_store, "JetStreamService", HangingCloseJetStreamService)
+    monkeypatch.setattr(object_store, "JETSTREAM_CLOSE_TIMEOUT_SECONDS", 0.01)
 
     result = await asyncio.wait_for(
         s3.download_file_by_s3("packages/agent.tar.gz"),

@@ -409,7 +409,15 @@ tools:
       search_data_sources:
         description: 检索当前组织可用于搭建运营分析仪表盘的数据源。返回的 candidates[].id 是唯一合法的 dataSource，fields[].name 是唯一合法字段名，禁止编造。组件标题用 fields[].title，说明用 fields[].description。chart_type 是该数据源允许的图表。一张盘要混用目录里实际支持的类型，不要全部做成 single。概览源最多两个 single 或 gauge，其余改用 pie、topN、line、table 的其他数据源。没有点名地址、SQL、接口或全名时不要调用 resolve_dashboard_data_origin，有候选就调用 prepare_dashboard_proposal。一个能用的都没有时说明没有适配并询问是否新增。用户已经给出地址、SQL 或接口时再调用 resolve_dashboard_data_origin 核对。指定了来源且有多条对得上时，先列出名称和 query，等用户选定，选定前不要写入画布。不要只回复文字，也不要让用户手工添加。
       prepare_dashboard_proposal:
-        description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组，禁止 row、children。dataSource 只能填 search_data_sources 返回的数字 id，字段只能填该数据源 fields 里的 name。chartType 必须属于该数据源的 chart_type。single 和 gauge 的 selectedFields 必须有一个字段。pie 填写 dimensionField 与 valueField。画布 12 列，同一行宽度之和不得超过 12。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+        description: 校验并应用运营分析仪表盘方案。通过后页面直接写入当前画布，不要再次调用。proposal.schemaVersion 固定为 "1.0"。layout 是扁平组件数组。字段细节调用 describe_dashboard_capability。画布 24 列，同一行宽度之和不得超过 24。dashboard_id 用 current。用户要求搭建时必须调用本工具，不能只输出文字方案。
+      prepare_screen_proposal:
+        description: 校验并写入当前打开的运营分析大屏。仪表盘仍用 prepare_dashboard_proposal。组件放在 items，用像素坐标。不要写 layout、groups 或 groupId。画布标题是 titleFrame。数据图表边框写 valueConfig.appearance.frame。数据图表的 kind 固定为 widget，图表类型写 chartType，不要把 single、pie、bar 写进 kind。dataSource 和字段写在 valueConfig。不要写 composedLineBar。字段细节调用 describe_screen_capability。分享页和轮播播放不会写入。
+      describe_screen_capability:
+        description: 读取大屏编辑器某一类配置的字段和合法值。category 由调用方根据要改的内容选择。不要根据用户原话里的词来决定类别。
+      describe_dashboard_capability:
+        description: 读取仪表盘编辑器某一类配置的字段和合法值。category 由调用方根据要改的内容选择。不要根据用户原话里的词来决定类别。
+      describe_datasource_capability:
+        description: 读取新增数据源某一类必填项、类型和确认规则。结果不含凭据。不要根据用户原话里的词来决定类别。
       resolve_dashboard_data_origin:
         description: 决定仪表盘组件的数据从哪来。能复用已有数据源就复用。模糊搭盘没有定位信息时不要调用本工具，去检索再配置，不要追问类型。给出了地址、SQL 或接口但当前组织没有对应源时，先问是否新增，同意且必填项齐了再确认保存。确认不能代替是否新增。缺什么只问什么，端口不要默认。不新建命名空间，不修改内置数据源。
   attachment_file:

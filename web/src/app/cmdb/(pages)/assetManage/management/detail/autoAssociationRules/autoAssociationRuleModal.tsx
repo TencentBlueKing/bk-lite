@@ -348,7 +348,7 @@ const AutoAssociationRuleModal = forwardRef<AutoAssociationRuleModalRef, Props>(
         </Form.Item>
 
         <Form.Item label={t('Model.ruleStatus')} name="enabled" valuePropName="checked">
-          <Switch checkedChildren={t('Model.enabled')} unCheckedChildren={t('Model.disabled')} />
+          <Switch />
         </Form.Item>
 
         <div className="rounded border border-[var(--color-border)] bg-[var(--color-fill-1)] px-4 py-4">

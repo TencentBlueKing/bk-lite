@@ -16,10 +16,12 @@ const paramTableSource = read('src/app/ops-analysis/(pages)/settings/dataSource/
 const dashboardSyncSource = read(
   'src/app/ops-analysis/(pages)/view/dashBoard/hooks/useDashboardLayoutSync.ts',
 );
-const screenLayoutSource = read('src/app/ops-analysis/(pages)/view/screen/utils/layout.ts');
+const screenLayoutSource = read('src/app/ops-analysis/(pages)/view/screen/utils/layoutUtils.ts');
 const topologyNamespaceSource = read(
   'src/app/ops-analysis/(pages)/view/topology/utils/namespaceUtils.ts',
 );
+const reportBuilderSource = read('src/app/ops-analysis/utils/reportBuilder.ts');
+const filterBuilderSource = read('src/app/ops-analysis/utils/buildCanvasFilterDefinitions.ts');
 const widgetTransformSource = read('src/app/ops-analysis/utils/widgetDataTransform.ts');
 const dateRangeDomainSource = read('src/app/ops-analysis/utils/dateRange.ts');
 const dateRangeSelectorSource = read('src/app/ops-analysis/components/dateRangeSelector.tsx');
@@ -31,9 +33,12 @@ for (const key of DATE_RANGE_TYPES) {
   assert.equal(typeof en.dateRange[key], 'string');
   assert.equal(typeof zh.dateRange[key], 'string');
 }
-for (const source of [dashboardSyncSource, screenLayoutSource, topologyNamespaceSource]) {
-  assert.match(source, /BindableParamType/);
+for (const source of [dashboardSyncSource, screenLayoutSource, topologyNamespaceSource, reportBuilderSource]) {
+  assert.match(source, /discoverFollowedFilterParams\(/);
+  assert.match(source, /buildCanvasFilterDefinitions\(/);
 }
+assert.match(filterBuilderSource, /DiscoveredFilterParam/);
+assert.match(widgetTransformSource, /type DiscoveredFilterParam[\s\S]*?type:\s*BindableParamType/);
 assert.match(widgetTransformSource, /resolveDateRange/);
 
 for (const path of ['src/app/ops-analysis/components/widgetConfig/sections/tableSettingsSection.tsx']) {

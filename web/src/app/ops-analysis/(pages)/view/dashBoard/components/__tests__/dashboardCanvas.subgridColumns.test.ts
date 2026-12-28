@@ -18,28 +18,16 @@ test('分组内组件改高度时同步子网格，不只改分组外框', () =>
 });
 
 test('分组子网格列数与根栅格显式对齐，禁止 auto 回落默认 12', () => {
-  const rootInit = dashboardCanvasSource.match(
-    /const rootGrid = GridStack\.init\(\s*\{[\s\S]*?\},\s*gridRootRef\.current,/,
+  const init = dashboardCanvasSource.match(
+    /const initGridHost\s*=[\s\S]*?return GridStack\.init\(\{([\s\S]*?)\},\s*host\);/,
   );
-  const subInit = dashboardCanvasSource.match(
-    /const subGrid = GridStack\.init\(\s*\{[\s\S]*?\},\s*subGridRoot,/,
-  );
-
-  assert.ok(rootInit, '必须能定位根网格 init');
-  assert.ok(subInit, '必须能定位分组子网格 init');
-  assert.match(
-    rootInit[0],
-    /column:\s*DASHBOARD_GRID_COLS/,
-    '根网格必须显式使用 DASHBOARD_GRID_COLS',
-  );
-  assert.match(
-    subInit[0],
-    /column:\s*DASHBOARD_GRID_COLS/,
-    '子网格必须显式使用 DASHBOARD_GRID_COLS；手动 init 写 auto 会被删掉并回落默认 12',
-  );
+  assert.ok(init, '必须能定位共享网格初始化配置');
+  assert.match(dashboardCanvasSource, /const rootGrid = initGridHost\(gridRootRef\.current\)/);
+  assert.match(dashboardCanvasSource, /const subGrid = initGridHost\(subGridRoot\)/);
+  assert.match(init[1], /column:\s*DASHBOARD_GRID_COLS\b/);
   assert.equal(
-    (subInit[0].match(/^\s*column:\s+/gm) || []).length,
+    (init[1].match(/\bcolumn\s*:/g) || []).length,
     1,
-    '子网格 init 只能有一处 column 配置',
+    '共享网格只能配置一次 column',
   );
 });

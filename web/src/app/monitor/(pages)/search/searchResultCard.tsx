@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
-import { Button, Card, Dropdown, Segmented, Table, Tooltip } from 'antd';
+import { Alert, Button, Card, Dropdown, Segmented, Table, Tooltip } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { Dayjs } from 'dayjs';
 import LineChart from '@/app/monitor/components/charts/lineChart';
@@ -16,7 +16,7 @@ import {
   useFormatTime
 } from '@/app/monitor/utils/common';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import {
   buildSearchChartTable,
@@ -424,7 +424,7 @@ const SearchResultCard: React.FC<SearchResultCardProps> = ({
       })}
       locale={{
         emptyText: (
-          <CompactEmptyState description={t('monitor.search.emptySeries')} />
+          <StandardEmptyState description={t('monitor.search.emptySeries')} />
         )
       }}
     />
@@ -493,7 +493,7 @@ const SearchResultCard: React.FC<SearchResultCardProps> = ({
       }}
       locale={{
         emptyText: (
-          <CompactEmptyState description={t('monitor.search.emptySeries')} />
+          <StandardEmptyState description={t('monitor.search.emptySeries')} />
         )
       }}
     />
@@ -536,18 +536,29 @@ const SearchResultCard: React.FC<SearchResultCardProps> = ({
     </div>
   );
 
-  const body =
-    presentation.view === 'combo' ? (
-      <div>
-        {chart}
-        <div className="mt-2">
-          {tableToolbar}
-          {tableKind === 'compare' ? compareTable : sampleTable}
+  const body = (
+    <>
+      {item.loadError ? (
+        <Alert
+          className={item.data.length ? 'mb-2' : undefined}
+          type="error"
+          showIcon
+          message={t('common.loadFailed')}
+        />
+      ) : null}
+      {item.loadError && !item.data.length ? null : presentation.view === 'combo' ? (
+        <div>
+          {chart}
+          <div className="mt-2">
+            {tableToolbar}
+            {tableKind === 'compare' ? compareTable : sampleTable}
+          </div>
         </div>
-      </div>
-    ) : (
-      chart
-    );
+      ) : (
+        chart
+      )}
+    </>
+  );
 
   const titleUnit = unitName ? `（${unitName}）` : '';
 

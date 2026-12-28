@@ -1,8 +1,8 @@
 import {
   LAYER_KEYS,
   type LayerKey,
-} from '@/app/cmdb/utils/applicationResourceLayer';
-import { peerLaneExtra } from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationResourceLayer';
+import { peerLaneExtra } from '@/components/network-topology/applicationTopologyPeerLane';
 
 export { LAYER_KEYS, type LayerKey };
 

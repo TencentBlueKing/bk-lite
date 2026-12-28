@@ -2,6 +2,7 @@ from django.db import models
 from django.db.models import JSONField
 
 from apps.core.models.time_info import TimeInfo
+from apps.core.operation_log import OperationAction, OperationOutcome
 
 
 class OperationLog(TimeInfo):
@@ -18,10 +19,10 @@ class OperationLog(TimeInfo):
     """
 
     # 动作类型选项
-    ACTION_CREATE = "create"
-    ACTION_UPDATE = "update"
-    ACTION_DELETE = "delete"
-    ACTION_EXECUTE = "execute"
+    ACTION_CREATE = OperationAction.CREATE
+    ACTION_UPDATE = OperationAction.UPDATE
+    ACTION_DELETE = OperationAction.DELETE
+    ACTION_EXECUTE = OperationAction.EXECUTE
 
     ACTION_CHOICES = [
         (ACTION_CREATE, "Create"),
@@ -30,10 +31,10 @@ class OperationLog(TimeInfo):
         (ACTION_EXECUTE, "Execute"),
     ]
 
-    OUTCOME_SUCCESS = "success"
-    OUTCOME_FAILURE = "failure"
-    OUTCOME_ACCEPTED = "accepted"
-    OUTCOME_UNRECORDED = ""
+    OUTCOME_SUCCESS = OperationOutcome.SUCCESS
+    OUTCOME_FAILURE = OperationOutcome.FAILURE
+    OUTCOME_ACCEPTED = OperationOutcome.ACCEPTED
+    OUTCOME_UNRECORDED = OperationOutcome.UNRECORDED
 
     OUTCOME_CHOICES = [
         (OUTCOME_SUCCESS, "Success"),

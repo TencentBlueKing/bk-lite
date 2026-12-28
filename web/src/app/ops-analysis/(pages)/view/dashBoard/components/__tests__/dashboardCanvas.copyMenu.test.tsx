@@ -94,6 +94,7 @@ const renderCanvas = (
     renderMode?: boolean;
     isFullscreen?: boolean;
     pdfExportPreparing?: boolean;
+    onOpenMerge?: (id: string) => void;
   } = {},
 ) => {
   const scrollRootRef = createRef<HTMLDivElement | null>();
@@ -125,6 +126,7 @@ const renderCanvas = (
       onRemoveGroup={vi.fn()}
       onDeleteEntireGroup={vi.fn()}
       onEditWidget={vi.fn()}
+      onOpenMerge={options.onOpenMerge}
       onCopyWidget={vi.fn()}
       onDeleteWidget={vi.fn()}
       renderMode={options.renderMode ?? true}
@@ -284,15 +286,19 @@ describe('DashboardCanvas copy menu', () => {
   });
 
   it('adds csv export to the edit menu outside render snapshots', async () => {
-    renderCanvas([dataWidget], { isEditMode: true, renderMode: false });
+    const onOpenMerge = vi.fn();
+    renderCanvas([dataWidget], { isEditMode: true, renderMode: false, onOpenMerge });
     await openMoreMenu();
     const items = await screen.findAllByRole('menuitem');
     expect(items.map((item) => item.textContent)).toEqual([
       'common.edit',
       'common.copy',
       'dashboard.exportCsv',
+      'dashboard.mergeWithChart',
       'common.delete',
     ]);
+    await userEvent.setup().click(screen.getByRole('menuitem', { name: 'dashboard.mergeWithChart' }));
+    expect(onOpenMerge).toHaveBeenCalledExactlyOnceWith('cpu');
   });
 
   it('omits 复制 on a builtin dashboard even if the ⋯ menu is open', async () => {
@@ -391,8 +397,11 @@ describe('Dashboard title link', () => {
 
     expect(link.querySelector('.anticon-export')).toBeTruthy();
     expect(link.querySelector('.anticon-share-alt')).toBeNull();
-    expect(link.className).toContain('w-0');
-    expect(link.className).toContain('group-hover:w-5');
+    expect(Array.from(link.classList)).toEqual(expect.arrayContaining([
+      'w-5', 'pointer-events-none', 'opacity-0',
+      'group-hover:pointer-events-auto', 'group-hover:opacity-100',
+      'group-focus-within:pointer-events-auto', 'group-focus-within:opacity-100',
+    ]));
     expect(link.getAttribute('data-export-hidden')).toBe('true');
     expect(link.className).toContain('no-drag');
     expect(title.className).toContain('truncate');
@@ -410,7 +419,8 @@ describe('Dashboard title link', () => {
     const header = link.closest('.widget-header') as HTMLElement;
 
     expect(link.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(link.className).toContain('-mr-2');
+    expect(link.classList.contains('w-5')).toBe(true);
+    expect(link.classList.contains('absolute')).toBe(false);
     expect(isLastIn(more, header)).toBe(true);
     expect(screen.queryByRole('button', { name: 'dashboard.exportCsv' })).toBeNull();
   });

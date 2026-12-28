@@ -8,6 +8,8 @@ import { createScreenDecorationItem, createScreenShapeItem } from '../../utils/s
 import { buildDefaultScreenViewSets } from '../../utils/viewport';
 import * as metrics from '../../utils/metrics';
 
+type WidgetProps = React.ComponentProps<typeof import('../screenWidgetRenderer').default>;
+const widgetProps = new Map<string, WidgetProps>();
 const widgetRenderCounts = new Map<string, number>();
 
 vi.mock('@/utils/i18n', () => ({
@@ -47,7 +49,9 @@ vi.mock('react-rnd', () => ({
 }));
 
 vi.mock('../screenWidgetRenderer', () => ({
-  default: ({ item, fitScale }: { item: { id: string }; fitScale?: number }) => {
+  default: (props: WidgetProps) => {
+    const { item, fitScale } = props;
+    widgetProps.set(item.id, props);
     widgetRenderCounts.set(item.id, (widgetRenderCounts.get(item.id) ?? 0) + 1);
     return <div data-testid={`widget-${item.id}`} data-fit-scale={fitScale} />;
   },
@@ -87,6 +91,7 @@ beforeAll(() => {
 afterEach(() => {
   cleanup();
   widgetRenderCounts.clear();
+  widgetProps.clear();
 });
 
 describe('ScreenCanvas item updates', () => {
@@ -121,6 +126,35 @@ describe('ScreenCanvas item updates', () => {
 
     expect(widgetRenderCounts.get(first.id)).toBeGreaterThan(firstBefore);
     expect(widgetRenderCounts.get(second.id)).toBe(secondBefore);
+  });
+
+  it('forwards query inputs and restricts topology writes to the editing canvas', () => {
+    const item = createScreenWidgetItem('single', []);
+    const viewSets = { ...buildDefaultScreenViewSets(), items: [item] };
+    const onTopologyLayoutChange = vi.fn();
+    const query = {
+      screenId: 'screen-A',
+      refreshVersion: 6,
+      refreshCause: 'filter' as const,
+      filterSearchVersion: 3,
+      namespaceSearchVersion: 2,
+      builtinNamespaceId: 41,
+      unifiedFilterValues: { color: 'red' },
+      dataSourceResolver: vi.fn(),
+    };
+    const props = { viewSets, ...query, onTopologyLayoutChange };
+    const view = render(<ScreenCanvas {...props} editMode />);
+    const widget = widgetProps.get(item.id);
+    expect(widget).toMatchObject({ ...query, layoutEditable: true });
+    widget?.onTopologyLayoutChange?.({ instUuids: ['a'] });
+    expect(onTopologyLayoutChange).toHaveBeenCalledWith(item.id, { instUuids: ['a'] });
+
+    view.rerender(<ScreenCanvas {...props} editMode shareMode />);
+    expect(widgetProps.get(item.id)?.layoutEditable).toBe(false);
+    expect(widgetProps.get(item.id)?.onTopologyLayoutChange).toBeUndefined();
+    view.rerender(<ScreenCanvas {...props} refreshVersion={7} />);
+    expect(widgetProps.get(item.id)?.refreshVersion).toBe(7);
+    expect(widgetProps.get(item.id)?.onTopologyLayoutChange).toBeUndefined();
   });
 
   it('does not pin a selected item above its real zIndex', () => {

@@ -15,7 +15,8 @@
  * 脱离用户手势上下文会被浏览器弹窗拦截（表现为「点击无反应/不弹出下载」）。
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Upload, Image, Button, message } from 'antd';
 import { UploadOutlined, PaperClipOutlined, DownloadOutlined } from '@ant-design/icons';
 import type { UploadFile, UploadProps } from 'antd';
@@ -93,17 +94,11 @@ const AuthedImage: React.FC<{
   apiRef.current = instanceApi;
   const [src, setSrc] = useState<string>('');
 
-  useEffect(() => {
-    let alive = true;
+  useCurrentEffect(({ guard }) => {
     apiRef.current
       .getFileUrl(fileId)
-      .then((r) => {
-        if (alive) setSrc(r?.url || '');
-      })
+      .then(guard((r) => { setSrc(r?.url || ''); }))
       .catch(() => undefined);
-    return () => {
-      alive = false;
-    };
   }, [fileId]);
 
   if (!src) {

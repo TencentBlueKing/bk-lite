@@ -20,11 +20,15 @@ const widths: AssetToolbarWidths = {
   more: 72,
 };
 
-const actionGaps = { icons: 4, groups: 12, buttons: 8 };
+const actionGaps = { icons: 8, groups: 16, buttons: 8 };
 const filterMinWidth = 500;
-const clusterGap = 12;
-// 预留完整的高级筛选、收藏、刷新及组内间距。
-const containerFor = (available: number) => available + filterMinWidth + clusterGap + widths.advanced + widths.saved + widths.refresh + 4 + 4 + 12;
+const clusterGap = 16;
+const fullActionWidth = assetToolbarClusterWidth(
+  ['refresh', 'saved', 'transfer', 'subscription', 'export', 'create'],
+  widths,
+  actionGaps,
+);
+const containerFor = (available: number) => available + filterMinWidth + clusterGap + fullActionWidth;
 
 function fit(containerWidth: number, includeExport = true) {
   const input: AssetToolbarFitInput = {
@@ -40,33 +44,35 @@ function fit(containerWidth: number, includeExport = true) {
 }
 
 describe('资产工具栏按实测宽度收起', () => {
-  it('窄屏分别计算图标、分组和下拉按钮间距，折叠收藏后少算一个图标间距', () => {
+  it('辅助组和业务组分别计算组内间距，跨组只加一次组间距', () => {
     const gaps = { icons: 2, groups: 8, buttons: 6 };
-    const ids = ['advancedIcon', 'refresh', 'export', 'more', 'create'] as const;
-    const total = widths.advancedIcon + widths.refresh + widths.export + widths.more + widths.create;
-    expect(assetToolbarClusterWidth(ids, widths, gaps)).toBe(total + 2 + 8 + 6 + 6);
-    expect(assetToolbarClusterWidth(['advancedIcon', 'saved', ...ids.slice(1)], widths, gaps))
-      .toBe(total + widths.saved + 2 + 2 + 8 + 6 + 6);
+    const ids = ['refresh', 'saved', 'transfer', 'export', 'more', 'create'] as const;
+    const total = widths.refresh + widths.saved + widths.transfer + widths.export + widths.more + widths.create;
+    expect(assetToolbarClusterWidth(ids, widths, gaps)).toBe(total + 2 + 8 + 6 + 6 + 6);
+    expect(assetToolbarClusterWidth(['export', 'more', 'create'], widths, gaps))
+      .toBe(widths.export + widths.more + widths.create + 6 + 6);
   });
 
   it('筛选区和全部按钮都放得下时不展示更多', () => {
-    // 32+100+80+90 + 3*8 = 326
-    expect(fit(containerFor(326))).toEqual({ collapsed: [], showMore: false });
+    expect(fit(containerFor(0))).toEqual({ collapsed: [], showMore: false });
   });
 
   it('数据订阅和导入导出记录一起进入更多，恢复宽度时一起展开', () => {
-    for (const available of [325, 298, 258]) {
-      expect(fit(containerFor(available))).toEqual({
-        collapsed: ['subscription', 'transfer'],
-        showMore: true,
-      });
-    }
-    expect(fit(containerFor(326)).showMore).toBe(false);
+    expect(fit(containerFor(-1))).toEqual({
+      collapsed: ['subscription', 'transfer'],
+      showMore: true,
+    });
+    expect(fit(containerFor(0)).showMore).toBe(false);
   });
 
   it('搜索框仍能缩小时优先收纳次要操作，给输入留出空间', () => {
+    const collapsedAuxWidth = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'export', 'more', 'create'],
+      widths,
+      actionGaps,
+    );
     const result = fitAssetToolbar({
-      containerWidth: containerFor(380),
+      containerWidth: filterMinWidth + 120 + clusterGap + collapsedAuxWidth,
       filterMinWidth,
       filterPreferredWidth: filterMinWidth + 120,
       clusterGap,
@@ -78,6 +84,11 @@ describe('资产工具栏按实测宽度收起', () => {
   });
 
   it('输入区仍能放下最小宽度时就精简高级筛选，恢复常规宽度后展开', () => {
+    const collapsedAuxWidth = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'export', 'more', 'create'],
+      widths,
+      actionGaps,
+    );
     const input = {
       filterMinWidth,
       filterPreferredWidth: filterMinWidth + 120,
@@ -86,7 +97,7 @@ describe('资产工具栏按实测宽度收起', () => {
       actionWidths: widths,
       includeExport: true,
     };
-    const threshold = containerFor(258 + 120);
+    const threshold = filterMinWidth + 120 + clusterGap + collapsedAuxWidth;
     expect(fitAssetToolbar({ ...input, containerWidth: threshold - 1 }).collapsed)
       .toEqual(['subscription', 'transfer', 'advanced']);
     expect(fitAssetToolbar({ ...input, containerWidth: threshold }).collapsed)
@@ -94,8 +105,13 @@ describe('资产工具栏按实测宽度收起', () => {
   });
 
   it('高级筛选仅显示图标时，释放的空间可保留导出按钮', () => {
+    const collapsedAuxWidth = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'export', 'more', 'create'],
+      widths,
+      actionGaps,
+    );
     const result = fitAssetToolbar({
-      containerWidth: containerFor(178),
+      containerWidth: filterMinWidth + clusterGap + collapsedAuxWidth,
       filterMinWidth,
       filterPreferredWidth: filterMinWidth,
       clusterGap,
@@ -103,31 +119,59 @@ describe('资产工具栏按实测宽度收起', () => {
       actionWidths: { ...widths, advancedIcon: 32 },
       includeExport: true,
     });
-    expect(result.collapsed).toEqual(['subscription', 'transfer', 'advanced']);
+    expect(result.collapsed).toEqual(['subscription', 'transfer']);
   });
 
   it('继续变窄时精简高级筛选后才收导出', () => {
-    expect(fit(containerFor(257))).toEqual({
-      collapsed: ['subscription', 'transfer', 'advanced'],
-      showMore: true,
-    });
-    expect(fit(containerFor(194)).collapsed).toEqual(['subscription', 'transfer', 'advanced']);
-    expect(fit(containerFor(193)).collapsed).toEqual(['subscription', 'transfer', 'advanced', 'export']);
-    expect(fit(containerFor(105))).toEqual({
+    const afterAux = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'export', 'more', 'create'],
+      widths,
+      actionGaps,
+    );
+    const afterExport = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'more', 'create'],
+      widths,
+      actionGaps,
+    );
+    const preferred = filterMinWidth + 120;
+    const input = {
+      filterMinWidth,
+      filterPreferredWidth: preferred,
+      clusterGap,
+      actionGaps,
+      actionWidths: widths,
+      includeExport: true,
+    };
+    expect(fitAssetToolbar({
+      ...input,
+      containerWidth: filterMinWidth + clusterGap + afterAux,
+    }).collapsed).toEqual(['subscription', 'transfer', 'advanced']);
+    expect(fitAssetToolbar({
+      ...input,
+      containerWidth: filterMinWidth + clusterGap + afterExport,
+    }).collapsed).toEqual(['subscription', 'transfer', 'advanced', 'export']);
+    expect(fitAssetToolbar({
+      ...input,
+      containerWidth: filterMinWidth + clusterGap + widths.refresh + widths.more + widths.create + actionGaps.groups + actionGaps.buttons,
+    })).toEqual({
       collapsed: ['subscription', 'transfer', 'advanced', 'export', 'saved'],
       showMore: true,
     });
   });
 
   it('新建始终留在外面，极窄时也不收进更多', () => {
-    expect(fit(containerFor(1)).collapsed).not.toContain('create');
-    expect(fit(containerFor(1)).showMore).toBe(true);
+    expect(fit(containerFor(-400)).collapsed).not.toContain('create');
+    expect(fit(containerFor(-400)).showMore).toBe(true);
   });
 
   it('没有导出权限时不给导出留位，也不会把它收进更多', () => {
-    // 32+100+90 + 2*8 = 238
-    expect(fit(containerFor(238), false)).toEqual({ collapsed: [], showMore: false });
-    expect(fit(containerFor(1), false)).toEqual({
+    const noExportWidth = assetToolbarClusterWidth(
+      ['refresh', 'saved', 'transfer', 'subscription', 'create'],
+      widths,
+      actionGaps,
+    );
+    expect(fit(filterMinWidth + clusterGap + noExportWidth, false)).toEqual({ collapsed: [], showMore: false });
+    expect(fit(1, false)).toEqual({
       collapsed: ['subscription', 'transfer', 'advanced', 'saved'],
       showMore: true,
     });

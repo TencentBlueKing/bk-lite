@@ -3,6 +3,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { TopologyNodeData } from '@/app/ops-analysis/types/topology';
+import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';
 
 const testState = vi.hoisted(() => ({
@@ -81,7 +82,8 @@ vi.mock('../../utils/registerNode', () => ({
   updateNodeAttributes: vi.fn(),
 }));
 
-import { updateNodeAttributes } from '../../utils/registerNode';
+import { createNodeByType, updateNodeAttributes } from '../../utils/registerNode';
+import { useNodeRequests } from '../useNodeRequests';
 import { useGraphData } from '../useGraphData';
 import { useGraphNodeOperations } from '../useGraphNodeOperations';
 
@@ -121,6 +123,76 @@ afterEach(() => {
   testState.fetchCompareData.mockReset();
   testState.getSourceDataByApiId.mockReset();
   vi.mocked(updateNodeAttributes).mockReset();
+  vi.mocked(createNodeByType).mockReset();
+});
+
+describe('topology node requests', () => {
+  it('keeps the newer request cancelable when the old one finishes and separates node types', async () => {
+    const { result, unmount } = renderHook(() => ({
+      chart: useNodeRequests(),
+      single: useNodeRequests(),
+    }));
+    const { chart, single } = result.current;
+    const first = chart.beginNodeRequest('a', false)!;
+    const second = chart.beginNodeRequest('a', false)!;
+    const other = single.beginNodeRequest('a', false)!;
+    expect(first.signal.aborted).toBe(true);
+    first.finish();
+    expect(second.isCurrent()).toBe(true);
+    expect(chart.beginNodeRequest('a', true)).toBeNull();
+    chart.abortInflightRequests();
+    expect(second.signal.aborted).toBe(true);
+    expect(second.isCurrent()).toBe(false);
+    expect(other.signal.aborted).toBe(false);
+    second.finish();
+    unmount();
+    await Promise.resolve();
+    expect(other.signal.aborted).toBe(true);
+    other.finish();
+  });
+});
+
+describe('topology node refresh', () => {
+  it('adds the chart at the confirmed drop position without querying before filter sync', async () => {
+    const graph = { addNode: vi.fn(() => ({ id: 'chart-1' })) };
+    const { result } = renderHook(() => useGraphNodeOperations({
+      graphInstance: graph as never, state: { editingNodeData: null } as never, handleSave: vi.fn(),
+    }));
+    const position = { x: 123, y: 456 };
+    const added = await result.current.handleAddChartNode({ name: 'cpu', ...chartValueConfig }, position);
+    expect(added?.nodeId).toBe('chart-1');
+    expect(createNodeByType).toHaveBeenCalledWith(expect.objectContaining({ position, type: 'chart' }));
+    expect(testState.fetchWidgetData).not.toHaveBeenCalled();
+  });
+
+  it('refreshes single values before charts and only uses their catalog after initialization', async () => {
+    const single = createFakeNode({ ...singleValueNode });
+    const chart = { ...createFakeNode({ type: 'chart', valueConfig: chartValueConfig }), id: 'chart-1' };
+    const graph = {
+      ...createFakeGraph({ 'sv-1': single, 'chart-1': chart }),
+      getNodes: () => [chart, single],
+    };
+    const dataSource = { id: 7, name: 'test', params: [] } as DatasourceItem;
+    const query = { definitions: [], dataSources: [dataSource], appliedValues: {}, namespaceId: 11 };
+    testState.fetchCompareData.mockResolvedValue({ currentData: { cpu: 42 } });
+    testState.fetchWidgetData.mockResolvedValue([{ cpu: 42 }]);
+    const { result } = renderHook(() => useGraphNodeOperations({
+      graphInstance: graph as never, state: {} as never, handleSave: vi.fn(),
+    }));
+    await act(async () => result.current.refreshDataNodes({ ...query, phase: 'initial' }));
+    expect(testState.fetchCompareData).toHaveBeenCalledBefore(testState.fetchWidgetData);
+    expect(testState.fetchCompareData.mock.calls[0][0].dataSource).toEqual({ params: [] });
+    expect(testState.fetchWidgetData.mock.calls[0][0].dataSource).toBe(dataSource);
+
+    await act(async () => result.current.refreshDataNodes({
+      ...query,
+      phase: 'refresh',
+      shouldRefreshNode: (node) => node.type === 'single-value',
+    }));
+    expect(testState.fetchWidgetData).toHaveBeenCalledTimes(1);
+    expect(testState.fetchCompareData.mock.calls[1][0].dataSource).toBe(dataSource);
+    expect(testState.fetchCompareData.mock.calls[1][0].extraParams).toEqual({ namespace_id: 11 });
+  });
 });
 
 describe('topology chart node owner requests', () => {

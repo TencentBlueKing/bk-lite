@@ -1,13 +1,13 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
-import { ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { ReloadOutlined } from '@ant-design/icons';
 import {
   Alert,
   Button,
   Drawer,
-  Input,
   Radio,
   Select,
   Space,
@@ -17,6 +17,7 @@ import {
   type TableColumnsType,
 } from 'antd';
 import FilterToolbar from '@/components/filter-toolbar';
+import KeywordSearch from '@/components/keyword-search';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useApmApi from '@/app/apm/api';
 import ApmDataTable, { APM_TABLE_COLUMN_WIDTHS } from '@/app/apm/components/apm-data-table';
@@ -210,13 +211,12 @@ export default function ApmEndpointsPage() {
     load();
   }, [load]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!selected) {
       setSampleTraces([]);
       setEndpointRed(null);
       return;
     }
-    let active = true;
     setSamplesLoading(true);
     const endedAt = new Date();
     const startedAt = new Date(endedAt.getTime() - RANGE_MS[timeRange]);
@@ -228,33 +228,21 @@ export default function ApmEndpointsPage() {
       started_at: startedAt.toISOString(),
       ended_at: endedAt.toISOString(),
       limit: 20,
-    }).then((page) => {
-      if (!active) return;
+    }).then(guard((page) => {
       const matched = page.items.filter((item) => (
         item.root_span_name === selected.endpoint
         || item.root_span_name.includes(selected.route)
       ));
       setSampleTraces(matched.length ? matched : page.items.slice(0, 8));
-    }).catch(() => {
-      if (active) setSampleTraces([]);
-    });
+    })).catch(guard(() => { setSampleTraces([]); }));
     const redRequest = getServiceRed(
       selected.serviceId,
       selected.environment,
       startedAt.toISOString(),
       endedAt.toISOString(),
       selected.endpoint,
-    ).then((red) => {
-      if (active) setEndpointRed(red);
-    }).catch(() => {
-      if (active) setEndpointRed(null);
-    });
-    void Promise.all([tracesRequest, redRequest]).finally(() => {
-      if (active) setSamplesLoading(false);
-    });
-    return () => {
-      active = false;
-    };
+    ).then(guard((red) => { setEndpointRed(red); })).catch(guard(() => { setEndpointRed(null); }));
+    void Promise.all([tracesRequest, redRequest]).finally(guard(() => { setSamplesLoading(false); }));
   }, [getServiceRed, getTraces, selected, timeRange]);
 
   const environmentOptions = useMemo(() => Array.from(new Set(
@@ -386,12 +374,11 @@ export default function ApmEndpointsPage() {
         <ApmSurface>
           <div className="flex flex-col gap-4">
             <FilterToolbar align="start" spacing="flush" className="w-full" contentClassName="w-full">
-              <Input
+              <KeywordSearch
+                live
                 allowClear
-                aria-label={t('apm.explore.searchEndpoint', '搜索路径模板或服务')}
-                className="w-full sm:w-72"
+                className="w-60"
                 placeholder={t('apm.explore.searchEndpointPlaceholder', '搜索路径模板 / 服务')}
-                prefix={<SearchOutlined aria-hidden="true" />}
                 value={keyword}
                 onChange={(event) => { setKeyword(event.target.value); setPage(1); }}
               />

@@ -1,3 +1,10 @@
+import { limitSparklinePoints } from '@/utils/chartSeries';
+import {
+  formatWithThousands,
+  splitValueAndUnit,
+  toAlphaColor,
+  UNIT_FONT_SCALE,
+} from '@/app/ops-analysis/utils/singleValuePresentation';
 import React, {
   useEffect,
   useLayoutEffect,
@@ -24,13 +31,10 @@ import {
 } from '@/app/ops-analysis/utils/chartTheme';
 import {
   extractComparableValue,
-  getChangePercent,
+  formatPeriodCompare,
+  resolveScalarInput,
   toComparableNumber,
 } from '@/app/ops-analysis/utils/compareQuery';
-import {
-  readScalarCalc,
-  reduceScalarRecords,
-} from '@/app/ops-analysis/utils/scalarReduction';
 import { getValueByPath } from '@/app/ops-analysis/utils/objectPath';
 import { buildFallbackSparkline } from '@/app/ops-analysis/utils/singleValueSparkline';
 import { resolveSingleDescriptionText } from '@/app/ops-analysis/utils/singleDescription';
@@ -45,99 +49,20 @@ import OpsAnalysisMetricValue, {
 } from '@/app/ops-analysis/components/ops-analysis-metric-value';
 import { useWidgetDataLink } from '@/app/ops-analysis/components/interactionTitleIcon';
 import DataLinkHoverMark from '@/app/ops-analysis/components/dataLinkHoverMark';
-import { buildInteractionPoints } from '@/app/ops-analysis/utils/interactionPoints';
+import { scalarLinkPoint } from '@/app/ops-analysis/utils/interactionPoints';
 import WidgetState from '@/app/ops-analysis/components/widget-state';
 import { useWidgetViewport } from '@/app/ops-analysis/components/widget-viewport';
 import {
   scaleScreenMetric,
   scaleScreenMetricFloat,
 } from './shared/screenMetrics';
-import { getModelIconUrl } from '@/app/cmdb/utils/modelIcon';
+import { getModelIconUrl } from '@/components/model-icons/catalog';
 import {
   readSingleValueStyle,
   resolveSingleValueIconBox,
   resolveSingleValueIconSrc,
   type SingleValueContentAlign,
 } from '@/app/ops-analysis/utils/singleValueStyle';
-
-const MAX_SPARKLINE_POINTS = 24;
-const UNIT_FONT_SCALE = 0.48;
-
-const toAlphaColor = (color: string, alpha: number) => {
-  const normalized = color.trim();
-
-  if (normalized.startsWith('#')) {
-    let hex = normalized.slice(1);
-    if (hex.length === 3) {
-      hex = hex
-        .split('')
-        .map((char) => char + char)
-        .join('');
-    }
-    if (hex.length !== 6) {
-      return color;
-    }
-
-    const red = parseInt(hex.slice(0, 2), 16);
-    const green = parseInt(hex.slice(2, 4), 16);
-    const blue = parseInt(hex.slice(4, 6), 16);
-    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
-  }
-
-  const rgbMatch = normalized.match(/^rgba?\(([^)]+)\)$/i);
-  if (!rgbMatch) {
-    return color;
-  }
-
-  const [red = '0', green = '0', blue = '0'] = rgbMatch[1]
-    .split(',')
-    .map((part) => part.trim());
-  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
-};
-
-const limitSparklinePoints = (
-  values: number[],
-  maxPoints = MAX_SPARKLINE_POINTS,
-) => {
-  if (values.length <= maxPoints) return values;
-  if (maxPoints <= 2) return [values[0], values[values.length - 1]];
-
-  const lastIndex = values.length - 1;
-  const middleCount = maxPoints - 2;
-  const step = lastIndex / (middleCount + 1);
-  const sampled = [values[0]];
-
-  for (let i = 1; i <= middleCount; i += 1) {
-    sampled.push(values[Math.round(step * i)]);
-  }
-
-  sampled.push(values[lastIndex]);
-  return sampled;
-};
-
-const splitValueAndUnit = (value: string) => {
-  const normalizedValue = value.trim();
-  const match = normalizedValue.match(
-    /^([+-]?(?:(?:\d{1,3}(?:,\d{3})+)|\d+)(?:\.\d+)?|[+-]?\.\d+)(.*)$/,
-  );
-
-  if (!match) {
-    return { main: normalizedValue || '--', unit: '' };
-  }
-
-  return {
-    main: match[1],
-    unit: match[2].trim(),
-  };
-};
-
-const formatWithThousands = (value: string | number | null): string => {
-  if (value === null) return '--';
-  const strVal = String(value);
-  const parts = strVal.split('.');
-  const intPart = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
-  return parts.length > 1 ? `${intPart}.${parts[1]}` : intPart;
-};
 
 const extractSparklineValues = (
   data: unknown,
@@ -181,6 +106,20 @@ interface ComSingleProps {
   onReady?: (ready: boolean) => void;
 }
 
+const observeSize = (element: HTMLElement, measure: () => void) => {
+  let frameId = 0;
+  measure();
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frameId);
+    frameId = requestAnimationFrame(measure);
+  });
+  observer.observe(element);
+  return () => {
+    cancelAnimationFrame(frameId);
+    observer.disconnect();
+  };
+};
+
 const ComSingle: React.FC<ComSingleProps> = ({
   rawData,
   baselineData,
@@ -203,33 +142,19 @@ const ComSingle: React.FC<ComSingleProps> = ({
   const [iconMeasure, setIconMeasure] = useState({ src: '', aspect: 1 });
 
   const selectedField = config?.selectedFields?.[0];
-  const scalarCalc = readScalarCalc(config?.scalarCalc);
-  const reduction = scalarCalc ? reduceScalarRecords(rawData, scalarCalc) : null;
-  const baselineReduction = scalarCalc ? reduceScalarRecords(baselineData, scalarCalc) : null;
+  const { rawValue, reduction } = resolveScalarInput(rawData, config);
+  const { rawValue: baselineRawValue } = resolveScalarInput(baselineData, config);
   const { active: dataLinkActive, openPoint, hoverHint } = useWidgetDataLink(config);
   const singlePoint = useMemo(
-    () => buildInteractionPoints('single', rawData, config)[0],
-    [config, rawData],
+    () => scalarLinkPoint(rawData, rawValue, selectedField),
+    [rawData, rawValue, selectedField],
   );
-  const rawValue = reduction
-    ? (reduction.status === 'value' ? reduction.value : null)
-    : extractComparableValue(rawData, selectedField);
   const descriptionText = resolveSingleDescriptionText(
     rawData,
     config?.descriptionField,
   );
-  const baselineRawValue = baselineReduction
-    ? (baselineReduction.status === 'value' ? baselineReduction.value : null)
-    : extractComparableValue(baselineData, selectedField);
   const numericValue = toComparableNumber(rawValue);
   const baselineNumericValue = toComparableNumber(baselineRawValue);
-  const changePercent = config?.compare
-    ? getChangePercent(toComparableNumber(rawValue), baselineNumericValue)
-    : null;
-  const currentNumericValue = toComparableNumber(rawValue);
-  const changeValue = config?.compare && currentNumericValue !== null && baselineNumericValue !== null
-    ? currentNumericValue - baselineNumericValue
-    : null;
 
   const thresholds: ThresholdColorConfig[] =
     config?.thresholdColors ?? DEFAULT_THRESHOLD_COLORS;
@@ -276,7 +201,7 @@ const ComSingle: React.FC<ComSingleProps> = ({
       sourceSparklineData,
     ],
   );
-  const sparklineAvailable =
+  const showSparkline =
     Boolean(config?.compare) && sparklineData.length > 1;
   const displayText = formatWithThousands(displayValue);
   const { main: displayMainValue, unit: displayUnit } = useMemo(
@@ -292,53 +217,26 @@ const ComSingle: React.FC<ComSingleProps> = ({
 
   useLayoutEffect(() => {
     const contentArea = contentAreaRef.current;
-    if (!contentArea) {
-      return;
-    }
+    if (!contentArea) return;
 
-    let frameId = 0;
-
-    const updateContentAreaHeight = () => {
-      setContentAreaHeight((prev) =>
-        prev === contentArea.clientHeight ? prev : contentArea.clientHeight,
-      );
-    };
-
-    updateContentAreaHeight();
-
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(updateContentAreaHeight);
-    });
-
-    observer.observe(contentArea);
-
-    return () => {
-      cancelAnimationFrame(frameId);
-      observer.disconnect();
-    };
+    return observeSize(contentArea, () => setContentAreaHeight(contentArea.clientHeight));
   }, [isDataReady, loading]);
 
   // 值映射：命中时覆盖展示文本与颜色（优先于数值/阈值色）
   const valueMappingResult = applyValueMapping(rawValue, config?.valueMappings);
   const metricColor =
     valueMappingResult?.color || color || chartTheme.singleValueColor;
-  const compareUnitLabel =
-    valueMappingResult?.text !== undefined ? '' : displayUnit || unitText;
-  const compareAmount = config?.compareMode === 'value' ? changeValue : changePercent;
-  const compareTextColor =
-    compareAmount === null
-      ? chartTheme.singleValueMetaColor
-      : compareAmount > 0
-        ? '#ff4d4f'
-        : compareAmount < 0
-          ? '#52c41a'
-          : chartTheme.singleValueMetaColor;
-  const compareDisplayText =
-    compareAmount === null
-      ? '--'
-      : `${compareAmount > 0 ? '↑' : compareAmount < 0 ? '↓' : ''}${Math.abs(compareAmount).toFixed(config?.compareMode === 'value' ? (config.decimalPlaces ?? 0) : 1)}${config?.compareMode === 'value' ? compareUnitLabel : '%'}`;
-  const showSparkline = sparklineAvailable;
+  const unitLabel = valueMappingResult?.text !== undefined ? '' : displayUnit || unitText;
+  const { text: compareDisplayText, tone } = formatPeriodCompare({
+    current: config?.compare ? numericValue : null,
+    baseline: baselineNumericValue,
+    compareMode: config?.compareMode,
+    decimalPlaces: config?.decimalPlaces,
+    unitLabel,
+  });
+  const compareTextColor = tone === 'up'
+    ? '#ff4d4f'
+    : tone === 'down' ? '#52c41a' : chartTheme.singleValueMetaColor;
   const sparklineHeight = showSparkline
     ? scaleScreenMetric(28, screenRenderContext) +
       scaleScreenMetric(6, screenRenderContext)
@@ -366,7 +264,6 @@ const ComSingle: React.FC<ComSingleProps> = ({
     valueMappingResult?.text !== undefined
       ? valueMappingResult.text
       : displayMainValue;
-  const unitLabel = compareUnitLabel;
   const sparklineLineColor = useMemo(
     () => ({
       type: 'linear' as const,
@@ -471,26 +368,11 @@ const ComSingle: React.FC<ComSingleProps> = ({
     const row = iconRowRef.current;
     if (!row) return undefined;
 
-    let frameId = 0;
-    const updateIconBox = () => {
-      const nextRow = row.clientWidth;
-      const nextHeight = row.clientHeight;
-      const nextText = textMeasureRef.current?.offsetWidth ?? 0;
-      setIconRowWidth((prev) => (prev === nextRow ? prev : nextRow));
-      setIconRowHeight((prev) => (prev === nextHeight ? prev : nextHeight));
-      setValueTextWidth((prev) => (prev === nextText ? prev : nextText));
-    };
-
-    updateIconBox();
-    const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frameId);
-      frameId = requestAnimationFrame(updateIconBox);
+    return observeSize(row, () => {
+      setIconRowWidth(row.clientWidth);
+      setIconRowHeight(row.clientHeight);
+      setValueTextWidth(textMeasureRef.current?.offsetWidth ?? 0);
     });
-    observer.observe(row);
-    return () => {
-      cancelAnimationFrame(frameId);
-      observer.disconnect();
-    };
   }, [isDataReady, loading, shownMainValue, iconFontSize, unitLabel]);
 
   const sparklineOption = useMemo(

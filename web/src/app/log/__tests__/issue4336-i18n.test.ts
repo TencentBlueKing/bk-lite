@@ -29,7 +29,6 @@ const keys = [
   'log.analysis.unknownComponent',
   'log.analysis.comparedWithPrevious',
   'log.analysis.total',
-  'common.searchPlaceHolder',
 ];
 
 function readSource(relativePath: string): string {
@@ -45,8 +44,6 @@ describe('log issue 4336 confirmed copy', () => {
     }
     expect(zhMessages['log.analysis.total']).toBe('总数');
     expect(enMessages['log.analysis.total']).toBe('Total');
-    expect(zhMessages['common.searchPlaceHolder']).toBe('搜索...');
-    expect(enMessages['common.searchPlaceHolder']).toBe('Search...');
   });
 
   it('formats the unknown component label with the chart type', () => {
@@ -72,7 +69,7 @@ describe('log issue 4336 confirmed copy', () => {
     expect(sources[0]).toContain("t('log.analysis.unknownComponent'");
     expect(sources[1]).toContain("t('log.analysis.comparedWithPrevious'");
     expect(sources[2]).toContain("t('log.analysis.total'");
-    expect(sources[3]).toContain("t('common.searchPlaceHolder'");
+    expect(sources[3]).toContain("t('common.search')");
     expect(sources[4]).toContain("t('log.analysis.total'");
     expect(sources[5]).toContain("t('log.analysis.comparedWithPrevious'");
     for (const source of sources) {

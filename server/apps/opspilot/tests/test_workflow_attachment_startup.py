@@ -7,11 +7,10 @@ import pytest
 from urllib3.exceptions import MaxRetryError, NewConnectionError
 
 from apps.opspilot.models import WorkflowAttachmentAsset
-from apps.opspilot.services.attachment_theme import inline_text
+from apps.opspilot.services.attachment_document import inline_text, iter_markdown_blocks
 from apps.opspilot.services.workflow_attachment_service import (
     MINIO_CONNECTION_FAILURE_MESSAGE,
     _is_minio_connection_error,
-    _iter_markdown_blocks,
     _minio_http_pool,
     build_attachment_bytes,
     create_workflow_attachment_asset,
@@ -42,13 +41,11 @@ def test_nats_api_does_not_import_chat_flow_factory_at_module_level():
 def test_workflow_attachment_service_defers_docx_and_reportlab():
     names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "workflow_attachment_service.py")
     theme_names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "attachment_theme.py")
-    assert "docx" not in names
-    assert "openpyxl" not in names
-    assert "pptx" not in names
-    assert "docx" not in theme_names
-    assert "openpyxl" not in theme_names
-    assert "playwright" not in theme_names
-    assert not any(name == "reportlab" or name.startswith("reportlab.") for name in names | theme_names)
+    document_names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "attachment_document.py")
+    slide_names = _top_level_imported_modules(_OPSPILOT_ROOT / "services" / "attachment_slides.py")
+    for module in names | theme_names | document_names | slide_names:
+        assert module not in {"apps.opspilot.services.attachment_docx", "apps.opspilot.services.attachment_pptx"}
+        assert module.split(".")[0] not in {"docx", "openpyxl", "pptx", "playwright", "reportlab"}
 
 
 def test_build_attachment_bytes_md_keeps_utf8():
@@ -149,6 +146,9 @@ def test_refresh_attachment_download_urls_resigns_expired_history_link(monkeypat
     from apps.opspilot.models import WorkflowAttachmentAsset
     from apps.opspilot.services import workflow_attachment_service as attachment_service
 
+    from django.core.files.storage import InMemoryStorage
+
+    monkeypatch.setattr(WorkflowAttachmentAsset._meta.get_field("file"), "storage", InMemoryStorage())
     asset = WorkflowAttachmentAsset.objects.create(
         execution_id="exec-history",
         attachment_id="att-history",
@@ -186,7 +186,7 @@ def _plain_block(block):
 
 
 def test_markdown_paragraph_stops_before_list_or_rule_without_blank_line():
-    blocks = [_plain_block(block) for block in _iter_markdown_blocks("介绍\n- 项\n1. 序号\n---\n结尾")]
+    blocks = [_plain_block(block) for block in iter_markdown_blocks("介绍\n- 项\n1. 序号\n---\n结尾")]
     assert blocks == [
         ("paragraph", "介绍"),
         ("ul", ["项"]),
@@ -194,7 +194,7 @@ def test_markdown_paragraph_stops_before_list_or_rule_without_blank_line():
         ("hr",),
         ("paragraph", "结尾"),
     ]
-    assert _plain_block(next(_iter_markdown_blocks("介绍\n继续"))) == ("paragraph", "介绍 继续")
+    assert _plain_block(next(iter_markdown_blocks("介绍\n继续"))) == ("paragraph", "介绍 继续")
 
 
 def test_build_attachment_bytes_pptx_splits_each_h1_into_a_slide():
@@ -417,6 +417,32 @@ def test_build_attachment_bytes_pptx_keeps_table_intro_on_the_table_slide():
     assert "•" not in text
     tables = [shape.table for shape in deck.slides[1].shapes if shape.has_table]
     assert tables[0].cell(1, 0).text == "SEED-AC-01"
+
+
+def test_slide_pages_repeat_header_but_keep_intro_only_on_first_table():
+    from apps.opspilot.services.attachment_slides import plan_slides
+
+    content = "# 汇总\n\n## 告警\n\n共九条\n\n| 项目 | 值 |\n| --- | --- |\n"
+    content += "\n".join(f"| 主机 | {n} |" for n in range(9))
+    cover, first, last = plan_slides(content, "汇总")
+    assert cover.role == "cover"
+    assert [inline_text(line) for line in first.lines] == ["共九条"]
+    assert last.lines == []
+    assert first.header and last.header
+    assert first.table[0] == last.table[0] == ["项目", "值"]
+    assert len(first.table) == 8
+    assert last.table[1:] == [["主机", "7"], ["主机", "8"]]
+
+
+def test_slide_pipe_tables_require_two_rows_of_the_same_width():
+    from apps.opspilot.services.attachment_slides import plan_slides
+
+    slides = plan_slides("# 汇总\n\n## 表\n甲|乙|丙\n\nA|B|C|D\n\n1|2|3|4\n\n末|尾|行", "汇总")
+    _, table, text = slides
+    assert not table.header
+    assert [inline_text(line) for line in table.lines] == ["甲 | 乙 | 丙"]
+    assert table.table == [["A", "B", "C", "D"], ["1", "2", "3", "4"]]
+    assert [inline_text(line) for line in text.lines] == ["末 | 尾 | 行"]
 
 
 def test_build_attachment_bytes_pptx_keeps_prose_beside_metric_cards():

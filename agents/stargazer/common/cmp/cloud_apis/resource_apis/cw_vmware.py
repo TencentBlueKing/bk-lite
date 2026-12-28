@@ -16,6 +16,89 @@ from pyVim.connect import SmartConnect
 from pyVmomi import vim
 
 
+_METRIC_COUNTERS = {
+    "cpu_usage_average": "cpu.usage.average",
+    "cpu_usagemhz_average": "cpu.usagemhz.average",
+    "mem_usage_average": "mem.usage.average",
+    "mem_consumed_average": "mem.consumed.average",
+    # "disk_used_average": "disk.used.average", #磁盘使用率,需要单独计算,暂不支持
+    "disk_read_average": "disk.read.average",
+    "disk_write_average": "disk.write.average",
+    "disk_numberRead_summation": "disk.numberRead.summation",
+    "disk_numberWrite_summation": "disk.numberWrite.summation",
+    "disk_io_usage": "disk.usage.average",
+    "net_bytesRx_average": "net.bytesRx.average",
+    "net_bytesTx_average": "net.bytesTx.average",
+    "disk_used_latest": "disk.used.latest",
+    "disk_capacity_latest": "disk.capacity.latest",
+    # 添加 VC 指标
+    "disk_usage_percent": "disk.usage.average",
+    "disk_free_space": "disk.free.average",
+    "memory_usage_percent": "mem.usage.average",
+    "memory_free_amount": "mem.freesize.average",
+    "cpu_usage_percent": "cpu.usage.average",
+    # 添加 ESXI Datastore 指标
+    "datastore_io_read_latency": "datastore.totalReadLatency.average",
+    "datastore_io_write_latency": "datastore.totalWriteLatency.average",
+    "datastore_iops_read": "datastore.numberReadAveraged.average",
+    "datastore_iops_write": "datastore.numberWriteAveraged.average",
+    "datastore_throughput_read": "datastore.read.average",
+    "datastore_throughput_write": "datastore.write.average",
+    "net_usage_average": "net.usage.average",
+    # 添加虚拟机磁盘指标
+    "disk_io_read_latency": "virtualDisk.totalReadLatency.average",
+    "disk_io_write_latency": "virtualDisk.totalWriteLatency.average",
+}
+
+_CPU_MEMORY = ("cpu_usage_average", "cpu_usagemhz_average", "mem_usage_average", "mem_consumed_average")
+_DISK_NETWORK = (
+    "disk_read_average",
+    "disk_write_average",
+    "net_bytesRx_average",
+    "net_bytesTx.average",
+    "disk_numberRead_summation",
+    "disk_numberWrite_summation",
+)
+_SNAPSHOTS = ("snapshot_storage_bytes", "oldest_snapshot_age_seconds", "snapshot_count")
+_DATASTORE_LATENCY = ("datastore_io_read_latency", "datastore_io_write_latency")
+_VC_METRICS = ("disk_usage_percent", "disk_free_space", "memory_usage_percent", "memory_free_amount", "cpu_usage_percent")
+
+_DEFAULT_METRICS = {
+    "esxi": (
+        *_CPU_MEMORY,
+        *_DISK_NETWORK,
+        *_DATASTORE_LATENCY,
+        "datastore_iops_read",
+        "datastore_iops_write",
+        "datastore_throughput_read",
+        "datastore_throughput_write",
+        "net_usage_average",
+        "boot_time",
+        "uptime_seconds",
+    ),
+    "vm": (
+        *_CPU_MEMORY,
+        "disk_used_average",
+        *_DISK_NETWORK,
+        "disk_io_usage",
+        "power_state",
+        "tools_status",
+        "disk_io_read_latency",
+        "disk_io_write_latency",
+        *_SNAPSHOTS,
+    ),
+    "datastore": ("disk_used_average", "disk_free_average", "store_accessible", *_DATASTORE_LATENCY),
+    "vc": _VC_METRICS,
+}
+
+_SPECIAL_METRICS = {
+    "vm": frozenset(("power_state", "tools_status", "disk_used_average", *_SNAPSHOTS)),
+    "datastore": frozenset(("store_accessible", "disk_used_average", "disk_free_average")),
+    "esxi": frozenset(("cpu_usage_average", "boot_time", "uptime_seconds")),
+    "vc": frozenset(_VC_METRICS),
+}
+
+
 class CwVmware(object):
     def __init__(self, account, password, region, host="", **kwargs):
         self.account = account
@@ -500,40 +583,7 @@ class Vmware(PrivateCloudManage):
             return {"result": False, "message": str(e)}
 
     def get_metric_counter(self, metric):
-        metric_mapping = {
-            "cpu_usage_average": "cpu.usage.average",
-            "cpu_usagemhz_average": "cpu.usagemhz.average",
-            "mem_usage_average": "mem.usage.average",
-            "mem_consumed_average": "mem.consumed.average",
-            # "disk_used_average": "disk.used.average", #磁盘使用率,需要单独计算,暂不支持
-            "disk_read_average": "disk.read.average",
-            "disk_write_average": "disk.write.average",
-            "disk_numberRead_summation": "disk.numberRead.summation",
-            "disk_numberWrite_summation": "disk.numberWrite.summation",
-            "disk_io_usage": "disk.usage.average",
-            "net_bytesRx_average": "net.bytesRx.average",
-            "net_bytesTx_average": "net.bytesTx.average",
-            "disk_used_latest": "disk.used.latest",
-            "disk_capacity_latest": "disk.capacity.latest",
-            # 添加 VC 指标
-            "disk_usage_percent": "disk.usage.average",
-            "disk_free_space": "disk.free.average",
-            "memory_usage_percent": "mem.usage.average",
-            "memory_free_amount": "mem.freesize.average",
-            "cpu_usage_percent": "cpu.usage.average",
-            # 添加 ESXI Datastore 指标
-            "datastore_io_read_latency": "datastore.totalReadLatency.average",
-            "datastore_io_write_latency": "datastore.totalWriteLatency.average",
-            "datastore_iops_read": "datastore.numberReadAveraged.average",
-            "datastore_iops_write": "datastore.numberWriteAveraged.average",
-            "datastore_throughput_read": "datastore.read.average",
-            "datastore_throughput_write": "datastore.write.average",
-            "net_usage_average": "net.usage.average",
-            # 添加虚拟机磁盘指标
-            "disk_io_read_latency": "virtualDisk.totalReadLatency.average",
-            "disk_io_write_latency": "virtualDisk.totalWriteLatency.average",
-        }
-        return metric_mapping.get(metric)
+        return _METRIC_COUNTERS.get(metric)
 
     def _get_vm_disk_used_average(self, obj_list, obj_type="vm"):
         metric_data = {}
@@ -701,89 +751,16 @@ class Vmware(PrivateCloudManage):
 
     def _determine_object_type_and_metrics(self, resources, metrics):
         """确定对象类型和默认指标"""
-        if resources[0]["bk_obj_id"] == "vmware_esxi":
-            return (
-                "esxi",
-                [vim.HostSystem],
-                metrics
-                or [
-                    "cpu_usage_average",
-                    "cpu_usagemhz_average",
-                    "mem_usage_average",
-                    "mem_consumed_average",
-                    "disk_read_average",
-                    "disk_write_average",
-                    "net_bytesRx_average",
-                    "net_bytesTx.average",
-                    "disk_numberRead_summation",
-                    "disk_numberWrite_summation",
-                    # 添加新的 ESXI 相关指标
-                    "datastore_io_read_latency",
-                    "datastore_io_write_latency",
-                    "datastore_iops_read",
-                    "datastore_iops_write",
-                    "datastore_throughput_read",
-                    "datastore_throughput_write",
-                    "net_usage_average",
-                    "boot_time",
-                    "uptime_seconds",
-                ],
-            )
-        elif resources[0]["bk_obj_id"] == "vmware_vc":
-            # 新增 VC 对象类型
-            return (
-                "vc",
-                ["VirtualCenter"],
-                metrics
-                or [
-                    "disk_usage_percent",
-                    "disk_free_space",
-                    "memory_usage_percent",
-                    "memory_free_amount",
-                    "cpu_usage_percent",
-                ],
-            )
-        elif resources[0]["bk_obj_id"] == "vmware_ds":
-            return (
-                "datastore",
-                [vim.Datastore],
-                metrics
-                or [
-                    "disk_used_average",
-                    "disk_free_average",
-                    "store_accessible",
-                    "datastore_io_read_latency",
-                    "datastore_io_write_latency",
-                ],
-            )
+        object_id = resources[0]["bk_obj_id"]
+        if object_id == "vmware_esxi":
+            kind, vim_type = "esxi", vim.HostSystem
+        elif object_id == "vmware_vc":
+            kind, vim_type = "vc", "VirtualCenter"
+        elif object_id == "vmware_ds":
+            kind, vim_type = "datastore", vim.Datastore
         else:
-            return (
-                "vm",
-                [vim.VirtualMachine],
-                metrics
-                or [
-                    "cpu_usage_average",
-                    "cpu_usagemhz_average",
-                    "mem_usage_average",
-                    "mem_consumed_average",
-                    "disk_used_average",
-                    "disk_read_average",
-                    "disk_write_average",
-                    "net_bytesRx_average",
-                    "net_bytesTx.average",  # 修复了这里的错误
-                    "disk_numberRead_summation",
-                    "disk_numberWrite_summation",
-                    "disk_io_usage",
-                    "power_state",
-                    "tools_status",
-                    # 添加新的虚拟机相关指标
-                    "disk_io_read_latency",
-                    "disk_io_write_latency",
-                    "snapshot_storage_bytes",
-                    "oldest_snapshot_age_seconds",
-                    "snapshot_count",
-                ],
-            )
+            kind, vim_type = "vm", vim.VirtualMachine
+        return kind, [vim_type], metrics or list(_DEFAULT_METRICS[kind])
 
     def _collect_objects_by_ids(self, content, obj_type, resource_id_list):
         """根据资源ID收集对象"""
@@ -807,29 +784,9 @@ class Vmware(PrivateCloudManage):
         batch_counters = []
         special_metrics = []
 
-        special_metric_conditions = {
-            ("vm", "power_state"): True,
-            ("vm", "tools_status"): True,
-            ("vm", "disk_used_average"): True,
-            ("vm", "snapshot_storage_bytes"): True,
-            ("vm", "oldest_snapshot_age_seconds"): True,
-            ("vm", "snapshot_count"): True,
-            ("datastore", "store_accessible"): True,
-            ("datastore", "disk_used_average"): True,
-            ("datastore", "disk_free_average"): True,
-            ("esxi", "cpu_usage_average"): True,
-            ("esxi", "boot_time"): True,
-            ("esxi", "uptime_seconds"): True,
-            # 添加 vCenter 特殊指标
-            ("vc", "disk_usage_percent"): True,
-            ("vc", "disk_free_space"): True,
-            ("vc", "memory_usage_percent"): True,
-            ("vc", "memory_free_amount"): True,
-            ("vc", "cpu_usage_percent"): True,
-        }
-
+        special = _SPECIAL_METRICS.get(obj_type, ())
         for metric in metrics:
-            if special_metric_conditions.get((obj_type, metric), False):
+            if metric in special:
                 special_metrics.append(metric)
             else:
                 counter = self.get_metric_counter(metric)
@@ -846,7 +803,7 @@ class Vmware(PrivateCloudManage):
                 self._process_power_state(obj_list, data, res)
             elif metric == "tools_status":
                 self._process_tools_status(obj_list, data, res)
-            elif metric in ("snapshot_storage_bytes", "oldest_snapshot_age_seconds", "snapshot_count") and obj_type == "vm":
+            elif metric in _SNAPSHOTS and obj_type == "vm":
                 if not data.get("_vm_snapshots_done"):
                     self._process_vm_snapshots(obj_list, data, res)
                     data["_vm_snapshots_done"] = True
@@ -1143,9 +1100,9 @@ class Vmware(PrivateCloudManage):
         for _obj, metric_value in metric_data.items():
             res.setdefault(_obj, {}).setdefault(metric, []).append([timestamp, metric_value])
 
-    def _add_metric_value(self, vm_name, metric, value_info, k, timestamp, entity_result, res):
+    def _add_metric_value(self, vm_name, metric, value_info, k, timestamp, entity_result, res, *, individual=False):
         """添加指标值到结果中"""
-        if metric in ("datastore_io_read_latency", "datastore_io_write_latency"):
+        if metric in _DATASTORE_LATENCY:
             instance = value_info.id.instance or ""
             if instance:
                 return
@@ -1162,8 +1119,11 @@ class Vmware(PrivateCloudManage):
         # cpu/mem.usage.average 是百分之一百分比；disk.usage.average（disk_io_usage）是 KBps 吞吐，不能 /100。
         if metric in ["cpu_usage_average", "mem_usage_average"]:
             rate = rate / 100
-        elif metric in ["mem_consumed_average"]:
+        elif metric == "mem_consumed_average":
             rate = rate / 1024
+        elif individual and metric == "esxi_sys_uptime_latest":
+            # 旧单项查询按天返回，批量查询与 uptime_seconds 均不换算。
+            rate = rate / (60 * 60 * 24)
         _value = round(float(rate), 3)
 
         if not dims:
@@ -1215,6 +1175,11 @@ class Vmware(PrivateCloudManage):
 
     def _process_entity_values(self, entity_result, vm_name, counter_info, counter_to_metric, res):
         """处理实体的监控值"""
+        # SDK 允许多个名称指向同一计数器，保持原先首个名称优先的查找顺序。
+        names_by_id = {}
+        for name, counter_id in counter_info.items():
+            names_by_id.setdefault(counter_id, name)
+
         for k, sample_info in enumerate(entity_result.sampleInfo):
             time_datetime = sample_info.timestamp
             # 使用新的时区处理方法
@@ -1222,19 +1187,12 @@ class Vmware(PrivateCloudManage):
 
             for value_info in entity_result.value:
                 counter_id = value_info.id.counterId
-                counter_name = self._find_counter_name(counter_info, counter_id)
+                counter_name = names_by_id.get(counter_id)
 
                 if counter_name and counter_name in counter_to_metric:
                     metric = counter_to_metric[counter_name]
                     if k < len(value_info.value):
                         self._add_metric_value(vm_name, metric, value_info, k, timestamp, entity_result, res)
-
-    def _find_counter_name(self, counter_info, counter_id):
-        """根据counter ID查找counter名称"""
-        for name, cid in counter_info.items():
-            if cid == counter_id:
-                return name
-        return None
 
     def _fallback_to_individual_requests(self, metrics, batch_counters, data, res):
         """回退到单独请求"""
@@ -1255,39 +1213,14 @@ class Vmware(PrivateCloudManage):
 
     def _process_individual_metric_result(self, metric_result, metric, res):
         """处理单个指标结果"""
-        for n in metric_result["res"]:
-            vm_name = str(n.entity._moId)
-            if n.value:
-                for k, sample_info in enumerate(n.sampleInfo):
-                    time_datetime = sample_info.timestamp
-                    # 使用新的时区处理方法
-                    timestamp = self._convert_vmware_datetime_to_timestamp(time_datetime)
-
-                    no_dims = len(n.value) == 1
-                    for value_info in n.value:
-                        if metric in ("datastore_io_read_latency", "datastore_io_write_latency"):
-                            self._add_metric_value(vm_name, metric, value_info, k, timestamp, n, res)
-                            continue
-                        dims = None
-                        if not no_dims:
-                            instance = value_info.id.instance or n.entity.name
-                            dims = (("instance", instance),)
-
-                        rate = value_info.value[k]
-                        # cpu/mem.usage.average 是百分之一百分比；disk.usage.average（disk_io_usage）是 KBps 吞吐，不能 /100。
-                        if metric in ["cpu_usage_average", "mem_usage_average"]:
-                            rate = rate / 100
-                        elif metric in ["mem_consumed_average"]:
-                            rate = rate / 1024
-                        elif metric in ["esxi_sys_uptime_latest"]:
-                            rate = rate / (60 * 60 * 24)  # 转换为天
-
-                        _value = round(float(rate), 3)
-
-                        if not dims:
-                            res.setdefault(vm_name, {}).setdefault(metric, []).append([timestamp * 1000, _value])
-                        else:
-                            res.setdefault(vm_name, {}).setdefault(metric, {}).setdefault(dims, []).append([timestamp * 1000, _value])
+        for entity in metric_result["res"]:
+            vm_name = str(entity.entity._moId)
+            if not entity.value:
+                continue
+            for k, sample in enumerate(entity.sampleInfo):
+                timestamp = self._convert_vmware_datetime_to_timestamp(sample.timestamp)
+                for value in entity.value:
+                    self._add_metric_value(vm_name, metric, value, k, timestamp, entity, res, individual=True)
 
     @classmethod
     def _get_vmware_metrics(cls, content):

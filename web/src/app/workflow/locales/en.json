@@ -498,7 +498,7 @@
       "pickerHint": "Choose a trigger, action, control, or response node",
       "chooseTrigger": "Choose a trigger",
       "firstNodeHint": "Every workflow starts with a trigger",
-      "searchNodes": "Search nodes…",
+      "searchNodes": "Search nodes",
       "noMatchingNodes": "No matching nodes",
       "nodeInput": "Node input",
       "inputHint": "Shows upstream data and run info available to this node. Select references in the parameters.",

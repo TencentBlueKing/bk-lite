@@ -46,88 +46,59 @@
    - extract_main_content: 提取主要内容
 """
 
-# 工具集构造参数元数据
-from apps.opspilot.metis.llm.tools.fetch.utils import (
-    prepare_fetch_config,
-    validate_url,
-    prepare_headers,
-    truncate_content,
-    format_response_info,
-)
-from apps.opspilot.metis.llm.tools.fetch.formatter import (
-    html_to_text,
-    html_to_markdown,
-    parse_json,
-    format_json,
-    extract_main_content,
-    clean_whitespace,
-)
-from apps.opspilot.metis.llm.tools.fetch.fetch import (
+
+from .fetch import (
     fetch_html,
-    fetch_txt,
-    fetch_markdown,
     fetch_json,
+    fetch_markdown,
+    fetch_txt,
 )
-from apps.opspilot.metis.llm.tools.fetch.http import (
+from .formatter import (
+    clean_whitespace,
+    extract_main_content,
+    format_json,
+    html_to_markdown,
+    html_to_text,
+    parse_json,
+)
+from .http import (
+    http_delete,
     http_get,
+    http_patch,
     http_post,
     http_put,
-    http_delete,
-    http_patch,
 )
+from .utils import (
+    format_response_info,
+    prepare_fetch_config,
+    prepare_headers,
+    truncate_content,
+    validate_url,
+)
+
 CONSTRUCTOR_PARAMS = [
-    {
-        "name": "default_timeout",
-        "type": "integer",
-        "required": False,
-        "description": "HTTP请求默认超时时间（秒），默认30秒"
-    },
-    {
-        "name": "default_limit",
-        "type": "integer",
-        "required": False,
-        "description": "默认内容长度限制，默认5000字符，0表示不限制"
-    },
-    {
-        "name": "user_agent",
-        "type": "string",
-        "required": False,
-        "description": "默认User-Agent字符串"
-    },
-    {
-        "name": "verify_ssl",
-        "type": "boolean",
-        "required": False,
-        "description": "是否验证SSL证书，默认True"
-    }
+    {"name": "default_timeout", "type": "integer", "required": False, "description": "HTTP请求默认超时时间（秒），默认30秒"},
+    {"name": "default_limit", "type": "integer", "required": False, "description": "默认内容长度限制，默认5000字符，0表示不限制"},
+    {"name": "user_agent", "type": "string", "required": False, "description": "默认User-Agent字符串"},
+    {"name": "verify_ssl", "type": "boolean", "required": False, "description": "是否验证SSL证书，默认True"},
 ]
 
-# 导入所有工具函数
-
-
 __all__ = [
-    # HTTP请求工具
     "http_get",
     "http_post",
     "http_put",
     "http_delete",
     "http_patch",
-
-    # 高级Fetch工具
     "fetch_html",
     "fetch_txt",
     "fetch_markdown",
     "fetch_json",
-
-    # 格式化工具
     "html_to_text",
     "html_to_markdown",
     "parse_json",
     "format_json",
     "extract_main_content",
     "clean_whitespace",
-
-    # 辅助函数
     "prepare_fetch_config",
     "validate_url",
     "prepare_headers",

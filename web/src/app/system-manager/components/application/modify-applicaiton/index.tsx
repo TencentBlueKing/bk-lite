@@ -1,7 +1,9 @@
+import { copyFields } from '@/utils/copyFields';
 import React, { useState, useEffect, useRef } from 'react';
 import { Form, Input, message, Tag, Tooltip, Button, InputRef } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { PlusOutlined, SearchOutlined } from '@ant-design/icons';
+import { PlusOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import { useRoleApi } from '@/app/system-manager/api/application';
 import OperateModal from '@/components/operate-modal';
 import Icon from '@/components/icon';
@@ -86,13 +88,7 @@ const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
 
   useEffect(() => {
     if (visible && initialData) {
-      form.setFieldsValue({
-        name: initialData.name,
-        display_name: initialData.display_name,
-        description: initialData.description,
-        url: initialData.url,
-        icon: initialData.icon
-      });
+      form.setFieldsValue(copyFields(initialData, ['name', 'display_name', 'description', 'url', 'icon']));
       setSelectedIcon(initialData.icon || undefined);
       setTags(initialData.tags || []);
     } else if (visible) {
@@ -109,10 +105,7 @@ const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
       const values = await form.validateFields();
       setLoading(true);
       const applicationData = {
-        name: values.name,
-        display_name: values.display_name,
-        description: values.description,
-        url: values.url,
+        ...copyFields(values, ['name', 'display_name', 'description', 'url']),
         icon: selectedIcon || null,
         tags: tags
       };
@@ -220,12 +213,13 @@ const ApplicationFormModal: React.FC<ApplicationFormModalProps> = ({
               ref={iconSelectorRef}
               className="absolute z-50 left-0 right-0 mt-10 max-h-[300px] overflow-y-auto rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] p-4 shadow-lg"
             >
-              <Input
+              <KeywordSearch
                 ref={searchInputRef}
                 placeholder={t('system.application.searchIcon')}
-                prefix={<SearchOutlined />}
+                aria-label={t('system.application.searchIcon')}
                 value={searchValue}
                 onChange={handleSearchChange}
+                onSearch={setSearchValue}
                 className="mb-3"
                 allowClear
               />

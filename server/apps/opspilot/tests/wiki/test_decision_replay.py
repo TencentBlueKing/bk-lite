@@ -936,3 +936,28 @@ def test_replay_fails_closed_when_rule_is_revoked_between_lookup_and_claim(monke
     assert rule.status == "revoked"
     assert rule.replay_count == 0
     assert rule.last_replayed_at is None
+
+
+@pytest.mark.django_db
+def test_decision_and_identity_snapshots_keep_duplicate_evidence_and_version_fallback(wiki_factory):
+    from apps.opspilot.models import MaterialVersion, PageEvidence
+    from apps.opspilot.services.wiki.decision_service import build_page_identity_snapshot, build_participants_from_page_evidence
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="运维", body="正文")
+    material = wiki_factory.material(knowledge_base=kb, name="手册", content_hash="fallback")
+    pinned = MaterialVersion.objects.create(material=material, content_hash="pinned")
+    blank = MaterialVersion.objects.create(material=material, content_hash="")
+    for version in (pinned, None, pinned, blank):
+        PageEvidence.objects.create(page=page, material=material, material_version=version)
+
+    snapshot = build_page_identity_snapshot(kb, page)
+    assert snapshot["source_label"] == "手册"
+    assert snapshot["source_count"] == 4
+    expected = [
+        {"material_id": material.id, "material_version_id": version_id, "content_hash": digest}
+        for version_id, digest in [(pinned.id, "pinned"), (None, "fallback"), (pinned.id, "pinned"), (blank.id, "fallback")]
+    ]
+    assert snapshot["source_participants"] == expected
+    incoming = {"material_id": material.id, "content_hash": ""}
+    assert build_participants_from_page_evidence(page, incoming_snapshot=incoming) == [*expected, incoming]

@@ -3,7 +3,7 @@
 import React from 'react';
 import type { ChartData, GuideItem } from '@/app/monitor/components/monitor-dashboard-widgets/types';
 import {
-  TitleWithGuide,
+  PanelTitleContent,
   type GuideTooltipStyles,
 } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 import { MiniTrendChart } from '@/app/monitor/components/monitor-dashboard-widgets/mini-trend-chart';
@@ -19,7 +19,6 @@ export interface HorizontalBarPanelStyles extends GuideTooltipStyles {
   panelHeader?: string;
   panelHeading?: string;
   panelTitle?: string;
-  panelTitleWithGuide?: string;
   panelSubTitle?: string;
   bars?: string;
   compactBars?: string;
@@ -190,16 +189,7 @@ export const HorizontalBarPanel = ({
       <div className={styles.panelHeader}>
         <div className={styles.panelHeading}>
           <h3 className={styles.panelTitle}>
-            {guide ? (
-              <TitleWithGuide
-                title={title}
-                items={guide}
-                className={styles.panelTitleWithGuide}
-                styles={styles}
-              />
-            ) : (
-              localizedTitle
-            )}
+            <PanelTitleContent title={title} plainTitle={localizedTitle} guide={guide} styles={styles} />
           </h3>
           {subtitle ? <div className={styles.panelSubTitle}>{tDashboardText(t, subtitle)}</div> : null}
         </div>

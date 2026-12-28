@@ -261,6 +261,30 @@ def is_sensitive_column(name: str) -> bool:
     return any(keyword in lowered for keyword in SENSITIVE_KEYWORDS)
 
 
+def validate_sample_columns(columns: str) -> tuple[str | None, dict | None]:
+    """校验采样列并保留输入顺序，返回列表达式或原有错误响应。"""
+    sensitive_columns = []
+    valid_columns = []
+    for col in (part.strip() for part in columns.split(",")):
+        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", col):
+            return None, {"error": f"无效的列名: {col}"}
+        if is_sensitive_column(col):
+            sensitive_columns.append(col)
+        else:
+            valid_columns.append(col)
+
+    if sensitive_columns:
+        return None, {
+            "error": f"安全限制: 禁止查询敏感字段: {', '.join(sensitive_columns)}",
+            "sensitive_fields_detected": sensitive_columns,
+            "valid_fields": valid_columns if valid_columns else "请指定其他非敏感字段",
+            "suggestion": "请移除敏感字段,只查询必要的非敏感信息",
+        }
+    if not valid_columns:
+        return None, {"error": "未指定任何有效的非敏感列"}
+    return ", ".join(valid_columns), None
+
+
 def filter_sensitive_columns(rows: list) -> list:
     """从结果集 (dict 列表) 中剔除敏感列 (精确列名匹配)。"""
     if not rows:

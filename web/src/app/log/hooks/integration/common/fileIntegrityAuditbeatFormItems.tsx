@@ -1,7 +1,7 @@
 import React from 'react';
-import { Form, Select, Switch, Tooltip } from 'antd';
+import { CollectorField } from './collectorField';
+import { Select, Switch } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import { QuestionCircleOutlined } from '@ant-design/icons';
 
 const { Option } = Select;
 
@@ -37,108 +37,66 @@ const useFileIntegrityAuditbeatFormItems = () => {
           </div>
           <div className="bg-[var(--color-fill-1)] rounded-md px-[20px] py-[16px] mb-[20px]">
             {/* 监控路径 */}
-            <Form.Item className="mb-[10px]">
-              <div className="flex items-center">
-                <div className="flex items-center w-[100px] shrink-0 mr-[10px]">
-                  <span className="whitespace-nowrap">
-                    {t('log.integration.fileIntegrityMonitorPaths')}
-                  </span>
-                  <Tooltip
-                    title={t('log.integration.fileIntegrityMonitorPathsHint')}
-                  >
-                    <QuestionCircleOutlined className="text-[var(--ant-color-text-description)] ml-[4px]" />
-                  </Tooltip>
-                </div>
-                <Form.Item className="mb-0 flex-1" name="monitor_paths">
-                  <Select
-                    mode="tags"
-                    placeholder={t(
-                      'log.integration.fileIntegrityMonitorPathsPlaceholder'
-                    )}
-                    disabled={disabledFormItems.monitor_paths}
-                    suffixIcon={null}
-                    open={false}
-                  />
-                </Form.Item>
-              </div>
-            </Form.Item>
+            <CollectorField
+              name="monitor_paths"
+              label={t('log.integration.fileIntegrityMonitorPaths')}
+              hint={t('log.integration.fileIntegrityMonitorPathsHint')}
+            >
+              <Select
+                mode="tags"
+                placeholder={t(
+                  'log.integration.fileIntegrityMonitorPathsPlaceholder'
+                )}
+                disabled={disabledFormItems.monitor_paths}
+                suffixIcon={null}
+                open={false}
+              />
+            </CollectorField>
             {/* 排除路径 */}
-            <Form.Item className="mb-[10px]">
-              <div className="flex items-center">
-                <div className="flex items-center w-[100px] shrink-0 mr-[10px]">
-                  <span className="whitespace-nowrap">
-                    {t('log.integration.fileIntegrityExcludePaths')}
-                  </span>
-                  <Tooltip
-                    title={t('log.integration.fileIntegrityExcludePathsHint')}
-                  >
-                    <QuestionCircleOutlined className="text-[var(--ant-color-text-description)] ml-[4px]" />
-                  </Tooltip>
-                </div>
-                <Form.Item className="mb-0 flex-1" name="exclude_paths">
-                  <Select
-                    mode="tags"
-                    placeholder={t(
-                      'log.integration.fileIntegrityExcludePathsPlaceholder'
-                    )}
-                    disabled={disabledFormItems.exclude_paths}
-                    suffixIcon={null}
-                    open={false}
-                  />
-                </Form.Item>
-              </div>
-            </Form.Item>
+            <CollectorField
+              name="exclude_paths"
+              label={t('log.integration.fileIntegrityExcludePaths')}
+              hint={t('log.integration.fileIntegrityExcludePathsHint')}
+            >
+              <Select
+                mode="tags"
+                placeholder={t(
+                  'log.integration.fileIntegrityExcludePathsPlaceholder'
+                )}
+                disabled={disabledFormItems.exclude_paths}
+                suffixIcon={null}
+                open={false}
+              />
+            </CollectorField>
             {/* 哈希算法 */}
-            <Form.Item className="mb-[10px]">
-              <div className="flex items-center">
-                <div className="flex items-center w-[100px] shrink-0 mr-[10px]">
-                  <span className="whitespace-nowrap">
-                    {t('log.integration.fileIntegrityHashAlgorithm')}
-                  </span>
-                  <Tooltip
-                    title={t('log.integration.fileIntegrityHashAlgorithmHint')}
-                  >
-                    <QuestionCircleOutlined className="text-[var(--ant-color-text-description)] ml-[4px]" />
-                  </Tooltip>
-                </div>
-                <Form.Item className="mb-0 flex-1" name="hash_algorithm">
-                  <Select
-                    placeholder={t(
-                      'log.integration.fileIntegrityHashAlgorithm'
-                    )}
-                    disabled={disabledFormItems.hash_algorithm}
-                  >
-                    {hashAlgorithmOptions.map((item) => (
-                      <Option key={item.value} value={item.value}>
-                        {item.label}
-                      </Option>
-                    ))}
-                  </Select>
-                </Form.Item>
-              </div>
-            </Form.Item>
+            <CollectorField
+              name="hash_algorithm"
+              label={t('log.integration.fileIntegrityHashAlgorithm')}
+              hint={t('log.integration.fileIntegrityHashAlgorithmHint')}
+            >
+              <Select
+                placeholder={t(
+                  'log.integration.fileIntegrityHashAlgorithm'
+                )}
+                disabled={disabledFormItems.hash_algorithm}
+              >
+                {hashAlgorithmOptions.map((item) => (
+                  <Option key={item.value} value={item.value}>
+                    {item.label}
+                  </Option>
+                ))}
+              </Select>
+            </CollectorField>
             {/* 递归监控 */}
-            <Form.Item className="mb-0">
-              <div className="flex items-center">
-                <div className="flex items-center w-[100px] shrink-0 mr-[10px]">
-                  <span className="whitespace-nowrap">
-                    {t('log.integration.fileIntegrityRecursive')}
-                  </span>
-                  <Tooltip
-                    title={t('log.integration.fileIntegrityRecursiveHint')}
-                  >
-                    <QuestionCircleOutlined className="text-[var(--ant-color-text-description)] ml-[4px]" />
-                  </Tooltip>
-                </div>
-                <Form.Item
-                  className="mb-0"
-                  name="recursive_monitor"
-                  valuePropName="checked"
-                >
-                  <Switch disabled={disabledFormItems.recursive_monitor} />
-                </Form.Item>
-              </div>
-            </Form.Item>
+            <CollectorField
+              name="recursive_monitor"
+              label={t('log.integration.fileIntegrityRecursive')}
+              hint={t('log.integration.fileIntegrityRecursiveHint')}
+              valuePropName="checked"
+              last
+            >
+              <Switch disabled={disabledFormItems.recursive_monitor} />
+            </CollectorField>
           </div>
         </>
       );

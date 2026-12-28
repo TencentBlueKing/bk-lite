@@ -1,26 +1,9 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
+import { formatCompactNumber } from '@/app/log/utils/chartNumber';
 import React, { useMemo } from 'react';
-import ReactEcharts from 'echarts-for-react';
-import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './useChartColors';
+import { renderLogChart } from '../chartBody';
+import useChartColors from '@/hooks/useChartColors';
 import { createHorizontalBarGradient } from '../chartStyle';
-
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
-
-const formatCompactNumber = (value: number): string => {
-  if (!isFinite(value)) return '--';
-
-  const absValue = Math.abs(value);
-  if (absValue >= 1_000_000) {
-    return `${trimTrailingZeros((value / 1_000_000).toFixed(absValue >= 10_000_000 ? 1 : 2))}M`;
-  }
-  if (absValue >= 1_000) {
-    return `${trimTrailingZeros((value / 1_000).toFixed(absValue >= 100_000 ? 0 : 1))}k`;
-  }
-  return Number.isInteger(value)
-    ? String(value)
-    : trimTrailingZeros(value.toFixed(2));
-};
 
 const normalizeFieldKey = (field: string) => field.replace(/^"|"$/g, '');
 
@@ -36,13 +19,7 @@ const getFieldValue = (item: any, field: string) => {
   return undefined;
 };
 
-interface DockerBarChartProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const DockerBarChart: React.FC<DockerBarChartProps> = ({
+const DockerBarChart: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config
@@ -136,32 +113,7 @@ const DockerBarChart: React.FC<DockerBarChartProps> = ({
     };
   }, [rawData, config, colors]);
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <div
-          className="w-5 h-5 rounded-full border-2 border-t-transparent animate-spin"
-          style={{
-            borderColor: `${colors.primary}33`,
-            borderTopColor: 'transparent'
-          }}
-        />
-      </div>
-    );
-  }
-
-  if (!chartOption) {
-    return <ChartEmptyState compact />;
-  }
-
-  return (
-    <ReactEcharts
-      option={chartOption}
-      style={{ height: '100%', width: '100%' }}
-      opts={{ renderer: 'canvas' }}
-      notMerge
-    />
-  );
+  return renderLogChart(loading, colors.primary, chartOption);
 };
 
 export default DockerBarChart;

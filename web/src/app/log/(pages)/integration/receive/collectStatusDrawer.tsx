@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Drawer, Spin } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -32,34 +33,18 @@ const CollectStatusDrawer = ({
   const loadStatusRef = React.useRef(loadStatus);
   loadStatusRef.current = loadStatus;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || !instanceId) {
       return undefined;
     }
-    let cancelled = false;
     setLoading(true);
     setFailed(false);
     setStatus(null);
     loadStatusRef
       .current(instanceId)
-      .then((nextStatus) => {
-        if (!cancelled) {
-          setStatus(nextStatus);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((nextStatus) => { setStatus(nextStatus); }))
+      .catch(guard(() => { setFailed(true); }))
+      .finally(guard(() => { setLoading(false); }));
   }, [open, instanceId]);
 
   const lines = status

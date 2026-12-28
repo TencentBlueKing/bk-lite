@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   forwardRef,
@@ -21,7 +22,6 @@ import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { ModalRef } from '@/app/monitor/types';
-import { ModalSuccess } from '@/app/node-manager/types';
 import {
   PluginItem,
   ConfigItem,
@@ -37,14 +37,15 @@ import {
 } from './templateConfigDrawerLogic';
 import { comparePackVersions } from '@/app/monitor/utils/collectNeedUpdate';
 
-type TemplateConfigDrawerProps = ModalSuccess & {
+interface TemplateConfigDrawerProps {
+  onSuccess: () => void;
   onRequestUnbind?: (payload: {
     instanceId: number | string;
     instanceName: string;
     plugin: PluginItem;
     plugins: PluginItem[];
   }) => void;
-};
+}
 
 const TemplateConfigDrawer = forwardRef<
   TemplateDrawerRef,
@@ -282,17 +283,17 @@ const TemplateConfigDrawer = forwardRef<
     const getStatusInfo = (status: string) => {
       if (status === 'normal') {
         return {
-          color: '#52c41a',
+          color: 'var(--color-success)',
           tagColor: 'success',
           text: t('monitor.integrations.normal'),
           icon: (
             <div
               className="w-6 h-6 rounded-lg flex items-center justify-center"
-              style={{ backgroundColor: 'rgba(82, 196, 26, 0.1)' }}
+              style={{ backgroundColor: 'color-mix(in srgb, var(--color-success) 10%, transparent)' }}
             >
               <CheckCircleOutlined
                 style={{
-                  color: '#52c41a',
+                  color: 'var(--color-success)',
                   fontWeight: 'bold',
                   fontSize: '12px',
                 }}
@@ -302,17 +303,17 @@ const TemplateConfigDrawer = forwardRef<
         };
       } else {
         return {
-          color: '#ff4d4f',
+          color: 'var(--color-fail)',
           tagColor: 'error',
           text: t('monitor.integrations.unavailable'),
           icon: (
             <div
               className="w-6 h-6 rounded-lg flex items-center justify-center"
-              style={{ backgroundColor: 'rgba(255, 77, 79, 0.1)' }}
+              style={{ backgroundColor: 'color-mix(in srgb, var(--color-fail) 10%, transparent)' }}
             >
               <CloseCircleOutlined
                 style={{
-                  color: '#ff4d4f',
+                  color: 'var(--color-fail)',
                   fontWeight: 'bold',
                   fontSize: '12px',
                 }}
@@ -350,24 +351,18 @@ const TemplateConfigDrawer = forwardRef<
 
     const getConfigColumns = () => {
       return [
-        {
-          title: t('monitor.integrations.collectionMethod'),
-          dataIndex: 'collect_type',
-          key: 'collect_type',
+        tableColumn('collect_type', t('monitor.integrations.collectionMethod'), {
           width: 150,
           render: (_: any, record: ConfigItem) => <>{getCollectType(record)}</>,
-        },
-        {
-          title: t('monitor.integrations.collectionPeriod'),
-          dataIndex: 'interval',
-          key: 'interval',
+        }),
+        tableColumn('interval', t('monitor.integrations.collectionPeriod'), {
           width: 150,
           render: (_: any, record: ConfigItem) => {
             const interval =
               record?.config_content?.child?.content?.config?.interval;
             return interval ? <Tag color="blue">{interval}</Tag> : <>--</>;
           },
-        },
+        }),
         {
           title: t('common.action'),
           key: 'action',

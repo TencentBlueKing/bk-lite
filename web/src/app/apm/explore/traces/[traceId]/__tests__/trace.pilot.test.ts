@@ -172,7 +172,7 @@ describe('trace.pilot collection', () => {
   it('recognizes list errors by warning mark and respects span query', () => {
     document.body.innerHTML = `
       ${kpi}${viewSegmented('list')}
-      <input aria-label="搜索跨度名或服务" value="checkout" />
+      <input aria-label="搜索跨度名 / 服务" value="checkout" />
       <button type="button">
         <span class="font-mono">POST /pay</span>
         <span class="text-[var(--color-text-3)]">checkout</span>

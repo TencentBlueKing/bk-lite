@@ -262,6 +262,36 @@ class TestPgDynamic:
         out = json.loads(dyn.get_sample_data.invoke({"table_name": "users", "columns": "id,api_key", "config": CONFIG}))
         assert "敏感字段" in out["error"]
 
+    @pytest.mark.parametrize(
+        ("columns", "expected"),
+        [
+            ("id,bad-name,token", {"error": "无效的列名: bad-name"}),
+            (
+                "token",
+                {
+                    "error": "安全限制: 禁止查询敏感字段: token",
+                    "sensitive_fields_detected": ["token"],
+                    "valid_fields": "请指定其他非敏感字段",
+                    "suggestion": "请移除敏感字段,只查询必要的非敏感信息",
+                },
+            ),
+            (
+                " id, token, api_key ",
+                {
+                    "error": "安全限制: 禁止查询敏感字段: token, api_key",
+                    "sensitive_fields_detected": ["token", "api_key"],
+                    "valid_fields": ["id"],
+                    "suggestion": "请移除敏感字段,只查询必要的非敏感信息",
+                },
+            ),
+        ],
+    )
+    def test_get_sample_data_column_validation_contract(self, columns, expected):
+        with patch.object(dyn, "execute_readonly_query") as query:
+            out = json.loads(dyn.get_sample_data.invoke({"table_name": "users", "columns": columns, "config": CONFIG}))
+        assert out == expected
+        query.assert_not_called()
+
     def test_get_sample_data_invalid_table(self):
         out = json.loads(dyn.get_sample_data.invoke({"table_name": "bad-name", "columns": "id", "config": CONFIG}))
         assert out["error"] == "无效的表名"

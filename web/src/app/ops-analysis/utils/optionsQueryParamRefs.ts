@@ -558,17 +558,23 @@ export const withoutRejectedQueryParams = (
   return Object.keys(next).length ? next : undefined;
 };
 
-const filterQueryGraph = (
-  definitions: Array<{
-    id: string;
-    key: string;
-    type?: string;
-    inputConfig?: { control?: string; optionsSource?: { type?: string; queryParams?: Record<string, unknown> } };
-  }>,
+interface QueryFilter {
+  id: string;
+  key: string;
+  type?: string;
+  inputConfig?: Parameters<typeof dynamicQueryParamsOf>[0];
+}
+
+export const buildFilterQueryGraph = (
+  definitions: readonly QueryFilter[],
+  componentParamNames?: ReadonlySet<string>,
 ) => ({
   nodes: definitions.map((item) => ({
     name: item.id,
-    aliases: item.key && item.key !== item.id ? [item.key] : undefined,
+    // 本卡参数同名时优先绑定组件参数，仍允许使用筛选 ID 明确引用。
+    aliases: item.key && item.key !== item.id && !componentParamNames?.has(item.key)
+      ? [item.key]
+      : undefined,
     queryParams: dynamicQueryParamsOf(item.inputConfig),
   })),
   known: definitions.flatMap((item) => [
@@ -578,24 +584,14 @@ const filterQueryGraph = (
 });
 
 export const collectUnifiedFilterQueryIssues = (
-  definitions: Array<{
-    id: string;
-    key: string;
-    type?: string;
-    inputConfig?: { control?: string; optionsSource?: { type?: string; queryParams?: Record<string, unknown> } };
-  }>,
+  definitions: readonly QueryFilter[],
 ): OptionsQueryValidationIssue[] => {
-  const graph = filterQueryGraph(definitions);
+  const graph = buildFilterQueryGraph(definitions);
   return collectOptionsQueryParamIssues(graph.nodes, graph.known);
 };
 
 export const validateUnifiedFilterQueryGraph = (
-  definitions: Array<{
-    id: string;
-    key: string;
-    type?: string;
-    inputConfig?: { control?: string; optionsSource?: { type?: string; queryParams?: Record<string, unknown> } };
-  }>,
+  definitions: readonly QueryFilter[],
 ): OptionsQueryValidationIssue | null => collectUnifiedFilterQueryIssues(definitions)[0] ?? null;
 
 export const resolveOptionsQueryParams = (

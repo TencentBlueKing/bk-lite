@@ -220,45 +220,6 @@ export const getCollectionIconSrc = (tab: TreeNode) => {
   );
 };
 
-export const getCategoryIconSrc = (category: TreeNode): string => {
-  const text = [category.name, category.id, category.key]
-    .filter(Boolean)
-    .join(' ')
-    .toLowerCase();
-
-  if (text.includes('容器') || text.includes('container') || text.includes('k8s')) {
-    return '/assets/icons/cc-k8s-cluster_K8S集群.svg';
-  }
-  if (text.includes('数据') || text.includes('db') || text.includes('database')) {
-    return '/assets/icons/cc-mysql_MySQL.svg';
-  }
-  if (text.includes('中间件') || text.includes('middleware')) {
-    return '/assets/icons/cc-nginx_Nginx.svg';
-  }
-  if (text.includes('云') || text.includes('cloud')) {
-    return '/assets/icons/cc-cloud-plat_云平台.svg';
-  }
-  if (text.includes('虚拟') || text.includes('virtual') || text.includes('vm')) {
-    return '/assets/icons/cc-esxi-host_ESXi.svg';
-  }
-  if (text.includes('存储') || text.includes('storage')) {
-    return '/assets/icons/cc-storage_存储.svg';
-  }
-  if (text.includes('网络') || text.includes('network') || text.includes('switch')) {
-    return '/assets/icons/cc-switch2_交换机.svg';
-  }
-  if (text.includes('安全') || text.includes('security') || text.includes('firewall')) {
-    return '/assets/icons/cc-security-equipment_安全设备.svg';
-  }
-  if (text.includes('证书') || text.includes('cert') || text.includes('ssl')) {
-    return '/assets/icons/cc-certificate_证书.svg';
-  }
-  if (text.includes('ip') || text.includes('地址')) {
-    return '/assets/icons/cc-ip_IP.svg';
-  }
-  return '/assets/icons/cc-host_主机.svg';
-};
-
 const normalizePhysicalServerProtocol = (value?: string | null) => {
   const protocol = String(value || 'ipmi').trim().toLowerCase();
   return protocol === 'redfish' ? 'redfish' : 'ipmi';

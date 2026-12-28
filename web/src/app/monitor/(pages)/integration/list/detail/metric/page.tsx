@@ -1,4 +1,5 @@
 'use client';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-metric-pilot';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { EditOutlined, DeleteOutlined, LockOutlined, QuestionCircleOutlined } from '@ant-design/icons';
@@ -17,13 +18,14 @@ import {
   Tag,
   Tooltip
 } from 'antd';
-import useApiClient, { HandledRequestError } from '@/utils/request';
+import useApiClient from '@/utils/request';
+import KeywordSearch from '@/components/keyword-search';
 import useMonitorApi from '@/app/monitor/api';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import { useCommon } from '@/app/monitor/context/common';
 import metricStyle from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import CustomTable from '@/components/custom-table';
 import {
   ColumnItem,
@@ -49,7 +51,7 @@ import {
   getPluginFamilyObjects
 } from '@/app/monitor/utils/monitorObject';
 import { findCascaderPath } from '@/app/monitor/utils/common';
-import { cloneDeep } from 'lodash';
+import { chunk, cloneDeep, groupBy } from 'lodash';
 import {
   buildIfmibMetricView,
   getDefaultMetricGroupOpenState,
@@ -79,14 +81,10 @@ import {
   MetricInlineDraft,
   MetricInlineItemError,
   applySuccessfulItemsToBaseline,
-  chunkMetricBatchItems,
-  collectDirtyBatchItems,
+  collectInlineChanges,
   catalogEditableDimensionNames,
-  countDirtyInlineFields,
   fieldErrorMessage,
   findInlineDimensionIssue,
-  groupErrorsByMetricId,
-  isInlineFieldDirty,
   isMetricInlineReadonly,
   parseMetricBatchUpdateErrors,
   snapshotMetricInlineDraft
@@ -187,6 +185,7 @@ const Configure = () => {
   const metricRef = useRef<ModalRef>(null);
   const importRef = useRef<ModalRef>(null);
   const [searchText, setSearchText] = useState<string>('');
+  const [appliedSearch, setAppliedSearch] = useState<string>('');
   const [nameInFilter, setNameInFilter] = useState<string>('');
   const [metricData, setMetricData] = useState<MetricListItem[]>([]);
   const [filteredMetricData, setFilteredMetricData] = useState<
@@ -208,6 +207,7 @@ const Configure = () => {
   const metricCatalogAbortRef = useRef<AbortController | null>(null);
   const scriptMetricDraftConsumedRef = useRef(false);
   const [catalogReady, setCatalogReady] = useState(false);
+  const [catalogLoadError, setCatalogLoadError] = useState(false);
   const [batchEditing, setBatchEditing] = useState(false);
   const [batchSaving, setBatchSaving] = useState(false);
   const [inlineDrafts, setInlineDrafts] = useState<
@@ -225,7 +225,7 @@ const Configure = () => {
   const batchEditingRef = useRef(false);
   const canReorderCatalog =
     metricCount <= 100 &&
-    !searchText.trim() &&
+    !appliedSearch.trim() &&
     !nameInFilter &&
     !batchEditing;
 
@@ -277,7 +277,7 @@ const Configure = () => {
       nextDrafts[id] = snapshotMetricInlineDraft(metric, isScriptPlugin);
     });
     setInlineDrafts(nextDrafts);
-    setInlineBaseline(cloneDeep(nextDrafts));
+    setInlineBaseline(nextDrafts);
     setInlineErrors({});
   };
 
@@ -325,10 +325,12 @@ const Configure = () => {
         _objId = groupId || '';
       }
       setActiveTab(_objId);
+      setCatalogLoadError(false);
       getInitData(_objId);
     } catch {
       setLoading(false);
       setCatalogReady(true);
+      setCatalogLoadError(true);
     }
   };
 
@@ -358,7 +360,7 @@ const Configure = () => {
     objId = activeTab,
     preserveState = false,
     page = metricPage,
-    keyword = searchText.trim(),
+    keyword = appliedSearch.trim(),
     expandMetricNames: string[] = [],
     expandGroupIds: string[] = [],
     nameIn = nameInFilter
@@ -383,12 +385,14 @@ const Configure = () => {
     metricCatalogAbortRef.current = abortController;
     const config = { signal: abortController.signal };
     setLoading(true);
+    setCatalogLoadError(false);
     const currentOpenState = preserveState
       ? new Map(filteredMetricData.map((g) => [g.id, g.isOpen]))
       : null;
 
     if (!preserveState) {
       setSearchText('');
+      setAppliedSearch('');
       setNameInFilter('');
     }
     try {
@@ -503,6 +507,7 @@ const Configure = () => {
       if (!abortController.signal.aborted) {
         setMetricData([]);
         setFilteredMetricData([]);
+        setCatalogLoadError(true);
       }
       return { count: 0 };
     } finally {
@@ -518,16 +523,7 @@ const Configure = () => {
   };
 
   const confirmIfDirtyThen = (action: () => void) => {
-    const dirtyCount = countDirtyInlineFields(
-      inlineDrafts,
-      inlineBaseline,
-      new Set(
-        metrics
-          .filter((item) => isReadonlyMetric(item))
-          .map((item) => Number(item.id))
-      )
-    );
-    if (!batchEditing || dirtyCount <= 0) {
+    if (!batchEditing || dirtyFieldCount <= 0) {
       action();
       return;
     }
@@ -549,18 +545,12 @@ const Configure = () => {
     });
   };
 
-  const onTxtPressEnter = () => {
+  const onTxtPressEnter = (value = searchText) => {
     confirmIfDirtyThen(() => {
+      setSearchText(value);
+      setAppliedSearch(value);
       setMetricPage(1);
-      getInitData(activeTab, true, 1, searchText.trim());
-    });
-  };
-
-  const onTxtClear = () => {
-    confirmIfDirtyThen(() => {
-      setSearchText('');
-      setMetricPage(1);
-      getInitData(activeTab, true, 1, '');
+      getInitData(activeTab, true, 1, value.trim());
     });
   };
 
@@ -653,6 +643,7 @@ const Configure = () => {
     }
     const nameIn = names.join(',');
     setSearchText('');
+    setAppliedSearch('');
     setNameInFilter(nameIn);
     setMetricPage(1);
     await getInitData(
@@ -695,13 +686,7 @@ const Configure = () => {
     pluginID
   ]);
 
-  const operateGroup = () => {
-    getInitData(activeTab, true);
-  };
-
-  const operateMtric = () => {
-    getInitData(activeTab, true);
-  };
+  const reloadCatalog = () => void getInitData(activeTab, true);
 
   const onTabChange = (val: string | number) => {
     confirmIfDirtyThen(() => {
@@ -717,7 +702,7 @@ const Configure = () => {
   const onMetricPageChange = (page: number) => {
     confirmIfDirtyThen(() => {
       setMetricPage(page);
-      getInitData(activeTab, true, page, searchText.trim());
+      getInitData(activeTab, true, page, appliedSearch.trim());
     });
   };
 
@@ -844,11 +829,11 @@ const Configure = () => {
       ),
     [metrics, templateType]
   );
-  const dirtyFieldCount = countDirtyInlineFields(
-    inlineDrafts,
-    inlineBaseline,
-    readonlyMetricIds
+  const { dirty, count: dirtyFieldCount, items: changedItems } = useMemo(
+    () => collectInlineChanges(inlineDrafts, inlineBaseline, readonlyMetricIds),
+    [inlineDrafts, inlineBaseline, readonlyMetricIds]
   );
+
   const pluginDimensionOptions = useMemo(() => {
     const seen = new Set<string>();
     const options: { label: string; value: string }[] = [];
@@ -869,27 +854,28 @@ const Configure = () => {
 
   const popupContainer = () => document.body;
 
-  const dimensionIssueMessage = (issue: {
-    code: 'reserved' | 'duplicate';
-    name: string;
-  }) =>
-    issue.code === 'reserved'
-      ? t(
-        'monitor.integrations.reservedTagRenameDetail',
-        '保留字段，请换名：{keys}',
-        { keys: issue.name }
-      )
-      : t(
-        'monitor.integrations.metricInlineEditDimensionDuplicate',
-        '维度名重复：{name}',
-        { name: issue.name }
-      );
+  const dimensionError = (
+    id: number,
+    dimensions: string[],
+    name = ''
+  ): MetricInlineItemError | undefined => {
+    const issue = findInlineDimensionIssue(dimensions, isScriptPlugin);
+    if (!issue) return;
+    const message = issue.code === 'reserved'
+      ? t('monitor.integrations.reservedTagRenameDetail', '保留字段，请换名：{keys}', {
+        keys: issue.name
+      })
+      : t('monitor.integrations.metricInlineEditDimensionDuplicate', '维度名重复：{name}', {
+        name: issue.name
+      });
+    return { id, name, field: 'dimensions', message, code: issue.code };
+  };
 
   const clearBatchFilter = () => {
     confirmIfDirtyThen(() => {
       setNameInFilter('');
       setMetricPage(1);
-      getInitData(activeTab, true, 1, searchText.trim(), [], [], '');
+      getInitData(activeTab, true, 1, appliedSearch.trim(), [], [], '');
     });
   };
 
@@ -900,10 +886,11 @@ const Configure = () => {
     setInlineGroups(mapGroupOptions(apiGroupList));
   };
 
-  const patchInlineDraft = (
+  const patchInlineDraft = <Field extends keyof MetricInlineDraft,>(
     metricId: number,
-    field: keyof MetricInlineDraft,
-    value: MetricInlineDraft[keyof MetricInlineDraft]
+    field: Field,
+    value: MetricInlineDraft[Field],
+    error?: MetricInlineItemError
   ) => {
     setInlineDrafts((prev) => {
       const current = prev[metricId];
@@ -917,13 +904,10 @@ const Configure = () => {
       return { ...prev, [metricId]: nextDraft };
     });
     setInlineErrors((prev) => {
-      if (!prev[metricId]) {
-        return prev;
-      }
-      const remain = prev[metricId].filter((item) => item.field && item.field !== field);
-      if (remain.length === prev[metricId].length) {
-        return prev;
-      }
+      const previous = prev[metricId] || [];
+      const remain = previous.filter((item) => item.field && item.field !== field);
+      if (error) remain.push(error);
+      if (!error && remain.length === previous.length) return prev;
       const next = { ...prev };
       if (remain.length) {
         next[metricId] = remain;
@@ -934,18 +918,8 @@ const Configure = () => {
     });
   };
 
-  const handleBatchEditCancel = () => {
-    confirmIfDirtyThen(() => {
-      exitBatchEditing();
-    });
-  };
-
   const handleBatchEditSave = async () => {
-    const items = collectDirtyBatchItems(
-      inlineDrafts,
-      inlineBaseline,
-      readonlyMetricIds
-    );
+    const items = changedItems;
     if (!items.length) {
       message.warning(
         t('monitor.integrations.metricInlineEditEmpty', '没有需要保存的修改')
@@ -972,22 +946,9 @@ const Configure = () => {
     }
     const dimensionErrors: Record<number, MetricInlineItemError[]> = {};
     items.forEach((item) => {
-      if (!item.dimensions) {
-        return;
-      }
-      const issue = findInlineDimensionIssue(item.dimensions, isScriptPlugin);
-      if (!issue) {
-        return;
-      }
-      dimensionErrors[item.id] = [
-        {
-          id: item.id,
-          name: '',
-          field: 'dimensions',
-          message: dimensionIssueMessage(issue),
-          code: issue.code
-        }
-      ];
+      if (!item.dimensions) return;
+      const error = dimensionError(item.id, item.dimensions);
+      if (error) dimensionErrors[item.id] = [error];
     });
     if (Object.keys(dimensionErrors).length) {
       setInlineErrors((prev) => ({ ...prev, ...dimensionErrors }));
@@ -996,17 +957,15 @@ const Configure = () => {
     setBatchSaving(true);
     let updated = 0;
     let workingBaseline = inlineBaseline;
-    const remaining = [...items];
     try {
-      const chunks = chunkMetricBatchItems(remaining, METRIC_BATCH_UPDATE_MAX_SIZE);
-      for (const chunk of chunks) {
+      for (const batch of chunk(items, METRIC_BATCH_UPDATE_MAX_SIZE)) {
         try {
           await batchUpdateMonitorMetrics({
             monitor_plugin: +pluginID,
-            items: chunk
+            items: batch
           });
-          updated += chunk.length;
-          const ids = chunk.map((item) => item.id);
+          updated += batch.length;
+          const ids = batch.map((item) => item.id);
           workingBaseline = applySuccessfulItemsToBaseline(
             workingBaseline,
             inlineDrafts,
@@ -1021,31 +980,19 @@ const Configure = () => {
             return next;
           });
         } catch (error: unknown) {
-          const parsed = parseMetricBatchUpdateErrors(error);
-          const grouped = groupErrorsByMetricId(parsed);
-          if (Object.keys(grouped).length) {
-            setInlineErrors((prev) => ({ ...prev, ...grouped }));
-          } else {
-            const fallback =
-              error instanceof HandledRequestError
-                ? error.message
-                : error instanceof Error
-                  ? error.message
-                  : t('common.operationFailed');
-            const chunkErrors: Record<number, MetricInlineItemError[]> = {};
-            chunk.forEach((item) => {
-              chunkErrors[item.id] = [
-                {
-                  id: item.id,
-                  name: '',
-                  field: null,
-                  message: fallback,
-                  code: 'request_failed'
-                }
-              ];
-            });
-            setInlineErrors((prev) => ({ ...prev, ...chunkErrors }));
+          let errors = parseMetricBatchUpdateErrors(error);
+          if (!errors.length) {
+            const fallback = error instanceof Error ? error.message : t('common.operationFailed');
+            errors = batch.map(({ id }) => ({
+              id,
+              name: '',
+              field: null,
+              message: fallback,
+              code: 'request_failed'
+            }));
           }
+          const grouped = groupBy(errors, 'id');
+          setInlineErrors((prev) => ({ ...prev, ...grouped }));
           message.error(
             t(
               'monitor.integrations.metricBatchEditPartialFailed',
@@ -1082,13 +1029,28 @@ const Configure = () => {
       return classes.join(' ');
     }
     const id = Number(record.id);
-    if (isInlineFieldDirty(inlineDrafts[id], inlineBaseline[id], field)) {
+    if (dirty[id]?.[field] !== undefined) {
       classes.push(DIRTY_CELL_CLASS);
     }
     if (fieldErrorMessage(inlineErrors[id], field)) {
       classes.push(ERROR_CELL_CLASS);
     }
     return classes.join(' ');
+  };
+
+  const renderTextField = (id: number, field: 'display_name' | 'description') => {
+    const error = fieldErrorMessage(inlineErrors[id], field);
+    return (
+      <InlineFieldWrap error={error}>
+        <Input
+          size="middle"
+          className={INLINE_CONTROL_CLASS}
+          status={error ? 'error' : undefined}
+          value={inlineDrafts[id]?.[field] ?? ''}
+          onChange={(event) => patchInlineDraft(id, field, event.target.value)}
+        />
+      </InlineFieldWrap>
+    );
   };
 
   const columns: ColumnItem[] = [
@@ -1137,21 +1099,7 @@ const Configure = () => {
             </div>
           );
         }
-        const id = Number(record.id);
-        const error = fieldErrorMessage(inlineErrors[id], 'display_name');
-        return (
-          <InlineFieldWrap error={error}>
-            <Input
-              size="middle"
-              className={INLINE_CONTROL_CLASS}
-              status={error ? 'error' : undefined}
-              value={inlineDrafts[id]?.display_name ?? ''}
-              onChange={(event) =>
-                patchInlineDraft(id, 'display_name', event.target.value)
-              }
-            />
-          </InlineFieldWrap>
-        );
+        return renderTextField(Number(record.id), 'display_name');
       }
     },
     {
@@ -1212,40 +1160,12 @@ const Configure = () => {
                 const dimensionNames = Array.isArray(next)
                   ? next.map((item) => String(item))
                   : [];
-                patchInlineDraft(id, 'dimensions', dimensionNames);
-                const issue = findInlineDimensionIssue(
+                patchInlineDraft(
+                  id,
+                  'dimensions',
                   dimensionNames,
-                  isScriptPlugin
+                  dimensionError(id, dimensionNames, String(record.name || ''))
                 );
-                setInlineErrors((prev) => {
-                  const others = (prev[id] || []).filter(
-                    (item) => item.field !== 'dimensions'
-                  );
-                  if (!issue) {
-                    if (!others.length) {
-                      if (!prev[id]) {
-                        return prev;
-                      }
-                      const nextErrors = { ...prev };
-                      delete nextErrors[id];
-                      return nextErrors;
-                    }
-                    return { ...prev, [id]: others };
-                  }
-                  return {
-                    ...prev,
-                    [id]: [
-                      ...others,
-                      {
-                        id,
-                        name: String(record.name || ''),
-                        field: 'dimensions',
-                        message: dimensionIssueMessage(issue),
-                        code: issue.code
-                      }
-                    ]
-                  };
-                });
               }}
             />
           </InlineFieldWrap>
@@ -1315,10 +1235,7 @@ const Configure = () => {
         );
       }
     },
-    {
-      title: t('monitor.integrations.dataType'),
-      dataIndex: 'data_type',
-      key: 'data_type',
+    tableColumn('data_type', t('monitor.integrations.dataType'), {
       width: 120,
       onCell: (record: MetricItem) => ({
         className: dirtyCellClass(record, 'data_type')
@@ -1373,7 +1290,7 @@ const Configure = () => {
           </InlineFieldWrap>
         );
       }
-    },
+    }),
     {
       title: t('common.unit'),
       dataIndex: 'unit',
@@ -1435,10 +1352,7 @@ const Configure = () => {
         );
       }
     },
-    {
-      title: t('common.descripition'),
-      dataIndex: 'display_description',
-      key: 'display_description',
+    tableColumn('display_description', t('common.descripition'), {
       width: batchEditing ? 240 : 180,
       minWidth: batchEditing ? 240 : undefined,
       onCell: (record: MetricItem) => ({
@@ -1448,23 +1362,9 @@ const Configure = () => {
         if (!batchEditing || isReadonlyMetric(record)) {
           return <>{value || '--'}</>;
         }
-        const id = Number(record.id);
-        const error = fieldErrorMessage(inlineErrors[id], 'description');
-        return (
-          <InlineFieldWrap error={error}>
-            <Input
-              size="middle"
-              className={INLINE_CONTROL_CLASS}
-              status={error ? 'error' : undefined}
-              value={inlineDrafts[id]?.description ?? ''}
-              onChange={(event) =>
-                patchInlineDraft(id, 'description', event.target.value)
-              }
-            />
-          </InlineFieldWrap>
-        );
+        return renderTextField(Number(record.id), 'description');
       }
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',
@@ -1498,7 +1398,7 @@ const Configure = () => {
                 okButtonProps={{ loading: confirmLoading }}
                 onConfirm={() => handleDeleteConfirm(record as MetricItem)}
               >
-                <Button type="link">{t('common.delete')}</Button>
+                <Button type="link" danger>{t('common.delete')}</Button>
               </Popconfirm>
             </Permission>
           </>
@@ -1533,11 +1433,11 @@ const Configure = () => {
           onChange={onTabChange}
         />
       )}
-      <p className="mb-[10px] text-[var(--color-text-2)]">
+      <p className="mb-3 text-[var(--color-text-2)]">
         {t('monitor.integrations.metricTitle')}
       </p>
       <div
-        className={`flex items-center justify-between mb-[15px] ${
+        className={`mb-4 flex items-center justify-end gap-x-4 gap-y-3 ${
           batchEditing
             ? 'sticky top-0 z-20 bg-[var(--color-bg)] py-2 shadow-[0_1px_0_0_var(--color-border)]'
             : ''
@@ -1560,20 +1460,19 @@ const Configure = () => {
               )}
             </Tag>
           ) : null}
-          <Input
-            className="w-[400px]"
+          <KeywordSearch
+            className="w-60"
             placeholder={t('monitor.integrations.searchMetricPlaceholder')}
+            aria-label={t('monitor.integrations.searchMetricPlaceholder')}
             value={searchText}
             allowClear
             disabled={batchSaving}
             onChange={onSearchTxtChange}
-            onPressEnter={onTxtPressEnter}
-            onClear={onTxtClear}
+            onSearch={onTxtPressEnter}
           />
         </div>
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
-            className="mr-[8px]"
             disabled={batchEditing || !filteredMetricData.length}
             onClick={() => setAllGroupsOpen(!allGroupsExpanded)}
           >
@@ -1581,7 +1480,8 @@ const Configure = () => {
               ? t('common.collapseAll')
               : t('common.expandAll')}
           </Button>
-          <Permission requiredPermissions={['Add Metric']} className="mr-[8px]">
+          <div className="flex flex-wrap items-center gap-2">
+          <Permission requiredPermissions={['Add Metric']}>
             <Button
               disabled={batchEditing || !pluginID || !activeTab}
               onClick={openImportModal}
@@ -1590,13 +1490,26 @@ const Configure = () => {
             </Button>
           </Permission>
           <Button
-            className="mr-[8px]"
             disabled={batchEditing || !pluginID || !activeTab}
             onClick={() => void handleExportMetrics()}
           >
             {t('monitor.integrations.exportMetrics')}
           </Button>
-          <Permission requiredPermissions={['Add Group']} className="mr-[8px]">
+          {batchEditing ? (
+            <Button disabled={batchSaving} onClick={() => confirmIfDirtyThen(exitBatchEditing)}>
+              {t('common.cancel')}
+            </Button>
+          ) : (
+            <Permission requiredPermissions={['Edit Metric']}>
+              <Button onClick={enterBatchEditing}>
+                {t('common.batchEdit')}
+              </Button>
+            </Permission>
+          )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Permission requiredPermissions={['Add Group']}>
             <Button
               type={batchEditing ? 'default' : 'primary'}
               disabled={batchEditing}
@@ -1607,14 +1520,13 @@ const Configure = () => {
           </Permission>
           {batchEditing ? (
             <>
-              <Permission requiredPermissions={['Add Metric']} className="mr-[8px]">
+              <Permission requiredPermissions={['Add Metric']}>
                 <Button disabled onClick={() => openMetricModal('add')}>
                   {t('monitor.integrations.addMetric')}
                 </Button>
               </Permission>
               <Button
                 type="primary"
-                className="mr-[8px]"
                 loading={batchSaving}
                 disabled={dirtyFieldCount <= 0}
                 onClick={() => void handleBatchEditSave()}
@@ -1625,29 +1537,19 @@ const Configure = () => {
                   { count: dirtyFieldCount }
                 )}
               </Button>
-              <Button disabled={batchSaving} onClick={handleBatchEditCancel}>
-                {t('common.cancel')}
-              </Button>
             </>
           ) : (
-            <>
-              <Permission requiredPermissions={['Edit Metric']} className="mr-[8px]">
-                <Button onClick={enterBatchEditing}>
-                  {t('common.batchEdit')}
-                </Button>
-              </Permission>
-              <Permission requiredPermissions={['Add Metric']}>
-                <Button onClick={() => openMetricModal('add')}>
-                  {t('monitor.integrations.addMetric')}
-                </Button>
-              </Permission>
-            </>
+            <Permission requiredPermissions={['Add Metric']}>
+              <Button onClick={() => openMetricModal('add')}>
+                {t('monitor.integrations.addMetric')}
+              </Button>
+            </Permission>
           )}
         </div>
       </div>
       <Spin spinning={loading}>
         <div
-          className={metricStyle.metricTable}
+          className={`${metricStyle.metricTable} flex flex-col`}
           style={{
             height: showTabs ? 'calc(100vh - 396px)' : 'calc(100vh - 346px)'
           }}
@@ -1680,7 +1582,20 @@ const Configure = () => {
               }
             />
           ) : null}
-          {!!filteredMetricData.length ? (
+          {catalogLoadError ? (
+            <Alert
+              className="mb-3"
+              type="error"
+              showIcon
+              message={t('common.loadFailed')}
+              action={(
+                <Button size="small" onClick={() => (activeTab ? getInitData(activeTab, true) : getObjects())}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {catalogLoadError && !filteredMetricData.length ? null : !!filteredMetricData.length ? (
             filteredMetricData.map((metricItem) => (
               <div key={metricItem.id} data-metric-group-id={metricItem.id}>
                 <Collapse
@@ -1731,6 +1646,7 @@ const Configure = () => {
                         <Button
                           type="link"
                           size="small"
+                          danger
                           disabled={
                             batchEditing ||
                             !!metricItem.child?.length ||
@@ -1770,14 +1686,15 @@ const Configure = () => {
               </div>
             ))
           ) : (
-            <CompactEmptyState
+            <StandardEmptyState
+              fill
               description={
-                searchText.trim() || nameInFilter
+                appliedSearch.trim() || nameInFilter
                   ? t('common.noData')
                   : t('monitor.integrations.emptyMetricCatalog')
               }
             >
-              {!(searchText.trim() || nameInFilter) ? (
+              {!(appliedSearch.trim() || nameInFilter) ? (
                 <div className="mt-2 flex flex-wrap justify-center gap-2">
                   <Button onClick={downloadSampleMetricCatalog}>
                     {t('monitor.integrations.downloadSampleMetrics')}
@@ -1797,7 +1714,7 @@ const Configure = () => {
                   </Permission>
                 </div>
               ) : null}
-            </CompactEmptyState>
+            </StandardEmptyState>
           )}
         </div>
       </Spin>
@@ -1817,7 +1734,7 @@ const Configure = () => {
         ref={groupRef}
         monitorObject={+activeTab}
         pluginId={+pluginID}
-        onSuccess={operateGroup}
+        onSuccess={reloadCatalog}
       />
       <MetricModal
         ref={metricRef}
@@ -1831,12 +1748,12 @@ const Configure = () => {
             activeTab,
             true,
             metricPage,
-            searchText.trim(),
+            appliedSearch.trim(),
             [],
             groupId ? [groupId] : []
           );
         }}
-        onSuccess={operateMtric}
+        onSuccess={reloadCatalog}
       />
       <MetricImportModal
         ref={importRef}

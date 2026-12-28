@@ -14,13 +14,17 @@ from django.utils import timezone
 
 from apps.opspilot.services.wiki.active_generation_query_service import assert_read_scope_current, bind_read_scope, page_queryset, page_snapshot
 from apps.opspilot.services.wiki.markdown_export_service import DEFAULT_MAX_EXPORT_PAGES, QuotaExceededError, safe_markdown_filename
-from apps.opspilot.services.wiki.okf_import_service import (
-    _INLINE_IMAGE_RE,
-    _REF_DEF_RE,
-    _iter_okf_body_segments,
-    _split_markdown_destination,
+from apps.opspilot.services.wiki.okf_markdown import (
+    INLINE_IMAGE_RE,
+    MARKDOWN_SUFFIXES,
+    REF_DEF_RE,
     concept_id_from_archive_path,
     is_reserved_okf_path,
+    iter_body_segments,
+    normalized_image_suffix,
+    rewrite_image_destinations,
+    rewrite_prose,
+    split_markdown_destination,
 )
 from apps.opspilot.services.wiki.parsed_media_service import _is_safe_media_locator, _normalize_media_locator, open_media_bytes
 from apps.opspilot.services.wiki.relation_service import LINK_RE
@@ -106,7 +110,7 @@ def _concept_id_for_snapshot(snapshot, okf, meta):
     if raw:
         return concept_id_from_archive_path(raw)
     archive_path = str(meta.get("archive_path") or "").strip()
-    if archive_path and PurePosixPath(archive_path).suffix.lower() in {".md", ".markdown"}:
+    if archive_path and PurePosixPath(archive_path).suffix.lower() in MARKDOWN_SUFFIXES:
         return concept_id_from_archive_path(archive_path)
     title = str(okf.get("title") or snapshot.title or "").strip() or "page"
     filename = safe_markdown_filename(title, snapshot.page_id)
@@ -227,7 +231,7 @@ def _compose_markdown(frontmatter, body, title):
 
 
 def _locator_from_destination(raw, knowledge_base_id):
-    dest, _title = _split_markdown_destination(raw)
+    dest, _title = split_markdown_destination(raw)
     dest = str(dest or "").split("#", 1)[0].strip()
     if not dest:
         return None
@@ -257,11 +261,7 @@ def _read_media_bytes(locator):
 
 
 def _asset_name_for(digest, locator, taken):
-    suffix = PurePosixPath(locator).suffix.casefold() or ".bin"
-    if suffix == ".jpeg":
-        suffix = ".jpg"
-    elif suffix == ".tif":
-        suffix = ".tiff"
+    suffix = normalized_image_suffix(PurePosixPath(locator).suffix) or ".bin"
     name = f"{digest[:16]}{suffix}"
     existing = taken.get(name)
     if existing and existing != digest:
@@ -270,44 +270,33 @@ def _asset_name_for(digest, locator, taken):
     return name
 
 
-def _rewrite_image_segment(segment, knowledge_base_id, href_by_locator):
-    def replace_inline(match):
-        dest, title = _split_markdown_destination(match.group(2))
-        locator = _locator_from_destination(dest, knowledge_base_id)
-        href = href_by_locator.get(locator or "")
-        if not href:
-            return match.group(0)
-        suffix = f" {title}" if title else ""
-        return f"![{match.group(1)}]({markdown_destination(href)}{suffix})"
-
-    def replace_def(match):
-        locator = _locator_from_destination(match.group(2), knowledge_base_id)
-        href = href_by_locator.get(locator or "")
-        if not href:
-            return match.group(0)
-        return match.group(0).replace(match.group(2), href, 1)
-
-    updated = _INLINE_IMAGE_RE.sub(replace_inline, segment)
-    return _REF_DEF_RE.sub(replace_def, updated)
-
-
-def _rewrite_images(body, knowledge_base_id, href_by_locator):
-    if not href_by_locator:
+def _rewrite_images(body, knowledge_base_id, locator_to_name, start):
+    if not locator_to_name:
         return body or ""
-    output = []
-    for segment, in_code in _iter_okf_body_segments(body):
-        output.append(segment if in_code else _rewrite_image_segment(segment, knowledge_base_id, href_by_locator))
-    return "".join(output)
+
+    # 归档内同一张图片只存一次，引用路径则按当前页面目录计算。
+    hrefs = {}
+
+    def resolve(dest):
+        locator = _locator_from_destination(dest, knowledge_base_id)
+        name = locator_to_name.get(locator)
+        if not name:
+            return None
+        if name not in hrefs:
+            hrefs[name] = posix_relpath(f"assets/{name}", start)
+        return hrefs[name]
+
+    return rewrite_image_destinations(body, resolve, inline_destination=markdown_destination)
 
 
 def _collect_markdown_locators(body, knowledge_base_id):
     locators = []
     seen = set()
-    for segment, in_code in _iter_okf_body_segments(body):
+    for segment, in_code in iter_body_segments(body):
         if in_code:
             continue
-        destinations = [match.group(2) for match in _INLINE_IMAGE_RE.finditer(segment)]
-        destinations.extend(match.group(2) for match in _REF_DEF_RE.finditer(segment))
+        destinations = [match.group(2) for match in INLINE_IMAGE_RE.finditer(segment)]
+        destinations.extend(match.group(2) for match in REF_DEF_RE.finditer(segment))
         for dest in destinations:
             locator = _locator_from_destination(dest, knowledge_base_id)
             if not locator or locator in seen:
@@ -317,7 +306,9 @@ def _collect_markdown_locators(body, knowledge_base_id):
     return locators
 
 
-def _rewrite_wikilink_segment(segment, titles_to_concept, stats):
+def _rewrite_wikilinks(body, titles_to_concept):
+    stats = {"rewritten": 0, "unresolved": 0}
+
     def replace(match):
         target = (match.group(1) or "").strip()
         label = match.group(2)
@@ -330,18 +321,7 @@ def _rewrite_wikilink_segment(segment, titles_to_concept, stats):
         href = markdown_destination(f"/{concept_id}.md")
         return f"[{text}]({href})"
 
-    return LINK_RE.sub(replace, segment)
-
-
-def _rewrite_wikilinks(body, titles_to_concept):
-    stats = {"rewritten": 0, "unresolved": 0}
-    output = []
-    for segment, in_code in _iter_okf_body_segments(body):
-        if in_code:
-            output.append(segment)
-            continue
-        output.append(_rewrite_wikilink_segment(segment, titles_to_concept, stats))
-    return "".join(output), stats
+    return rewrite_prose(body, lambda segment: LINK_RE.sub(replace, segment)), stats
 
 
 def _title_lookup(entries):
@@ -403,16 +383,13 @@ def _index_entry_line(entry):
 
 def _group_index_entries(entries, directory_names):
     groups = {}
-    seen = []
     for entry in entries:
         parts = PurePosixPath(entry["concept_id"]).parts
         heading = parts[0] if len(parts) >= 2 else ""
-        if heading not in groups:
-            groups[heading] = []
-            seen.append(heading)
-        groups[heading].append(entry)
+        groups.setdefault(heading, []).append(entry)
     preferred = [name for name in directory_names if name in groups]
-    remainder = [name for name in seen if name not in preferred]
+    preferred_names = set(preferred)
+    remainder = [name for name in groups if name not in preferred_names]
     return [(name, groups[name]) for name in (*preferred, *remainder)]
 
 
@@ -533,14 +510,10 @@ def build_okf_export_zip(knowledge_base, *, max_pages=None, max_bytes=None):
             assets[name] = payload
             locator_to_name[locator] = name
 
-        href_by_locator = {}
         start = PurePosixPath(entry["concept_id"]).parent.as_posix()
-        for locator, name in locator_to_name.items():
-            href_by_locator[locator] = posix_relpath(f"assets/{name}", start)
-
         body, link_stats = _rewrite_wikilinks(entry["body"], titles_to_concept)
         unresolved_links += link_stats["unresolved"]
-        body = _rewrite_images(body, knowledge_base_id, href_by_locator)
+        body = _rewrite_images(body, knowledge_base_id, locator_to_name, start)
         frontmatter = _page_frontmatter(entry["snapshot"], entry["okf"], entry["meta"])
         markdown = _compose_markdown(frontmatter, body, entry["title"])
         payloads.append((f"{root}/{entry['concept_id']}.md", markdown))

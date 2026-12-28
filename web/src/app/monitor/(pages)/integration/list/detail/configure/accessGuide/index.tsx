@@ -1,5 +1,6 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   Button,
@@ -260,7 +261,7 @@ const TemplateAccessGuide: React.FC = () => {
       <div className="px-[10px]">
         <Space direction="vertical" size={20} className="w-full">
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.accessConfig')}
             </div>
             <Card
@@ -317,7 +318,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.apiEndpoint')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)] p-4">
@@ -347,7 +348,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div>
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.requestExample')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)]">
@@ -397,7 +398,7 @@ const TemplateAccessGuide: React.FC = () => {
           </div>
 
           <div className="mb-[10px]">
-            <div className="mb-3 text-lg font-semibold">
+            <div className="mb-3 text-[14.5px] font-semibold leading-[22px]">
               {t('monitor.integrations.customApi.requestParamsDesc')}
             </div>
             <div className="rounded-md border border-[var(--color-border)] bg-[var(--color-fill-1)] p-4">
@@ -406,26 +407,10 @@ const TemplateAccessGuide: React.FC = () => {
                 pagination={false}
                 dataSource={requestParamDocs}
                 columns={[
-                  {
-                    title: t('monitor.integrations.customApi.param'),
-                    dataIndex: 'name',
-                    key: 'name'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.type'),
-                    dataIndex: 'type',
-                    key: 'type'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.required'),
-                    dataIndex: 'required',
-                    key: 'required'
-                  },
-                  {
-                    title: t('monitor.integrations.customApi.description'),
-                    dataIndex: 'description',
-                    key: 'description'
-                  }
+                  recordColumn('name', t('monitor.integrations.customApi.param')),
+                  recordColumn('type', t('monitor.integrations.customApi.type')),
+                  recordColumn('required', t('monitor.integrations.customApi.required')),
+                  recordColumn('description', t('monitor.integrations.customApi.description'))
                 ]}
               />
             </div>

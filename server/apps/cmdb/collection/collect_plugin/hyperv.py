@@ -1,27 +1,16 @@
-from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
+from apps.cmdb.collection.collect_plugin.registered import RegisteredMetricCollector
 from apps.cmdb.collection.constants import HYPERV_COLLECT_MAP
-from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.constants.constants import CollectPluginTypes
 from apps.core.logger import cmdb_logger as logger
 
 
-class CollectHypervMetrics(CollectBase):
+class CollectHypervMetrics(RegisteredMetricCollector):
+    _PLUGIN_TYPE = CollectPluginTypes.VM
     _MODEL_ID = "hyperv_host"
 
     def __init__(self, inst_name, inst_id, task_id, *args, **kwargs):
         super().__init__(inst_name, inst_id, task_id, *args, **kwargs)
         self.model_resource_id_mapping = {}
-
-    @property
-    def _metrics(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.VM, self.model_id)
-        return plugin_cls._metrics.fget(self)
-
-    @property
-    def model_field_mapping(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.VM, self.model_id)
-        return plugin_cls.model_field_mapping.fget(self)
 
     @staticmethod
     def set_inst_name(*args, **kwargs):
@@ -61,10 +50,8 @@ class CollectHypervMetrics(CollectBase):
             if index_data["metric"].get("collect_status", "failed") == "failed":
                 continue
             _time, value = index_data["value"]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                self.timestamp_gt = True
+            if not self._accept_sample_time(_time):
+                break
             self.collection_metrics_dict[metric_name].append(dict(index_key=metric_name, index_value=value, **index_data["metric"]))
 
     def format_metrics(self):

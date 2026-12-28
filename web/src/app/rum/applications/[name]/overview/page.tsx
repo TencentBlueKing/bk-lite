@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useState, type ReactNode } from 'react';
+import { recordColumn } from '@/components/custom-table/tableColumn';
+import { useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
@@ -32,7 +33,7 @@ import { degradationReason } from '@/app/rum/lib/degradation';
 import { displayRoute, truncateMiddle } from '@/app/rum/lib/format';
 import { rumSetupPath } from '@/app/rum/lib/ingest';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import SessionTrendChart from '@/app/rum/sessions/ui/session-trend-chart';
 import CustomTable from '@/components/custom-table';
 import { useTranslation } from '@/utils/i18n';
@@ -47,83 +48,26 @@ export default function ApplicationOverviewPage() {
 
   const [overview, setOverview] = useState<RumApplicationOverview | null>(null);
   const [recent, setRecent] = useState<RumSessionRow[]>([]);
-  const [pending, setPending] = useState(true);
-  const [recentPending, setRecentPending] = useState(true);
 
-  const load = useCallback(async () => {
-    if (!name) return;
-    setPending(true);
-    try {
-      setOverview(await getApplicationOverview(name, range));
-    } catch {
-      setOverview(null);
-    } finally {
-      setPending(false);
-    }
+  const { pending, load } = useRumPageLoad(authReady, {
+    enabled: Boolean(name),
+    request: () => getApplicationOverview(name, range),
+    onSuccess: setOverview,
+    onFailure: () => setOverview(null),
   }, [getApplicationOverview, name, range]);
 
-  const loadRecent = useCallback(async () => {
-    if (!name) return;
-    setRecentPending(true);
-    try {
-      const data = await listSessions({
-        application: name,
-        range,
-        orderBy: 'start',
-        limit: '8',
-        traffic: 'all',
-      });
-      setRecent(data.sessions);
-    } catch {
-      setRecent([]);
-    } finally {
-      setRecentPending(false);
-    }
+  const { pending: recentPending, load: loadRecent } = useRumPageLoad(authReady, {
+    enabled: Boolean(name),
+    request: () => listSessions({
+      application: name,
+      range,
+      orderBy: 'start',
+      limit: '8',
+      traffic: 'all',
+    }),
+    onSuccess: (data) => setRecent(data.sessions),
+    onFailure: () => setRecent([]),
   }, [listSessions, name, range]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      if (!name) return;
-      setPending(true);
-      void getApplicationOverview(name, range)
-        .then((next) => {
-          if (!isCancelled()) setOverview(next);
-        })
-        .catch(() => {
-          if (!isCancelled()) setOverview(null);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [getApplicationOverview, name, range],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      if (!name) return;
-      setRecentPending(true);
-      void listSessions({
-        application: name,
-        range,
-        orderBy: 'start',
-        limit: '8',
-        traffic: 'all',
-      })
-        .then((data) => {
-          if (!isCancelled()) setRecent(data.sessions);
-        })
-        .catch(() => {
-          if (!isCancelled()) setRecent([]);
-        })
-        .finally(() => {
-          if (!isCancelled()) setRecentPending(false);
-        });
-    },
-    [listSessions, name, range],
-  );
 
   const degrade = degradationReason(overview);
   const kpi = overview?.kpi || null;
@@ -376,21 +320,15 @@ function RecentSessions({
   const { t } = useTranslation();
   const router = useRouter();
   const columns: TableColumnsType<RumSessionRow> = [
-    {
-      title: t('rum.sessions.session', '会话'),
-      dataIndex: 'sessionId',
-      key: 'sessionId',
+    recordColumn('sessionId', t('rum.sessions.session', '会话'), {
       width: '22%',
       render: (value: string) => (
         <code className="font-mono text-xs text-[var(--color-primary)] transition-colors hover:underline" title={value}>
           {truncateMiddle(value, 20)}
         </code>
       ),
-    },
-    {
-      title: t('rum.sessions.started', '开始时间'),
-      dataIndex: 'startTime',
-      key: 'startTime',
+    }),
+    recordColumn('startTime', t('rum.sessions.started', '开始时间'), {
       width: '18%',
       render: (value?: string) => (
         <span className="text-xs tabular-nums text-[var(--color-text-2)]">
@@ -404,38 +342,26 @@ function RecentSessions({
             : '—'}
         </span>
       ),
-    },
-    {
-      title: t('rum.overview.countryViews', '浏览'),
-      dataIndex: 'viewCount',
-      key: 'viewCount',
+    }),
+    recordColumn('viewCount', t('rum.overview.countryViews', '浏览'), {
       width: '12%',
       render: (value?: number) => <span className="text-xs tabular-nums text-[var(--color-text-2)]">{value ?? 0}</span>,
-    },
-    {
-      title: t('rum.sessions.errored', '出错'),
-      dataIndex: 'errorCount',
-      key: 'errorCount',
+    }),
+    recordColumn('errorCount', t('rum.sessions.errored', '出错'), {
       width: '12%',
       render: (value?: number) => (
         <span className={`text-xs tabular-nums ${value ? 'font-medium text-[var(--color-fail)]' : 'text-[var(--color-text-3)]'}`}>
           {value ?? 0}
         </span>
       ),
-    },
-    {
-      title: t('rum.overview.country', '国家/地区'),
-      dataIndex: 'geoCountry',
-      key: 'geoCountry',
+    }),
+    recordColumn('geoCountry', t('rum.overview.country', '国家/地区'), {
       width: '14%',
       render: (value?: string) => (
         <span className="text-xs text-[var(--color-text-2)]">{value || '—'}</span>
       ),
-    },
-    {
-      title: t('rum.sessions.landing', '落地页'),
-      dataIndex: 'entryRoute',
-      key: 'entryRoute',
+    }),
+    recordColumn('entryRoute', t('rum.sessions.landing', '落地页'), {
       render: (value?: string) => {
         const route = displayRoute(value);
         return (
@@ -444,7 +370,7 @@ function RecentSessions({
           </span>
         );
       },
-    },
+    }),
   ];
 
   if (loading && sessions.length === 0) {

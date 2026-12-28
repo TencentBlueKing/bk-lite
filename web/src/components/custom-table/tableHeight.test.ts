@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { resolveTableDimensions, shouldCopyParentHeight } from './tableHeight';
+import {
+  resolveTableDimensions,
+  shouldCopyParentHeight,
+  tablePaginationControlHeight,
+} from './tableHeight';
+
+describe('tablePaginationControlHeight', () => {
+  it('keeps small and middle pager controls at 26px', () => {
+    expect(tablePaginationControlHeight('small')).toBe(26);
+    expect(tablePaginationControlHeight('middle')).toBe(26);
+    expect(tablePaginationControlHeight('large')).toBe(32);
+  });
+});
 
 describe('resolveTableDimensions', () => {
   it('viewport calc taller than the drawer parent overflows the body', () => {
@@ -49,7 +61,7 @@ describe('resolveTableDimensions', () => {
       hasPagination: true,
     });
     expect(dimensions.tableHeight).toBe(342);
-    expect(dimensions.containerHeight).toBe(320 + 55 + 37);
+    expect(dimensions.containerHeight).toBe(320 + 55 + 35);
   });
 
   it('keeps a viewport-sized middle table on the same outer height', () => {
@@ -61,7 +73,7 @@ describe('resolveTableDimensions', () => {
       hasPagination: true,
     });
     expect(dimensions.tableHeight).toBe(642);
-    expect(dimensions.containerHeight).toBe(712);
+    expect(dimensions.containerHeight).toBe(710);
   });
 
   it('keeps an unpaginated middle viewport table on the pre-density outer box', () => {
@@ -100,7 +112,7 @@ describe('resolveTableDimensions', () => {
       size: 'middle',
       hasPagination: true,
     })).toEqual({
-      tableHeight: 400 - 33 - 37,
+      tableHeight: 400 - 33 - 35,
       containerHeight: 400,
     });
   });
@@ -147,7 +159,7 @@ describe('resolveTableDimensions', () => {
       parentHeight: 400,
       hasPagination: true,
     };
-    expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 31 - 37);
+    expect(resolveTableDimensions({ ...shared, size: 'small' }).tableHeight).toBe(400 - 31 - 35);
     expect(resolveTableDimensions({ ...shared, size: 'large' }).tableHeight).toBe(400 - 41 - 41);
   });
 

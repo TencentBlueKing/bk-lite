@@ -4,9 +4,9 @@ import React, {
   useState,
   forwardRef,
   useImperativeHandle,
-  useEffect,
   useRef,
 } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useScreenAwareRouter } from '@/console-layout';
 import { Button, Tabs } from 'antd';
 import OperateDrawer from '@/components/operate-drawer';
@@ -88,12 +88,11 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       ? viewConfig.instance_id_values[0]
       : '';
     const rightSlot = (
-      <span className="inline-flex items-center">
+      <span className="inline-flex items-center gap-4">
         {monitorName === 'Wireless' &&
         apObject &&
         apParentLabel &&
         wirelessApModelKind(String(viewConfig.instance_id || '')) !== 'other' ? (
-          <>
             <Button
               type="link"
               className="h-auto px-0"
@@ -107,11 +106,6 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             >
               {t('monitor.views.wirelessApList', 'AP 列表')}
             </Button>
-            <span
-              className="mx-2 h-3 w-px shrink-0 bg-[var(--color-border-2)]"
-              aria-hidden
-            />
-          </>
           ) : null}
         <Button
           type="link"
@@ -123,7 +117,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
       </span>
     );
 
-    useEffect(() => {
+    useCurrentEffect(({ guard }) => {
       const monitorId = formIds.monitorId;
       const shouldLookup =
         groupVisible &&
@@ -142,11 +136,9 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
         if (!groupVisible) setLookupIds({ instUuid: '', nodeId: '' });
         return;
       }
-      let cancelled = false;
       lookupInstanceRef
         .current({ instance_id: monitorId })
-        .then((lookup) => {
-          if (cancelled) return;
+        .then(guard((lookup) => {
           const instance = lookup?.instance as
             | { cmdb_id?: string; node_id?: string }
             | undefined;
@@ -154,13 +146,8 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             instUuid: String(instance?.cmdb_id || '').trim(),
             nodeId: String(instance?.node_id || '').trim(),
           });
-        })
-        .catch(() => {
-          if (!cancelled) setLookupIds({ instUuid: '', nodeId: '' });
-        });
-      return () => {
-        cancelled = true;
-      };
+        }))
+        .catch(guard(() => { setLookupIds({ instUuid: '', nodeId: '' }); }));
     }, [
       assetChange.declared,
       baseInfo.declared,
@@ -247,7 +234,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             body: 'flex min-h-0 flex-col overflow-hidden',
           }}
           styles={{
-            body: { overflow: 'hidden' },
+            body: { overflow: 'hidden', paddingTop: 0 },
           }}
           footer={
             <div>
@@ -257,7 +244,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
           onClose={handleCancel}
         >
           <Tabs
-            className="shrink-0"
+            className="shrink-0 [&_.ant-tabs-content-holder]:hidden"
             activeKey={currentTab}
             items={tabs}
             onChange={changeTab}

@@ -314,12 +314,7 @@ class ConfigFileVersionViewSet(CmdbPermissionMixin, GenericViewSet):
             )
         version_obj = result["version_obj"]
         return WebUtils.response_success(
-            {
-                "id": version_obj.id,
-                "version": version_obj.version,
-                "file_name": version_obj.file_name,
-                "file_path": version_obj.file_path,
-            }
+            {"id": version_obj.id, "version": version_obj.version, "file_name": version_obj.file_name, "file_path": version_obj.file_path}
         )
 
     def destroy(self, request, *args, **kwargs):

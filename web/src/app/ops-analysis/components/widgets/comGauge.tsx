@@ -6,7 +6,7 @@ import {
   resolveDataLinkTooltipTheme,
   wrapDataLinkTooltipFormatter,
 } from '@/app/ops-analysis/utils/interactionLinkHint';
-import { buildInteractionPoints } from '@/app/ops-analysis/utils/interactionPoints';
+import { scalarLinkPoint } from '@/app/ops-analysis/utils/interactionPoints';
 import ReactEcharts from 'echarts-for-react';
 import { Spin } from 'antd';
 import WidgetState from '@/app/ops-analysis/components/widget-state';
@@ -19,14 +19,7 @@ import {
   formatDisplayValue,
   getColorByThreshold,
 } from '@/app/ops-analysis/utils/thresholdUtils';
-import {
-  extractComparableValue,
-  toComparableNumber,
-} from '@/app/ops-analysis/utils/compareQuery';
-import {
-  readScalarCalc,
-  reduceScalarRecords,
-} from '@/app/ops-analysis/utils/scalarReduction';
+import { resolveGaugeInput } from '@/app/ops-analysis/utils/compareQuery';
 import { applyValueMapping } from '@/app/ops-analysis/utils/valueMapping';
 import {
   scaleScreenMetric,
@@ -65,12 +58,7 @@ const ComGauge: React.FC<ComGaugeProps> = ({
   onReady,
 }) => {
   const { t } = useTranslation();
-  const selectedField = config?.selectedFields?.[0];
-  const scalarCalc = readScalarCalc(config?.scalarCalc);
-  const reduction = scalarCalc ? reduceScalarRecords(rawData, scalarCalc) : null;
-  const numericValue = reduction
-    ? (reduction.status === 'value' ? reduction.value : null)
-    : toComparableNumber(extractComparableValue(rawData, selectedField));
+  const { rawValue, reduction, numericValue } = resolveGaugeInput(rawData, config);
   const min = Number(config?.gaugeMin ?? 0);
   const max = Number(config?.gaugeMax ?? 100);
   const safeMin = Number.isFinite(min) ? min : 0;
@@ -124,8 +112,8 @@ const ComGauge: React.FC<ComGaugeProps> = ({
     resolveOpsChartThemeName(),
   );
   const gaugePoint = useMemo(
-    () => buildInteractionPoints('gauge', rawData, config)[0],
-    [config, rawData],
+    () => scalarLinkPoint(rawData, rawValue, config?.selectedFields?.[0]),
+    [config, rawData, rawValue],
   );
   const onEvents = useMemo(
     () => ({ ...finishedEvents, click: onChartClick }),
@@ -321,7 +309,7 @@ const ComGauge: React.FC<ComGaugeProps> = ({
         onEvents={onEvents}
         style={{ height: '100%', width: '100%' }}
       />
-      <GaugePeriodCompare config={config} rawData={rawData} baselineData={baselineData} />
+      <GaugePeriodCompare config={config} current={numericValue} baselineData={baselineData} />
     </div>
   );
 };

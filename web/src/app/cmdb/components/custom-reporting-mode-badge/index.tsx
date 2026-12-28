@@ -1,5 +1,5 @@
 import React from 'react';
-import StatusBadgeShell from '@/components/status-badge-shell';
+import StatusBadgeShell, { STATUS_BADGE_NEUTRAL_BACKGROUND } from '@/components/status-badge-shell';
 import { useTranslation } from '@/utils/i18n';
 
 export type CustomReportingMode = 'quick' | 'standard';
@@ -12,12 +12,12 @@ export interface CustomReportingModeBadgeProps {
 
 const MODE_STYLES = {
   quick: {
-    textColor: '#722ed1',
-    backgroundColor: 'color-mix(in srgb, #722ed1 12%, transparent)',
+    textColor: 'var(--color-category-virtual)',
+    backgroundColor: 'color-mix(in srgb, var(--color-category-virtual) 12%, transparent)',
   },
   standard: {
     textColor: 'var(--color-text-2)',
-    backgroundColor: 'color-mix(in srgb, var(--color-fill-5) 32%, transparent)',
+    backgroundColor: STATUS_BADGE_NEUTRAL_BACKGROUND,
   },
 } as const;
 

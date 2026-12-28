@@ -14,23 +14,22 @@ import type {
   NodeConfigFormValues,
   TopologyNodeData,
 } from '@/app/ops-analysis/types/topology';
-import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/app/cmdb/utils/modelIcon';
+import { getModelIconUrl, DEFAULT_MODEL_ICON_URL } from '@/components/model-icons/catalog';
 import { NODE_DEFAULTS } from '../constants/nodeDefaults';
+import NodePanelFooter from './nodePanelFooter';
+import { ColorField, PixelField } from './topologyStyleFields';
 import { useTranslation } from '@/utils/i18n';
 import SelectIcon, {
   SelectIconRef,
-} from '@/app/cmdb/(pages)/assetManage/management/list/selectIcon';
+} from '@/components/model-icons/selectIcon';
 import { normalizeColorFields } from '../utils/formColorUtils';
 import {
   Form,
   Input,
-  InputNumber,
   Upload,
   Radio,
-  Button,
   Drawer,
   Select,
-  ColorPicker,
 } from 'antd';
 import type { RadioChangeEvent, UploadProps } from 'antd';
 import {
@@ -63,12 +62,8 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
   const selectIconRef = useRef<SelectIconRef>(null);
   const { t } = useTranslation();
 
-  const nodeDefaults = useMemo(() => {
-    return (
-      NODE_TYPE_DEFAULTS[nodeType as keyof typeof NODE_TYPE_DEFAULTS] ||
-      NODE_DEFAULTS.ICON_NODE
-    );
-  }, [nodeType]);
+  const nodeDefaults =
+    NODE_TYPE_DEFAULTS[nodeType as keyof typeof NODE_TYPE_DEFAULTS] || NODE_DEFAULTS.ICON_NODE;
 
   const getIconUrl = useCallback((iconKey: string) => {
     if (!iconKey) {
@@ -92,26 +87,13 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
     };
 
     if (nodeType === 'basic-shape') {
-      const basicShapeDefaults =
-        nodeDefaults as typeof NODE_DEFAULTS.BASIC_SHAPE_NODE;
-      defaultValues.borderWidth = basicShapeDefaults.borderWidth;
-      defaultValues.lineType = basicShapeDefaults.lineType;
-      defaultValues.shapeType = basicShapeDefaults.shapeType;
-    }
-
-    if (nodeType === 'icon') {
-      const iconDefaults = nodeDefaults as typeof NODE_DEFAULTS.ICON_NODE;
-      defaultValues.fontSize = iconDefaults.fontSize;
-      defaultValues.textColor = iconDefaults.textColor;
+      const { borderWidth, lineType, shapeType } = NODE_DEFAULTS.BASIC_SHAPE_NODE;
+      Object.assign(defaultValues, { borderWidth, lineType, shapeType });
+    } else if (nodeType === 'icon') {
       defaultValues.iconPadding = 4;
       defaultValues.textDirection = 'bottom';
-    }
-
-    if (nodeType === 'text') {
-      const textDefaults = nodeDefaults as typeof NODE_DEFAULTS.TEXT_NODE;
-      defaultValues.fontSize = textDefaults.fontSize;
-      defaultValues.textColor = textDefaults.textColor;
-      defaultValues.fontWeight = textDefaults.fontWeight;
+    } else if (nodeType === 'text') {
+      defaultValues.fontWeight = NODE_DEFAULTS.TEXT_NODE.fontWeight;
     }
 
     setSelectedIcon('cc-host');
@@ -160,7 +142,7 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
 
       form.setFieldsValue(formValues);
     },
-    [form, nodeType]
+    [form]
   );
 
   useEffect(() => {
@@ -227,19 +209,6 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
     [form]
   );
 
-  const renderColorPicker = useCallback(
-    () => (
-      <ColorPicker
-        disabled={readonly}
-        size="small"
-        showText
-        allowClear
-        format="hex"
-      />
-    ),
-    [readonly]
-  );
-
   const handleConfirm = useCallback(async () => {
     try {
       const values = normalizeColorFields(
@@ -252,14 +221,6 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
       console.error('Form validation failed:', error);
     }
   }, [form, onConfirm]);
-
-  const handleCancel = () => {
-    if (onCancel) {
-      onCancel();
-    } else if (onClose) {
-      onClose();
-    }
-  };
 
   const renderLogoSelector = useMemo(() => {
     if (nodeType !== 'icon') return null;
@@ -354,29 +315,14 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
 
         {['icon', 'basic-shape'].includes(nodeType) && (
           <>
-            <Form.Item label={t('topology.nodeConfig.width')} name="width">
-              <InputNumber
-                min={20}
-                max={2000}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField name="width" min={20} max={2000} readonly={readonly} />
 
-            <Form.Item label={t('topology.nodeConfig.height')} name="height">
-              <InputNumber
-                min={20}
-                max={nodeType === 'basic-shape' ? 500 : 300}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField
+              name="height"
+              min={20}
+              max={nodeType === 'basic-shape' ? 500 : 300}
+              readonly={readonly}
+            />
           </>
         )}
 
@@ -406,89 +352,25 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
               </Select>
             </Form.Item>
 
-            <Form.Item
-              label={t('topology.nodeConfig.fontSize')}
-              name="fontSize"
-            >
-              <InputNumber
-                min={8}
-                max={40}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField name="fontSize" min={8} max={40} readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.textColor')}
-              name="textColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="textColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.backgroundColor')}
-              name="backgroundColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="backgroundColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.borderColor')}
-              name="borderColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="borderColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.iconPadding')}
-              name="iconPadding"
-            >
-              <InputNumber
-                min={0}
-                max={80}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField name="iconPadding" min={0} max={80} readonly={readonly} />
           </>
         )}
 
         {nodeType === 'basic-shape' && (
           <>
-            <Form.Item
-              label={t('topology.nodeConfig.backgroundColor')}
-              name="backgroundColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="backgroundColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.borderColor')}
-              name="borderColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="borderColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.borderWidth')}
-              name="borderWidth"
-            >
-              <InputNumber
-                min={0}
-                max={10}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField name="borderWidth" min={0} max={10} readonly={readonly} />
 
             <Form.Item label={t('topology.lineType')} name="lineType">
               <Select placeholder={t('common.selectMsg')} disabled={readonly}>
@@ -508,27 +390,9 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
 
         {nodeType === 'text' && (
           <>
-            <Form.Item
-              label={t('topology.nodeConfig.textColor')}
-              name="textColor"
-            >
-              {renderColorPicker()}
-            </Form.Item>
+            <ColorField name="textColor" readonly={readonly} />
 
-            <Form.Item
-              label={t('topology.nodeConfig.fontSize')}
-              name="fontSize"
-            >
-              <InputNumber
-                min={10}
-                max={48}
-                step={1}
-                addonAfter="px"
-                disabled={readonly}
-                placeholder={t('common.inputMsg')}
-                style={{ width: '120px' }}
-              />
-            </Form.Item>
+            <PixelField name="fontSize" min={10} max={48} readonly={readonly} />
 
             <Form.Item
               label={t('topology.nodeConfig.fontWeight')}
@@ -547,7 +411,7 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
         )}
       </div>
     );
-  }, [nodeType, readonly, renderColorPicker, t]);
+  }, [nodeType, readonly, t]);
 
   const renderBasicSettings = useMemo(() => {
     return (
@@ -603,18 +467,11 @@ const ShapeNodePanel: React.FC<NodeConfPanelProps> = ({
       open={visible}
       onClose={onClose}
       footer={
-        <div className="flex justify-end space-x-2">
-          {!readonly && (
-            <Button type="primary" onClick={handleConfirm}>
-              {t('topology.nodeConfig.confirm')}
-            </Button>
-          )}
-          <Button onClick={handleCancel}>
-            {readonly
-              ? t('topology.nodeConfig.close')
-              : t('topology.nodeConfig.cancel')}
-          </Button>
-        </div>
+        <NodePanelFooter
+          readonly={readonly}
+          onConfirm={handleConfirm}
+          onCancel={onCancel ?? onClose}
+        />
       }
     >
       <Form form={form} layout="vertical">

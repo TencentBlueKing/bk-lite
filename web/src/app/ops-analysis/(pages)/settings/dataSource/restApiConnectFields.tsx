@@ -3,21 +3,14 @@
 import React from "react";
 import { Form, Input, InputNumber, Select } from "antd";
 import { useTranslation } from "@/utils/i18n";
-import { DataConnectionItem } from "@/app/ops-analysis/types/dataConnection";
+import { ConnectCard } from "./operateModalFormLayout";
 import {
-  ConnectCard,
   ConnectionModeFields,
-  connectionSelectOptions,
-} from "./operateModalFormLayout";
+  ConnectionUrlField,
+  type LibraryConnectionProps,
+} from "./connectionFields";
 
-interface RestApiConnectFieldsProps {
-  definitionReadOnly: boolean;
-  useSharedConnection: boolean;
-  connectionList: DataConnectionItem[];
-  extractButton: React.ReactNode;
-}
-
-export const RestApiConnectFields: React.FC<RestApiConnectFieldsProps> = ({
+export const RestApiConnectFields: React.FC<LibraryConnectionProps> = ({
   definitionReadOnly,
   useSharedConnection,
   connectionList,
@@ -28,41 +21,14 @@ export const RestApiConnectFields: React.FC<RestApiConnectFieldsProps> = ({
   return (
     <Form.Item>
       <ConnectCard>
-        <ConnectionModeFields disabled={definitionReadOnly} />
-        {useSharedConnection ? (
-          <>
-            <Form.Item
-              name="connection"
-              label={t("dataConnection.selectConnection")}
-              className="!mb-2"
-              rules={[{ required: true, message: t("common.selectMsg") }]}
-            >
-              <Select
-                disabled={definitionReadOnly}
-                placeholder={t("common.selectMsg")}
-                options={connectionSelectOptions(connectionList)}
-                showSearch
-                optionFilterProp="label"
-              />
-            </Form.Item>
-            <Form.Item
-              name={["connection_overrides", "path"]}
-              label={t("dataConnection.relativePath")}
-              className="!mb-2"
-            >
-              <Input disabled={definitionReadOnly} placeholder="/api/v1/items" />
-            </Form.Item>
-          </>
-        ) : (
-          <Form.Item
-            name={["connection_config", "url"]}
-            label={t("dataSource.url")}
-            className="!mb-2"
-            rules={[{ required: true, message: t("common.inputMsg") }]}
-          >
-            <Input placeholder="https://example.com/api" disabled={definitionReadOnly} />
-          </Form.Item>
-        )}
+        <ConnectionModeFields
+          definitionReadOnly={definitionReadOnly}
+          useSharedConnection={useSharedConnection}
+          connectionList={connectionList}
+          override="path"
+        >
+          <ConnectionUrlField placeholder="https://example.com/api" disabled={definitionReadOnly} />
+        </ConnectionModeFields>
         <div className="grid grid-cols-2 gap-x-3">
           <Form.Item
             name={["connection_config", "method"]}

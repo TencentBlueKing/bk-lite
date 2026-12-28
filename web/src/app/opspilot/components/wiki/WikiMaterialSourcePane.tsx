@@ -6,7 +6,8 @@ import { useWikiApi } from "@/app/opspilot/api/wiki";
 import { pickWikiMaterialSourceBody } from "@/app/opspilot/utils/wikiMaterialDisplay";
 import { useTranslation } from "@/utils/i18n";
 import { Spin, Typography } from "antd";
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 
 interface WikiMaterialSourcePaneProps {
   materialId: number | null;
@@ -21,18 +22,16 @@ const WikiMaterialSourcePane: React.FC<WikiMaterialSourcePaneProps> = ({
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!materialId) {
       setTitle("");
       setBody("");
       return;
     }
 
-    let active = true;
     setLoading(true);
     void fetchMaterialInfo(materialId)
-      .then((info) => {
-        if (!active) return;
+      .then(guard((info) => {
         setTitle(info.material.name);
         setBody(
           pickWikiMaterialSourceBody(
@@ -41,19 +40,12 @@ const WikiMaterialSourcePane: React.FC<WikiMaterialSourcePaneProps> = ({
             info.material.text_content,
           ),
         );
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setTitle("");
         setBody("");
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [materialId]);
 
   if (!materialId) {

@@ -55,7 +55,18 @@ export const buildNetworkTopologyNode = (
   metrics: [],
 });
 
-const runtimeMetricKey = (
+// 帮助函数 - 把当前节点组装为 WeOps node_ref
+export function nodeRef(node: NetworkTopologyNode): Record<string, unknown> {
+  return {
+    bk_obj_id: node.bk_obj_id,
+    bk_inst_id: node.bk_inst_id,
+    network_collect_task_id: node.network_collect_task_id,
+    network_collect_instance_id: node.network_collect_instance_id,
+    plugin_template_id: node.plugin_template_id,
+  };
+}
+
+export const runtimeMetricKey = (
   metric: Pick<
     NetworkMetricRuntime,
     'metric_field' | 'result_table_id' | 'request_id' | 'sort_order'

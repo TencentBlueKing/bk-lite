@@ -51,21 +51,12 @@ class SchedulePreviewRequestSerializer(serializers.Serializer):
     count = serializers.IntegerField(required=False, default=6, min_value=1, max_value=10)
 
 
-class NatsTestSessionRequestSerializer(serializers.Serializer):
+class TriggerSessionRequestSerializer(serializers.Serializer):
     workflow_id = serializers.IntegerField(min_value=1)
     node_key = serializers.RegexField(r"^[A-Za-z][A-Za-z0-9_-]{0,99}$")
 
 
-class NatsTestListenRequestSerializer(serializers.Serializer):
-    token = serializers.CharField(max_length=2048, trim_whitespace=True)
-
-
-class WebhookTestSessionRequestSerializer(serializers.Serializer):
-    workflow_id = serializers.IntegerField(min_value=1)
-    node_key = serializers.RegexField(r"^[A-Za-z][A-Za-z0-9_-]{0,99}$")
-
-
-class WebhookTestListenRequestSerializer(serializers.Serializer):
+class TriggerListenRequestSerializer(serializers.Serializer):
     token = serializers.CharField(max_length=2048, trim_whitespace=True)
 
 

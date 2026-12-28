@@ -39,9 +39,6 @@ from apps.monitor.services.custom_script_plugin import (
     normalize_script_run_as,
 )
 from apps.monitor.services.website_config import normalize_website_request_config
-from apps.node_mgmt.constants.node import NodeConstants
-from apps.node_mgmt.models import Node
-from apps.node_mgmt.services.package import PackageService
 from apps.rpc.exceptions import RpcTimeoutError
 from apps.rpc.executor import EXECUTE_LOCAL_RPC_TIMEOUT_GRACE_SECONDS, Executor
 from apps.rpc.node_mgmt import NodeMgmt
@@ -529,6 +526,8 @@ class CollectDetectService:
                 if fallback_instance_id:
                     instance["instance_id"] = str(fallback_instance_id)
             config_id = instance.get("config_id") or f"detect_{task.id}"
+            from apps.node_mgmt.models import Node
+
             node = Node.objects.filter(id=task.node_id).first()
             config_context = cls._inject_formal_config_vars(
                 plugin,
@@ -612,6 +611,10 @@ class CollectDetectService:
 
     @staticmethod
     def _resolve_telegraf_runtime(node_id):
+        from apps.node_mgmt.constants.node import NodeConstants
+        from apps.node_mgmt.models import Node
+        from apps.node_mgmt.services.package import PackageService
+
         node = Node.objects.filter(id=node_id).first()
         if not node:
             raise ValueError("采集节点不存在")

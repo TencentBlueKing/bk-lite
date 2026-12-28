@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button } from 'antd';
 import {
   AimOutlined,
@@ -259,28 +260,18 @@ const ChainTroubleshoot: React.FC<{
   const [failed, setFailed] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instanceId) return undefined;
-    let cancelled = false;
     setLoading(true);
     setFailed(false);
     const sourceHop = (focusHop === 'scan' && policyId) || (focusHop === 'notice' && alertId) ? focusHop : undefined;
     getInstanceChain(monitorObject, instanceId, sourceHop)
-      .then((data: ChainPayload) => {
-        if (!cancelled) setPayload(data);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPayload(null);
-          setFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((data: ChainPayload) => { setPayload(data); }))
+      .catch(guard(() => {
+        setPayload(null);
+        setFailed(true);
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [getInstanceChain, instanceId, monitorObject, focusHop, policyId, alertId, reloadKey]);
 
   const hops = payload?.hops || [];

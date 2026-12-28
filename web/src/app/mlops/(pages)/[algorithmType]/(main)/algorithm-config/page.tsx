@@ -1,9 +1,11 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useState, useEffect, useRef, useCallback } from 'react';
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import useAlgorithmConfigApi from '@/app/mlops/api/algorithmConfig';
-import { Button, Input, Popconfirm, message, Tag, Switch } from 'antd';
+import { Button, Popconfirm, message, Tag, Switch } from 'antd';
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -14,8 +16,7 @@ import { useTranslation } from '@/utils/i18n';
 import type { ColumnItem } from '@/app/mlops/types';
 import type { AlgorithmConfigListItem, AlgorithmType } from '@/app/mlops/types/algorithmConfig';
 import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
 
 export interface ModalRef {
   showModal: (params: { type: string; title: string; form: AlgorithmConfigListItem | null }) => void;
@@ -36,11 +37,7 @@ const AlgorithmConfigPage = () => {
   const modalRef = useRef<ModalRef>(null);
   const [tableData, setTableData] = useState<AlgorithmConfigListItem[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [pagination, setPagination] = useState(createPagination(10));
 
   const columns: ColumnItem[] = [
     {
@@ -102,15 +99,13 @@ const AlgorithmConfigPage = () => {
       align: 'center',
       render: (_: unknown, record: AlgorithmConfigListItem) => (
         <>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              className="mr-2"
-              onClick={() => handleEdit(record)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            className="mr-2"
+            onClick={() => handleEdit(record)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('algorithmConfig.deleteConfirm')}
@@ -235,22 +230,20 @@ const AlgorithmConfigPage = () => {
             <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('algorithmConfig.pageDescription')} />
           </div>
         )}
+        trailingClassName="gap-x-4"
         trailing={(
           <>
-            <Search
+            <KeywordSearch
               className="w-60"
               placeholder={t('algorithmConfig.searchPlaceholder')}
-              enterButton
               onSearch={onSearch}
             />
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
                 {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+              </PermissionButton>
+            </div>
           </>
         )}
       />

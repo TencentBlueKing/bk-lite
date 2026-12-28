@@ -7,11 +7,12 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
+from apps.opspilot.metis.llm.tools.kubernetes import utils
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, parse_resource_quantity, prepare_context
 
 
-@tool()
+@point_tool
 def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config: RunnableConfig = None):  # noqa: C901
     """
     诊断Pod Pending调度失败的根本原因
@@ -68,9 +69,6 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
     - 此工具只诊断Pending Pod，对于Running/Failed Pod请使用其他工具
     - 诊断结果基于当前集群状态，添加节点后可能变化
     """
-    config, err = prepare_point_instance(config, instance_name)
-    if err:
-        return err
     prepare_context(config)
 
     try:
@@ -112,14 +110,7 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
                         )
 
         # 2. 检查资源需求
-        resource_requests = {"cpu": 0, "memory": 0}
-        if pod.spec.containers:
-            for container in pod.spec.containers:
-                if container.resources and container.resources.requests:
-                    cpu_req = parse_resource_quantity(container.resources.requests.get("cpu", "0"))
-                    mem_req = parse_resource_quantity(container.resources.requests.get("memory", "0"))
-                    resource_requests["cpu"] += cpu_req
-                    resource_requests["memory"] += mem_req
+        requested_cpu, requested_memory, _ = utils.total_pod_requests([pod])
 
         # 3. 检查节点资源可用性
         nodes = core_v1.list_node()
@@ -132,27 +123,9 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
                 continue
 
             node_name = node.metadata.name
-            allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-            allocatable_pods = int(allocatable.get("pods", "110"))
+            allocatable_cpu, allocatable_memory, allocatable_pods = utils.node_allocatable(node, "110")
 
-            # 计算已使用
-            used_cpu = 0
-            used_memory = 0
-            used_pods = 0
-
-            for p in pods_all.items:
-                if p.spec.node_name == node_name and p.status.phase in ["Running", "Pending"]:
-                    if p.metadata.uid == pod.metadata.uid:
-                        continue  # 排除当前Pod
-                    used_pods += 1
-                    if p.spec.containers:
-                        for c in p.spec.containers:
-                            if c.resources and c.resources.requests:
-                                used_cpu += parse_resource_quantity(c.resources.requests.get("cpu", "0"))
-                                used_memory += parse_resource_quantity(c.resources.requests.get("memory", "0"))
-
+            used_cpu, used_memory, used_pods = utils.scheduling_requests(pods_all.items, node_name, exclude_pod=pod)
             available_cpu = allocatable_cpu - used_cpu
             available_memory = allocatable_memory - used_memory
             available_pods = allocatable_pods - used_pods
@@ -161,7 +134,7 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
                 "available_cpu": available_cpu,
                 "available_memory": available_memory,
                 "available_pods": available_pods,
-                "can_fit": (available_cpu >= resource_requests["cpu"] and available_memory >= resource_requests["memory"] and available_pods >= 1),
+                "can_fit": (available_cpu >= requested_cpu and available_memory >= requested_memory and available_pods >= 1),
             }
 
         # 检查是否有节点能满足资源需求
@@ -173,7 +146,7 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
                     "category": "resource",
                     "severity": "critical",
                     "message": "没有节点有足够资源",
-                    "details": f"需要CPU: {resource_requests['cpu']:.2f}核, 内存: {resource_requests['memory'] / (1024**3):.2f}Gi",
+                    "details": f"需要CPU: {requested_cpu:.2f}核, 内存: {requested_memory / (1024**3):.2f}Gi",
                 }
             )
             result["recommendations"].append("增加集群节点或减少Pod的资源requests")
@@ -272,7 +245,7 @@ def diagnose_pending_pod_issues(pod_name, namespace, instance_name=None, config:
         return json.dumps({"error": f"诊断失败: {str(e)}", "pod_name": pod_name, "namespace": namespace})
 
 
-@tool()
+@point_tool
 def check_network_policies_blocking(
     source_namespace, source_pod=None, target_namespace=None, target_service=None, config: RunnableConfig = None, instance_name=None
 ):
@@ -319,9 +292,6 @@ def check_network_policies_blocking(
     - NetworkPolicy默认是白名单模式（存在策略后默认deny）
     - 跨命名空间通信需要Egress和Ingress双向放行
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 

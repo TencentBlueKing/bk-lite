@@ -24,6 +24,7 @@ import {
   MetricExpressionMode
 } from './formulaExpressionUtils';
 import {
+  type CompareInput,
   compareSpanIssue,
   partitionTimeleftPreviewSeries,
   resolvePreviewChartUnit,
@@ -32,7 +33,7 @@ import {
 
 const { Option } = Select;
 
-interface MetricPreviewProps {
+interface MetricPreviewProps extends CompareInput {
   monitorObjId: string | null;
   source: SourceFeild;
   metric: string | null;
@@ -46,13 +47,6 @@ interface MetricPreviewProps {
   threshold: ThresholdField[];
   calculationUnit?: string | null;
   thresholdUnit?: string | null;
-  compareMode?: string | null;
-  compareValueKind?: string | null;
-  compareOffsetHours?: number | null;
-  countPredicate?: { method?: string; value?: number | null } | null;
-  forecastTarget?: number | null;
-  forecastTargetUnit?: string | null;
-  forecastLookback?: { type: string; value: number } | null;
   metricRows: MetricExpressionRow[];
   metricExpressionMode: MetricExpressionMode;
   resultName: string;

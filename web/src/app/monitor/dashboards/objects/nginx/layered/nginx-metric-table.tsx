@@ -1,13 +1,12 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { Input } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import type { TableProps } from 'antd/es/table';
 import type { EntityTableRow } from '../../host/entity-series';
 import LayeredEntityTable, { type LayeredColumn } from '../../host/layered/entity-table';
 import TableCsvExportButton from '../../host/layered/table-csv-export';
 
-const { Search } = Input;
 
 export interface NginxColumnSort {
   key: string;
@@ -161,10 +160,10 @@ export function NginxMetricTable({
         )}
         toolbar={(
           <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
-            <Search
+            <KeywordSearch
+              live
               allowClear
               size="small"
-              enterButton
               value={query}
               placeholder={searchPlaceholder}
               aria-label={searchPlaceholder}

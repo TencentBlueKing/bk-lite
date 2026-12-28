@@ -6,13 +6,14 @@ from typing import List, Optional
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_batch import run_select_batch
 from apps.opspilot.metis.llm.tools.common.sql_guard import (
     detect_select_star,
     detect_sensitive_in_select,
     filter_sensitive_columns,
-    is_sensitive_column,
     run_blocking,
     sanitize_db_error,
+    validate_sample_columns,
 )
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _validate_sql_safety
 from apps.opspilot.metis.llm.tools.mssql.utils import execute_readonly_query, format_size, quote_database_identifier, safe_json_dumps
@@ -555,34 +556,9 @@ def get_sample_data(
             }
         )
 
-    # 验证列名并检测敏感字段
-    column_list = [c.strip() for c in columns.split(",")]
-    sensitive_columns = []
-    valid_columns = []
-
-    for col in column_list:
-        if not re.match(r"^[a-zA-Z_][a-zA-Z0-9_]*$", col):
-            return safe_json_dumps({"error": f"无效的列名: {col}"})
-
-        if is_sensitive_column(col):
-            sensitive_columns.append(col)
-        else:
-            valid_columns.append(col)
-
-    if sensitive_columns:
-        return safe_json_dumps(
-            {
-                "error": f"安全限制: 禁止查询敏感字段: {', '.join(sensitive_columns)}",
-                "sensitive_fields_detected": sensitive_columns,
-                "valid_fields": valid_columns if valid_columns else "请指定其他非敏感字段",
-                "suggestion": "请移除敏感字段,只查询必要的非敏感信息",
-            }
-        )
-
-    if not valid_columns:
-        return safe_json_dumps({"error": "未指定任何有效的非敏感列"})
-
-    column_expr = ", ".join(valid_columns)
+    column_expr, error = validate_sample_columns(columns)
+    if error:
+        return safe_json_dumps(error)
 
     query = f"SELECT TOP {limit} {column_expr} FROM {schema_name}.{table_name}"
 
@@ -611,22 +587,7 @@ def execute_safe_select_batch(
 
     normalized = build_mssql_normalized_from_runnable(config, instance_name, instance_id)
 
-    results = []
-    succeeded = 0
-    failed = 0
-
-    for query in queries:
-        is_safe, error_msg = validate_sql_safety(query)
-        if not is_safe:
-            results.append({"input": query, "ok": False, "error": f"SQL安全检查失败: {error_msg}"})
-            failed += 1
-            continue
-
-        if detect_select_star(query):
-            results.append({"input": query, "ok": False, "error": "安全限制: 禁止使用SELECT *"})
-            failed += 1
-            continue
-
+    def execute(query: str):
         def _executor(item, _query=query):
             conn = get_mssql_connection_from_item(item)
             try:
@@ -649,12 +610,6 @@ def execute_safe_select_batch(
             finally:
                 conn.close()
 
-        try:
-            data = execute_with_credentials(normalized, _executor)
-            results.append({"input": query, "ok": True, "data": data})
-            succeeded += 1
-        except Exception as e:
-            results.append({"input": query, "ok": False, "error": sanitize_db_error(e, "查询执行")})
-            failed += 1
+        return execute_with_credentials(normalized, _executor)
 
-    return safe_json_dumps({"total": len(queries), "succeeded": succeeded, "failed": failed, "results": results})
+    return safe_json_dumps(run_select_batch(queries, validate=validate_sql_safety, execute=execute))

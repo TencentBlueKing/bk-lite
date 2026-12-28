@@ -71,7 +71,7 @@ const JobListWorkspaceShell: React.FC<JobListWorkspaceShellProps> = ({
       <TopSection
         title={title}
         content={description}
-        className="mb-4 shrink-0"
+        className="mb-3 shrink-0"
       />
 
       <WorkspacePanel

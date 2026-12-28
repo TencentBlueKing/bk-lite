@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Checkbox, Modal, Select, Table, Tabs } from 'antd';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import TopSection from '@/components/top-section';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -99,30 +101,48 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
   };
 
   return (
-    <div className="rounded-md bg-[var(--color-bg)] p-4">
-      <div className="mb-4 flex flex-wrap items-end justify-end gap-2">
-        <Select
-          allowClear
-          showSearch
-          filterOption={false}
-          className="w-64"
-          value={userId}
-          placeholder={t('OwnerHandover.historyUserPlaceholder')}
-          options={options.map((item) => ({ value: item.id, label: item.label }))}
-          onSearch={async (search) => setOptions(await api.searchUsers('from', search))}
-          onFocus={() => api.searchUsers('from', '').then(setOptions)}
-          onChange={(value) => {
-            setUserId(value);
-            setPage(1);
-            setSelected([]);
-          }}
+    <div className="rounded-lg bg-[var(--color-bg)] p-4">
+      <ToolbarSplitShell
+        trailingClassName="gap-x-4"
+        trailing={(
+          <>
+            <Select
+              allowClear
+              showSearch
+              filterOption={false}
+              className="w-64"
+              value={userId}
+              placeholder={t('OwnerHandover.historyUserPlaceholder')}
+              options={options.map((item) => ({ value: item.id, label: item.label }))}
+              onSearch={async (search) => setOptions(await api.searchUsers('from', search))}
+              onFocus={() => api.searchUsers('from', '').then(setOptions)}
+              onChange={(value) => {
+                setUserId(value);
+                setPage(1);
+                setSelected([]);
+              }}
+            />
+            <Button danger disabled={!selected.length} onClick={onDelete}>
+              {t('OwnerHandover.historyDelete')}
+            </Button>
+          </>
+        )}
+      />
+      {error ? (
+        <Alert
+          className="mb-4"
+          type="error"
+          showIcon
+          message={error}
+          action={(
+            <Button size="small" onClick={() => load(page, userId)}>
+              {t('common.retry')}
+            </Button>
+          )}
         />
-        <Button danger disabled={!selected.length} onClick={onDelete}>
-          {t('OwnerHandover.historyDelete')}
-        </Button>
-      </div>
-      {error ? <Alert className="mb-4" type="error" showIcon message={error} /> : null}
+      ) : null}
       {message ? <Alert className="mb-4" type="success" showIcon message={message} /> : null}
+      {error && !rows.length ? null : (
       <Table
         rowKey="id"
         size="small"
@@ -158,6 +178,7 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
           },
         ]}
       />
+      )}
     </div>
   );
 };
@@ -173,7 +194,7 @@ const CleanupPanel: React.FC = () => {
   const [error, setError] = useState('');
 
   return (
-    <div className="rounded-md bg-[var(--color-bg)] p-4">
+    <div className="rounded-lg bg-[var(--color-bg)] p-4">
       <div className="flex flex-wrap items-end gap-3">
         <label className="flex w-full max-w-md flex-col gap-2 text-sm">
           {t('OwnerHandover.cleanupUser')}
@@ -270,6 +291,7 @@ const OwnerHandoverPage: React.FC = () => {
   const { t } = useTranslation();
   const api = useOwnerHandoverApi();
   const [models, setModels] = useState<HandoverModel[]>([]);
+  const [modelsLoadError, setModelsLoadError] = useState(false);
   const [fromUser, setFromUser] = useState<number | undefined>();
   const [toUser, setToUser] = useState<number | undefined>();
   const [fromOptions, setFromOptions] = useState<HandoverUser[]>([]);
@@ -294,8 +316,13 @@ const OwnerHandoverPage: React.FC = () => {
     return message || t('OwnerHandover.loadFailed');
   };
 
+  const loadModels = () => {
+    setModelsLoadError(false);
+    api.getModels().then(setModels).catch(() => setModelsLoadError(true));
+  };
+
   useEffect(() => {
-    api.getModels().then(setModels).catch(() => setModels([]));
+    loadModels();
   }, []);
 
   const fieldOptions = useMemo(() => {
@@ -404,18 +431,16 @@ const OwnerHandoverPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [task?.id, task?.status]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!task || ACTIVE.has(task.status)) return undefined;
     const items = previewRef.current?.items ?? [];
     if (!items.length) return undefined;
-    let cancelled = false;
     api
       .getOutcomes(
         task.id,
         items.map((item) => item.inst_uuid)
       )
-      .then((rows) => {
-        if (cancelled) return;
+      .then(guard((rows) => {
         const byUuid = new Map(rows.map((row) => [row.inst_uuid, row.transfer_status]));
         setPreview((current) =>
           current
@@ -428,13 +453,8 @@ const OwnerHandoverPage: React.FC = () => {
             }
             : current
         );
-      })
-      .catch((err) => {
-        if (!cancelled) setError(errorText(err));
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard((err) => { setError(errorText(err)); }));
   }, [task?.id, task?.status]);
 
   const distribution = useMemo(() => {
@@ -463,13 +483,13 @@ const OwnerHandoverPage: React.FC = () => {
   ];
 
   return (
-    <div className="flex h-full flex-col gap-4 p-4">
+    <div className="flex h-full flex-col gap-3">
       <TopSection title={t('OwnerHandover.title')} content={t('OwnerHandover.description')} />
       <Tabs
         activeKey={tab}
         onChange={setTab}
         items={[
-          { key: 'transfer', label: t('OwnerHandover.tabTransfer'), children: <div className="rounded-md bg-[var(--color-bg)] p-4">
+          { key: 'transfer', label: t('OwnerHandover.tabTransfer'), children: <div className="rounded-lg bg-[var(--color-bg)] p-4">
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <label className="flex flex-col gap-2 text-sm">
             {t('OwnerHandover.field')}
@@ -527,7 +547,20 @@ const OwnerHandoverPage: React.FC = () => {
         </div>
         <fieldset className="mt-4 border-0 p-0">
           <legend className="mb-2 text-sm">{t('OwnerHandover.models')}</legend>
-          {selectedField ? (
+          {modelsLoadError ? (
+            <Alert
+              className="mb-2"
+              type="error"
+              showIcon
+              message={t('OwnerHandover.loadFailed')}
+              action={(
+                <Button size="small" onClick={loadModels}>
+                  {t('common.retry')}
+                </Button>
+              )}
+            />
+          ) : null}
+          {modelsLoadError ? null : selectedField ? (
             <div className="flex flex-wrap gap-x-4 gap-y-2">
               <Checkbox
                 checked={allModels}

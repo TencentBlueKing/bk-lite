@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useRouter } from 'next/navigation';
-import { Alert, Button, Input, message } from 'antd';
+import { Alert, Button, message } from 'antd';
 import { ReloadOutlined } from '@ant-design/icons';
 import GridEntityCard from '@/components/grid-entity-card';
 import ListPageHeader from '@/components/list-page-header';
@@ -17,6 +18,7 @@ import { useSkillApi } from '@/app/opspilot/api/skill';
 import type { SkillTemplate } from '@/app/opspilot/types/skill';
 import { buildTemplateSkillPayload, collectSkillNames } from '@/app/opspilot/utils/templateSkill';
 import { pickStableIcon } from '@/app/opspilot/utils/pickStableIcon';
+import KeywordSearch from '@/components/keyword-search';
 
 type CatalogState =
   | { status: 'loading' }
@@ -39,14 +41,14 @@ export default function SkillTemplatesPage() {
   const [search, setSearch] = useState('');
   const [submittingId, setSubmittingId] = useState<number | null>(null);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     setCatalog({ status: 'loading' });
     apiRef.current.fetchSkillTemplates().then(
-      (templates) => { if (!cancelled) setCatalog({ status: 'ready', templates }); },
-      () => { if (!cancelled) setCatalog({ status: 'error' }); },
+      guard((templates) => {
+        setCatalog({ status: 'ready', templates });
+      }),
+      () => { if (isCurrent()) setCatalog({ status: 'error' }); },
     );
-    return () => { cancelled = true; };
   }, [refreshKey]);
 
   const templates = useMemo(() => {
@@ -78,24 +80,25 @@ export default function SkillTemplatesPage() {
       <ListPageHeader
         title={t('skill.templatesTitle')}
         description={t('skill.templatesDescription')}
-        actions={
-          <>
-            <Input.Search
-              className="w-full sm:w-72"
-              aria-label={t('skill.searchTemplates')}
-              placeholder={t('skill.searchTemplates')}
-              allowClear
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <Button
-              icon={<ReloadOutlined />}
-              aria-label={t('common.refresh')}
-              loading={catalog.status === 'loading'}
-              onClick={() => setRefreshKey((value) => value + 1)}
-            />
-          </>
-        }
+        filters={(
+          <KeywordSearch
+            live
+            className="w-60"
+            aria-label={t('skill.searchTemplates')}
+            placeholder={t('skill.searchTemplates')}
+            allowClear
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        )}
+        actions={(
+          <Button
+            icon={<ReloadOutlined />}
+            aria-label={t('common.refresh')}
+            loading={catalog.status === 'loading'}
+            onClick={() => setRefreshKey((value) => value + 1)}
+          />
+        )}
       />
       <SkillViewSwitcher value="templates" />
       {catalog.status === 'loading' ? <CardGridSkeleton count={4} className={GRID_CLASS} /> : catalog.status === 'error' ? (

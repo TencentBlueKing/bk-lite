@@ -1,3 +1,4 @@
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   parseTableLikeData,
@@ -45,8 +46,7 @@ export function useTableServerQuery<RecordType extends Record<string, any>>({
     [sourceParams],
   );
   const savedKey = savedPageKey(savedParams);
-  const savedParamsRef = useRef(savedParams);
-  savedParamsRef.current = savedParams;
+  const savedParamsRef = useLatestRef(savedParams);
   const [queryPagination, setQueryPagination] = useState<TableLikePaginationState>(
     () => readSavedPageState(savedParams),
   );
@@ -77,8 +77,7 @@ export function useTableServerQuery<RecordType extends Record<string, any>>({
   const isPaginated = requestPaged ? parsed.isPaginated : selfPaged;
 
   const extraKey = JSON.stringify(additionalQuery ?? {});
-  const extraRef = useRef(additionalQuery);
-  extraRef.current = additionalQuery;
+  const extraRef = useLatestRef(additionalQuery);
 
   useEffect(() => {
     if (!onQueryChange) return;

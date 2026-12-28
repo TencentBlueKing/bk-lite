@@ -2,9 +2,9 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadImportTemplate } from '../importTemplateDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
-describe('downloadImportTemplate', () => {
+describe('downloadBlobFile', () => {
   const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();
   const revokeObjectURL = vi.fn<(url: string) => void>();
 
@@ -29,7 +29,7 @@ describe('downloadImportTemplate', () => {
       .mockImplementation(() => undefined);
     const blob = new Blob(['template']);
 
-    downloadImportTemplate(blob, 'host导入模板.xlsx');
+    downloadBlobFile(blob, 'host导入模板.xlsx');
 
     expect(createObjectURL).toHaveBeenCalledWith(blob);
     expect(click).toHaveBeenCalledOnce();
@@ -43,7 +43,7 @@ describe('downloadImportTemplate', () => {
       throw new Error('download blocked');
     });
 
-    expect(() => downloadImportTemplate(new Blob(['template']), 'host导入模板.xlsx'))
+    expect(() => downloadBlobFile(new Blob(['template']), 'host导入模板.xlsx'))
       .toThrow('download blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -55,7 +55,7 @@ describe('downloadImportTemplate', () => {
       throw new Error('append blocked');
     });
 
-    expect(() => downloadImportTemplate(new Blob(['template']), 'host导入模板.xlsx'))
+    expect(() => downloadBlobFile(new Blob(['template']), 'host导入模板.xlsx'))
       .toThrow('append blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -66,7 +66,7 @@ describe('downloadImportTemplate', () => {
       throw new Error('href blocked');
     });
 
-    expect(() => downloadImportTemplate(new Blob(['template']), 'host导入模板.xlsx'))
+    expect(() => downloadBlobFile(new Blob(['template']), 'host导入模板.xlsx'))
       .toThrow('href blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();
@@ -79,7 +79,7 @@ describe('downloadImportTemplate', () => {
       });
     });
 
-    expect(() => downloadImportTemplate(new Blob(['template']), 'host导入模板.xlsx'))
+    expect(() => downloadBlobFile(new Blob(['template']), 'host导入模板.xlsx'))
       .toThrow('remove blocked');
     expect(document.body.querySelector('a')).toBeNull();
     expect(revokeObjectURL).toHaveBeenCalledOnce();

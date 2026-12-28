@@ -71,7 +71,7 @@ vi.mock('@/context/menus', () => ({
   useMenus: () => ({ configMenus: [], loading: false }),
 }));
 
-vi.mock('@/app/ops-analysis/context/effectiveHomepage', () => ({
+vi.mock('@/app/module-link/homepage/effective', () => ({
   useEffectiveHomepage: () => effectiveHomepage,
 }));
 
@@ -88,7 +88,9 @@ vi.mock('@/console-layout', async () => {
 });
 
 vi.mock('@/components/icon', () => ({
-  default: ({ type }: { type: string }) => <span data-testid={`icon-${type}`} />,
+  default: ({ type, className }: { type: string; className?: string }) => (
+    <span data-testid={`icon-${type}`} className={className} />
+  ),
 }));
 
 vi.mock('@/components/notifications', () => ({
@@ -115,15 +117,31 @@ afterEach(() => {
 
 describe('TopMenu chrome layouts', () => {
   it('keeps the app grid in classic layout and shows the current app menu', () => {
-    render(<TopMenu />);
-    expect(screen.getByTestId('icon-caidandaohang')).toBeTruthy();
+    const { container } = render(<TopMenu />);
+    const headerGrid = container.querySelector('.grid');
+    expect(headerGrid?.className).toContain('grid-cols-[1fr_auto_1fr]');
+    expect(headerGrid?.className).not.toContain('auto_minmax');
+    expect(screen.getByTestId('classic-app-switcher').textContent).toContain('CMDB');
+    expect(screen.getByTestId('icon-cmdb')).toBeTruthy();
+    expect(screen.queryByTestId('icon-caidandaohang')).toBeNull();
     expect(screen.getByText('搜索')).toBeTruthy();
     expect(screen.getByText('视图')).toBeTruthy();
+  });
+
+  it('opens the classic app list from the current app switcher', async () => {
+    render(<TopMenu />);
+    fireEvent.mouseEnter(screen.getByTestId('classic-app-switcher'));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(screen.getByText('common.appList')).toBeTruthy();
+    expect(screen.getByText('监控中心')).toBeTruthy();
   });
 
   it('lists apps on the top bar and hides the grid in app-top layout', () => {
     chromeLayout = 'app-top';
     render(<TopMenu />);
+    expect(screen.queryByTestId('classic-app-switcher')).toBeNull();
     expect(screen.queryByTestId('icon-caidandaohang')).toBeNull();
     expect(screen.getByText('OpsPilot')).toBeTruthy();
     expect(screen.getByText('控制台')).toBeTruthy();
@@ -137,7 +155,26 @@ describe('TopMenu chrome layouts', () => {
     expect(screen.queryByText('common.more')).toBeNull();
     expect(screen.queryByText('详情')).toBeNull();
     expect(screen.getByRole('link', { name: 'CMDB' }).className).toMatch(/active/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).toMatch(/text-\[14\.5px\]/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).toMatch(/font-medium/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).toMatch(/h-9/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).toMatch(/rounded-md/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).not.toMatch(/text-sm/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).not.toMatch(/text-\[15px\]/);
+    expect(screen.getByRole('link', { name: 'CMDB' }).className).not.toMatch(/rounded-\[10px\]/);
+    expect(screen.getByTestId('icon-cmdb').className).toMatch(/color-primary/);
     expect(screen.getByRole('link', { name: '监控中心' }).className).not.toMatch(/active/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).toMatch(/text-\[14\.5px\]/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).toMatch(/font-normal/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).toMatch(/h-9/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).not.toMatch(/font-medium/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).not.toMatch(/text-sm/);
+    expect(screen.getByRole('link', { name: '监控中心' }).className).not.toMatch(/text-\[15px\]/);
+    expect(screen.getByTestId('icon-monitor').className).toMatch(/color-text-3/);
+    expect(screen.getByTestId('icon-monitor').className).not.toMatch(/color-primary/);
+    expect(document.querySelector('[data-app-strip]')?.className).toMatch(/gap-2\.5/);
+    expect(document.querySelector('[data-app-strip]')?.className).not.toMatch(/gap-1[^-.]/);
+    expect(document.querySelector('[data-app-strip]')?.className).not.toMatch(/gap-4/);
   });
 
   it('keeps the stored app-top header on no-permission instead of falling back to classic', () => {

@@ -1,9 +1,9 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Input, Modal, Radio, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Modal, Radio, Tag } from 'antd';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 import type { CommittedMerge } from '@/app/ops-analysis/composedLineBar/merge';
 
@@ -138,12 +138,13 @@ export const MergeChartPicker: React.FC<{
       ) : (
         <div className="flex flex-col gap-3">
           {showSearch && (
-            <Input
+            <KeywordSearch
+              live
               allowClear
-              prefix={<SearchOutlined className="text-(--color-text-3)" />}
               placeholder={t('dashboard.mergeSearch')}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
+              className="w-60"
             />
           )}
           {visible.length === 0 ? (

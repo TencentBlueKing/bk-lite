@@ -8,6 +8,9 @@ import { latestNumber, primaryChartSeries } from '../../host/layered/readings';
 import type { MysqlCategoryCopyKey } from './mysql-copy';
 import { MYSQL_CATEGORY_COPY } from './mysql-copy';
 import { MYSQL_ROLE_METRICS } from './section-loading';
+import { collectionConfigPath, digestLoad, labeledSeries, rateTrend, roundedCount, statementStatistics, windowTotal } from '../../common/database-digest';
+import type { LabeledPoints } from '../../common/database-digest';
+export { formatAverageLatency, formatTimeShare } from '../../common/database-digest';
 
 type MysqlText = (key: MysqlCategoryCopyKey, values?: Record<string, string | number>) => string;
 
@@ -87,14 +90,7 @@ export const waitColumns = (rows: readonly MysqlWaitEventRow[]): WaitColumn[] =>
 export type MysqlDigestLoad = 'collected' | 'not_collected' | 'query_failed';
 
 /** 有行才是已采集。查询失败不是未采集，空成功才是未开/无点。 */
-export const readMysqlDigestLoad = (
-  rowsLength: number,
-  series: Array<{ loadState?: string } | undefined>
-): MysqlDigestLoad => {
-  if (rowsLength > 0) return 'collected';
-  if (series.some((item) => item?.loadState === 'error')) return 'query_failed';
-  return 'not_collected';
-};
+export const readMysqlDigestLoad = digestLoad;
 
 export const hasStatementCollection = (
   rows: readonly MysqlStatementRow[],
@@ -107,63 +103,6 @@ export const hasWaitCollection = (
 ) => readMysqlDigestLoad(rows.length, series) !== 'not_collected';
 
 const DIGEST_ROW_LIMIT = 20;
-
-interface LabeledPoints {
-  id: string;
-  labels: Record<string, string>;
-  points: Array<{ time: number; value: number }>;
-}
-
-const labeledSeries = (
-  series: MetricSeries | undefined,
-  idOf: (labels: Record<string, string>) => string
-): LabeledPoints[] => {
-  if (!series || series.loadState !== 'success' || !series.viewData?.length) return [];
-  const keys = new Set<string>();
-  series.viewData.forEach((point) => {
-    Object.keys(point.seriesMetrics || {}).forEach((key) => keys.add(key));
-  });
-  return Array.from(keys).flatMap((key) => {
-    const labels = series.viewData.find((point) => point.seriesMetrics?.[key])?.seriesMetrics?.[key];
-    if (!labels) return [];
-    const id = idOf(labels).trim();
-    if (!id) return [];
-    const points = series.viewData.flatMap((point) => {
-      const value = point[key];
-      return typeof value === 'number' && Number.isFinite(value)
-        ? [{ time: Number(point.time), value }]
-        : [];
-    }).filter((point) => Number.isFinite(point.time));
-    if (!points.length) return [];
-    return [{ id, labels, points }];
-  });
-};
-
-/** increase() 序列取窗口终点。单点也是窗口总量，不再把累计值冒充增量。 */
-const windowTotal = (points: Array<{ time: number; value: number }>): number | null => {
-  const sorted = points
-    .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
-    .sort((left, right) => left.time - right.time);
-  if (!sorted.length) return null;
-  return sorted[sorted.length - 1].value;
-};
-
-const roundedCount = (points: Array<{ time: number; value: number }>): number | null => {
-  const value = windowTotal(points);
-  return value == null ? null : Math.round(value);
-};
-
-/** rate() 趋势。少于两个点无法画速率，交给界面显示「数据不足」。 */
-const rateTrend = (
-  points: Array<{ time: number; value: number }>,
-  scale = 1
-): Array<{ time: number; value: number }> => {
-  const sorted = [...points]
-    .filter((point) => Number.isFinite(point.time) && Number.isFinite(point.value))
-    .sort((left, right) => left.time - right.time)
-    .map((point) => ({ time: point.time, value: point.value * scale }));
-  return sorted.length >= 2 ? sorted : [];
-};
 
 /** 只认 digest 标签。没有该字段就不生成语句 id，避免用事件名或文本凑关联。 */
 const digestStatementId = (labels: Record<string, string>) => {
@@ -179,10 +118,6 @@ const statementIdentity = (labels: Record<string, string>) => {
   if (digest) return schema ? `${schema}|${digest}` : digest;
   return String(labels.digest_text || '').trim();
 };
-
-const rank = (value: number | null | undefined) => (
-  value == null || !Number.isFinite(value) ? Number.NEGATIVE_INFINITY : value
-);
 
 const sumIncrease = (items: readonly LabeledPoints[]) => {
   let total = 0;
@@ -243,18 +178,7 @@ export const readMysqlStatementRows = (
       trend: mergeRateTrend(rates.get(id) || [], 1000)
     }];
   });
-  const totalMs = rows.reduce((sum, row) => sum + (row.totalTimeMs && row.totalTimeMs > 0 ? row.totalTimeMs : 0), 0);
-  return rows.map((row) => ({
-    ...row,
-    timeShare: row.totalTimeMs == null ? null : (totalMs > 0 ? Math.max(0, row.totalTimeMs) / totalMs : 0),
-    avgSeconds: row.totalTimeMs == null || row.calls == null || row.calls <= 0
-      ? null
-      : (row.totalTimeMs / 1000) / row.calls
-  })).sort((left, right) => (
-    rank(right.timeShare) - rank(left.timeShare)
-    || rank(right.calls) - rank(left.calls)
-    || left.id.localeCompare(right.id)
-  )).slice(0, DIGEST_ROW_LIMIT);
+  return statementStatistics(rows);
 };
 
 const groupLabeled = (items: readonly LabeledPoints[]) => {
@@ -410,36 +334,10 @@ export const hasMysqlOverviewSample = (readings: MysqlOverviewReadings) => (
 
 export const MYSQL_UPTIME_EMPTY = '暂无数据';
 
-const trimDigits = (value: number, digits: number) => {
-  const fixed = value.toFixed(digits);
-  return fixed.replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '');
-};
-
-/** 占比。无字段为 `--`，真实 0 为 `0%`。 */
-export const formatTimeShare = (ratio: number | null | undefined) => {
-  if (ratio == null || !Number.isFinite(ratio)) return '--';
-  return `${trimDigits(Math.max(0, ratio) * 100, 1)}%`;
-};
-
 /** 次数。无字段为 `--`。 */
 export const formatCallCount = (value: number | null | undefined) => {
   if (value == null || !Number.isFinite(value)) return '--';
   return formatCount(Math.round(value));
-};
-
-/** 平均耗时。µs / ms / s 自适应。无法计算时为 `--`。 */
-export const formatAverageLatency = (seconds: number | null | undefined) => {
-  if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '--';
-  if (seconds === 0) return '0 µs';
-  if (seconds < 0.001) {
-    const micros = seconds * 1e6;
-    return `${trimDigits(micros, micros >= 10 ? 0 : 1)} µs`;
-  }
-  if (seconds < 1) {
-    const millis = seconds * 1e3;
-    return `${trimDigits(millis, millis >= 10 ? 1 : 2)} ms`;
-  }
-  return `${trimDigits(seconds, seconds >= 10 ? 1 : 2)} s`;
 };
 
 const joinSubtitle = (parts: Array<string | null | undefined>) => (
@@ -1536,12 +1434,6 @@ export interface MysqlCollectionConfigTarget {
   instanceName?: string | null;
 }
 
-const collectionParam = (value: unknown) => {
-  const text = value == null ? '' : String(value).trim();
-  if (!text || text === '--') return '';
-  return text;
-};
-
 /**
  * 当前实例的采集配置。
  * `/monitor/integration/asset?objId={monitorObjectId}&instance_id={instanceId}&instance_name={instanceName}`
@@ -1550,17 +1442,7 @@ const collectionParam = (value: unknown) => {
 export const mysqlCollectionConfigPath = (
   target?: string | number | MysqlCollectionConfigTarget | null
 ) => {
-  const objectId = collectionParam(
-    typeof target === 'object' && target ? target.monitorObjectId : target
-  );
-  const instanceId = typeof target === 'object' && target ? collectionParam(target.instanceId) : '';
-  const instanceName = typeof target === 'object' && target ? collectionParam(target.instanceName) : '';
-  const params = new URLSearchParams();
-  if (/^\d+$/.test(objectId)) params.set('objId', objectId);
-  if (instanceId) params.set('instance_id', instanceId);
-  if (instanceName) params.set('instance_name', instanceName);
-  const query = params.toString();
-  return query ? `/monitor/integration/asset?${query}` : '/monitor/integration/asset';
+  return collectionConfigPath(typeof target === 'object' ? target : { monitorObjectId: target });
 };
 
 export const waitStatementIds = (event: MysqlWaitEventRow) => {

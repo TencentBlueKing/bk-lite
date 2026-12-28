@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useMemo, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import {
   AppstoreOutlined,
@@ -10,7 +11,6 @@ import {
   InboxOutlined,
   LoadingOutlined,
   ReloadOutlined,
-  SearchOutlined,
 } from '@ant-design/icons';
 import {
   Alert,
@@ -18,7 +18,6 @@ import {
   Drawer,
   Dropdown,
   Empty,
-  Input,
   List,
   Modal,
   message,
@@ -29,6 +28,7 @@ import {
   Typography,
 } from 'antd';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
+import KeywordSearch from '@/components/keyword-search';
 import CatalogScopeSegmented from '@/components/catalog-scope-segmented';
 import FilterToolbar from '@/components/filter-toolbar';
 import Permission from '@/components/permission';
@@ -179,9 +179,8 @@ export default function ApmServicesPage() {
     timeWindow,
   ]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (authLoading) return;
-    let active = true;
     setState('loading');
     Promise.all([
       getApplications(unassignedOnly ? { params: { unassigned: true } } : {}),
@@ -194,7 +193,7 @@ export default function ApmServicesPage() {
       getEvents({ limit: 100 }).catch(() => [] as ApmEvent[]),
     ])
       .then(([applicationItems, items, health, sloItems, events]) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         const visibleApplications = applicationItems.filter((application) => !application.is_builtin);
         const activeServices = items.filter((service) => !service.archived_at);
         setApplications(visibleApplications);
@@ -205,12 +204,7 @@ export default function ApmServicesPage() {
         setCatalogDegraded(health.catalog_reconcile.status === 'degraded');
         setState(visibleApplications.length || activeServices.length ? 'ready' : 'empty');
       })
-      .catch((error) => {
-        if (active) setState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      .catch(guard((error) => { setState(catalogErrorKind(error)); }));
   }, [authLoading, getApplications, getEvents, getHealth, getServices, getSlos, refreshKey, unassignedOnly]);
 
   const submitOrganizations = async (organizationIds: number[]) => {
@@ -283,7 +277,7 @@ export default function ApmServicesPage() {
 
   const rows = useMemo(() => expandServiceRows(services), [services]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (state !== 'ready') {
       setRedMetrics({});
       setMetricFailureKeys([]);
@@ -295,7 +289,6 @@ export default function ApmServicesPage() {
       setMetricFailureKeys([]);
       return;
     }
-    let active = true;
     const [amount, unit] = timeWindowUnits[timeWindow];
     const endedAt = dayjs();
     const startedAt = endedAt.subtract(amount, unit);
@@ -313,8 +306,7 @@ export default function ApmServicesPage() {
       include_breakdown: false,
       targets: chunk.map((row) => ({ service_id: row.serviceId, environment: row.environment })),
     })))
-      .then((results) => {
-        if (!active) return;
+      .then(guard((results) => {
         const metrics: Record<string, ApmServiceRedBatchItem> = {};
         const failureKeys: string[] = [];
         results.forEach((result, index) => {
@@ -330,13 +322,8 @@ export default function ApmServicesPage() {
         });
         setRedMetrics(metrics);
         setMetricFailureKeys(failureKeys);
-      })
-      .finally(() => {
-        if (active) setMetricsLoading(false);
-      });
-    return () => {
-      active = false;
-    };
+      }))
+      .finally(guard(() => { setMetricsLoading(false); }));
   }, [getServiceRedBatch, metricRefreshKey, rows, state, timeWindow]);
 
   const alertCounts = useMemo(() => countActiveAlerts(firingEvents), [firingEvents]);
@@ -498,8 +485,8 @@ export default function ApmServicesPage() {
   const selectedApplication = applications.find((item) => item.application_id === namespace);
 
   const catalogFilters = (
-    <FilterToolbar align="start" spacing="flush" className="w-full" contentClassName="w-full">
-      <div className="flex items-center gap-2 border-r border-[var(--color-border)] pr-3">
+    <FilterToolbar align="between" spacing="flush" className="w-full" contentClassName="w-full">
+      <div className="flex items-center gap-2">
         <Segmented<ServicePerspective>
           aria-label={t('apm.services.viewMode', '服务目录视角')}
           options={[
@@ -510,111 +497,113 @@ export default function ApmServicesPage() {
           onChange={setPerspective}
         />
       </div>
-      <Input
-        allowClear
-        aria-label={t('apm.services.search', '按应用或服务名称搜索')}
-        className="min-w-52 flex-1 md:max-w-xs"
-        prefix={<SearchOutlined className="text-[var(--color-text-4)]" aria-hidden="true" />}
-        placeholder={t('apm.services.search', '按应用或服务名称搜索')}
-        value={keyword}
-        onChange={(event) => setKeyword(event.target.value)}
-      />
-      <Select
-        allowClear
-        aria-label={t('apm.services.filterEnvironment', '按环境筛选')}
-        className="w-36"
-        placeholder={t('apm.common.allEnvironments', '全部环境')}
-        value={environment}
-        options={environmentOptions}
-        onChange={setEnvironment}
-      />
-      <Select
-        allowClear
-        aria-label={t('apm.services.filterApplication', '按应用筛选')}
-        className="w-40"
-        placeholder={t('apm.common.allApplications', '全部应用')}
-        value={namespace}
-        options={namespaceOptions}
-        onChange={setNamespace}
-      />
-      <Select<AlertStatusFilter>
-        allowClear
-        aria-label={t('apm.services.filterAlert', '按最高活跃告警筛选')}
-        className="w-36"
-        placeholder={t('apm.common.allStatuses', '全部状态')}
-        value={statusFilter}
-        options={[
-          { value: 'critical', label: t('apm.severity.critical', '严重') },
-          { value: 'error', label: t('apm.severity.error', '错误') },
-          { value: 'warning', label: t('apm.severity.warning', '警告') },
-          { value: 'info', label: t('apm.severity.info', '提示') },
-          { value: 'normal', label: t('apm.severity.normal', '正常') },
-        ]}
-        onChange={setStatusFilter}
-      />
-      <div className="ml-auto flex flex-wrap items-center gap-2">
-        <Typography.Text type="secondary" className="!text-xs">{t('apm.common.timeWindow', '时间窗')}</Typography.Text>
-        <Segmented<TimeWindow>
-          aria-label={t('apm.services.metricWindow', '服务指标时间窗口')}
-          options={['15m', '1h', '4h', '1d', '7d']}
-          size="small"
-          value={timeWindow}
-          onChange={setTimeWindow}
-        />
-        {metricsLoading ? (
-          <span
-            role="status"
-            aria-live="polite"
-            className="inline-flex items-center gap-1.5 text-xs text-[var(--color-text-3)]"
-          >
-            <LoadingOutlined spin className="text-[12px] text-[var(--color-primary)]" aria-hidden="true" />
-            {t('apm.services.updatingMetrics', '更新 {window} 指标', { window: timeWindow })}
-          </span>
-        ) : null}
-        {perspective === 'service' ? (
-          <Permission requiredPermissions={['Operate']} permissionPath="/apm/services">
-            <Dropdown
-              disabled={!selectedServices.length}
-              menu={{
-                items: [
-                  {
-                    key: 'organization',
-                    label: t('apm.services.adjustOrgAction', '调整组织'),
-                    onClick: () => setOrganizationTargets(selectedServices),
-                  },
-                  {
-                    key: 'archive',
-                    danger: true,
-                    label: t('apm.services.archive', '归档'),
-                    onClick: () => confirmArchive(selectedServices.map((service) => service.id), true),
-                  },
-                ],
-              }}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <KeywordSearch
+            live
+            allowClear
+            aria-label={t('apm.services.search', '按应用或服务名称搜索')}
+            className="w-60"
+            placeholder={t('apm.services.search', '按应用或服务名称搜索')}
+            value={keyword}
+            onChange={(event) => setKeyword(event.target.value)}
+          />
+          <Select
+            allowClear
+            aria-label={t('apm.services.filterEnvironment', '按环境筛选')}
+            className="w-32"
+            placeholder={t('apm.common.allEnvironments', '全部环境')}
+            value={environment}
+            options={environmentOptions}
+            onChange={setEnvironment}
+          />
+          <Select
+            allowClear
+            aria-label={t('apm.services.filterApplication', '按应用筛选')}
+            className="w-36"
+            placeholder={t('apm.common.allApplications', '全部应用')}
+            value={namespace}
+            options={namespaceOptions}
+            onChange={setNamespace}
+          />
+          <Select<AlertStatusFilter>
+            allowClear
+            aria-label={t('apm.services.filterAlert', '按最高活跃告警筛选')}
+            className="w-32"
+            placeholder={t('apm.common.allStatuses', '全部状态')}
+            value={statusFilter}
+            options={[
+              { value: 'critical', label: t('apm.severity.critical', '严重') },
+              { value: 'error', label: t('apm.severity.error', '错误') },
+              { value: 'warning', label: t('apm.severity.warning', '警告') },
+              { value: 'info', label: t('apm.severity.info', '提示') },
+              { value: 'normal', label: t('apm.severity.normal', '正常') },
+            ]}
+            onChange={setStatusFilter}
+          />
+          <CatalogScopeSegmented
+            unassignedOnly={unassignedOnly}
+            onChange={(checked) => {
+              setUnassignedOnly(checked);
+              setSelectedRowKeys([]);
+            }}
+          />
+          <Typography.Text type="secondary" className="!text-xs">{t('apm.common.timeWindow', '时间窗')}</Typography.Text>
+          <Segmented<TimeWindow>
+            aria-label={t('apm.services.metricWindow', '服务指标时间窗口')}
+            options={['15m', '1h', '4h', '1d', '7d']}
+            size="small"
+            value={timeWindow}
+            onChange={setTimeWindow}
+          />
+          {metricsLoading ? (
+            <span
+              role="status"
+              aria-live="polite"
+              className="inline-flex items-center gap-1.5 text-xs text-[var(--color-text-3)]"
             >
-              <Button aria-label={t('apm.services.batchActions', '批量操作')} disabled={!selectedServices.length}>
-                {t('apm.services.batchActions', '批量操作')}
-                <DownOutlined aria-hidden="true" />
-              </Button>
-            </Dropdown>
-          </Permission>
-        ) : null}
-        <CatalogScopeSegmented
-          unassignedOnly={unassignedOnly}
-          onChange={(checked) => {
-            setUnassignedOnly(checked);
-            setSelectedRowKeys([]);
-          }}
-        />
+              <LoadingOutlined spin className="text-[12px] text-[var(--color-primary)]" aria-hidden="true" />
+              {t('apm.services.updatingMetrics', '更新 {window} 指标', { window: timeWindow })}
+            </span>
+          ) : null}
+        </div>
         {perspective === 'service' ? (
-          <Button
-            icon={<InboxOutlined aria-hidden="true" />}
-            onClick={() => setArchivedOpen(true)}
-          >
-            {t('apm.status.archived', '已归档')}
-            {archivedServices.length ? (
-              <span className="ml-1 tabular-nums text-[var(--color-text-3)]">{archivedServices.length}</span>
-            ) : null}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Permission requiredPermissions={['Operate']} permissionPath="/apm/services">
+              <Dropdown
+                disabled={!selectedServices.length}
+                menu={{
+                  items: [
+                    {
+                      key: 'organization',
+                      label: t('apm.services.adjustOrgAction', '调整组织'),
+                      onClick: () => setOrganizationTargets(selectedServices),
+                    },
+                    {
+                      key: 'archive',
+                      danger: true,
+                      label: t('apm.services.archive', '归档'),
+                      onClick: () => confirmArchive(selectedServices.map((service) => service.id), true),
+                    },
+                  ],
+                }}
+              >
+                <Button aria-label={t('apm.services.batchActions', '批量操作')} disabled={!selectedServices.length}>
+                  {t('apm.services.batchActions', '批量操作')}
+                  <DownOutlined aria-hidden="true" />
+                </Button>
+              </Dropdown>
+            </Permission>
+            <Button
+              icon={<InboxOutlined aria-hidden="true" />}
+              onClick={() => setArchivedOpen(true)}
+            >
+              {t('apm.status.archived', '已归档')}
+              {archivedServices.length ? (
+                <span className="ml-1 tabular-nums text-[var(--color-text-3)]">{archivedServices.length}</span>
+              ) : null}
+            </Button>
+          </div>
         ) : null}
       </div>
     </FilterToolbar>
@@ -767,12 +756,12 @@ export default function ApmServicesPage() {
         }}
         width={560}
         extra={(
-          <Input
+          <KeywordSearch
+            live
             allowClear
             size="small"
-            className="w-44"
+            className="w-60"
             placeholder={t('apm.services.searchArchived', '搜索归档服务')}
-            prefix={<SearchOutlined className="text-[var(--color-text-4)]" aria-hidden="true" />}
             value={archivedKeyword}
             onChange={(event) => setArchivedKeyword(event.target.value)}
           />

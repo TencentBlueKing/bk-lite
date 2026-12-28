@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import re
+import tomllib
 from copy import deepcopy
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 import toml
-import tomllib
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.monitor.constants.snmp_interface import (
@@ -22,6 +22,16 @@ from apps.monitor.utils.snmp_ifmib_capability import (
     is_ifmib_capable_plugin,
     is_ifmib_capable_render_context,
     is_interface_filter_capable_plugin,
+)
+from apps.monitor.utils.snmp_interface_filters import (
+    FILTER_BINDINGS,
+    PUBLIC_IFDESCR_OIDS,
+    PUBLIC_IFMIB_TABLE_OIDS,
+    has_public_ifmib_table,
+    interface_filter_updates,
+    is_public_ifmib_table,
+    select_interface_filter_owner,
+    snmp_input_configs,
 )
 
 FILTER_MARKER_BEGIN = "# ---- BK-Lite SNMP interface dimension filters (begin) ----"
@@ -43,15 +53,6 @@ FILTER_MARKER_END_LINE_RE = _marker_line_pattern(FILTER_MARKER_END)
 # 编辑走 toml↔dict 会丢掉注释标记；用该旗标在写回时恢复关闭态，避免对账误回填。
 BK_IFMIB_CLOSED_FLAG = "_bk_ifmib_closed"
 COMMON_IFMIB_TABLE_PATH = Path(__file__).resolve().parents[1] / "support-files/plugins/Telegraf/snmp/_common/ifmib.table.toml"
-PUBLIC_IFMIB_TABLE_OIDS = frozenset(
-    {
-        "1.3.6.1.2.1.2.2",
-        "1.3.6.1.2.1.31.1.1",
-        "IF-MIB::ifTable",
-        "IF-MIB::ifXTable",
-    }
-)
-PUBLIC_IFDESCR_OIDS = frozenset({"1.3.6.1.2.1.2.2.1.2", "1.3.6.1.2.1.31.1.1.1.1", "IF-MIB::ifDescr"})
 
 
 def has_managed_ifmib_section(raw_content: str | None) -> bool:
@@ -59,29 +60,8 @@ def has_managed_ifmib_section(raw_content: str | None) -> bool:
     return _has_canonical_ifmib_marker_section(raw_content or "")
 
 
-def _iter_content_snmp_inputs(content: dict) -> list[dict]:
-    document = content.get("_toml_document") if isinstance(content, dict) else None
-    if isinstance(document, dict):
-        inputs = document.get("inputs")
-        snmp_inputs = inputs.get("snmp") if isinstance(inputs, dict) else None
-        if isinstance(snmp_inputs, list):
-            return [item for item in snmp_inputs if isinstance(item, dict)]
-        if isinstance(snmp_inputs, dict):
-            return [snmp_inputs]
-    config = content.get("config") if isinstance(content, dict) else None
-    return [config] if isinstance(config, dict) else []
-
-
 def content_has_public_ifmib_table(content: dict | None) -> bool:
-    if not isinstance(content, dict):
-        return False
-    for snmp_input in _iter_content_snmp_inputs(content):
-        tables = snmp_input.get("table")
-        if not isinstance(tables, list):
-            continue
-        if any(isinstance(table, dict) and is_public_ifmib_table(table) for table in tables):
-            return True
-    return False
+    return any(has_public_ifmib_table(item) for item in snmp_input_configs(content))
 
 
 def mark_closed_ifmib_edit_state(raw_content: str | None, content: dict | None) -> dict | None:
@@ -124,20 +104,6 @@ def _load_common_ifmib_table() -> dict[str, Any]:
 def get_common_ifmib_table() -> dict[str, Any]:
     """返回公共 IF-MIB 表副本，供模板导入与存量配置回填共享。"""
     return deepcopy(_load_common_ifmib_table())
-
-
-def is_public_ifmib_table(table: dict[str, Any]) -> bool:
-    """只按标准表/字段 OID 识别公共 IF-MIB，名称本身不构成身份。"""
-    table_oid = table.get("oid")
-    if table_oid in PUBLIC_IFMIB_TABLE_OIDS:
-        return True
-    if table_oid not in (None, "") or table.get("name") != "interface":
-        return False
-    fields = table.get("field")
-    return isinstance(fields, list) and any(
-        isinstance(field, dict) and field.get("name") == "ifDescr" and field.get("oid") in PUBLIC_IFDESCR_OIDS
-        for field in fields
-    )
 
 
 def is_ambiguous_ifmib_table(table: dict[str, Any]) -> bool:
@@ -287,136 +253,77 @@ _UI_INTERFACE_FILTER_MODE_FIELD = {
     "dependency": {"field": "enable_ifmib", "value": True},
 }
 
-_UI_FILTER_FIELDS: list[dict[str, Any]] = [
+def _filter_field(
+    name: str, label: str, label_en: str, *, description: str, description_en: str, placeholder: str, placeholder_en: str
+) -> dict[str, Any]:
+    """表单与写回共用字段路径，类型为多选，名称为逗号分隔的文本。"""
+    table, key, _ = FILTER_BINDINGS[name]
+    is_type = key == "ifType"
+    exclude = table == "tagdrop"
+    opposite = name.rsplit("_", 1)[0] + ("_include" if exclude else "_exclude")
+    field: dict[str, Any] = {
+        "name": name,
+        "label": label,
+        "label_en": label_en,
+        "type": "select" if is_type else "input",
+        "required": False,
+        "advanced": True,
+        "section": "interface_filter",
+        "default_value": list(DEFAULT_IFTYPE_EXCLUDE) if is_type and exclude else ([] if is_type else ""),
+        "description": description,
+        "description_en": description_en,
+    }
+    transform: dict[str, Any] = {"origin_path": f"child.content.config.{table}.{key}"}
+    widget = {}
+    if is_type:
+        field["options"] = IFTYPE_OPTIONS
+        widget = {"mode": "tags", "allowClear": True, "tokenSeparators": [","]}
+        transform["to_api"] = {}
+        message = "排除与仅采集的接口类型存在冲突，请勿同时选择：{{conflicts}}"
+    else:
+        transform.update({"to_form": {"array_join": ","}, "to_api": {"split": ","}})
+        message = "排除与仅采集的接口名称存在冲突，请勿同时填写：{{conflicts}}"
+    field["widget_props"] = {**widget, "placeholder": placeholder, "placeholder_en": placeholder_en}
+    field["rules"] = [{
+        "type": "mutex_with",
+        "field": opposite,
+        "message": message,
+        "message_en": f"Excluded and included {key} values conflict: {{{{conflicts}}}}",
+    }]
+    field["transform_on_edit"] = transform
+    return field
+
+
+_UI_FILTER_FIELDS = [
     _UI_INTERFACE_FILTER_MODE_FIELD,
-    {
-        "name": "iftype_exclude",
-        "label": "排除的接口类型（ifType）",
-        "label_en": "Excluded Interface Types (ifType)",
-        "type": "select",
-        "required": False,
-        "advanced": True,
-        "section": "interface_filter",
-        "default_value": list(DEFAULT_IFTYPE_EXCLUDE),
-        "description": ("默认排除 Loopback/Virtual/Tunnel/L2VLAN/L3VLAN；清空则不再按类型排除。"
-                        "与「仅采集」互斥，不可选择相同类型。"),
-        "description_en": ("Defaults exclude Loopback/Virtual/Tunnel/L2VLAN/L3VLAN. Clear to disable type exclusion. "
-                           "Mutually exclusive with include list."),
-        "options": IFTYPE_OPTIONS,
-        "widget_props": {
-            "mode": "tags",
-            "allowClear": True,
-            "tokenSeparators": [","],
-            "placeholder": "选择常用类型，或输入数字（如 22）后回车",
-            "placeholder_en": "Select a common type, or type a number (e.g. 22) and press Enter",
-        },
-        "rules": [
-            {
-                "type": "mutex_with",
-                "field": "iftype_include",
-                "message": "排除与仅采集的接口类型存在冲突，请勿同时选择：{{conflicts}}",
-                "message_en": "Excluded and included ifType values conflict: {{conflicts}}",
-            }
-        ],
-        "transform_on_edit": {
-            "origin_path": "child.content.config.tagdrop.ifType",
-            "to_api": {},
-        },
-    },
-    {
-        "name": "iftype_include",
-        "label": "仅采集的接口类型（ifType）",
-        "label_en": "Included Interface Types (ifType)",
-        "type": "select",
-        "required": False,
-        "advanced": True,
-        "section": "interface_filter",
-        "default_value": [],
-        "description": ("留空表示不限制类型。非空时只保留所选 ifType；与排除列表互斥。"
-                        "过滤仅作用于公共接口指标，厂商 CPU、内存和硬件健康指标仍会采集。"),
-        "description_en": ("Leave empty for no type restriction. Mutually exclusive with exclude list. Non-empty keeps only "
-                           "matching interface metrics; vendor CPU, memory, and hardware-health metrics remain collected."),
-        "options": IFTYPE_OPTIONS,
-        "widget_props": {
-            "mode": "tags",
-            "allowClear": True,
-            "tokenSeparators": [","],
-            "placeholder": "选择常用类型，或输入数字（如 22）后回车；留空不限制",
-            "placeholder_en": "Select a common type, or type a number (e.g. 22); empty = all types",
-        },
-        "rules": [
-            {
-                "type": "mutex_with",
-                "field": "iftype_exclude",
-                "message": "排除与仅采集的接口类型存在冲突，请勿同时选择：{{conflicts}}",
-                "message_en": "Excluded and included ifType values conflict: {{conflicts}}",
-            }
-        ],
-        "transform_on_edit": {
-            "origin_path": "child.content.config.tagpass.ifType",
-            "to_api": {},
-        },
-    },
-    {
-        "name": "ifdescr_exclude",
-        "label": "排除的接口名称（ifDescr）",
-        "label_en": "Excluded Interface Names (ifDescr)",
-        "type": "input",
-        "required": False,
-        "advanced": True,
-        "section": "interface_filter",
-        "default_value": "",
-        "description": ("逗号分隔，支持通配符，例如 Loopback*,Vlan*,Null*。与「仅采集」名称列表互斥，"
-                        "不可填写相同条目。"),
-        "description_en": "Comma-separated globs, e.g. Loopback*,Vlan*,Null*. Mutually exclusive with include name list.",
-        "widget_props": {
-            "placeholder": "例如 Loopback*,Vlan*,Null*",
-            "placeholder_en": "e.g. Loopback*,Vlan*,Null*",
-        },
-        "rules": [
-            {
-                "type": "mutex_with",
-                "field": "ifdescr_include",
-                "message": "排除与仅采集的接口名称存在冲突，请勿同时填写：{{conflicts}}",
-                "message_en": "Excluded and included ifDescr values conflict: {{conflicts}}",
-            }
-        ],
-        "transform_on_edit": {
-            "origin_path": "child.content.config.tagdrop.ifDescr",
-            "to_form": {"array_join": ","},
-            "to_api": {"split": ","},
-        },
-    },
-    {
-        "name": "ifdescr_include",
-        "label": "仅采集的接口名称（ifDescr）",
-        "label_en": "Included Interface Names (ifDescr)",
-        "type": "input",
-        "required": False,
-        "advanced": True,
-        "section": "interface_filter",
-        "default_value": "",
-        "description": ("留空表示不限制名称。非空时只保留名称匹配的接口；与排除名称列表互斥。"
-                        "与 ifType 白名单同时填写时需同时命中（AND）。"),
-        "description_en": "Leave empty for no name restriction. Mutually exclusive with exclude name list. Combined with ifType include uses AND.",
-        "widget_props": {
-            "placeholder": "不限制；例如 GigabitEthernet*,Eth-Trunk*",
-            "placeholder_en": "No restriction; e.g. GigabitEthernet*,Eth-Trunk*",
-        },
-        "rules": [
-            {
-                "type": "mutex_with",
-                "field": "ifdescr_exclude",
-                "message": "排除与仅采集的接口名称存在冲突，请勿同时填写：{{conflicts}}",
-                "message_en": "Excluded and included ifDescr values conflict: {{conflicts}}",
-            }
-        ],
-        "transform_on_edit": {
-            "origin_path": "child.content.config.tagpass.ifDescr",
-            "to_form": {"array_join": ","},
-            "to_api": {"split": ","},
-        },
-    },
+    _filter_field(
+        "iftype_exclude", "排除的接口类型（ifType）", "Excluded Interface Types (ifType)",
+        description="默认排除 Loopback/Virtual/Tunnel/L2VLAN/L3VLAN；清空则不再按类型排除。与「仅采集」互斥，不可选择相同类型。",
+        description_en="Defaults exclude Loopback/Virtual/Tunnel/L2VLAN/L3VLAN. Clear to disable type exclusion. Mutually exclusive with include list.",
+        placeholder="选择常用类型，或输入数字（如 22）后回车",
+        placeholder_en="Select a common type, or type a number (e.g. 22) and press Enter",
+    ),
+    _filter_field(
+        "iftype_include", "仅采集的接口类型（ifType）", "Included Interface Types (ifType)",
+        description="留空表示不限制类型。非空时只保留所选 ifType；与排除列表互斥。过滤仅作用于公共接口指标，厂商 CPU、内存和硬件健康指标仍会采集。",
+        description_en="Leave empty for no type restriction. Mutually exclusive with exclude list. Non-empty keeps only matching interface metrics; vendor CPU, memory, and hardware-health metrics remain collected.",
+        placeholder="选择常用类型，或输入数字（如 22）后回车；留空不限制",
+        placeholder_en="Select a common type, or type a number (e.g. 22); empty = all types",
+    ),
+    _filter_field(
+        "ifdescr_exclude", "排除的接口名称（ifDescr）", "Excluded Interface Names (ifDescr)",
+        description="逗号分隔，支持通配符，例如 Loopback*,Vlan*,Null*。与「仅采集」名称列表互斥，不可填写相同条目。",
+        description_en="Comma-separated globs, e.g. Loopback*,Vlan*,Null*. Mutually exclusive with include name list.",
+        placeholder="例如 Loopback*,Vlan*,Null*",
+        placeholder_en="e.g. Loopback*,Vlan*,Null*",
+    ),
+    _filter_field(
+        "ifdescr_include", "仅采集的接口名称（ifDescr）", "Included Interface Names (ifDescr)",
+        description="留空表示不限制名称。非空时只保留名称匹配的接口；与排除名称列表互斥。与 ifType 白名单同时填写时需同时命中（AND）。",
+        description_en="Leave empty for no name restriction. Mutually exclusive with exclude name list. Combined with ifType include uses AND.",
+        placeholder="不限制；例如 GigabitEthernet*,Eth-Trunk*",
+        placeholder_en="No restriction; e.g. GigabitEthernet*,Eth-Trunk*",
+    ),
 ]
 
 IFTYPE_FIELD_BLOCK = f"""\
@@ -1039,54 +946,12 @@ def merge_page_snmp_interface_filters(
     合并，页面值会被静默丢弃。只在 context 显式出现的字段上替换/清空接口键，保留
     brand 等非接口键；tagpass 已有非接口键且页面提交了非空 include 时 fail-closed。
     """
-    from apps.monitor.constants.snmp_interface import (
-        FIELD_IFDESCR_EXCLUDE,
-        FIELD_IFDESCR_INCLUDE,
-        FIELD_IFTYPE_EXCLUDE,
-        FIELD_IFTYPE_INCLUDE,
-    )
-    from apps.monitor.utils.snmp_interface_filters import (
-        assert_snmp_interface_filter_mutex,
-        normalize_filter_list,
-        normalize_iftype_list,
-    )
-
-    page_filter_bindings = (
-        (FIELD_IFTYPE_INCLUDE, "tagpass", "ifType", True),
-        (FIELD_IFDESCR_INCLUDE, "tagpass", "ifDescr", False),
-        (FIELD_IFTYPE_EXCLUDE, "tagdrop", "ifType", True),
-        (FIELD_IFDESCR_EXCLUDE, "tagdrop", "ifDescr", False),
-    )
-
     context = context or {}
     if not should_manage_core_network_ifmib(context) or context.get("enable_ifmib", True) is False:
         return template_content
-    if not any(field in context for field, *_ in page_filter_bindings):
-        return template_content
-
-    page_updates: list[tuple[str, str, list[str]]] = []
-    for field, table_name, key, is_iftype in page_filter_bindings:
-        if field not in context:
-            continue
-        normalizer = normalize_iftype_list if is_iftype else normalize_filter_list
-        page_updates.append((table_name, key, normalizer(context.get(field))))
+    page_updates = interface_filter_updates(context)
     if not page_updates:
         return template_content
-
-    assert_snmp_interface_filter_mutex(
-        iftype_include=normalize_iftype_list(context.get(FIELD_IFTYPE_INCLUDE))
-        if FIELD_IFTYPE_INCLUDE in context
-        else None,
-        iftype_exclude=normalize_iftype_list(context.get(FIELD_IFTYPE_EXCLUDE))
-        if FIELD_IFTYPE_EXCLUDE in context
-        else None,
-        ifdescr_include=normalize_filter_list(context.get(FIELD_IFDESCR_INCLUDE))
-        if FIELD_IFDESCR_INCLUDE in context
-        else None,
-        ifdescr_exclude=normalize_filter_list(context.get(FIELD_IFDESCR_EXCLUDE))
-        if FIELD_IFDESCR_EXCLUDE in context
-        else None,
-    )
 
     managed_filter_source = _canonical_managed_filter_provenance(template_content)
     try:
@@ -1103,22 +968,9 @@ def merge_page_snmp_interface_filters(
     if not isinstance(snmp_inputs, list):
         return template_content
 
-    owners = [
-        snmp_input
-        for snmp_input in snmp_inputs
-        if isinstance(snmp_input, dict)
-        and isinstance(snmp_input.get("table"), list)
-        and any(isinstance(table, dict) and is_public_ifmib_table(table) for table in snmp_input["table"])
-    ]
-    if not owners:
+    owner = select_interface_filter_owner(snmp_inputs)
+    if owner is None:
         return template_content
-    owner = max(
-        owners,
-        key=lambda snmp_input: (
-            any(key in snmp_input for key in ("tagpass", "tagdrop")),
-            "tagexclude" in snmp_input,
-        ),
-    )
 
     _assert_owner_filter_table_mergeable(owner, "tagpass", page_updates=page_updates)
     _assert_owner_filter_table_mergeable(owner, "tagdrop", page_updates=page_updates)

@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { useEffect, useRef, useState } from 'react';
 import type { ChartData, IndexViewItem, MetricItem } from '@/app/monitor/types';
 import {
@@ -86,8 +87,7 @@ export function useFilteredMetricRound(input: {
   const shadowControllersRef = useRef(new Map<number, AbortController>());
   const gateRef = useRef<RoundGate | null>(null);
   const mountedRef = useRef(true);
-  const inputRef = useRef(input);
-  inputRef.current = input;
+  const inputRef = useLatestRef(input);
   const keysRef = useRef(input.favoriteKeys);
   keysRef.current = input.favoriteKeys;
 
@@ -590,8 +590,7 @@ export function useFavoriteKeyRoundSync(input: {
   favoriteKeys: string[];
   onFavoriteKeysChanged: (previous: string[], next: string[]) => void;
 }) {
-  const onChangeRef = useRef(input.onFavoriteKeysChanged);
-  onChangeRef.current = input.onFavoriteKeysChanged;
+  const onChangeRef = useLatestRef(input.onFavoriteKeysChanged);
   const keysRef = useRef(input.favoriteKeys);
   keysRef.current = input.favoriteKeys;
   const watchRef = useRef<string | null>(null);

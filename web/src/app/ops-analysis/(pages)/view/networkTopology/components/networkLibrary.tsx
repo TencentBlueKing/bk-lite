@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Input, Spin, Button, Tooltip } from 'antd';
+import { Spin, Button, Tooltip } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import CompactEmptyState from '@/components/compact-empty-state';
 import {
   ReloadOutlined,
@@ -12,7 +13,7 @@ import type {
   NetworkNodeModel,
 } from '@/app/ops-analysis/types/networkTopology';
 import { useTranslation } from '@/utils/i18n';
-import { getIconUrl } from '@/app/cmdb/utils/common';
+import { getIconUrl } from '@/components/model-icons/catalog';
 import { buildNetworkNodeClientId } from '../utils/networkTopologyUtils';
 
 const MODEL_TAG_ACCENTS: Record<string, string> = {
@@ -160,7 +161,7 @@ const NetworkLibrary: React.FC<NetworkLibraryProps> = ({
                   />
                 </Tooltip>
               </div>
-              <Input.Search
+              <KeywordSearch
                 size="small"
                 allowClear
                 placeholder={t(
@@ -175,6 +176,7 @@ const NetworkLibrary: React.FC<NetworkLibraryProps> = ({
                   }
                 }}
                 onSearch={(v) => onKeywordChange(v.trim())}
+                className="w-full"
                 data-testid="network-library-keyword"
               />
               {/* 设备类型筛选 chip(参考 spec HTML .filter-chips)。

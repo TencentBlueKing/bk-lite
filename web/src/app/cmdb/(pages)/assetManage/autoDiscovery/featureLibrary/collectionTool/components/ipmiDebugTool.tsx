@@ -1,9 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { TargetFields, maskedFieldHandlers } from './debugToolCommon';
 import React, { useEffect } from 'react';
-import { Form, Input, InputNumber, Select, Button, Space } from 'antd';
+import { Form, Input, Select, Space } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import type {
   IpmiCredential,
   CollectToolPrefillResponse,
@@ -11,9 +13,6 @@ import type {
 import { useCollectTool } from '../hooks/useCollectTool';
 import ResultPanel from './resultPanel';
 
-const MASKED = '••••••';
-const IPV4_REG =
-  /^((2[0-4]\d|25[0-5]|[01]?\d\d?)\.){3}(2[0-4]\d|25[0-5]|[01]?\d\d?)$/;
 const PRIVILEGE_OPTIONS = [
   { label: 'callback', value: 'callback' },
   { label: 'user', value: 'user' },
@@ -91,22 +90,7 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
 
   const isRunning = execStatus === 'running' || execStatus === 'submitting';
 
-  const clearMaskedPasswordOnFocus = (
-    e: React.FocusEvent<HTMLInputElement>,
-  ) => {
-    if (e.target.value === MASKED) {
-      form.setFieldValue('password', '');
-    }
-  };
-
-  const restoreMaskedPasswordOnBlur = (
-    e: React.FocusEvent<HTMLInputElement>,
-  ) => {
-    const value = e.target.value;
-    if (prefill && (!value || value.trim() === '')) {
-      form.setFieldValue('password', MASKED);
-    }
-  };
+  const maskedField = maskedFieldHandlers(form, Boolean(prefill));
 
   return (
     <div className="flex h-full min-h-0 gap-4">
@@ -119,72 +103,28 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
             autoComplete="off-ipmi-form"
             initialValues={{ port: 623, privilege: 'administrator' }}
           >
-            <Form.Item
-              label={t('CollectTool.targetIp')}
-              name="target"
-              rules={[
-                { required: true, message: t('CollectTool.required') },
-                {
-                  validator: (_, value: string) => {
-                    if (!value || IPV4_REG.test(value.trim())) {
-                      return Promise.resolve();
-                    }
-                    return Promise.reject(
-                      new Error(
-                        t('common.inputMsg') + t('CollectTool.targetIp'),
-                      ),
-                    );
-                  },
-                },
-              ]}
-            >
-              <Input placeholder="10.0.0.1" autoComplete="off-target" />
-            </Form.Item>
+            <TargetFields
+              accessPointOptions={accessPointOptions}
+              portName="port"
+              portLabel="CollectTool.port"
+            />
 
-            <Form.Item
-              label={t('CollectTool.port')}
-              name="port"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
-              <InputNumber min={1} max={65535} className="w-full" />
-            </Form.Item>
-
-            <Form.Item
-              label={t('CollectTool.accessPoint')}
-              name="access_point_id"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
-              <Select
-                placeholder={t('CollectTool.selectAccessPoint')}
-                options={accessPointOptions}
-              />
-            </Form.Item>
-
-            <Form.Item
-              label={t('CollectTool.username')}
-              name="username"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.username')} name="username" rules={required(t('CollectTool.required'))}>
               <Input autoComplete="off-username" />
             </Form.Item>
 
-            <Form.Item
-              label={t('CollectTool.password')}
-              name="password"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('CollectTool.password')} name="password" rules={required(t('CollectTool.required'))}>
               <Input.Password
                 visibilityToggle
                 autoComplete="off-password"
-                onFocus={clearMaskedPasswordOnFocus}
-                onBlur={restoreMaskedPasswordOnBlur}
+                {...maskedField('password')}
               />
             </Form.Item>
 
             <Form.Item
               label={t('Collection.IPMITask.privilege')}
               name="privilege"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
+              rules={required(t('CollectTool.required'))}
             >
               <Select options={PRIVILEGE_OPTIONS} />
             </Form.Item>
@@ -200,25 +140,21 @@ const IpmiTool: React.FC<IpmiToolProps> = ({
 
         <div className="shrink-0 pt-3">
           <Space>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                type="primary"
-                loading={activeAction === 'test_connection' && isRunning}
-                disabled={isRunning && activeAction !== 'test_connection'}
-                onClick={() => handleAction('test_connection')}
-              >
-                {t('CollectTool.testConnection')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'ipmi_collect' && isRunning}
-                disabled={isRunning && activeAction !== 'ipmi_collect'}
-                onClick={() => handleAction('ipmi_collect')}
-              >
-                {t('CollectTool.getRawData')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Execute"
+              type="primary"
+              loading={activeAction === 'test_connection' && isRunning}
+              disabled={isRunning && activeAction !== 'test_connection'}
+              onClick={() => handleAction('test_connection')}
+            >
+              {t('CollectTool.testConnection')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'ipmi_collect' && isRunning}
+              disabled={isRunning && activeAction !== 'ipmi_collect'}
+              onClick={() => handleAction('ipmi_collect')}
+            >
+              {t('CollectTool.getRawData')}
+            </PermissionButton>
           </Space>
         </div>
       </div>

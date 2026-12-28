@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 
 import { useRumQueries, type RumTraceLinkState } from '@/app/rum/api';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
@@ -63,19 +64,13 @@ export default function TraceLinkLive({
   const { getApplicationStatus } = useRumQueries();
   const [state, setState] = useState<RumTraceLinkState | 'loading'>('loading');
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     setState('loading');
     void getApplicationStatus(application)
-      .then((status) => {
-        if (!cancelled) setState(traceLinkState(status.traceLink?.state));
-      })
-      .catch(() => {
-        if (!cancelled) setState('unknown');
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((status) => {
+        setState(traceLinkState(status.traceLink?.state));
+      }))
+      .catch(guard(() => { setState('unknown'); }));
   }, [application, getApplicationStatus, reloadKey]);
 
   return <TraceLinkNotice state={state} />;

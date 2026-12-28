@@ -12,6 +12,45 @@
   border-radius: 0;
 }
 
+.joinedSearch {
+  .attrList,
+  :global(.ant-input-affix-wrapper),
+  :global(.ant-input-number),
+  :global(.ant-picker),
+  :global(.ant-btn) {
+    position: relative;
+  }
+
+  :global(.ant-input-affix-wrapper),
+  :global(.ant-input-number),
+  :global(.ant-picker),
+  :global(.ant-btn) {
+    margin-left: -1px;
+  }
+
+  .attrList:hover,
+  .attrList:focus-within,
+  :global(.ant-input-affix-wrapper:hover),
+  :global(.ant-input-affix-wrapper-focused),
+  :global(.ant-input-affix-wrapper:focus-within),
+  :global(.ant-input-number:hover),
+  :global(.ant-input-number-focused),
+  :global(.ant-picker:hover),
+  :global(.ant-picker-focused) {
+    z-index: 2;
+  }
+
+  > :last-child:global(.ant-input-affix-wrapper),
+  > :last-child:global(.ant-input-number),
+  > :last-child:global(.ant-picker) {
+    border-radius: 0 6px 6px 0;
+  }
+
+  > :last-child :global(.ant-select-selector) {
+    border-radius: 0 6px 6px 0;
+  }
+}
+
 .searchFilter.toolbarSearch :global(.ant-input-clear-icon-hidden) {
   display: none;
 }
@@ -22,13 +61,12 @@
   box-sizing: border-box;
   height: 32px;
   margin: 0;
-  padding: 0 8px;
-  border: var(--ant-line-width) var(--ant-line-type) var(--ant-color-border);
-  border-radius: 6px;
+  padding: 0;
+  border: none;
   font-size: 13px;
   line-height: 20px;
   white-space: nowrap;
-  background: var(--color-bg);
+  background: transparent;
 }
 
 .searchFilter.toolbarSearch :global(.ant-checkbox-label) {

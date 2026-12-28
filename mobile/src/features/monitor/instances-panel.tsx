@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { InfiniteScroll, Popup } from 'antd-mobile';
 import { CheckOutline, FilterOutline } from 'antd-mobile-icons';
 import MobileSearchBar from '@/components/mobile-search-bar';
@@ -85,12 +86,9 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
       ? `${initialSnapshot.current.data.monitorObject.id}:${initialSnapshot.current.data.keyword}:${normalizeReportingStatusFilters(initialSnapshot.current.data.statusFilters).join(',')}`
       : null,
   );
-  const objectRequestId = useRef(0);
-  const listRequestId = useRef(0);
-  const metricUnitRequestId = useRef(0);
-  const objectController = useRef<AbortController | null>(null);
-  const listController = useRef<AbortController | null>(null);
-  const metricUnitController = useRef<AbortController | null>(null);
+  const [objectRequest] = useState(createLatestRequest);
+  const [listRequest] = useState(createLatestRequest);
+  const [metricUnitRequest] = useState(createLatestRequest);
   const preferences = { locale: userInfo?.locale || 'en', timezone: userInfo?.timezone || 'Asia/Shanghai' };
   monitorObjectIdRef.current = monitorObject?.id || 0;
 
@@ -116,26 +114,6 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
     router.replace(`/monitor?${nextParams.toString()}`);
   }, [router]);
 
-  const applyObject = useCallback((next: MonitorObject, replaceUrl = true) => {
-    if (monitorObjectIdRef.current === next.id) {
-      setPickerOpen(false);
-      return;
-    }
-    setMonitorObject(next);
-    setInput('');
-    setKeyword('');
-    setStatusFilters([]);
-    setStatusFilterOpen(false);
-    lastRequestedKey.current = null;
-    setInstances([]);
-    setCount(0);
-    setPage(0);
-    setListStatus('idle');
-    setPickerOpen(false);
-    if (scrollRef.current) scrollRef.current.scrollTop = 0;
-    if (replaceUrl) syncUrl(next);
-  }, [syncUrl]);
-
   const resetObjectSelection = useCallback((next: MonitorObject) => {
     setMonitorObject(next);
     setInput('');
@@ -150,15 +128,22 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
     if (scrollRef.current) scrollRef.current.scrollTop = 0;
   }, []);
 
+  const applyObject = useCallback((next: MonitorObject, replaceUrl = true) => {
+    if (monitorObjectIdRef.current === next.id) {
+      setPickerOpen(false);
+      return;
+    }
+    resetObjectSelection(next);
+    setPickerOpen(false);
+    if (replaceUrl) syncUrl(next);
+  }, [resetObjectSelection, syncUrl]);
+
   const loadObjects = useCallback(async (preserveContent = false) => {
-    const currentId = ++objectRequestId.current;
-    objectController.current?.abort();
-    const controller = new AbortController();
-    objectController.current = controller;
+    const signal = objectRequest.start();
     if (!preserveContent) setObjectStatus('loading');
     try {
-      const nextObjects = await listMonitorObjects(controller.signal);
-      if (currentId !== objectRequestId.current) return;
+      const nextObjects = await listMonitorObjects(signal);
+      if (signal.aborted) return;
       setObjects(nextObjects);
       const ordered = orderedMonitorObjects(nextObjects);
       const cachedObjectId = initialSnapshot.current?.data.monitorObject?.id;
@@ -170,11 +155,11 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
       setObjectStatus(preferred ? 'ready' : 'missing');
       if (preferred && preferred.id !== objectId) syncUrl(preferred);
     } catch (error) {
-      if (controller.signal.aborted || currentId !== objectRequestId.current) return;
+      if (signal.aborted) return;
       if (!preserveContent) setObjectStatus('error');
       throw error;
     }
-  }, [objectId, syncUrl]);
+  }, [objectRequest, objectId, syncUrl]);
 
   const loadInstances = useCallback(async (
     object: MonitorObject,
@@ -182,17 +167,14 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
     append = false,
     preserveContent = false,
   ) => {
-    const currentId = ++listRequestId.current;
-    listController.current?.abort();
-    const controller = new AbortController();
-    listController.current = controller;
+    const signal = listRequest.start();
     if (!append && !preserveContent) setListStatus('loading');
     try {
       const result = await listMonitorInstances(object.id, targetPage, keyword.trim(), {
         status: statusFilters,
-        signal: controller.signal,
+        signal,
       });
-      if (currentId !== listRequestId.current) return;
+      if (signal.aborted) return;
       setInstances((current) => append
         ? [...new Map([...current, ...result.items].map((item) => [item.id, item])).values()]
         : result.items);
@@ -200,11 +182,11 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
       setPage(targetPage);
       setListStatus('ready');
     } catch (error) {
-      if (controller.signal.aborted || currentId !== listRequestId.current) return;
+      if (signal.aborted) return;
       if (!append && !preserveContent) setListStatus('error');
       throw error;
     }
-  }, [keyword, statusFilters]);
+  }, [listRequest, keyword, statusFilters]);
 
   useEffect(() => {
     const preserveContent = Boolean(initialSnapshot.current);
@@ -246,25 +228,22 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
       setMetricUnits(new Map());
       return;
     }
-    const currentId = ++metricUnitRequestId.current;
-    metricUnitController.current?.abort();
-    const controller = new AbortController();
-    metricUnitController.current = controller;
+    const signal = metricUnitRequest.start();
     const names = displayFieldMetricNames(monitorObject);
     if (!names.length) {
       setMetricUnits(new Map());
       return;
     }
-    void listDisplayFieldMetrics(monitorObject.id, names, controller.signal)
+    void listDisplayFieldMetrics(monitorObject.id, names, signal)
       .then((metrics) => {
-        if (currentId !== metricUnitRequestId.current || controller.signal.aborted) return;
+        if (signal.aborted) return;
         setMetricUnits(buildDisplayMetricUnitIndex(metrics));
       })
       .catch(() => {
-        if (currentId !== metricUnitRequestId.current || controller.signal.aborted) return;
+        if (signal.aborted) return;
         setMetricUnits(new Map());
       });
-  }, [monitorObject]);
+  }, [metricUnitRequest, monitorObject]);
 
   useEffect(() => {
     if (!monitorObject) return;
@@ -310,13 +289,10 @@ export default function MonitorInstancesPanel({ objectId = 0 }: MonitorInstances
   };
 
   useEffect(() => () => {
-    objectRequestId.current += 1;
-    listRequestId.current += 1;
-    metricUnitRequestId.current += 1;
-    objectController.current?.abort();
-    listController.current?.abort();
-    metricUnitController.current?.abort();
-  }, []);
+    objectRequest.cancel();
+    listRequest.cancel();
+    metricUnitRequest.cancel();
+  }, [metricUnitRequest, listRequest, objectRequest]);
 
   useEffect(() => {
     const rail = railRef.current;

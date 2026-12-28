@@ -48,7 +48,7 @@ describe('alert.pilot gate', () => {
     document.body.innerHTML = alertListShell(`
       <div class="searchCondition_x">
         <div class="condition_x">
-          <ul><li><span>级别</span></li></ul>
+          <ul><li><div class="ant-select" aria-label="级别"><span class="ant-select-selection-placeholder">级别</span></div></li></ul>
         </div>
       </div>
       <div class="table_table_x"><table></table></div>
@@ -70,8 +70,7 @@ describe('alert.pilot fingerprint', () => {
         <div class="condition_x">
           <ul>
             <li>
-              <span>级别</span>
-              <div class="ant-select"><span class="ant-select-selection-item">严重</span></div>
+              <div class="ant-select" aria-label="级别"><span class="ant-select-selection-item">严重</span></div>
             </li>
           </ul>
           <div class="timeSelector_x">
@@ -115,14 +114,12 @@ describe('alert.pilot text context', () => {
         <div class="condition_x">
           <ul>
             <li>
-              <span>级别</span>
-              <div class="ant-select">
+              <div class="ant-select" aria-label="级别">
                 <span class="ant-select-selection-item"><span title="严重、警告">已选 2 项</span></span>
               </div>
             </li>
             <li>
-              <span>状态</span>
-              <div class="ant-select"><span class="ant-select-selection-item">活跃</span></div>
+              <div class="ant-select" aria-label="状态"><span class="ant-select-selection-item">活跃</span></div>
             </li>
           </ul>
         </div>
@@ -163,6 +160,24 @@ describe('alert.pilot text context', () => {
     expect(text).toContain('磁盘高');
     expect(text).not.toContain('详情');
     expect(text).not.toContain('关闭');
+  });
+
+  it('keeps active alarms unbound to the time window even if a time selector is visible', () => {
+    setAlertView('?objId=all');
+    document.body.innerHTML = alertListShell(`
+      <div class="searchCondition_x">
+        <div class="condition_x">
+          <ul></ul>
+          <div class="customSlect_x">
+            <div class="ant-select"><span class="ant-select-selection-item">最近7天</span></div>
+          </div>
+        </div>
+      </div>
+      <div class="table_table_x"><table></table></div>
+    `);
+    const text = (getTextContext().sections || []).map((section) => section.content).join('\n');
+    expect(text).toContain('活跃告警不按时间窗过滤');
+    expect(text).not.toContain('时间筛选: 最近7天');
   });
 
   it('copies all currently rendered rows instead of capping at 10', () => {
@@ -225,10 +240,13 @@ describe('alert.pilot text context', () => {
     document.body.innerHTML = alertListShell(`
       <div class="searchCondition_x">
         <div class="condition_x">
-          <ul></ul>
-          <div class="customSlect_x">
-            <div class="ant-select"><span class="ant-select-selection-item">最近7天</span></div>
-          </div>
+          <ul>
+            <li>
+              <div class="customSlect_x">
+                <div class="ant-select"><span class="ant-select-selection-item">最近7天</span></div>
+              </div>
+            </li>
+          </ul>
         </div>
       </div>
       <div class="table_table_x"><table></table></div>

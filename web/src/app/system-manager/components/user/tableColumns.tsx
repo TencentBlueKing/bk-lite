@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { Fragment } from 'react';
 import { Button, Popconfirm, Popover } from 'antd';
 import { ColumnType } from 'antd/es/table';
@@ -92,7 +93,7 @@ const collectAppRoleLines = (
 const APP_NAME_CLASS = 'text-xs leading-5 text-[var(--color-text-1)]';
 const ROLE_CHIP_CLASS = 'inline-flex h-5 items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-5 text-[var(--color-text-2)]';
 const SUPERUSER_CHIP_CLASS = 'inline-flex h-5 items-center gap-1 rounded px-1.5 text-xs font-medium leading-5';
-const SUPERUSER_CHIP_STYLE = { backgroundColor: '#F1F3F5', color: '#475569' };
+const SUPERUSER_CHIP_STYLE = { backgroundColor: 'var(--color-fill-2)', color: 'var(--color-text-2)' };
 const POPOVER_NAME_CLASS = 'text-xs leading-[22px] text-[var(--color-text-1)]';
 const POPOVER_CHIP_CLASS = 'inline-flex h-[22px] items-center rounded bg-[var(--color-fill-2)] px-1.5 text-xs leading-[22px] text-[var(--color-text-2)]';
 const POPOVER_SUPERUSER_CLASS = 'inline-flex h-[22px] items-center gap-1 rounded px-1.5 text-xs font-medium leading-[22px]';
@@ -282,7 +283,7 @@ export const createUserTableColumns = ({
             text = t('system.user.status.locked') || 'Locked';
             break;
           case 'password_expired':
-            dotColor = '#FF9C01';
+            dotColor = 'var(--color-warning)';
             text = t('system.user.status.password_expired') || 'Password Expired';
             break;
         }
@@ -346,16 +347,12 @@ export const createUserTableColumns = ({
         const { status } = record;
         return (
           <div className="flex flex-wrap items-center gap-2">
-            <PermissionWrapper requiredPermissions={['Edit User']}>
-              <Button type="link" className="p-0" onClick={() => onEditUser(key)}>
-                {t('common.edit')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Edit User']}>
-              <Button type="link" className="p-0" onClick={() => onOpenPasswordModal(key)}>
-                {t('system.common.password')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit User" type="link" className="p-0" onClick={() => onEditUser(key)}>
+              {t('common.edit')}
+            </PermissionButton>
+            <PermissionButton permission="Edit User" type="link" className="p-0" onClick={() => onOpenPasswordModal(key)}>
+              {t('system.common.password')}
+            </PermissionButton>
             {status === 'locked' && (
               <PermissionWrapper requiredPermissions={['Edit User']}>
                 <Popconfirm

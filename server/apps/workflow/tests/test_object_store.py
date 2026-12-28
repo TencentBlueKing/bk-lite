@@ -79,3 +79,10 @@ def test_get_raises_when_content_exceeds_limit(mocker):
     assert content == oversized
     assert filename == "big.bin"
     assert size == len(oversized)
+
+
+@pytest.mark.parametrize("payload", [(b"data", "name", 1), (b"data", "name"), SimpleNamespace(data=BytesIO(b"data"))])
+def test_download_limit_uses_actual_content_length(mocker, payload):
+    _patch_store_io(mocker, download_return=payload)
+    with pytest.raises(ArtifactTooLarge):
+        WorkflowObjectStore().get("report", max_bytes=3)

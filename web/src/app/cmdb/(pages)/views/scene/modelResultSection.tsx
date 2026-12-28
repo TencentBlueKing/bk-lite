@@ -65,7 +65,7 @@ const ModelResultSection: React.FC<ModelResultSectionProps> = ({
       id={panelId}
       className="mb-4 overflow-hidden rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] shadow-[0_1px_3px_rgba(0,0,0,0.03)]"
     >
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-b border-[var(--color-border-1)] bg-[var(--color-fill-1)]/35 px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="m-0 truncate text-[13px] font-semibold text-[var(--color-text-1)]">
             {title}
@@ -76,7 +76,7 @@ const ModelResultSection: React.FC<ModelResultSectionProps> = ({
             </span>
           )}
         </div>
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2">
           <ModelAttrSearch
             attrList={attrList}
             userList={userList}

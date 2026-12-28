@@ -1,5 +1,5 @@
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.cmdb.nats import nats as N
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_MAX_NODES
 
 USER_INFO = {"user": "alice", "domain": "domain.com", "team": 1, "include_children": False}
 

@@ -1,12 +1,13 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, {useEffect, useState} from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {useSearchParams} from 'next/navigation';
 import {useTranslation} from '@/utils/i18n';
 import {Memory, useMemoryApi} from '@/app/opspilot/api/memory';
 import {useSkillApi} from '@/app/opspilot/api/skill';
 import {Button, Form, Input, message, Select, Spin, Alert} from 'antd';
-import PermissionWrapper from '@/components/permission';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { MEMORY_PREVIEW_CONTENT_LIMIT, formatMemoryContentSize } from '@/app/opspilot/utils/memoryContent';
 import type { LlmModel } from '@/app/opspilot/types/skill';
@@ -61,22 +62,14 @@ export default function MemoryConfigPage() {
     }
   }, [id, form]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!testRefId) {
       setReferenceDetail(null);
       return;
     }
-    let cancelled = false;
     fetchMemory(testRefId, { contentLimit: MEMORY_PREVIEW_CONTENT_LIMIT })
-      .then((res) => {
-        if (!cancelled) {
-          setReferenceDetail(res);
-        }
-      })
+      .then(guard((res) => { setReferenceDetail(res); }))
       .catch(console.error);
-    return () => {
-      cancelled = true;
-    };
   }, [testRefId]);
 
   useEffect(() => {
@@ -251,16 +244,14 @@ export default function MemoryConfigPage() {
 
               {/* Save Button */}
               <div className="flex justify-end">
-                <PermissionWrapper requiredPermissions={['Edit']}>
-                  <Button
-                    type="primary"
-                    htmlType="submit"
-                    loading={saving}
-                    className="h-8 rounded-lg px-3 text-xs font-semibold"
-                  >
-                    {t('common.save')}
-                  </Button>
-                </PermissionWrapper>
+                <PermissionButton permission="Edit"
+                  type="primary"
+                  htmlType="submit"
+                  loading={saving}
+                  className="h-8 rounded-lg px-3 text-xs font-semibold"
+                >
+                  {t('common.save')}
+                </PermissionButton>
               </div>
             </div>
 

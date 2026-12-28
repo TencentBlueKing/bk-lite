@@ -2,6 +2,7 @@ import React from 'react';
 import OperateModal from '@/components/operate-modal';
 import {
   type FormFeedbackFooterProps,
+  splitFormFeedbackProps,
   renderFormFeedbackFooter,
 } from '@/components/form-feedback-footer';
 
@@ -13,50 +14,11 @@ export interface OperateFormModalProps
   hideFooter?: boolean;
 }
 
-const OperateFormModal: React.FC<OperateFormModalProps> = ({
-  confirmText,
-  cancelText,
-  onConfirm,
-  onCancel,
-  confirmLoading,
-  confirmDisabled,
-  cancelDisabled,
-  confirmType,
-  confirmDanger,
-  primaryFirst,
-  secondaryActionsPosition,
-  extra,
-  secondaryActions,
-  confirmPopconfirm,
-  hideFooter = false,
-  ...modalProps
-}) => {
-  return (
-    <OperateModal
-      {...modalProps}
-      onCancel={onCancel}
-      footer={
-        hideFooter
-          ? null
-          : renderFormFeedbackFooter({
-            confirmText,
-            cancelText,
-            onConfirm,
-            onCancel,
-            confirmLoading,
-            confirmDisabled,
-            cancelDisabled,
-            confirmType,
-            confirmDanger,
-            primaryFirst,
-            secondaryActionsPosition,
-            extra,
-            secondaryActions,
-            confirmPopconfirm,
-          })
-      }
-    />
-  );
+const OperateFormModal: React.FC<OperateFormModalProps> = (props) => {
+  const { containerProps, footerProps } = splitFormFeedbackProps(props);
+  const { confirmPopconfirm, ...modalProps } = containerProps;
+  const footer = footerProps && renderFormFeedbackFooter({ ...footerProps, confirmPopconfirm });
+  return <OperateModal {...modalProps} onCancel={props.onCancel} footer={footer} />;
 };
 
 export default OperateFormModal;

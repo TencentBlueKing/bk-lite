@@ -2,17 +2,13 @@
 # @File: protocol_collect.py
 # @Time: 2025/11/12 14:02
 # @Author: windyzhao
-from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
+from apps.cmdb.collection.collect_plugin.base import CollectBase, is_failed_vm_metric
 from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.collection.plugins.base import bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
 
 
 class ProtocolCollectMetrics(CollectBase):
-    def __init__(self, inst_name, inst_id, task_id, *args, **kwargs):
-        super().__init__(inst_name, inst_id, task_id, *args, **kwargs)
-
     @property
     def _metrics(self):
         plugin_cls = get_collection_plugin(CollectPluginTypes.PROTOCOL, self.model_id)
@@ -30,27 +26,10 @@ class ProtocolCollectMetrics(CollectBase):
         return {self.model_id: bind_collection_mapping(self, getattr(plugin_cls, "field_mapping", {}))}
 
     def format_data(self, data):
-        """格式化数据"""
-        for index_data in data["result"]:
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
-            result_data = {}
-            metric = index_data["metric"]
-            if str(metric.get("collect_status", "failed")).lower() == "failed" or metric.get("collect_error") or metric.get("cmdb_collect_error"):
+        for name, value, metric in self._metric_samples(data["result"], require_success=False):
+            if "collect_status" not in metric or is_failed_vm_metric({"metric": metric}):
                 continue
-            index_dict = dict(
-                index_key=metric_name,
-                index_value=value,
-                **index_data["metric"],
-                **result_data,  # 将解析后的JSON数据合并到index_dict中
-            )
-            self.collection_metrics_dict[metric_name].append(index_dict)
+            self.collection_metrics_dict[name].append(dict(index_key=name, index_value=value, **metric))
 
     def format_metrics(self):
         """格式化数据"""

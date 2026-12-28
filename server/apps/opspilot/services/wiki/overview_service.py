@@ -7,6 +7,7 @@
 from django.db.models import Count
 from django.utils import timezone
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, CheckItem, LLMSkill, Material, PageEvidence
 from apps.opspilot.services.wiki.active_generation_query_service import (
     assert_read_scope_current,
@@ -64,11 +65,7 @@ def get_overview(knowledge_base):
 
     recent_builds = [
         {
-            "id": b.id,
-            "trigger": b.trigger,
-            "status": b.status,
-            "stage": b.stage,
-            "counts": b.counts,
+            **pick_attrs(b, "id", "trigger", "status", "stage", "counts"),
             "created_at": timezone.localtime(b.created_at).isoformat() if b.created_at else None,
         }
         for b in BuildRecord.objects.filter(knowledge_base=kb).order_by("-id")[:5]
@@ -85,11 +82,7 @@ def get_overview(knowledge_base):
     recent_pages = [
         {
             "id": page.id,
-            "title": snapshot.title,
-            "page_type": snapshot.page_type,
-            "contribution": snapshot.contribution,
-            "directory_id": snapshot.directory_id,
-            "directory_key": snapshot.directory_key,
+            **pick_attrs(snapshot, "title", "page_type", "contribution", "directory_id", "directory_key"),
             "directory_breadcrumb": list(snapshot.directory_breadcrumb),
             "generation_id": snapshot.generation_id,
             "updated_at": page.updated_at.isoformat() if page.updated_at else None,

@@ -1,12 +1,11 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   DesktopOutlined,
   MobileOutlined,
-  SearchOutlined,
   TabletOutlined,
 } from '@ant-design/icons';
 import {
@@ -38,9 +37,10 @@ import { buildSessionsListQuery } from '@/app/rum/sessions/lib/sessions-query';
 import SessionTrendChart from '@/app/rum/sessions/ui/session-trend-chart';
 import TrafficScopeControl from '@/app/rum/components/traffic-scope';
 import RumPageError from '@/app/rum/components/rum-page-error';
+import KeywordSearch from '@/components/keyword-search';
 import { degradationBanners, listEmptyUsesAnalyticsCopy } from '@/app/rum/lib/degradation';
 import { resolveRumPageState } from '@/app/rum/lib/page-state';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import {
   displayRoute,
   formatDurationMs,
@@ -80,8 +80,6 @@ export default function RumSessionsPage() {
   const [clientIp, setClientIp] = useState(searchParams.get('clientIp') || '');
   const [page, setPage] = useState<RumSessionListPage | null>(null);
   const [trend, setTrend] = useState<RumSessionTrendPoint[]>([]);
-  const [apps, setApps] = useState<string[]>([]);
-  const [pending, setPending] = useState(true);
   const pageNo = Math.max(1, Number(searchParams.get('page')) || 1);
   const pageSize = parseRumPageSize(searchParams.get('pageSize'));
   const hasError = searchParams.get('hasError') === '1';
@@ -107,58 +105,19 @@ export default function RumSessionsPage() {
     [range, sort, pageNo, pageSize, traffic, application, sessionId, userId, clientIp, hasError, hasReplay, route],
   );
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      const [sessionsPage, trendPoints] = await Promise.all([
-        listSessions(query),
-        listSessionsTrend(query),
-      ]);
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => Promise.all([listSessions(query), listSessionsTrend(query)]),
+    onSuccess: ([sessionsPage, trendPoints]) => {
       setPage(sessionsPage);
       setTrend(trendPoints);
-    } catch {
+    },
+    onFailure: () => {
       setPage(null);
       setTrend([]);
-    } finally {
-      setPending(false);
-    }
+    },
   }, [listSessions, listSessionsTrend, query]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void Promise.all([listSessions(query), listSessionsTrend(query)])
-        .then(([sessionsPage, trendPoints]) => {
-          if (isCancelled()) return;
-          setPage(sessionsPage);
-          setTrend(trendPoints);
-        })
-        .catch(() => {
-          if (isCancelled()) return;
-          setPage(null);
-          setTrend([]);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [listSessions, listSessionsTrend, query],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((items) => {
-          if (!isCancelled()) setApps(items.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const sessions = page?.sessions || [];
   const replayScanTruncated = Boolean(page?.replayScanTruncated);
@@ -338,6 +297,7 @@ export default function RumSessionsPage() {
                 allowClear
                 size="small"
                 className="w-full"
+                aria-label={t('rum.sessions.userId', '用户 ID')}
                 placeholder={t('rum.sessions.userId', '用户 ID')}
                 value={userId}
                 onChange={(e) => setUserId(e.target.value)}
@@ -352,6 +312,7 @@ export default function RumSessionsPage() {
                 allowClear
                 size="small"
                 className="w-full"
+                aria-label={t('rum.sessions.clientIp', '客户端 IP')}
                 placeholder={t('rum.sessions.clientIp', '客户端 IP')}
                 value={clientIp}
                 onChange={(e) => setClientIp(e.target.value)}
@@ -445,9 +406,23 @@ export default function RumSessionsPage() {
                     {t('rum.sessions.filterRoute', '路由')} {displayRoute(route)}
                   </Tag>
                 ) : null}
-                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                <KeywordSearch
+                  allowClear
+                  className="w-60"
+                  placeholder={t('rum.sessions.searchPlaceholder', '搜索会话 ID')}
+                  value={sessionId}
+                  onChange={(e) => setSessionId(e.target.value)}
+                  onSearch={(value) => {
+                    setSessionId(value);
+                    setParams({ sessionId: value.trim() || null, page: null });
+                    void load();
+                  }}
+                />
                 <Select
                   value={sort}
+                  aria-label={t('rum.common.sort', '排序')}
                   className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
                   onChange={(value) => {
                     setSort(value as SortKey);
@@ -460,18 +435,7 @@ export default function RumSessionsPage() {
                     { value: 'duration', label: t('rum.sessions.sortDuration', '时长') },
                   ]}
                 />
-                <Input
-                  allowClear
-                  className="!h-8 w-60 !items-center !py-0"
-                  placeholder={t('rum.sessions.searchPlaceholder', '搜索会话 ID')}
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  value={sessionId}
-                  onChange={(e) => setSessionId(e.target.value)}
-                  onPressEnter={() => {
-                    setParams({ sessionId: sessionId.trim() || null, page: null });
-                    void load();
-                  }}
-                />
+                </div>
                 <ExportButton
                   rows={(page?.sessions || []) as unknown as Record<string, unknown>[]}
                   filename="rum-sessions"

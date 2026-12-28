@@ -7,11 +7,10 @@ WSUS 等外部系统的命名差异只在对应 Adapter 调用 ``repository_arch
 
 from collections.abc import Iterable
 
-from apps.node_mgmt.constants.node import NodeConstants
+from apps.core.constants import ARM64_ARCH as ARM64
+from apps.core.constants import CPU_ARCH_ALIASES
+from apps.core.constants import X86_64_ARCH as X86_64
 from apps.patch_mgmt.constants import OSType, PatchSourceType
-
-X86_64 = NodeConstants.X86_64_ARCH
-ARM64 = NodeConstants.ARM64_ARCH
 
 ARCHITECTURE_CHOICES = (
     (X86_64, "x86_64"),
@@ -19,7 +18,7 @@ ARCHITECTURE_CHOICES = (
 )
 
 _ALIASES = {
-    **NodeConstants.CPU_ARCH_ALIASES,
+    **CPU_ARCH_ALIASES,
     "x64": X86_64,
 }
 

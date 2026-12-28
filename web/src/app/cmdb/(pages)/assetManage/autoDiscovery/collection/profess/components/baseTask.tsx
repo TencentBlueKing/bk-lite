@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   useEffect,
@@ -125,6 +126,7 @@ import {
   message,
   Tabs,
 } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 
 export type CollectionTargetSource = 'ip' | 'asset' | 'host';
 const MAX_HOST_DISCOVERY_TARGETS = 2048;
@@ -400,12 +402,9 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       title: t('Collection.hostDiscoveryCloud'), dataIndex: 'cloud', key: 'cloud',
       render: (value: number | string) => String(value ?? '--'),
     };
-    const hostOsColumn = {
-      title: t('Collection.hostOsType'),
-      dataIndex: 'os_type',
-      key: 'os_type',
+    const hostOsColumn = tableColumn('os_type', t('Collection.hostOsType'), {
       render: (value: unknown) => formatHostOsType(value),
-    };
+    });
     const resolveDrawerModelId = () => {
       if (isNetworkCollectionAssetTask) {
         return assetTabModelId;
@@ -423,29 +422,20 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const showHostPickerFilters = resolveDrawerModelId() === 'host';
     const instColumns = [
       ...(isHostDiscovery ? [hostCloudColumn] : []),
-      {
-        title: t('Collection.instanceName'),
-        dataIndex: 'inst_name',
-        key: 'inst_name',
+      tableColumn('inst_name', t('Collection.instanceName'), {
         render: (text: any) => text || '--',
-      },
-      {
-        title: t('Collection.manageIp'),
-        dataIndex: 'ip_addr',
-        key: 'ip_addr',
+      }),
+      tableColumn('ip_addr', t('Collection.manageIp'), {
         render: (text: any) => text || '--',
-      },
+      }),
       ...(showHostPickerFilters ? [hostOsColumn] : []),
       ...(isNetworkCollectionAssetTask
         ? [
-          {
-            title: t('Collection.objectType'),
-            dataIndex: 'model_id',
-            key: 'model_id',
+          tableColumn('model_id', t('Collection.objectType'), {
             render: (modelKey: string) =>
               dropdownItems.items.find((item) => item.key === modelKey)
                 ?.label || modelKey || '--',
-          },
+          }),
         ]
         : []),
     ];
@@ -695,22 +685,16 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       ...(isHostDiscovery ? [
         { title: t('Collection.manageIp'), dataIndex: 'ip_addr', key: 'ip_addr' }, hostCloudColumn,
       ] : []),
-      {
-        title: t('name'),
-        dataIndex: 'inst_name',
-        key: 'inst_name',
+      tableColumn('inst_name', t('name'), {
         render: (text: any, record: any) => record.inst_name || '--',
-      },
+      }),
       ...(isNetworkCollectionAssetTask
         ? [
-          {
-            title: t('Collection.objectType'),
-            dataIndex: 'model_id',
-            key: 'model_id',
+          tableColumn('model_id', t('Collection.objectType'), {
             render: (modelKey: string) =>
               dropdownItems.items.find((item) => item.key === modelKey)
                 ?.label || modelKey || '--',
-          },
+          }),
         ]
         : []),
       ...((isHostTask || isHostDiscovery) ? [hostOsColumn] : []),
@@ -1465,33 +1449,29 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
           ) : null}
           {showHostPickerFilters ? (
             <div className="mb-3 flex shrink-0 flex-wrap items-center gap-2">
-              <Input
+              <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.instanceName')}
+                className="w-60"
+                placeholder={t('Collection.searchInstanceName')}
+                aria-label={t('Collection.searchInstanceName')}
                 value={hostNameKeyword}
-                onChange={(event) => {
-                  const value = event.target.value;
+                onChange={(event) => setHostNameKeyword(event.target.value)}
+                onSearch={(value) => {
                   setHostNameKeyword(value);
-                  if (!value) {
-                    searchHostPicker({ instName: '' });
-                  }
+                  searchHostPicker({ instName: value });
                 }}
-                onPressEnter={() => searchHostPicker()}
               />
-              <Input
+              <KeywordSearch
                 allowClear
-                className="w-40"
-                placeholder={t('Collection.manageIp')}
+                className="w-60"
+                placeholder={t('Collection.searchManageIp')}
+                aria-label={t('Collection.searchManageIp')}
                 value={hostIpKeyword}
-                onChange={(event) => {
-                  const value = event.target.value;
+                onChange={(event) => setHostIpKeyword(event.target.value)}
+                onSearch={(value) => {
                   setHostIpKeyword(value);
-                  if (!value) {
-                    searchHostPicker({ ip: '' });
-                  }
+                  searchHostPicker({ ip: value });
                 }}
-                onPressEnter={() => searchHostPicker()}
               />
               <Select
                 allowClear
@@ -1505,7 +1485,6 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
                   searchHostPicker({ osType: value });
                 }}
               />
-              <Button onClick={() => searchHostPicker()}>{t('common.search')}</Button>
             </div>
           ) : null}
           <div className="min-h-0 flex-1 overflow-hidden">

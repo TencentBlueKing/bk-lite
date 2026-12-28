@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer } from 'antd';
 import { useScreenAwareRouter } from '@/console-layout';
 import { useTranslation } from '@/utils/i18n';
@@ -46,28 +47,21 @@ const ScanResultDrawer: React.FC<{
   const detail = policy?.last_scan_detail || {};
   const showInstances = policy?.last_scan_result === 'failed' || policy?.last_scan_result === 'zero_hit';
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || !policy?.id || !showInstances) {
       setRows([]);
       setTotal(0);
       return undefined;
     }
-    let cancelled = false;
     get(`/monitor/api/monitor_policy/${String(policy.id)}/scan_instances/`)
-      .then((data: { results?: ScanInstance[]; total?: number }) => {
-        if (cancelled) return;
+      .then(guard((data: { results?: ScanInstance[]; total?: number }) => {
         setRows(data?.results || []);
         setTotal(data?.total || 0);
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setRows([]);
-          setTotal(0);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => {
+        setRows([]);
+        setTotal(0);
+      }));
   }, [get, open, policy?.id, showInstances]);
 
   return (

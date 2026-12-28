@@ -2,7 +2,7 @@
 
 import React, { useEffect } from 'react';
 import { isScreenModeEnabled, withScreenQuery } from '@/console-layout';
-import { resolvePostLoginHref } from '@/app/ops-analysis/utils/homepageLanding';
+import { resolvePostLoginHref } from '@/app/module-link/homepage/landing';
 
 interface PostLoginHomepageRedirectProps {
   targetUrl: string;

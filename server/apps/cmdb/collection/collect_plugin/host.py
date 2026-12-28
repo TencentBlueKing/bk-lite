@@ -6,7 +6,6 @@ import json
 import re
 
 from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.nic_inventory import is_ingestible_nic, normalize_nic_mac
 from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.collection.plugins.base import bind_collection_mapping
@@ -437,26 +436,8 @@ class HostCollectMetrics(CollectBase):
         """格式化数据"""
         if not isinstance(data, dict) or "result" not in data:
             return
-        for index_data in data.get("result", []):
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
-            # 解析result字段中的JSON数据
-            # VictoriaMetrics返回的JSON字符串包含转义字符（如\n），需要先反转义再解析
-            result_data = {}
-            if index_data["metric"].get("collect_status", "failed") == "failed":
-                continue
-            index_dict = dict(
-                index_key=metric_name,
-                index_value=value,
-                **index_data["metric"],
-                **result_data,  # 将解析后的JSON数据合并到index_dict中
-            )
+        for metric_name, value, metric in self._metric_samples(data.get("result", []), require_success=True):
+            index_dict = dict(index_key=metric_name, index_value=value, **metric)
             table_spec = self._HOST_TABLES.get(metric_name)
             if table_spec:
                 self._append_table_row(table_spec, index_dict)

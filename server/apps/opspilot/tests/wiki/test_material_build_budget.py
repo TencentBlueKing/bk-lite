@@ -669,10 +669,9 @@ def test_material_build_publishes_partial_when_map_chunk_skipped(monkeypatch, wi
             unresolved_incoming_indexes=(),
         ),
     )
-    monkeypatch.setattr(generation_material_build_service, "enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
+    monkeypatch.setattr("apps.opspilot.services.wiki.generation_publication_service.enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        generation_material_build_service,
-        "enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(
@@ -782,10 +781,9 @@ def test_material_build_does_not_attach_unrelated_same_title_to_old_page(monkeyp
             unresolved_incoming_indexes=(),
         ),
     )
-    monkeypatch.setattr(generation_material_build_service, "enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
+    monkeypatch.setattr("apps.opspilot.services.wiki.generation_publication_service.enrich_generation_pages_wikilinks", lambda *args, **kwargs: {})
     monkeypatch.setattr(
-        generation_material_build_service,
-        "enrich_generation_colloquial_aliases_safely",
+        "apps.opspilot.services.wiki.generation_publication_service.enrich_generation_colloquial_aliases_safely",
         lambda *args, **kwargs: {"status": "skipped", "updated": 0, "llm_called": False},
     )
     monkeypatch.setattr(
@@ -807,3 +805,174 @@ def test_material_build_does_not_attach_unrelated_same_title_to_old_page(monkeyp
     new_page = KnowledgePage.objects.exclude(pk=old_page.pk).get(knowledge_base=knowledge_base, page_type="concept")
     assert new_page.title != old_page.title
     assert "云区域管理" in new_page.current_version.body
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("rebuild", [False, True])
+def test_update_and_rebuild_preserve_budget_failure_and_checkpoint(wiki_factory, monkeypatch, rebuild):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import generation_rebuild_service, update_service
+    from apps.opspilot.services.wiki.build_generation_service import freeze_generation_identity
+    from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb, name="document")
+    identity = freeze_generation_identity(kb, [material])
+    error = WikiBudgetExceeded(
+        "wiki_token_budget_exceeded",
+        "预算不足",
+        details={"scope": "document", "next_stage": "reduce", "partial_map_outputs": ["one"], "map_chunk_count": 3, "completed_map_calls": 1},
+    )
+
+    def fail_stage(*args, **kwargs):
+        raise error
+
+    with pytest.raises(WikiBudgetExceeded) as captured:
+        if rebuild:
+            monkeypatch.setattr(generation_rebuild_service, "_stage_rebuild_candidate", fail_stage)
+            generation_rebuild_service.rebuild_with_generation(kb, generator=lambda _: [], frozen_identity=identity)
+        else:
+            monkeypatch.setattr(update_service, "_base_generation_members_for_material", fail_stage)
+            update_service.propose_update(material, generator=lambda *_: "", frozen_identity=identity)
+
+    assert captured.value is error
+    build = BuildRecord.objects.get(knowledge_base=kb, trigger="rebuild" if rebuild else "material_update")
+    assert build.status == build.stage == "budget_exhausted"
+    assert build.errors == [{"code": error.code, "message": str(error), "details": error.details}]
+    assert build.checkpoint == {
+        "stopped_stage": "reduce",
+        "partial_map_outputs": ["one"],
+        "map_chunk_count": 3,
+        "completed_map_calls": 1,
+        **({"material_scope": "document"} if rebuild else {}),
+    }
+    assert build.generation.status == "failed"
+    kb.refresh_from_db()
+    assert kb.active_generation_id == identity["base_generation_id"]
+
+
+def test_reduce_groups_match_rendered_prompt_cost_and_restart_numbering():
+    from apps.opspilot.services.wiki import build_service
+    from apps.opspilot.services.wiki.wiki_budget_service import estimate_tokens
+
+    facts = ["中文。a🐴", "abc", "中文"] * 7
+    first = facts[:10]
+    prompt = "\n\n".join(f"## Fact batch {index}\n{fact}" for index, fact in enumerate(first, 1))
+    assert build_service._format_reduce_items(first) == prompt
+    cap = estimate_tokens(prompt)
+    assert build_service._group_reduce_items(facts, cap) == [first, facts[10:20], facts[20:]]
+    assert build_service._group_reduce_items(first, cap - 1) == [first[:-1], first[-1:]]
+    assert build_service._group_reduce_items(facts[:2], 1) == [[facts[0]], [facts[1]]]
+
+
+@pytest.mark.parametrize(
+    ("text", "cap", "expected"),
+    [
+        ("一二三四", 3, ["一二", "三四"]),
+        ("abcdeftail", 2, ["abcdef", "tail"]),
+        ("字a。bcdef", 3, ["字a。bcde", "f"]),
+        ("字ab。cdef", 3, ["字ab。", "cdef"]),
+        ("🐴xyz尾", 1, ["🐴xy", "z", "尾"]),
+        ("文\n\n剩余", 2, ["文", "剩", "余"]),
+    ],
+)
+def test_token_chunks_preserve_rounding_boundaries_and_tails(text, cap, expected):
+    from apps.opspilot.services.wiki.text_utils import split_text_by_estimated_tokens
+
+    assert split_text_by_estimated_tokens(text, max_tokens=cap, overlap_chars=0) == expected
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("fail_enrichment", [False, True])
+def test_material_contact_summary_protects_content_and_preserves_outcome(wiki_factory, mocker, caplog, fail_enrichment):
+    from apps.opspilot.models import BuildRecord
+    from apps.opspilot.services.wiki import (
+        build_generation_service,
+        build_service,
+        generation_material_build_service,
+    )
+
+    secret = "private-contact-sentinel@example.invalid"
+    title = "private-page-sentinel"
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    material = wiki_factory.ready_material(knowledge_base=kb, text_content=f"邮箱: {secret}")
+    build = BuildRecord.objects.create(knowledge_base=kb, trigger="material", stage="generating", status="running")
+    identity = build_generation_service.freeze_generation_identity(kb, [material])
+    pages = [{"title": title, "body": "正文", "page_type": "concept"}]
+    mocker.patch.object(
+        generation_material_build_service,
+        "generate_material_pages_with_budget",
+        return_value=build_service.MaterialPageGeneration(pages, []),
+    )
+    # 模拟正文补全未生效，继续观察发布或下游异常时的记录。
+    mocker.patch.object(generation_material_build_service.MaterialContacts, "prepare", side_effect=dict)
+    mocker.patch.object(build_generation_service, "cascade", return_value={"status": "success"})
+    failure = RuntimeError("private-error-sentinel")
+    if fail_enrichment:
+        mocker.patch.object(
+            generation_material_build_service,
+            "enrich_staged_pages",
+            side_effect=failure,
+        )
+        with pytest.raises(RuntimeError) as raised:
+            generation_material_build_service.build_material_with_generation(material, build, frozen_identity=identity)
+        assert raised.value is failure
+        build.refresh_from_db()
+        material.refresh_from_db()
+        assert (build.stage, build.status, material.status) == (
+            "failed",
+            "failed",
+            "build_failed",
+        )
+        assert build.errors == [str(failure)]
+    else:
+        result = generation_material_build_service.build_material_with_generation(material, build, frozen_identity=identity)
+        assert result.pk == build.pk
+        assert (result.stage, result.status) == ("done", "success")
+        assert result.inputs["source_trace"]["contact_facts_missing"] == [{"kind": "email", "value": secret}]
+
+    (event,) = [record for record in caplog.records if record.msg.startswith("wiki_build_contact_facts_missing_after_prepare")]
+    assert event.msg == (
+        "wiki_build_contact_facts_missing_after_prepare material_id=%s build_id=%s failed_stage=contact_check "
+        "error_type=MissingContactFacts missing_count=%s publishable_count=%s"
+    )
+    assert event.levelname == "ERROR"
+    assert event.args == (material.pk, build.pk, 1, 1)
+    assert event.getMessage() == (
+        f"wiki_build_contact_facts_missing_after_prepare material_id={material.pk} build_id={build.pk} failed_stage=contact_check "
+        "error_type=MissingContactFacts missing_count=1 publishable_count=1"
+    )
+    assert not any(record.exc_info for record in caplog.records)
+    for sentinel in (secret, title, str(failure)):
+        assert sentinel not in caplog.text
+
+
+@pytest.mark.django_db
+def test_material_routes_manual_page_from_frozen_generation_when_directory_mirror_is_stale(wiki_factory, monkeypatch):
+    from apps.opspilot.models import BuildRecord, KnowledgePage
+    from apps.opspilot.services.wiki import generation_material_build_service as service
+    from apps.opspilot.services.wiki.build_generation_service import freeze_generation_identity
+    from apps.opspilot.services.wiki.build_service import MaterialPageGeneration
+    from apps.opspilot.services.wiki.conflict_candidate_routing_service import ConflictRoutingResult
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="手动分类", body="手工维护")
+    material = wiki_factory.ready_material(knowledge_base=kb, name="手册")
+    kb.refresh_from_db()
+    frozen = freeze_generation_identity(kb, [material])
+    original_directory = kb.active_generation.page_members.get(page=page).directory_id
+    KnowledgePage.objects.filter(pk=page.pk).update(directory=None)
+    record = BuildRecord.objects.create(knowledge_base=kb, trigger="material", stage="generating", status="running")
+    generated = MaterialPageGeneration([{"page_type": "concept", "title": page.title, "body": "资料新内容"}], [])
+    monkeypatch.setattr(service, "generate_material_pages_with_budget", lambda *args, **kwargs: generated)
+    monkeypatch.setattr(service, "route_material_conflicts", lambda *args, **kwargs: ConflictRoutingResult({}, 0, (), 0, 0, False, ()))
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", lambda *args, **kwargs: {"status": "success"})
+
+    service.build_material_with_generation(material, record, frozen_identity=frozen)
+    record.refresh_from_db()
+    [route] = record.directory_trace
+    assert route["directory_id"] == original_directory
+    assert route["assignment_mode"] == "manual"
+    assert record.counts["pending_review"] == 1
+    page.refresh_from_db()
+    assert page.current_version.body == "手工维护"

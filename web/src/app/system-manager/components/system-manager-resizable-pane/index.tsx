@@ -99,12 +99,12 @@ export default function SystemManagerResizablePane({
         aria-valuemin={minWidth}
         aria-valuemax={maxWidth}
         aria-valuenow={width}
-        className="group absolute top-0 -right-0.5 z-10 h-full w-1.5 cursor-col-resize"
+        className="group absolute top-0 right-0 z-10 h-full w-1.5 cursor-col-resize"
         onMouseDown={onMouseDown}
       >
         <span
           aria-hidden
-          className={`absolute inset-y-0 left-1/2 w-px -translate-x-1/2 bg-[var(--color-border-2)] group-hover:bg-[var(--color-primary)] ${
+          className={`absolute inset-y-0 right-0 w-px bg-[var(--color-border-2)] group-hover:bg-[var(--color-primary)] ${
             dragging ? 'bg-[var(--color-primary)]' : ''
           }`}
         />

@@ -1,4 +1,5 @@
 'use client';
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { memo, useMemo, useCallback } from 'react';
 import chartStyle from './index.module.scss';
 import { useTranslation } from '@/utils/i18n';
@@ -10,18 +11,6 @@ interface DimensionFilterProps {
   details: any;
   onLegendClick: (key: any) => void;
 }
-
-const getChartAreaKeys = (arr: any[]) => {
-  const keys = new Set();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
 
 const dimensionLael = (detail: any) => {
   const arr = (detail || []).map((item: any) => `${item.label}: ${item.value}`);

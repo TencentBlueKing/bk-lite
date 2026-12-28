@@ -1,4 +1,5 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useEffect, useMemo, useState } from 'react';
 import { Drawer, Button, Input, message, Tabs } from 'antd';
 import { CopyOutlined, SendOutlined } from '@ant-design/icons';
@@ -14,7 +15,6 @@ import {
 } from '@/app/mlops/constants';
 import { generateCurlExample } from '@/app/mlops/utils/common';
 import servingStyle from './serving.module.scss';
-import PermissionWrapper from '@/components/permission';
 
 const { TextArea } = Input;
 
@@ -207,17 +207,15 @@ const ServingGuideDrawer = ({ open, onClose, algorithmType, serving }: ServingGu
 
           {/* 操作区域 */}
           <div className="flex items-center gap-3 mb-4">
-            <PermissionWrapper requiredPermissions={['Predict']}>
-              <Button
-                type="primary"
-                icon={<SendOutlined />}
-                loading={loading}
-                onClick={handleTest}
-                disabled={!canSendRequest}
-              >
-                {t('serving-guide.sendRequest')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Predict"
+              type="primary"
+              icon={<SendOutlined />}
+              loading={loading}
+              onClick={handleTest}
+              disabled={!canSendRequest}
+            >
+              {t('serving-guide.sendRequest')}
+            </PermissionButton>
             {!canSendRequest && (
               <span className="text-xs text-yellow-500">{t('serving-guide.serviceNotRunning')}</span>
             )}

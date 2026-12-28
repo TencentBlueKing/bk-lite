@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react';
 import dayjs from 'dayjs';
 import { ExclamationCircleOutlined, PushpinFilled, PushpinOutlined } from '@ant-design/icons';
+import KeywordSearch from '@/components/keyword-search';
 import { CHART_COLORS } from '@/app/monitor/constants';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
@@ -184,13 +185,16 @@ function LegendRow({
               className="absolute right-0 top-5 z-10 flex w-[240px] flex-col gap-1 rounded-lg border border-[var(--color-border)] bg-[var(--color-bg)] p-2 shadow-sm"
               data-docker-legend-panel=""
             >
-              <input
-                className="h-7 rounded border border-[var(--color-border)] bg-[var(--color-bg)] px-2 text-[12px] text-[var(--color-text-1)]"
+              <KeywordSearch
+                live
+                size="small"
                 data-docker-legend-search=""
                 value={query}
                 placeholder="搜索容器"
                 aria-label="搜索容器"
                 onChange={(event) => setQuery(event.target.value)}
+                onSearch={setQuery}
+                allowClear
               />
               <span className="flex max-h-[180px] flex-col gap-1 overflow-y-auto">
                 {listed.length ? listed.map((item) => {

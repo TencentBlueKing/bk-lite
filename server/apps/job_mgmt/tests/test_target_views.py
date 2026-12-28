@@ -340,11 +340,11 @@ class TestTargetCrud:
 class TestQueryNodes:
     def test_query_nodes_forwards_keyword_for_name_or_ip_fuzzy_search(self, su_client):
         with patch("apps.job_mgmt.views.target.SystemMgmt") as MSys, patch("apps.job_mgmt.views.target.NodeMgmt") as MNode, patch(
-            "apps.job_mgmt.views.target.CloudRegion"
-        ) as MCR:
+            "apps.job_mgmt.views.target.cloud_region_names"
+        ) as region_names:
             MSys.return_value.get_authorized_groups_scoped.return_value = {"data": [1]}
             MNode.return_value.node_list.return_value = {"count": 0, "nodes": []}
-            MCR.objects.all.return_value.values.return_value = []
+            region_names.return_value = {}
 
             resp = su_client.get(f"{URL}query_nodes/?page=1&page_size=20&keyword=10.93.160.2")
 
@@ -354,14 +354,14 @@ class TestQueryNodes:
 
     def test_query_nodes_success(self, su_client):
         with patch("apps.job_mgmt.views.target.SystemMgmt") as MSys, patch("apps.job_mgmt.views.target.NodeMgmt") as MNode, patch(
-            "apps.job_mgmt.views.target.CloudRegion"
-        ) as MCR:
+            "apps.job_mgmt.views.target.cloud_region_names"
+        ) as region_names:
             MSys.return_value.get_authorized_groups_scoped.return_value = {"data": [1]}
             MNode.return_value.node_list.return_value = {
                 "count": 1,
                 "nodes": [{"id": "n1", "name": "node1", "ip": "1.2.3.4", "operating_system": "linux", "cloud_region": 1}],
             }
-            MCR.objects.all.return_value.values.return_value = [{"id": 1, "name": "region-1"}]
+            region_names.return_value = {1: "region-1"}
             resp = su_client.get(f"{URL}query_nodes/?page=1&page_size=20&cloud_region_id=1&name=n&ip=1&os=linux")
         assert resp.status_code == 200
         items = resp.data["data"]["items"]

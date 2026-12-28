@@ -1,10 +1,10 @@
-from django.http import JsonResponse
 from rest_framework.decorators import action
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models.credential import Credential, CredentialType
 from apps.system_mgmt.serializers.credential_serializer import CredentialSerializer, CredentialTypeSerializer
 from apps.system_mgmt.services.credential_ref_count import attach_public_refs
@@ -39,7 +39,7 @@ _ERROR_STATUS = {
 
 def _error_response(exc):
     status_code = _ERROR_STATUS.get(getattr(exc, "code", ""), 400)
-    return JsonResponse({"result": False, "message": getattr(exc, "code", "invalid")}, status=status_code)
+    return json_failure(getattr(exc, "code", "invalid"), status=status_code)
 
 
 def _request_actor(request, current_team=None):

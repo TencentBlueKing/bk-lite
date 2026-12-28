@@ -1,8 +1,9 @@
 'use client';
 
 import React from 'react';
-import { Button, message, Tooltip } from 'antd';
+import { message } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import { useTranslation } from '@/utils/i18n';
 
@@ -41,21 +42,17 @@ const InstUuidCopy: React.FC<InstUuidCopyProps> = ({
   };
 
   const copyButton = (
-    <Tooltip title={t('common.copy')}>
-      <Button
-        type="text"
-        size="small"
-        aria-label={t('common.copy')}
-        icon={<CopyOutlined aria-hidden="true" />}
-        className="!inline-flex !h-4 !w-4 items-center justify-center !p-0 !leading-none text-[var(--color-text-3)] [&_.anticon]:text-[12px]"
-        onClick={copy}
-      />
-    </Tooltip>
+    <TooltipIconButton
+      label={t('common.copy')}
+      icon={<CopyOutlined aria-hidden="true" />}
+      className="!inline-flex !h-4 !w-4 items-center justify-center !p-0 !leading-none text-[var(--color-text-3)] [&_.anticon]:text-[12px]"
+      onClick={copy}
+    />
   );
 
   if (wrap) {
     return (
-      <div className={`flex justify-end ${rowClassName}`}>
+      <div className={`inline-flex items-center ${rowClassName}`}>
         <span className={`inline-flex items-center gap-1 text-[var(--color-text-3)] ${className}`}>
           {showLabel ? `${t('Model.instanceUuid')} ${text}` : text}
           {copyButton}

@@ -79,9 +79,9 @@ class MemoryNotifier:
 
 class SystemMgmtNotifier:
     def send(self, channel_id: str, title: str, body: str) -> None:
-        from apps.monitor.utils.system_mgmt_api import SystemMgmtUtils
+        from apps.rpc.system_mgmt import SystemMgmt
 
-        SystemMgmtUtils.send_msg_with_channel(channel_id, title, body, [], internal_caller="lite-rum")
+        SystemMgmt().send_msg_with_channel(channel_id, title, body, [], internal_caller="lite-rum")
 
 
 def deliver_notify(

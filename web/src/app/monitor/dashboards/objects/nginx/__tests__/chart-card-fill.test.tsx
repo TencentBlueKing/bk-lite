@@ -9,6 +9,12 @@ import SitesPane from '../layered/sites-pane';
 import UpstreamPane from '../layered/upstream-pane';
 import { NGINX_CARD_QUERIES, type NginxQueryPhase } from '../layered/query-phase';
 
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({
+    t: (id: string, fallback?: string) => fallback ?? id,
+  }),
+}));
+
 vi.mock('../layered/nginx-plot', () => ({
   NginxPlot: () => <div data-nginx-plot="" />
 }));

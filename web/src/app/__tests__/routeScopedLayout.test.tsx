@@ -30,11 +30,11 @@ vi.mock('@/components/spin', () => ({
   default: () => <div data-testid="route-loader" />,
 }));
 
-vi.mock('@/app/ops-analysis/context/effectiveHomepage', () => ({
+vi.mock('@/app/module-link/homepage/effective', () => ({
   EffectiveHomepageProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 
-vi.mock('@/app/ops-analysis/context/homepagePreference', () => ({
+vi.mock('@/app/module-link/homepage/preference', () => ({
   HomepagePreferenceProvider: ({ children }: { children: React.ReactNode }) => children,
 }));
 

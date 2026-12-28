@@ -17,6 +17,12 @@ vi.mock('../../../shared/widgets/linked-host-segment', () => ({
   LinkedHostSegment: () => <div data-linked-host="" />
 }));
 
+vi.mock('@/utils/i18n', () => ({
+  useTranslation: () => ({
+    t: (id: string, fallback?: string) => fallback ?? id,
+  }),
+}));
+
 vi.mock('../layered/nginx-plot', () => ({
   NginxPlot: () => <div data-nginx-plot="" />
 }));

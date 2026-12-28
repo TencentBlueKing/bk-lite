@@ -69,6 +69,13 @@ afterEach(() => {
 });
 
 describe('ReportExecutionRenderPageContent', () => {
+  it('loads the execution snapshot when opened without a prefetched input', async () => {
+    render(<ReportExecutionRenderPageContent executionId={51} />);
+    await waitFor(() => expect(reportSpy).toHaveBeenCalled());
+    expect(api.getExecutionRenderInput).toHaveBeenCalledWith(51);
+    expect(reportSpy.mock.calls.at(-1)?.[0].selectedReport.id).toBe('9');
+  });
+
   it('renders Report in renderMode from frozen execution input', async () => {
     render(
       <ReportExecutionRenderPageContent

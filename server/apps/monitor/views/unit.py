@@ -5,10 +5,11 @@
 from rest_framework import viewsets
 from rest_framework.decorators import action
 
+from apps.core.logger import monitor_logger as logger
 from apps.core.utils.web_utils import WebUtils
+from apps.monitor.constants.unit_converter import UnitConverterConstants
 from apps.monitor.serializers.unit import UnitSerializer, UnitSystemSerializer
 from apps.monitor.utils.unit_converter import UnitConverter
-from apps.core.logger import monitor_logger as logger
 
 
 class UnitViewSet(viewsets.ViewSet):
@@ -40,33 +41,17 @@ class UnitViewSet(viewsets.ViewSet):
                 units = UnitConverter.get_units_by_system(system_name)
                 serializer = UnitSerializer(units, many=True)
                 return WebUtils.response_success(serializer.data)
-            else:
-                # 按体系分组返回
-                grouped_units = UnitConverter.get_units_by_system()
 
-                # 体系描述映射
-                system_descriptions = {
-                    'percent': '百分比体系',
-                    'count': '计数体系 (1000进制)',
-                    'data_bits': '数据-比特体系 (1000进制)',
-                    'data_bytes': '数据-字节体系 (1024进制)',
-                    'data_rate_bits': '数据速率-比特体系 (1000进制)',
-                    'datarate_bytes': '数据速率-字节体系 (1024进制)',
-                    'time': '时间体系',
-                    'hertz': '频率体系 (1000进制)',
-                    'standalone': '独立单位（不支持转换）',
+            result = [
+                {
+                    "system_name": system,
+                    "system_description": UnitConverterConstants.SYSTEM_DESCRIPTIONS.get(system, system),
+                    "units": units,
                 }
-
-                result = []
-                for system, units in grouped_units.items():
-                    result.append({
-                        'system_name': system,
-                        'system_description': system_descriptions.get(system, system),
-                        'units': units,
-                    })
-
-                serializer = UnitSystemSerializer(result, many=True)
-                return WebUtils.response_success(serializer.data)
+                for system, units in UnitConverter.get_units_by_system().items()
+            ]
+            serializer = UnitSystemSerializer(result, many=True)
+            return WebUtils.response_success(serializer.data)
 
         except Exception as e:
             logger.error(f"按体系获取单位失败: {e}")

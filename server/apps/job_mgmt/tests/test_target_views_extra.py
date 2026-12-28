@@ -53,11 +53,11 @@ class TestQueryNodesNonSuperuser:
         authenticated_user.permission = {"job": {"target-View"}}
         api_client.cookies["current_team"] = "5"
         with patch.object(target_views, "SystemMgmt") as MSys, patch.object(target_views, "NodeMgmt") as MNode, patch.object(
-            target_views, "CloudRegion"
-        ) as MCR:
+            target_views, "cloud_region_names"
+        ) as region_names:
             MSys.return_value.get_authorized_groups_scoped.return_value = {"data": [5]}
             MNode.return_value.node_list.return_value = {"count": 0, "nodes": []}
-            MCR.objects.all.return_value.values.return_value = []
+            region_names.return_value = {}
             resp = api_client.get(f"{URL}query_nodes/")
         assert resp.status_code == 200
         # 验证给 node_list 的查询里带上了 permission_data（非超管分支）

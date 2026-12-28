@@ -25,9 +25,8 @@ APM 已具备首页、服务、探索、事件和集成五条完整产品路径�
 3. `web/COMPONENT_GOVERNANCE.md`：shared、primitive 与 app-local 的所有权边界。
 4. Storybook：组件状态与变体契约。
 5. OpsPilot：仅作为成熟交互、骨架屏、空状态、表格和 i18n 的实现参照。
-6. `legacy-design-ui.md`：只保留与现行 `web/DESIGN.md` 不冲突的历史建议。
 
-因此，本方案明确不复制 OpsPilot 或 legacy 规范中的大阴影、悬浮卡片、装饰渐变、纯 `div` 交互等模式。APM 保持 Ant Design 优先、边框分层、系统字体和语义 token。
+因此，本方案明确不复制 OpsPilot 中的大阴影、悬浮卡片、装饰渐变、纯 `div` 交互等模式。APM 保持 Ant Design 优先、边框分层、系统字体和语义 token。
 
 ## Design Direction
 

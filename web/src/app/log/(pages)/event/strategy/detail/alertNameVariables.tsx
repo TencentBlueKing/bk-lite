@@ -1,3 +1,4 @@
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Button, FormInstance } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -38,19 +39,13 @@ const AlertNameVariables: React.FC<AlertNameVariablesProps> = ({
   };
 
   const columns: ColumnsType<VariableItem> = [
-    {
-      title: t('log.event.variableName'),
-      dataIndex: 'label',
-      key: 'label',
+    recordColumn('label', t('log.event.variableName'), {
       width: '45%',
       render: (text: string) => (
         <span className={strategyStyle.variableValue}>{text}</span>
       )
-    },
-    {
-      title: t('common.description'),
-      dataIndex: 'description',
-      key: 'description',
+    }),
+    recordColumn('description', t('common.description'), {
       render: (description: string) =>
         t(
           description === 'alertLevel'
@@ -59,7 +54,7 @@ const AlertNameVariables: React.FC<AlertNameVariablesProps> = ({
               ? 'log.event.aggregateTemplateVariable'
               : 'log.event.groupFieldVariable'
         )
-    },
+    }),
     {
       title: t('common.action'),
       key: 'action',

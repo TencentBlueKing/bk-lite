@@ -52,7 +52,7 @@ describe('n8n 风格流程画布表现层', () => {
     expect(screen.getByRole('dialog', { name: /下一步做什么/ }).className).toContain('customDrawer');
     expect(document.querySelector('.ant-drawer-mask')).not.toBeNull();
     expect(screen.getByText('下一步做什么？')).not.toBeNull();
-    fireEvent.change(screen.getByPlaceholderText('搜索节点…'), { target: { value: '报告' } });
+    fireEvent.change(screen.getByPlaceholderText('搜索节点'), { target: { value: '报告' } });
     expect(onQueryChange).toHaveBeenCalledWith('报告');
     fireEvent.click(screen.getByRole('button', { name: /主机巡检/ }));
     expect(onPick).toHaveBeenCalledTimes(1);

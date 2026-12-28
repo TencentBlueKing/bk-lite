@@ -1,3 +1,4 @@
+import { firstValueNumber, finiteValue } from '../../common/layered-series';
 import type { ChartData } from '@/app/monitor/types';
 import type { MetricUnit } from '../../../shared/types';
 import type { MetricSeries } from '../../common/simple-dashboard-core';
@@ -10,47 +11,21 @@ export type RedisMetricMap = Record<string, MetricSeries>;
 
 const INSTANT_OPS = 'redis_instantaneous_ops_per_sec';
 
-const finiteNumber = (value: unknown): number | null => {
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value);
-    if (Number.isFinite(parsed)) return parsed;
-  }
-  return null;
-};
-
 /** 采集时间偶发是毫秒。专业盘窗口按秒比较，不换算会把整段点裁成空。 */
 const timeSeconds = (time: unknown): number | null => {
-  const value = finiteNumber(time);
+  const value = finiteValue(time);
   if (value == null) return null;
   return value > 1e11 ? value / 1000 : value;
 };
 
 /** 0 是有效瞬时速率。只跳过非数字，不把 0 当成没采样。 */
-const seriesNumber = (point: ChartData): number | null => {
-  let bestKey = '';
-  let best: number | null = null;
-  Object.entries(point).forEach(([key, value]) => {
-    if (!/^value\d+$/.test(key)) return;
-    const numeric = finiteNumber(value);
-    if (numeric == null) return;
-    const index = Number(key.slice(5));
-    const bestIndex = bestKey ? Number(bestKey.slice(5)) : Number.POSITIVE_INFINITY;
-    if (bestKey === '' || index < bestIndex) {
-      bestKey = key;
-      best = numeric;
-    }
-  });
-  return best;
-};
-
 export const redisPoints = (metricMap: RedisMetricMap, name: string): ChartData[] => {
   const series = metricMap[name];
   if (series?.loadState !== 'success' || !series.viewData?.length) return [];
   const result: ChartData[] = [];
   series.viewData.forEach((point) => {
     const time = timeSeconds(point.time);
-    const value = seriesNumber(point);
+    const value = firstValueNumber(point);
     if (time == null || value == null) return;
     result.push({ time, value1: value });
   });

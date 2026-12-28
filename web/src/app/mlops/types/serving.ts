@@ -1,11 +1,11 @@
 // ========== 模型发布参数类型 ==========
 export interface ServingParams {
   name: string;
-  description: string;
+  description?: string;
   model_version: string;
-  status: string;
-  train_job: string;
-  team?: number[];
+  train_job: string | number;
+  team: number[];
+  port?: number | null;
 }
 
 // ========== 推理请求类型 ==========

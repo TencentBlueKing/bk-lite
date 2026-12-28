@@ -18,6 +18,7 @@ from apps.monitor.utils.snmp_ifmib_capability import (
     is_interface_filter_capable_plugin,
     resolve_interface_filter_capability_for_migration,
 )
+from apps.monitor.utils.snmp_interface_filters import snmp_input_configs
 from apps.monitor.utils.snmp_interface_template import (
     get_common_ifmib_table,
     has_managed_ifmib_section,
@@ -222,19 +223,6 @@ def _ensure_default_tagdrop(config: dict, overwrite: bool = False) -> bool:
     return changed
 
 
-def _iter_snmp_input_configs(content: dict) -> list[dict]:
-    """返回全部 SNMP input。tagpass 隔离后公共 IF-MIB 可能不在 snmp[0]。"""
-    document = content.get("_toml_document") if isinstance(content, dict) else None
-    if isinstance(document, dict):
-        snmp_inputs = document.get("inputs", {}).get("snmp") if isinstance(document.get("inputs"), dict) else None
-        if isinstance(snmp_inputs, list):
-            return [item for item in snmp_inputs if isinstance(item, dict)]
-        if isinstance(snmp_inputs, dict):
-            return [snmp_inputs]
-    config = content.get("config") if isinstance(content, dict) else None
-    return [config] if isinstance(config, dict) else []
-
-
 def _validate_snmp_filter_structure(config: dict) -> None:
     expected_filter_types = {
         "tagexclude": list,
@@ -323,7 +311,7 @@ def patch_child_content_dict(content: dict, overwrite_default: bool = False) -> 
     if not isinstance(content, dict) or not isinstance(content.get("config"), dict):
         return False
 
-    snmp_configs = _iter_snmp_input_configs(content)
+    snmp_configs = snmp_input_configs(content)
     if not snmp_configs:
         return False
 
@@ -352,7 +340,7 @@ def patch_child_content_dict(content: dict, overwrite_default: bool = False) -> 
 
     if _prune_empty_snmp_inputs(content):
         changed = True
-        snmp_configs = _iter_snmp_input_configs(content)
+        snmp_configs = snmp_input_configs(content)
         public_owners = [config for config in snmp_configs if _public_tables_in_config(config)]
 
     # capable 且未关闭的缺表存量直接补公共表。enable_ifmib=false 的快照会保留
@@ -372,7 +360,7 @@ def patch_child_content_dict(content: dict, overwrite_default: bool = False) -> 
 
 
 def _config_has_public_ifmib_table(content: dict) -> bool:
-    return any(_public_tables_in_config(config) for config in _iter_snmp_input_configs(content))
+    return any(_public_tables_in_config(config) for config in snmp_input_configs(content))
 
 
 def should_skip_closed_ifmib_backfill(raw_content: str | None, content: dict) -> bool:

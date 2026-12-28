@@ -1,5 +1,7 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
+import { required } from '@/utils/formRules';
 import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useEffect, useState } from 'react';
@@ -41,12 +43,9 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
   useEffect(() => {
     if (open) {
       if (currentRow) {
-        form.setFieldsValue({
-          name: currentRow.name,
-          match_type: currentRow.match_type,
-          match_rules: currentRow.match_rules,
-          suppression_time: currentRow.suppression_time,
-        });
+        form.setFieldsValue(copyFields(currentRow, [
+          'name', 'match_type', 'match_rules', 'suppression_time',
+        ]));
       } else {
         form.resetFields();
         form.setFieldsValue({
@@ -63,11 +62,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
   const onFinish = async (values: any) => {
     setSubmitLoading(true);
     try {
-      const params: any = {
-        name: values.name,
-        match_type: values.match_type,
-        suppression_time: values.suppression_time,
-      };
+      const params: any = copyFields(values, ['name', 'match_type', 'suppression_time']);
       if (values.match_type === 'filter') {
         params.match_rules = values.match_rules;
       }
@@ -140,23 +135,14 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
             </div>
           </div>
         ) : null}
-        <Form.Item
-          name="name"
-          label={t('settings.assignName')}
-          rules={[
-            {
-              required: true,
-              message: t('common.inputTip'),
-            },
-          ]}
-        >
+        <Form.Item name="name" label={t('settings.assignName')} rules={required(t('common.inputTip'))}>
           <Input placeholder={t('common.inputTip')} />
         </Form.Item>
         <Form.Item
           initialValue="all"
           name="match_type"
           label={t('settings.assignStrategy.formMatchingRules')}
-          rules={[{ required: true, message: t('common.inputTip') }]}
+          rules={required(t('common.inputTip'))}
         >
           <Radio.Group className="mt-1">
             <Radio value="all">{t('settings.assignStrategy.ruleAll')}</Radio>
@@ -190,7 +176,7 @@ const OperateModalPage: React.FC<OperateModalProps> = ({
           name="suppression_time"
           label={t('settings.assignStrategy.effectiveTime')}
           initialValue={defaultEffectiveTime}
-          rules={[{ required: true, message: t('common.selectTip') }]}
+          rules={required(t('common.selectTip'))}
         >
           <ShieldEffectiveTimes open={open} />
         </Form.Item>

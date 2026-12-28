@@ -1,4 +1,7 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useRef, useEffect } from "react";
 import { useParams } from 'next/navigation';
 import { useLocalizedTime } from "@/hooks/useLocalizedTime";
@@ -7,7 +10,7 @@ import useMlopsModelReleaseApi from "@/app/mlops/api/modelRelease";
 import CustomTable from "@/components/custom-table";
 import EllipsisWithTooltip from "@/components/ellipsis-with-tooltip";
 import { useTranslation } from "@/utils/i18n";
-import { Button, Popconfirm, message, Tag, Tooltip, Input } from "antd";
+import { Button, Popconfirm, message, Tag, Tooltip } from "antd";
 import { ReloadOutlined } from '@ant-design/icons';
 import ReleaseModal from "@/app/mlops/components/ReleaseModal";
 import ServingGuideDrawer from "@/app/mlops/components/ServingGuideDrawer";
@@ -18,8 +21,8 @@ import { TrainJob } from "@/app/mlops/types/task";
 import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
 import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
-
-const { Search } = Input;
+import KeywordSearch from '@/components/keyword-search';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 
 const CONTAINER_STATE_MAP: Record<string, string> = {
   'running': 'green',
@@ -62,24 +65,13 @@ const ServingPage = () => {
   const [tableData, setTableData] = useState<TableData[]>([]);
   const [loading, setLoading] = useState<boolean>(false);
   const [searchName, setSearchName] = useState<string>('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [guideOpen, setGuideOpen] = useState<boolean>(false);
   const [selectedServing, setSelectedServing] = useState<TableData | null>(null);
 
   const columns: ColumnItem[] = [
-    {
-      title: t(`model-release.modelName`),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('model-release.modelVersion'),
-      dataIndex: 'model_version',
-      key: 'model_version',
+    tableColumn('name', t(`model-release.modelName`)),
+    tableColumn('model_version', t('model-release.modelVersion'), {
       width: 120,
       render: (_: unknown, record: TableData) => {
         const version = record.model_version;
@@ -88,11 +80,9 @@ const ServingPage = () => {
         }
         return <span>{`Version_${version}` || '--'}</span>;
       }
-    },
+    }),
     {
-      title: t(`mlops-common.containerStatus`),
-      dataIndex: 'container_info',
-      key: 'container_info',
+      ...tableColumn('container_info', t(`mlops-common.containerStatus`)),
       width: 80,
       render: (_, record) => {
         if (record.is_builtin) {
@@ -110,9 +100,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`mlops-common.port`),
-      dataIndex: 'port',
-      key: 'port',
+      ...tableColumn('port', t(`mlops-common.port`)),
       width: 80,
       render: (_, record) => {
         const port = record.container_info?.port || '';
@@ -155,9 +143,7 @@ const ServingPage = () => {
       }
     },
     {
-      title: t('mlops-common.organizations'),
-      dataIndex: 'team',
-      key: 'team',
+      ...tableColumn('team', t('mlops-common.organizations')),
       width: 180,
       render: (_, record: TableData) => {
         const organizationText = formatGroupNames(record.team, groupNameDirectory);
@@ -170,34 +156,22 @@ const ServingPage = () => {
       }
     },
     {
-      title: t(`common.actions`),
-      dataIndex: 'action',
-      key: 'action',
+      ...tableColumn('action', t(`common.actions`)),
       width: 240,
       fixed: 'right',
       render: (_, record: TableData) => {
         const { state } = record.container_info || {};
         return (
           <>
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" type="link" className="mr-2" onClick={() => handleOpenGuide(record)}>{t(`serving-guide.usageExample`)}</PermissionButton>
             {record.is_builtin ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             ) : (
             <>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="link" className="mr-2" onClick={() => handleEdit(record)}>{t(`model-release.configuration`)}</PermissionButton>
             {state !== 'running' && state !== 'unknown' ?
-              <PermissionWrapper requiredPermissions={['Start']}>
-                <Button type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</Button>
-              </PermissionWrapper> :
-              <PermissionWrapper requiredPermissions={['Stop']}>
-                <Button type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Start" type="link" className="mr-2" onClick={() => handleStartContainer(record.id)}>{t(`mlops-common.start`)}</PermissionButton> :
+              <PermissionButton permission="Stop" type="link" className="mr-2" danger onClick={() => handleStopContainer(record.id)}>{t(`mlops-common.stop`)}</PermissionButton>
             }
             <PermissionWrapper requiredPermissions={['Delete']}>
               <Popconfirm
@@ -330,29 +304,30 @@ const ServingPage = () => {
 
   return (
     <>
-      <div className="flex justify-between items-center mb-4 gap-2">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <Tag color="blue" className="shrink-0">
-            {t(ALGORITHM_TYPE_I18N_KEYS[algorithmType] || algorithmType)}
-          </Tag>
-          <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('model-release.pageDescription')} />
-        </div>
-        <div className="flex items-center shrink-0">
-          <Search
-            className="w-60 mr-1.5"
-            placeholder={t('model-release.searchText')}
-            enterButton
-            onSearch={onSearch}
-            style={{ fontSize: 15 }}
-          />
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <ReloadOutlined onClick={onRefresh} />
-          </PermissionWrapper>
-        </div>
-      </div>
+      <ToolbarSplitShell
+        leading={(
+          <div className="flex min-w-0 items-center gap-2">
+            <Tag color="blue" className="shrink-0">
+              {t(ALGORITHM_TYPE_I18N_KEYS[algorithmType] || algorithmType)}
+            </Tag>
+            <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('model-release.pageDescription')} />
+          </div>
+        )}
+        trailingClassName="gap-x-4"
+        trailing={(
+          <>
+            <KeywordSearch
+              className="w-60"
+              placeholder={t('model-release.searchText')}
+              onSearch={onSearch}
+            />
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4">
+              <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+              <PermissionButton permission="Add" type="primary" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</PermissionButton>
+            </div>
+          </>
+        )}
+      />
       <div className="flex-1 relative">
         <div className="absolute w-full">
           <CustomTable

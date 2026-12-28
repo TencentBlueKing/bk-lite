@@ -84,6 +84,26 @@ def test_ssl_cer_failed_row_is_skipped_and_does_not_clear_issuer():
     assert kept[0]["issuer"] == "CN=Keep"
 
 
+@pytest.mark.parametrize("reason", [{"collect_status": "FAILED"}, {"cmdb_collect_error": "failed"}, {"collect_error": "failed"}, {}])
+def test_protocol_rejects_error_rows_after_checking_the_first_sample_time(monkeypatch, reason):
+    from apps.cmdb.collection.collect_plugin import base
+    from apps.cmdb.collection.collect_plugin.protocol import ProtocolCollectMetrics
+
+    runner = ProtocolCollectMetrics.__new__(ProtocolCollectMetrics)
+    runner.timestamp_gt = False
+    runner.collection_metrics_dict = {"ssl_cer_info_gauge": []}
+    monkeypatch.setattr(base, "timestamp_gt_one_day_ago", lambda timestamp: timestamp == 1)
+    first = {"metric": {"__name__": "ssl_cer_info_gauge", **reason}, "value": [1, "1"]}
+    second = {"metric": {"__name__": "ssl_cer_info_gauge", "collect_status": "success"}, "value": [2, "1"]}
+
+    runner.format_data({"result": [first, second]})
+    assert runner.collection_metrics_dict["ssl_cer_info_gauge"] == []
+
+    runner.timestamp_gt = True
+    runner.format_data({"result": [first, second]})
+    assert [row["index_value"] for row in runner.collection_metrics_dict["ssl_cer_info_gauge"]] == ["1"]
+
+
 def test_ssl_cer_format_metrics_keeps_instance_name():
     from apps.cmdb.collection.plugins.community.protocol.ssl_cer import SslCerCollectionPlugin
 

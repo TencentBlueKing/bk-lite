@@ -1,5 +1,6 @@
 "use client";
 
+import useLatestRef from '@/hooks/useLatestRef';
 import {
   forwardRef,
   memo,
@@ -10,20 +11,34 @@ import {
   useMemo,
   useRef,
   useState,
-  type SetStateAction,
 } from "react";
 import { Badge, message, Modal, Select, Tabs } from "antd";
+import { v4 as uuidv4 } from "uuid";
 import { WidgetCsvExportRegistryProvider, notifyWidgetCsvExportNotStarted, useWidgetCsvExportRegistryState } from "@/app/ops-analysis/context/widgetCsvExportRegistry";
 import { FilterTemplateProvider } from "@/app/ops-analysis/context/filterTemplate";
 import { InteractionSurfaceProvider } from "@/app/ops-analysis/context/interactionSurface";
 import { useTranslation } from "@/utils/i18n";
+import { useAiPageContext } from "@/components/ai-page-context";
+import { registerToolResultHandler } from "@/components/ai-tool-results/registry";
+import { claimToolCall } from "@/app/ops-analysis/utils/dashboardToolResult";
+import { screenContextSections } from "@/app/ops-analysis/utils/screenEditContext";
+import { proposalTargetsScreen } from "@/app/ops-analysis/utils/applyScreenProposal";
+import { acceptScreenAiWrite } from "@/app/ops-analysis/utils/screenAiWrite";
+import { diffScreenWrite } from "@/app/ops-analysis/utils/screenWriteDiff";
+import { SCREEN_APPLY_TOOL, readScreenApplyAction } from "@/app/ops-analysis/utils/screenToolResult";
+import { proposalSkipMessageParts } from "@/app/ops-analysis/utils/proposalSkipNotice";
+import { createCanvasWrites, presentAnalysisTurn } from "@/app/ops-analysis/utils/analysisTurnNotice";
+import { createCanvasIdentity } from "@/app/ops-analysis/utils/analysisWriteIdentity";
+import { changedAppliedIds, diffCanvasWrite } from "@/app/ops-analysis/utils/canvasWriteDiff";
+import { grantAllowsCanvasField, restoreCanvasByGrant } from "@/app/ops-analysis/utils/canvasWriteGrant";
 import { useScreenApi } from "@/app/ops-analysis/api/screen";
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from "@/app/ops-analysis/context/playbackInitialDetail";
 import { useDirectoryApi } from "@/app/ops-analysis/api";
 import useBtnPermissions from "@/hooks/usePermissions";
+import { getCanvasTarget } from "@/app/ops-analysis/utils/canvasTarget";
 import { useCanvasPeriodicRefresh } from "@/app/ops-analysis/hooks/useCanvasPeriodicRefresh";
 import { canvasPeriodicRefreshEnabled } from "@/app/ops-analysis/utils/canvasPlaybackRefresh";
-import { canPersistCanvasRefreshInterval, normalizeCanvasRefreshInterval } from "@/app/ops-analysis/utils/canvasRefreshInterval";
+import { normalizeCanvasRefreshInterval } from "@/app/ops-analysis/utils/canvasRefreshInterval";
 import type { CanvasRuntimeRefreshCause } from "@/app/ops-analysis/utils/canvasRefreshTimer";
 import { useCanvasShareAction } from "@/app/ops-analysis/hooks/useCanvasShareAction";
 import {
@@ -59,12 +74,8 @@ import type {
 } from "@/app/ops-analysis/types/dashBoard";
 import type { SingleValueStyleConfig } from "@/app/ops-analysis/utils/singleValueStyle";
 import type {
-  ScreenDecorationPresetId,
-  ScreenDecorationType,
   ScreenItem,
   ScreenProps,
-  ScreenShapeKind,
-  ScreenTitleFramePresetId,
   ScreenViewSets,
   ScreenViewportConfig,
   ScreenWidgetItem,
@@ -158,7 +169,6 @@ import { mergeScreenWidgetValueConfig } from "@/app/ops-analysis/components/widg
 import { useCanvasDraft } from "@/app/ops-analysis/hooks/useCanvasDraft";
 import {
   restoreDraftRefreshInterval,
-  toCanvasDraftResourceId,
   type CanvasDraftPayload,
 } from "@/app/ops-analysis/api/canvasDraft";
 import { bindCanvasDraftControls } from "@/app/ops-analysis/components/canvasDraftControls";
@@ -258,8 +268,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   playbackFullscreen = false,
   onEditingChange,
 }, ref) => {
-  const onEditingChangeRef = useRef(onEditingChange);
-  onEditingChangeRef.current = onEditingChange;
+  const onEditingChangeRef = useLatestRef(onEditingChange);
   useEffect(() => {
     return () => {
       onEditingChangeRef.current?.(false);
@@ -291,8 +300,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     shareSpaceId: shareOrganization?.spaceId,
     selectedGroupId: selectedGroup?.id,
   });
-  const selectedOrganizationIdRef = useRef(selectedOrganizationId);
-  selectedOrganizationIdRef.current = selectedOrganizationId;
+  const selectedOrganizationIdRef = useLatestRef(selectedOrganizationId);
   const previousOrganizationIdRef = useRef(selectedOrganizationId);
   const dataSourceManager = useDataSourceManager();
   const { dataSources } = dataSourceManager;
@@ -350,9 +358,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   const [refreshCause, setRefreshCause] =
     useState<CanvasRuntimeRefreshCause>("initial");
   const [savedRefreshInterval, setSavedRefreshInterval] = useState(0);
-  const [viewSets, setViewSets] = useState<ScreenViewSets>(
-    buildDefaultScreenViewSets,
-  );
   const [savedViewSets, setSavedViewSets] = useState<ScreenViewSets>(
     buildDefaultScreenViewSets,
   );
@@ -380,11 +385,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     inspectorTab,
     dataConfigOpen: inspectorTab !== "style" || pendingConfigItem != null,
   };
-  const setDraftViewSets = useCallback((updater: SetStateAction<ScreenViewSets>) => {
-    const next =
-      typeof updater === "function"
-        ? updater(draftViewSetsRef.current)
-        : updater;
+  const setDraftViewSets = useCallback((next: ScreenViewSets) => {
     draftViewSetsRef.current = next;
     setDraftViewSetsState(next);
   }, []);
@@ -393,7 +394,19 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   const { isFullscreen, enterFullscreen, exitFullscreen } =
     useAppViewFullscreen();
 
-  const activeViewSets = editMode ? draftViewSets : viewSets;
+  const activeViewSets = editMode ? draftViewSets : savedViewSets;
+  const replaceSavedDocument = useCallback((next: ScreenViewSets) => {
+    setSavedViewSets(next);
+    setDraftViewSets(next);
+  }, [setDraftViewSets]);
+
+  const exitEditor = useCallback(() => {
+    setEditMode(false);
+    setSelectedItemId(null);
+    setPendingConfigItem(null);
+    setEditQuerySnapshot(null);
+  }, []);
+
   const selectedItem = useMemo(
     () => activeViewSets.items.find((item) => item.id === selectedItemId) ?? null,
     [activeViewSets.items, selectedItemId],
@@ -403,8 +416,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       selectedItem && isScreenWidgetItem(selectedItem) ? selectedItem : null,
     [selectedItem],
   );
-  const currentConfigItemRef = useRef(currentConfigItem);
-  currentConfigItemRef.current = currentConfigItem;
+  const currentConfigItemRef = useLatestRef(currentConfigItem);
   const currentWidgetDataKey = currentConfigItem
     ? screenWidgetDataKey(currentConfigItem)
     : "";
@@ -502,7 +514,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [syncCanvasResources],
   );
 
-  const screenDraftResourceId = toCanvasDraftResourceId(selectedScreen?.data_id);
+  const canvasTarget = getCanvasTarget("screen", selectedScreen, shareMode);
   const getScreenDraftPayload = useCallback(
     (): CanvasDraftPayload => ({
       name: selectedScreen?.name,
@@ -544,14 +556,8 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [labelSceneFilters, queryState, setSavedRefreshInterval, syncScreenCanvasResources],
   );
   const screenDraft = useCanvasDraft({
-    resourceType: "screen",
-    resourceId: screenDraftResourceId,
-    enabled: Boolean(
-      editMode &&
-        !shareMode &&
-        screenDraftResourceId &&
-        !selectedScreen?.is_build_in,
-    ),
+    ...canvasTarget,
+    editing: editMode,
     getPayload: getScreenDraftPayload,
     applyPayload: applyScreenDraftPayload,
   });
@@ -561,8 +567,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   }));
 
   const playbackDetail = usePlaybackInitialDetail();
-  const playbackDetailRef = useRef(playbackDetail);
-  playbackDetailRef.current = playbackDetail;
   const playbackScreenViewRef = useRef<ReturnType<typeof normalizeScreenViewSets> | null>(null);
   useLayoutEffect(() => {
     if (!playbackMode || !selectedScreen?.data_id) {
@@ -578,9 +582,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     }
     const normalized = labelSceneFilters(normalizeScreenViewSets(detail.view_sets));
     playbackScreenViewRef.current = normalized;
-    setViewSets(normalized);
-    setSavedViewSets(normalized);
-    setDraftViewSets(normalized);
+    replaceSavedDocument(normalized);
     setSavedRefreshInterval(normalizeCanvasRefreshInterval(detail.refresh_interval));
     setLoading(false);
     queryState.resetQueryState({
@@ -591,32 +593,35 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     labelSceneFilters,
     playbackDetail,
     playbackMode,
+    replaceSavedDocument,
     queryState.resetQueryState,
     selectedScreen?.data_id,
   ]);
 
-  useEffect(() => {
-    sessionRef.current = null;
+  const resetScreenHistory = useCallback((document?: ScreenEditDocument) => {
     pendingResizeRef.current = null;
+    sessionRef.current = document ? createScreenEditSession(document) : null;
     setCanUndo(false);
     setCanRedo(false);
+  }, []);
+
+  useEffect(() => {
+    resetScreenHistory();
+    const loadDocument = (next: ScreenViewSets) => {
+      replaceSavedDocument(next);
+      exitEditor();
+      queryState.resetQueryState({
+        definitions: next.filters ?? [],
+        organizationId: selectedOrganizationIdRef.current,
+      });
+    };
+
     const screenId = selectedScreen?.data_id;
     if (!screenId) {
-      const emptyViewSets = buildDefaultScreenViewSets();
-      setViewSets(emptyViewSets);
-      setSavedViewSets(emptyViewSets);
-      setDraftViewSets(emptyViewSets);
-      setEditMode(false);
-      setSelectedItemId(null);
-      setPendingConfigItem(null);
-      setEditQuerySnapshot(null);
+      loadDocument(buildDefaultScreenViewSets());
       setRefreshVersion(0);
       setRefreshCause("initial");
       setSavedRefreshInterval(0);
-      queryState.resetQueryState({
-        definitions: emptyViewSets.filters ?? [],
-        organizationId: selectedOrganizationIdRef.current,
-      });
       return;
     }
 
@@ -643,34 +648,11 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
           normalizeCanvasRefreshInterval(data?.refresh_interval),
         );
 
-        setViewSets(normalized);
-        setSavedViewSets(normalized);
-        setDraftViewSets(normalized);
-        setEditMode(false);
-        setSelectedItemId(null);
-        setPendingConfigItem(null);
-        setEditQuerySnapshot(null);
-        queryState.resetQueryState({
-          definitions: normalized.filters ?? [],
-          organizationId: selectedOrganizationIdRef.current,
-        });
+        loadDocument(normalized);
       } catch (error) {
         if (cancelled || detailController.signal.aborted) return;
         console.error("Failed to load screen:", error);
-        if (!cancelled) {
-          const fallback = buildDefaultScreenViewSets();
-          setViewSets(fallback);
-          setSavedViewSets(fallback);
-          setDraftViewSets(fallback);
-          setEditMode(false);
-          setSelectedItemId(null);
-          setPendingConfigItem(null);
-          setEditQuerySnapshot(null);
-          queryState.resetQueryState({
-            definitions: fallback.filters ?? [],
-            organizationId: selectedOrganizationIdRef.current,
-          });
-        }
+        loadDocument(buildDefaultScreenViewSets());
       } finally {
         if (!cancelled) {
           setLoading(false);
@@ -683,7 +665,10 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       detailController.abort();
     };
   }, [
+    exitEditor,
     getScreenDetail,
+    resetScreenHistory,
+    replaceSavedDocument,
     labelSceneFilters,
     playbackMode,
     queryState.resetQueryState,
@@ -828,6 +813,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     }));
   }, [rememberSession, syncedSession]);
 
+  const commitViewSets = useCallback((
+    viewSets: ScreenViewSets,
+    meta?: { itemId?: string; fieldKey?: string | null },
+  ) => {
+    commitDocument({ viewSets, filters: filtersRef.current }, meta);
+  }, [commitDocument]);
+
   historyCommitRef.current = (document) => {
     pendingResizeRef.current = null;
     const committed = commitScreenEdit(syncedSession(), { document });
@@ -836,19 +828,6 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       screenInspectorAfterReplace(committed.inspector, committed.document),
     ));
   };
-
-  const resetScreenHistory = useCallback((document?: ScreenEditDocument) => {
-    pendingResizeRef.current = null;
-    sessionRef.current = document
-      ? createScreenEditSession(document, {
-        selectedItemId: null,
-        inspectorTab: "style",
-        dataConfigOpen: false,
-      })
-      : null;
-    setCanUndo(false);
-    setCanRedo(false);
-  }, []);
 
   const runAfterDataGuard = useCallback((
     next: () => void,
@@ -914,26 +893,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     [],
   );
 
-  const canPersistRefreshInterval = canPersistCanvasRefreshInterval({
-    shareMode,
-    isBuiltIn: Boolean(selectedScreen?.is_build_in),
-    hasEditPermission: hasPermission(["EditChart"]),
-  });
-
   const { effectiveRefreshInterval, handleFrequencyChange } =
     useCanvasPeriodicRefresh({
-      canvasId: selectedScreen?.data_id,
+      ...canvasTarget,
       savedInterval: savedRefreshInterval,
-      canPersist: canPersistRefreshInterval,
+      hasEditPermission: hasPermission(["EditChart"]),
+      updateItem,
       enabled: canvasPeriodicRefreshEnabled(!editMode, playbackMode),
-      patchRefreshInterval: async (interval) => {
-        if (!selectedScreen?.data_id) {
-          return;
-        }
-        await updateItem("screen", selectedScreen.data_id, {
-          refresh_interval: interval,
-        });
-      },
       onPeriodicRefresh: handlePeriodicRefresh,
       onSavedIntervalChange: setSavedRefreshInterval,
     });
@@ -972,48 +938,31 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     (itemId: string, position: { x: number; y: number }) => {
       const armed = pendingResizeRef.current;
       if (armed?.itemId === itemId) {
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: screenViewSetsAfterResizeStop(
-            armed.before,
-            itemId,
-            armed.size,
-            position,
-          ),
-          filters: filtersRef.current,
-        }, { itemId });
+        const next = screenViewSetsAfterResizeStop(armed.before, itemId, armed.size, position);
+        commitViewSets(next, { itemId });
         return;
       }
       if (armed) {
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: resizeScreenItem(armed.before, armed.itemId, armed.size),
-          filters: filtersRef.current,
-        }, { itemId: armed.itemId });
+        const resized = resizeScreenItem(armed.before, armed.itemId, armed.size);
+        commitViewSets(resized, { itemId: armed.itemId });
       }
-      commitDocument({
-        viewSets: moveScreenItem(draftViewSetsRef.current, itemId, position),
-        filters: filtersRef.current,
-      }, { itemId });
+      commitViewSets(moveScreenItem(draftViewSetsRef.current, itemId, position), { itemId });
     },
-    [commitDocument],
+    [commitViewSets],
   );
 
   const handleResizeItem = useCallback(
     (itemId: string, size: { w: number; h: number }) => {
       const before = draftViewSetsRef.current;
       pendingResizeRef.current = { itemId, before, size };
+      // 左边或上边缩放会在同一轮补发移动事件，两者只写入一次历史。
       queueMicrotask(() => {
         const armed = pendingResizeRef.current;
         if (!armed || armed.itemId !== itemId || armed.before !== before) return;
-        pendingResizeRef.current = null;
-        commitDocument({
-          viewSets: resizeScreenItem(before, itemId, size),
-          filters: filtersRef.current,
-        }, { itemId });
+        commitViewSets(resizeScreenItem(before, itemId, size), { itemId });
       });
     },
-    [commitDocument],
+    [commitViewSets],
   );
 
   const handleDeleteItem = useCallback(
@@ -1030,28 +979,15 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
 
   const handleReorderItem = useCallback((itemId: string, toIndex: number) => {
     const current = draftViewSetsRef.current;
-    commitDocument({
-      viewSets: {
-        ...current,
-        items: moveScreenItemToIndex(current.items, itemId, toIndex),
-      },
-      filters: filtersRef.current,
-    }, { itemId });
-  }, [commitDocument]);
+    const items = moveScreenItemToIndex(current.items, itemId, toIndex);
+    commitViewSets({ ...current, items }, { itemId });
+  }, [commitViewSets]);
 
-  const handleLayerAction = useCallback(
-    (itemId: string, action: ScreenLayerAction) => {
-      const current = draftViewSetsRef.current;
-      commitDocument({
-        viewSets: {
-          ...current,
-          items: moveScreenItemLayer(current.items, itemId, action),
-        },
-        filters: filtersRef.current,
-      }, { itemId });
-    },
-    [commitDocument],
-  );
+  const handleLayerAction = useCallback((itemId: string, action: ScreenLayerAction) => {
+    const current = draftViewSetsRef.current;
+    const items = moveScreenItemLayer(current.items, itemId, action);
+    commitViewSets({ ...current, items }, { itemId });
+  }, [commitViewSets]);
 
   useEffect(() => {
     if (!editMode || shareMode) return;
@@ -1111,9 +1047,9 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   }, []);
 
   const handleStartEdit = useCallback(() => {
-    setDraftViewSets(viewSets);
+    setDraftViewSets(savedViewSets);
     resetScreenHistory({
-      viewSets: { ...viewSets, filters: queryState.definitions },
+      viewSets: { ...savedViewSets, filters: queryState.definitions },
       filters: queryState.definitions,
     });
     setEditQuerySnapshot({
@@ -1134,8 +1070,225 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     queryState.definitions,
     queryState.filterValues,
     queryState.namespaceDraftId,
-    viewSets,
+    savedViewSets,
+    setDraftViewSets,
     resetScreenHistory,
+  ]);
+
+  const screenAiRef = useLatestRef({
+    shareMode,
+    playbackMode,
+    editMode,
+    screenId: selectedScreen?.data_id as string | number | undefined,
+    viewSets: savedViewSets,
+    draftViewSets,
+    filters: queryState.definitions,
+    filterValues: queryState.filterValues,
+    appliedFilterValues: queryState.appliedFilterValues,
+    namespaceDraftId: queryState.namespaceDraftId,
+    appliedNamespaceId: queryState.appliedNamespaceId,
+    dataSources,
+  });
+  const appliedScreenToolCallsRef = useRef(new Set<string>());
+  const [canvasWrites] = useState(createCanvasWrites);
+  const [canvasIdentity] = useState(createCanvasIdentity);
+  const canvasIdentityRef = useRef(canvasIdentity);
+  canvasIdentityRef.current = canvasIdentity;
+  useLayoutEffect(() => {
+    canvasWrites.clear();
+    canvasIdentity.remount();
+  }, [canvasWrites, canvasIdentity, selectedScreen?.data_id, selectedOrganizationId]);
+  useLayoutEffect(() => {
+    canvasIdentity.bumpRevision();
+  }, [canvasIdentity, draftViewSets, queryState.definitions, queryState.filterValues]);
+
+  useEffect(() => {
+    return registerToolResultHandler(SCREEN_APPLY_TOOL, (result) => {
+      if (!claimToolCall(appliedScreenToolCallsRef.current, result.toolCallId)) return;
+      const current = screenAiRef.current;
+      const locked = Boolean(current.shareMode || current.playbackMode);
+      const presentation = presentAnalysisTurn(result.content, { locked, surface: "screen" });
+      const action = readScreenApplyAction(result.content);
+      const stamped = action?.screenId ?? action?.proposal.screenId ?? "current";
+      if (action && (!proposalTargetsScreen(stamped, current.screenId)
+        || (presentation.proposalId && stamped === "current")
+        || (action.proposal.screenId != null && !proposalTargetsScreen(action.proposal.screenId, current.screenId)))) {
+        return;
+      }
+      if (!action) return;
+      const identity = canvasIdentityRef.current.readIdentity(action as unknown as Record<string, unknown>);
+      if (!canvasIdentityRef.current.accept(identity)) {
+        return;
+      }
+      const write = canvasWrites.begin(current.screenId, presentation.proposalId);
+      if (!presentation.write || loading) {
+        write.finish("refused");
+        return;
+      }
+      const accepted = acceptScreenAiWrite({
+        shareMode: current.shareMode,
+        playbackMode: current.playbackMode,
+        screenId: current.screenId,
+        editing: current.editMode,
+        session: sessionRef.current,
+        document: {
+          viewSets: current.editMode ? current.draftViewSets : current.viewSets,
+          filters: current.filters,
+        },
+        filterValues: current.filterValues,
+        proposal: { ...action.proposal, screenId: stamped },
+        allocateId: (preferred, used) => (preferred && !used.has(preferred) ? preferred : uuidv4()),
+        dataSources: current.dataSources,
+      });
+      const skips = [...(action.skips || []), ...(accepted.ok ? accepted.skips : [])]
+        .filter((skip) => proposalSkipMessageParts(skip).length > 0);
+      if (accepted.ok === false) {
+        write.finish("refused");
+        return;
+      }
+      const beforeItems = (current.editMode ? current.draftViewSets : current.viewSets).items;
+      const afterItems = accepted.changed ? accepted.session.document.viewSets.items : beforeItems;
+      const corrections = diffScreenWrite(action.proposal, beforeItems, afterItems);
+      const diffs = diffCanvasWrite({
+        beforeNodes: beforeItems,
+        afterNodes: afterItems,
+        beforeFilters: current.filters,
+        afterFilters: accepted.changed ? accepted.session.document.filters : current.filters,
+        beforeFilterValues: current.filterValues,
+        afterFilterValues: accepted.changed ? (accepted.filterValues ?? current.filterValues) : current.filterValues,
+        proposal: action.proposal,
+        beforeViewport: (current.editMode ? current.draftViewSets : current.viewSets).viewport,
+        afterViewport: accepted.changed ? accepted.session.document.viewSets.viewport : (current.editMode ? current.draftViewSets : current.viewSets).viewport,
+        beforeDecorations: (current.editMode ? current.draftViewSets : current.viewSets).decorations,
+        afterDecorations: accepted.changed ? accepted.session.document.viewSets.decorations : (current.editMode ? current.draftViewSets : current.viewSets).decorations,
+      });
+      if (!action.grant) {
+        write.finish("refused");
+        return;
+      }
+      const restored = restoreCanvasByGrant({
+        beforeNodes: beforeItems,
+        afterNodes: afterItems,
+        diffs,
+        grant: action.grant,
+      });
+      if (!restored.ok) {
+        write.finish("refused");
+        return;
+      }
+      if (accepted.changed && restored.restored.length) {
+        accepted.session.document.viewSets.items = restored.nodes as typeof afterItems;
+      }
+      if (accepted.changed && restored.top.viewport !== undefined) {
+        accepted.session.document.viewSets.viewport = restored.top.viewport as typeof accepted.session.document.viewSets.viewport;
+      } else if (accepted.changed && !grantAllowsCanvasField(action.grant, "viewport")) {
+        accepted.session.document.viewSets.viewport = (current.editMode ? current.draftViewSets : current.viewSets).viewport;
+      }
+      if (accepted.changed && restored.top.decorations !== undefined) {
+        accepted.session.document.viewSets.decorations = restored.top.decorations as typeof accepted.session.document.viewSets.decorations;
+      } else if (accepted.changed && !grantAllowsCanvasField(action.grant, "decorations")) {
+        accepted.session.document.viewSets.decorations = (current.editMode ? current.draftViewSets : current.viewSets).decorations;
+      }
+      const grantedItems = accepted.changed ? accepted.session.document.viewSets.items : beforeItems;
+      const beforeDocument = {
+        viewSets: current.editMode ? current.draftViewSets : current.viewSets,
+        filters: current.filters,
+      };
+      const afterDocument = accepted.changed
+        ? {
+          viewSets: { ...accepted.session.document.viewSets, items: grantedItems },
+          filters: accepted.session.document.filters,
+        }
+        : beforeDocument;
+      const afterFilterValues = accepted.changed ? (accepted.filterValues ?? current.filterValues) : current.filterValues;
+      if (
+        !accepted.changed
+        || (
+          JSON.stringify(afterDocument) === JSON.stringify(beforeDocument)
+          && JSON.stringify(afterFilterValues) === JSON.stringify(current.filterValues)
+        )
+      ) {
+        canvasIdentityRef.current.markApplied(identity);
+        write.finish(corrections.length ? "partial" : "noop", corrections);
+        message.info(t("dashboard.aiTurnNoChange"));
+        return;
+      }
+      if (accepted.startedEdit) {
+        setEditQuerySnapshot({
+          definitions: current.filters,
+          filterValues: current.filterValues,
+          appliedFilterValues: current.appliedFilterValues,
+          namespaceDraftId: current.namespaceDraftId,
+          appliedNamespaceId: current.appliedNamespaceId,
+          organizationId: selectedOrganizationIdRef.current,
+        });
+        setEditMode(true);
+        setSelectedItemId(null);
+        onEditingChangeRef.current?.(true);
+      }
+      rememberSession(accepted.session);
+      if (accepted.filterValues) {
+        queryState.setFilterValues(accepted.filterValues);
+        queryState.setAppliedFilterValues(accepted.filterValues);
+      }
+      screenAiRef.current = {
+        ...current,
+        editMode: true,
+        draftViewSets: accepted.session.document.viewSets,
+        filters: accepted.session.document.filters,
+        filterValues: accepted.filterValues ?? current.filterValues,
+      };
+      canvasIdentityRef.current.markApplied(identity);
+      write.finish(
+        skips.length || corrections.length ? "partial" : "applied",
+        corrections,
+        changedAppliedIds(beforeItems, grantedItems),
+      );
+      if (!skips.length) message.success(t("opsAnalysis.screen.aiApplySuccess"));
+    });
+  }, [
+    canvasWrites,
+    loading,
+    playbackMode,
+    queryState.setAppliedFilterValues,
+    queryState.setFilterValues,
+    rememberSession,
+    shareMode,
+    t,
+  ]);
+
+  useAiPageContext(() => {
+    if (selectedScreen?.data_id == null) {
+      return { sections: [] };
+    }
+    const mode = shareMode ? "share" : playbackMode ? "playback" : editMode ? "edit" : "view";
+    return {
+      app: "ops-analysis",
+      sections: screenContextSections({
+        screenId: selectedScreen.data_id,
+        lastWrite: canvasWrites.read(selectedScreen.data_id),
+        canvasRevision: canvasIdentity.snapshot().canvasRevision,
+        sessionEpoch: canvasIdentity.snapshot().sessionEpoch,
+        requestTurn: canvasIdentity.snapshot().requestTurn,
+        name: selectedScreen.name,
+        mode,
+        viewSets: activeViewSets,
+        filterValues: queryState.filterValues,
+        selectedItemId,
+      }),
+    };
+  }, [
+    activeViewSets,
+    editMode,
+    playbackMode,
+    queryState.filterValues,
+    selectedItemId,
+    selectedScreen?.data_id,
+    selectedScreen?.name,
+    shareMode,
+    canvasIdentity,
+    draftViewSets,
+    queryState.definitions,
   ]);
 
   const handleCancelEdit = useCallback(() => {
@@ -1151,14 +1304,13 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
         organizationId: selectedOrganizationIdRef.current,
       },
     );
-    setEditQuerySnapshot(null);
-    setEditMode(false);
-    setSelectedItemId(null);
-    setPendingConfigItem(null);
+    exitEditor();
     setFilterConfigOpen(false);
     onEditingChangeRef.current?.(false);
   }, [
     editQuerySnapshot,
+    exitEditor,
+    setDraftViewSets,
     queryState.appliedFilterValues,
     queryState.appliedNamespaceId,
     queryState.resetQueryState,
@@ -1181,14 +1333,9 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
         groups: selectedScreen.groups,
         view_sets: nextDraftViewSets,
       });
-      setViewSets(nextDraftViewSets);
-      setSavedViewSets(nextDraftViewSets);
-      setDraftViewSets(nextDraftViewSets);
+      replaceSavedDocument(nextDraftViewSets);
       queryState.setDefinitions(nextDraftViewSets.filters ?? []);
-      setEditMode(false);
-      setSelectedItemId(null);
-      setPendingConfigItem(null);
-      setEditQuerySnapshot(null);
+      exitEditor();
       setFilterConfigOpen(false);
       resetScreenHistory();
       onEditingChangeRef.current?.(false);
@@ -1202,13 +1349,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   };
 
   const handleConfirmDataVariables = (next: DataVariable[]) => {
-    commitDocument({
-      viewSets: {
-        ...draftViewSetsRef.current,
-        dataVariables: next,
-      },
-      filters: filtersRef.current,
-    });
+    commitViewSets({ ...draftViewSetsRef.current, dataVariables: next });
     message.success(t("common.saveSuccess"));
     setDataVariableDraft(null);
   };
@@ -1219,10 +1360,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     viewport: ScreenViewportConfig;
   }) => {
     const current = draftViewSetsRef.current;
-    commitDocument({
-      viewSets: updateScreenViewport(current, viewport),
-      filters: filtersRef.current,
-    }, {
+    commitViewSets(updateScreenViewport(current, viewport), {
       fieldKey: screenViewportFieldKey(current.viewport, viewport),
     });
   };
@@ -1341,41 +1479,18 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
   ) => {
     const current = draftViewSetsRef.current;
     const previous = current.items.find((item) => item.id === nextItem.id);
-    commitDocument({
-      viewSets: updateScreenItemConfig(current, nextItem.id, nextItem),
-      filters: filtersRef.current,
-    }, {
+    commitViewSets(updateScreenItemConfig(current, nextItem.id, nextItem), {
       itemId: nextItem.id,
       fieldKey: previous ? screenItemFieldKey(previous, nextItem, editedKey) : null,
     });
-  }, [commitDocument]);
+  }, [commitViewSets]);
 
   const handleAddChromeItem = useCallback(
-    (factory: (items: ScreenItem[]) => ScreenItem) => {
+    (factory: (items: ScreenItem[]) => ScreenItem, point?: { x: number; y: number }) => {
       runAfterDataGuard(() => {
         const current = draftViewSetsRef.current;
-        const created = factory(current.items);
-        commitDocument({
-          viewSets: { ...current, items: [...current.items, created] },
-          filters: filtersRef.current,
-        }, { itemId: created.id });
-        setPendingConfigItem(null);
-        setSelectedItemId(created.id);
-        setInspectorTab("style");
-      });
-    },
-    [commitDocument, runAfterDataGuard],
-  );
-
-  const handleDropChrome = useCallback(
-    (payload: ScreenChromeDragPayload, point: { x: number; y: number }) => {
-      runAfterDataGuard(() => {
-        const current = draftViewSetsRef.current;
-        const created = placeScreenItemAtPoint(
-          createScreenChromeFromDrag(current.items, payload),
-          point,
-          current.viewport,
-        );
+        const item = factory(current.items);
+        const created = point ? placeScreenItemAtPoint(item, point, current.viewport) : item;
         if (isScreenTitleFrameItem(created)) {
           created.content = t(
             created.preset.startsWith("section")
@@ -1383,16 +1498,19 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
               : "opsAnalysis.screen.defaultHeroTitle",
           );
         }
-        commitDocument({
-          viewSets: { ...current, items: [...current.items, created] },
-          filters: filtersRef.current,
-        }, { itemId: created.id });
+        commitViewSets({ ...current, items: [...current.items, created] }, { itemId: created.id });
         setPendingConfigItem(null);
         setSelectedItemId(created.id);
         setInspectorTab("style");
       });
     },
-    [commitDocument, runAfterDataGuard, t],
+    [commitViewSets, runAfterDataGuard, t],
+  );
+
+  const handleDropChrome = useCallback(
+    (payload: ScreenChromeDragPayload, point: { x: number; y: number }) =>
+      handleAddChromeItem((items) => createScreenChromeFromDrag(items, payload), point),
+    [handleAddChromeItem],
   );
 
   const handleConfirmWidgetConfig = useCallback(
@@ -1756,33 +1874,15 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
                 selectedItemId={selectedItemId}
                 items={draftViewSets.items}
                 onSelectItem={handleSelectCanvasItem}
-                onAddText={() =>
-                  handleAddChromeItem((items) => createScreenTextItem(items))
+                onAddText={() => handleAddChromeItem(createScreenTextItem)}
+                onAddClock={() => handleAddChromeItem(createScreenClockItem)}
+                onAddTitleFrame={(preset) =>
+                  handleAddChromeItem((items) => createScreenTitleFrameItem(items, { preset }))
                 }
-                onAddClock={() =>
-                  handleAddChromeItem((items) => createScreenClockItem(items))
+                onAddDecoration={(type, preset) =>
+                  handleAddChromeItem((items) => createScreenDecorationItem(items, type, preset))
                 }
-                onAddTitleFrame={(preset: ScreenTitleFramePresetId) =>
-                  handleAddChromeItem((items) =>
-                    createScreenTitleFrameItem(items, {
-                      preset,
-                      content: t(
-                        preset.startsWith("section")
-                          ? "opsAnalysis.screen.defaultSectionTitle"
-                          : "opsAnalysis.screen.defaultHeroTitle",
-                      ),
-                    }),
-                  )
-                }
-                onAddDecoration={(
-                  decorationType: ScreenDecorationType,
-                  preset: ScreenDecorationPresetId,
-                ) =>
-                  handleAddChromeItem((items) =>
-                    createScreenDecorationItem(items, decorationType, preset),
-                  )
-                }
-                onAddShape={(shape: ScreenShapeKind) =>
+                onAddShape={(shape) =>
                   handleAddChromeItem((items) => createScreenShapeItem(items, shape))
                 }
                 onOpenChartSelector={() => setWidgetSelectorOpen(true)}

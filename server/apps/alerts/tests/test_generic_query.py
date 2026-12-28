@@ -608,6 +608,33 @@ def test_handler_ignores_undeclared_filters():
     assert "告警或事件" in result["message"]
 
 
+def test_split_handlers_keep_positional_binding_and_fixed_modes(monkeypatch):
+    from apps.alerts.nats import generic_query as handler
+
+    calls = []
+    monkeypatch.setattr(handler, "_center_queryset", lambda query_object, user_info: (object(), query_object))
+    monkeypatch.setattr(
+        handler,
+        "run_alert_center_query",
+        lambda queryset, **kwargs: calls.append(kwargs) or {"record_count": 3},
+    )
+    positional = ["alert", None, None, None, None, None, None, None, None, None, None, None, None, None, None, {"team": 1}]
+    counted = handler.query_alert_center_counts(*positional, mode="detail", obsolete_filter="ignored")
+    assert counted["data"] == [{"record_count": 3}]
+    assert calls[-1]["analysis_mode"] == "count"
+    assert calls[-1]["query_object"] == "alert"
+    assert handler.query_alert_center(*positional, mode="count")["data"] == {"record_count": 3}
+    assert calls[-1]["analysis_mode"] == "detail"
+    assert handler.query_alert_center_distribution("alert", group_by="level", mode="detail")["result"] is True
+    assert calls[-1]["analysis_mode"] == "distribution"
+    assert calls[-1]["group_by"] == "level"
+    assert handler.query_alert_center_counts("alert", group_by="level", page=1)["message"] == "当前查询不支持分组"
+    rejected = handler.query_alert_center_counts("alert", page=1)
+    assert rejected["message"] == "计数不支持分页"
+    assert handler.query_alert_center_counts("alert", order_by="level")["message"] == "当前查询不支持排序"
+    assert handler.query_alert_center("alert", analysis_mode="count")["message"] == "当前查询不支持该参数"
+
+
 def test_handler_rejects_unknown_query_object_and_keeps_extra_kwargs():
     from apps.alerts.nats.generic_query import query_alert_center as handler
 

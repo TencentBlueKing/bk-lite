@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useDashboardShareApi } from '@/app/ops-analysis/api/dashboardShare';
@@ -14,24 +15,16 @@ export default function DashboardShareContinuePage() {
   const [invalid, setInvalid] = useState(false);
   const state = searchParams.get('state');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!state) {
       setInvalid(true);
       return;
     }
-    let active = true;
     exchangeShare({ state })
-      .then((result) => {
-        if (active) {
-          router.replace(`/ops-analysis/share/session/${result.session_id}`);
-        }
-      })
-      .catch(() => {
-        if (active) setInvalid(true);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((result) => {
+        router.replace(`/ops-analysis/share/session/${result.session_id}`);
+      }))
+      .catch(guard(() => { setInvalid(true); }));
   }, [exchangeShare, router, state]);
 
   if (invalid) {

@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
-import { Button, Form, Input, Modal, Select, Space, Tooltip, Upload, message } from 'antd';
+import { Alert, Button, Form, Input, Modal, Select, Space, Tooltip, Upload, message } from 'antd';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import Cookies from 'js-cookie';
 import CustomTable from '@/components/custom-table';
@@ -114,6 +114,7 @@ export default function PluginManager({ lockedModelId = '' }: { lockedModelId?: 
   const [models, setModels] = useState<Array<{ label: string; value: string }>>([]);
   const [uploadedName, setUploadedName] = useState('');
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<PluginRow | null>(null);
   const [form] = Form.useForm();
@@ -134,12 +135,14 @@ export default function PluginManager({ lockedModelId = '' }: { lockedModelId?: 
 
   const load = async () => {
     setLoading(true);
+    setLoadError(false);
     try {
       const response = await api.listPlugins({ page_size: 200 });
       const data = response?.items || response?.results || [];
       const list = Array.isArray(data) ? data : [];
       setRows(lockedModelId ? list.filter((item) => item.model_id === lockedModelId) : list);
     } catch {
+      setLoadError(true);
       message.error(t('Collection.customPlugin.loadFailed'));
     } finally {
       setLoading(false);
@@ -224,11 +227,25 @@ export default function PluginManager({ lockedModelId = '' }: { lockedModelId?: 
   };
 
   return (
-    <div className="p-4">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden">
       <div className="mb-3 flex justify-between">
         <div className="text-sm text-[var(--color-text-2)]">{t('Collection.customPlugin.intro')}</div>
         <Button type="primary" disabled={createBlocked} onClick={openCreate}>{t('Collection.customPlugin.create')}</Button>
       </div>
+      {loadError ? (
+        <Alert
+          className="mb-3"
+          type="error"
+          showIcon
+          message={t('Collection.customPlugin.loadFailed')}
+          action={(
+            <Button size="small" onClick={() => void load()}>
+              {t('common.retry')}
+            </Button>
+          )}
+        />
+      ) : null}
+      {loadError && !rows.length ? null : (
       <CustomTable
         loading={loading}
         rowKey="id"
@@ -270,6 +287,7 @@ export default function PluginManager({ lockedModelId = '' }: { lockedModelId?: 
           },
         ]}
       />
+      )}
       <Modal
         title={editing ? t('Collection.customPlugin.editTitle') : t('Collection.customPlugin.createTitle')}
         open={open}

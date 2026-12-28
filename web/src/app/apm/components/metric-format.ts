@@ -204,6 +204,10 @@ export function isErrorRateDanger(value: number | null): boolean {
   return value !== null && value >= 0.01;
 }
 
+export function toSparklineData(values: (number | null)[]): number[] {
+  return values.map((value) => value ?? 0);
+}
+
 /** 将多个服务环境的 RED 时序按时间戳对齐，聚合成应用级吞吐与加权错误率趋势。 */
 export function aggregateApplicationRedTrends(
   metrics: Array<{ timeseries?: Array<{

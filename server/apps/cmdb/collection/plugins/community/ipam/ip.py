@@ -1,6 +1,5 @@
 # -- coding: utf-8 --
 from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.plugins.base import AutoRegisterCollectionPluginMixin
 from apps.cmdb.constants.constants import CollectPluginTypes
 
@@ -29,10 +28,8 @@ class IPAMDiscoveryCollectionPlugin(AutoRegisterCollectionPluginMixin, CollectBa
                 continue
             value = index_data.get("value", [])
             metric_time = value[0] if value else None
-            if metric_time and not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(metric_time):
-                    break
-                self.timestamp_gt = True
+            if metric_time and not self._accept_sample_time(metric_time):
+                break
             if metric.get("collect_status", "failed") == "failed":
                 continue
             copied = dict(metric)

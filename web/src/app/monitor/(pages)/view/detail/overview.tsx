@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Spin, Tooltip } from 'antd';
 import TimeSelector from '@/components/time-selector';
 import LineChart from '@/app/monitor/components/charts/lineChart';
@@ -55,7 +55,6 @@ const Overview: React.FC<ViewDetailProps> = ({
   const { getDashboardDisplay, ready: objectConfigReady } = useObjectConfigInfo(monitorObjectName);
   const { t } = useTranslation();
   const INTERFACE_LABEL_MAP = useInterfaceLabelMap();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const [loading, setLoading] = useState<boolean>(false);
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
@@ -71,13 +70,11 @@ const Overview: React.FC<ViewDetailProps> = ({
     });
 
   useEffect(() => {
-    clearTimer();
-    if (frequence > 0) {
-      timerRef.current = setInterval(() => {
-        handleSearch('timer');
-      }, frequence);
-    }
-    return () => clearTimer();
+    if (!(frequence > 0)) return;
+    const timer = setInterval(() => {
+      handleSearch('timer');
+    }, frequence);
+    return () => clearInterval(timer);
   }, [frequence, timeValues]);
 
   useEffect(() => {
@@ -256,11 +253,6 @@ const Overview: React.FC<ViewDetailProps> = ({
       timeRange: val,
       originValue
     });
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const onFrequenceChange = (val: number) => {

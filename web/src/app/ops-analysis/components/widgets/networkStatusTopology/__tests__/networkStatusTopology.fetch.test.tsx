@@ -82,7 +82,7 @@ vi.mock('@/app/ops-analysis/api/networkStatusTopology', async () => {
   };
 });
 
-vi.mock('@/app/cmdb/components/networkTopology', () => ({
+vi.mock('@/components/network-topology', () => ({
   NetworkTopologyX6Canvas: ({
     data,
     toolbar,

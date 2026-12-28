@@ -97,7 +97,14 @@ describe('CMDB asset detail side menu screen mode', () => {
     );
 
     expect(await screen.findByRole('link', { name: /属性/ })).not.toBeNull();
+    expect(screen.getByRole('link', { name: /属性/ }).className).toContain('text-[14.5px]');
+    expect(screen.getByRole('link', { name: /属性/ }).className).not.toContain('text-sm');
+    expect(screen.getByRole('link', { name: /属性/ }).className).toContain('font-medium');
     expect(screen.getByRole('link', { name: /关系/ })).not.toBeNull();
+    expect(screen.getByRole('link', { name: /关系/ }).className).toContain('text-[14.5px]');
+    expect(screen.getByRole('link', { name: /关系/ }).className).not.toContain('text-sm');
+    expect(screen.getByRole('link', { name: /关系/ }).className).toContain('font-normal');
+    expect(screen.getByRole('link', { name: /关系/ }).className).not.toContain('font-medium');
     expect(screen.getByText('实例简介')).not.toBeNull();
     expect(screen.getByText('资产页头')).not.toBeNull();
     expect(screen.getByText('实例正文')).not.toBeNull();

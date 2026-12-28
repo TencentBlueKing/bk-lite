@@ -20,6 +20,7 @@ from langchain_core.messages import HumanMessage
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory, resolve_gateway_temperature
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
@@ -334,10 +335,7 @@ def _positive_int(value) -> int:
 
 def _package_snapshot(package) -> dict[str, Any]:
     return {
-        "id": package.id,
-        "package_id": package.package_id,
-        "name": package.name,
-        "version": package.version,
+        **pick_attrs(package, "id", "package_id", "name", "version"),
         "description": package.description or "",
         "category": package.category or "",
         "required_tools": list(package.required_tools or []),

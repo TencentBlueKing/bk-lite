@@ -1,3 +1,6 @@
+export const isModelCloudRegionAttr = (modelId?: string, attrId?: string): boolean =>
+  (modelId === 'host' && attrId === 'cloud') || (modelId === 'subnet' && attrId === 'cloud_id');
+
 export const isCloudRegionAttr = (attrId?: string): boolean =>
   attrId === 'cloud' || attrId === 'cloud_id';
 

@@ -1,7 +1,8 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Modal, Spin } from 'antd';
+import { Spin } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import MoreActionsDropdown from '@/components/more-actions-dropdown';
@@ -112,15 +113,12 @@ const CarouselList: React.FC<CarouselListProps> = ({
                 danger: true,
                 onClick: () => {
                   const dirty = selectedId === String(row.id) && Boolean(hasUnsavedCarouselChanges?.());
-                  Modal.confirm({
+                  confirmCentered(t, {
                     title: t('opsCarousel.deleteConfirm'),
                     content: dirty
                       ? `${row.name} ${t('opsAnalysisSidebar.unsavedChangesWarning')}`
                       : row.name,
-                    okText: t('common.confirm'),
-                    cancelText: t('common.cancel'),
                     okButtonProps: { danger: true },
-                    centered: true,
                     onOk: () => deleteCarousel(row.id).then(() => onDeleted(row.id)),
                   });
                 },

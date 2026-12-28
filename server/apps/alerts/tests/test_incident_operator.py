@@ -56,10 +56,10 @@ def test_reopen_closed_to_processing():
     _make_incident(status=IncidentStatus.CLOSED)
     result = IncidentOperator(user="u1").operate("reopen", "I1", {})
     assert result["result"] is True
-    assert (
-        Incident.objects.get(incident_id="I1").status
-        == IncidentStatus.PROCESSING
-    )
+    incident = Incident.objects.get(incident_id="I1")
+    assert incident.status == IncidentStatus.PROCESSING
+    assert incident.operate == "reassign"
+    assert OperatorLog.objects.get(target_id="I1").overview == "事故重新打开, 事故[事故]状态变更: 已关闭 -> 处理中"
 
 
 @pytest.mark.django_db

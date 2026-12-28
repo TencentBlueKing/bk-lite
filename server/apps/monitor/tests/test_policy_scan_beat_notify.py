@@ -15,7 +15,7 @@ from apps.monitor.models import (
 )
 from apps.monitor.services.policy_group import PolicyGroupService
 from apps.monitor.services.policy_source_cleanup import PolicySourceCleanupService
-from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
+from apps.monitor.services import policy_lifecycle
 
 pytestmark = pytest.mark.django_db
 
@@ -104,7 +104,7 @@ def test_first_join_and_last_leave_notify_beat():
 
 
 def test_policy_enable_change_notifies_beat(mocker):
-    mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
+    mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
     monitor_object = MonitorObject.objects.create(name="BeatEnableObj", level="base")
     from apps.monitor.models import MonitorPolicy
 
@@ -117,11 +117,10 @@ def test_policy_enable_change_notifies_beat(mocker):
         group_by=[],
         enable=True,
     )
-    view = MonitorPolicyViewSet()
-    view.update_or_create_task(policy.id, {"type": "min", "value": 5})
+    policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 5})
     before = PeriodicTasks.last_change()
 
-    view.handle_policy_enable_change(policy.id, True, False)
+    policy_lifecycle.handle_policy_enable_change(policy.id, True, False)
 
     assert PeriodicTask.objects.get(name=f"scan_policy_task_{policy.id}").enabled is False
     after = PeriodicTasks.last_change()
@@ -146,7 +145,7 @@ def test_source_cleanup_disable_notifies_beat():
         group_by=["instance_id"],
         enable=True,
     )
-    MonitorPolicyViewSet().update_or_create_task(policy.id, {"type": "min", "value": 5})
+    policy_lifecycle.update_or_create_task(policy.id, {"type": "min", "value": 5})
     before = PeriodicTasks.last_change()
 
     PolicySourceCleanupService.cleanup_by_instance_ids(["('gone',)"])

@@ -2,7 +2,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { downloadBlobFile } from '../exportDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
 describe('downloadBlobFile', () => {
   const createObjectURL = vi.fn<(blob: Blob | MediaSource) => string>();

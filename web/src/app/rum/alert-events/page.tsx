@@ -3,8 +3,8 @@
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { BellOutlined, ExportOutlined, SearchOutlined } from '@ant-design/icons';
-import { Button, Checkbox, Drawer, Empty, Input, Select, Tabs, Timeline, type TableColumnsType } from 'antd';
+import { BellOutlined, ExportOutlined } from '@ant-design/icons';
+import { Button, Checkbox, Drawer, Empty, Select, Tabs, Timeline, type TableColumnsType } from 'antd';
 
 import {
   useRumQueries,
@@ -25,8 +25,9 @@ import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
 import { RumAlertDetailSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumApplicationNames, useRumAuthedEffect, useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useTranslation } from '@/utils/i18n';
+import KeywordSearch from '@/components/keyword-search';
 
 const statusTone: Record<string, 'danger' | 'warning' | 'success' | 'neutral'> = {
   active: 'danger',
@@ -64,84 +65,36 @@ export default function RumAlertEventsPage() {
   const [myAlert, setMyAlert] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [application, setApplication] = useState('');
-  const [apps, setApps] = useState<string[]>([]);
   const [items, setItems] = useState<RumAlertItem[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
-  const [pending, setPending] = useState(true);
   const [listFailed, setListFailed] = useState(false);
   const [detail, setDetail] = useState<RumAlertEventDetail | null>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      const events = await listAlertEvents({
-        status: tab,
-        application,
-        keyword: keyword.trim(),
-        myAlert,
-        page,
-        limit: pageSize,
-      });
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listAlertEvents({
+      status: tab,
+      application,
+      keyword: keyword.trim(),
+      myAlert,
+      page,
+      limit: pageSize,
+    }),
+    onSuccess: (events) => {
       setItems(events.items);
       setTotal(events.total);
       setListFailed(false);
-    } catch {
+    },
+    onFailure: () => {
       setItems([]);
       setTotal(0);
       setListFailed(true);
-    } finally {
-      setPending(false);
-    }
+    },
   }, [application, keyword, listAlertEvents, myAlert, page, pageSize, tab]);
 
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listAlertEvents({
-        status: tab,
-        application,
-        keyword: keyword.trim(),
-        myAlert,
-        page,
-        limit: pageSize,
-      })
-        .then((events) => {
-          if (isCancelled()) return;
-          setItems(events.items);
-          setTotal(events.total);
-          setListFailed(false);
-        })
-        .catch(() => {
-          if (!isCancelled()) {
-            setItems([]);
-            setTotal(0);
-            setListFailed(true);
-          }
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [application, keyword, listAlertEvents, myAlert, page, pageSize, tab],
-  );
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      void listApplications(true)
-        .then((list) => {
-          if (!isCancelled()) setApps(list.map((item) => item.application).filter(Boolean));
-        })
-        .catch(() => {
-          if (!isCancelled()) setApps([]);
-        });
-    },
-    [listApplications],
-  );
+  const apps = useRumApplicationNames(authReady, listApplications);
 
   const openDetail = useCallback(
     async (id: string) => {
@@ -290,47 +243,52 @@ export default function RumAlertEventsPage() {
                 ]}
               />
             }
+            trailingClassName="gap-x-4"
             trailing={
               <>
-                <Checkbox
-                  checked={myAlert}
-                  onChange={(event) => {
-                    setMyAlert(event.target.checked);
-                    setPage(1);
-                  }}
-                >
-                  {t('rum.alertEvents.myAlert', '我的告警')}
-                </Checkbox>
-                <Select
-                  allowClear
-                  placeholder={t('rum.filter.allApps', '全部应用')}
-                  value={application || undefined}
-                  onChange={(value) => {
-                    setApplication(value || '');
-                    setPage(1);
-                  }}
-                  className="min-w-40 w-44"
-                  options={apps.map((app) => ({ value: app, label: app }))}
-                />
-                <Input
-                  allowClear
-                  prefix={<SearchOutlined className="text-[var(--color-text-3)]" />}
-                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警…')}
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setPage(1);
-                  }}
-                  className="!h-8 w-60 !items-center !py-0"
-                />
-                <Link
-                  href="/alarm/alarms"
-                  className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-3)] hover:text-[var(--color-text-1)]"
-                >
-                  <ExportOutlined aria-hidden="true" />
-                  {t('rum.alertEvents.openInCenter', '告警中心')}
-                </Link>
-                <RumRefreshButton onClick={() => void load()} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <KeywordSearch
+                    live
+                    allowClear
+                    placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
+                    value={keyword}
+                    onChange={(event) => {
+                      setKeyword(event.target.value);
+                      setPage(1);
+                    }}
+                    className="w-60"
+                  />
+                  <Select
+                    allowClear
+                    placeholder={t('rum.filter.allApps', '全部应用')}
+                    value={application || undefined}
+                    onChange={(value) => {
+                      setApplication(value || '');
+                      setPage(1);
+                    }}
+                    className="min-w-40 w-44"
+                    options={apps.map((app) => ({ value: app, label: app }))}
+                  />
+                  <Checkbox
+                    checked={myAlert}
+                    onChange={(event) => {
+                      setMyAlert(event.target.checked);
+                      setPage(1);
+                    }}
+                  >
+                    {t('rum.alertEvents.myAlert', '我的告警')}
+                  </Checkbox>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Link
+                    href="/alarm/alarms"
+                    className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-3)] hover:text-[var(--color-text-1)]"
+                  >
+                    <ExportOutlined aria-hidden="true" />
+                    {t('rum.alertEvents.openInCenter', '告警中心')}
+                  </Link>
+                  <RumRefreshButton onClick={() => void load()} />
+                </div>
               </>
             }
           />

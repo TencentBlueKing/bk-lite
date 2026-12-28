@@ -109,7 +109,7 @@ describe('SkillHistoryPage', () => {
     });
 
     expect(screen.getByText('全部渠道')).toBeTruthy();
-    expect(screen.getByPlaceholderText('请输入用户名进行搜索...')).toBeTruthy();
+    expect(screen.getByPlaceholderText('请输入用户名进行搜索')).toBeTruthy();
     expect(screen.queryByPlaceholderText('搜索会话标题')).toBeNull();
     expect(screen.queryByTestId('time-selector')).toBeNull();
     const headers = screen.getAllByRole('columnheader').map((node) => node.textContent);

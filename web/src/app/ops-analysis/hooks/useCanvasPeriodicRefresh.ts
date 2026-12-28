@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
+import type { CanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import {
+  canPersistCanvasRefreshInterval,
   normalizeCanvasRefreshInterval,
   type CanvasRefreshIntervalMs,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
@@ -11,27 +13,26 @@ import {
   type CanvasSilentRefreshCause,
 } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 
-interface UseCanvasPeriodicRefreshParams {
-  canvasId?: string | number;
+interface UseCanvasPeriodicRefreshParams extends CanvasTarget {
   savedInterval: unknown;
-  canPersist: boolean;
   enabled?: boolean;
-  patchRefreshInterval?: (interval: CanvasRefreshIntervalMs) => Promise<void>;
+  hasEditPermission: boolean;
+  updateItem: (
+    kind: CanvasTarget['kind'],
+    id: string | number,
+    data: { refresh_interval: CanvasRefreshIntervalMs },
+  ) => Promise<unknown>;
   onPeriodicRefresh: (cause: CanvasSilentRefreshCause) => void;
   onSavedIntervalChange?: (interval: CanvasRefreshIntervalMs) => void;
 }
 
-export const useCanvasPeriodicRefresh = ({
-  canvasId,
-  savedInterval,
-  canPersist,
-  enabled = true,
-  patchRefreshInterval,
-  onPeriodicRefresh,
-  onSavedIntervalChange,
-}: UseCanvasPeriodicRefreshParams) => {
+export const useCanvasPeriodicRefresh = (options: UseCanvasPeriodicRefreshParams) => {
+  const {
+    kind, canvasId, savedInterval, enabled = true, updateItem, onPeriodicRefresh, onSavedIntervalChange,
+  } = options;
   const { t } = useTranslation();
   const normalizedSaved = normalizeCanvasRefreshInterval(savedInterval);
+  const canPersist = canPersistCanvasRefreshInterval(options);
   const [effectiveRefreshInterval, setEffectiveRefreshInterval] =
     useState<CanvasRefreshIntervalMs>(normalizedSaved);
   const [timerEpoch, setTimerEpoch] = useState(0);
@@ -115,11 +116,16 @@ export const useCanvasPeriodicRefresh = ({
       sessionOverrideRef.current = true;
       setEffectiveRefreshInterval(next);
       effectiveRef.current = next;
-      if (!canPersist || !patchRefreshInterval) {
+      if (!canPersist) {
         return;
       }
       const requestId = ++persistRequestIdRef.current;
-      void patchRefreshInterval(next)
+      const save = async () => {
+        if (canvasId) {
+          await updateItem(kind, canvasId, { refresh_interval: next });
+        }
+      };
+      void save()
         .then(() => {
           if (requestId !== persistRequestIdRef.current) {
             return;
@@ -136,7 +142,7 @@ export const useCanvasPeriodicRefresh = ({
           message.error(t('common.saveFailed'));
         });
     },
-    [canPersist, onSavedIntervalChange, patchRefreshInterval, t],
+    [canPersist, canvasId, onSavedIntervalChange, kind, updateItem, t],
   );
 
   return {

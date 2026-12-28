@@ -3,12 +3,12 @@ from rest_framework.decorators import action
 from rest_framework.viewsets import GenericViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import OperationAction
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.filters.sidecar_env import SidecarEnvFilter
 from apps.node_mgmt.models.cloud_region import SidecarEnv
 from apps.node_mgmt.operation_log import batch_summary, log_node, succeeded
 from apps.node_mgmt.serializers.sidecar_env import BulkDeleteEnvVariableSerializer, EnvVariableCreateSerializer, SidecarEnvSerializer
-from apps.system_mgmt.models.operation_log import OperationLog
 
 
 class SidecarEnvViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins.DestroyModelMixin, mixins.ListModelMixin, GenericViewSet):
@@ -25,7 +25,7 @@ class SidecarEnvViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins
         self.serializer_class = EnvVariableCreateSerializer
         response = super().create(request, *args, **kwargs)
         if succeeded(response):
-            _log_env(request, OperationLog.ACTION_CREATE, "新增环境变量", getattr(response, "data", None))
+            _log_env(request, OperationAction.CREATE, "新增环境变量", getattr(response, "data", None))
         return response
 
     @HasPermission("cloud_region_env-Edit")
@@ -35,7 +35,7 @@ class SidecarEnvViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins
     def update(self, request, *args, **kwargs):
         response = super().update(request, *args, **kwargs)
         if succeeded(response):
-            _log_env(request, OperationLog.ACTION_UPDATE, "编辑环境变量", getattr(response, "data", None))
+            _log_env(request, OperationAction.UPDATE, "编辑环境变量", getattr(response, "data", None))
         return response
 
     @HasPermission("cloud_region_env-Delete")
@@ -47,7 +47,7 @@ class SidecarEnvViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins
         if succeeded(response):
             log_node(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除环境变量",
                 target_type="sidecar_env",
                 target_id=env_id,
@@ -65,7 +65,7 @@ class SidecarEnvViewSet(mixins.CreateModelMixin, mixins.UpdateModelMixin, mixins
         deleted_count, _ = SidecarEnv.objects.filter(id__in=ids).delete()
         log_node(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             batch_summary("批量删除环境变量", len(ids)),
             target_type="sidecar_env",
             detail={"ids": list(ids), "total": len(ids)},

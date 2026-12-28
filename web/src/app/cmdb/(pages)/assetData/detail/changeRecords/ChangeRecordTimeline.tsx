@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RightOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import styles from './index.module.scss';
@@ -76,8 +76,8 @@ export function ChangeRecordTimeline({
 
       <div className={styles.timelineList} ref={timelineListRef}>
         {grouped.length === 0 && (
-          <CompactEmptyState
-            className="mt-[60px]"
+          <StandardEmptyState
+            fill
             description={t('common.noData')}
           />
         )}

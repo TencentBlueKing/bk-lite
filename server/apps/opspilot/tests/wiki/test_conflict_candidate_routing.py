@@ -716,3 +716,35 @@ def test_uploaded_material_does_not_prefer_human_page_on_equal_conflict(wiki_fac
     assert human_page.contribution == "human"
     assert uploaded.comparisons[0]["old_page_id"] == ai_page.pk
     assert chat.comparisons[0]["old_page_id"] == human_page.pk
+
+
+@pytest.mark.parametrize("model_id", [None, 1])
+def test_equal_score_limit_preserves_page_order_and_unavailable_evidence(wiki_factory, model_id):
+    from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
+    from apps.opspilot.services.wiki.wiki_budget_service import LLMCallBudget
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="主机告警规则", body="旧规则")
+    kb.refresh_from_db()
+    result = route_material_conflicts(
+        kb.active_generation_id,
+        [{"title": page.title, "body": f"新规则 {index}"} for index in range(23)],
+        base_generation_id=kb.active_generation_id,
+        llm_model_id=model_id,
+        budget=LLMCallBudget(max_calls=1, max_total_tokens=120, scope="wiki_material:test"),
+        invoke_llm=lambda *_args, **_kwargs: pytest.fail("没有可用比较预算"),
+    )
+
+    assert result.compact_candidate_count == 20
+    assert result.llm_called is False
+    assert result.unresolved_incoming_indexes == tuple(range(20))
+    assert list(result.comparisons) == list(range(20))
+    assert {item["old_page_id"] for item in result.comparisons.values()} == {page.pk}
+    if model_id is None:
+        assert result.overflow_count == 3
+        assert result.evidence_page_ids == (page.pk,)
+        assert result.old_evidence_tokens > 0
+    else:
+        assert result.overflow_count == 23
+        assert result.evidence_page_ids == ()
+        assert result.old_evidence_tokens == 0

@@ -34,6 +34,12 @@ uv run pytest -k "test_ecod" -x                                  # 按模式匹�
 uv run pytest -s -v                                              # 显示标准输出 + 详细模式
 ```
 
+### 训练入口与构建
+
+六个服务共用 `algorithms/training_runtime`。在仓库内运行入口，保留相对软链接。各服务持有自己的 CLI、默认数据集、文案和 `train.json`。训练入口回归统一从仓库根目录运行 `pytest algorithms/tests`。
+镜像继续以单个服务为上下文。使用服务的 Makefile 发布。仅构建本地镜像时，从该服务目录执行
+`docker build --build-context training_runtime=../training_runtime -f support-files/release/Dockerfile .`，需要支持命名上下文的 BuildKit。
+
 ### 使用训练脚本
 
 ```bash

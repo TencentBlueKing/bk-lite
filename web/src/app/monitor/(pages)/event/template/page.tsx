@@ -1,8 +1,10 @@
 'use client';
+
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
 import './register-template-pilot';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Checkbox, Dropdown, Form, Input, message, Modal, Tag, Tooltip, Upload } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import { Alert, Button, Checkbox, Dropdown, Form, Input, message, Modal, Tag, Tooltip, Upload } from 'antd';
+import StandardEmptyState from '@/components/standard-empty-state';
 import SearchActionBar from '@/components/search-action-bar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import SourceOriginBadge from '@/components/source-origin-badge';
@@ -21,6 +23,7 @@ import { TreeItem, TableDataItem, ObjectItem } from '@/app/monitor/types';
 import { findLabelById, getIconByObjectName } from '@/app/monitor/utils/common';
 import { OBJECT_DEFAULT_ICON } from '@/app/monitor/constants';
 import { useSearchParams, useRouter } from 'next/navigation';
+import { useTranslation } from '@/utils/i18n';
 import TreeSelector from '@/app/monitor/components/treeSelector';
 import { useMonitorObjectQuery } from '@/app/monitor/hooks/useMonitorObjectQuery';
 import {
@@ -28,7 +31,7 @@ import {
   resolveMonitorObjectTreeKey
 } from '@/app/monitor/utils/monitorObjectQuery';
 import { buildMonitorObjectSidebarTree } from '@/app/monitor/utils/monitorObject';
-import ResizableSidebar from '@/app/monitor/components/resizableSidebar';
+import ResizableSidebar from '@/components/resizable-sidebar';
 import { cloneDeep } from 'lodash';
 import BulkApplyModal from './bulkApplyModal';
 import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUtils';
@@ -61,11 +64,14 @@ const Template: React.FC = () => {
   } = useEventApi();
   const searchParams = useSearchParams();
   const router = useRouter();
+  const { t } = useTranslation();
   const { syncObjectId } = useMonitorObjectQuery();
   const templateAbortControllerRef = useRef<AbortController | null>(null);
   const templateRequestIdRef = useRef<number>(0);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
+  const [listLoadError, setListLoadError] = useState(false);
   const [treeLoading, setTreeLoading] = useState<boolean>(false);
+  const [treeLoadError, setTreeLoadError] = useState(false);
   const [treeData, setTreeData] = useState<TreeItem[]>([]);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [defaultSelectObj, setDefaultSelectObj] = useState<React.Key>('');
@@ -74,6 +80,7 @@ const Template: React.FC = () => {
   const [selectedTemplateKeys, setSelectedTemplateKeys] = useState<string[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [searchKeyword, setSearchKeyword] = useState('');
+  const [appliedSearchKeyword, setAppliedSearchKeyword] = useState('');
   const [bulkModalVisible, setBulkModalVisible] = useState(false);
   const [importing, setImporting] = useState(false);
   const [batchOperating, setBatchOperating] = useState(false);
@@ -82,7 +89,7 @@ const Template: React.FC = () => {
   const [cloneForm] = Form.useForm<{ name: string; description?: string }>();
 
   const filteredTableData = useMemo(() => {
-    const keyword = searchKeyword.trim().toLowerCase();
+    const keyword = appliedSearchKeyword.trim().toLowerCase();
     if (!keyword) return tableData;
     return tableData.filter((item) => {
       const content = [
@@ -98,7 +105,7 @@ const Template: React.FC = () => {
         .toLowerCase();
       return content.includes(keyword);
     });
-  }, [tableData, searchKeyword]);
+  }, [tableData, appliedSearchKeyword]);
 
   const templateGroups = useMemo(
     () => groupPolicyTemplates(filteredTableData, selectedTemplateKeys),
@@ -156,6 +163,7 @@ const Template: React.FC = () => {
     setSelectedTemplateKeys(clearTemplateSelection());
     setCollapsedGroups(new Set());
     setSearchKeyword('');
+    setAppliedSearchKeyword('');
   };
 
   const toggleGroupCollapsed = (groupName: string) => {
@@ -177,6 +185,7 @@ const Template: React.FC = () => {
     const currentRequestId = ++templateRequestIdRef.current;
     try {
       setTableLoading(true);
+      setListLoadError(false);
       const monitorName = findLabelById(treeData, objectId as string);
       const params = {
         monitor_object_name: monitorName
@@ -195,6 +204,11 @@ const Template: React.FC = () => {
       setTableData(list);
       setSelectedTemplateKeys(clearTemplateSelection());
       setCollapsedGroups(new Set());
+    } catch (error) {
+      if (currentRequestId !== templateRequestIdRef.current) return;
+      if ((error as { name?: string })?.name === 'AbortError') return;
+      setListLoadError(true);
+      setTableData([]);
     } finally {
       if (currentRequestId === templateRequestIdRef.current) {
         setTableLoading(false);
@@ -204,6 +218,7 @@ const Template: React.FC = () => {
 
   const getObjects = async () => {
     setTreeLoading(true);
+    setTreeLoadError(false);
     Promise.all([getMonitorObject(), getTemplateObjects()])
       .then((res) => {
         const monitorObjects = (res[0] || []).filter((item: ObjectItem) =>
@@ -224,6 +239,11 @@ const Template: React.FC = () => {
           )
         );
         setTreeData(_treeData);
+      })
+      .catch(() => {
+        setTreeLoadError(true);
+        setObjects([]);
+        setTreeData([]);
       })
       .finally(() => {
         setTreeLoading(false);
@@ -292,12 +312,7 @@ const Template: React.FC = () => {
     try {
       setBatchOperating(true);
       const blob = await exportPolicyTemplates(selectedTemplateKeys);
-      const url = URL.createObjectURL(blob as Blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = 'monitor-policy-templates.zip';
-      link.click();
-      URL.revokeObjectURL(url);
+      triggerDetachedBlobDownload(blob as Blob, 'monitor-policy-templates.zip');
     } finally {
       setBatchOperating(false);
     }
@@ -485,11 +500,16 @@ const Template: React.FC = () => {
 
       <div className={templateStyle.table}>
         <SearchActionBar
+          layout="split"
           searchProps={{
             allowClear: true,
-            placeholder: '搜索模版名称、指标或描述',
+            placeholder: t('monitor.events.searchTemplateKeyword'),
             value: searchKeyword,
             onChange: (event) => setSearchKeyword(event.target.value),
+            onSearch: (value) => {
+              setSearchKeyword(value);
+              setAppliedSearchKeyword(value);
+            },
           }}
           actions={(
             <div className="flex items-center gap-2">
@@ -530,9 +550,35 @@ const Template: React.FC = () => {
           )}
         />
 
-        {tableLoading && !templateGroups.length ? (
+        {treeLoadError ? (
+          <Alert
+            type="error"
+            showIcon
+            message={t('common.loadFailed')}
+            action={(
+              <Button size="small" onClick={() => void getObjects()}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : tableLoading && !templateGroups.length ? (
           <CardGridSkeleton className="grid-cols-1 sm:grid-cols-2 lg:grid-cols-3" />
-        ) : templateGroups.length ? (
+        ) : (
+          <>
+        {listLoadError ? (
+          <Alert
+            className="mb-3"
+            type="error"
+            showIcon
+            message={t('common.loadListFailed')}
+            action={(
+              <Button size="small" onClick={() => objectId && void getAssetInsts(objectId)}>
+                {t('common.retry')}
+              </Button>
+            )}
+          />
+        ) : null}
+        {listLoadError && !templateGroups.length ? null : templateGroups.length ? (
           <div className={templateStyle.groupList}>
               {templateGroups.map((group) => {
                 const allChecked =
@@ -597,7 +643,9 @@ const Template: React.FC = () => {
               })}
           </div>
         ) : (
-          <CompactEmptyState description="暂无策略模版" />
+          <StandardEmptyState fill description="暂无策略模版" />
+        )}
+          </>
         )}
 
         {selectedTemplates.length > 0 && (

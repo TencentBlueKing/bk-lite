@@ -20,7 +20,7 @@ from apps.mlops.tests.test_views_actions_param import (
     _runs_frame,
     _view_module,
 )
-from apps.mlops.utils.webhook_client import WebhookConnectionError, WebhookError, WebhookTimeoutError
+from apps.mlops.utils.webhook_client import WebhookClient, WebhookConnectionError, WebhookError, WebhookTimeoutError
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 
@@ -38,7 +38,6 @@ def test_metrics_list_generic_exception_returns_500(monkeypatch, superuser, suff
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_metrics=Mock(side_effect=RuntimeError("mlflow down")),
@@ -57,7 +56,6 @@ def test_delete_run_generic_exception_returns_500(monkeypatch, superuser, suffix
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1", "status": "FINISHED"}]),
         delete_run=Mock(side_effect=RuntimeError("cannot delete")),
@@ -79,13 +77,13 @@ def test_serving_remove_timeout_and_connection_errors(monkeypatch, superuser, su
         pytest.skip(f"{suffix} serving has no remove action")
     view = vs.as_view({"post": "remove"})
 
-    monkeypatch.setattr(mod.WebhookClient, "remove", staticmethod(Mock(side_effect=WebhookTimeoutError("timed out"))))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(Mock(side_effect=WebhookTimeoutError("timed out"))))
     resp = _call(view, factory.post(f"/{suffix}_servings/x/remove/"), superuser, pk=serving.id)
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert resp.data["error"] == "Request to the webhookd service timed out. Please check whether the service is running"
 
     monkeypatch.setattr(
-        mod.WebhookClient,
+        WebhookClient,
         "remove",
         staticmethod(Mock(side_effect=WebhookConnectionError("conn refused"))),
     )
@@ -93,7 +91,7 @@ def test_serving_remove_timeout_and_connection_errors(monkeypatch, superuser, su
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert resp.data["error"] == "Unable to connect to the webhookd service"
 
-    monkeypatch.setattr(mod.WebhookClient, "remove", staticmethod(Mock(side_effect=WebhookError("other", code="X"))))
+    monkeypatch.setattr(WebhookClient, "remove", staticmethod(Mock(side_effect=WebhookError("other", code="X"))))
     resp = _call(view, factory.post(f"/{suffix}_servings/x/remove/"), superuser, pk=serving.id)
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
     assert resp.data["error"] == "Request to the webhookd service failed"
@@ -105,7 +103,6 @@ def test_runs_data_list_generic_exception_returns_500(monkeypatch, superuser, su
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=Mock(side_effect=RuntimeError("mlflow down")),
     )
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_run_data_list"})
@@ -120,7 +117,6 @@ def test_run_params_generic_exception_returns_500(monkeypatch, superuser, suffix
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_info=Mock(side_effect=RuntimeError("params down")),
@@ -135,7 +131,7 @@ def test_run_params_generic_exception_returns_500(monkeypatch, superuser, suffix
 def test_model_versions_generic_exception_returns_500(monkeypatch, superuser, suffix, prefix, model_module, basename):
     tj = _make_train_job(model_module, basename)
     mod = _view_module(suffix)
-    _patch_mlflow(monkeypatch, suffix, get_model_versions=Mock(side_effect=RuntimeError("registry down")))
+    _patch_mlflow(monkeypatch, get_model_versions=Mock(side_effect=RuntimeError("registry down")))
     view = getattr(mod, f"{basename}TrainJobViewSet").as_view({"get": "get_model_versions"})
     resp = _call(view, factory.get(f"/{suffix}_train_jobs/x/model_versions/"), superuser, pk=tj.id)
     assert resp.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -148,7 +144,6 @@ def test_download_model_generic_exception_returns_500(monkeypatch, superuser, su
     mod = _view_module(suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: _runs_frame([{"run_id": "run-1"}]),
         get_run_info=Mock(side_effect=RuntimeError("artifact down")),
@@ -169,14 +164,14 @@ def test_serving_retrieve_missing_status_and_webhook_error(monkeypatch, superuse
     vs = getattr(mod, f"{basename}ServingViewSet")
     view = vs.as_view({"get": "retrieve"})
 
-    monkeypatch.setattr(mod.WebhookClient, "get_status", staticmethod(lambda ids: []))
+    monkeypatch.setattr(WebhookClient, "get_status", staticmethod(lambda ids: []))
     missing = _call(view, factory.get(f"/{suffix}_servings/x/"), superuser, pk=serving.id)
     assert missing.status_code == status.HTTP_200_OK
     assert missing.data["container_info"]["state"] == "unknown"
     assert missing.data["container_info"]["message"] == "webhookd did not return container status"
 
     monkeypatch.setattr(
-        mod.WebhookClient,
+        WebhookClient,
         "get_status",
         staticmethod(Mock(side_effect=WebhookError("status down"))),
     )
@@ -194,7 +189,7 @@ def test_serving_list_missing_container_marks_unknown(monkeypatch, superuser, su
     _allow_team_one(monkeypatch)
     serving = _make_serving(model_module, basename, container_info={"state": "cached"})
     mod = _view_module(suffix)
-    monkeypatch.setattr(mod.WebhookClient, "get_status", staticmethod(lambda ids: []))
+    monkeypatch.setattr(WebhookClient, "get_status", staticmethod(lambda ids: []))
     view = getattr(mod, f"{basename}ServingViewSet").as_view({"get": "list"})
     resp = _call(view, factory.get(f"/{suffix}_servings/"), superuser)
     assert resp.status_code == status.HTTP_200_OK

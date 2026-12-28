@@ -1,13 +1,9 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { Form, Switch, Button, Select } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import {
-  StrategyFields,
-  ChannelItem,
-  CardItem
-} from '@/app/monitor/types/event';
+import { StrategyFields, ChannelItem } from '@/app/monitor/types/event';
 import { UserItem } from '@/app/monitor/types';
-import SelectCard from './selectCard';
+import ChannelSelect from '../../channelSelect';
 import { formatUserName } from '@/utils/userDisplay';
 import {
   seedNoticeUsersFromHandlers,
@@ -19,30 +15,6 @@ import {
 } from './alertDurationFields';
 
 const { Option } = Select;
-
-const getChannelIcon = (channelType: string): string => {
-  const iconMap: Record<string, string> = {
-    email: 'youjian',
-    enterprise_wechat_bot: 'qiwei2',
-    feishu_bot: 'feishu',
-    dingtalk_bot: 'dingding',
-    custom_webhook: 'webhook',
-    nats: 'dongzuo1'
-  };
-  return iconMap[channelType] || 'jiqiren3';
-};
-
-const getChannelTypeKey = (channelType: string): string => {
-  const keyMap: Record<string, string> = {
-    email: 'monitor.events.channelTypeEmail',
-    enterprise_wechat_bot: 'monitor.events.channelTypeWechatBot',
-    feishu_bot: 'monitor.events.channelTypeFeishuBot',
-    dingtalk_bot: 'monitor.events.channelTypeDingtalkBot',
-    custom_webhook: 'monitor.events.channelTypeCustomWebhook',
-    nats: 'monitor.events.channelTypeNats'
-  };
-  return keyMap[channelType] || '';
-};
 
 interface NotificationFormProps {
   channelList: ChannelItem[];
@@ -95,18 +67,33 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
     }
   };
 
-  const channelCardData: CardItem[] = useMemo(() => {
-    return channelList.map((item) => {
-      const tagKey = getChannelTypeKey(item.channel_type);
-      return {
-        icon: getChannelIcon(item.channel_type),
-        title: item.name,
-        tag: tagKey ? t(tagKey) : item.channel_type,
-        description: item.description,
-        value: item.id
-      };
-    });
-  }, [channelList, t]);
+  const renderUserSelect = (placeholder: string) => (
+    <Select
+      style={{ width: '100%' }}
+      showSearch
+      allowClear
+      mode="multiple"
+      maxTagCount="responsive"
+      placeholder={placeholder}
+      virtual
+      filterOption={(input, option) => {
+        const user = userList.find((item) => item.id === option?.value);
+        if (!user) return false;
+        const searchText = input.toLowerCase();
+        return (
+          user.display_name?.toLowerCase().includes(searchText) ||
+          user.username.toLowerCase().includes(searchText)
+        );
+      }}
+      optionLabelProp="label"
+    >
+      {userList.map((item) => (
+        <Option value={item.id} key={item.id} label={formatUserName(item)}>
+          {formatUserName(item)}
+        </Option>
+      ))}
+    </Select>
+  );
 
   return (
     <>
@@ -121,31 +108,7 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
           </span>
         }
       >
-        <Select
-          style={{ width: '100%' }}
-          showSearch
-          allowClear
-          mode="multiple"
-          maxTagCount="responsive"
-          placeholder={t('monitor.events.handler')}
-          virtual
-          filterOption={(input, option) => {
-            const user = userList.find((u) => u.id === option?.value);
-            if (!user) return false;
-            const searchText = input.toLowerCase();
-            return (
-              user.display_name?.toLowerCase().includes(searchText) ||
-              user.username.toLowerCase().includes(searchText)
-            );
-          }}
-          optionLabelProp="label"
-        >
-          {userList.map((item) => (
-            <Option value={item.id} key={item.id} label={formatUserName(item)}>
-              {formatUserName(item)}
-            </Option>
-          ))}
-        </Select>
+        {renderUserSelect(t('monitor.events.handler'))}
       </Form.Item>
       <Form.Item<StrategyFields>
         label={
@@ -185,8 +148,8 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
                 ]}
               >
                 {channelList.length ? (
-                  <SelectCard
-                    data={channelCardData}
+                  <ChannelSelect
+                    channels={channelList}
                     onChange={handleChannelChange}
                   />
                 ) : (
@@ -233,39 +196,7 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
                         }
                       ]}
                     >
-                      <Select
-                        style={{ width: '100%' }}
-                        showSearch
-                        allowClear
-                        mode="multiple"
-                        maxTagCount="responsive"
-                        placeholder={t('monitor.events.notifier')}
-                        virtual
-                        filterOption={(input, option) => {
-                          const user = userList.find(
-                            (u) => u.id === option?.value
-                          );
-                          if (!user) return false;
-                          const searchText = input.toLowerCase();
-                          return (
-                            user.display_name
-                              ?.toLowerCase()
-                              .includes(searchText) ||
-                            user.username.toLowerCase().includes(searchText)
-                          );
-                        }}
-                        optionLabelProp="label"
-                      >
-                        {userList.map((item) => (
-                          <Option
-                            value={item.id}
-                            key={item.id}
-                            label={formatUserName(item)}
-                          >
-                            {formatUserName(item)}
-                          </Option>
-                        ))}
-                      </Select>
+                      {renderUserSelect(t('monitor.events.notifier'))}
                     </Form.Item>
                   );
                 }}

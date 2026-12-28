@@ -28,6 +28,20 @@ def encode_collected_tag(key, value):
     return f"{encode_token(key_text)}:{encode_token(value_text)}"
 
 
+def normalize_collected_tags(pairs):
+    """按编码后的标签去重，保留首次出现顺序，只把无效和超限的项计入告警。"""
+    unique = {}
+    skipped = 0
+    for key, value in pairs:
+        item = encode_collected_tag(key, value)
+        if item:
+            unique[item] = None
+        else:
+            skipped += 1
+    truncated = max(0, len(unique) - COLLECTED_TAG_MAX_PAIRS)
+    return list(unique)[:COLLECTED_TAG_MAX_PAIRS], skipped, truncated
+
+
 def convert_to_prometheus_format(data):
     """
     将采集信息转换为Prometheus兼容的文本格式

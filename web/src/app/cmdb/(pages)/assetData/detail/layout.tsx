@@ -53,7 +53,7 @@ const LayoutContent: React.FC<{ children: React.ReactNode }> = ({ children }) =>
         />
       </div>
       <div className="min-w-0">
-        <EllipsisWithTooltip text={modelName} className="mb-0.5 block w-full overflow-hidden text-ellipsis whitespace-nowrap break-all text-base font-semibold text-[var(--color-text-1)]" />
+        <EllipsisWithTooltip text={modelName} className="mb-0.5 block w-full overflow-hidden text-ellipsis whitespace-nowrap break-all text-[14.5px] font-semibold text-[var(--color-text-1)]" />
         <EllipsisWithTooltip text={instName} className="block w-full overflow-hidden text-ellipsis whitespace-nowrap break-all text-xs text-[var(--color-text-3)]" />
       </div>
       <Tooltip title={followed ? t('AssetSearch.unfollow') : t('AssetSearch.follow')}>

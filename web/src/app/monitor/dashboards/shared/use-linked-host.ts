@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useMonitorApi from '@/app/monitor/api';
 import {
   fetchDashboardInstancePages,
@@ -92,26 +93,22 @@ export function useLinkedHost(nodeId: string, ip: string, enabled: boolean) {
     });
   }, [aligned, emptyLink, key]);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!enabled || (!trimmedNodeId && !trimmedIp)) return undefined;
-    let active = true;
     const load = async () => {
       try {
         const hosts = await readLinkedHostCatalog(getMonitorObject, getInstanceList);
-        if (!active) return;
+        if (!isCurrent()) return;
         setSnapshot({
           key,
           host: matchLinkedHost({ nodeId: trimmedNodeId, ip: trimmedIp }, hosts),
           phase: 'ready'
         });
       } catch {
-        if (active) setSnapshot({ key, host: null, phase: 'ready' });
+        if (isCurrent()) setSnapshot({ key, host: null, phase: 'ready' });
       }
     };
     load();
-    return () => {
-      active = false;
-    };
   }, [enabled, getInstanceList, getMonitorObject, key, trimmedIp, trimmedNodeId]);
 
   const pending = enabled && phase === 'loading';
@@ -128,19 +125,11 @@ export function useLinkedHostCatalog(enabled: boolean) {
   const { getMonitorObject, getInstanceList } = useMonitorApi();
   const [hosts, setHosts] = useState<readonly LinkedHostCandidate[] | null>(null);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!enabled) return undefined;
-    let active = true;
     readLinkedHostCatalog(getMonitorObject, getInstanceList)
-      .then((rows) => {
-        if (active) setHosts(rows);
-      })
-      .catch(() => {
-        if (active) setHosts([]);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((rows) => { setHosts(rows); }))
+      .catch(guard(() => { setHosts([]); }));
   }, [enabled, getInstanceList, getMonitorObject]);
 
   return enabled ? hosts : null;

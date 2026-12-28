@@ -1,8 +1,9 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
-import { Input, Button, Table, Tag } from 'antd';
-import { SearchOutlined } from '@ant-design/icons';
+import { Button, Table, Tag } from 'antd';
+import KeywordSearch from '@/components/keyword-search';
 import { useTranslation } from '@/utils/i18n';
 
 const fullData = [
@@ -25,16 +26,10 @@ const FullCollection: React.FC = () => {
   const { t } = useTranslation();
   const fullColumns = [
     { title: t('Collection.taskName'), dataIndex: 'name', key: 'name' },
-    {
-      title: t('Collection.executeStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    tableColumn('status', t('Collection.executeStatus'), {
       render: (text: string) => <Tag color="processing">{text}</Tag>,
-    },
-    {
-      title: t('Collection.collectSummary'),
-      dataIndex: 'summary',
-      key: 'summary',
+    }),
+    tableColumn('summary', t('Collection.collectSummary'), {
       render: (summaries: { count: number; type: string; color: string }[]) => (
         <div className="flex gap-2">
           {summaries.map((item, index) => (
@@ -44,7 +39,7 @@ const FullCollection: React.FC = () => {
           ))}
         </div>
       ),
-    },
+    }),
     { title: t('Collection.creator'), dataIndex: 'creator', key: 'creator' },
     { title: t('Collection.executeTime'), dataIndex: 'executeTime', key: 'executeTime' },
     {
@@ -69,19 +64,20 @@ const FullCollection: React.FC = () => {
     },
   ];
   return (
-    <div className="flex flex-1 overflow-hidden">
-      <div className="flex-1 p-6 flex flex-col overflow-hidden">
-        <div className="mb-4 flex justify-between items-center flex-shrink-0">
-          <Input
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+        <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-x-4">
+          <KeywordSearch
             placeholder={t('Collection.inputTaskPlaceholder')}
-            prefix={<SearchOutlined className="text-[var(--color-text-4)]" />}
-            className="max-w-md"
+            aria-label={t('Collection.inputTaskPlaceholder')}
+            className="w-60"
+            allowClear
           />
           <Button type="primary" className="!rounded-button whitespace-nowrap">
             {t('Collection.addTaskTitle')}
           </Button>
         </div>
-        <div className="rounded-lg shadow-sm flex-1 overflow-auto">
+        <div className="flex-1 overflow-auto">
           <Table
             columns={fullColumns}
             dataSource={fullData}
