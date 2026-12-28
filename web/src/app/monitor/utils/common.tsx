@@ -34,13 +34,15 @@ export const isStringArray = isJsonArray;
 export const { findGroupNameById, showGroupName, transformTreeData } = organizationTree;
 export const getRecentTimeRange = resolveRecentTimeRange;
 
-// EE 端运行时注入的 BRANDS:由 web/scripts/prepare-enterprise.mjs 生成
-// /public/__enterprise-brands.js 由 next layout.tsx 的 defer script 加载后挂到这里。
-// 类型契约:每条 brand 的 match/label/icon 字段与下方 BRANDS 项同型。
+interface MonitorBrand {
+  match: RegExp;
+  label: string;
+  icon?: string;
+}
+
 declare global {
-   
   interface Window {
-    __ENTERPRISE_BRANDS?: Array<{ match: RegExp; label: string; icon?: string }>;
+    __ENTERPRISE_BRANDS?: MonitorBrand[];
   }
 }
 
@@ -540,7 +542,7 @@ export const getIconByObjectName = (objectName = '', objects: ObjectItem[]) => {
 
 // 品牌专属采集模板/实例（如思科交换机）的品牌识别：按名称匹配 → 提供品牌标签（及可选 logo 图标）。
 // icon 可选：未提供时集成卡片回退到监控对象默认图标，仪表盘头部仍展示品牌文字标签。
-const BRANDS: { match: RegExp; label: string; icon?: string }[] = [
+const BRANDS: MonitorBrand[] = [
   { match: /ciscosb|cisco\s*small\s*business/i, label: 'Cisco Small Business', icon: 'mm-ciscosb_ciscosb' },
   { match: /cisco_waas|cisco\s*waas|cisco\s*wave/i, label: 'Cisco WAAS / WAVE', icon: 'mm-cisco_思科' },
   { match: /^(?!.*san_cisco).*cisco/i, label: 'Cisco', icon: 'mm-cisco_思科' },
@@ -884,36 +886,21 @@ const BRANDS: { match: RegExp; label: string; icon?: string }[] = [
   { match: /riverbed|steelhead/i, label: 'Riverbed SteelHead' }
 ];
 
-// 失败降级:window undefined / __ENTERPRISE_BRANDS 缺失 → 返回 [],等价走纯 CE BRANDS。
-const getEnterpriseBrands = (): Array<{ match: RegExp; label: string; icon?: string }> => {
-  if (typeof window !== 'undefined' && Array.isArray(window.__ENTERPRISE_BRANDS)) {
-    return window.__ENTERPRISE_BRANDS;
+// 企业品牌表可能在首次查询后才注入或被替换，只缓存静态社区表的匹配结果。
+const communityBrandCache = new Map<string, MonitorBrand | undefined>();
+
+const findBrand = (name: string): MonitorBrand | undefined => {
+  if (!communityBrandCache.has(name)) {
+    communityBrandCache.set(name, BRANDS.find((brand) => brand.match.test(name)));
   }
-  return [];
+  const communityBrand = communityBrandCache.get(name);
+  if (communityBrand || typeof window === 'undefined') {
+    return communityBrand;
+  }
+  const brands = window.__ENTERPRISE_BRANDS;
+  return Array.isArray(brands) ? brands.find((brand) => brand.match.test(name)) : undefined;
 };
 
-const brandIconCache = new Map<string, string | undefined>();
-const brandLabelCache = new Map<string, string | undefined>();
+export const getPluginBrandIcon = (pluginName = ''): string | undefined => findBrand(pluginName)?.icon;
 
-// 按插件名取品牌 logo 图标;命中 CE BRANDS 或运行时注入的 EE __ENTERPRISE_BRANDS 任一即返回。
-// 失败降级:都未命中 → undefined,调用方回退到监控对象 icon。
-export const getPluginBrandIcon = (pluginName = ''): string | undefined => {
-  if (brandIconCache.has(pluginName)) {
-    return brandIconCache.get(pluginName);
-  }
-  const all = [...BRANDS, ...getEnterpriseBrands()];
-  const icon = all.find((brand) => brand.match.test(pluginName))?.icon;
-  brandIconCache.set(pluginName, icon);
-  return icon;
-};
-
-// 按名称(实例名/插件名)取品牌标签,用于仪表盘头部标识;同 getPluginBrandIcon 拼接策略。
-export const getBrandLabel = (text = ''): string | undefined => {
-  if (brandLabelCache.has(text)) {
-    return brandLabelCache.get(text);
-  }
-  const all = [...BRANDS, ...getEnterpriseBrands()];
-  const label = all.find((brand) => brand.match.test(text))?.label;
-  brandLabelCache.set(text, label);
-  return label;
-};
+export const getBrandLabel = (text = ''): string | undefined => findBrand(text)?.label;
