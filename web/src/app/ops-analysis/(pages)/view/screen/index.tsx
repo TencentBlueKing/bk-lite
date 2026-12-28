@@ -1081,6 +1081,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     playbackMode,
     editMode,
     screenId: selectedScreen?.data_id as string | number | undefined,
+    selectedScreenPermissions: selectedScreen?.permissions,
     viewSets: savedViewSets,
     draftViewSets,
     filters: queryState.definitions,
@@ -1107,6 +1108,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     return registerToolResultHandler(SCREEN_APPLY_TOOL, (result) => {
       if (!claimToolCall(appliedScreenToolCallsRef.current, result.toolCallId)) return;
       const current = screenAiRef.current;
+      if (!hasInstanceOperate(current.selectedScreenPermissions)) return;
       const locked = Boolean(current.shareMode || current.playbackMode);
       const presentation = presentAnalysisTurn(result.content, { locked, surface: "screen" });
       const action = readScreenApplyAction(result.content);

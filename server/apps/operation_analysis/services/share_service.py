@@ -121,17 +121,6 @@ def can_view_canvas(*, user, resource, resource_type, space_id):
     return viewset_cls().get_has_permission(user, resource, space_id, is_check=True)
 
 
-def can_operate_canvas(*, user, resource, resource_type, space_id):
-    if not can_view_canvas(user=user, resource=resource, resource_type=resource_type, space_id=space_id):
-        return False
-    if getattr(user, "is_superuser", False) or getattr(resource, "is_build_in", False):
-        return True
-    viewset_cls = _canvas_viewset(resource_type)
-    if viewset_cls is None:
-        return False
-    return viewset_cls().get_has_permission(user, resource, space_id, is_check=False)
-
-
 def can_view_dashboard(*, user, dashboard, space_id):
     return can_view_canvas(
         user=user,

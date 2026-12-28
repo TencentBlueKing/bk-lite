@@ -33,13 +33,24 @@ const props = {
 
 describe('CanvasToolbar', () => {
   it('uses report edit permission independently of dashboard selection', () => {
-    const { rerender } = render(<CanvasToolbar {...props} kind="report" canEnterEdit />);
-    const edit = () => screen.getByLabelText<HTMLButtonElement>('common.edit');
+    const selected = {
+      id: '1',
+      name: 'report',
+      type: 'report' as const,
+      data_id: '1',
+      permissions: ['View', 'Operate'],
+    };
+    const { rerender } = render(
+      <CanvasToolbar {...props} kind="report" canEnterEdit selected={selected} />,
+    );
+    const edit = () => screen.getByRole('button', { name: 'common.edit' }) as HTMLButtonElement;
     expect(edit().disabled).toBe(false);
-    rerender(<CanvasToolbar {...props} kind="report" canEnterEdit={false} />);
+    rerender(
+      <CanvasToolbar {...props} kind="report" canEnterEdit={false} selected={selected} />,
+    );
     expect(edit().disabled).toBe(true);
     rerender(<CanvasToolbar {...props} kind="dashboard" onOpenAddGroup={vi.fn()} />);
-    expect(edit().disabled).toBe(true);
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
   });
 
   it('keeps group and history controls exclusive to dashboards', () => {
@@ -73,7 +84,7 @@ describe('CanvasToolbar', () => {
       />,
     );
     expect(screen.getByRole('img', { name: 'share-alt' })).toBeTruthy();
-    expect(screen.queryByLabelText('common.edit')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'common.edit' })).toBeNull();
   });
 
   it('exposes only refresh and fullscreen in a shared view even if editing is set', () => {

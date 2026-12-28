@@ -2,6 +2,7 @@ from django.db import transaction
 from django.db.models import Count, ProtectedError, Q
 from rest_framework import status
 from rest_framework.decorators import action
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
@@ -105,7 +106,20 @@ class DataConnectionViewSet(AuthViewSet):
     def references(self, request, *args, **kwargs):
         instance = self.get_object()
         current_team = self._parse_current_team_cookie(request)
-        if current_team not in (instance.groups or []):
+        include_children = request.COOKIES.get("include_children", "0") == "1"
+        if not self.get_has_permission(
+            request.user,
+            instance,
+            current_team,
+            is_check=True,
+            include_children=include_children,
+        ):
+            return drf_detail(oa_message("messages.connection_view_denied", "无权查看当前数据连接"), status=status.HTTP_403_FORBIDDEN)
+        from apps.operation_analysis.services.data_permission import require_datasource_view
+
+        try:
+            require_datasource_view(request, instance)
+        except PermissionDenied:
             return drf_detail(oa_message("messages.connection_view_denied", "无权查看当前数据连接"), status=status.HTTP_403_FORBIDDEN)
         queryset = visible_connection_references(instance, current_team)[:REFERENCE_SUMMARY_LIMIT]
         return Response(DataConnectionReferenceSerializer(queryset, many=True).data)

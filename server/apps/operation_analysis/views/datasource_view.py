@@ -308,7 +308,7 @@ def _draft_inline_connection_config(instance, request_data):
     return merge_redacted_config(instance.connection_config or {}, connection_config)
 
 
-def _connection_config_for_instance(instance, request_data=None, current_team=None):
+def _connection_config_for_instance(instance, request_data=None, current_team=None, request=None):
     request_data = request_data if isinstance(request_data, dict) else {}
     has_connection_field = "connection" in request_data or "connection_id" in request_data
     requested_connection = request_data.get("connection") or request_data.get("connection_id")
@@ -321,6 +321,7 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
             request_data,
             current_team=current_team,
             groups=groups,
+            request=request,
         )
 
     if has_connection_field:
@@ -332,6 +333,13 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
         if isinstance(overrides, dict):
             instance.connection_overrides = overrides
         try:
+            if request is not None and getattr(instance, "connection", None) is not None:
+                from apps.operation_analysis.services.data_permission import require_datasource_view
+
+                try:
+                    require_datasource_view(request, instance.connection)
+                except PermissionDenied as exc:
+                    raise ConnectionResolveError(str(exc.detail), code="connection_denied", status_code=403) from exc
             return resolve_datasource_connection(instance, current_team=current_team)
         finally:
             instance.connection_overrides = original_overrides
@@ -342,7 +350,7 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
     return instance.connection_config or {}
 
 
-def _resolve_preview_connection_config(request_data, *, current_team=None, groups=None):
+def _resolve_preview_connection_config(request_data, *, current_team=None, groups=None, request=None):
     """未保存预览：支持 connection id + overrides，与已保存路径语义对齐。"""
     request_data = request_data if isinstance(request_data, dict) else {}
     connection_id = request_data.get("connection") or request_data.get("connection_id")
@@ -355,6 +363,14 @@ def _resolve_preview_connection_config(request_data, *, current_team=None, group
         connection = DataConnection.objects.get(pk=connection_id)
     except (DataConnection.DoesNotExist, TypeError, ValueError) as exc:
         raise ConnectionResolveError(oa_message("messages.connection_missing", "数据连接不存在"), code="connection_missing", status_code=400) from exc
+
+    if request is not None:
+        from apps.operation_analysis.services.data_permission import require_datasource_view
+
+        try:
+            require_datasource_view(request, connection)
+        except PermissionDenied as exc:
+            raise ConnectionResolveError(str(exc.detail), code="connection_denied", status_code=403) from exc
 
     source_type = request_data.get("source_type") or connection.connection_type
     stub = DataSourceAPIModel(
@@ -921,6 +937,7 @@ class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
                     request.data if isinstance(request.data, dict) else {},
                     current_team=current_team,
                     groups=groups,
+                    request=request,
                 )
             limit = _normalize_preview_limit(request.data.get("limit"))
             transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
@@ -1008,6 +1025,7 @@ class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
                 instance,
                 request.data if isinstance(request.data, dict) else {},
                 current_team=current_team,
+                request=request,
             )
             query_config = request.data.get("query_config")
             if not isinstance(query_config, dict):
@@ -1053,17 +1071,20 @@ class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
         if not isinstance(groups, list):
             groups = [current_team] if current_team is not None else []
         request_data = request.data if isinstance(request.data, dict) else {}
-        if request_data.get("connection") or request_data.get("connection_id"):
-            connection_config = _resolve_preview_connection_config(
-                request_data,
-                current_team=current_team,
-                groups=groups,
-            )
-        else:
-            connection_config = _normalize_preview_config(request_data.get("connection_config"))
         try:
+            if request_data.get("connection") or request_data.get("connection_id"):
+                connection_config = _resolve_preview_connection_config(
+                    request_data,
+                    current_team=current_team,
+                    groups=groups,
+                    request=request,
+                )
+            else:
+                connection_config = _normalize_preview_config(request_data.get("connection_config"))
             executor = get_preview_executor(source_type)
             executor.test_connection(connection_config)
+        except ConnectionResolveError as exc:
+            return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
         except ConnectorError as exc:
             return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
         except Exception as exc:
@@ -1104,6 +1125,7 @@ class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
                 instance,
                 request.data if isinstance(request.data, dict) else {},
                 current_team=current_team,
+                request=request,
             )
             executor = get_preview_executor(source_type)
             executor.test_connection(connection_config)

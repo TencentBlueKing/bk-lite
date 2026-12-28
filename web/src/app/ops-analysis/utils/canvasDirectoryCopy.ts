@@ -69,12 +69,33 @@ export const buildDirectoryEditPayload = (
 
 export const hasInstanceOperate = (permissions?: string[] | null): boolean => {
   if (!permissions) {
-    return true;
+    return false;
   }
   return permissions.includes('Operate');
 };
 
-const VIEW_ONLY_CANVAS_MENU_KEYS = new Set(['export', 'addToCarousel']);
+export const VIEW_ONLY_CANVAS_MENU_KEYS = new Set(['export', 'addToCarousel']);
+
+export const isViewOnlyCanvasMenu = (item: {
+  type: DirectoryType;
+  is_build_in?: boolean;
+  permissions?: string[];
+}): boolean =>
+  isCanvasType(item.type) && !item.is_build_in && !hasInstanceOperate(item.permissions);
+
+export const filterViewOnlyCanvasMenuKeys = (
+  item: {
+    type: DirectoryType;
+    is_build_in?: boolean;
+    permissions?: string[];
+  },
+  keys: string[],
+): string[] => {
+  if (!isViewOnlyCanvasMenu(item)) {
+    return keys;
+  }
+  return keys.filter((key) => VIEW_ONLY_CANVAS_MENU_KEYS.has(key));
+};
 
 export const getSidebarCanvasMenuKeys = (
   item: {
@@ -96,10 +117,8 @@ export const getSidebarCanvasMenuKeys = (
   } else {
     keys = ['edit', 'delete', 'copy', 'export', 'importUpdate'];
   }
-  if (!item.is_build_in && !hasInstanceOperate(item.permissions)) {
-    return [...keys, 'addToCarousel'].filter((key) =>
-      VIEW_ONLY_CANVAS_MENU_KEYS.has(key),
-    );
+  if (isViewOnlyCanvasMenu(item)) {
+    return filterViewOnlyCanvasMenuKeys(item, [...keys, 'addToCarousel']);
   }
   return keys;
 };

@@ -26,6 +26,7 @@ import {
 
 const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   open,
+  mode,
   currentRow,
   onClose,
   onSuccess,
@@ -36,6 +37,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   const [loading, setLoading] = React.useState(false);
   const [testConnectionLoading, setTestConnectionLoading] = React.useState(false);
   const { selectedGroup } = useUserInfoContext();
+  const readOnly = mode === 'view';
   const {
     createDataConnection,
     updateDataConnection,
@@ -46,7 +48,8 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   const connectionType = (Form.useWatch('connection_type', form) ||
     'mysql') as DataConnectionType;
   const authType = (Form.useWatch('auth_type', form) || 'none') as string;
-  const handleClose = () => guardClose(form.isFieldsTouched(), onClose);
+  const handleClose = () =>
+    readOnly ? onClose() : guardClose(form.isFieldsTouched(), onClose);
 
   useEffect(() => {
     if (!open) return;
@@ -94,6 +97,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   });
 
   const persist = async (payload: Record<string, any>) => {
+    if (readOnly) return;
     if (currentRow) {
       await updateDataConnection(currentRow.id, payload);
       message.success(t('dataConnection.updateSuccess'));
@@ -106,6 +110,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   };
 
   const handleTestConnection = async () => {
+    if (readOnly) return;
     try {
       setTestConnectionLoading(true);
       const fields = connectionType === 'rest_api'
@@ -147,6 +152,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   };
 
   const onFinish = async (values: any) => {
+    if (readOnly) return;
     try {
       setLoading(true);
       const type = values.connection_type as DataConnectionType;
@@ -203,9 +209,11 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
   return (
     <Drawer
       title={
-        currentRow
-          ? `${t('common.edit')}${t('dataConnection.introTitle')} - ${currentRow.name}`
-          : `${t('common.add')}${t('dataConnection.introTitle')}`
+        readOnly && currentRow
+          ? `${t('common.view')}${t('dataConnection.introTitle')} - ${currentRow.name}`
+          : currentRow
+            ? `${t('common.edit')}${t('dataConnection.introTitle')} - ${currentRow.name}`
+            : `${t('common.add')}${t('dataConnection.introTitle')}`
       }
       placement="right"
       width={600}
@@ -215,34 +223,38 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
       destroyOnClose
       footer={
         <div style={{ textAlign: 'right' }}>
-          <Button
-            loading={testConnectionLoading}
-            disabled={loading}
-            onClick={handleTestConnection}
-          >
-            {t('dataSource.testConnection')}
-          </Button>
-          <Button
-            type="primary"
-            loading={loading}
-            disabled={testConnectionLoading}
-            style={{ marginLeft: 8 }}
-            onClick={() => form.submit()}
-          >
-            {t('common.confirm')}
-          </Button>
-          <Button style={{ marginLeft: 8 }} onClick={handleClose}>
-            {t('common.cancel')}
+          {readOnly ? null : (
+            <>
+              <Button
+                loading={testConnectionLoading}
+                disabled={loading}
+                onClick={handleTestConnection}
+              >
+                {t('dataSource.testConnection')}
+              </Button>
+              <Button
+                type="primary"
+                loading={loading}
+                disabled={testConnectionLoading}
+                style={{ marginLeft: 8 }}
+                onClick={() => form.submit()}
+              >
+                {t('common.confirm')}
+              </Button>
+            </>
+          )}
+          <Button style={{ marginLeft: readOnly ? 0 : 8 }} onClick={handleClose}>
+            {readOnly ? t('common.close') : t('common.cancel')}
           </Button>
         </div>
       }
     >
-      <Form form={form} layout="vertical" onFinish={onFinish}>
+      <Form form={form} layout="vertical" onFinish={onFinish} disabled={readOnly}>
         <Form.Item name="name" label={t('dataConnection.name')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
         <Form.Item name="connection_type" label={t('dataConnection.type')} rules={required(t('common.selectMsg'))}>
-          <Radio.Group disabled={!!currentRow}>
+          <Radio.Group disabled={readOnly || !!currentRow}>
             <Radio.Button value="mysql">MySQL</Radio.Button>
             <Radio.Button value="postgresql">PostgreSQL</Radio.Button>
             <Radio.Button value="rest_api">REST API</Radio.Button>
@@ -254,6 +266,7 @@ const OperateModal: React.FC<DataConnectionOperateModalProps> = ({
             placeholder={`${t('common.selectMsg')}${t('common.group')}`}
             multiple={true}
             mode="ownership"
+            disabled={readOnly}
           />
         </Form.Item>
         <Form.Item

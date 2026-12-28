@@ -55,8 +55,8 @@ import {
   collectDirectoryChainGroupIds,
   collectDirectoryExpandKeys,
   filterGroupTreeByAllowedIds,
+  filterViewOnlyCanvasMenuKeys,
   getSidebarCanvasMenuKeys,
-  hasInstanceOperate,
   isBuiltinCanvasGroupEditable,
   isBuiltinDirectory,
   retainAllowedGroupIds,
@@ -765,13 +765,16 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
       if (carouselAction) {
         items.push(carouselAction);
       }
-      if (isCanvasType(item.type) && !item.is_build_in && !hasInstanceOperate(item.permissions)) {
-        return withHomepageActions(
+      const visibleKeys = new Set(
+        filterViewOnlyCanvasMenuKeys(
           item,
-          items.filter((entry) => entry.key === 'export' || entry.key === 'addToCarousel'),
-        );
-      }
-      return withHomepageActions(item, items);
+          items.map((entry) => String(entry.key)),
+        ),
+      );
+      return withHomepageActions(
+        item,
+        items.filter((entry) => visibleKeys.has(String(entry.key))),
+      );
     };
 
     const addToCarouselAction = (item: DirItem): MoreActionsDropdownItem | null => {

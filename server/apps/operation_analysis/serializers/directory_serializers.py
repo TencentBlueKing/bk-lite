@@ -7,13 +7,13 @@ from django.db import transaction
 from rest_framework import serializers, status
 from rest_framework.exceptions import APIException
 
-from apps.core.utils.permission_utils import grant_team_permissions, union_grant_permissions
 from apps.core.utils.serializers import AuthSerializer
 from apps.operation_analysis.constants.canvas_refresh import CANVAS_REFRESH_INTERVAL_MS
 from apps.operation_analysis.constants.import_export import ObjectType
 from apps.operation_analysis.models.models import Architecture, Dashboard, Directory, Report, Screen, Topology
 from apps.operation_analysis.serializers.base_serializers import BaseFormatTimeSerializer
 from apps.operation_analysis.services.builtin_i18n import apply_canvas_representation, apply_directory_representation
+from apps.operation_analysis.services.data_permission import compute_instance_permissions
 from apps.operation_analysis.services.import_export.view_sets import drop_architecture_rectangle_bindings, normalize_canvas_view_sets_for_storage
 from apps.operation_analysis.services.report_view_sets import normalize_report_view_sets
 from apps.operation_analysis.services.user_messages import oa_message
@@ -40,14 +40,14 @@ class GroupsAuthPermissionMixin:
     """运营分析对象用 groups 而不是 team 计算实例 permissions。"""
 
     def get_permissions(self, instance):
-        if getattr(instance, "is_build_in", False):
-            return ["View", "Operate"]
-        team_permissions = grant_team_permissions(self.auth_team, getattr(instance, "groups", None) or [])
-        explicit = self.rule_map.get(instance.id)
-        if explicit is not None:
-            return union_grant_permissions(team_permissions, explicit) or list(explicit)
-        if team_permissions:
-            return team_permissions
+        rule_map = getattr(self, "rule_map", None) or {}
+        rules = {
+            "team": getattr(self, "auth_team", None) or [],
+            "instance": [{"id": pk, "permission": perm} for pk, perm in rule_map.items()],
+        }
+        computed = compute_instance_permissions(instance, rules)
+        if computed:
+            return computed
         return ["View", "Operate"]
 
 
@@ -179,15 +179,6 @@ class DirectoryChainVisibilityMixin:
             )
 
 
-class BuiltinPermissionMixin:
-    """内置对象不走数据权限收缩，返回查看与可操作；内容改删仍由 is_build_in 保护。"""
-
-    def get_permissions(self, instance):
-        if getattr(instance, "is_build_in", False):
-            return ["View", "Operate"]
-        return super().get_permissions(instance)
-
-
 class CanvasRefreshIntervalSerializerMixin:
     def validate_refresh_interval(self, value):
         if value not in CANVAS_REFRESH_INTERVAL_MS:
@@ -195,9 +186,7 @@ class CanvasRefreshIntervalSerializerMixin:
         return value
 
 
-class CanvasObjectSerializer(
-    DirectoryChainVisibilityMixin, BuiltinPermissionMixin, GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer
-):
+class CanvasObjectSerializer(DirectoryChainVisibilityMixin, GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     class Meta:
         fields = "__all__"
         extra_kwargs = {

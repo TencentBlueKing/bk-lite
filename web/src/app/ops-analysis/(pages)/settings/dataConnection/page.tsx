@@ -35,6 +35,7 @@ const DataConnectionPage: React.FC = () => {
   const [testingId, setTestingId] = useState<number | null>(null);
   const [togglingId, setTogglingId] = useState<number | null>(null);
   const [modalVisible, setModalVisible] = useState(false);
+  const [modalMode, setModalMode] = useState<'add' | 'edit' | 'view'>('add');
   const [currentRow, setCurrentRow] = useState<DataConnectionItem | undefined>();
 
   const typeLabels: Record<string, string> = {
@@ -44,8 +45,9 @@ const DataConnectionPage: React.FC = () => {
     elasticsearch: 'Elasticsearch',
   };
 
-  const handleEdit = (type: 'add' | 'edit', row?: DataConnectionItem) => {
-    if (type === 'edit' && row) {
+  const handleEdit = (type: 'add' | 'edit' | 'view', row?: DataConnectionItem) => {
+    setModalMode(type);
+    if (type !== 'add' && row) {
       setCurrentRow(row);
     } else {
       setCurrentRow(undefined);
@@ -184,7 +186,15 @@ const DataConnectionPage: React.FC = () => {
             {t('common.delete')}
           </PermissionButton>
             </>
-          ) : null}
+          ) : (
+            <PermissionButton permission="View"
+              type="link"
+              size="small"
+              onClick={() => handleEdit('view', row)}
+            >
+              {t('common.view')}
+            </PermissionButton>
+          )}
         </div>
       ),
     },
@@ -209,6 +219,7 @@ const DataConnectionPage: React.FC = () => {
       modal={(
         <OperateModal
           open={modalVisible}
+          mode={modalMode}
           currentRow={currentRow}
           onClose={() => setModalVisible(false)}
           onSuccess={() => {

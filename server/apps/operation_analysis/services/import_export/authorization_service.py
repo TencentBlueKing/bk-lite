@@ -563,20 +563,10 @@ class ImportExportAuthorizationService:
         permission_key = cls.EXPORT_PERMISSION_MAP[object_type].get("permission_key")
         if not permission_key:
             return True
-        from apps.core.utils.permission_utils import grant_team_ids
+        from apps.operation_analysis.services.data_permission import compute_instance_permissions
 
         permission_data = cls._get_permission_data(request, permission_key, current_team)
-        if current_team in set(grant_team_ids(permission_data.get("team", []), "Operate")):
-            return True
-        for item in permission_data.get("instance", []) or []:
-            if not isinstance(item, dict):
-                continue
-            try:
-                if int(item.get("id")) == int(existing.id) and "Operate" in (item.get("permission") or []):
-                    return True
-            except (TypeError, ValueError):
-                continue
-        return False
+        return "Operate" in compute_instance_permissions(existing, permission_data)
 
     @classmethod
     def _filter_ids_by_scope(

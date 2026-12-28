@@ -277,14 +277,10 @@ class CanvasDataPermissionMixin:
 
     def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
         if not is_list and getattr(instance, "is_build_in", False):
-            # 内置画布保持既定组织可见；目录编辑者改 groups 仍走组织校验。
-            org_field = getattr(self, "ORGANIZATION_FIELD", "groups")
-            org_value = getattr(instance, org_field, []) or []
-            try:
-                team_id = int(current_team)
-            except (TypeError, ValueError):
-                return False
-            return team_id in org_value or not org_value
+            # 内置画布保持既定组织可见；include_children 时展开子组织。
+            from apps.operation_analysis.services.data_permission import builtin_org_visible
+
+            return builtin_org_visible(self, user, instance, current_team, include_children)
         return AuthViewSet.get_has_permission(
             self,
             user,

@@ -24,7 +24,6 @@ from rest_framework import serializers
 from apps.core.utils.serializers import AuthSerializer
 from apps.operation_analysis.models.models import NetworkTopology
 from apps.operation_analysis.serializers.directory_serializers import (
-    BuiltinPermissionMixin,
     CanvasRefreshIntervalSerializerMixin,
     DirectoryChainVisibilityMixin,
     GroupsAuthPermissionMixin,
@@ -78,7 +77,6 @@ def decrypt_token(cipher: str) -> str:
 class NetworkTopologySerializer(
     CanvasRefreshIntervalSerializerMixin,
     DirectoryChainVisibilityMixin,
-    BuiltinPermissionMixin,
     GroupsAuthPermissionMixin,
     AuthSerializer,
 ):

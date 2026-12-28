@@ -526,12 +526,169 @@ def test_datasource_rules_apply_to_management_but_not_canvas_fetch(authenticated
     lookup_items = _payload(lookup)
     assert any(item.get("id") == hidden.id for item in lookup_items)
 
+    monkeypatch.setattr(
+        "apps.operation_analysis.views.datasource_view.GetNatsData.get_data",
+        lambda self: {"result": True, "data": {"items": [{"host": "hidden-ok"}]}},
+    )
     source_data = client.post(
         f"/api/v1/operation_analysis/api/data_source/get_source_data/{hidden.id}/",
         {},
         format="json",
     )
-    assert source_data.status_code != status.HTTP_403_FORBIDDEN
+    assert source_data.status_code == status.HTTP_200_OK
+    assert _payload(source_data)["data"] == {"items": [{"host": "hidden-ok"}]}
+
+
+def test_preview_and_test_connection_reject_hidden_data_connection(authenticated_user, monkeypatch):
+    hidden = DataConnection.objects.create(
+        name="隐藏连接",
+        connection_type=DataConnection.TYPE_MYSQL,
+        groups=[1],
+        created_by="owner",
+        config={},
+    )
+    allowed = DataConnection.objects.create(
+        name="可见连接",
+        connection_type=DataConnection.TYPE_MYSQL,
+        groups=[1],
+        created_by="owner",
+        config={},
+    )
+    _patch_rules(
+        monkeypatch,
+        {"datasource": _instance_grant(allowed.id, ["View", "Operate"])},
+    )
+    client = _client(authenticated_user)
+    hidden_detail = client.get(f"/api/v1/operation_analysis/api/data_connection/{hidden.id}/")
+    assert _denied(hidden_detail)
+
+    calls = []
+
+    class _Executor:
+        def preview(self, *args, **kwargs):
+            calls.append("preview")
+            return {"items": []}
+
+        def test_connection(self, connection_config):
+            calls.append(("test", connection_config))
+
+    monkeypatch.setattr(
+        "apps.operation_analysis.views.datasource_view.get_preview_executor",
+        lambda source_type: _Executor(),
+    )
+    monkeypatch.setattr(
+        "apps.operation_analysis.views.datasource_view.resolve_datasource_connection",
+        lambda *args, **kwargs: calls.append("resolve") or {"host": "should-not-run"},
+    )
+
+    preview = client.post(
+        "/api/v1/operation_analysis/api/data_source/preview/",
+        {"source_type": "mysql", "connection": hidden.id, "groups": [1]},
+        format="json",
+    )
+    test_connection = client.post(
+        "/api/v1/operation_analysis/api/data_source/test_connection/",
+        {"source_type": "mysql", "connection": hidden.id, "groups": [1]},
+        format="json",
+    )
+    assert preview.status_code == status.HTTP_403_FORBIDDEN
+    assert test_connection.status_code == status.HTTP_403_FORBIDDEN
+    assert calls == []
+
+
+def test_hidden_connection_references_are_denied(authenticated_user, monkeypatch):
+    hidden = DataConnection.objects.create(
+        name="隐藏引用连接",
+        connection_type=DataConnection.TYPE_REST_API,
+        groups=[1],
+        created_by="owner",
+        config={},
+    )
+    DataSourceAPIModel.objects.create(
+        name="引用隐藏连接的源",
+        rest_api="monitor/ref",
+        groups=[1],
+        created_by="owner",
+        connection=hidden,
+    )
+    allowed = DataConnection.objects.create(
+        name="可见引用连接",
+        connection_type=DataConnection.TYPE_REST_API,
+        groups=[1],
+        created_by="owner",
+        config={},
+    )
+    _patch_rules(
+        monkeypatch,
+        {"datasource": _instance_grant(allowed.id, ["View"])},
+    )
+    client = _client(authenticated_user)
+    monkeypatch.setattr(
+        "apps.operation_analysis.views.data_connection_view.visible_connection_references",
+        lambda instance, current_team: DataSourceAPIModel.objects.none(),
+    )
+    hidden_refs = client.get(f"/api/v1/operation_analysis/api/data_connection/{hidden.id}/references/")
+    assert hidden_refs.status_code == status.HTTP_403_FORBIDDEN
+    allowed_refs = client.get(f"/api/v1/operation_analysis/api/data_connection/{allowed.id}/references/")
+    assert allowed_refs.status_code == status.HTTP_200_OK
+
+
+def test_include_children_builtin_canvas_can_subscribe(authenticated_user, monkeypatch):
+    from apps.system_mgmt.models import Channel
+
+    directory = _directory("子组织内置目录", groups=[2])
+    builtin = Dashboard.objects.create(
+        name="子组织内置盘",
+        groups=[2],
+        directory=directory,
+        created_by="system",
+        is_build_in=True,
+        build_in_key="builtin-child-subscribe",
+    )
+    ordinary = _dashboard("子组织普通盘", directory, groups=[2])
+    channel = Channel.objects.create(
+        name="子组织订阅通道",
+        channel_type="email",
+        config={},
+        description="测试",
+        team=[1],
+    )
+    _patch_rules(monkeypatch, {"directory.dashboard": {"instance": [], "team": []}})
+    client = _client(authenticated_user, permissions=CANVAS_MENU | {"view-View"})
+    authenticated_user.group_list = [{"id": 1, "name": "父"}, {"id": 2, "name": "子"}]
+    authenticated_user.group_tree = [{"id": 1, "name": "父", "subGroups": [{"id": 2, "name": "子"}]}]
+    client.cookies["include_children"] = "1"
+
+    tree = _payload(client.get("/api/v1/operation_analysis/api/directory/tree/"))
+    assert _find_tree_node(tree, builtin.id, "dashboard") is not None
+    detail = client.get(f"/api/v1/operation_analysis/api/dashboard/{builtin.id}/")
+    assert detail.status_code == status.HTTP_200_OK
+
+    created = client.post(
+        "/api/v1/operation_analysis/api/dashboard_subscription/",
+        {
+            "dashboard": builtin.id,
+            "name": "子组织内置订阅",
+            "recipient_email": "ops@example.com",
+            "email_channel": channel.id,
+        },
+        format="json",
+    )
+    assert created.status_code == status.HTTP_201_CREATED
+
+    ordinary_detail = client.get(f"/api/v1/operation_analysis/api/dashboard/{ordinary.id}/")
+    assert _denied(ordinary_detail)
+    ordinary_sub = client.post(
+        "/api/v1/operation_analysis/api/dashboard_subscription/",
+        {
+            "dashboard": ordinary.id,
+            "name": "子组织普通订阅",
+            "recipient_email": "ops@example.com",
+            "email_channel": channel.id,
+        },
+        format="json",
+    )
+    assert ordinary_sub.status_code == status.HTTP_403_FORBIDDEN
 
 
 def _find_tree_node(nodes, data_id, node_type):

@@ -22,6 +22,7 @@ export interface DataConnectionItem {
 
 export interface DataConnectionOperateModalProps {
   open: boolean;
+  mode: 'add' | 'edit' | 'view';
   currentRow?: DataConnectionItem | null;
   onClose: () => void;
   onSuccess?: () => void;

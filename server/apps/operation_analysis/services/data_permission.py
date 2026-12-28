@@ -91,13 +91,7 @@ class DatasourceDataPermissionMixin:
 
     def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
         if not is_list and getattr(instance, "is_build_in", False):
-            org_field = getattr(self, "ORGANIZATION_FIELD", "groups")
-            org_value = getattr(instance, org_field, []) or []
-            try:
-                team_id = int(current_team)
-            except (TypeError, ValueError):
-                return False
-            return team_id in org_value or not org_value
+            return builtin_org_visible(self, user, instance, current_team, include_children)
         return AuthViewSet.get_has_permission(
             self,
             user,
@@ -109,13 +103,33 @@ class DatasourceDataPermissionMixin:
         )
 
 
-def instance_permissions(request, instance, permission_key):
-    if getattr(instance, "is_build_in", False):
+def builtin_org_visible(viewset, user, instance, current_team, include_children=False) -> bool:
+    """内置对象组织可见：include_children 时按子树展开，与 filter_by_group 一致。"""
+    org_field = getattr(viewset, "ORGANIZATION_FIELD", "groups")
+    org_value = getattr(instance, org_field, []) or []
+    if not org_value:
+        return True
+    try:
+        team_id = int(current_team)
+    except (TypeError, ValueError):
+        return False
+    if include_children:
+        scoped = set(viewset._team_ids_for_include_children(user, team_id))
+    else:
+        scoped = {team_id}
+    normalized = set()
+    for value in org_value:
+        try:
+            normalized.add(int(value))
+        except (TypeError, ValueError):
+            continue
+    return bool(scoped.intersection(normalized))
+
+
+def compute_instance_permissions(instance, rules, *, unrestricted=False):
+    """实例规则 ∪ 整组织授权。内置对象与不受限用户返回 View+Operate。"""
+    if getattr(instance, "is_build_in", False) or unrestricted:
         return ["View", "Operate"]
-    user = getattr(request, "user", None)
-    if getattr(user, "is_superuser", False) or has_unrestricted_org_scope(user, "ops-analysis"):
-        return ["View", "Operate"]
-    rules = load_rules(user, current_team_id(request), permission_key, _include_children(request))
     team_permissions = grant_team_permissions(rules.get("team", []), getattr(instance, "groups", None) or [])
     explicit = None
     for item in rules.get("instance", []) or []:
@@ -132,6 +146,17 @@ def instance_permissions(request, instance, permission_key):
     if team_permissions:
         return team_permissions
     return []
+
+
+def instance_permissions(request, instance, permission_key):
+    user = getattr(request, "user", None)
+    unrestricted = getattr(user, "is_superuser", False) or has_unrestricted_org_scope(user, "ops-analysis")
+    rules = (
+        {}
+        if unrestricted or getattr(instance, "is_build_in", False)
+        else load_rules(user, current_team_id(request), permission_key, _include_children(request))
+    )
+    return compute_instance_permissions(instance, rules, unrestricted=unrestricted)
 
 
 def user_can_operate_instance(request, instance, permission_key) -> bool:
@@ -156,4 +181,15 @@ def require_datasource_operate(request, instance):
     if getattr(instance, "is_build_in", False):
         raise PermissionDenied(oa_message("messages.datasource_access_denied", "无权访问当前数据源"))
     if "Operate" not in instance_permissions(request, instance, DATASOURCE_PERMISSION_KEY):
+        raise PermissionDenied(oa_message("messages.datasource_access_denied", "无权访问当前数据源"))
+
+
+def require_datasource_view(request, instance):
+    """数据源/连接至少具备 View：组织可见，且非内置对象要命中数据源规则。"""
+    user = getattr(request, "user", None)
+    if getattr(user, "is_superuser", False):
+        return
+    if getattr(instance, "is_build_in", False):
+        return
+    if "View" not in instance_permissions(request, instance, DATASOURCE_PERMISSION_KEY):
         raise PermissionDenied(oa_message("messages.datasource_access_denied", "无权访问当前数据源"))
