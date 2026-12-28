@@ -611,7 +611,6 @@ class ImportExportAuthorizationService:
         current_team: int | None,
         group_ids: list[int] | None = None,
     ) -> list[int]:
-
         model = cls._get_org_scoped_model(object_type)
         if model is not None:
             queryset = model.objects.filter(id__in=object_ids)

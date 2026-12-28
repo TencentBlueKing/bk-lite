@@ -281,9 +281,7 @@ class ReportModelSerializer(CanvasRefreshIntervalSerializerMixin, CanvasObjectSe
                 raise serializers.ValidationError({"view_sets": [str(error)]}) from error
 
             if self.instance is not None and "expected_updated_at" not in attrs:
-                raise serializers.ValidationError(
-                    {"expected_updated_at": [oa_message("messages.report_version_required", "保存报表内容时必须提供当前版本")]}
-                )
+                raise serializers.ValidationError({"expected_updated_at": [oa_message("messages.report_version_required", "保存报表内容时必须提供当前版本")]})
         return attrs
 
     def create(self, validated_data):

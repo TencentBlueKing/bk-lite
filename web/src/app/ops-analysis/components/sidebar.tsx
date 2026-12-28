@@ -99,6 +99,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
   ({
     onSelect,
     onHydrateSelection,
+    onTreeLoaded,
     onDataUpdate,
     onCanvasContentReplaced,
     beforeImportUpdate,
@@ -928,6 +929,7 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
         setLoading(true);
         const data = await getDirectoryTree();
         setDirs(data);
+        onTreeLoaded?.(data);
         selectItemFromUrlParams(data);
         if (options?.expandDirectoryId != null) {
           const extraKeys = collectDirectoryExpandKeys(

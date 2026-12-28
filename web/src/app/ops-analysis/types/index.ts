@@ -19,6 +19,7 @@ export interface DirItem {
 export interface SidebarProps {
   onSelect?: (type: DirectoryType, itemInfo?: DirItem) => void;
   onHydrateSelection?: (type: DirectoryType, itemInfo?: DirItem) => void;
+  onTreeLoaded?: (items: DirItem[]) => void;
   onDataUpdate?: (updatedItem: DirItem) => void;
   onCanvasContentReplaced?: (item: DirItem) => void;
   beforeImportUpdate?: (item: DirItem) => boolean | Promise<boolean>;
