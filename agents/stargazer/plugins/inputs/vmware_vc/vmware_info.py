@@ -313,11 +313,7 @@ class VmwareManage(object):
         unique_ip = cls._unique_ip(usable)
         if unique_ip:
             return unique_ip
-        if usable:
-            return ""
-
-        summary = getattr(host, "summary", None)
-        return cls._valid_host_ip(getattr(summary, "managementServerIp", None) if summary is not None else None)
+        return ""
 
     @staticmethod
     def _get_vm_prop(vm, attributes):
