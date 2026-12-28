@@ -763,33 +763,38 @@ const SkillChannelPage: React.FC = () => {
             </span>
           </div>
         }
+        trailingClassName="gap-x-4"
         trailing={
           <>
-            <KeywordSearch
-              live
-              allowClear
-              value={nameQuery}
-              onChange={(e) => setNameQuery(e.target.value)}
-              placeholder={t('skill.channel.filterNamePlaceholder', '按名称筛选')}
-              className="w-60"
-            />
-            <Select
-              allowClear
-              value={typeFilter}
-              onChange={(value) => setTypeFilter(value)}
-              placeholder={t('skill.channel.filterTypeAll', '全部类型')}
-              className="w-36"
-              options={CHANNEL_OPTIONS.map((o) => ({
-                value: o.value,
-                label: channelTypeLabel(t, o.value),
-              }))}
-            />
-            <Tooltip title={t('common.refresh', '刷新')}>
-              <Button icon={<ReloadOutlined />} onClick={() => void load(false)} loading={loading} />
-            </Tooltip>
-            <PermissionButton permission="Edit" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {t('skill.channel.add', '添加渠道')}
-            </PermissionButton>
+            <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <KeywordSearch
+                live
+                allowClear
+                value={nameQuery}
+                onChange={(e) => setNameQuery(e.target.value)}
+                placeholder={t('skill.channel.filterNamePlaceholder', '按名称筛选')}
+                className="w-60"
+              />
+              <Select
+                allowClear
+                value={typeFilter}
+                onChange={(value) => setTypeFilter(value)}
+                placeholder={t('skill.channel.filterTypeAll', '全部类型')}
+                className="w-36"
+                options={CHANNEL_OPTIONS.map((o) => ({
+                  value: o.value,
+                  label: channelTypeLabel(t, o.value),
+                }))}
+              />
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4">
+              <Tooltip title={t('common.refresh', '刷新')}>
+                <Button icon={<ReloadOutlined />} onClick={() => void load(false)} loading={loading} />
+              </Tooltip>
+              <PermissionButton permission="Edit" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+                {t('skill.channel.add', '添加渠道')}
+              </PermissionButton>
+            </div>
           </>
         }
       />

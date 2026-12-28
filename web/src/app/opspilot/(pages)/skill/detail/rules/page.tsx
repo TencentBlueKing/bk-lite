@@ -179,12 +179,12 @@ const SkillRules: React.FC = () => {
 
   return (
     <div className='h-full flex flex-col'>
-      <div className='mb-[20px] flex items-center justify-end'>
+      <div className='mb-4 flex items-center justify-between gap-x-4'>
         <KeywordSearch
           placeholder={t('common.search')}
           allowClear
           onSearch={handleSearch}
-          className='w-60 mr-2'
+          className='w-60'
         />
         <PermissionWrapper
           requiredPermissions={['Add']}

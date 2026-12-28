@@ -123,6 +123,8 @@ export interface EntityListProps<T> {
   filterLoading?: boolean;
   search?: boolean;
   toolbarPrefix?: React.ReactNode;
+  /** split：内容区无标题时查询靠左、操作靠右。默认 grouped，查询和操作靠右。 */
+  toolbarLayout?: 'grouped' | 'split';
   operateSection?: React.ReactNode;
   infoText?: string;
   nameField?: string;

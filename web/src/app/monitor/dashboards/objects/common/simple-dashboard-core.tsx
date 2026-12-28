@@ -245,8 +245,23 @@ export interface SimpleDashboardConfig {
   charts: ChartConfig[];
   ringPanels?: RingPanelConfig[];
   barPanels?: BarPanelConfig[];
+  statusPanels?: StatusPanelConfig[];
   details: DetailPanelConfig[];
   clusterFilter?: boolean;
+}
+
+export interface StatusItemConfig {
+  label: string;
+  metric: string;
+  enumMap?: MetricEnumMap;
+  invertTone?: boolean;
+}
+
+export interface StatusPanelConfig {
+  title: string;
+  subtitle: string;
+  guide: GuideItem[];
+  items: StatusItemConfig[];
 }
 
 export interface PreparedSummaryCard {

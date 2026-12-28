@@ -326,7 +326,7 @@ export default function RumMonitorsPage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
-            trailing={
+            leading={
               <>
                 <KeywordSearch
                   live
@@ -344,16 +344,18 @@ export default function RumMonitorsPage() {
                   className="min-w-40 w-44"
                   options={appOptions}
                 />
-                <RumPermission resource="monitors" action="Operate">
-                  <Button
-                    type="primary"
-                    icon={<PlusOutlined aria-hidden="true" />}
-                    onClick={() => router.push('/rum/monitors/new')}
-                  >
-                    {t('common.new', '新建')}
-                  </Button>
-                </RumPermission>
               </>
+            }
+            trailing={
+              <RumPermission resource="monitors" action="Operate">
+                <Button
+                  type="primary"
+                  icon={<PlusOutlined aria-hidden="true" />}
+                  onClick={() => router.push('/rum/monitors/new')}
+                >
+                  {t('common.new', '新建')}
+                </Button>
+              </RumPermission>
             }
           />
         }

@@ -45,7 +45,7 @@ const QuotaUsage: React.FC = () => {
 
   return (
     <div>
-      <div className="mb-4">
+      <div className="mb-3">
         <TopSection
           title={t('settings.myQuota.title')}
           content={t('settings.myQuota.content')}

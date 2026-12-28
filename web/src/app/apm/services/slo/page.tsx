@@ -438,6 +438,7 @@ export default function ApmSloPage() {
       <ApmSurface>
         <div className="flex flex-col gap-4">
           <SearchActionBar
+            layout="split"
             spacing="flush"
             searchProps={{
               placeholder: t('apm.slo.searchPlaceholder', '搜索名称 / 服务 / 端点'),

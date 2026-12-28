@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Checkbox, Modal, Select, Table, Tabs } from 'antd';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import TopSection from '@/components/top-section';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -101,27 +102,32 @@ const HistoryPanel: React.FC<{ active: boolean }> = ({ active }) => {
 
   return (
     <div className="rounded-lg bg-[var(--color-bg)] p-4">
-      <div className="mb-4 flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
-        <Select
-          allowClear
-          showSearch
-          filterOption={false}
-          className="w-64"
-          value={userId}
-          placeholder={t('OwnerHandover.historyUserPlaceholder')}
-          options={options.map((item) => ({ value: item.id, label: item.label }))}
-          onSearch={async (search) => setOptions(await api.searchUsers('from', search))}
-          onFocus={() => api.searchUsers('from', '').then(setOptions)}
-          onChange={(value) => {
-            setUserId(value);
-            setPage(1);
-            setSelected([]);
-          }}
-        />
-        <Button danger disabled={!selected.length} onClick={onDelete}>
-          {t('OwnerHandover.historyDelete')}
-        </Button>
-      </div>
+      <ToolbarSplitShell
+        trailingClassName="gap-x-4"
+        trailing={(
+          <>
+            <Select
+              allowClear
+              showSearch
+              filterOption={false}
+              className="w-64"
+              value={userId}
+              placeholder={t('OwnerHandover.historyUserPlaceholder')}
+              options={options.map((item) => ({ value: item.id, label: item.label }))}
+              onSearch={async (search) => setOptions(await api.searchUsers('from', search))}
+              onFocus={() => api.searchUsers('from', '').then(setOptions)}
+              onChange={(value) => {
+                setUserId(value);
+                setPage(1);
+                setSelected([]);
+              }}
+            />
+            <Button danger disabled={!selected.length} onClick={onDelete}>
+              {t('OwnerHandover.historyDelete')}
+            </Button>
+          </>
+        )}
+      />
       {error ? (
         <Alert
           className="mb-4"

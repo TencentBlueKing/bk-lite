@@ -422,7 +422,7 @@ export default function RumViewsPage() {
         }
         main={
           <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3">
-            <div className="flex h-8 shrink-0 flex-wrap items-center justify-end gap-2">
+            <div className="flex h-8 shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-2">
               <KeywordSearch
                 live
                 allowClear

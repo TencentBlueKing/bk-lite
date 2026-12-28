@@ -80,6 +80,13 @@ describe('SearchActionBar', () => {
 
     expect(container.firstElementChild?.className).toContain('justify-end');
     expect(container.firstElementChild?.className).not.toContain('justify-between');
+    const trailing = container.firstElementChild?.children[0];
+    expect(trailing?.className).toContain('gap-x-4');
+    expect(trailing?.children).toHaveLength(2);
+    expect(trailing?.children[0]?.querySelector('input')?.getAttribute('placeholder')).toBe('搜索名称');
+    expect(trailing?.children[0]?.className).toContain('gap-2');
+    expect(trailing?.children[1]?.textContent).toContain('新建');
+    expect(trailing?.children[1]?.className).toContain('gap-2');
   });
 
   it('splits query left and actions right when layout is split', () => {

@@ -292,7 +292,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
                 {currentApp ? (
                   <>
                     <Icon type={currentApp.icon || currentApp.name} className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
+                    <span className="min-w-0 truncate text-sm text-[var(--color-text-2)]">
                       {currentAppName}
                     </span>
                   </>

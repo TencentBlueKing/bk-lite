@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useCallback } from 'react';
-import { Spin, Dropdown, Tag, Button, Empty, Select, Space, Tooltip } from 'antd';
+import { Spin, Dropdown, Tag, Button, Select, Space, Tooltip } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
+import StandardEmptyState from '@/components/standard-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import Icon from '@/components/icon';
 import styles from './index.module.scss';
@@ -38,6 +39,7 @@ const EntityList = <T,>({
   filterLoading = false,
   search = true,
   toolbarPrefix,
+  toolbarLayout = 'grouped',
   operateSection,
   menuActions,
   singleAction,
@@ -199,33 +201,59 @@ const EntityList = <T,>({
   return (
     <div className="w-full h-full">
       {!hideToolbar ? (
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
           <div className="flex min-w-0 items-center gap-2">
             {toolbarPrefix}
+            {toolbarLayout === 'split' ? (
+              <Space.Compact>
+                {search && (<KeywordSearch
+                  size={searchSize}
+                  allowClear
+                  placeholder={t('common.search')}
+                  aria-label={t('common.search')}
+                  className="w-60"
+                  onSearch={handleSearch}
+                />)}
+                {filter && (<Select
+                  size={searchSize}
+                  allowClear={true}
+                  placeholder={filterPlaceholder || t('common.select')}
+                  mode="multiple"
+                  maxTagCount="responsive"
+                  className="w-[170px]"
+                  options={filterOptions}
+                  disabled={filterLoading}
+                  loading={filterLoading}
+                  onChange={handleFilter}
+                />)}
+              </Space.Compact>
+            ) : null}
           </div>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            <Space.Compact>
-              {search && (<KeywordSearch
-                size={searchSize}
-                allowClear
-                placeholder={t('common.search')}
-                aria-label={t('common.search')}
-                className="w-60"
-                onSearch={handleSearch}
-              />)}
-              {filter && (<Select
-                size={searchSize}
-                allowClear={true}
-                placeholder={filterPlaceholder || t('common.select')}
-                mode="multiple"
-                maxTagCount="responsive"
-                className="w-[170px]"
-                options={filterOptions}
-                disabled={filterLoading}
-                loading={filterLoading}
-                onChange={handleFilter}
-              />)}
-            </Space.Compact>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4">
+            {toolbarLayout === 'grouped' ? (
+              <Space.Compact>
+                {search && (<KeywordSearch
+                  size={searchSize}
+                  allowClear
+                  placeholder={t('common.search')}
+                  aria-label={t('common.search')}
+                  className="w-60"
+                  onSearch={handleSearch}
+                />)}
+                {filter && (<Select
+                  size={searchSize}
+                  allowClear={true}
+                  placeholder={filterPlaceholder || t('common.select')}
+                  mode="multiple"
+                  maxTagCount="responsive"
+                  className="w-[170px]"
+                  options={filterOptions}
+                  disabled={filterLoading}
+                  loading={filterLoading}
+                  onChange={handleFilter}
+                />)}
+              </Space.Compact>
+            ) : null}
             {operateSection && <>{operateSection}</>}
           </div>
         </div>
@@ -246,7 +274,7 @@ const EntityList = <T,>({
                 {renderAddButton()}
               </div>
             ) : (
-              <Empty description={t('common.noData')} />
+              <StandardEmptyState description={t('common.noData')} />
             )
           ) : (
             <div className="grid grid-cols-1 @sm:grid-cols-2 @md:grid-cols-3 @lg:grid-cols-4 @7xl:grid-cols-5 gap-6">

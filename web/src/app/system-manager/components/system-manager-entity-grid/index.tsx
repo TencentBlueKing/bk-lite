@@ -1,11 +1,11 @@
 'use client';
 
 import React, { useMemo, useState, type ReactNode } from 'react';
-import { Empty } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import KeywordSearch from '@/components/keyword-search';
 import ListPageHeader from '@/components/list-page-header';
+import StandardEmptyState from '@/components/standard-empty-state';
 
 function defaultSearchText<T>(item: T): string {
   const name = (item as { name?: unknown }).name;
@@ -63,18 +63,19 @@ export default function SystemManagerEntityGrid<T>({
     return items.filter((item) => getSearchText(item).toLowerCase().includes(keyword));
   }, [getSearchText, items, searchTerm]);
 
+  const searchControl = search ? (
+    <KeywordSearch
+      allowClear
+      className="w-60"
+      placeholder={searchPlaceholder || t('common.search')}
+      aria-label={searchPlaceholder || t('common.search')}
+      onSearch={handleSearch}
+      defaultValue={searchTerm}
+    />
+  ) : null;
   const toolbar = (search || actions) ? (
     <>
-      {search ? (
-        <KeywordSearch
-          allowClear
-          className="w-60"
-          placeholder={searchPlaceholder || t('common.search')}
-          aria-label={searchPlaceholder || t('common.search')}
-          onSearch={handleSearch}
-          defaultValue={searchTerm}
-        />
-      ) : null}
+      {searchControl}
       {actions}
     </>
   ) : null;
@@ -87,21 +88,26 @@ export default function SystemManagerEntityGrid<T>({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       {title ? (
-        <ListPageHeader title={title} description={description} actions={toolbar} />
+        <ListPageHeader
+          title={title}
+          description={description}
+          filters={searchControl}
+          actions={actions}
+        />
       ) : toolbar ? (
-        <div className="mb-4 flex flex-wrap items-center justify-end gap-2">{toolbar}</div>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">{searchControl}</div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{actions}</div>
+        </div>
       ) : null}
 
       {loading ? (
         <CardGridSkeleton className={gridClassName} compact={compactSkeleton} />
       ) : filteredItems.length === 0 ? (
         <div className="flex min-h-[240px] flex-1 items-center justify-center">
-          <Empty
-            className="!my-0"
-            description={<span className="text-sm text-[var(--color-text-3)]">{emptyText}</span>}
-          >
+          <StandardEmptyState description={emptyText}>
             {keyword ? null : emptyAction}
-          </Empty>
+          </StandardEmptyState>
         </div>
       ) : (
         <div className={`grid gap-4 ${gridClassName}`}>

@@ -446,7 +446,7 @@ const LoginAuthPage: React.FC = () => {
         )}
         right={(
           <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
-            <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
+            <div className="mb-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
               <Button icon={<ReloadOutlined />} onClick={handleRefresh} loading={refreshing}>
                 {t('common.refresh')}
               </Button>

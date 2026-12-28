@@ -1,5 +1,11 @@
-import React from 'react';
+'use client';
+
+import React, { useEffect, useRef, useState } from 'react';
 import { Empty } from 'antd';
+import {
+  CHART_EMPTY_IMAGE_DEFAULT,
+  resolveChartEmptyImageHeight,
+} from './resolveImageHeight';
 
 export interface ChartEmptyStateProps {
   title?: string;
@@ -19,10 +25,34 @@ const ChartEmptyState: React.FC<ChartEmptyStateProps> = ({
   style,
 }) => {
   const decorated = variant === 'decorated';
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [imageHeight, setImageHeight] = useState(CHART_EMPTY_IMAGE_DEFAULT);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) {
+      return undefined;
+    }
+
+    const measure = () => {
+      const rect = node.getBoundingClientRect();
+      setImageHeight(resolveChartEmptyImageHeight(rect.width, rect.height));
+    };
+
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      return undefined;
+    }
+
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
 
   return (
     <div
-      className={`flex h-full items-center justify-center overflow-hidden ${
+      ref={containerRef}
+      className={`flex h-full min-h-0 w-full items-center justify-center overflow-hidden ${
         decorated
           ? 'bg-[linear-gradient(180deg,rgba(244,248,255,0.98)_0%,rgba(255,255,255,1)_100%)]'
           : ''
@@ -39,20 +69,29 @@ const ChartEmptyState: React.FC<ChartEmptyStateProps> = ({
     >
       <div
         className={`${className} relative z-[1] flex flex-col items-center justify-center text-center ${
-          compact ? 'px-[12px]' : 'gap-[6px] px-[20px] py-[16px]'
-        } text-[#6b7f98] ${decorated ? 'rounded-[8px] border border-[rgba(47,107,255,0.08)] bg-white/72 shadow-[0_4px_12px_rgba(15,23,42,0.04)]' : ''}`}
+          compact ? 'px-3' : 'gap-1.5 px-5 py-4'
+        }`}
       >
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} />
-        {title ? (
-          <div className="text-[12px] font-[600] leading-[1.4] text-[#4a617e]">
-            {title}
-          </div>
-        ) : null}
-        {description ? (
-          <div className="text-[11px] leading-[1.4] text-[#8a9bb0]">
-            {description}
-          </div>
-        ) : null}
+        <Empty
+          className="!my-0"
+          image={imageHeight > 0 ? Empty.PRESENTED_IMAGE_SIMPLE : false}
+          styles={{
+            image: {
+              height: imageHeight,
+              marginBottom: imageHeight > 0 ? 4 : 0,
+            },
+          }}
+          description={title || description ? (
+            <span className="text-xs leading-4 text-[var(--color-text-3)]">
+              {title ? (
+                <span className="mb-0.5 block text-xs font-semibold leading-4 text-[var(--color-text-2)]">
+                  {title}
+                </span>
+              ) : null}
+              {description}
+            </span>
+          ) : undefined}
+        />
       </div>
     </div>
   );

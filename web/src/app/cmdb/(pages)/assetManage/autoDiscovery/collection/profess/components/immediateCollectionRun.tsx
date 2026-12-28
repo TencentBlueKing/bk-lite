@@ -251,7 +251,7 @@ const ImmediateCollectionRunPage: React.FC = () => {
   const noteKey = kubernetes ? 'k8s' : progressNoteKey(run, task?.task_type || '');
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)] p-4">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)]">
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="text"

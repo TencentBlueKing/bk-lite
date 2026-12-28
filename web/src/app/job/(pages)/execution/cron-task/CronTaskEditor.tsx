@@ -42,7 +42,7 @@ type EditorProps = React.PropsWithChildren<
 
 export function TaskSkeleton() {
   return (
-    <div className="h-full w-full p-6">
+    <div className="h-full w-full p-4">
       <Skeleton active paragraph={{ rows: 10 }} />
     </div>
   );
@@ -313,13 +313,13 @@ export default function CronTaskEditor(props: EditorProps) {
   return (
     <div className="w-full h-full overflow-auto pb-6">
       <div
-        className="rounded-lg px-6 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
+        className="rounded-lg px-4 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         {props.children}
       </div>
 
       <div
-        className="rounded-lg px-6 py-6 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
+        className="rounded-lg p-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <Form
           form={form}

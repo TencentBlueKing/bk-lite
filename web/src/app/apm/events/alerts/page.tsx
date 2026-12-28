@@ -545,15 +545,15 @@ export default function ApmAlertsPage() {
                   }}
                 />
               ) : null}
-              <Button icon={<ReloadOutlined />} loading={isRefreshing} onClick={load}>
-                {t('apm.common.refresh', '刷新')}
-              </Button>
               <Checkbox
                 checked={myAlert}
                 onChange={(event) => setMyAlert(event.target.checked)}
               >
                 {t('apm.alerts.myAlert', '我的告警')}
               </Checkbox>
+              <Button className="ml-2" icon={<ReloadOutlined />} loading={isRefreshing} onClick={load}>
+                {t('apm.common.refresh', '刷新')}
+              </Button>
             </div>
           </section>
 

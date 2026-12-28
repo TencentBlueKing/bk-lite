@@ -188,7 +188,7 @@ export default function RumCompliancePage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
-            trailing={
+            leading={
               <>
                 <KeywordSearch
                   live
@@ -207,6 +207,10 @@ export default function RumCompliancePage() {
                     ...applications.map((app) => ({ value: app, label: app })),
                   ]}
                 />
+              </>
+            }
+            trailing={
+              <>
                 <RumPermission resource="compliance" action="Operate">
                   <Button
                     type="primary"

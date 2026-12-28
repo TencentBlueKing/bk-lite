@@ -46,7 +46,10 @@ import { findByMonitorId, sameMonitorId } from '@/app/monitor/utils/monitorIds';
 import { wirelessApModelKind } from '@/app/monitor/utils/wirelessAp';
 import { shouldSkipPeriodicRefresh } from '@/app/monitor/utils/metricRequestSlot';
 import { fillInstanceListDisplayMetrics } from '@/app/monitor/utils/fillListDisplayMetrics';
-import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
+import {
+  getAssetSearchPlaceholderKey,
+  getAssetSearchWidthClass
+} from '@/app/monitor/utils/assetSearchPlaceholder';
 import {
   DEFAULT_VIEW_FIXED_FIELD_KEYS,
   resolveViewColumns
@@ -1197,12 +1200,12 @@ const ViewList: React.FC<ViewListProps> = ({
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <KeywordSearch
             allowClear
-            className="w-60"
+            className={getAssetSearchWidthClass(currentMonitorObject)}
             placeholder={t(
-              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+              getAssetSearchPlaceholderKey(currentMonitorObject)
             )}
             aria-label={t(
-              getAssetSearchPlaceholderKey(findByMonitorId(objects, objectId))
+              getAssetSearchPlaceholderKey(currentMonitorObject)
             )}
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
@@ -1263,49 +1266,51 @@ const ViewList: React.FC<ViewListProps> = ({
           {showToolbarGoToIntegration ? (
             <GoToIntegrationButton objectId={objectId} variant="link" />
           ) : null}
-          <Permission requiredPermissions={['Edit']} permissionPath="/monitor/event/strategy">
-            <Dropdown
-              disabled={!selectedInstanceIds.length}
-              menu={{
-                items: [
-                  {
-                    key: 'join',
-                    label: t('monitor.views.joinOrReplacePolicyGroup'),
-                    onClick: openJoinModal
-                  },
-                  {
-                    key: 'leave',
-                    label: t('monitor.views.leavePolicyGroup'),
-                    onClick: confirmLeavePolicyGroup
+          <div className="flex items-center gap-2">
+            <TimeSelector
+              onlyRefresh
+              className="[&>div]:!ml-0"
+              onFrequenceChange={onFrequenceChange}
+              onRefresh={updatePage}
+            />
+            <Permission requiredPermissions={['Edit']} permissionPath="/monitor/event/strategy">
+              <Dropdown
+                disabled={!selectedInstanceIds.length}
+                menu={{
+                  items: [
+                    {
+                      key: 'join',
+                      label: t('monitor.views.joinOrReplacePolicyGroup'),
+                      onClick: openJoinModal
+                    },
+                    {
+                      key: 'leave',
+                      label: t('monitor.views.leavePolicyGroup'),
+                      onClick: confirmLeavePolicyGroup
+                    }
+                  ]
+                }}
+              >
+                <Button
+                  aria-label={
+                    selectedInstanceIds.length
+                      ? t('monitor.views.batchActionsWithCount', '批量操作 ({count})', {
+                        count: selectedInstanceIds.length
+                      })
+                      : t('monitor.views.batchActions')
                   }
-                ]
-              }}
-            >
-              <Button
-                aria-label={
-                  selectedInstanceIds.length
+                  disabled={!selectedInstanceIds.length}
+                >
+                  {selectedInstanceIds.length
                     ? t('monitor.views.batchActionsWithCount', '批量操作 ({count})', {
                       count: selectedInstanceIds.length
                     })
-                    : t('monitor.views.batchActions')
-                }
-                disabled={!selectedInstanceIds.length}
-              >
-                {selectedInstanceIds.length
-                  ? t('monitor.views.batchActionsWithCount', '批量操作 ({count})', {
-                    count: selectedInstanceIds.length
-                  })
-                  : t('monitor.views.batchActions')}
-                <DownOutlined aria-hidden="true" />
-              </Button>
-            </Dropdown>
-          </Permission>
-          <TimeSelector
-            onlyRefresh
-            className="[&>div]:!ml-0"
-            onFrequenceChange={onFrequenceChange}
-            onRefresh={updatePage}
-          />
+                    : t('monitor.views.batchActions')}
+                  <DownOutlined aria-hidden="true" />
+                </Button>
+              </Dropdown>
+            </Permission>
+          </div>
         </div>
       </div>
       <OperateModal

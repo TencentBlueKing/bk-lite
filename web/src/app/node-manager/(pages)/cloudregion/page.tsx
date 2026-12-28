@@ -166,6 +166,7 @@ const CloudRegion = () => {
       <EntityList
         data={cloudItems}
         loading={loading}
+        toolbarLayout="split"
         loadingContent={<CardGridSkeleton count={8} />}
         renderCard={(item: CloudRegionItem) => (
           <GridEntityCard

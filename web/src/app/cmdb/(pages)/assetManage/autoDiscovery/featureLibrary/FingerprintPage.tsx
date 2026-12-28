@@ -223,7 +223,7 @@ export default function FingerprintPage({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 px-4 pb-3 pt-4">
+      <div className="mb-3 shrink-0">
         <h2 className="m-0 text-base font-semibold text-[var(--color-text-1)]">
           {t(isPort ? 'OidLibrary.portIntroTitle' : 'OidLibrary.processIntroTitle')}
         </h2>
@@ -233,7 +233,7 @@ export default function FingerprintPage({
       </div>
 
       <SearchActionBar
-        layout="split"
+        layout="grouped"
         filters={(
           <>
             <Select

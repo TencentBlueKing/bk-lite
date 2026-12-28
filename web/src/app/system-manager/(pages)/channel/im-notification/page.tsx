@@ -446,9 +446,6 @@ const ImNotificationPage: React.FC = () => {
               }}
               actions={(
                 <>
-                  <PermissionButton permission="Edit" onClick={handleSendOpen}>
-                    {t('system.channel.imNotificationPage.sendTitle')}
-                  </PermissionButton>
                   <Button
                     icon={<ReloadOutlined />}
                     onClick={handleRefresh}
@@ -456,6 +453,9 @@ const ImNotificationPage: React.FC = () => {
                   >
                     {t('common.refresh')}
                   </Button>
+                  <PermissionButton permission="Edit" onClick={handleSendOpen}>
+                    {t('system.channel.imNotificationPage.sendTitle')}
+                  </PermissionButton>
                   <PermissionButton permission="Add"
                     type="primary"
                     icon={<PlusOutlined />}

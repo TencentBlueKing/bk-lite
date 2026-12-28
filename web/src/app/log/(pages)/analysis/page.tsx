@@ -19,6 +19,7 @@ import { TreeItem } from '@/app/log/types';
 import { ObjectItem } from '@/app/log/types/event';
 import { useTranslation } from '@/utils/i18n';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
+import CompactEmptyState from '@/components/compact-empty-state';
 
 
 /** 扁平列表项 */
@@ -241,15 +242,18 @@ const Analysis: React.FC = () => {
               />
             ) : (
             <Spin spinning={treeLoading}>
-              {flatList
-                .filter((item) =>
+              {(() => {
+                const visibleItems = flatList.filter((item) =>
                   appliedSearch
                     ? item.title
                       .toLowerCase()
                       .includes(appliedSearch.toLowerCase())
                     : true
-                )
-                .map((item) => {
+                );
+                if (!visibleItems.length) {
+                  return <CompactEmptyState description={t('common.noData')} />;
+                }
+                return visibleItems.map((item) => {
                   const isSelected = item.key === dashboardId;
                   return (
                     <div
@@ -286,7 +290,8 @@ const Analysis: React.FC = () => {
                       />
                     </div>
                   );
-                })}
+                });
+              })()}
             </Spin>
             )}
           </div>

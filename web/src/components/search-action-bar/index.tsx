@@ -11,7 +11,7 @@ export interface SearchActionBarProps {
   className?: string;
   searchClassName?: string;
   spacing?: 'default' | 'flush';
-  /** grouped 保持搜索与操作成组；split 为查询筛选靠左、业务操作靠右。默认 grouped，因为组件看不到当前行左侧有没有标题。无左侧上下文时由调用方传 split。 */
+  /** grouped 把查询和操作靠右成组；split 为查询筛选靠左、业务操作靠右。默认 grouped。内容区没有标题、说明、Tab 时由调用方传 split。 */
   layout?: 'grouped' | 'split';
 }
 
@@ -44,19 +44,21 @@ const SearchActionBar: React.FC<SearchActionBarProps> = ({
     />
   );
 
+  const query = (
+    <>
+      {scope}
+      {search}
+      {filters}
+    </>
+  );
+
   if (layout === 'split') {
     return (
       <ToolbarSplitShell
         spacing={spacing}
         className={className}
         leadingClassName="gap-2"
-        leading={(
-          <>
-            {scope}
-            {search}
-            {filters}
-          </>
-        )}
+        leading={query}
         trailing={actions}
       />
     );
@@ -66,12 +68,17 @@ const SearchActionBar: React.FC<SearchActionBarProps> = ({
     <ToolbarSplitShell
       spacing={spacing}
       className={className}
+      trailingClassName="gap-x-4"
       trailing={(
         <>
-          {scope}
-          {search}
-          {filters}
-          {actions}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {query}
+          </div>
+          {actions ? (
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+              {actions}
+            </div>
+          ) : null}
         </>
       )}
     />

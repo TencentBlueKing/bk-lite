@@ -64,9 +64,9 @@ const FullCollection: React.FC = () => {
     },
   ];
   return (
-    <div className="flex h-full min-h-0 flex-1 overflow-hidden rounded-lg bg-[var(--color-bg)] p-4">
+    <div className="flex h-full min-h-0 flex-1 overflow-hidden">
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="mb-4 flex justify-between items-center flex-shrink-0">
+        <div className="mb-4 flex flex-shrink-0 items-center justify-between gap-x-4">
           <KeywordSearch
             placeholder={t('Collection.inputTaskPlaceholder')}
             aria-label={t('Collection.inputTaskPlaceholder')}

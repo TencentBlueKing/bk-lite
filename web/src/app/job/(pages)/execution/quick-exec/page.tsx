@@ -590,7 +590,7 @@ const QuickExecPage = () => {
     <div className="w-full h-full overflow-auto p-0">
 
       <div
-        className="rounded-lg px-6 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
+        className="rounded-lg px-4 py-4 mb-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <h2 className="text-base font-medium m-0 mb-1 text-[var(--color-text-1)]">
           {t('job.quickExec')}
@@ -602,7 +602,7 @@ const QuickExecPage = () => {
 
 
       <div
-        className="rounded-lg px-6 py-6 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
+        className="rounded-lg p-4 bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <Form
           form={form}

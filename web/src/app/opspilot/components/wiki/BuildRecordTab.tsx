@@ -723,7 +723,7 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
   return (
     // h-full + flex:给表格一个确定高度的父级,使 CustomTable 开启分页时自动算出的 scroll.y 稳定(否则只显示 1 行)
     <div className="h-full flex flex-col">
-      <div className="mb-3 flex flex-wrap items-center justify-end gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-start gap-2">
         <KeywordSearch
           allowClear
           value={materialNameInput}

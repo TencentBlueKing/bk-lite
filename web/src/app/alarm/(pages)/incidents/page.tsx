@@ -218,6 +218,7 @@ const IncidentsPage: React.FC = () => {
       </ResizableSidebar>
       <div className={alertStyle.content}>
         <SearchActionBar
+          layout="split"
           searchProps={{
             placeholder: t('common.search'),
             allowClear: true,

@@ -210,7 +210,7 @@ const SkillHistoryPage: React.FC = () => {
   return (
     <div className="flex h-full flex-col">
       <ToolbarSplitShell
-        trailing={
+        leading={
           <>
             <KeywordSearch
               allowClear
@@ -238,6 +238,10 @@ const SkillHistoryPage: React.FC = () => {
                 setPagination((prev) => ({ ...prev, current: 1 }));
               }}
             />
+          </>
+        }
+        trailing={
+          <>
             <Tooltip title={t('common.refresh', '刷新')}>
               <Button icon={<SyncOutlined />} onClick={() => loadConversations(pagination.current, pagination.pageSize)} />
             </Tooltip>

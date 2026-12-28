@@ -18,3 +18,16 @@ export const getAssetSearchPlaceholderKey = (
   }
   return 'monitor.views.searchPlaceholderDefault';
 };
+
+export const getAssetSearchWidthClass = (
+  object?: Pick<ObjectItem, 'name' | 'instance_summary_columns'> | null
+) => {
+  const placeholderKey = getAssetSearchPlaceholderKey(object);
+  if (
+    placeholderKey === 'monitor.views.searchPlaceholderProcess' ||
+    placeholderKey === 'monitor.views.searchPlaceholderProbe'
+  ) {
+    return 'w-80';
+  }
+  return 'w-60';
+};

@@ -107,7 +107,7 @@ const AssetsOverview: React.FC = () => {
   return (
     <div className={assetsOverviewStyle.assetsOverview}>
       <div className="flex h-full min-h-0 flex-col overflow-hidden">
-        <div className="mb-3 flex justify-end">
+        <div className="mb-4 flex justify-end">
           <KeywordSearch
             allowClear
             className="w-60 max-w-full"

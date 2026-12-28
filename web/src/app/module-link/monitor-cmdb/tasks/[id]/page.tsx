@@ -98,7 +98,7 @@ const MonitorCmdbTaskPage = () => {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)] p-5">
+    <div className="flex h-full min-h-0 flex-col gap-4 overflow-auto bg-[var(--color-bg-1)] p-4">
       <div className="flex items-start justify-between gap-4">
         <div>
           <h1 className="m-0 text-lg font-semibold text-[var(--color-text-1)]">

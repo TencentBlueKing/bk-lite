@@ -153,18 +153,18 @@ const QuotaManagementPage: React.FC = () => {
   return (
     <>
       <div className="h-full w-full">
-        <div className="mb-4">
+        <div className="mb-3">
           <TopSection
             title={t('settings.manageQuota.title')}
             content={t('settings.manageQuota.content')}
           />
         </div>
         <div className="p-4 rounded-md bg-[var(--color-bg)]">
-          <div className="flex justify-end mb-4">
+          <div className="mb-4 flex justify-end gap-x-4">
             <KeywordSearch
               placeholder={t('common.search')}
               onSearch={handleSearch}
-              className="mr-2 w-60"
+              className="w-60"
               onChange={(e) => setSearchKey(e.target.value)}
             />
             <PermissionButton permission="Edit" type="primary" onClick={() => showModal('add')}>+ {t('common.add')}</PermissionButton>

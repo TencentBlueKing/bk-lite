@@ -13,7 +13,7 @@ const WorkspacePanel: React.FC<WorkspacePanelProps> = ({
 }) => {
   return (
     <div
-      className={`rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-6 ${className}`}
+      className={`rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4 ${className}`}
     >
       {toolbar ? <div className="mb-4 shrink-0">{toolbar}</div> : null}
       {children}
