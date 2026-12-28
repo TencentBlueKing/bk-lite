@@ -20,7 +20,10 @@ PRODUCTS = {
 @pytest.mark.parametrize("product", ["system_mgmt", *sorted(PRODUCTS)])
 def test_product_urls_without_other_products(product):
     # 每次使用全新的应用注册表和导入缓存。system_mgmt 表示只装平台。
-    env = dict(os.environ, DJANGO_SETTINGS_MODULE="settings", INSTALL_APPS=product, DB_ENGINE="sqlite", DB_NAME=":memory:")
+    # 企业扩展依赖宿主。仍单独验证宿主，再在只有宿主与扩展时验证安装。
+    host = product.removesuffix("_enterprise")
+    install = f"{host},{product}" if host != product and host in PRODUCTS else product
+    env = dict(os.environ, DJANGO_SETTINGS_MODULE="settings", INSTALL_APPS=install, DB_ENGINE="sqlite", DB_NAME=":memory:")
     subprocess.run([sys.executable, "-m", "apps.module_link.tests.test_product_installation"], cwd=SERVER, env=env, check=True, timeout=90)
 
 
@@ -29,8 +32,8 @@ def _check_installation():
     from django.apps import apps
     from django.urls import get_resolver
 
-    product = os.environ["INSTALL_APPS"]
-    absent = {f"apps.{name}" for name in PRODUCTS - {product}}
+    product, *extensions = os.environ["INSTALL_APPS"].split(",")
+    absent = {f"apps.{name}" for name in PRODUCTS - {product} - set(extensions)}
 
     class MissingProducts:
         def find_spec(self, fullname, path=None, target=None):
@@ -47,6 +50,9 @@ def _check_installation():
         app = f"apps.{name}"
         assert apps.is_installed(app), app
         assert f"{app}.urls" in routes, app
+    for extension in extensions:
+        assert apps.is_installed(f"apps.{extension}")
+        assert f"apps.{extension}.registry_hooks" in sys.modules
     if product == "job_mgmt":
         from apps.job_mgmt.openapi_api import _node_hits
 
