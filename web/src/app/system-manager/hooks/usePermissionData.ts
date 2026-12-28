@@ -38,9 +38,9 @@ function applyModuleConfig(config: ModuleItem[]) {
   };
 }
 
-export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]): UseModuleConfigResult {
+export function useModuleConfig(clientId: string | null, provided?: ModuleItem[], groupId?: string): UseModuleConfigResult {
   const { locale } = useTranslation();
-  const catalogKey = clientId ? `${clientId}:${locale}` : null;
+  const catalogKey = clientId ? `${clientId}:${locale}:${groupId || ''}` : null;
   const { getAppModules } = useRoleApi();
   const seeded = provided && provided.length > 0;
   const [moduleConfig, setModuleConfig] = useState<ModuleItem[]>(() => provided ?? []);
@@ -87,7 +87,11 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
 
     try {
       setModuleConfigLoading(true);
-      const config = await getAppModulesRef.current({ params: { app: clientId } });
+      const params: Record<string, string> = { app: clientId };
+      if (clientId === 'cmdb' && groupId) {
+        params.group_id = groupId;
+      }
+      const config = await getAppModulesRef.current({ params });
       const next = applyModuleConfig(Array.isArray(config) ? config : []);
       setModuleConfig(next.moduleConfig);
       setSubModuleMap(next.subModuleMap);
@@ -102,7 +106,7 @@ export function useModuleConfig(clientId: string | null, provided?: ModuleItem[]
     } finally {
       setModuleConfigLoading(false);
     }
-  }, [catalogKey, clientId]);
+  }, [catalogKey, clientId, groupId]);
 
   return {
     moduleConfig,

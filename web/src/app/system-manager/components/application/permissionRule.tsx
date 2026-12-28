@@ -25,6 +25,7 @@ import {
 } from '@/app/system-manager/hooks/usePermissionData';
 import {
   findPermissionInTree,
+  getNestedValue,
   hasSubModules,
   deepClone,
   listPermissionLeaves,
@@ -89,6 +90,12 @@ function mixedGrantPermissionLabel(
 }
 
 function readConfig(source: PermissionsState, leaf: PermissionLeaf): PermissionConfig | undefined {
+  if (leaf.module === 'task' && leaf.path?.length) {
+    const value = getNestedValue(source, leaf.path);
+    return value && typeof value === 'object' && typeof (value as PermissionConfig).type !== 'undefined'
+      ? (value as PermissionConfig)
+      : undefined;
+  }
   const modulePermission = source[leaf.module];
   if (!modulePermission) {
     return undefined;
@@ -101,6 +108,20 @@ function readConfig(source: PermissionsState, leaf: PermissionLeaf): PermissionC
 
 function writeLeaf(source: PermissionsState, leaf: PermissionLeaf, nextConfig: PermissionConfig): PermissionsState {
   const next = { ...source };
+  if (leaf.module === 'task' && leaf.path && leaf.path.length > 1) {
+    const cloned = deepClone(source.task || {}) as Record<string, unknown>;
+    let current: Record<string, unknown> = cloned;
+    for (let index = 1; index < leaf.path.length - 1; index += 1) {
+      const key = leaf.path[index];
+      const child = current[key];
+      const nextChild = child && typeof child === 'object' ? { ...(child as Record<string, unknown>) } : {};
+      current[key] = nextChild;
+      current = nextChild;
+    }
+    current[leaf.path[leaf.path.length - 1]] = nextConfig;
+    next.task = cloned as ProviderPermissionConfig;
+    return next;
+  }
   const modulePermission = source[leaf.module];
   if (leaf.subModule && modulePermission && hasSubModules(modulePermission)) {
     const cloned = deepClone(modulePermission) as ProviderPermissionConfig;
@@ -175,7 +196,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
     moduleTree,
     moduleConfigLoading,
     fetchModuleConfig,
-  } = useModuleConfig(clientId, moduleConfigs);
+  } = useModuleConfig(clientId, clientId === 'cmdb' && formGroupId ? undefined : moduleConfigs, formGroupId);
 
   const [permissions, setPermissions] = useState<PermissionsState>(() => {
     const hasValue = value && Object.keys(value).length > 0;
@@ -218,13 +239,13 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
   const groupRef = useRef(formGroupId);
 
   useEffect(() => {
-    if (preview || moduleConfigs !== undefined) {
+    if (preview || (moduleConfigs !== undefined && !(clientId === 'cmdb' && formGroupId))) {
       return;
     }
     if (modules.length > 0 && moduleConfig.length === 0) {
       fetchModuleConfig();
     }
-  }, [moduleConfig.length, moduleConfigs, modules, fetchModuleConfig, preview]);
+  }, [moduleConfig.length, moduleConfigs, modules, fetchModuleConfig, preview, clientId, formGroupId]);
 
   const leaves = useMemo(
     () => listPermissionLeaves(modules, moduleTree),

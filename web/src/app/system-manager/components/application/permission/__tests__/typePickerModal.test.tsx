@@ -70,7 +70,11 @@ const catalog = buildPermissionCatalog(['instances', 'model', 'task'], {
   task: {
     name: 'task',
     display_name: '采集任务',
-    children: [{ name: 'snmp', display_name: 'SNMP采集' }],
+    children: [{
+      name: 'k8s',
+      display_name: '容器',
+      children: [{ name: 'docker', display_name: 'Docker' }],
+    }],
   },
 }).map((node) => ({
   ...node,

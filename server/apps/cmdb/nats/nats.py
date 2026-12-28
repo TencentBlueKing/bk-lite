@@ -25,7 +25,6 @@ from apps.cmdb.constants.constants import (
     PERMISSION_MODEL,
     PERMISSION_TASK,
     VIEW,
-    CollectPluginTypes,
     CollectRunStatusType,
 )
 from apps.cmdb.display_field.cache import ExcludeFieldsCache
@@ -593,14 +592,14 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
     page_size = int(page_size)
     selected_ids = set(_parse_picker_ids(ids))
     if module == PERMISSION_TASK:
-        rows = [
-            row
-            for row in CollectModels.objects.filter(
-                task_type=child_module,
-                is_system=False,
-            ).values("id", "name", "model_id", "team")
-            if _listed_in_org(row.get("team"), group_id)
-        ]
+        from apps.cmdb.services.collect_task_permission import filter_tasks_by_collect_object
+
+        scoped = filter_tasks_by_collect_object(
+            CollectModels.objects.filter(is_system=False, is_visible=True),
+            child_module,
+            team_ids=[group_id] if group_id not in (None, "") else None,
+        )
+        rows = [row for row in scoped.values("id", "name", "model_id", "team") if _listed_in_org(row.get("team"), group_id)]
         needle = str(query or "").strip().lower()
         if needle:
             rows = [
@@ -655,7 +654,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
 
 
 @nats_client.register
-def get_cmdb_module_list(language=None, locale=None, user_info=None, **_kwargs):
+def get_cmdb_module_list(language=None, locale=None, user_info=None, group_id=None, **_kwargs):
     """
     获取cmdb模块列表
     """
@@ -695,8 +694,10 @@ def get_cmdb_module_list(language=None, locale=None, user_info=None, **_kwargs):
         if classification_id in model_map:
             _classification["children"] = model_map[classification_id]
 
-    # 任务
-    task_children = [{"name": name, "display_name": display_name} for name, display_name in CollectPluginTypes.CHOICE]
+    from apps.cmdb.services.collect_task_permission import build_collect_task_permission_catalog
+
+    team_ids = [group_id] if group_id not in (None, "") else None
+    task_children = build_collect_task_permission_catalog(catalog_language, team_ids=team_ids)
 
     result = [
         {"name": PERMISSION_MODEL, "display_name": "Model", "children": model_children},

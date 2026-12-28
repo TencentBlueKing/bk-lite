@@ -82,9 +82,28 @@ describe('permission catalog', () => {
         children: [{ name: id, display_name: name, children: [] }],
       },
     };
-    const expected = [{ module, subModule: id, label: `${title} / ${name}` }];
+    const expected = [{ module, subModule: id, path: [module, id], label: `${title} / ${name}` }];
     expect(listPermissionLeaves([module], tree)).toEqual(expected);
     expect(listCatalogLeaves(buildPermissionCatalog([module], tree))).toEqual(expected);
+  });
+
+  it('does not treat an empty collect-task group as a selectable leaf', () => {
+    const tree = {
+      task: {
+        name: 'task',
+        display_name: '采集任务',
+        children: [
+          { name: 'custom_script', display_name: '自定义', children: [] },
+          {
+            name: 'k8s',
+            display_name: '容器',
+            children: [{ name: 'docker', display_name: 'Docker' }],
+          },
+        ],
+      },
+    };
+    expect(listCatalogLeaves(buildPermissionCatalog(['task'], tree)).map((leaf) => leaf.subModule)).toEqual(['docker']);
+    expect(listPermissionLeaves(['task'], tree).map((leaf) => leaf.subModule)).toEqual(['docker']);
   });
 
   it('does not treat an empty instance classification as a selectable leaf', () => {
@@ -132,8 +151,8 @@ describe('permission catalog', () => {
         }],
       },
     })).toEqual([
-      { module: 'studio', label: 'Studio' },
-      { module: 'instance', subModule: 'linux', label: 'Instance / Host / Linux' },
+      { module: 'studio', path: ['studio'], label: 'Studio' },
+      { module: 'instance', subModule: 'linux', path: ['instance', 'host', 'linux'], label: 'Instance / Host / Linux' },
     ]);
   });
 });
