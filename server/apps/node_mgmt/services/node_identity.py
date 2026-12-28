@@ -14,7 +14,7 @@ from apps.core.logger import node_logger as logger
 from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.node_mgmt.constants.database import CloudRegionConstants
 from apps.node_mgmt.constants.installer import InstallerConstants
-from apps.node_mgmt.models.installer import ControllerTaskNode
+from apps.node_mgmt.models.installer import ControllerManualInstallHost, ControllerTaskNode
 from apps.node_mgmt.models.sidecar import Node
 
 
@@ -130,7 +130,20 @@ def resolve_node_ip(node_id: str, reported_ip: str, registered: Node | None) -> 
 
 
 def _typed_install_ip(node_id: str) -> str:
-    """IP the user typed when installing this node, or "" if no usable record exists."""
+    """IP the user typed when installing this node, or "" if no usable record exists.
+
+    The only place that knows which tables hold a typed IP.
+    A new install method that does not pre-create its Node must be added here.
+
+    Manual is read first. It is the indexed lookup, and it is also the newer fact:
+    a remote install always mints a fresh node id, so a manual record naming an
+    existing node was submitted after that node was created.
+    """
+    manual_ip = ControllerManualInstallHost.objects.filter(node_id=node_id).order_by("-id").values_list("ip", flat=True).first()
+    typed_ip = _usable_management_ip(manual_ip)
+    if typed_ip:
+        return typed_ip
+
     task_node = (
         ControllerTaskNode.objects.filter(
             **{f"result__{InstallerConstants.INSTALL_NODE_ID_KEY}": node_id},
