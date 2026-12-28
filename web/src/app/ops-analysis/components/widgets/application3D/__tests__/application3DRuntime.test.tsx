@@ -487,21 +487,30 @@ describe('application3D wall paging chrome', () => {
     expect(screen.getByText('dashboard.application3DWallPage')).toBeTruthy();
   });
 
-  it('turns the page with pageDirection motion and hides next on the last page', async () => {
-    mocks.getWall.mockResolvedValue(manyWall);
+  it('passes only the two tail cards to the scene and restores all 24 on return', async () => {
+    const items = manyItems.slice(0, 26);
+    mocks.getWall.mockResolvedValue({
+      ...manyWall,
+      items,
+      capacity: { actualCount: items.length, supportedCount: null },
+    });
     render(<Application3D refreshKey="0" runtimeActive screenRenderContext={context} />);
     await waitFor(() => expect(screen.getByRole('button', { name: /application3DWallNextPage/ })).toBeTruthy());
     mocks.reconcile.mockClear();
     fireEvent.click(screen.getByRole('button', { name: /application3DWallNextPage/ }));
-    await waitFor(() => expect(mocks.reconcile).toHaveBeenCalled());
+    await waitFor(() => expect(mocks.reconcile).toHaveBeenCalledWith(
+      items.slice(24),
+      expect.objectContaining({ pageDirection: 'next', hasPageWings: true }),
+    ));
     expect(mocks.focus).toHaveBeenCalledWith(null);
-    expect(mocks.reconcile.mock.calls.some((call) => call[1]?.pageDirection === 'next')).toBe(true);
-    expect(mocks.reconcile.mock.calls.every((call) => call[1]?.playFilter !== true)).toBe(true);
-    fireEvent.click(screen.getByRole('button', { name: /application3DWallNextPage/ }));
-    await waitFor(() => expect(screen.queryByRole('button', { name: /application3DWallNextPage/ })).toBeNull());
-    expect(screen.getByRole('button', { name: /application3DWallPrevPage/ })).toBeTruthy();
-    const lastPage = mocks.reconcile.mock.calls.at(-1)?.[0] as Application3DWallItem[];
-    expect(lastPage.map((item) => item.id)).toEqual(['sys-49', 'sys-50']);
+    expect(screen.queryByRole('button', { name: /application3DWallNextPage/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: /application3DWallPrevPage/ }));
+    await waitFor(() => expect(mocks.reconcile).toHaveBeenCalledWith(
+      items.slice(0, 24),
+      expect.objectContaining({ pageDirection: 'prev', hasPageWings: true }),
+    ));
+    expect(screen.queryByRole('button', { name: /application3DWallPrevPage/ })).toBeNull();
   });
 
   it('hides paging chrome while a card is focused', async () => {

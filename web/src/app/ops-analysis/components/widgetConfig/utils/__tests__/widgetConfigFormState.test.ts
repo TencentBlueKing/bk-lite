@@ -550,6 +550,12 @@ describe('mergeNetworkStatusTopologyDraft', () => {
 });
 
 describe('application3D wall form values', () => {
+  it('starts both page sizes at 25 when selecting a new 3D application wall', () => {
+    const values = buildSceneWidgetSelectorResetValues('application3D', 'screen');
+    assert.equal(values.application3DWall.pageSize, 25);
+    assert.equal(values.application3DWall.alarmPageSize, 25);
+  });
+
   it('hydrates a saved wall config and fills defaults when the field is missing', () => {
     const saved = buildOpenedWidgetFormValues(
       {

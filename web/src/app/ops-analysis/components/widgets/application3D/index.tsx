@@ -267,7 +267,7 @@ export default function Application3D({
           playFilter: motion === 'filter',
           pageDirection,
           pageEffect: wallConfig.pageEffect,
-          layoutCount: page.layoutCount,
+          hasPageWings: !editMode && page.totalPages > 1,
         });
         if (page.pageItems.length > 0 && motion !== 'none') {
           wallMotionRef.current = 'none';
@@ -312,12 +312,12 @@ export default function Application3D({
       playFilter: motion === 'filter',
       pageDirection,
       pageEffect: wallConfig.pageEffect,
-      layoutCount: pagedWall.layoutCount,
+      hasPageWings: !editMode && pagedWall.totalPages > 1,
     });
     if (pagedWall.pageItems.length > 0 && motion !== 'none') {
       wallMotionRef.current = 'none';
     }
-  }, [pagedWall, wall]);
+  }, [editMode, pagedWall, wall]);
 
   useEffect(() => {
     const controller = controllerRef.current;
@@ -326,7 +326,7 @@ export default function Application3D({
     controller.reconcile(page.pageItems, {
       forceRepaint: true,
       pageEffect: wallConfig.pageEffect,
-      layoutCount: page.layoutCount,
+      hasPageWings: !editMode && page.totalPages > 1,
     });
   }, [t]);
 
