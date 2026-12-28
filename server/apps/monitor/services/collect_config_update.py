@@ -560,15 +560,11 @@ class CollectConfigUpdateService:
         instance = getattr(source, "monitor_instance", None)
         instance_id = getattr(source, "monitor_instance_id", None) or getattr(instance, "id", None)
         rows = list(node_child_sources([node_id], [template.type], collect_type=getattr(source, "collect_type", None)))
-        owner_rows = CollectConfig.objects.filter(id__in=[key for key, _, _ in rows]).values_list(
-            "id", "monitor_instance_id", "monitor_plugin_id"
-        )
+        owner_rows = CollectConfig.objects.filter(id__in=[key for key, _, _ in rows]).values_list("id", "monitor_instance_id", "monitor_plugin_id")
         other_plugin_ids = {config_id for config_id, _owner, plugin_id in owner_rows if plugin_id != source.monitor_plugin_id}
         owners = {config_id: owner for config_id, owner, _plugin_id in owner_rows}
         # 已归别的插件的子配置不能挂回，也不能当成本插件已有。
-        candidates = [
-            (key, content, env, owners.get(key)) for key, content, env in rows if key not in other_plugin_ids
-        ]
+        candidates = [(key, content, env, owners.get(key)) for key, content, env in rows if key not in other_plugin_ids]
         host = _recover_host(instance)
         _host, port = _recover_endpoint(instance)
         config_id, action = choose_missing_child(candidates, instance_id, host=host, port=port)
@@ -582,11 +578,7 @@ class CollectConfigUpdateService:
         if is_child:
             from apps.node_mgmt.models.sidecar import ChildConfig
 
-            parent_name = (
-                ChildConfig.objects.filter(id=config_id)
-                .values_list("collector_config__collector__name", flat=True)
-                .first()
-            )
+            parent_name = ChildConfig.objects.filter(id=config_id).values_list("collector_config__collector__name", flat=True).first()
             if parent_name:
                 collector_name = parent_name
         if CollectConfig.objects.filter(id=config_id).exists():
@@ -602,11 +594,7 @@ class CollectConfigUpdateService:
             is_child=is_child,
             content_hand_edited=False,
         )
-        return (
-            CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
-            .filter(id=config_id)
-            .first()
-        )
+        return CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin").filter(id=config_id).first()
 
     @staticmethod
     def _retarget_base_row(config_id, plugin, source, template, collector_name):
@@ -640,11 +628,7 @@ class CollectConfigUpdateService:
             )
         except IntegrityError as exc:
             raise BaseAppException("采集主配置类型冲突") from exc
-        return (
-            CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
-            .filter(id=config_id)
-            .first()
-        )
+        return CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin").filter(id=config_id).first()
 
     @staticmethod
     def _create_missing_row(node_mgmt, plugin, configs, template, is_child):
@@ -686,9 +670,7 @@ class CollectConfigUpdateService:
         if action == "blocked":
             raise BaseAppException("采集主配置未定位" if not is_child else "采集子配置未定位")
         if action == "adopt":
-            return CollectConfigUpdateService._monitor_row_for_existing_node_config(
-                config_id, plugin, source, template, collector_name, is_child
-            )
+            return CollectConfigUpdateService._monitor_row_for_existing_node_config(config_id, plugin, source, template, collector_name, is_child)
         if action != "create" or not config_id:
             return None
         try:
@@ -733,11 +715,14 @@ class CollectConfigUpdateService:
         placeholder.monitor_instance = instance
         # 进程还要读不在启动参数里的键（账号、密码、服务名），只补占位符会让进程连不上。
         base_env = creation_env_from_counterpart(stored_env, source.id, to_child=is_child, new_id=config_id)
-        env_config = merged_env_for_redispatch(
-            placeholder,
-            base_env,
-            sibling_envs=child_env_sources(node_mgmt, source),
-        ) or base_env
+        env_config = (
+            merged_env_for_redispatch(
+                placeholder,
+                base_env,
+                sibling_envs=child_env_sources(node_mgmt, source),
+            )
+            or base_env
+        )
         env_config = drop_blank_oracle_restart_interval(env_config, collector=plugin.collector, config_type=template.type)
         if not is_child:
             assert_launch_env_complete(_placeholders_for_names([collector_name]), env_config)
@@ -786,11 +771,7 @@ class CollectConfigUpdateService:
         if existing is not None:
             if str(existing.monitor_instance_id) != str(instance.id):
                 raise BaseAppException("采集配置未补齐")
-            return (
-                CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
-                .filter(id=config_id)
-                .first()
-            )
+            return CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin").filter(id=config_id).first()
         CollectConfig.objects.create(
             id=config_id,
             collector=collector_name,
@@ -802,11 +783,7 @@ class CollectConfigUpdateService:
             is_child=is_child,
             content_hand_edited=False,
         )
-        return (
-            CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin")
-            .filter(id=config_id)
-            .first()
-        )
+        return CollectConfig.objects.select_related("monitor_instance__monitor_object", "monitor_plugin").filter(id=config_id).first()
 
     @staticmethod
     def _node_id_for_configs(configs):
@@ -819,13 +796,22 @@ class CollectConfigUpdateService:
         return first_bound_node([(config.id, config.is_child) for config in configs])
 
     @staticmethod
-    def _rerender_one(
+    def _interface_filters_from_content(file_type, content):
+        if file_type != "toml" or not content:
+            return {}
+        parsed = ConfigFormat.toml_to_dict(content)
+        from apps.monitor.utils.snmp_interface_filters import interface_filter_template_vars
+
+        return interface_filter_template_vars(parsed)
+
+    @staticmethod
+    def _render_collect_config(
         node_mgmt: NodeMgmt,
         config_obj: CollectConfig,
-        plugin_fp: str,
         *,
         discard_hand_edited: bool = False,
-    ) -> None:
+        apply_process_env: bool = True,
+    ) -> dict:
         from apps.monitor.utils.plugin_controller import Controller
 
         payload = CollectConfigUpdateService._load_node_payload(node_mgmt, config_obj)
@@ -855,7 +841,8 @@ class CollectConfigUpdateService:
             env=stored_env,
             sibling_envs=task_secret_envs(node_mgmt, config_obj),
         )
-        place_process_bare_env(node_mgmt, config_obj, sibling_envs)
+        if apply_process_env:
+            place_process_bare_env(node_mgmt, config_obj, sibling_envs)
         # 子 env 只合并进它挂上的父配置。父行不存在时不能把裸键写进这份子配置。
         env_to_write = merged_env_for_redispatch(
             config_obj,
@@ -868,9 +855,7 @@ class CollectConfigUpdateService:
                 _placeholders_for_names([config_obj.collector]),
                 env_to_write if env_to_write is not None else stored_env,
             )
-        controller = Controller(
-            pick_attrs(config_obj, "collector", "collect_type", "monitor_plugin_id")
-        )
+        controller = Controller(pick_attrs(config_obj, "collector", "collect_type", "monitor_plugin_id"))
         try:
             rendered = controller.render_template(
                 template.content,
@@ -882,6 +867,31 @@ class CollectConfigUpdateService:
             raise BaseAppException("采集配置重渲染失败") from exc
         if config_obj.vault_credential_id:
             rendered = _retain_vault_template_content(config_obj, original, rendered)
+        return {
+            "original": original,
+            "rendered": rendered,
+            "stored_env": stored_env,
+            "env_to_write": env_to_write,
+        }
+
+    @staticmethod
+    def _rerender_one(
+        node_mgmt: NodeMgmt,
+        config_obj: CollectConfig,
+        plugin_fp: str,
+        *,
+        discard_hand_edited: bool = False,
+    ) -> None:
+        prepared = CollectConfigUpdateService._render_collect_config(
+            node_mgmt,
+            config_obj,
+            discard_hand_edited=discard_hand_edited,
+            apply_process_env=True,
+        )
+        original = prepared["original"]
+        rendered = prepared["rendered"]
+        stored_env = prepared["stored_env"]
+        env_to_write = prepared["env_to_write"]
         try:
             CollectConfigUpdateService._write_content(node_mgmt, config_obj, rendered, env_to_write)
         except Exception as exc:
@@ -921,9 +931,7 @@ class CollectConfigUpdateService:
 
         found = {}
         for instance_id in instance_ids or []:
-            present = set(
-                CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("monitor_plugin_id", flat=True)
-            )
+            present = set(CollectConfig.objects.filter(monitor_instance_id=instance_id).values_list("monitor_plugin_id", flat=True))
             tagged_parent_ids = []
             for config_type, collect_type, parent_id in CollectConfigUpdateService._tagged_child_config_facts(instance_id):
                 if parent_id:
@@ -953,9 +961,7 @@ class CollectConfigUpdateService:
         child_ids = [config_id for config_id, is_child in config_rows if is_child]
         base_ids = [config_id for config_id, is_child in config_rows if not is_child]
         if tagged_parent_ids is None:
-            tagged_parent_ids = [
-                parent_id for _, _, parent_id in CollectConfigUpdateService._tagged_child_config_facts(instance_id) if parent_id
-            ]
+            tagged_parent_ids = [parent_id for _, _, parent_id in CollectConfigUpdateService._tagged_child_config_facts(instance_id) if parent_id]
         base_ids.extend(tagged_parent_ids)
         node_ids.update(bound_node_ids(base_ids, child_ids))
         return [node_id for node_id in node_ids if node_id]
@@ -1030,11 +1036,7 @@ class CollectConfigUpdateService:
                 continue
             if CollectConfig.objects.filter(id=row.id).exists():
                 continue
-            template = (
-                MonitorPluginConfigTemplate.objects.filter(plugin=plugin, type=row.config_type, config_type="child")
-                .order_by("id")
-                .first()
-            )
+            template = MonitorPluginConfigTemplate.objects.filter(plugin=plugin, type=row.config_type, config_type="child").order_by("id").first()
             collector_name = str(row.collector_name or "").strip()
             if collector_name:
                 attach(
@@ -1064,6 +1066,118 @@ class CollectConfigUpdateService:
             if content_tags_instance(content or "", instance_id):
                 attach_base(config_id, name)
         return created
+
+    @staticmethod
+    def preview_instances(instance_ids, plugin_id, actor_context) -> dict:
+        raw_ids = [str(item) for item in (instance_ids or []) if item not in (None, "")]
+        if not raw_ids:
+            raise BaseAppException("instance_ids 不能为空")
+        truncated = len(raw_ids) > _MAX_UPDATE_INSTANCES
+        if truncated:
+            raw_ids = raw_ids[:_MAX_UPDATE_INSTANCES]
+        if plugin_id in (None, ""):
+            plugins = list(
+                MonitorPlugin.objects.filter(
+                    id__in=CollectConfig.objects.filter(
+                        monitor_instance_id__in=raw_ids,
+                        monitor_plugin__isnull=False,
+                    ).values("monitor_plugin_id")
+                )
+            )
+            by_plugin = {plugin.id: plugin for plugin in plugins}
+            for plugin in CollectConfigUpdateService._plugins_tagged_on_instances(raw_ids):
+                by_plugin.setdefault(plugin.id, plugin)
+            plugins = list(by_plugin.values())
+        else:
+            plugin = MonitorPlugin.objects.filter(id=plugin_id).first()
+            if plugin is None:
+                raise BaseAppException("监控插件不存在")
+            plugins = [plugin]
+
+        instances = []
+        node_mgmt = NodeMgmt(is_local_client=True)
+        for plugin in plugins:
+            authorized_ids = CollectConfigUpdateService.authorized_instance_ids(
+                plugin,
+                actor_context,
+                require_operate=True,
+            )
+            configs = list(
+                CollectConfig.objects.filter(
+                    monitor_instance_id__in=raw_ids,
+                    monitor_plugin=plugin,
+                ).select_related("monitor_instance__monitor_object", "monitor_plugin")
+            )
+            by_instance = defaultdict(list)
+            for config_obj in configs:
+                by_instance[config_obj.monitor_instance_id].append(config_obj)
+            for instance_id in raw_ids:
+                instance_configs = by_instance.get(instance_id) or []
+                item = {
+                    "instance_id": instance_id,
+                    "plugin_id": plugin.id,
+                    "plugin_name": plugin.name,
+                    "configs": [],
+                }
+                if instance_id not in authorized_ids:
+                    item["reason"] = "unauthorized"
+                    instances.append(item)
+                    continue
+                if not instance_configs:
+                    item["reason"] = "not_stale"
+                    instances.append(item)
+                    continue
+                for config_obj in instance_configs:
+                    config_item = {
+                        "config_id": config_obj.id,
+                        "config_type": config_obj.config_type,
+                        "hand_edited": bool(config_obj.content_hand_edited),
+                    }
+                    try:
+                        prepared = CollectConfigUpdateService._render_collect_config(
+                            node_mgmt,
+                            config_obj,
+                            discard_hand_edited=True,
+                            apply_process_env=False,
+                        )
+                    except Exception as exc:
+                        logger.warning(
+                            "event=collect_config_preview_item_failed config_id=%s instance_id=%s failed_stage=preview error_type=%s",
+                            config_obj.id,
+                            instance_id,
+                            type(exc).__name__,
+                        )
+                        config_item["error_type"] = type(exc).__name__
+                        item["configs"].append(config_item)
+                        continue
+                    original = prepared["original"]
+                    rendered = prepared["rendered"]
+                    current_filters = CollectConfigUpdateService._interface_filters_from_content(
+                        config_obj.file_type,
+                        original,
+                    )
+                    next_filters = CollectConfigUpdateService._interface_filters_from_content(
+                        config_obj.file_type,
+                        rendered,
+                    )
+                    config_item.update(
+                        {
+                            "hand_edited": is_config_hand_edited(config_obj, original),
+                            "content_changed": original != rendered,
+                            "interface_filters": {
+                                "current": current_filters,
+                                "next": next_filters,
+                                "changed": current_filters != next_filters,
+                            },
+                        }
+                    )
+                    item["configs"].append(config_item)
+                instances.append(item)
+        return {
+            "instances": instances,
+            "truncated": truncated,
+            "max_instances": _MAX_UPDATE_INSTANCES,
+        }
 
     @staticmethod
     def update_instances(
@@ -1172,107 +1286,20 @@ class CollectConfigUpdateService:
         failed = []
 
         for instance_id in raw_ids:
-            instance_configs = by_instance.get(instance_id) or []
-            if not instance_configs:
-                instance_configs = CollectConfigUpdateService._adopt_tagged_rows(instance_id, plugin)
-            if not instance_configs:
-                skipped.append({"instance_id": instance_id, "reason": "not_stale"})
-                continue
-            if instance_id not in authorized_ids:
-                # 无权限的请求实例按条跳过，避免整批失败。
-                skipped.append({"instance_id": instance_id, "reason": "unauthorized"})
-                continue
-            should_fill_rows = bool(force_redispatch or discard_hand_edited or any(is_config_stale(row, plugin) for row in instance_configs))
-            instance_updated = False
-            instance_edited = False
-            instance_failed = False
-            if should_fill_rows:
-                try:
-                    instance_configs = list(instance_configs) + CollectConfigUpdateService._ensure_missing_rows(
-                        node_mgmt,
-                        plugin,
-                        instance_configs,
-                    )
-                except Exception as exc:
-                    # 缺的那行补不上要记失败，但已有的行照常重渲，进程缺的启动参数仍要补上。
-                    instance_failed = True
-                    logger.warning(
-                        "event=collect_config_update_item_failed instance_id=%s failed_stage=ensure_rows error_type=%s",
-                        instance_id,
-                        type(exc).__name__,
-                    )
-                    failed.append({"instance_id": instance_id, "error_type": type(exc).__name__})
-            vault_rows = [config_obj for config_obj in instance_configs if config_obj.vault_credential_id]
-            plain_rows = [config_obj for config_obj in instance_configs if not config_obj.vault_credential_id]
-
-            def should_render(config_obj):
-                nonlocal instance_edited
-                if not force_redispatch and not discard_hand_edited and not is_config_stale(config_obj, plugin):
-                    return False
-                if is_config_hand_edited(config_obj) and not overwrite_edits:
-                    instance_edited = True
-                    return False
-                return True
-
-            def render(config_obj):
-                nonlocal instance_updated
-                CollectConfigUpdateService._rerender_one(node_mgmt, config_obj, plugin_fp, discard_hand_edited=overwrite_edits)
-                instance_updated = True
-
-            @contextmanager
-            def record_failures(instance_id, config_obj):
-                nonlocal instance_edited, instance_failed
-                try:
-                    yield
-                except HandEditedCollectConfigError:
-                    # 内容漂移等运行时手改检测：按跳过处理，勿计入失败回滚文案。
-                    instance_edited = True
-                except Exception as exc:
-                    instance_failed = True
-                    logger.warning(
-                        "event=collect_config_update_item_failed config_id=%s instance_id=%s failed_stage=rerender error_type=%s",
-                        config_obj.id,
-                        instance_id,
-                        type(exc).__name__,
-                    )
-                    failed.append(
-                        {
-                            "instance_id": instance_id,
-                            "config_id": config_obj.id,
-                            "error_type": type(exc).__name__,
-                        }
-                    )
-
-            if vault_rows:
-                with transaction.atomic():
-                    from apps.monitor.services.vault_credential.apply import lock_config_group
-
-                    locked = lock_config_group(instance_id, plugin.id) or []
-                    locked_by_id = {row.id: row for row in locked}
-                    for config_obj in vault_rows:
-                        current = locked_by_id.get(config_obj.id)
-                        if current is None or not current.vault_credential_id:
-                            continue
-                        # 托管行在锁内复查，逐行回滚后再记录失败。
-                        with record_failures(instance_id, current), transaction.atomic():
-                            if should_render(current):
-                                render(current)
-            for config_obj in plain_rows:
-                # 普通行的预检异常由外层处理，只把写入异常记为单行失败。
-                if should_render(config_obj):
-                    with record_failures(instance_id, config_obj):
-                        render(config_obj)
-            if instance_updated:
-                CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
-            if instance_failed:
-                # 同实例部分配置写入失败：不记入 updated，避免前端显示「已升级」
-                continue
-            if instance_updated:
-                updated.append(instance_id)
-            elif instance_edited:
-                skipped.append({"instance_id": instance_id, "reason": "hand_edited"})
-            else:
-                skipped.append({"instance_id": instance_id, "reason": "not_stale"})
+            CollectConfigUpdateService._apply_plugin_update_to_instance(
+                instance_id,
+                by_instance.get(instance_id) or [],
+                plugin,
+                authorized_ids,
+                node_mgmt,
+                plugin_fp,
+                discard_hand_edited=discard_hand_edited,
+                force_redispatch=force_redispatch,
+                overwrite_edits=overwrite_edits,
+                updated=updated,
+                skipped=skipped,
+                failed=failed,
+            )
 
         logger.info(
             "event=collect_config_update_finished plugin_id=%s updated=%s skipped=%s failed=%s",
@@ -1282,6 +1309,123 @@ class CollectConfigUpdateService:
             len(failed),
         )
         return {"updated": updated, "skipped": skipped, "failed": failed}
+
+    @staticmethod
+    def _apply_plugin_update_to_instance(
+        instance_id,
+        instance_configs,
+        plugin,
+        authorized_ids,
+        node_mgmt,
+        plugin_fp,
+        *,
+        discard_hand_edited,
+        force_redispatch,
+        overwrite_edits,
+        updated,
+        skipped,
+        failed,
+    ):
+        if not instance_configs:
+            instance_configs = CollectConfigUpdateService._adopt_tagged_rows(instance_id, plugin)
+        if not instance_configs:
+            skipped.append({"instance_id": instance_id, "reason": "not_stale"})
+            return
+        if instance_id not in authorized_ids:
+            # 无权限的请求实例按条跳过，避免整批失败。
+            skipped.append({"instance_id": instance_id, "reason": "unauthorized"})
+            return
+        should_fill_rows = bool(force_redispatch or discard_hand_edited or any(is_config_stale(row, plugin) for row in instance_configs))
+        instance_updated = False
+        instance_edited = False
+        instance_failed = False
+        if should_fill_rows:
+            try:
+                instance_configs = list(instance_configs) + CollectConfigUpdateService._ensure_missing_rows(
+                    node_mgmt,
+                    plugin,
+                    instance_configs,
+                )
+            except Exception as exc:
+                # 缺的那行补不上要记失败，但已有的行照常重渲，进程缺的启动参数仍要补上。
+                instance_failed = True
+                logger.warning(
+                    "event=collect_config_update_item_failed instance_id=%s failed_stage=ensure_rows error_type=%s",
+                    instance_id,
+                    type(exc).__name__,
+                )
+                failed.append({"instance_id": instance_id, "error_type": type(exc).__name__})
+        vault_rows = [config_obj for config_obj in instance_configs if config_obj.vault_credential_id]
+        plain_rows = [config_obj for config_obj in instance_configs if not config_obj.vault_credential_id]
+
+        def should_render(config_obj):
+            nonlocal instance_edited
+            if not force_redispatch and not discard_hand_edited and not is_config_stale(config_obj, plugin):
+                return False
+            if is_config_hand_edited(config_obj) and not overwrite_edits:
+                instance_edited = True
+                return False
+            return True
+
+        def render(config_obj):
+            nonlocal instance_updated
+            CollectConfigUpdateService._rerender_one(node_mgmt, config_obj, plugin_fp, discard_hand_edited=overwrite_edits)
+            instance_updated = True
+
+        @contextmanager
+        def record_failures(instance_id, config_obj):
+            nonlocal instance_edited, instance_failed
+            try:
+                yield
+            except HandEditedCollectConfigError:
+                # 内容漂移等运行时手改检测：按跳过处理，勿计入失败回滚文案。
+                instance_edited = True
+            except Exception as exc:
+                instance_failed = True
+                logger.warning(
+                    "event=collect_config_update_item_failed config_id=%s instance_id=%s failed_stage=rerender error_type=%s",
+                    config_obj.id,
+                    instance_id,
+                    type(exc).__name__,
+                )
+                failed.append(
+                    {
+                        "instance_id": instance_id,
+                        "config_id": config_obj.id,
+                        "error_type": type(exc).__name__,
+                    }
+                )
+
+        if vault_rows:
+            with transaction.atomic():
+                from apps.monitor.services.vault_credential.apply import lock_config_group
+
+                locked = lock_config_group(instance_id, plugin.id) or []
+                locked_by_id = {row.id: row for row in locked}
+                for config_obj in vault_rows:
+                    current = locked_by_id.get(config_obj.id)
+                    if current is None or not current.vault_credential_id:
+                        continue
+                    # 托管行在锁内复查，逐行回滚后再记录失败。
+                    with record_failures(instance_id, current), transaction.atomic():
+                        if should_render(current):
+                            render(current)
+        for config_obj in plain_rows:
+            # 普通行的预检异常由外层处理，只把写入异常记为单行失败。
+            if should_render(config_obj):
+                with record_failures(instance_id, config_obj):
+                    render(config_obj)
+        if instance_updated:
+            CollectConfigUpdateService._restart_failed_process(instance_id, plugin)
+        if instance_failed:
+            # 同实例部分配置写入失败：不记入 updated，避免前端显示「已升级」
+            return
+        if instance_updated:
+            updated.append(instance_id)
+        elif instance_edited:
+            skipped.append({"instance_id": instance_id, "reason": "hand_edited"})
+        else:
+            skipped.append({"instance_id": instance_id, "reason": "not_stale"})
 
     @staticmethod
     def _restart_failed_process(instance_id, plugin):
