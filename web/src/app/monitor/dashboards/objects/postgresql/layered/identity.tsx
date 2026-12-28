@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type Key } from 'react';
+import { useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { buildSearchParams, toMetricSeries } from '../../../shared/utils';
@@ -61,7 +62,7 @@ export function PostgresIdentityPills({
   const [pending, setPending] = useState(true);
   const identity = `${idValues.join('\u0001')}::${instanceIdKeys.join('\u0001')}`;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const [valueKey, keyKey = ''] = identity.split('::');
     const values = valueKey ? valueKey.split('\u0001') : [];
     const keys = keyKey ? keyKey.split('\u0001') : [];
@@ -70,7 +71,6 @@ export function PostgresIdentityPills({
       setPending(false);
       return undefined;
     }
-    let active = true;
     setPending(true);
     getInstanceQuery(buildSearchParams(
       recoveryMetric.query,
@@ -82,8 +82,7 @@ export function PostgresIdentityPills({
       false,
       minStepSeconds,
       { monitorObjectId: String(monitorObjectId || ''), instanceId: String(instanceId) }
-    )).then((result) => {
-      if (!active) return;
+    )).then(guard((result) => {
       setInRecovery(latestNumber(toMetricSeries(
         recoveryMetric,
         result,
@@ -93,14 +92,10 @@ export function PostgresIdentityPills({
         keys
       )));
       setPending(false);
-    }).catch(() => {
-      if (!active) return;
+    })).catch(guard(() => {
       setInRecovery(null);
       setPending(false);
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     getInstanceQuery,
     identity,

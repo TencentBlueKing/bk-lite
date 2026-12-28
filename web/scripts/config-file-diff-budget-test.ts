@@ -124,6 +124,24 @@ async function main() {
     ],
     '重复行应保持现有 LCS 对齐'
   );
+  expectAligned(
+    buildSideBySideDiffRows('a\nb\nc', 'b\na'),
+    [
+      { leftText: 'a', rightText: 'b', status: 'changed', leftNumber: 1, rightNumber: 1 },
+      { leftText: 'b', rightText: 'a', status: 'changed', leftNumber: 2, rightNumber: 2 },
+      { leftText: 'c', rightText: '', status: 'removed', leftNumber: 3, rightNumber: null },
+    ],
+    '跳过任意一侧得到相同长度的公共子序列时按修改对齐，左侧尾行保留行号'
+  );
+  expectAligned(
+    buildSideBySideDiffRows('a', 'a\nb\n'),
+    [
+      { leftText: 'a', rightText: 'a', status: 'same', leftNumber: 1, rightNumber: 1 },
+      { leftText: '', rightText: 'b', status: 'added', leftNumber: null, rightNumber: 2 },
+      { leftText: '', rightText: '', status: 'added', leftNumber: null, rightNumber: 3 },
+    ],
+    '右侧尾行含空白行时保持连续行号'
+  );
 
   assert.deepEqual(
     buildInlineSegments('hello world', 'hello there'),

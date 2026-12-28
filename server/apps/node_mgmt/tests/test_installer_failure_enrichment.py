@@ -7,6 +7,7 @@ from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.installer import ControllerTask, ControllerTaskNode
 from apps.node_mgmt.tasks import installer as installer_tasks
 from apps.node_mgmt.tasks.installer import _handle_step_exception
+from apps.node_mgmt.utils import step_tracker
 from apps.node_mgmt.utils.installer_schema import build_installer_event_record, normalize_failure
 from apps.node_mgmt.utils.task_result_schema import normalize_task_result_for_read
 
@@ -861,3 +862,73 @@ def test_build_installer_event_record_without_timestamp_uses_aware_utc():
 
     assert record["timestamp"].endswith("+00:00")
     assert record["details"]["timestamp"] == record["timestamp"]
+
+
+@pytest.mark.parametrize(
+    ("update", "args", "index"),
+    [
+        (step_tracker.update_first_running_step, (), 0),
+        (step_tracker.update_last_running_step, (), None),
+        (step_tracker.update_step_by_action, ("run",), 0),
+        (step_tracker.update_latest_step_by_action, ("run",), 2),
+    ],
+)
+def test_step_updates_preserve_history_and_choose_the_requested_occurrence(update, args, index):
+    steps = [
+        {"action": "run", "status": "running", "details": {"try": 1}},
+        {"action": "check", "status": "running", "details": {"try": 2}},
+        {"action": "run", "status": "error", "details": {"try": 3}},
+    ]
+    result = {"steps": steps}
+    expected = [dict(step) for step in steps]
+    if index is not None:
+        expected[index].update(status="success", message="done", timestamp="at")
+    assert update(result, *args, "success", "done", details={}, timestamp="at") is (index is not None)
+    assert result["steps"] is steps
+    assert steps == expected
+
+
+def test_late_installer_event_updates_content_without_reordering_steps():
+    def event(action, status):
+        return {"action": action, "status": status, "details": {"installer_event": True}}
+
+    steps = [event("download", "running"), event("clock_check", "success"), event("download", "success"), event("install_complete", "success")]
+    summary = normalize_task_result_for_read({"steps": steps})["installer_summary"]
+    assert summary["observed_count"] == 4
+    assert summary["duplicate_count"] == 1
+    assert summary["completed_steps"] == ["download", "clock_check"]
+    assert summary["last_step"] == "clock_check"
+    assert [step["action"] for step in summary["steps"]] == ["download", "clock_check"]
+    assert steps[0]["status"] == "running"
+
+
+@pytest.mark.parametrize(
+    ("credential", "command", "connectivity", "expected"),
+    [
+        ("timeout", "error", "success", ("credential_failed", "credential_validation", "error")),
+        ("success", "error", "success", ("command_failed", "command_dispatch", "error")),
+        ("success", "running", "success", ("command_running", "command_dispatch", "processing")),
+        ("success", "success", "success", ("success_without_detail", "node_connectivity", "success")),
+    ],
+)
+def test_display_precedence_before_installer_events(credential, command, connectivity, expected):
+    steps = [
+        {"action": "credential_check", "status": credential},
+        {"action": "run", "status": command},
+        {"action": "connectivity_check", "status": connectivity},
+    ]
+    display = normalize_task_result_for_read({"steps": steps})["controller_install_display"]
+    assert (display["state"], display["phase"], display["severity"]) == expected
+    assert display["installer_steps_received"] is False
+
+
+@pytest.mark.parametrize(
+    ("error", "expected"),
+    [
+        ("hostname mismatch; connection reset", "certificate"),
+        ("authentication failed; permission denied", "auth"),
+        ("permission denied; no space left on device", "connection"),
+    ],
+)
+def test_explicit_connection_failure_preserves_specific_error_precedence(error, expected):
+    assert normalize_failure(error=error, details={"error_type": "connection"})["type"] == expected

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Checkbox, Descriptions, Input, Select, Spin, Tag } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { CopyOutlined, DownloadOutlined } from '@ant-design/icons';
@@ -65,30 +66,18 @@ const K8sGuide: React.FC<K8sGuideProps> = ({
       });
   };
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     setRegionsLoading(true);
     setRegionsFailed(false);
     regionApiRef.current.getK8sCloudRegions()
-      .then((regions) => {
-        if (!cancelled) {
-          setCloudRegions(Array.isArray(regions) ? regions : []);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCloudRegions([]);
-          setRegionsFailed(true);
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setRegionsLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((regions) => {
+        setCloudRegions(Array.isArray(regions) ? regions : []);
+      }))
+      .catch(guard(() => {
+        setCloudRegions([]);
+        setRegionsFailed(true);
+      }))
+      .finally(guard(() => { setRegionsLoading(false); }));
   }, []);
 
   const handleCloudRegionChange = (regionId: number) => {

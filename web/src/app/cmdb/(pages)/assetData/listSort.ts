@@ -1,7 +1,3 @@
-export const SORTABLE_ATTR_TYPES = new Set(['int', 'float', 'time', 'bool', 'str']);
-
-export const isSortableAttrType = (attrType?: string) => SORTABLE_ATTR_TYPES.has(attrType || '');
-
 interface ColumnSorter {
   columnKey?: unknown;
   field?: unknown;

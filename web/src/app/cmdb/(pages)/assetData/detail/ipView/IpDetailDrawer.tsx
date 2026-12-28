@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Col, Drawer, Form, Input, Row, Select, Spin, Tag, message } from 'antd';
 import { ArrowRightOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -104,28 +105,19 @@ const IpDetailDrawer: React.FC<IpDetailDrawerProps> = ({
     [ip, detail]
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || attrsLoadedRef.current) return;
-    let cancelled = false;
     setAttrLoading(true);
     getModelAttrList('ip')
-      .then((res: unknown) => {
-        if (cancelled) return;
+      .then(guard((res: unknown) => {
         setAttrs(Array.isArray(res) ? (res as IpamModelAttr[]) : []);
         attrsLoadedRef.current = true;
-      })
-      .catch(() => {
-        if (!cancelled) setAttrs([]);
-      })
-      .finally(() => {
-        if (!cancelled) setAttrLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setAttrs([]); }))
+      .finally(guard(() => { setAttrLoading(false); }));
   }, [open]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!open || !ip || !persisted) {
       setDetail(null);
       return;
@@ -135,18 +127,11 @@ const IpDetailDrawer: React.FC<IpDetailDrawerProps> = ({
       setDetail(ip as Record<string, unknown>);
       return;
     }
-    let cancelled = false;
     getInstanceDetail(instUuid)
-      .then((res: unknown) => {
-        if (cancelled) return;
+      .then(guard((res: unknown) => {
         setDetail(res && typeof res === 'object' ? (res as Record<string, unknown>) : (ip as Record<string, unknown>));
-      })
-      .catch(() => {
-        if (!cancelled) setDetail(ip as Record<string, unknown>);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setDetail(ip as Record<string, unknown>); }));
   }, [open, ip, persisted]);
 
   useEffect(() => {

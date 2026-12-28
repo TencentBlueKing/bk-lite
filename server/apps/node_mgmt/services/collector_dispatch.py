@@ -8,6 +8,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.core.logger import node_mgmt_logger as logger
+from apps.core.utils.numeric import int_or_default
 from apps.node_mgmt.constants.collector import CollectorConstants
 from apps.node_mgmt.constants.node import NodeConstants
 from apps.node_mgmt.constants.package import PackageConstants
@@ -188,7 +189,7 @@ def supplement_held_collector_stops(node_id, status_payload):
         collector_id = item.get("collector_id")
         if collector_id not in held:
             continue
-        if _coerce_status(item.get("status")) not in RUNNING_OR_ABNORMAL:
+        if int_or_default(item.get("status")) not in RUNNING_OR_ABNORMAL:
             continue
         if stop_in_progress(node_id, collector_id):
             continue
@@ -325,10 +326,3 @@ def _drop_opposite_actions(actions, collector_id, operation):
             continue
         kept.append(item)
     return kept
-
-
-def _coerce_status(value):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return None

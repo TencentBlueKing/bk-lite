@@ -17,9 +17,9 @@ assert.doesNotMatch(wikiTypes, /as_candidate\?: boolean/);
 assert.match(wikiTypes, /page_type: string/);
 assert.match(wikiTypes, /tags\?: string\[\]/);
 
-assert.match(wikiApi, /const saveAnswerPage = \(data: SaveAnswerPageInput\): Promise<SaveAnswerPageResult> =>/);
+assert.match(wikiApi, /saveAnswerPage: \(data: SaveAnswerPageInput\): Promise<SaveAnswerPageResult> =>/);
 assert.match(wikiApi, /\/page\/save_answer\//);
-assert.match(wikiApi, /saveAnswerPage,/);
+assert.match(wikiApi, /\bsaveAnswerPage:\s*\(/);
 
 assert.match(assistant, /SaveOutlined/);
 assert.match(assistant, /saveAnswerPage/);

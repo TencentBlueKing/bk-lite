@@ -2,12 +2,15 @@ import ipaddress
 
 from django.db import IntegrityError, models, transaction
 
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.exceptions.base_app_exception import BaseAppException, UnauthorizedException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
 from apps.core.models.maintainer_info import maintainer_kwargs
 from apps.core.utils.current_team_scope import _normalize_organization_ids, scope_permission_queryset
 from apps.core.utils.database import bulk_create_with_primary_keys
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.permission_utils import get_permission_rules
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.constants.database import DatabaseConstants
 from apps.monitor.constants.permission import PermissionConstants
 from apps.monitor.models import (
@@ -27,7 +30,6 @@ from apps.monitor.utils.config_format import ConfigFormat
 from apps.monitor.utils.dimension import build_safe_instance_id, normalize_instance_identity, parse_instance_id
 from apps.monitor.utils.node_selector import normalize_node_selector
 from apps.monitor.utils.plugin_controller import Controller, drop_blank_oracle_restart_interval
-from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.rpc.node_mgmt import NodeMgmt
 from apps.system_mgmt.models import User
 
@@ -269,7 +271,7 @@ class InstanceConfigService:
             return
 
         if node_selector.get("is_container") is True:
-            invalid_nodes = [str(node.get("id")) for node in nodes if node.get("node_type") != ControllerConstants.NODE_TYPE_CONTAINER]
+            invalid_nodes = [str(node.get("id")) for node in nodes if node.get("node_type") != CONTAINER_NODE_TYPE]
             if invalid_nodes:
                 raise BaseAppException(f"当前插件仅允许选择容器节点: {', '.join(invalid_nodes)}")
 
@@ -297,9 +299,9 @@ class InstanceConfigService:
             metric_obj = Metric.objects.filter(monitor_object_id=child_obj.id, name=preferred_metric_name).first()
             if metric_obj:
                 return metric_obj
-            logger.warning(f"子对象 {child_obj.id} 默认分组指标 {preferred_metric_name} 不存在，回退到首个指标")
+            logger.warning("子对象 %s 默认分组指标 %s 不存在，回退到首个指标", child_obj.id, preferred_metric_name)
 
-        return Metric.objects.filter(monitor_object_id=child_obj.id).first()
+        return child_obj.metric_set.all().first()
 
     @staticmethod
     def _sync_existing_instance_attrs(existing_instances, actor_context=None):
@@ -464,10 +466,7 @@ class InstanceConfigService:
             configs.append(
                 {
                     "config_id": config_obj.id,
-                    "collector": config_obj.collector,
-                    "collect_type": config_obj.collect_type,
-                    "config_type": config_obj.config_type,
-                    "monitor_plugin_id": config_obj.monitor_plugin_id,
+                    **pick_attrs(config_obj, "collector", "collect_type", "config_type", "monitor_plugin_id"),
                     "instance_id": collect_instance_id,
                     "is_child": config_obj.is_child,
                 }
@@ -498,127 +497,68 @@ class InstanceConfigService:
         return items
 
     @staticmethod
-    def create_default_rule(monitor_object_id, monitor_instance_id, group_ids):
-        """存在子模型的要给子模型默认规则
+    def _default_rule_children(monitor_object_id):
+        # 与原 first() 一样按主键选回退指标，只预取规则需要的主键和关联字段。
+        metrics = Metric.objects.only("id", "monitor_object_id").order_by("pk")
+        return MonitorObject.objects.filter(parent_id=monitor_object_id).prefetch_related(models.Prefetch("metric_set", queryset=metrics))
 
-        返回创建的规则ID列表，用于失败时回滚
-        """
-        child_objs = MonitorObject.objects.filter(parent_id=monitor_object_id)
-        if not child_objs:
+    @classmethod
+    def _save_default_rules(cls, children, instances):
+        targets = []
+        for child in children:
+            metric = cls._get_default_group_metric(child)
+            if metric:
+                targets.append((child, metric.id))
+            else:
+                logger.warning("子对象 %s 没有关联指标，跳过规则创建", child.id)
+        if not targets:
             return []
 
-        rules = []
-        _monitor_instance_id = parse_instance_id(monitor_instance_id)[0]
-
-        for child_obj in child_objs:
-            metric_obj = InstanceConfigService._get_default_group_metric(child_obj)
-            if not metric_obj:
-                logger.warning(f"子对象 {child_obj.id} 没有关联指标，跳过规则创建")
-                continue
-
-            rules.append(
-                MonitorObjectOrganizationRule(
-                    name=f"{child_obj.name}-{_monitor_instance_id}",
-                    monitor_object_id=child_obj.id,
-                    rule={
-                        "type": "metric",
-                        "metric_id": metric_obj.id,
-                        "filter": [
-                            {
-                                "name": "instance_id",
-                                "method": "=",
-                                "value": _monitor_instance_id,
-                            }
-                        ],
-                    },
-                    organizations=group_ids,
-                    monitor_instance_id=monitor_instance_id,
-                )
+        rules = [
+            MonitorObjectOrganizationRule(
+                name=f"{child.name}-{logical_id}",
+                monitor_object_id=child.id,
+                rule={
+                    "type": "metric",
+                    "metric_id": metric_id,
+                    "filter": [{"name": "instance_id", "method": "=", "value": logical_id}],
+                },
+                organizations=group_ids,
+                monitor_instance_id=instance_id,
             )
+            for instance_id, group_ids, logical_id in instances
+            for child, metric_id in targets
+        ]
+        created = bulk_create_with_primary_keys(
+            MonitorObjectOrganizationRule.objects,
+            rules,
+            batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
+        )
+        return [rule.id for rule in created]
 
-        if rules:
-            created_rules = bulk_create_with_primary_keys(
-                MonitorObjectOrganizationRule.objects,
-                rules,
-                batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
-            )
-            return [rule.id for rule in created_rules]
-
-        return []
+    @staticmethod
+    def create_default_rule(monitor_object_id, monitor_instance_id, group_ids):
+        """为单个实例的子对象建默认规则，返回可用于回滚的规则 ID。"""
+        children = InstanceConfigService._default_rule_children(monitor_object_id)
+        if not children:
+            return []
+        logical_id = parse_instance_id(monitor_instance_id)[0]
+        return InstanceConfigService._save_default_rules(children, [(monitor_instance_id, group_ids, logical_id)])
 
     @staticmethod
     def _batch_create_default_rules(instances, monitor_object_id):
-        """批量为多个实例创建默认分组规则
-
-        Args:
-            instances: 实例列表，每个实例包含 instance_id 和 group_ids
-            monitor_object_id: 监控对象ID
-
-        Returns:
-            list: 创建的规则ID列表
-        """
         if not instances:
             return []
-
-        # 一次性查询子对象和指标，避免重复查询
-        child_objs = MonitorObject.objects.filter(parent_id=monitor_object_id).prefetch_related(
-            models.Prefetch("metric_set", queryset=Metric.objects.all())
+        children = InstanceConfigService._default_rule_children(monitor_object_id)
+        # 批量接入在有可用分组指标时才解析实例 ID。
+        rows = (
+            (instance["instance_id"], instance["group_ids"], parse_instance_id(instance["instance_id"])[0])
+            for instance in instances
         )
-
-        if not child_objs:
-            return []
-
-        # 构建子对象到指标的映射
-        child_metric_map = {}
-        for child_obj in child_objs:
-            metric_obj = InstanceConfigService._get_default_group_metric(child_obj)
-            if metric_obj:
-                child_metric_map[child_obj.id] = (child_obj, metric_obj)
-            else:
-                logger.warning(f"子对象 {child_obj.id} 没有关联指标，跳过规则创建")
-
-        if not child_metric_map:
-            return []
-
-        # 批量构建所有规则
-        all_rules = []
-        for instance in instances:
-            instance_id = instance["instance_id"]
-            group_ids = instance["group_ids"]
-            _monitor_instance_id = parse_instance_id(instance_id)[0]
-
-            for child_id, (child_obj, metric_obj) in child_metric_map.items():
-                all_rules.append(
-                    MonitorObjectOrganizationRule(
-                        name=f"{child_obj.name}-{_monitor_instance_id}",
-                        monitor_object_id=child_obj.id,
-                        rule={
-                            "type": "metric",
-                            "metric_id": metric_obj.id,
-                            "filter": [
-                                {
-                                    "name": "instance_id",
-                                    "method": "=",
-                                    "value": _monitor_instance_id,
-                                }
-                            ],
-                        },
-                        organizations=group_ids,
-                        monitor_instance_id=instance_id,
-                    )
-                )
-
-        # 批量创建所有规则
-        if all_rules:
-            created_rules = bulk_create_with_primary_keys(
-                MonitorObjectOrganizationRule.objects,
-                all_rules,
-                batch_size=DatabaseConstants.BULK_CREATE_BATCH_SIZE,
-            )
-            logger.info(f"批量创建默认规则数量: {len(created_rules)}")
-            return [rule.id for rule in created_rules]
-
-        return []
+        created_ids = InstanceConfigService._save_default_rules(children, rows)
+        if created_ids:
+            logger.info("批量创建默认规则数量: %s", len(created_ids))
+        return created_ids
 
     @staticmethod
     def _prepare_instances_for_creation(instances, monitor_object_id, collect_type, collector, configs):
@@ -803,7 +743,7 @@ class InstanceConfigService:
 
     @staticmethod
     def _backfill_cmdb_monitor_ids(instances, actor_context=None):
-        """接入带 cmdb_id 的实例后，把监控实例 ID 回写到 CMDB。胶水模块未装入时跳过。"""
+        """接入带 cmdb_id 的实例后，把监控实例 ID 回写到 CMDB。未同时安装 CMDB 与联动模块时跳过。"""
         pairs = []
         for instance in instances or []:
             cmdb_id = str(instance.get("cmdb_id") or "").strip()
@@ -814,7 +754,7 @@ class InstanceConfigService:
             return
         from django.apps import apps as django_apps
 
-        if not django_apps.is_installed("apps.module_link"):
+        if not django_apps.is_installed("apps.module_link") or not django_apps.is_installed("apps.cmdb"):
             return
         from apps.module_link.services.backfill import backfill_monitor_ids
 
@@ -937,10 +877,7 @@ class InstanceConfigService:
             raw_cloud = instance.get("cloud_region")
         if raw_cloud in (None, ""):
             return None
-        try:
-            return int(raw_cloud)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(raw_cloud)
 
     @staticmethod
     def _logical_id_from_host(host: MonitorInstance) -> str | None:

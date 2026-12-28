@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Button, Tag } from 'antd';
 import { StatusToneBadge } from '@/app/monitor/utils/statusTone';
@@ -269,9 +270,7 @@ export const buildPolicyGroupRuleColumns = ({
   nameClassName?: string;
 }): ColumnItem[] => [
   {
-    title: t('common.name'),
-    dataIndex: 'name',
-    key: 'name',
+    ...tableColumn('name', t('common.name')),
     render: (_, record) => (
       <span className={nameClassName}>{record.name || '--'}</span>
     ),
@@ -293,24 +292,18 @@ export const buildPolicyGroupRuleColumns = ({
     render: (_, record) => renderPluginTag(record.plugin_name),
   },
   {
-    title: '触发条件',
-    dataIndex: 'threshold',
-    key: 'threshold',
+    ...tableColumn('threshold', '触发条件'),
     width: 240,
     render: (_, record) => formatRuleThreshold(record as PolicyGroupRule, unitLabel),
   },
   {
-    title: '活动告警',
-    dataIndex: 'open_alert_count',
-    key: 'open_alert_count',
+    ...tableColumn('open_alert_count', '活动告警'),
     width: 90,
     align: 'center',
     render: (_, record) => renderOpenAlertCount(record.open_alert_count || 0),
   },
   {
-    title: '无数据',
-    dataIndex: 'no_data_enabled',
-    key: 'no_data_enabled',
+    ...tableColumn('no_data_enabled', '无数据'),
     width: 100,
     filters: [
       { text: '已开启', value: 'on' },
@@ -326,9 +319,7 @@ export const buildPolicyGroupRuleColumns = ({
     ),
   },
   {
-    title: t('monitor.events.lastScan'),
-    dataIndex: 'last_scan_result',
-    key: 'last_scan_result',
+    ...tableColumn('last_scan_result', t('monitor.events.lastScan')),
     width: 160,
     render: (_, record) => (
       <Button type="link" className="h-auto px-0" onClick={() => onScan?.(record as PolicyGroupRule)}>
@@ -337,9 +328,7 @@ export const buildPolicyGroupRuleColumns = ({
     ),
   },
   {
-    title: t('common.action'),
-    dataIndex: 'action',
-    key: 'action',
+    ...tableColumn('action', t('common.action')),
     width: 80,
     render: (_, record) => (
       <Button type="link" className="px-0" onClick={() => onEdit(record as PolicyGroupRule)}>

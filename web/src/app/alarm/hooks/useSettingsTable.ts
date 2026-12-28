@@ -1,5 +1,8 @@
+import { createPagination } from '@/utils/pagination';
+import type { Pagination } from '@/types';
+import { confirmDelete } from '@/utils/confirmCentered';
 import { useState, useRef, useCallback, useEffect } from 'react';
-import { message, Modal } from 'antd';
+import { message } from 'antd';
 import { createLatestRequestGuard } from '@/context/latestRequestGuard';
 import { useTranslation } from '@/utils/i18n';
 import {
@@ -8,62 +11,34 @@ import {
   commitSettingsTableListSuccess,
 } from '@/app/alarm/utils/settingsTableRequest';
 
-interface Pagination {
-  current: number;
-  total: number;
-  pageSize: number;
-}
-
-interface UseSettingsTableOptions<T> {
+export interface UseSettingsTableOptions<T> {
   fetchList: (params: { page: number; page_size: number; name?: string }) => Promise<{ items: T[]; count: number }>;
   deleteItem: (id: number) => Promise<void>;
   patchItem?: (id: number, data: { is_active: boolean }) => Promise<unknown>;
-}
-
-interface UseSettingsTableReturn<T> {
-  tableLoading: boolean;
-  loadingIds: Record<number, boolean>;
-  operateVisible: boolean;
-  setOperateVisible: (visible: boolean) => void;
-  searchKey: string;
-  setSearchKey: (key: string) => void;
-  dataList: T[];
-  currentRow: T | null;
-  pagination: Pagination;
-  handleEdit: (type: 'add' | 'edit', row?: T) => void;
-  handleDelete: (row: T & { id: number }) => void;
-  handleFilterChange: (value?: unknown) => void;
-  handleFilterClear: () => void;
-  handleTableChange: (newPagination: Pagination) => void;
-  handleStatusToggle: (row: T & { id: number }, checked: boolean) => void;
-  refreshList: (params?: { current?: number; pageSize?: number }) => void;
 }
 
 export function useSettingsTable<T>({
   fetchList,
   deleteItem,
   patchItem,
-}: UseSettingsTableOptions<T>): UseSettingsTableReturn<T> {
+}: UseSettingsTableOptions<T>) {
   const { t } = useTranslation();
   const listCount = useRef<number>(0);
   const [requestGuard] = useState(createLatestRequestGuard);
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [loadingIds, setLoadingIds] = useState<Record<number, boolean>>({});
   const [operateVisible, setOperateVisible] = useState<boolean>(false);
-  const [searchKey, setSearchKey] = useState<string>('');
+  const [searchKey, setSearchKey] = useState('');
+  const [appliedSearchKey, setAppliedSearchKey] = useState('');
   const [dataList, setDataList] = useState<T[]>([]);
   const [currentRow, setCurrentRow] = useState<T | null>(null);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const getTableList = useCallback(async (params: { current?: number; pageSize?: number; searchKey?: string } = {}) => {
     const requestId = requestGuard.begin();
     setTableLoading(true);
     try {
-      const searchVal = params.searchKey !== undefined ? params.searchKey : searchKey;
+      const searchVal = params.searchKey ?? appliedSearchKey;
       const queryParams = {
         page: params.current || pagination.current,
         page_size: params.pageSize || pagination.pageSize,
@@ -87,7 +62,7 @@ export function useSettingsTable<T>({
         setTableLoading(false);
       });
     }
-  }, [fetchList, pagination.current, pagination.pageSize, requestGuard, searchKey, t]);
+  }, [fetchList, pagination.current, pagination.pageSize, requestGuard, appliedSearchKey, t]);
 
   useEffect(() => {
     getTableList();
@@ -104,13 +79,7 @@ export function useSettingsTable<T>({
   }, []);
 
   const handleDelete = useCallback((row: T & { id: number }) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       onOk: async () => {
         try {
           await deleteItem(row.id);
@@ -131,17 +100,11 @@ export function useSettingsTable<T>({
     });
   }, [deleteItem, getTableList, pagination.current, pagination.pageSize, t]);
 
-  const handleFilterChange = useCallback((value?: unknown) => {
-    const next = typeof value === 'string' ? value : searchKey;
-    if (typeof value === 'string') setSearchKey(next);
+  const handleFilterChange = useCallback((value: string) => {
+    setSearchKey(value);
+    setAppliedSearchKey(value);
     setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({ current: 1, searchKey: next });
-  }, [getTableList, searchKey]);
-
-  const handleFilterClear = useCallback(() => {
-    setSearchKey('');
-    setPagination((prev) => ({ ...prev, current: 1 }));
-    getTableList({ current: 1, searchKey: '' });
+    getTableList({ current: 1, searchKey: value });
   }, [getTableList]);
 
   const handleTableChange = useCallback((newPagination: Pagination) => {
@@ -194,7 +157,6 @@ export function useSettingsTable<T>({
     handleEdit,
     handleDelete,
     handleFilterChange,
-    handleFilterClear,
     handleTableChange,
     handleStatusToggle,
     refreshList,

@@ -135,7 +135,7 @@ def test_assignment_update_writes_log(superuser):
     obj.refresh_from_db()
     assert obj.name == "a1-updated"
     assert obj.priority == 0
-    assert OperatorLog.objects.filter(operator_object="告警分派策略-修改").exists()
+    assert OperatorLog.objects.filter(operator_object="告警分派策略-修改", target_id=str(obj.id), overview="修改告警分派策略[a1]").exists()
 
 
 @pytest.mark.django_db
@@ -178,9 +178,11 @@ def test_shield_update_and_destroy(superuser):
     resp_u = AlertShieldModelViewSet.as_view({"put": "update"})(req_u, pk=str(obj.id))
     _render(resp_u)
     assert resp_u.status_code == status.HTTP_200_OK
+    assert OperatorLog.objects.filter(operator_object="告警屏蔽策略-修改", target_id=str(obj.id), overview="修改告警屏蔽策略[s1]").exists()
 
     req_d = _request("delete", f"/shield/{obj.id}/", superuser)
     resp_d = AlertShieldModelViewSet.as_view({"delete": "destroy"})(req_d, pk=str(obj.id))
     _render(resp_d)
     assert resp_d.status_code == status.HTTP_200_OK
     assert not AlertShield.objects.filter(id=obj.id).exists()
+    assert OperatorLog.objects.filter(operator_object="告警屏蔽策略-删除", target_id=str(obj.id), overview="删除告警屏蔽策略[s1-updated]").exists()

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { buildEmbeddedMonitorHref } from '@/app/monitor/utils/embeddedObjectLink';
+import { buildEmbeddedMonitorHref } from '@/app/module-link/monitorLinks';
 import {
   objectsFromMonitorLookup,
   resetMonitorPublicContextCache,

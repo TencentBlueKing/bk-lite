@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { InfiniteScroll, Popup } from 'antd-mobile';
 import { AppstoreOutline } from 'antd-mobile-icons';
 import { useRouter } from 'next/navigation';
@@ -152,10 +153,8 @@ export default function AllAssetsPanel({
       ? `${initialSnapshot.current.data.selectedModelId}:${initialSnapshot.current.data.keyword}`
       : null,
   );
-  const catalogRequestId = useRef(0);
-  const listRequestId = useRef(0);
-  const catalogController = useRef<AbortController | null>(null);
-  const listController = useRef<AbortController | null>(null);
+  const [catalogRequest] = useState(createLatestRequest);
+  const [listRequest] = useState(createLatestRequest);
   // 点击轨上模型会先改本地再 replace URL；URL 未追上前忽略旧 modelId，避免选中被打回。
   const optimisticModelIdRef = useRef<string | null>(null);
 
@@ -303,14 +302,11 @@ export default function AllAssetsPanel({
   }, [openClassification]);
 
   const loadCatalog = useCallback(async () => {
-    const currentId = ++catalogRequestId.current;
-    catalogController.current?.abort();
-    const controller = new AbortController();
-    catalogController.current = controller;
+    const signal = catalogRequest.start();
     setCatalogStatus('loading');
     try {
-      const catalog = await listAssetCatalog(controller.signal);
-      if (currentId !== catalogRequestId.current) return;
+      const catalog = await listAssetCatalog(signal);
+      if (signal.aborted) return;
       setClassifications(catalog.classifications);
       setModels(catalog.models);
       const groups = groupAssetModels(catalog.classifications, catalog.models);
@@ -349,11 +345,11 @@ export default function AllAssetsPanel({
         setSelectedModelId('');
       }
     } catch (error) {
-      if (controller.signal.aborted || currentId !== catalogRequestId.current) return;
+      if (signal.aborted) return;
       setCatalogStatus('error');
       throw error;
     }
-  }, [captureCurrentCache, classificationId, modelId, restoreModelState, syncUrl]);
+  }, [catalogRequest, captureCurrentCache, classificationId, modelId, restoreModelState, syncUrl]);
 
   const loadInstances = useCallback(async (
     targetModelId: string,
@@ -361,19 +357,16 @@ export default function AllAssetsPanel({
     append = false,
     preserveContent = false,
   ) => {
-    const currentId = ++listRequestId.current;
-    listController.current?.abort();
-    const controller = new AbortController();
-    listController.current = controller;
+    const signal = listRequest.start();
     if (!append && !preserveContent) setListStatus('loading');
     try {
       const result = await listAssetInstances(
         targetModelId,
         targetPage,
         keywordRef.current.trim(),
-        controller.signal,
+        signal,
       );
-      if (currentId !== listRequestId.current) return;
+      if (signal.aborted) return;
       setInstances((current) => append
         ? [...new Map([...current, ...result.items].map((item) => [String(item.id), item])).values()]
         : result.items);
@@ -381,11 +374,11 @@ export default function AllAssetsPanel({
       setPage(targetPage);
       setListStatus('ready');
     } catch (error) {
-      if (controller.signal.aborted || currentId !== listRequestId.current) return;
+      if (signal.aborted) return;
       if (!append && !preserveContent) setListStatus('error');
       throw error;
     }
-  }, []);
+  }, [listRequest]);
 
   useEffect(() => {
     if (initialSnapshot.current) return;
@@ -479,11 +472,9 @@ export default function AllAssetsPanel({
   };
 
   useEffect(() => () => {
-    catalogRequestId.current += 1;
-    listRequestId.current += 1;
-    catalogController.current?.abort();
-    listController.current?.abort();
-  }, []);
+    catalogRequest.cancel();
+    listRequest.cancel();
+  }, [listRequest, catalogRequest]);
 
   useEffect(() => {
     const rail = railRef.current;

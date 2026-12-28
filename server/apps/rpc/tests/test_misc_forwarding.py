@@ -598,7 +598,7 @@ def op_ana():
 
 
 def test_op_ana_get_module_data(op_ana):
-    from apps.operation_analysis.nats.auth import verify_module_data_request
+    from apps.rpc.operation_analysis_auth import verify_module_data_request
 
     params = {"module": "directory", "child_module": "dashboard", "page": 1, "page_size": 100, "group_id": 7}
 

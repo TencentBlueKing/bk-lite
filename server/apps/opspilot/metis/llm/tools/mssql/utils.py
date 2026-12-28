@@ -1,6 +1,5 @@
 """MSSQL通用工具函数"""
 
-import json
 import re
 from numbers import Number
 
@@ -8,6 +7,12 @@ import pyodbc
 from langchain_core.runnables import RunnableConfig
 
 from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.common.db_output import (
+    calculate_percentage as calculate_percentage,
+    format_duration as format_duration,
+    format_size as format_size,
+    safe_json_dumps as _dump_json,
+)
 from apps.opspilot.metis.llm.tools.common.sql_guard import log_db_failure, run_blocking
 
 # 合法的数据库标识符:字母、数字、下划线,长度受限,防止 SQL 注入(如 ']' 逃逸 [] 引用)
@@ -35,90 +40,85 @@ def quote_database_identifier(database: str) -> str:
     return f"[{database}]"
 
 
-UNIT_FIELD_FORMATTERS = {
-    "size_bytes": lambda value: format_size(value),
-    "total_size_bytes": lambda value: format_size(value),
-    "used_size_bytes": lambda value: format_size(value),
-    "total_time_ms": lambda value: format_duration(value),
-    "avg_time_ms": lambda value: format_duration(value),
-    "max_time_ms": lambda value: format_duration(value),
-    "total_cpu_time_ms": lambda value: format_duration(value),
-    "threshold_ms": lambda value: format_duration(value),
-    "wait_time_ms": lambda value: format_duration(value),
-    "duration_ms": lambda value: format_duration(value),
-    "usage_percent": lambda value: f"{float(value):.2f}%",
-    "size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "used_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "free_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "log_send_queue_kb": lambda value: format_size(float(value) * 1024),
-    "redo_queue_kb": lambda value: format_size(float(value) * 1024),
-    "data_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "log_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "total_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "total_space_kb": lambda value: format_size(float(value) * 1024),
-    "used_space_kb": lambda value: format_size(float(value) * 1024),
-    "unused_space_kb": lambda value: format_size(float(value) * 1024),
-    "wait_time_s": lambda value: format_duration(float(value) * 1000),
-    "max_wait_time_ms": lambda value: format_duration(value),
-    "signal_wait_time_s": lambda value: format_duration(float(value) * 1000),
-    "signal_wait_percent": lambda value: f"{float(value):.2f}%",
-    "locked_pages_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "memory_used_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "virtual_memory_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "committed_memory_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "memory_utilization_percentage": lambda value: f"{float(value):.2f}%",
-    "sql_cpu_percent": lambda value: f"{float(value):.2f}%",
-    "system_idle_percent": lambda value: f"{float(value):.2f}%",
-    "other_process_cpu_percent": lambda value: f"{float(value):.2f}%",
-    "mb_read": lambda value: format_size(float(value) * 1024 * 1024),
-    "mb_written": lambda value: format_size(float(value) * 1024 * 1024),
-    "io_stall_read_ms": lambda value: format_duration(value),
-    "avg_read_latency_ms": lambda value: format_duration(value),
-    "io_stall_write_ms": lambda value: format_duration(value),
-    "avg_write_latency_ms": lambda value: format_duration(value),
-    "total_io_stall_ms": lambda value: format_duration(value),
-    "size_on_disk_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "duration_seconds": lambda value: format_duration(float(value) * 1000),
-    "backup_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "compressed_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "hours_since_full_backup": lambda value: format_duration(float(value) * 60 * 60 * 1000),
-    "hours_since_log_backup": lambda value: format_duration(float(value) * 60 * 60 * 1000),
-    "max_latency_seconds": lambda value: format_duration(float(value) * 1000),
-    "first_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "last_size_mb": lambda value: format_size(float(value) * 1024 * 1024),
-    "growth_mb": lambda value: format_size(abs(float(value)) * 1024 * 1024),
-    "daily_growth_mb": lambda value: format_size(abs(float(value)) * 1024 * 1024),
-    "growth_percent": lambda value: f"{float(value):.2f}%",
-}
+def _format_kb(value) -> str:
+    return format_size(float(value) * 1024)
 
-LEGACY_FORMATTED_FIELD_ALIASES = {
-    "total_time_ms": ["total_time_formatted"],
-    "avg_time_ms": ["avg_time_formatted"],
-    "max_time_ms": ["max_time_formatted"],
-    "wait_time_ms": ["wait_time_formatted"],
-    "duration_ms": ["duration_formatted"],
-    "size_mb": ["size_formatted"],
-    "log_send_queue_kb": ["log_send_queue_formatted"],
-    "redo_queue_kb": ["redo_queue_formatted"],
-    "data_size_mb": ["data_size_formatted"],
-    "log_size_mb": ["log_size_formatted"],
-    "total_space_kb": ["total_space_formatted"],
-    "used_space_kb": ["used_space_formatted"],
-    "wait_time_s": ["wait_time_formatted"],
-    "max_wait_time_ms": ["max_wait_time_formatted"],
-    "memory_used_mb": ["memory_used_formatted"],
-    "virtual_memory_mb": ["virtual_memory_formatted"],
-    "mb_read": ["mb_read_formatted"],
-    "mb_written": ["mb_written_formatted"],
-    "size_on_disk_mb": ["size_on_disk_formatted"],
-    "avg_read_latency_ms": ["avg_read_latency_formatted"],
-    "avg_write_latency_ms": ["avg_write_latency_formatted"],
-    "duration_seconds": ["duration_formatted"],
-    "backup_size_mb": ["backup_size_formatted"],
-    "compressed_size_mb": ["compressed_size_formatted"],
-    "max_latency_seconds": ["max_latency_formatted"],
-    "last_size_mb": ["size_formatted"],
-    "growth_mb": ["growth_formatted"],
+
+def _format_mb(value) -> str:
+    return format_size(float(value) * 1024 * 1024)
+
+
+def _format_growth_mb(value) -> str:
+    return format_size(abs(float(value)) * 1024 * 1024)
+
+
+def _format_seconds(value) -> str:
+    return format_duration(float(value) * 1000)
+
+
+def _format_hours(value) -> str:
+    return format_duration(float(value) * 60 * 60 * 1000)
+
+
+def _format_percent(value) -> str:
+    return f"{float(value):.2f}%"
+
+
+# 字段与显示规则、旧版结果中的别名一一对应。growth_mb 和 daily_growth_mb 只显示变化量的绝对值。
+_UNIT_FIELDS = {
+    "size_bytes": (format_size, None),
+    "total_size_bytes": (format_size, None),
+    "used_size_bytes": (format_size, None),
+    "total_time_ms": (format_duration, "total_time_formatted"),
+    "avg_time_ms": (format_duration, "avg_time_formatted"),
+    "max_time_ms": (format_duration, "max_time_formatted"),
+    "total_cpu_time_ms": (format_duration, None),
+    "threshold_ms": (format_duration, None),
+    "wait_time_ms": (format_duration, "wait_time_formatted"),
+    "duration_ms": (format_duration, "duration_formatted"),
+    "usage_percent": (_format_percent, None),
+    "size_mb": (_format_mb, "size_formatted"),
+    "used_mb": (_format_mb, None),
+    "free_mb": (_format_mb, None),
+    "log_send_queue_kb": (_format_kb, "log_send_queue_formatted"),
+    "redo_queue_kb": (_format_kb, "redo_queue_formatted"),
+    "data_size_mb": (_format_mb, "data_size_formatted"),
+    "log_size_mb": (_format_mb, "log_size_formatted"),
+    "total_size_mb": (_format_mb, None),
+    "total_space_kb": (_format_kb, "total_space_formatted"),
+    "used_space_kb": (_format_kb, "used_space_formatted"),
+    "unused_space_kb": (_format_kb, None),
+    "wait_time_s": (_format_seconds, "wait_time_formatted"),
+    "max_wait_time_ms": (format_duration, "max_wait_time_formatted"),
+    "signal_wait_time_s": (_format_seconds, None),
+    "signal_wait_percent": (_format_percent, None),
+    "locked_pages_mb": (_format_mb, None),
+    "memory_used_mb": (_format_mb, "memory_used_formatted"),
+    "virtual_memory_mb": (_format_mb, "virtual_memory_formatted"),
+    "committed_memory_mb": (_format_mb, None),
+    "memory_utilization_percentage": (_format_percent, None),
+    "sql_cpu_percent": (_format_percent, None),
+    "system_idle_percent": (_format_percent, None),
+    "other_process_cpu_percent": (_format_percent, None),
+    "mb_read": (_format_mb, "mb_read_formatted"),
+    "mb_written": (_format_mb, "mb_written_formatted"),
+    "io_stall_read_ms": (format_duration, None),
+    "avg_read_latency_ms": (format_duration, "avg_read_latency_formatted"),
+    "io_stall_write_ms": (format_duration, None),
+    "avg_write_latency_ms": (format_duration, "avg_write_latency_formatted"),
+    "total_io_stall_ms": (format_duration, None),
+    "size_on_disk_mb": (_format_mb, "size_on_disk_formatted"),
+    "duration_seconds": (_format_seconds, "duration_formatted"),
+    "backup_size_mb": (_format_mb, "backup_size_formatted"),
+    "compressed_size_mb": (_format_mb, "compressed_size_formatted"),
+    "hours_since_full_backup": (_format_hours, None),
+    "hours_since_log_backup": (_format_hours, None),
+    "max_latency_seconds": (_format_seconds, "max_latency_formatted"),
+    "first_size_mb": (_format_mb, None),
+    "last_size_mb": (_format_mb, "size_formatted"),
+    "growth_mb": (_format_growth_mb, "growth_formatted"),
+    "daily_growth_mb": (_format_growth_mb, None),
+    "growth_percent": (_format_percent, None),
 }
 
 
@@ -312,56 +312,6 @@ def execute_readonly_query(
     return run_blocking(_run)
 
 
-def format_size(bytes_value: int) -> str:
-    """
-    格式化字节大小为可读格式
-
-    Args:
-        bytes_value: 字节数
-
-    Returns:
-        str: 格式化后的大小字符串(如 "1.5 GB")
-    """
-    if bytes_value is None:
-        return "0 B"
-
-    bytes_value = int(bytes_value)
-
-    for unit in ["B", "KB", "MB", "GB", "TB", "PB"]:
-        if bytes_value < 1024.0:
-            return f"{bytes_value:.2f} {unit}"
-        bytes_value /= 1024.0
-
-    return f"{bytes_value:.2f} EB"
-
-
-def format_duration(milliseconds: float) -> str:
-    """
-    格式化时间为可读格式
-
-    Args:
-        milliseconds: 毫秒数
-
-    Returns:
-        str: 格式化后的时间字符串(如 "1.5s", "200ms")
-    """
-    if milliseconds is None:
-        return "0ms"
-
-    milliseconds = float(milliseconds)
-
-    if milliseconds < 1:
-        return f"{milliseconds * 1000:.2f}μs"
-    elif milliseconds < 1000:
-        return f"{milliseconds:.2f}ms"
-    elif milliseconds < 60000:
-        return f"{milliseconds / 1000:.2f}s"
-    elif milliseconds < 3600000:
-        return f"{milliseconds / 60000:.2f}min"
-    else:
-        return f"{milliseconds / 3600000:.2f}h"
-
-
 def parse_mssql_version(config: RunnableConfig = None) -> dict:
     """
     解析MSSQL版本信息
@@ -390,13 +340,6 @@ def _is_numeric_value(value) -> bool:
     return isinstance(value, Number) and not isinstance(value, bool)
 
 
-def _format_unit_display(key: str, value) -> str | None:
-    formatter = UNIT_FIELD_FORMATTERS.get(key.lower())
-    if formatter is None:
-        return None
-    return formatter(value)
-
-
 def enrich_unit_fields(data):
     """递归为带单位语义的数字字段补充人类可读展示值。"""
     if isinstance(data, list):
@@ -414,20 +357,19 @@ def enrich_unit_fields(data):
                     enriched[alias_key] = enriched_value
                 continue
 
-            if key.endswith(("_formatted", "_display")) or not _is_numeric_value(value):
+            if key.endswith("_display") or not _is_numeric_value(value):
                 continue
 
-            display_value = _format_unit_display(key, value)
-            if display_value is None:
+            rule = _UNIT_FIELDS.get(key.lower())
+            if rule is None:
                 continue
-
+            formatter, alias_key = rule
+            display_value = formatter(value)
             display_key = f"{key}_display"
             if display_key not in data:
                 enriched[display_key] = display_value
-
-            for alias_key in LEGACY_FORMATTED_FIELD_ALIASES.get(key.lower(), []):
-                if alias_key not in data:
-                    enriched[alias_key] = display_value
+            if alias_key and alias_key not in data:
+                enriched[alias_key] = display_value
 
         return enriched
 
@@ -435,36 +377,4 @@ def enrich_unit_fields(data):
 
 
 def safe_json_dumps(data: dict) -> str:
-    """
-    安全的JSON序列化,处理特殊类型
-
-    Args:
-        data: 要序列化的数据
-
-    Returns:
-        str: JSON字符串
-    """
-
-    def default_handler(obj):
-        """处理无法序列化的对象"""
-        if hasattr(obj, "isoformat"):
-            return obj.isoformat()
-        return str(obj)
-
-    return json.dumps(enrich_unit_fields(data), default=default_handler, ensure_ascii=False, indent=2)
-
-
-def calculate_percentage(part: float, total: float) -> float:
-    """
-    计算百分比
-
-    Args:
-        part: 部分值
-        total: 总值
-
-    Returns:
-        float: 百分比(0-100)
-    """
-    if total == 0:
-        return 0.0
-    return round((part / total) * 100, 2)
+    return _dump_json(enrich_unit_fields(data))

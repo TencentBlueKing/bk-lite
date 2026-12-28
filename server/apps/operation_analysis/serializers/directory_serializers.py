@@ -160,11 +160,7 @@ class DirectoryChainVisibilityMixin:
             if missing_groups:
                 conflicts.append(
                     {
-                        "directory": {
-                            "id": current.id,
-                            "name": current.name,
-                            "parent_id": current.parent_id,
-                        },
+                        "directory": {"id": current.id, "name": current.name, "parent_id": current.parent_id},
                         "missing_groups": missing_groups,
                     }
                 )

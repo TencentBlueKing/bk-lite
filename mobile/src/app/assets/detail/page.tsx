@@ -1,6 +1,7 @@
 'use client';
 
-import { Fragment, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { SpinLoading, Toast } from 'antd-mobile';
 import { AppstoreOutline, RightOutline, StarFill, StarOutline } from 'antd-mobile-icons';
 import { useSearchParams } from 'next/navigation';
@@ -45,29 +46,25 @@ function AssetDetailContent() {
   const [iconFailed, setIconFailed] = useState(false);
   const [status, setStatus] = useState<'loading' | 'ready' | 'error' | 'forbidden' | 'missing'>('loading');
   const [saving, setSaving] = useState(false);
-  const requestId = useRef(0);
-  const requestController = useRef<AbortController | null>(null);
+  const [assetRequest] = useState(createLatestRequest);
 
   const load = useCallback(async () => {
     if (!instanceId || !modelId) {
       setStatus('error');
       return;
     }
-    const currentId = ++requestId.current;
-    requestController.current?.abort();
-    const controller = new AbortController();
-    requestController.current = controller;
+    const signal = assetRequest.start();
     setStatus('loading');
     setFollowStatus('loading');
     try {
-      const detail = await getAssetInstance(instanceId, controller.signal);
+      const detail = await getAssetInstance(instanceId, signal);
       const actualModelId = detail.modelId || modelId;
       const [fieldResult, followedResult, modelResult] = await Promise.allSettled([
-        getAssetFieldGroups(actualModelId, controller.signal),
-        getFollowedConfig(controller.signal),
-        getAssetModel(actualModelId, controller.signal),
+        getAssetFieldGroups(actualModelId, signal),
+        getFollowedConfig(signal),
+        getAssetModel(actualModelId, signal),
       ]);
-      if (currentId !== requestId.current) return;
+      if (signal.aborted) return;
       if (fieldResult.status === 'rejected') throw fieldResult.reason;
       setAsset(detail);
       setGroups(fieldResult.value.groups);
@@ -86,18 +83,17 @@ function AssetDetailContent() {
       }
       setStatus('ready');
     } catch (error) {
-      if (controller.signal.aborted || currentId !== requestId.current) return;
+      if (signal.aborted) return;
       setStatus(assetRequestErrorKind(error));
     }
-  }, [instanceId, modelId, modelName]);
+  }, [assetRequest, instanceId, modelId, modelName]);
 
   useEffect(() => {
     void load();
     return () => {
-      requestId.current += 1;
-      requestController.current?.abort();
+      assetRequest.cancel();
     };
-  }, [load]);
+  }, [assetRequest, load]);
 
   const followed = useMemo(() => asset ? isAssetFollowed(config, resolvedModelId, asset.id) : false, [asset, config, resolvedModelId]);
   const toggleFollow = async () => {

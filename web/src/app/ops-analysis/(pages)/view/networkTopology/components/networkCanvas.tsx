@@ -35,7 +35,7 @@ import { formatNetworkMetricValue } from "../utils/metricValueFormat";
 import {
   NETWORK_CANVAS_COMPACT_CLASS,
   NETWORK_NODE_DETAIL_CLASS,
-  NETWORK_NODE_PORT_IDS,
+  NETWORK_NODE_PORTS,
   buildLinkLineAttrs,
   buildLinkRuntimeFingerprint,
   buildNodeRuntimeFingerprint,
@@ -208,7 +208,7 @@ const applyNodePortAppearance = (
   const visible = shouldShowNodePorts(editMode, hoveredNodeId, node.id, {
     connecting,
   });
-  NETWORK_NODE_PORT_IDS.forEach((portId) => {
+  NETWORK_NODE_PORTS.forEach(({ id: portId }) => {
     node.portProp(portId, "attrs/circle/opacity", visible ? 1 : 0);
     node.portProp(portId, "attrs/circle/magnet", editMode);
   });
@@ -443,28 +443,19 @@ const buildNodeAttrs = (
  * 不加端口的话 connecting.magnet 会落到 cell body 上,行为不一致且视觉
  * 上看不出「这条线连到了哪个端口」。
  */
-const networkNodePorts = [
-  {
-    id: NETWORK_NODE_PORT_IDS[0],
-    group: "top",
-    args: { x: NETWORK_NODE_WIDTH / 2, y: 0 },
+const networkPortGroup = (position: string) => ({
+  position,
+  attrs: {
+    circle: {
+      r: 4,
+      magnet: false,
+      opacity: 0,
+      stroke: NETWORK_NODE_CHROME.primary,
+      strokeWidth: 1.5,
+      fill: NETWORK_NODE_CHROME.surface,
+    },
   },
-  {
-    id: NETWORK_NODE_PORT_IDS[1],
-    group: "right",
-    args: { x: NETWORK_NODE_WIDTH, y: NETWORK_NODE_BASE_HEIGHT / 2 },
-  },
-  {
-    id: NETWORK_NODE_PORT_IDS[2],
-    group: "bottom",
-    args: { x: NETWORK_NODE_WIDTH / 2, y: NETWORK_NODE_BASE_HEIGHT },
-  },
-  {
-    id: NETWORK_NODE_PORT_IDS[3],
-    group: "left",
-    args: { x: 0, y: NETWORK_NODE_BASE_HEIGHT / 2 },
-  },
-] as const;
+});
 
 const registerNetworkNodeShapeOnce = () => {
   Graph.registerNode(
@@ -493,61 +484,10 @@ const registerNetworkNodeShapeOnce = () => {
         ),
       ],
       ports: {
-        groups: {
-          top: {
-            position: "top",
-            attrs: {
-              circle: {
-                r: 4,
-                magnet: false,
-                opacity: 0,
-                stroke: NETWORK_NODE_CHROME.primary,
-                strokeWidth: 1.5,
-                fill: NETWORK_NODE_CHROME.surface,
-              },
-            },
-          },
-          right: {
-            position: "right",
-            attrs: {
-              circle: {
-                r: 4,
-                magnet: false,
-                opacity: 0,
-                stroke: NETWORK_NODE_CHROME.primary,
-                strokeWidth: 1.5,
-                fill: NETWORK_NODE_CHROME.surface,
-              },
-            },
-          },
-          bottom: {
-            position: "bottom",
-            attrs: {
-              circle: {
-                r: 4,
-                magnet: false,
-                opacity: 0,
-                stroke: NETWORK_NODE_CHROME.primary,
-                strokeWidth: 1.5,
-                fill: NETWORK_NODE_CHROME.surface,
-              },
-            },
-          },
-          left: {
-            position: "left",
-            attrs: {
-              circle: {
-                r: 4,
-                magnet: false,
-                opacity: 0,
-                stroke: NETWORK_NODE_CHROME.primary,
-                strokeWidth: 1.5,
-                fill: NETWORK_NODE_CHROME.surface,
-              },
-            },
-          },
-        },
-        items: networkNodePorts.map((p) => ({ id: p.id, group: p.group })),
+        groups: Object.fromEntries(
+          NETWORK_NODE_PORTS.map(({ group }) => [group, networkPortGroup(group)]),
+        ),
+        items: NETWORK_NODE_PORTS.map((port) => ({ ...port })),
       },
       attrs: buildNodeAttrs(
         {
@@ -608,16 +548,9 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
   fatalMessage = null,
   stale = false,
   onGraphReady,
-  onSelectNode,
-  onSelectLink,
-  onNodeMoved,
-  onLinkVerticesChanged,
-  onLinkTerminalsChanged,
-  onNodeContextMenu,
-  onLinkContextMenu,
   onDropDevice,
-  onConnectPorts,
   testId,
+  ...graphEvents
 }) => {
   const { t } = useTranslation();
   const canvasRef = useRef<HTMLDivElement | null>(null);
@@ -628,14 +561,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
   const selectedEdgeIdRef = useRef<string | null>(null);
   const connectingRef = useRef(false);
   const [compactCanvas, setCompactCanvas] = useState(false);
-  const onSelectNodeRef = useRef(onSelectNode);
-  const onSelectLinkRef = useRef(onSelectLink);
-  const onNodeMovedRef = useRef(onNodeMoved);
-  const onLinkVerticesChangedRef = useRef(onLinkVerticesChanged);
-  const onLinkTerminalsChangedRef = useRef(onLinkTerminalsChanged);
-  const onNodeContextMenuRef = useRef(onNodeContextMenu);
-  const onLinkContextMenuRef = useRef(onLinkContextMenu);
-  const onConnectPortsRef = useRef(onConnectPorts);
+  const eventsRef = useRef(graphEvents);
   const suppressSelectionUntilRef = useRef(0);
   const pendingVerticesRef = useRef(
     new Map<string, Array<{ x: number; y: number }>>(),
@@ -646,7 +572,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     if (!pending.length) return;
     pendingVerticesRef.current.clear();
     pending.forEach(([id, vertices]) => {
-      onLinkVerticesChangedRef.current?.(id, vertices);
+      eventsRef.current.onLinkVerticesChanged?.(id, vertices);
     });
   }, []);
 
@@ -673,25 +599,10 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     });
   }, [editMode, flushPendingVertices]);
 
+  // X6 监听器只注册一次。退出编辑先用上一轮回调提交折点，再切换到这次提交的回调。
   useEffect(() => {
-    onSelectNodeRef.current = onSelectNode;
-    onSelectLinkRef.current = onSelectLink;
-    onNodeMovedRef.current = onNodeMoved;
-    onLinkVerticesChangedRef.current = onLinkVerticesChanged;
-    onLinkTerminalsChangedRef.current = onLinkTerminalsChanged;
-    onNodeContextMenuRef.current = onNodeContextMenu;
-    onLinkContextMenuRef.current = onLinkContextMenu;
-    onConnectPortsRef.current = onConnectPorts;
-  }, [
-    onConnectPorts,
-    onLinkContextMenu,
-    onLinkTerminalsChanged,
-    onLinkVerticesChanged,
-    onNodeContextMenu,
-    onNodeMoved,
-    onSelectLink,
-    onSelectNode,
-  ]);
+    eventsRef.current = graphEvents;
+  }, [graphEvents]);
 
   // 同步节点 & 连线到 graph
   const syncNodes = useCallback(() => {
@@ -1003,11 +914,11 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       event?.button === 2 || event?.buttons === 2;
     const selectNode = (id: string, point?: { x: number; y: number }) => {
       suppressSelectionBriefly();
-      onSelectNodeRef.current(id, { point });
+      eventsRef.current.onSelectNode(id, { point });
     };
     const selectLink = (id: string, point?: { x: number; y: number }) => {
       suppressSelectionBriefly();
-      onSelectLinkRef.current(id, { point });
+      eventsRef.current.onSelectLink(id, { point });
     };
     const applyCompactClass = () => {
       setCompactCanvas((prev) => {
@@ -1021,19 +932,9 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
       if (prev === nodeId) return;
       hoveredNodeIdRef.current = nodeId;
       if (connectingRef.current) return;
-      if (prev) {
-        const prevNode = graph.getCellById(prev);
-        if (prevNode?.isNode()) {
-          applyNodePortAppearance(
-            prevNode as X6Node,
-            true,
-            nodeId,
-            false,
-          );
-        }
-      }
-      if (nodeId) {
-        const node = graph.getCellById(nodeId);
+      for (const id of [prev, nodeId]) {
+        if (!id) continue;
+        const node = graph.getCellById(id);
         if (node?.isNode()) {
           applyNodePortAppearance(node as X6Node, true, nodeId, false);
         }
@@ -1078,7 +979,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     graph.on("node:contextmenu", ({ e, node }) => {
       e.preventDefault();
       suppressSelectionBriefly();
-      onNodeContextMenuRef.current?.(node.id, {
+      eventsRef.current.onNodeContextMenu?.(node.id, {
         x: e.clientX,
         y: e.clientY,
       });
@@ -1113,7 +1014,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     graph.on("edge:contextmenu", ({ e, edge }) => {
       e.preventDefault();
       suppressSelectionBriefly();
-      onLinkContextMenuRef.current?.(edge.id, {
+      eventsRef.current.onLinkContextMenu?.(edge.id, {
         x: e.clientX,
         y: e.clientY,
       });
@@ -1131,12 +1032,12 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
     });
     graph.on("blank:click", () => {
       if (isSelectionSuppressed()) return;
-      onSelectNodeRef.current(null);
-      onSelectLinkRef.current(null);
+      eventsRef.current.onSelectNode(null);
+      eventsRef.current.onSelectLink(null);
     });
     graph.on("node:moved", ({ node }) => {
       const pos = node.getPosition();
-      onNodeMovedRef.current(node.id, { x: pos.x, y: pos.y });
+      eventsRef.current.onNodeMoved(node.id, { x: pos.x, y: pos.y });
     });
     graph.on("edge:connected", ({ edge }) => {
       edge.setZIndex(0);
@@ -1186,7 +1087,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
           { ...(currentData ?? {}), link: nextLink },
           { overwrite: true },
         );
-        onLinkTerminalsChangedRef.current?.(edge.id, {
+        eventsRef.current.onLinkTerminalsChanged?.(edge.id, {
           source_node_id: sourceId,
           target_node_id: targetId,
           source_port_id: sourcePortId,
@@ -1198,7 +1099,7 @@ const NetworkCanvas: React.FC<NetworkCanvasProps> = ({
         clearConnectingFlag();
         return;
       }
-      const result = onConnectPortsRef.current?.(
+      const result = eventsRef.current.onConnectPorts?.(
         sourceId,
         targetId,
         terminalPortId(edge.getSource()),

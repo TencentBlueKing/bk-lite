@@ -13,6 +13,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.time_util import format_rfc3339_utc, parse_rfc3339_utc
 from apps.core.utils.trend_granularity import TREND_GROUP_BY_AUTO_REST_APIS
 from apps.core.utils.viewset_utils import AuthViewSet
@@ -1440,18 +1441,15 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         instance = self.get_object()
         visibility_only = kwargs.get("partial", False) and set(request.data.keys()) == {"groups"}
         if instance.is_build_in and not visibility_only:
-            return Response(
-                {"detail": oa_message("messages.builtin_datasource_update_denied", "内置数据源不允许通过普通接口修改")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.builtin_datasource_update_denied", "内置数据源不允许通过普通接口修改"), status=status.HTTP_403_FORBIDDEN)
         if not getattr(instance, "is_build_in", False):
             from apps.operation_analysis.services.data_permission import require_datasource_operate
 
             require_datasource_operate(request, instance)
         if instance.is_build_in and visibility_only:
             if not getattr(request.user, "is_superuser", False):
-                return Response(
-                    {"detail": oa_message("messages.builtin_datasource_visibility_denied", "只有超级管理员可以修改内置数据源的组织可见性")},
+                return drf_detail(
+                    oa_message("messages.builtin_datasource_visibility_denied", "只有超级管理员可以修改内置数据源的组织可见性"),
                     status=status.HTTP_403_FORBIDDEN,
                 )
             response = partial_update_groups_with_auth(self, request, instance)
@@ -1465,15 +1463,12 @@ class DataSourceAPIModelViewSet(AuthViewSet):
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         if instance.is_build_in:
-            return Response(
-                {"detail": oa_message("messages.builtin_datasource_delete_denied", "内置数据源不允许通过普通接口删除")},
-                status=status.HTTP_403_FORBIDDEN,
-            )
+            return drf_detail(oa_message("messages.builtin_datasource_delete_denied", "内置数据源不允许通过普通接口删除"), status=status.HTTP_403_FORBIDDEN)
         name = instance.name
         current_team = self._parse_current_team_cookie(request)
 
         if not can_access_datasource_in_org(instance, current_team):
-            return Response({"detail": oa_message("messages.datasource_delete_denied", "无权删除该数据源")}, status=403)
+            return drf_detail(oa_message("messages.datasource_delete_denied", "无权删除该数据源"), status=403)
         from apps.operation_analysis.services.data_permission import require_datasource_operate
 
         require_datasource_operate(request, instance)

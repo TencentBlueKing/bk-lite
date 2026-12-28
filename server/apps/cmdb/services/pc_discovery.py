@@ -18,6 +18,7 @@ from apps.cmdb.models.change_record import COLLECT_AUTOMATION_CHANGE, DELETE_INS
 from apps.cmdb.services.instance_identity import prepare_new_instance_identity
 from apps.cmdb.utils.change_record import batch_create_change_record
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 # VictoriaMetrics 按 Influx 测量名 + 字段名 gauge 落库，序列名带 _gauge。
 # 查询必须用落库名；解析仍接受未加后缀的旧名。
@@ -160,10 +161,7 @@ class PCSnapshot:
 
 
 def _to_int(raw, default=0):
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return default
+    return int_or_default(raw, default)
 
 
 def _metric_time(row):

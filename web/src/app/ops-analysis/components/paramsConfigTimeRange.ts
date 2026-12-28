@@ -1,11 +1,9 @@
-import dayjs, { Dayjs } from 'dayjs';
+import dayjs from 'dayjs';
+import type { TimeSelectorDefaultValue } from '@/types';
+
+export type { TimeSelectorDefaultValue } from '@/types';
 
 export type TimeValue = number | [number, number];
-
-export interface TimeSelectorDefaultValue {
-  selectValue: number | null;
-  rangePickerVaule: [Dayjs, Dayjs] | null;
-}
 
 export const getTimeSelectorDefaultValue = (
   value?: TimeValue | null | '',

@@ -70,12 +70,12 @@ class TestGetCloudRegionName:
     def test_found(self):
         region = MagicMock()
         region.name = "region-1"
-        with patch("apps.job_mgmt.services.file_distribution_runner.CloudRegion") as MCR:
+        with patch("apps.node_mgmt.models.CloudRegion") as MCR:
             MCR.objects.filter.return_value.first.return_value = region
             assert FDR.get_cloud_region_name(1) == "region-1"
 
     def test_missing_raises(self):
-        with patch("apps.job_mgmt.services.file_distribution_runner.CloudRegion") as MCR:
+        with patch("apps.node_mgmt.models.CloudRegion") as MCR:
             MCR.objects.filter.return_value.first.return_value = None
             with pytest.raises(ValueError):
                 FDR.get_cloud_region_name(1)

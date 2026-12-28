@@ -15,6 +15,7 @@ import os
 from celery import current_app
 
 from apps.core.logger import job_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.job_mgmt.config import JOB_CELERY_QUEUE
 from apps.job_mgmt.constants import CallbackType
 from nats_client.clients import publish_sync
@@ -27,13 +28,7 @@ def build_callback_payload(execution) -> dict:
     """
     return {
         "task_id": execution.id,
-        "name": execution.name,
-        "job_type": execution.job_type,
-        "trigger_source": execution.trigger_source,
-        "status": execution.status,
-        "total_count": execution.total_count,
-        "success_count": execution.success_count,
-        "failed_count": execution.failed_count,
+        **pick_attrs(execution, "name", "job_type", "trigger_source", "status", "total_count", "success_count", "failed_count"),
         "started_at": execution.started_at.isoformat() if execution.started_at else None,
         "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
         "execution_results": execution.execution_results or [],
@@ -62,10 +57,7 @@ def _send_web_callback(execution) -> None:
 
     payload = {
         "task_id": execution.id,
-        "status": execution.status,
-        "total_count": execution.total_count,
-        "success_count": execution.success_count,
-        "failed_count": execution.failed_count,
+        **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
         "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
     }
 

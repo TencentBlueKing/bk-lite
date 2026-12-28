@@ -10,6 +10,7 @@ from typing import Any
 from apps.cmdb.collection.query_vm import Collection
 from apps.cmdb.constants.constants import CollectPluginTypes, CollectRunStatusType
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 ROUND_COMPLETE_METRIC = "cmdb_round_complete_gauge"
 LAST_SYNCED_ROUND_KEY = "last_synced_round"
@@ -60,10 +61,7 @@ def completed_round_lookback_seconds(
     """返回完成标记发现窗口：采集周期 + 24h 恢复 + Gate/落库缓冲。"""
     cycle_seconds = 0
     if is_interval and cycle_value_type == "cycle":
-        try:
-            cycle_minutes = int(cycle_value)
-        except (TypeError, ValueError):
-            cycle_minutes = 0
+        cycle_minutes = int_or_default(cycle_value, 0)
         if cycle_minutes > 0:
             cycle_seconds = cycle_minutes * 60
     return cycle_seconds + ROUND_RECOVERY_SECONDS + ROUND_GATE_INTERVAL_SECONDS + ROUND_MARKER_BUFFER_SECONDS

@@ -1,5 +1,7 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   useState,
   forwardRef,
@@ -8,7 +10,7 @@ import React, {
   useRef,
   useEffect,
 } from 'react';
-import { Button, Tabs, Tree } from 'antd';
+import { Tabs, Tree } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
 import OperateModal from '@/components/operate-drawer';
 import { useTranslation } from '@/utils/i18n';
@@ -92,11 +94,7 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
     const { getEnumValueUnit } = useUnitTransform();
     const groupTree = useOperableGroupTree();
     const [groupVisible, setGroupVisible] = useState<boolean>(false);
-    const [pagination, setPagination] = useState<Pagination>({
-      current: 1,
-      total: 0,
-      pageSize: 20,
-    });
+    const [pagination, setPagination] = useState<Pagination>(createPagination(20));
     const [activeTab, setActiveTab] = useState<string>('instance');
     const isInstance = activeTab === 'instance';
     const [title, setTitle] = useState<string>('');
@@ -497,17 +495,12 @@ const SelectAssets = forwardRef<ModalRef, ModalConfig>(
           width="90vw"
           onClose={handleCancel}
           footer={
-            <div>
-              <Button
-                className="mr-[10px]"
-                type="primary"
-                disabled={!selectedRowKeys.length && !selectedTreeKeys.length}
-                onClick={handleSubmit}
-              >
-                {t('common.confirm')}
-              </Button>
-              <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-            </div>
+            renderConfirmCancel(
+              t,
+              handleSubmit,
+              handleCancel,
+              { disabled: !selectedRowKeys.length && !selectedTreeKeys.length }
+            )
           }
         >
           <div>

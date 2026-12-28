@@ -18,41 +18,39 @@ import {
   DashboardInstanceCard,
   DashboardPanel,
   DetailPanel,
-  TrendChartPanel,
   RingChartPanel
 } from '../../shared/widgets';
 import { formatDuration, countRestartsInRange } from '../common/simple-dashboard-core';
 import { DashboardSectionLabel } from '../common/dashboard-components';
+import { ClassicTrendPanel, ClassicMetricCard, hasSeries } from '../common/database-classic-panels';
 import {
-  buildSearchParams,
   getLatestChartValue,
   buildPreviousPeriodTimeValues,
   getPeriodCompare,
   normalizeDisplayText,
-  buildInstanceDisplayName,
-  buildInstanceSearchTokens,
   resolveDashboardInstanceIdentity,
   resolveDashboardInstanceIdValues,
-  encodeInstanceIdValuesParam,
   isInstanceOptionForIdentity,
   buildCollectionStatusTimeline,
   formatCollectionStatusTimelineHint,
   resolveCollectionStatusRange,
   freezeTimeValues,
-  toMetricSeries,
-  buildMetricItem,
-  mergeChartSeries,
   getCollectionStatus,
   runWithConcurrency,
   formatMetricValue,
-  useLoadSequence,
-  fetchDashboardInstancePages
+  useLoadSequence
 } from '../../shared/utils';
 import useViewApi from '@/app/monitor/api/view';
+import { createDashboardQueries, METRIC_QUERY_CONCURRENCY } from '../../shared/utils/dashboard-queries';
 import MetricViews from '@/app/monitor/components/metric-views';
 import useMonitorApi from '@/app/monitor/api';
+import {
+  dashboardInstanceHref,
+  useDashboardInstances,
+  type DashboardInstanceRow
+} from '../common/use-dashboard-instances';
 import { useTranslation } from '@/utils/i18n';
-import { ChartData, TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
+import { TimeSelectorDefaultValue, TimeValuesProps } from '@/app/monitor/types';
 import {
   dashboardModeOptions,
   resolveObjectDashboardMode,
@@ -66,7 +64,7 @@ import {
   MONGODB_COLLECTION_STATUS_QUERY,
   TREND_LEGENDS
 } from './config';
-import { MetricSeries, MetricUnit, MongoMetricConfig } from './types';
+import { MetricSeries, MongoMetricConfig } from './types';
 import { readMongoInstanceFacts } from './layered/architecture';
 import MongoCategoryLayout from './layered/category-layout';
 import { MongoIdentityLine } from './layered/identity';
@@ -74,23 +72,33 @@ import { MONGODB_CATEGORY_METRICS, MONGODB_CATEGORY_METRIC_NAMES } from './layer
 import { mongoLatest } from './layered/series';
 import styles from './index.module.scss';
 
-interface InstanceOption {
-  label: string;
-  value: string;
-  instanceIdValues: string[];
-  searchTokens: string[];
-  interval?: number;
-  nodeId?: string;
-  ip?: string;
-  databaseRole?: string;
-  nodeType?: string;
-  version?: string;
-  port?: string;
-}
+const readInstanceFacts = (item: DashboardInstanceRow) => ({
+  nodeId: String(item.node_id || '').trim(),
+  ip: String(item.ip || item.summary_facts?.['asset.ip'] || '').trim(),
+  ...readMongoInstanceFacts(item)
+});
 
 const MEBIBYTE = 1024 * 1024;
 
-const METRIC_QUERY_CONCURRENCY = 4;
+const SERIES = {
+  latency: [{ name: 'mongodb_latency_reads_avg' }, { name: 'mongodb_latency_commands_avg' }],
+  queue: [
+    { name: 'mongodb_active_reads' },
+    { name: 'mongodb_active_writes' },
+    { name: 'mongodb_queued_reads' },
+    { name: 'mongodb_queued_writes' }
+  ],
+  throughput: [
+    { name: 'mongodb_commands_rate' },
+    { name: 'mongodb_queries_rate' },
+    { name: 'mongodb_write_ops_rate' }
+  ],
+  cache: [{ name: 'mongodb_wtcache_current_bytes' }, { name: 'mongodb_wtcache_max_bytes_configured' }],
+  memory: [
+    { name: 'mongodb_resident_megabytes', factor: MEBIBYTE },
+    { name: 'mongodb_vsize_megabytes', factor: MEBIBYTE }
+  ]
+} as const;
 
 const MONGODB_METRIC_GROUPS = [
   {
@@ -128,24 +136,12 @@ const MONGODB_METRIC_GROUPS = [
     ]
   }
 ];
-const multiplyChartDataValues = (data: ChartData[], factor: number) =>
-  data.map((point) => {
-    const next: ChartData = { ...point };
-    Object.entries(point).forEach(([key, current]) => {
-      if (key.startsWith('value') && typeof current === 'number' && Number.isFinite(current)) {
-        next[key] = current * factor;
-      }
-    });
-    return next;
-  });
-
 export default function MongoDashboardPage() {
   const { getInstanceQuery } = useViewApi();
   const { getInstanceList } = useMonitorApi();
   useTranslation();
   const router = useRouter();
   const searchParams = useSearchParams();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const requestedInstanceKeyRef = useRef('');
   const modeQuery = searchParams.toString();
   const [, setLoading] = useState(true);
@@ -159,12 +155,10 @@ export default function MongoDashboardPage() {
     rangePickerVaule: null
   });
   const [frequence, setFrequence] = useState<number>(0);
-  const [series, setSeries] = useState<Record<string, MetricSeries>>({});
-  const [previousSeries, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
+  const [metricMap, setSeries] = useState<Record<string, MetricSeries>>({});
+  const [previousMetricMap, setPreviousSeries] = useState<Record<string, MetricSeries>>({});
   const [collectionStatusMetric, setCollectionStatusMetric] = useState<MetricSeries | null>(null);
   const [queryTimeRange, setQueryTimeRange] = useState<{ startMs: number; endMs: number } | null>(null);
-  const [instanceOptions, setInstanceOptions] = useState<InstanceOption[]>([]);
-  const [instanceLoading, setInstanceLoading] = useState(false);
   const [metricsRefreshSignal, setMetricsRefreshSignal] = useState(0);
   const loadSequence = useLoadSequence();
 
@@ -187,49 +181,11 @@ export default function MongoDashboardPage() {
     setDisplayMode(resolveObjectDashboardMode('mongodb', new URLSearchParams(modeQuery)));
   }, [modeQuery]);
 
-  useEffect(() => {
-    if (!monitorObjectId) {
-      setInstanceOptions([]);
-      return;
-    }
-    let active = true;
-    const loadInstances = async () => {
-      try {
-        setInstanceLoading(true);
-        const data = await fetchDashboardInstancePages(getInstanceList, monitorObjectId);
-        if (!active) return;
-        const uniqueOptions = new Map<string, InstanceOption>();
-        (data.results || []).forEach((item: any) => {
-          const value = String(item.instance_id || '');
-          if (!value || uniqueOptions.has(value)) return;
-          const label = buildInstanceDisplayName(item);
-          const facts = readMongoInstanceFacts(item);
-          uniqueOptions.set(value, {
-            label,
-            value,
-            instanceIdValues: resolveDashboardInstanceIdValues(item),
-            searchTokens: buildInstanceSearchTokens(item, label),
-            interval: Number(item.interval) || undefined,
-            nodeId: String(item.node_id || '').trim(),
-            ip: String(item.ip || item.summary_facts?.['asset.ip'] || '').trim(),
-            databaseRole: facts.databaseRole,
-            nodeType: facts.nodeType,
-            version: facts.version,
-            port: facts.port
-          });
-        });
-        setInstanceOptions(Array.from(uniqueOptions.values()));
-      } catch {
-        if (active) setInstanceOptions([]);
-      } finally {
-        if (active) setInstanceLoading(false);
-      }
-    };
-    loadInstances();
-    return () => {
-      active = false;
-    };
-  }, [monitorObjectId]);
+  const { instanceOptions, instanceLoading } = useDashboardInstances(
+    monitorObjectId,
+    getInstanceList,
+    readInstanceFacts
+  );
 
   const idValuesKey = JSON.stringify(idValues);
   const currentInstanceCandidates = instanceOptions.filter((item) =>
@@ -256,6 +212,10 @@ export default function MongoDashboardPage() {
   }, [hasReadableInstanceName, idValuesKey, instanceId, instanceOptions, normalizedInstanceName]);
   const instanceSelectValue =
     currentInstanceOption?.value || (hasReadableInstanceName && instanceId ? String(instanceId) : undefined);
+  const queries = createDashboardQueries({
+    getInstanceQuery, idValues, instanceIdKeys, currentInstanceInterval,
+    monitorObjectId, instanceId, resolvedInstanceName
+  });
 
   const loadMetricGroup = async (metricNames: readonly string[], targetTimeValues: TimeValuesProps = timeValues) => {
     const metrics = metricNames
@@ -264,13 +224,7 @@ export default function MongoDashboardPage() {
     return runWithConcurrency(
       metrics,
       METRIC_QUERY_CONCURRENCY,
-      async (metric) =>
-        getInstanceQuery(buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, targetTimeValues, undefined, false, currentInstanceInterval, {
-          monitorObjectId,
-          instanceId,
-        }))
-          .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-          .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const)
+      async (metric) => queries.loadMetric(metric, targetTimeValues)
     );
   };
 
@@ -301,18 +255,8 @@ export default function MongoDashboardPage() {
       if (!loadSequence.isCurrent(loadSeq)) return;
       let next: MetricSeries;
       try {
-        const result = await getInstanceQuery(buildSearchParams(
-          metric.query,
-          metric.unit,
-          idValues,
-          instanceIdKeys,
-          frozenTimeValues,
-          undefined,
-          false,
-          currentInstanceInterval,
-          { monitorObjectId, instanceId }
-        ));
-        next = toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys);
+        const result = await getInstanceQuery(queries.params(metric, frozenTimeValues));
+        next = queries.toSeries(metric, result);
       } catch {
         next = { ...metric, viewData: [], loadState: 'error' };
       }
@@ -355,54 +299,17 @@ export default function MongoDashboardPage() {
 
         const summaryResultsPromise = loadMetricGroup(MONGODB_METRIC_GROUPS[0].names, frozenTimeValues);
 
-        const collectionStatusPromise: Promise<MetricSeries> = getInstanceQuery(
-          buildSearchParams(MONGODB_COLLECTION_STATUS_QUERY, 'counts', idValues, instanceIdKeys, frozenTimeValues, undefined, false, currentInstanceInterval, {
-            monitorObjectId,
-            instanceId,
-          })
-        )
-          .then((result) =>
-            toMetricSeries<MongoMetricConfig>(
-              {
-                name: 'mongodb_collection_status',
-                display_name: '采集状态',
-                description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts' as MetricUnit,
-                query: MONGODB_COLLECTION_STATUS_QUERY,
-                color: '#27c274'
-              },
-              result,
-              instanceId,
-              resolvedInstanceName,
-              idValues,
-              instanceIdKeys
-            )
-          )
-          .catch(
-            () =>
-              ({
-                name: 'mongodb_collection_status',
-                display_name: '采集状态',
-                description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
-                unit: 'counts' as MetricUnit,
-                query: MONGODB_COLLECTION_STATUS_QUERY,
-                color: '#27c274',
-                viewData: [],
-                loadState: 'error' as const
-              }) satisfies MetricSeries
-          );
+        const collectionStatusPromise: Promise<MetricSeries> = queries.loadStatus({
+          name: 'mongodb_collection_status',
+          description: 'MongoDB 监控探针采集状态，用于判断当前实例是否存在有效采集数据。',
+          query: MONGODB_COLLECTION_STATUS_QUERY
+        }, frozenTimeValues);
 
         const previousMetricResultsPromise = previousTimeValues
           ? runWithConcurrency(
             compareMetrics,
             METRIC_QUERY_CONCURRENCY,
-            async (metric) =>
-              getInstanceQuery(buildSearchParams(metric.query, metric.unit, idValues, instanceIdKeys, previousTimeValues, undefined, false, currentInstanceInterval, {
-                monitorObjectId,
-                instanceId,
-              }))
-                .then((result) => [metric.name, toMetricSeries(metric, result, instanceId, resolvedInstanceName, idValues, instanceIdKeys)] as const)
-                .catch(() => [metric.name, { ...metric, viewData: [], loadState: 'error' as const }] as const)
+            async (metric) => queries.loadMetric(metric, previousTimeValues)
           )
           : Promise.resolve([] as Array<readonly [string, MetricSeries]>);
 
@@ -453,34 +360,16 @@ export default function MongoDashboardPage() {
   }, [currentInstanceInterval, instanceId, idValuesKey, timeValues, displayMode, showsSeries]);
 
   useEffect(() => {
-    if (timerRef.current) {
-      clearInterval(timerRef.current);
-      timerRef.current = null;
-    }
-    if (frequence > 0 && showsSeries) {
-      timerRef.current = setInterval(() => {
-        loadMetrics(true);
-      }, frequence);
-    }
-    return () => {
-      if (timerRef.current) {
-        clearInterval(timerRef.current);
-        timerRef.current = null;
-      }
-    };
+    if (!(showsSeries && frequence > 0)) return;
+    const timer = setInterval(() => loadMetrics(true), frequence);
+    return () => clearInterval(timer);
   }, [currentInstanceInterval, frequence, timeValues, instanceId, idValuesKey, displayMode, showsSeries]);
 
-  const metricMap = useMemo(() => series, [series]);
-  const previousMetricMap = useMemo(() => previousSeries, [previousSeries]);
   const getLatest = (name: string) => getLatestChartValue(metricMap[name]?.viewData || []);
-  const hasMetricData = (name: string) => {
-    const target = metricMap[name];
-    return target?.loadState === 'success' && Array.isArray(target.viewData) && target.viewData.length > 0;
-  };
+  const hasMetricData = (name: string) => hasSeries(metricMap, name);
   const renderMetricValue = (name: string, value: string) => (hasMetricData(name) ? value : '--');
 
   const uptimeNs = getLatest('mongodb_uptime_ns');
-  const currentConnections = getLatest('mongodb_connections_current');
   const availableConnections = getLatest('mongodb_connections_available');
   const openConnections = getLatest('mongodb_open_connections');
   const commandsRate = getLatest('mongodb_commands_rate');
@@ -488,8 +377,6 @@ export default function MongoDashboardPage() {
   const writesRate = getLatest('mongodb_write_ops_rate');
   const readLatency = getLatest('mongodb_latency_reads_avg');
   const pageFaults = getLatest('mongodb_page_faults_rate');
-  const queuedReads = getLatest('mongodb_queued_reads');
-  const queuedWrites = getLatest('mongodb_queued_writes');
   const activeReads = getLatest('mongodb_active_reads');
   const activeWrites = getLatest('mongodb_active_writes');
   const residentMemory = getLatest('mongodb_resident_megabytes');
@@ -517,7 +404,6 @@ export default function MongoDashboardPage() {
     ? formatCollectionStatusTimelineHint(collectionStatusRange.startMs, collectionStatusRange.endMs)
     : undefined;
 
-  const connectionsDisplay = formatMetricValue(currentConnections, 'counts');
   const commandsDisplay = formatMetricValue(commandsRate, 'cps');
   const queriesDisplay = formatMetricValue(queriesRate, 'cps');
   const writesDisplay = formatMetricValue(writesRate, 'cps');
@@ -544,71 +430,7 @@ export default function MongoDashboardPage() {
   const cursorDisplay = formatMetricValue(cursorTimedOut, 'counts');
   const userAssertDisplay = formatMetricValue(userAssert, 'counts');
 
-  const connectionCompare = getPeriodCompare(currentConnections, getLatestChartValue(previousMetricMap.mongodb_connections_current?.viewData || []));
-
-  const buildThroughputSeries = useMemo(
-    () =>
-      mergeChartSeries([
-        { key: 'mongodb_commands_rate', label: '命令吞吐', displayName: '命令吞吐', data: metricMap.mongodb_commands_rate?.viewData || [] },
-        { key: 'mongodb_queries_rate', label: '查询吞吐', displayName: '查询吞吐', data: metricMap.mongodb_queries_rate?.viewData || [] },
-        { key: 'mongodb_write_ops_rate', label: '写入吞吐', displayName: '写入吞吐', data: metricMap.mongodb_write_ops_rate?.viewData || [] }
-      ]),
-    [metricMap.mongodb_commands_rate?.viewData, metricMap.mongodb_queries_rate?.viewData, metricMap.mongodb_write_ops_rate?.viewData]
-  );
-
-  const latencyTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        { key: 'mongodb_latency_reads_avg', label: '读延迟', displayName: '读延迟', data: metricMap.mongodb_latency_reads_avg?.viewData || [] },
-        { key: 'mongodb_latency_commands_avg', label: '命令延迟', displayName: '命令延迟', data: metricMap.mongodb_latency_commands_avg?.viewData || [] }
-      ]),
-    [metricMap.mongodb_latency_reads_avg?.viewData, metricMap.mongodb_latency_commands_avg?.viewData]
-  );
-
-  const queueTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        { key: 'mongodb_active_reads', label: '活跃读', displayName: '活跃读', data: metricMap.mongodb_active_reads?.viewData || [] },
-        { key: 'mongodb_active_writes', label: '活跃写', displayName: '活跃写', data: metricMap.mongodb_active_writes?.viewData || [] },
-        { key: 'mongodb_queued_reads', label: '排队读', displayName: '排队读', data: metricMap.mongodb_queued_reads?.viewData || [] },
-        { key: 'mongodb_queued_writes', label: '排队写', displayName: '排队写', data: metricMap.mongodb_queued_writes?.viewData || [] }
-      ]),
-    [
-      metricMap.mongodb_active_reads?.viewData,
-      metricMap.mongodb_active_writes?.viewData,
-      metricMap.mongodb_queued_reads?.viewData,
-      metricMap.mongodb_queued_writes?.viewData
-    ]
-  );
-
-  const cacheTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        { key: 'mongodb_wtcache_current_bytes', label: '缓存已用', displayName: '缓存已用', data: metricMap.mongodb_wtcache_current_bytes?.viewData || [] },
-        { key: 'mongodb_wtcache_max_bytes_configured', label: '缓存上限', displayName: '缓存上限', data: metricMap.mongodb_wtcache_max_bytes_configured?.viewData || [] }
-      ]),
-    [metricMap.mongodb_wtcache_current_bytes?.viewData, metricMap.mongodb_wtcache_max_bytes_configured?.viewData]
-  );
-
-  const memoryTrendData = useMemo(
-    () =>
-      mergeChartSeries([
-        {
-          key: 'mongodb_resident_megabytes',
-          label: '常驻内存',
-          displayName: '常驻内存',
-          data: multiplyChartDataValues(metricMap.mongodb_resident_megabytes?.viewData || [], MEBIBYTE)
-        },
-        {
-          key: 'mongodb_vsize_megabytes',
-          label: '虚拟内存',
-          displayName: '虚拟内存',
-          data: multiplyChartDataValues(metricMap.mongodb_vsize_megabytes?.viewData || [], MEBIBYTE)
-        }
-      ]),
-    [metricMap.mongodb_resident_megabytes?.viewData, metricMap.mongodb_vsize_megabytes?.viewData]
-  );
-
+  const connectionCompare = getPeriodCompare(getLatest('mongodb_connections_current'), getLatestChartValue(previousMetricMap.mongodb_connections_current?.viewData || []));
 
   const pageTitle = displayMode === 'metrics' ? `${objectDisplayText} 全量指标` : 'MongoDB 监控仪表盘';
   const proMode = displayMode === 'category';
@@ -667,24 +489,7 @@ export default function MongoDashboardPage() {
 
   const onFrequenceChange = (val: number) => setFrequence(val);
   const onInstanceChange = (value: string) => {
-    const target = instanceOptions.find((item) => item.value === value);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('instance_id', value);
-    params.set('instance_name', String(target?.label || value));
-    params.set('instance_id_values', encodeInstanceIdValuesParam(
-      target?.instanceIdValues?.length
-        ? target.instanceIdValues
-        : resolveDashboardInstanceIdValues({ instance_id: value }),
-    ));
-    router.push(`/monitor/view/dashboard/mongodb?${params.toString()}`);
-  };
-
-  const getNoDataType = (...metricNames: string[]): 'empty' | 'error' => {
-    if (metricNames.includes('mongodb_collection_status')) {
-      return collectionStatusMetric?.loadState === 'error' ? 'error' : 'empty';
-    }
-    const targets = metricNames.map((name) => metricMap[name]).filter(Boolean);
-    return targets.length > 0 && targets.every((metric) => metric?.loadState === 'error') ? 'error' : 'empty';
+    router.push(dashboardInstanceHref('mongodb', searchParams.toString(), instanceOptions, value));
   };
 
   const queuedReadsGuide = [
@@ -817,13 +622,17 @@ export default function MongoDashboardPage() {
                       </div>
                     </div>
                   }
-                  noDataType={getNoDataType('mongodb_uptime_ns')}
+                  noDataType={metricMap.mongodb_uptime_ns?.loadState === 'error' ? 'error' : 'empty'}
                 />
-                <StatCard
+                <ClassicMetricCard
+                  title="排队读"
+                  guide={queuedReadsGuide}
+                  metricName="mongodb_queued_reads"
+                  metricMap={metricMap}
+                  displayUnit="counts"
+                  titleClassName={styles.statTitleWithGuide}
+                  hideUnit
                   styles={styles}
-                  title={<TitleWithGuide styles={styles} title="排队读" items={queuedReadsGuide} className={styles.statTitleWithGuide} />}
-                  value={renderMetricValue('mongodb_queued_reads', formatMetricValue(queuedReads, 'counts').value)}
-                  unit=""
                   icon={<PauseCircleOutlined />}
                   iconStyle={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563EB' }}
                   color="#2563EB"
@@ -833,14 +642,16 @@ export default function MongoDashboardPage() {
                       <span>读延迟 {renderMetricValue('mongodb_latency_reads_avg', `${readLatencyDisplay.value}${readLatencyDisplay.unit}`)}</span>
                     </>
                   }
-                  trendData={metricMap.mongodb_queued_reads?.viewData || []}
-                  noDataType={getNoDataType('mongodb_queued_reads')}
                 />
-                <StatCard
+                <ClassicMetricCard
+                  title="排队写"
+                  guide={queuedWritesGuide}
+                  metricName="mongodb_queued_writes"
+                  metricMap={metricMap}
+                  displayUnit="counts"
+                  titleClassName={styles.statTitleWithGuide}
+                  hideUnit
                   styles={styles}
-                  title={<TitleWithGuide styles={styles} title="排队写" items={queuedWritesGuide} className={styles.statTitleWithGuide} />}
-                  value={renderMetricValue('mongodb_queued_writes', formatMetricValue(queuedWrites, 'counts').value)}
-                  unit=""
                   icon={<PauseCircleOutlined />}
                   iconStyle={{ background: 'rgba(249, 115, 22, 0.12)', color: '#F97316' }}
                   color="#F97316"
@@ -849,14 +660,15 @@ export default function MongoDashboardPage() {
                       <span>活跃写 {renderMetricValue('mongodb_active_writes', formatMetricValue(activeWrites, 'counts').value)}</span>
                     </>
                   }
-                  trendData={metricMap.mongodb_queued_writes?.viewData || []}
-                  noDataType={getNoDataType('mongodb_queued_writes')}
                 />
-                <StatCard
+                <ClassicMetricCard
+                  title="缺页频率"
+                  guide={pageFaultGuide}
+                  metricName="mongodb_page_faults_rate"
+                  metricMap={metricMap}
+                  displayUnit="cps"
+                  titleClassName={styles.statTitleWithGuide}
                   styles={styles}
-                  title={<TitleWithGuide styles={styles} title="缺页频率" items={pageFaultGuide} className={styles.statTitleWithGuide} />}
-                  value={renderMetricValue('mongodb_page_faults_rate', pageFaultDisplay.value)}
-                  unit={hasMetricData('mongodb_page_faults_rate') ? pageFaultDisplay.unit : ''}
                   icon={<ExclamationCircleOutlined />}
                   iconStyle={{ background: 'rgba(239, 68, 68, 0.12)', color: '#EF4444' }}
                   color="#EF4444"
@@ -865,14 +677,17 @@ export default function MongoDashboardPage() {
                       <span>常驻内存 {renderMetricValue('mongodb_resident_megabytes', `${residentDisplay.value}${residentDisplay.unit}`)}</span>
                     </>
                   }
-                  trendData={metricMap.mongodb_page_faults_rate?.viewData || []}
-                  noDataType={getNoDataType('mongodb_page_faults_rate')}
                 />
-                <StatCard
+                <ClassicMetricCard
+                  title="当前连接数"
+                  guide={connectionGuide}
+                  metricName="mongodb_connections_current"
+                  metricMap={metricMap}
+                  displayUnit="counts"
+                  titleClassName={styles.statTitleWithGuide}
+                  hideUnit
+                  compare={connectionCompare}
                   styles={styles}
-                  title={<TitleWithGuide styles={styles} title="当前连接数" items={connectionGuide} className={styles.statTitleWithGuide} />}
-                  value={renderMetricValue('mongodb_connections_current', connectionsDisplay.value)}
-                  unit=""
                   icon={<NodeIndexOutlined />}
                   iconStyle={{ background: 'rgba(37, 99, 235, 0.12)', color: '#2563EB' }}
                   color="#2563EB"
@@ -882,23 +697,22 @@ export default function MongoDashboardPage() {
                       <span>可用 {renderMetricValue('mongodb_connections_available', formatMetricValue(availableConnections, 'counts').value)}</span>
                     </>
                   }
-                  compare={connectionCompare}
-                  trendData={metricMap.mongodb_connections_current?.viewData || []}
-                  noDataType={getNoDataType('mongodb_connections_current')}
                 />
               </div>
 
               {/* 分区 2 · 性能与队列：延迟 / 队列 / 吞吐趋势 */}
               <DashboardSectionLabel styles={styles}>性能与队列</DashboardSectionLabel>
               <div className={styles.mainTrendGrid}>
-                <TrendChartPanel
+                <ClassicTrendPanel
                   styles={styles}
                   className={styles.halfPanel}
-                  title={<TitleWithGuide styles={styles} title="延迟趋势" items={latencyTrendGuide} className={styles.panelTitleWithGuide} />}
+                  title="延迟趋势"
+                  guide={latencyTrendGuide}
                   subtitle="读延迟与命令延迟变化"
                   legends={TREND_LEGENDS.latency}
-                  data={latencyTrendData}
-                  metric={buildMetricItem(metricMap.mongodb_latency_reads_avg || { ...DASHBOARD_METRICS[7], viewData: [], loadState: 'success' })}
+                  series={SERIES.latency}
+                  metricMap={metricMap}
+                  fallback={DASHBOARD_METRICS[7]}
                   unit="ns"
                   seriesStyles={[
                     { color: TREND_LEGENDS.latency[0].color, unit: 'ms' },
@@ -907,29 +721,31 @@ export default function MongoDashboardPage() {
                   onXRangeChange={onXRangeChange}
                 />
 
-                <TrendChartPanel
+                <ClassicTrendPanel
                   styles={styles}
                   className={styles.halfPanel}
-                  title={<TitleWithGuide styles={styles} title="读写队列趋势" items={queueTrendGuide} className={styles.panelTitleWithGuide} />}
+                  title="读写队列趋势"
+                  guide={queueTrendGuide}
                   subtitle="活跃读写与排队读写"
                   legends={TREND_LEGENDS.queue}
-                  data={queueTrendData}
-                  metric={buildMetricItem(metricMap.mongodb_active_reads || { ...DASHBOARD_METRICS[10], viewData: [], loadState: 'success' })}
+                  series={SERIES.queue}
+                  metricMap={metricMap}
+                  fallback={DASHBOARD_METRICS[10]}
                   unit="counts"
-                  seriesStyles={TREND_LEGENDS.queue.map((item) => ({ color: item.color, unit: 'counts' }))}
                   onXRangeChange={onXRangeChange}
                 />
 
-                <TrendChartPanel
+                <ClassicTrendPanel
                   styles={styles}
                   className={styles.halfPanel}
-                  title={<TitleWithGuide styles={styles} title="吞吐趋势" items={throughputTrendGuide} className={styles.panelTitleWithGuide} />}
+                  title="吞吐趋势"
+                  guide={throughputTrendGuide}
                   subtitle="命令、查询与写入变化"
                   legends={TREND_LEGENDS.throughput}
-                  data={buildThroughputSeries}
-                  metric={buildMetricItem(metricMap.mongodb_commands_rate || { ...DASHBOARD_METRICS[4], viewData: [], loadState: 'success' })}
+                  series={SERIES.throughput}
+                  metricMap={metricMap}
+                  fallback={DASHBOARD_METRICS[4]}
                   unit="cps"
-                  seriesStyles={TREND_LEGENDS.throughput.map((item) => ({ color: item.color, unit: 'cps' }))}
                   onXRangeChange={onXRangeChange}
                 />
               </div>
@@ -937,14 +753,16 @@ export default function MongoDashboardPage() {
               {/* 分区 3 · 缓存与内存：WiredTiger 缓存 + 进程内存趋势 */}
               <DashboardSectionLabel styles={styles}>缓存与内存</DashboardSectionLabel>
               <div className={styles.detailGrid}>
-                <TrendChartPanel
+                <ClassicTrendPanel
                   styles={styles}
                   className={styles.halfWidePanel}
-                  title={<TitleWithGuide styles={styles} title="WiredTiger 缓存趋势" items={cacheTrendGuide} className={styles.panelTitleWithGuide} />}
+                  title="WiredTiger 缓存趋势"
+                  guide={cacheTrendGuide}
                   subtitle="缓存已用与配置上限"
                   legends={TREND_LEGENDS.cache}
-                  data={cacheTrendData}
-                  metric={buildMetricItem(metricMap.mongodb_wtcache_current_bytes || { ...DASHBOARD_METRICS[17], viewData: [], loadState: 'success' })}
+                  series={SERIES.cache}
+                  metricMap={metricMap}
+                  fallback={DASHBOARD_METRICS[17]}
                   unit="bytes"
                   seriesStyles={[
                     { color: TREND_LEGENDS.cache[0].color, unit: 'bytes' },
@@ -953,19 +771,17 @@ export default function MongoDashboardPage() {
                   onXRangeChange={onXRangeChange}
                 />
 
-                <TrendChartPanel
+                <ClassicTrendPanel
                   styles={styles}
                   className={styles.halfWidePanel}
-                  title={<TitleWithGuide styles={styles} title="进程内存趋势" items={memoryTrendGuide} className={styles.panelTitleWithGuide} />}
+                  title="进程内存趋势"
+                  guide={memoryTrendGuide}
                   subtitle="常驻内存与虚拟内存"
                   legends={TREND_LEGENDS.memory}
-                  data={memoryTrendData}
-                  metric={buildMetricItem(metricMap.mongodb_resident_megabytes || { ...DASHBOARD_METRICS[14], viewData: [], loadState: 'success' })}
+                  series={SERIES.memory}
+                  metricMap={metricMap}
+                  fallback={DASHBOARD_METRICS[14]}
                   unit="bytes"
-                  seriesStyles={[
-                    { color: TREND_LEGENDS.memory[0].color, unit: 'bytes' },
-                    { color: TREND_LEGENDS.memory[1].color, unit: 'bytes' }
-                  ]}
                   onXRangeChange={onXRangeChange}
                 />
               </div>
@@ -1216,7 +1032,7 @@ export default function MongoDashboardPage() {
                 monitorObjectId={monitorObjectId}
                 timeValues={timeValues}
                 queryTimeRange={queryTimeRange}
-                loading={pendingMetricNames.size > 0 && Object.keys(series).length === 0}
+                loading={pendingMetricNames.size > 0 && Object.keys(metricMap).length === 0}
                 pendingMetricNames={pendingMetricNames}
                 metricMap={metricMap}
               />

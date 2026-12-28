@@ -10,6 +10,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.logger import patch_mgmt_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.patch_mgmt.config import PATCH_MGMT_MAX_PACKAGE_SIZE_MB, PATCH_MGMT_PACKAGE_UPLOAD_TIMEOUT
 from apps.patch_mgmt.constants import OSType, PackageStatus
 from apps.patch_mgmt.exceptions import CodedMessageError
@@ -188,12 +189,7 @@ def store_windows_package(
         )
         raise WindowsPackageStorageError("package_store_failed", "Failed to store the patch package") from exc
 
-    return {
-        "file_name": package.file_name,
-        "file_size": package.file_size,
-        "sha256": package.sha256,
-        "extension": package.extension,
-    }
+    return pick_attrs(package, "file_name", "file_size", "sha256", "extension")
 
 
 def replace_failed_windows_package(

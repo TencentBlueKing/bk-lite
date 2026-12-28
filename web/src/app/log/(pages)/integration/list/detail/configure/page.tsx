@@ -1,9 +1,8 @@
 'use client';
-import React, { useState, useMemo } from 'react';
+import React, { useState } from 'react';
 import { Spin, Segmented } from 'antd';
 import AutomaticConfiguration from './automatic';
-import SnmpTrapConfiguration from './snmpTrapConfiguration';
-import SyslogConfiguration from './syslogConfiguration';
+import ForwardingConfiguration from './forwardingConfiguration';
 import K8sConfiguration from './k8s/k8sConfiguration';
 import { useTranslation } from '@/utils/i18n';
 import configureStyle from './index.module.scss';
@@ -16,10 +15,6 @@ const Configure: React.FC = () => {
   const [activeTab, setActiveTab] = useState<string>('automatic');
   const pluginName = searchParams.get('name');
 
-  const isK8s = useMemo(() => pluginName === 'kubernetes', [pluginName]);
-  const isSnmpTrap = useMemo(() => pluginName === 'snmp_trap', [pluginName]);
-  const isSyslog = useMemo(() => pluginName === 'syslog', [pluginName]);
-
   const onTabChange = (val: string) => {
     setPageLoading(false);
     setActiveTab(val);
@@ -27,12 +22,10 @@ const Configure: React.FC = () => {
 
   return (
     <div className={configureStyle.configure}>
-      {isK8s ? (
+      {pluginName === 'kubernetes' ? (
         <K8sConfiguration />
-      ) : isSnmpTrap ? (
-        <SnmpTrapConfiguration />
-      ) : isSyslog ? (
-        <SyslogConfiguration />
+      ) : pluginName === 'snmp_trap' || pluginName === 'syslog' ? (
+        <ForwardingConfiguration key={pluginName} protocol={pluginName} />
       ) : (
         <>
           <Segmented

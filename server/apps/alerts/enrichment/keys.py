@@ -1,6 +1,6 @@
 from typing import Dict, Optional, Tuple
 
-from apps.cmdb.services.instance_identity import optional_inst_uuid
+from apps.module_link.instance_identity import optional_inst_uuid
 
 BindingKey = Tuple[Tuple[str, str], ...]
 BUILTIN_CMDB_PRESET = "builtin_cmdb_resource"

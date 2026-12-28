@@ -25,7 +25,7 @@ def _patch_post(monkeypatch, captured):
         resp.json.return_value = {"yaml": "kind: DaemonSet"}
         return resp
 
-    monkeypatch.setattr("apps.log.services.k8s_collect.requests.post", fake_post)
+    monkeypatch.setattr("requests.post", fake_post)
     monkeypatch.setattr(
         K8sLogCollectService,
         "load_setting_render_options",

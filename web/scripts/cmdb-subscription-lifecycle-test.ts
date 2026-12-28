@@ -16,24 +16,12 @@ const subscriptionForm = readFileSync(
   resolve(here, '../src/app/cmdb/components/subscription/subscriptionRuleForm.tsx'),
   'utf8',
 );
-const drawerForm = readFileSync(
-  resolve(here, '../src/app/cmdb/components/cmdb-subscription-drawer/subscriptionRuleForm.tsx'),
-  'utf8',
-);
 const subscriptionSelector = readFileSync(
   resolve(here, '../src/app/cmdb/components/subscription/instanceSelector.tsx'),
   'utf8',
 );
-const drawerSelector = readFileSync(
-  resolve(here, '../src/app/cmdb/components/cmdb-subscription-drawer/instanceSelector.tsx'),
-  'utf8',
-);
 const subscriptionTrigger = readFileSync(
   resolve(here, '../src/app/cmdb/components/subscription/triggerTypeConfig.tsx'),
-  'utf8',
-);
-const drawerTrigger = readFileSync(
-  resolve(here, '../src/app/cmdb/components/cmdb-subscription-drawer/triggerTypeConfig.tsx'),
   'utf8',
 );
 
@@ -71,20 +59,12 @@ assert.equal(en.subscription.triggerTypeInstanceAdded, 'Create');
 assert.equal(en.subscription.triggerTypeAttributeChange, 'Update');
 assert.equal(en.subscription.triggerTypeInstanceDeleted, 'Delete');
 
-for (const source of [subscriptionForm, drawerForm]) {
-  assert.match(source, /isInstanceFilterReady/);
-  assert.match(source, /lifecycleNeedsWatchFields/);
-  assert.doesNotMatch(source, /query_list\.length > 0/);
-}
-
-for (const source of [subscriptionSelector, drawerSelector]) {
-  assert.match(source, /subscription\.emptyConditionHint/);
-}
-
-for (const source of [subscriptionTrigger, drawerTrigger]) {
-  assert.match(source, /instance_added/);
-  assert.match(source, /instance_deleted/);
-  assert.match(source, /subscription\.lifecycleFieldHint/);
-}
+assert.match(subscriptionForm, /isInstanceFilterReady/);
+assert.match(subscriptionForm, /lifecycleNeedsWatchFields/);
+assert.doesNotMatch(subscriptionForm, /query_list\.length > 0/);
+assert.match(subscriptionSelector, /subscription\.emptyConditionHint/);
+assert.match(subscriptionTrigger, /instance_added/);
+assert.match(subscriptionTrigger, /instance_deleted/);
+assert.match(subscriptionTrigger, /subscription\.lifecycleFieldHint/);
 
 console.log('cmdb subscription lifecycle contract ok');

@@ -8,9 +8,10 @@ caller.  It never creates directories or knowledge candidates.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, Iterable
 
-from apps.opspilot.models import WikiDirectory
+from apps.opspilot.models import WikiDirectory, WikiStructureRevision
 from apps.opspilot.services.wiki.directory_routing_contract import (
     AssignmentMode,
     DirectoryReferenceSource,
@@ -163,6 +164,21 @@ def _row_ancestor_keys(row, rows_by_id):
     return tuple(ancestors)
 
 
+@dataclass(frozen=True)
+class DirectoryBatch:
+    """单次预览或重建的目录。仅在首个页面需要路由时解析固定版本。"""
+
+    revision: WikiStructureRevision
+    rows: Iterable | None = None
+
+    @cached_property
+    def projection(self):
+        rows = self.rows
+        if rows is None:
+            rows = WikiDirectory.objects.filter(knowledge_base_id=self.revision.knowledge_base_id).select_related("parent", "merged_into").order_by("id")
+        return _directory_snapshots(self.revision, rows)
+
+
 def _directory_snapshots(revision, rows):
     revision_page_types, nodes = _snapshot_nodes(revision)
     knowledge_base_id = revision.knowledge_base_id
@@ -244,6 +260,51 @@ def _route_reason(decision: DirectoryRoutingDecision, suggestion_reason: str) ->
     return decision.source.value
 
 
+def _generated_confidence(page_data):
+    value = page_data.get("directory_confidence")
+    if value is None:
+        value = page_data.get("confidence")
+    try:
+        return max(0.0, min(1.0, float(value)))
+    except (TypeError, ValueError):
+        return None
+
+
+def resolve_generated_page_directory(
+    kb,
+    revision,
+    page_data,
+    *,
+    assignment_mode,
+    current_directory,
+    classification_root_id,
+    directory_rows=None,
+    threshold=None,
+):
+    """路由模型建议。单资料构建在遍历前读取阈值，重建遇到无效配置时沿用默认值。"""
+    confidence = _generated_confidence(page_data)
+    if threshold is None:
+        try:
+            threshold = float((kb.generation_rules or {}).get("directory_confidence_threshold", 0.6))
+        except (TypeError, ValueError):
+            threshold = 0.6
+    return resolve_page_directory(
+        knowledge_base=kb,
+        structure_revision=revision,
+        page_type=page_data.get("page_type") or "concept",
+        assignment_mode=assignment_mode,
+        current_directory=current_directory,
+        suggested_key=page_data.get("directory_key"),
+        suggestion_source="llm",
+        classification_root_id=classification_root_id,
+        confidence=confidence,
+        schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
+        suggestion_reason=page_data.get("directory_reason") or "",
+        low_confidence=confidence is not None and confidence < threshold,
+        directory_rows=directory_rows,
+    )
+
+
 def resolve_page_directory(
     *,
     knowledge_base,
@@ -258,7 +319,7 @@ def resolve_page_directory(
     schema_mismatch: bool = False,
     suggestion_reason: str = "",
     low_confidence: bool = False,
-    directory_rows: Iterable | None = None,
+    directory_rows: Iterable | DirectoryBatch | None = None,
 ) -> DirectoryAssignmentResult:
     """Route one page against a fixed revision and return its ORM directory."""
 
@@ -274,18 +335,10 @@ def resolve_page_directory(
     suggested_key = suggested_key.strip() if isinstance(suggested_key, str) and suggested_key.strip() else None
     suggestion_reason = str(suggestion_reason or "").strip()
     normalized_confidence = _normalized_confidence(confidence)
-    if directory_rows is None:
-        directory_rows = (
-            WikiDirectory.objects.filter(
-                knowledge_base_id=knowledge_base_id,
-            )
-            .select_related("parent", "merged_into")
-            .order_by("id")
-        )
-    revision_page_types, rows_by_id, rows_by_key, snapshots, type_defaults = _directory_snapshots(
-        structure_revision,
-        directory_rows,
-    )
+    batch = directory_rows if isinstance(directory_rows, DirectoryBatch) else DirectoryBatch(structure_revision, directory_rows)
+    if batch.revision is not structure_revision:
+        raise DirectoryAssignmentError("directory batch belongs to another structure revision")
+    revision_page_types, rows_by_id, rows_by_key, snapshots, type_defaults = batch.projection
     current_id = _directory_id(current_directory, "current_directory")
     root_id = _directory_id(classification_root_id, "classification_root_id")
     current_key = rows_by_id[current_id].key if current_id in rows_by_id else None
@@ -336,7 +389,9 @@ def resolve_page_directory(
 
 __all__ = [
     "DirectoryAssignmentError",
+    "DirectoryBatch",
     "DirectoryAssignmentResult",
     "UNCLASSIFIED_DIRECTORY_KEY",
     "resolve_page_directory",
+    "resolve_generated_page_directory",
 ]

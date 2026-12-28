@@ -5,19 +5,18 @@ from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 
-from apps.alerts.constants.constants import LogAction, LogTargetType
+from apps.alerts.constants.constants import LogAction
 from apps.alerts.filters import EnrichmentRuleModelFilter
 from apps.alerts.models.enrichment import EnrichmentRule
 from apps.alerts.models.models import Alert
 from apps.alerts.serializers import EnrichmentRuleModelSerializer
 from apps.alerts.utils.i18n import alerts_message
-from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.permission_scope import apply_team_scope_for_request, get_current_team_from_request
+from apps.alerts.views.rule_audit import AuditedRuleViewSet
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import alert_logger as logger
 from apps.rpc.cmdb import CMDB
 from config.drf.pagination import CustomPageNumberPagination
-from config.drf.viewsets import ModelViewSet
 
 _CMDB_CONTEXT_MODELS = (
     ("application", "应用"),
@@ -25,9 +24,10 @@ _CMDB_CONTEXT_MODELS = (
 )
 
 
-class EnrichmentRuleModelViewSet(ModelViewSet):
+class EnrichmentRuleModelViewSet(AuditedRuleViewSet):
     """告警丰富规则视图集。"""
 
+    rule_label = "告警丰富规则"
     queryset = EnrichmentRule.objects.all()
     serializer_class = EnrichmentRuleModelSerializer
     ordering_fields = ["created_at"]
@@ -62,35 +62,14 @@ class EnrichmentRuleModelViewSet(ModelViewSet):
             if not current_team:
                 raise ValidationError({"team": alerts_message(request, "error.team_missing")})
             payload["team"] = [current_team]
-        serializer = self.get_serializer(data=payload)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        log_data = {
-            "action": LogAction.ADD,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警丰富规则-创建",
-            "target_id": serializer.data["id"],
-            "overview": f"创建告警丰富规则[{serializer.data['name']}]",
-        }
-        record_operator_log(**log_data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+        return self._create_rule(request, payload)
 
     @HasPermission("alert_enrichment-Edit")
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
         self._ensure_mutable(instance, request)
-        log_data = {
-            "action": LogAction.MODIFY,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警丰富规则-修改",
-            "target_id": instance.id,
-            "overview": f"修改告警丰富规则[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.MODIFY, instance.id, instance.name)
         return super().update(request, *args, **kwargs)
 
     @HasPermission("alert_enrichment-Edit")
@@ -104,15 +83,7 @@ class EnrichmentRuleModelViewSet(ModelViewSet):
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         self._ensure_mutable(instance, request)
-        log_data = {
-            "action": LogAction.DELETE,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警丰富规则-删除",
-            "target_id": instance.id,
-            "overview": f"删除告警丰富规则[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.DELETE, instance.id, instance.name)
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 

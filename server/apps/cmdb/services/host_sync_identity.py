@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
+from apps.core.module_push_contract import LINK_CONFLICT
 
 Finder = Callable[..., dict[str, Any] | None]
 

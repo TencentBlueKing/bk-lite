@@ -11,6 +11,37 @@ from langchain_core.tools import BaseTool
 
 from apps.opspilot.services.workflow_attachment_service import ATTACHMENT_FILE_TYPE_CONFIG
 
+
+def tool_receipt_fingerprint(arguments: str, receipt: ToolMessage, *, failed: bool = False) -> str:
+    """同一组件、同一字段、同一原因再次失败不算进展。"""
+    import hashlib
+
+    def _canonical(value) -> str:
+        return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+
+    content = receipt.content
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            content = content.strip()
+    repair = None
+    if failed and isinstance(content, dict):
+        data = content.get("data") if isinstance(content.get("data"), dict) else {}
+        failure_class = data.get("failureClass") or content.get("failureClass")
+        if failure_class == "repairable":
+            pending = []
+            for item in data.get("pending") or content.get("pending") or []:
+                if isinstance(item, dict):
+                    pending.append((item.get("i"), item.get("field"), item.get("reason") or data.get("reason") or content.get("reason")))
+            repair = {"failureClass": "repairable", "reason": data.get("reason") or content.get("reason"), "pending": pending}
+    if repair is not None:
+        return hashlib.sha256(_canonical((receipt.name, repair)).encode("utf-8", "replace")).hexdigest()
+    if failed and isinstance(content, dict) and content.get("error"):
+        content = {key: content[key] for key in ("error", "code", "message", "detail") if key in content}
+    return hashlib.sha256(_canonical((receipt.name, arguments, content)).encode("utf-8", "replace")).hexdigest()
+
+
 _TARGET_COMMAND_ZH = re.compile(
     r"(?:在|到|从|登录|进入|连接)\s*(?:(?!查看|查询|统计|汇总)[^，。！？\n]){0,36}"
     r"(?:节点|主机|机器|服务器|Server|容器|Linux 系统|Windows 系统)(?:上|内|中|里|的|下|\s)|"

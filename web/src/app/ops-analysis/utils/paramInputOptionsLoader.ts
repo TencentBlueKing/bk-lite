@@ -124,7 +124,7 @@ export const buildOptionsLoadSignature = (
 };
 
 const resolved = (options: InputOption[]): ParamInputOptionsState =>
-  options.length ? { status: 'success', options } : { status: 'error', options: [] };
+  ({ status: 'success', options });
 
 const OPTION_PAGE_CAP = 200;
 

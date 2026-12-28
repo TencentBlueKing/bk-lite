@@ -1,13 +1,30 @@
 """MySQL通用工具函数"""
 
-import json
-
 from langchain_core.runnables import RunnableConfig
-from apps.core.logger import opspilot_logger as logger
 from mysql.connector import Error
 
+from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.tools.common.client_tool import database_tools
+from apps.opspilot.metis.llm.tools.common.credentials import execute_with_connection
+from apps.opspilot.metis.llm.tools.common.db_output import calculate_percentage as calculate_percentage
+from apps.opspilot.metis.llm.tools.common.db_output import format_duration as format_duration
+from apps.opspilot.metis.llm.tools.common.db_output import format_size as format_size
+from apps.opspilot.metis.llm.tools.common.db_output import safe_json_dumps as safe_json_dumps
 from apps.opspilot.metis.llm.tools.common.sql_guard import log_db_failure, run_blocking
 from apps.opspilot.metis.llm.tools.common.sql_guard import validate_sql_safety as _shared_validate_sql_safety
+from apps.opspilot.metis.llm.tools.mysql.connection import build_mysql_normalized_from_runnable, get_mysql_connection_from_item
+
+
+def execute_mysql_tool(normalized, connect, operation):
+    return safe_json_dumps(execute_with_connection(normalized, connect, operation, Error))
+
+
+def _run_mysql(config, instance_name, instance_id, operation):
+    normalized = build_mysql_normalized_from_runnable(config, instance_name, instance_id)
+    return execute_mysql_tool(normalized, get_mysql_connection_from_item, operation)
+
+
+mysql_tool = database_tools(_run_mysql)
 
 
 def prepare_context(config: RunnableConfig = None) -> dict:
@@ -50,6 +67,7 @@ def execute_readonly_query(conn, query: str, params: tuple = None) -> list:
     Returns:
         list: 查询结果(字典列表)
     """
+
     def _run():
         cursor = None
         try:
@@ -79,56 +97,6 @@ def validate_sql_safety(sql: str) -> tuple[bool, str]:
     return _shared_validate_sql_safety(sql, "mysql")
 
 
-def format_size(bytes_value) -> str:
-    """
-    格式化字节大小为可读格式
-
-    Args:
-        bytes_value: 字节数
-
-    Returns:
-        str: 格式化后的大小字符串(如 "1.50 GB")
-    """
-    if bytes_value is None:
-        return "0 B"
-
-    bytes_value = int(bytes_value)
-
-    for unit in ["B", "KB", "MB", "GB", "TB", "PB"]:
-        if bytes_value < 1024.0:
-            return f"{bytes_value:.2f} {unit}"
-        bytes_value /= 1024.0
-
-    return f"{bytes_value:.2f} EB"
-
-
-def format_duration(milliseconds) -> str:
-    """
-    格式化时间为可读格式
-
-    Args:
-        milliseconds: 毫秒数
-
-    Returns:
-        str: 格式化后的时间字符串(如 "1.50s", "200.00ms")
-    """
-    if milliseconds is None:
-        return "0ms"
-
-    milliseconds = float(milliseconds)
-
-    if milliseconds < 1:
-        return f"{milliseconds * 1000:.2f}μs"
-    elif milliseconds < 1000:
-        return f"{milliseconds:.2f}ms"
-    elif milliseconds < 60000:
-        return f"{milliseconds / 1000:.2f}s"
-    elif milliseconds < 3600000:
-        return f"{milliseconds / 60000:.2f}min"
-    else:
-        return f"{milliseconds / 3600000:.2f}h"
-
-
 def parse_mysql_version(conn) -> dict:
     """
     解析MySQL版本信息
@@ -147,38 +115,3 @@ def parse_mysql_version(conn) -> dict:
     except Exception as e:
         logger.error(f"解析版本失败: {e}")
         return {"full_version": "unknown", "major_version": 0}
-
-
-def safe_json_dumps(data) -> str:
-    """
-    安全的JSON序列化,处理特殊类型
-
-    Args:
-        data: 要序列化的数据
-
-    Returns:
-        str: JSON字符串
-    """
-
-    def default_handler(obj):
-        if hasattr(obj, "isoformat"):
-            return obj.isoformat()
-        return str(obj)
-
-    return json.dumps(data, default=default_handler, ensure_ascii=False, indent=2)
-
-
-def calculate_percentage(part: float, total: float) -> float:
-    """
-    计算百分比
-
-    Args:
-        part: 部分值
-        total: 总值
-
-    Returns:
-        float: 百分比(0-100)
-    """
-    if total == 0:
-        return 0.0
-    return round((part / total) * 100, 2)

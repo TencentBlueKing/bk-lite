@@ -8,9 +8,9 @@ export {
   monitorObjectIdFromContext,
   type MonitorDetailLinkInput,
   type MonitorLinkContext,
-} from '@/app/monitor/utils/embeddedObjectLink';
+} from '@/app/module-link/monitorLinks';
 
-import type { MonitorLinkContext } from '@/app/monitor/utils/embeddedObjectLink';
+import type { MonitorLinkContext } from '@/app/module-link/monitorLinks';
 
 /** collect_type is read from the monitor effective_plugins payload on the architecture side. */
 export interface ArchitectureEffectivePlugin {

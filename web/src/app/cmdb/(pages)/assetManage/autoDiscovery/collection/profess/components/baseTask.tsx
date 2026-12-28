@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, {
   useState,
   useEffect,
@@ -401,12 +402,9 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       title: t('Collection.hostDiscoveryCloud'), dataIndex: 'cloud', key: 'cloud',
       render: (value: number | string) => String(value ?? '--'),
     };
-    const hostOsColumn = {
-      title: t('Collection.hostOsType'),
-      dataIndex: 'os_type',
-      key: 'os_type',
+    const hostOsColumn = tableColumn('os_type', t('Collection.hostOsType'), {
       render: (value: unknown) => formatHostOsType(value),
-    };
+    });
     const resolveDrawerModelId = () => {
       if (isNetworkCollectionAssetTask) {
         return assetTabModelId;
@@ -424,29 +422,20 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
     const showHostPickerFilters = resolveDrawerModelId() === 'host';
     const instColumns = [
       ...(isHostDiscovery ? [hostCloudColumn] : []),
-      {
-        title: t('Collection.instanceName'),
-        dataIndex: 'inst_name',
-        key: 'inst_name',
+      tableColumn('inst_name', t('Collection.instanceName'), {
         render: (text: any) => text || '--',
-      },
-      {
-        title: t('Collection.manageIp'),
-        dataIndex: 'ip_addr',
-        key: 'ip_addr',
+      }),
+      tableColumn('ip_addr', t('Collection.manageIp'), {
         render: (text: any) => text || '--',
-      },
+      }),
       ...(showHostPickerFilters ? [hostOsColumn] : []),
       ...(isNetworkCollectionAssetTask
         ? [
-          {
-            title: t('Collection.objectType'),
-            dataIndex: 'model_id',
-            key: 'model_id',
+          tableColumn('model_id', t('Collection.objectType'), {
             render: (modelKey: string) =>
               dropdownItems.items.find((item) => item.key === modelKey)
                 ?.label || modelKey || '--',
-          },
+          }),
         ]
         : []),
     ];
@@ -696,22 +685,16 @@ const BaseTaskForm = forwardRef<BaseTaskRef, BaseTaskFormProps>(
       ...(isHostDiscovery ? [
         { title: t('Collection.manageIp'), dataIndex: 'ip_addr', key: 'ip_addr' }, hostCloudColumn,
       ] : []),
-      {
-        title: t('name'),
-        dataIndex: 'inst_name',
-        key: 'inst_name',
+      tableColumn('inst_name', t('name'), {
         render: (text: any, record: any) => record.inst_name || '--',
-      },
+      }),
       ...(isNetworkCollectionAssetTask
         ? [
-          {
-            title: t('Collection.objectType'),
-            dataIndex: 'model_id',
-            key: 'model_id',
+          tableColumn('model_id', t('Collection.objectType'), {
             render: (modelKey: string) =>
               dropdownItems.items.find((item) => item.key === modelKey)
                 ?.label || modelKey || '--',
-          },
+          }),
         ]
         : []),
       ...((isHostTask || isHostDiscovery) ? [hostOsColumn] : []),

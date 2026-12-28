@@ -1,6 +1,7 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useEffect, useState, useRef } from 'react';
-import { Button, message, Modal, Tag, Segmented, Tooltip } from 'antd';
+import { message, Modal, Tag, Segmented, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import useNodeManagerApi from '@/app/node-manager/api';
@@ -15,11 +16,10 @@ import type { CardItem, CardTag } from '@/app/node-manager/types';
 import CollectorModal from '@/app/node-manager/components/sidecar/collectorModal';
 import CollectorReleaseImportModal from '@/app/node-manager/components/collectorReleaseImportModal';
 import { ModalRef } from '@/app/node-manager/types';
-import PermissionWrapper from '@/components/permission';
 import { useCollectorMenuItem } from '@/app/node-manager/hooks/collector';
 import { useCommon } from '@/app/node-manager/context/common';
 import { buildCollectorPackStatusTag } from '@/app/node-manager/utils/collectorConfig';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import { cloneDeep } from 'lodash';
 import type { MoreActionsDropdownItem } from '@/components/more-actions-dropdown';
 import KeywordSearch from '@/components/keyword-search';
@@ -498,26 +498,22 @@ const Collector = () => {
               onChange={(e) => setSearch(e.target.value)}
               onSearch={onSearch}
             />
-            <PermissionWrapper requiredPermissions={['AddPacket']}>
-              <Button type="primary" onClick={() => setImportOpen(true)}>
-                {t('node-manager.packetManage.importPack')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() =>
-                  openModal({
-                    title: t('node-manager.collector.addCollector'),
-                    type: 'add',
-                    form: {},
-                  })
-                }
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="AddPacket" type="primary" onClick={() => setImportOpen(true)}>
+              {t('node-manager.packetManage.importPack')}
+            </PermissionButton>
+            <PermissionButton permission="Add"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() =>
+                openModal({
+                  title: t('node-manager.collector.addCollector'),
+                  type: 'add',
+                  form: {},
+                })
+              }
+            >
+              {t('common.new')}
+            </PermissionButton>
           </div>
         }
       ></EntityList>

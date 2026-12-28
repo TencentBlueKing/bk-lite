@@ -108,7 +108,7 @@ pnpm dev       # :3000（--turbo）
 pnpm build     # 生产构建
 pnpm lint      # ESLint
 pnpm type-check
-pnpm storybook # :6006
+pnpm check:component-ownership
 ```
 
 ### APM 数据面（`deploy/apm/`，契约夹具）

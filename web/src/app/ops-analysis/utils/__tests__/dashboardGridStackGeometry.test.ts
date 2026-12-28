@@ -5,6 +5,7 @@ import type { DashboardLayoutItem } from '../../types/dashBoard';
 import {
   buildDashboardGridStackStructureKey,
   deserializeDashboardGridStackLayout,
+  readDashboardGridStackSnapshot,
   serializeDashboardGridStackLayout,
 } from '../dashboardGridStack';
 
@@ -100,4 +101,34 @@ test('grouped topology widget geometry survives dashboard save/reload', () => {
     { x: 2, y: 3, w: 7, h: 5 },
   );
   assert.equal('groupId' in widget ? widget.groupId : undefined, 'group-a');
+});
+
+test('live grid snapshots restore group-local positions with the stored header height', () => {
+  const group = {
+    i: 'group-a', itemType: 'group', name: 'Group', x: 0, y: 2, w: 24, h: 2,
+  } as const;
+  const layout = readDashboardGridStackSnapshot(
+    [group, topologyWidget],
+    [{ id: group.i, y: 9, h: 1 }, { id: 'removed' }],
+    (id) => {
+      assert.equal(id, group.i);
+      return [{ id: topologyWidget.i, y: -2 }, { id: 'removed' }, { id: group.i }];
+    },
+    { [group.i]: true },
+  );
+  assert.equal(layout.length, 2);
+  assert.deepEqual(layout[0], { ...group, y: 9, description: undefined });
+  assert.deepEqual(layout[1], {
+    ...topologyWidget, groupId: group.i, y: 11, description: undefined,
+  });
+});
+
+test('a widget moved out of its group inherits missing dimensions and loses membership', () => {
+  const layout = readDashboardGridStackSnapshot(
+    [{ ...topologyWidget, groupId: 'group-a' }],
+    [{ id: topologyWidget.i, x: 1 }],
+    () => assert.fail('ungrouped widgets have no child grid'),
+    {},
+  );
+  assert.deepEqual(layout, [{ ...topologyWidget, x: 1, description: undefined }]);
 });

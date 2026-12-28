@@ -6,6 +6,7 @@ from django.db.models import BigIntegerField, Count, Prefetch, Subquery, Value
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import KnowledgePage, PageRelation, PageVersion, WikiDirectory, WikiGenerationPage, WikiKnowledgeBase
+from apps.opspilot.services.wiki.structure_projection import directory_breadcrumb
 
 READ_GENERATION_ID_ATTRIBUTE = "_wiki_read_generation_id"
 
@@ -201,8 +202,13 @@ def page_queryset(
     page_type = str(page_type or "").strip()
     title = str(title or "").strip()
 
-    if generation_id is None:
+    # 归档及失效页已退出活动代。仅显式筛选时读取激活事务写回的状态，
+    # 并排除仍在活动代的页面，避免镜像漂移导致页面出现在两个列表。
+    if generation_id is None or statuses in (("archived",), ("source_invalid",)):
         queryset = KnowledgePage.objects.filter(knowledge_base=knowledge_base)
+        if generation_id is not None:
+            members = WikiGenerationPage.objects.filter(generation_id=generation_id)
+            queryset = queryset.exclude(pk__in=members.values("page_id"))
         if statuses:
             queryset = queryset.filter(status__in=statuses)
         if directory_ids is not None:
@@ -274,7 +280,7 @@ def page_snapshot(page, *, knowledge_base=None):
         directory_key = ""
         if directory is not None:
             directory_key = directory.key
-            breadcrumb = tuple(_directory_breadcrumb(directory))
+            breadcrumb = tuple(directory_breadcrumb(directory, error_type=ActiveGenerationReadError, missing_field="missing_directory_id"))
         return ActivePageSnapshot(
             generation_id=None,
             page_id=page.pk,
@@ -427,34 +433,3 @@ def directory_scope_ids(knowledge_base, *, directory_id=None, include_descendant
             result.add(child_id)
             pending.append(child_id)
     return tuple(sorted(result))
-
-
-def _directory_breadcrumb(directory):
-    rows = {
-        row["id"]: row for row in WikiDirectory.objects.filter(knowledge_base_id=directory.knowledge_base_id).values("id", "key", "name", "parent_id")
-    }
-    result = []
-    current_id = directory.pk
-    visited = set()
-    while current_id is not None:
-        if current_id in visited:
-            raise ActiveGenerationReadError(
-                "directory_cycle",
-                "目录父链存在循环",
-                details={"directory_id": directory.pk},
-            )
-        visited.add(current_id)
-        row = rows.get(current_id)
-        if row is None:
-            raise ActiveGenerationReadError(
-                "directory_parent_missing",
-                "目录父链不完整",
-                details={
-                    "directory_id": directory.pk,
-                    "missing_directory_id": current_id,
-                },
-            )
-        result.append({"id": row["id"], "key": row["key"], "name": row["name"]})
-        current_id = row["parent_id"]
-    result.reverse()
-    return result

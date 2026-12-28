@@ -1,10 +1,5 @@
-export const useTcpConfig = () => {
-  return {
-    instance_type: 'qcloud',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Tencent Cloud': 'http'
-    }
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useTcpConfig = basicObjectConfig('qcloud', {
+  'Tencent Cloud': 'http'
+});

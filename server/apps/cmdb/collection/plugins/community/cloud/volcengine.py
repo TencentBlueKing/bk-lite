@@ -2,15 +2,19 @@ from apps.cmdb.collection.collect_plugin.volcengine import VolcengineCollectMetr
 from apps.cmdb.collection.plugins.base import AutoRegisterCollectionPluginMixin, bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
 
+
+def _resource_fields(*fields):
+    return {
+        "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
+        "assos": VolcengineCollectMetrics.set_asso_instances,
+        "resource_name": "resource_name",
+        "resource_id": "resource_id",
+        **{field: field for field in fields},
+    }
+
+
 _DATABASE_FIELDS = {
-    "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
-    "assos": VolcengineCollectMetrics.set_asso_instances,
-    "resource_name": "resource_name",
-    "resource_id": "resource_id",
-    "region": "region",
-    "zone": "zone",
-    "vpc": "vpc",
-    "ip_addr": "ip_addr",
+    **_resource_fields("region", "zone", "vpc", "ip_addr"),
     "port": (VolcengineCollectMetrics.to_int, "port"),
     "version": "version",
     "status": "status",
@@ -39,18 +43,7 @@ class VolcengineAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, Volce
 
     field_mappings = {
         "volcengine_ecs": {
-            "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
-            "assos": VolcengineCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "ip_addr": "ip_addr",
-            "public_ip": "public_ip",
-            "region": "region",
-            "zone": "zone",
-            "vpc": "vpc",
-            "status": "status",
-            "instance_type": "instance_type",
-            "os_name": "os_name",
+            **_resource_fields("ip_addr", "public_ip", "region", "zone", "vpc", "status", "instance_type", "os_name"),
             "vcpus": (VolcengineCollectMetrics.to_int, "vcpus"),
             "memory_mb": (VolcengineCollectMetrics.to_int, "memory_mb"),
             "charge_type": "charge_type",
@@ -59,28 +52,12 @@ class VolcengineAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, Volce
             "tag": "tag",
         },
         "volcengine_clb": {
-            "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
-            "assos": VolcengineCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "region": "region",
-            "vpc": "vpc",
-            "ip_addr": "ip_addr",
-            "public_ip": "public_ip",
-            "status": "status",
-            "type": "type",
-            "charge_type": "charge_type",
+            **_resource_fields("region", "vpc", "ip_addr", "public_ip", "status", "type", "charge_type"),
             "create_time": (VolcengineCollectMetrics.convert_datetime_format, "create_time"),
             "tag": "tag",
         },
         "volcengine_eip": {
-            "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
-            "assos": VolcengineCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "region": "region",
-            "ip_addr": "ip_addr",
-            "status": "status",
+            **_resource_fields("region", "ip_addr", "status"),
             "bandwidth": (VolcengineCollectMetrics.to_int, "bandwidth"),
             "instance_type": "bind_instance_type",
             "instance_id": "bind_instance_id",
@@ -88,19 +65,7 @@ class VolcengineAccountCollectionPlugin(AutoRegisterCollectionPluginMixin, Volce
         },
         "volcengine_mysql": _DATABASE_FIELDS,
         "volcengine_pgsql": _DATABASE_FIELDS,
-        "volcengine_tos": {
-            "inst_name": VolcengineCollectMetrics.set_instance_inst_name,
-            "assos": VolcengineCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "region": "region",
-            "location": "location",
-            "extranet_endpoint": "extranet_endpoint",
-            "intranet_endpoint": "intranet_endpoint",
-            "bucket_type": "bucket_type",
-            "creation_date": "creation_date",
-            "tag": "tag",
-        },
+        "volcengine_tos": _resource_fields("region", "location", "extranet_endpoint", "intranet_endpoint", "bucket_type", "creation_date", "tag"),
     }
 
     @property

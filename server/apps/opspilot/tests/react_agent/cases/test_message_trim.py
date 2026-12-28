@@ -9,24 +9,10 @@ Tests trim_messages utility directly:
 5. Multimodal message handling
 """
 
-import sys
-import types
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage  # noqa: E402
-
-from apps.opspilot.metis.llm.chain.entity import MessageTrimConfig  # noqa: E402
-from apps.opspilot.metis.llm.chain.message_trim import trim_messages  # noqa: E402
+from apps.opspilot.metis.llm.chain.entity import MessageTrimConfig
+from apps.opspilot.metis.llm.chain.message_trim import trim_messages
 
 # ---------------------------------------------------------------------------
 # Tests: Single Message Truncation

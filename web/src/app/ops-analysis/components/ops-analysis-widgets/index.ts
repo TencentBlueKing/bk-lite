@@ -31,7 +31,7 @@ export type {
 export {
   formatOpsDisplayTime,
   formatOpsRequestTime,
-} from '@/app/ops-analysis/components/ops-analysis-widgets/date-time';
+} from '@/app/ops-analysis/utils/dateTime';
 export { default as OpsAnalysisWidgetErrorState } from '@/app/ops-analysis/components/ops-analysis-widget-error-state';
 
 export type {

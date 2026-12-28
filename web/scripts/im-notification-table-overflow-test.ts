@@ -5,6 +5,10 @@ const pageSource = readFileSync(
   new URL('../src/app/system-manager/(pages)/channel/im-notification/page.tsx', import.meta.url),
   'utf8',
 );
+const tableHost = readFileSync(
+  new URL('../src/app/system-manager/components/system-manager-fill-table/index.tsx', import.meta.url),
+  'utf8',
+);
 
 assert.match(
   pageSource,
@@ -13,7 +17,12 @@ assert.match(
 );
 assert.match(
   pageSource,
-  /min-h-0 min-w-0 flex-1 overflow-hidden/,
+  /<SystemManagerFillTable\b[^>]*>\s*<CustomTable\b/,
+  'the notification table must use the constrained table host',
+);
+assert.match(
+  tableHost,
+  /min-h-0 h-full min-w-0 flex-1 overflow-hidden/,
   'CustomTable parent must clip sideways growth from column fill + scrollbar',
 );
 assert.doesNotMatch(

@@ -1,5 +1,6 @@
 from rest_framework import serializers
 
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, MaterialVersion, PageVersion, WikiKnowledgeBase
 from apps.opspilot.services.wiki.active_generation_query_service import page_snapshot
 from apps.opspilot.services.wiki.index_status_service import page_index_detail
@@ -823,12 +824,7 @@ class CheckItemSerializer(serializers.ModelSerializer):
         result_snapshot = rule.result_snapshot if isinstance(rule.result_snapshot, dict) else {}
         last_replayed_at = serializers.DateTimeField().to_representation(rule.last_replayed_at) if rule.last_replayed_at else None
         return {
-            "id": rule.id,
-            "status": rule.status,
-            "action": rule.action,
-            "match_snapshot": rule.match_snapshot,
-            "result_snapshot": rule.result_snapshot,
-            "replay_count": rule.replay_count,
+            **pick_attrs(rule, "id", "status", "action", "match_snapshot", "result_snapshot", "replay_count"),
             "last_replayed_at": last_replayed_at,
             "revoked_reason": result_snapshot.get("revoked_reason") or "",
         }
@@ -902,11 +898,6 @@ class BuildRecordSerializer(serializers.ModelSerializer):
             if not page:
                 continue
             result.append(
-                {
-                    "id": page.id,
-                    "title": page.title,
-                    "page_type": page.page_type,
-                    "status": page.status,
-                }
+                {"id": page.id, "title": page.title, "page_type": page.page_type, "status": page.status}
             )
         return result

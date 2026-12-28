@@ -10,13 +10,13 @@ from django.utils import timezone
 from apps.core.logger import workflow_logger as logger
 from apps.core.utils.license_capacity import filter_permission_map
 from apps.core.utils.user_group import normalize_user_group_ids
+from apps.rpc.workflow import build_nats_trigger_subject
 from apps.system_mgmt.models import User
 from apps.system_mgmt.services.user_access import is_account_expired
 from apps.workflow.models import TriggerInvocation, Workflow, WorkflowExecution, WorkflowTrigger, WorkflowVersion
 from apps.workflow.permissions import user_can_access_workflow
 from apps.workflow.services.conductor import ConductorClient, ExecutionStartUnknown
 from apps.workflow.services.definitions import DefinitionValidationError, validate_workflow_inputs
-from apps.workflow.services.nats_contracts import build_nats_trigger_subject
 from apps.workflow.services.runtime import reconcile_unknown_execution, start_execution
 from apps.workflow.services.schedules import build_schedule_event, compile_schedule_config, next_schedule_runs
 

@@ -1,5 +1,6 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import { createContext, useContext, useEffect, useState } from 'react';
 import useApiClient from '@/utils/request';
 import { UserItem, ModelItem } from '@/app/cmdb/types/assetManage';
@@ -77,14 +78,8 @@ const CommonContextProvider = ({ children }: { children: React.ReactNode }) => {
   };
 
   useEffect(() => {
-    const initializeData = async () => {
-      setCommonLoading(true);
-      try {
-        await Promise.all([fetchUserList(), fetchModelList(), fetchUserConfigs()]);
-      } finally {
-        setCommonLoading(false);
-      }
-    };
+    const initializeData = () =>
+      runWithLoading(setCommonLoading, () => Promise.all([fetchUserList(), fetchModelList(), fetchUserConfigs()]));
 
     initializeData();
   }, [locale]);

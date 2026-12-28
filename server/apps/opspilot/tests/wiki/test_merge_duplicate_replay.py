@@ -1,26 +1,8 @@
-"""phase 5.2 / 5.4 e2e: merge_duplicate_check 接决策服务 + 页面身份变化撤销。
+"""页面身份决策的复用、撤销、归档和恢复。"""
 
-TDD:
-- 5.2: 命中合并规则 → 自动按规则 action 执行,BuildRecord 记 decision_reused
-- 5.4: 页面身份变化 → 旧规则被 revoke
-- 5.4 衍生: 物理删除源页面 → 旧规则被 revoke
-"""
+from urllib.parse import urlencode
 
 import pytest
-
-# ============================================================================
-# 5.2 合并决策回放
-# ============================================================================
-# 注: 完整 5.2 merge_duplicate_check 接 replay_decision 行为需要 build_path 写
-# 入 participants(包含 material hash),与 build_service._create_review_candidate
-# 同模式。当前保留最小骨架: 5.2 的 AB 互换签名稳定 + 5.4 页面身份变化撤销
-# 已由 test_page_identity_decision + 本文件覆盖,完整 merge_duplicate_check
-# 改造留到 phase 5 收尾。
-
-
-# ============================================================================
-# 5.4 页面身份变化撤销
-# ============================================================================
 
 
 @pytest.mark.django_db
@@ -58,7 +40,18 @@ def test_page_type_change_revocates_related_rules():
     assert rule.status == "revoked"
 
 
+def _write_identity(kb):
+    kb.refresh_from_db()
+    return {"base_generation_id": kb.active_generation_id, "structure_version": kb.active_structure_revision.revision_no}
+
+
 def _identity_page(kb, title, body="body", page_type="concept"):
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+
+    return create_manual_page(kb, page_type, title, body=body)
+
+
+def _legacy_duplicate(kb, title, body="body", page_type="concept"):
     from apps.opspilot.models import KnowledgePage, PageVersion
 
     page = KnowledgePage.objects.create(
@@ -114,8 +107,8 @@ def test_ensure_check_replays_keep_separate_for_new_ids_and_reversed_order():
     )[0]
     rule = decide_check(original_check, "keep_separate", operator="alice")
 
-    fresh_target = _identity_page(kb, "配置平台")
-    fresh_source = _identity_page(kb, "CMDB")
+    fresh_target = _legacy_duplicate(kb, "配置平台")
+    fresh_source = _legacy_duplicate(kb, "CMDB")
     decision_count = CheckItem.objects.filter(
         knowledge_base=kb,
         check_type__in=["duplicate", "conflict"],
@@ -163,6 +156,14 @@ def test_ensure_check_replays_merge_using_frozen_target_identity_without_check()
     )[0]
     rule = decide_check(original_check, "merge", operator="alice")
 
+    # 模拟旧实体已迁出、同名实体以新 ID 重建。保留规则中冻结的原身份。
+    from apps.opspilot.models import KnowledgePage
+
+    from apps.opspilot.services.wiki.directory_service import archive_pages
+
+    archive_pages(kb, page_ids=[original_target.pk], **_write_identity(kb))
+    KnowledgePage.objects.filter(pk=original_target.pk).update(title="历史目标")
+    KnowledgePage.objects.filter(pk=original_source.pk).update(title="历史来源")
     fresh_target = _identity_page(kb, "配置平台", "fresh target")
     fresh_source = _identity_page(kb, "CMDB", "fresh source")
     decision_count = CheckItem.objects.filter(
@@ -202,11 +203,12 @@ def test_ensure_check_replays_merge_using_frozen_target_identity_without_check()
     assert rule.result_snapshot["target_identity"]["page_id"] == fresh_target.id
     assert {item["page_id"] for item in rule.result_snapshot["source_identities"]} == {fresh_source.id}
     replay_record = BuildRecord.objects.get(
-        trigger="decision",
+        trigger="page_archive",
         inputs__decision_rule_id=rule.id,
     )
     assert replay_record.inputs["decision_reused"] is True
-    assert set(replay_record.affected_pages) == {fresh_target.id, fresh_source.id}
+    assert replay_record.inputs["target_page_id"] == fresh_target.id
+    assert replay_record.affected_pages == [fresh_source.id]
 
 
 @pytest.mark.django_db
@@ -227,8 +229,8 @@ def test_merge_rule_replay_fails_closed_when_related_page_is_inactive():
     )[0]
     rule = decide_check(original_check, "merge", operator="alice")
 
-    fresh_target = _identity_page(kb, "配置平台", "unchanged")
-    fresh_source = _identity_page(kb, "CMDB", "must not merge")
+    fresh_target = _legacy_duplicate(kb, "配置平台", "unchanged")
+    fresh_source = _legacy_duplicate(kb, "CMDB", "must not merge")
     fresh_source.status = "archived"
     fresh_source.save(update_fields=["status", "updated_at"])
 
@@ -301,7 +303,12 @@ def test_editing_page_identity_revokes_related_rule(monkeypatch, api_client, pay
 
     kb = _alias_kb()
     target = _identity_page(kb, "配置平台")
-    source = _identity_page(kb, "CMDB")
+    from apps.opspilot.models import WikiDirectory
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+    from apps.opspilot.services.wiki.structure_service import UNCLASSIFIED_DIRECTORY_KEY
+
+    directory = WikiDirectory.objects.get(knowledge_base=kb, key=UNCLASSIFIED_DIRECTORY_KEY)
+    source = create_manual_page(kb, "concept", "CMDB", body="body", directory_id=directory.pk)
     check = ensure_check(
         kb,
         "duplicate",
@@ -356,7 +363,8 @@ def test_body_only_edit_keeps_page_identity_rule_active():
 
 
 @pytest.mark.django_db
-def test_restoring_merged_source_revokes_merge_rule(monkeypatch, api_client):
+@pytest.mark.parametrize("rollback", [False, True])
+def test_restoring_merged_source_revokes_merge_rule(monkeypatch, api_client, rollback):
     from apps.opspilot.services.wiki.check_service import decide_check, ensure_check
 
     kb = _alias_kb()
@@ -374,12 +382,24 @@ def test_restoring_merged_source_revokes_merge_rule(monkeypatch, api_client):
     rule = decide_check(check, "merge", operator="alice")
     source.refresh_from_db()
     assert source.status == "archived"
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        lambda *args, **kwargs: {},
-    )
+    if rollback:
+        from apps.opspilot.services.wiki.directory_service import restore_archived_pages
 
-    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/page/{source.id}/restore_from_archive/")
+        def fail_revoke(*args, **kwargs):
+            raise RuntimeError("revoke failed")
+
+        monkeypatch.setattr("apps.opspilot.services.wiki.decision_service.revoke_rule", fail_revoke)
+        identity = _write_identity(kb)
+        with pytest.raises(RuntimeError, match="revoke failed"):
+            restore_archived_pages(kb, page_ids=[source.pk], **identity)
+        assert _write_identity(kb) == identity
+        source.refresh_from_db()
+        rule.refresh_from_db()
+        assert source.status == "archived"
+        assert rule.status == "active"
+        return
+
+    response = api_client.post(f"/api/v1/opspilot/wiki_mgmt/page/{source.id}/restore_from_archive/", _write_identity(kb), format="json")
 
     assert response.status_code == 200, response.content
     source.refresh_from_db()
@@ -390,7 +410,7 @@ def test_restoring_merged_source_revokes_merge_rule(monkeypatch, api_client):
 
 
 @pytest.mark.django_db
-def test_physical_page_delete_revokes_related_rule(monkeypatch, api_client):
+def test_page_delete_archives_page_and_preserves_keep_separate(api_client):
     from apps.opspilot.services.wiki.check_service import decide_check, ensure_check
 
     kb = _alias_kb()
@@ -406,21 +426,18 @@ def test_physical_page_delete_revokes_related_rule(monkeypatch, api_client):
         },
     )[0]
     rule = decide_check(check, "keep_separate", operator="alice")
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        lambda *args, **kwargs: {},
-    )
 
-    response = api_client.delete(f"/api/v1/opspilot/wiki_mgmt/page/{source.id}/")
+    response = api_client.delete(f"/api/v1/opspilot/wiki_mgmt/page/{source.id}/?{urlencode(_write_identity(kb))}")
 
     assert response.status_code == 200, response.content
+    source.refresh_from_db()
+    assert source.status == "archived"
     rule.refresh_from_db()
-    assert rule.status == "revoked"
-    assert rule.result_snapshot["revoked_reason"] == "page physically deleted"
+    assert rule.status == "active"
 
 
 @pytest.mark.django_db
-def test_batch_page_delete_revokes_related_rule(monkeypatch, api_client):
+def test_batch_page_delete_archives_page_and_preserves_keep_separate(api_client):
     from apps.opspilot.services.wiki.check_service import decide_check, ensure_check
 
     kb = _alias_kb()
@@ -436,21 +453,18 @@ def test_batch_page_delete_revokes_related_rule(monkeypatch, api_client):
         },
     )[0]
     rule = decide_check(check, "keep_separate", operator="alice")
-    monkeypatch.setattr(
-        "apps.opspilot.viewsets.wiki_page_view.cascade",
-        lambda *args, **kwargs: {},
-    )
 
     response = api_client.post(
         "/api/v1/opspilot/wiki_mgmt/page/batch_delete/",
-        {"knowledge_base": kb.id, "ids": [source.id]},
+        {"knowledge_base": kb.id, "ids": [source.id], **_write_identity(kb)},
         format="json",
     )
 
     assert response.status_code == 200, response.content
+    source.refresh_from_db()
+    assert source.status == "archived"
     rule.refresh_from_db()
-    assert rule.status == "revoked"
-    assert rule.result_snapshot["revoked_reason"] == "page physically deleted"
+    assert rule.status == "active"
 
 
 @pytest.mark.django_db
@@ -472,8 +486,8 @@ def test_merge_replay_revoked_between_lookup_and_claim_does_not_mutate_pages(
         },
     )[0]
     rule = check_service.decide_check(original_check, "merge", operator="alice")
-    fresh_target = _identity_page(kb, "配置平台", "fresh target")
-    fresh_source = _identity_page(kb, "CMDB", "fresh source")
+    fresh_target = _legacy_duplicate(kb, "配置平台", "fresh target")
+    fresh_source = _legacy_duplicate(kb, "CMDB", "fresh source")
     real_find = check_service.find_active_rule
 
     def find_then_revoke(*args, **kwargs):

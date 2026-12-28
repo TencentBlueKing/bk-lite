@@ -4,6 +4,7 @@ from rest_framework import status, viewsets
 from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_message
 from apps.rum.services.control import ControlError
 from apps.rum.services.validation import ValidationError
 from apps.rum.services.views import ViewsService
@@ -20,7 +21,7 @@ class RumViewViewSet(viewsets.ViewSet):
         try:
             return Response(_service().list_views(actor_from_request(request), request.query_params))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except ControlError as exc:
             return control_error_response(exc)
 
@@ -37,7 +38,7 @@ class RumSavedViewViewSet(viewsets.ViewSet):
         try:
             return Response(_service().create_saved_view(actor_from_request(request), request.data))
         except ValidationError as exc:
-            return Response({"code": "invalid_argument", "message": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_message("invalid_argument", str(exc), status=status.HTTP_400_BAD_REQUEST)
 
     @HasPermission("views-Operate")
     def destroy(self, request, pk=None):

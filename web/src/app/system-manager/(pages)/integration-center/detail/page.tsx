@@ -1,6 +1,7 @@
 // Route: /system-manager/integration-center/detail?id=<instance_id>
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowLeftOutlined, CloseCircleFilled, CopyOutlined } from '@ant-design/icons';
@@ -585,11 +586,9 @@ const IntegrationDetailPage: React.FC = () => {
               </Button>
               <div className="flex flex-wrap items-center gap-3">
                 {activeTab !== 'im_group' ? (
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button onClick={handleSave} loading={saving}>
-                      {t('common.save')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit" onClick={handleSave} loading={saving}>
+                    {t('common.save')}
+                  </PermissionButton>
                 ) : null}
                 <PermissionWrapper requiredPermissions={['Edit']}>
                   <Tooltip title={testDisabled ? t('system.integrationCenter.baseConnectionRequired') : undefined}>
@@ -603,16 +602,14 @@ const IntegrationDetailPage: React.FC = () => {
                   </Tooltip>
                 </PermissionWrapper>
                 {activeTab !== 'base' && (
-                  <PermissionWrapper requiredPermissions={['Edit']}>
-                    <Button
-                      onClick={() => handleToggleCapability(!instance.capability_enabled?.[activeTab])}
-                      loading={saving}
-                    >
-                      {instance.capability_enabled?.[activeTab]
-                        ? t('system.integrationCenter.disableCapability')
-                        : t('system.integrationCenter.enableCapability')}
-                    </Button>
-                  </PermissionWrapper>
+                  <PermissionButton permission="Edit"
+                    onClick={() => handleToggleCapability(!instance.capability_enabled?.[activeTab])}
+                    loading={saving}
+                  >
+                    {instance.capability_enabled?.[activeTab]
+                      ? t('system.integrationCenter.disableCapability')
+                      : t('system.integrationCenter.enableCapability')}
+                  </PermissionButton>
                 )}
               </div>
             </div>

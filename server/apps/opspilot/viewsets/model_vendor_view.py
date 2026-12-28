@@ -9,6 +9,7 @@ from rest_framework.exceptions import PermissionDenied
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.platform_scope import bypasses_write_guard
 from apps.core.utils.viewset_utils import AuthViewSet, team_access_denied_message
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import EmbedProvider, LLMModel, OCRProvider, RerankProvider
 from apps.opspilot.models.model_provider_mgmt import ModelVendor
 from apps.opspilot.serializers.model_vendor_serializer import ModelVendorSerializer, ModelVendorTestConnectionSerializer
@@ -60,7 +61,7 @@ class ModelVendorViewSet(AuthViewSet):
         for item in return_data:
             item["model_count"] = vendor_counts.get(item["id"], 0)
 
-        return JsonResponse({"result": True, "data": return_data})
+        return json_success(return_data)
 
     @HasPermission("provide_list-Add")
     def create(self, request, *args, **kwargs):
@@ -147,7 +148,7 @@ class ModelVendorViewSet(AuthViewSet):
                     api_base, resolved_api_key, protocol_type=protocol_type, locale=locale, skip_ssl_verify=skip_ssl_verify
                 )
         except Exception as error:
-            return JsonResponse({"result": False, "message": str(error)})
+            return json_failure(str(error))
         return JsonResponse({"result": True})
 
     @action(methods=["POST"], detail=True)
@@ -158,7 +159,7 @@ class ModelVendorViewSet(AuthViewSet):
         try:
             ModelVendorSyncService.sync_vendor_models(vendor, locale=locale)
         except ValueError as error:
-            return JsonResponse({"result": False, "message": str(error)})
+            return json_failure(str(error))
         except Exception as error:
-            return JsonResponse({"result": False, "message": str(error)})
+            return json_failure(str(error))
         return JsonResponse({"result": True})

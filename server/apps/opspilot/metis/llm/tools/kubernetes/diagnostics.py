@@ -7,9 +7,11 @@ from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance, run_scan_tool
+from apps.core.utils.projection import pick_attrs
+from apps.opspilot.metis.llm.tools.kubernetes import utils
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool, run_scan_tool
 from apps.opspilot.metis.llm.tools.kubernetes.resources import get_kubernetes_pod_logs, get_kubernetes_previous_pod_logs
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, parse_resource_quantity, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_int, format_bytes, list_resource_items, prepare_context
 
 _EVENT_TIME_MIN = datetime.min.replace(tzinfo=timezone.utc)
 
@@ -53,6 +55,18 @@ def _container_last_restart_at(container):
 
 
 _RESTART_COUNT_NOTE = "restart_count 是当前 Pod UID 上该容器自创建以来的累计次数，不是时间窗内次数，也不是排序键。"
+
+
+def _scan_pods(config, instance_name, collect, error_message, *, namespace=None, **options):
+    def scan(bound_config):
+        prepare_context(bound_config)
+        try:
+            pods = list_resource_items(client.CoreV1Api(), "pod", namespace)
+            return json.dumps(collect(pods, **options))
+        except ApiException as e:
+            return json.dumps({"error": f"{error_message}: {str(e)}"})
+
+    return run_scan_tool(config, instance_name, scan)
 
 
 @tool()
@@ -99,80 +113,72 @@ def get_failed_kubernetes_pods(instance_name=None, config: RunnableConfig = None
     - 分析镜像问题 → 检查imageRegistry配置和Secret
     - 需要恢复服务 → 使用 restart_pod 或 delete_kubernetes_resource
     """
-    return run_scan_tool(config, instance_name, _get_failed_kubernetes_pods_on_instance)
+    return _scan_pods(config, instance_name, _collect_failed_pods, "获取失败Pod列表失败")
 
 
-def _get_failed_kubernetes_pods_on_instance(config: RunnableConfig = None):
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        pods = core_v1.list_pod_for_all_namespaces()
-        failed = []
+def _collect_failed_pods(pods):
+    failed = []
+    for pod in pods:
+        # Check if pod is in failed state or has failed containers
+        is_failed = False
+        container_statuses = []
 
-        for pod in pods.items:
-            # Check if pod is in failed state or has failed containers
-            is_failed = False
-            container_statuses = []
+        if pod.status.phase in ["Failed", "Unknown"]:
+            is_failed = True
 
-            if pod.status.phase in ["Failed", "Unknown"]:
-                is_failed = True
+        if pod.status.container_statuses:
+            for container in pod.status.container_statuses:
+                container_info = {
+                    **pick_attrs(container, "name", "ready", "restart_count", "image"),
+                    "state": {},
+                }
 
-            if pod.status.container_statuses:
-                for container in pod.status.container_statuses:
-                    container_info = {
-                        "name": container.name,
-                        "ready": container.ready,
-                        "restart_count": container.restart_count,
-                        "image": container.image,
-                        "state": {},
+                # Check container state
+                if container.state.waiting:
+                    container_info["state"] = {
+                        "status": "waiting",
+                        "reason": container.state.waiting.reason,
+                        "message": container.state.waiting.message,
+                    }
+                    if container.state.waiting.reason in ["CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName"]:
+                        is_failed = True
+                elif container.state.terminated:
+                    container_info["state"] = {
+                        "status": "terminated",
+                        "reason": container.state.terminated.reason,
+                        "exit_code": container.state.terminated.exit_code,
+                        "message": container.state.terminated.message,
+                    }
+                    if container.state.terminated.exit_code != 0:
+                        is_failed = True
+                elif container.state.running:
+                    container_info["state"] = {
+                        "status": "running",
+                        "started_at": container.state.running.started_at.isoformat() if container.state.running.started_at else None,
                     }
 
-                    # Check container state
-                    if container.state.waiting:
-                        container_info["state"] = {
-                            "status": "waiting",
-                            "reason": container.state.waiting.reason,
-                            "message": container.state.waiting.message,
-                        }
-                        if container.state.waiting.reason in ["CrashLoopBackOff", "ImagePullBackOff", "ErrImagePull", "InvalidImageName"]:
-                            is_failed = True
-                    elif container.state.terminated:
-                        container_info["state"] = {
-                            "status": "terminated",
-                            "reason": container.state.terminated.reason,
-                            "exit_code": container.state.terminated.exit_code,
-                            "message": container.state.terminated.message,
-                        }
-                        if container.state.terminated.exit_code != 0:
-                            is_failed = True
-                    elif container.state.running:
-                        container_info["state"] = {
-                            "status": "running",
-                            "started_at": container.state.running.started_at.isoformat() if container.state.running.started_at else None,
-                        }
+                container_statuses.append(container_info)
 
-                    container_statuses.append(container_info)
+        if is_failed:
+            failed.append(
+                {
+                    "name": pod.metadata.name,
+                    "namespace": pod.metadata.namespace,
+                    "phase": pod.status.phase,
+                    "container_statuses": container_statuses,
+                    "node": pod.spec.node_name,
+                    "message": pod.status.message,
+                    "reason": pod.status.reason,
+                    "creation_time": pod.metadata.creation_timestamp.isoformat() if pod.metadata.creation_timestamp else None,
+                }
+            )
 
-            if is_failed:
-                failed.append(
-                    {
-                        "name": pod.metadata.name,
-                        "namespace": pod.metadata.namespace,
-                        "phase": pod.status.phase,
-                        "container_statuses": container_statuses,
-                        "node": pod.spec.node_name,
-                        "message": pod.status.message,
-                        "reason": pod.status.reason,
-                        "creation_time": pod.metadata.creation_timestamp.isoformat() if pod.metadata.creation_timestamp else None,
-                    }
-                )
-
-        return json.dumps(failed)
-    except ApiException as e:
-        return json.dumps({"error": f"获取失败Pod列表失败: {str(e)}"})
+    return failed
 
 
 def _pod_is_not_ready(pod) -> bool:
+    if pod.status.phase in ("Succeeded", "Failed", "Pending"):
+        return False
     statuses = pod.status.container_statuses or []
     if any(not getattr(container, "ready", False) for container in statuses):
         return True
@@ -183,17 +189,10 @@ def _pod_is_not_ready(pod) -> bool:
 
 
 def _not_ready_pod_record(pod) -> dict:
-    container_statuses = []
-    if pod.status.container_statuses:
-        for container in pod.status.container_statuses:
-            container_statuses.append(
-                {
-                    "name": container.name,
-                    "ready": container.ready,
-                    "restart_count": container.restart_count,
-                    "image": container.image,
-                }
-            )
+    container_statuses = [
+        {"name": container.name, "ready": container.ready, "restart_count": container.restart_count, "image": container.image}
+        for container in pod.status.container_statuses or []
+    ]
     return {
         "name": pod.metadata.name,
         "namespace": pod.metadata.namespace,
@@ -226,27 +225,11 @@ def get_not_ready_kubernetes_pods(namespace=None, instance_name=None, config: Ru
         instance_name (str, optional): 多实例时指定集群；省略则扫描全部已配置实例
         config (RunnableConfig): 工具配置（自动传递）
     """
-    return run_scan_tool(config, instance_name, lambda bound: _get_not_ready_kubernetes_pods_on_instance(namespace, bound))
+    return _scan_pods(config, instance_name, _collect_not_ready_pods, "获取未就绪Pod列表失败", namespace=namespace)
 
 
-def _get_not_ready_kubernetes_pods_on_instance(namespace, config: RunnableConfig = None):
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        if namespace:
-            pods = core_v1.list_namespaced_pod(namespace)
-        else:
-            pods = core_v1.list_pod_for_all_namespaces()
-        not_ready = []
-        for pod in pods.items:
-            if pod.status.phase in ("Succeeded", "Failed", "Pending"):
-                continue
-            if not _pod_is_not_ready(pod):
-                continue
-            not_ready.append(_not_ready_pod_record(pod))
-        return json.dumps(not_ready)
-    except ApiException as e:
-        return json.dumps({"error": f"获取未就绪Pod列表失败: {str(e)}"})
+def _collect_not_ready_pods(pods):
+    return [_not_ready_pod_record(pod) for pod in pods if _pod_is_not_ready(pod)]
 
 
 @tool()
@@ -291,52 +274,45 @@ def get_pending_kubernetes_pods(instance_name=None, config: RunnableConfig = Non
     - 检查节点状态 → 使用 diagnose_node_issues
     - 存储问题 → 使用 check_kubernetes_persistent_volumes
     """
-    return run_scan_tool(config, instance_name, _get_pending_kubernetes_pods_on_instance)
+    return _scan_pods(config, instance_name, _collect_pending_pods, "获取Pending Pod列表失败")
 
 
-def _get_pending_kubernetes_pods_on_instance(config: RunnableConfig = None):
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        pods = core_v1.list_pod_for_all_namespaces()
-        pending = []
+def _collect_pending_pods(pods):
+    pending = []
+    for pod in pods:
+        if pod.status.phase == "Pending":
+            reason = "Unknown"
+            message = "Pod处于Pending状态"
 
-        for pod in pods.items:
-            if pod.status.phase == "Pending":
-                reason = "Unknown"
-                message = "Pod处于Pending状态"
+            # Check pod conditions for more specific reason
+            if pod.status.conditions:
+                for condition in pod.status.conditions:
+                    if condition.type == "PodScheduled" and condition.status == "False":
+                        reason = condition.reason or "SchedulingFailed"
+                        message = condition.message or "Pod无法被调度"
+                    elif condition.type == "Initialized" and condition.status == "False":
+                        reason = condition.reason or "InitializationFailed"
+                        message = condition.message or "Pod初始化失败"
 
-                # Check pod conditions for more specific reason
-                if pod.status.conditions:
-                    for condition in pod.status.conditions:
-                        if condition.type == "PodScheduled" and condition.status == "False":
-                            reason = condition.reason or "SchedulingFailed"
-                            message = condition.message or "Pod无法被调度"
-                        elif condition.type == "Initialized" and condition.status == "False":
-                            reason = condition.reason or "InitializationFailed"
-                            message = condition.message or "Pod初始化失败"
+            # Check container statuses for initialization issues
+            if pod.status.container_statuses:
+                for container in pod.status.container_statuses:
+                    if container.state.waiting:
+                        reason = container.state.waiting.reason or reason
+                        message = container.state.waiting.message or message
 
-                # Check container statuses for initialization issues
-                if pod.status.container_statuses:
-                    for container in pod.status.container_statuses:
-                        if container.state.waiting:
-                            reason = container.state.waiting.reason or reason
-                            message = container.state.waiting.message or message
+            pending.append(
+                {
+                    "name": pod.metadata.name,
+                    "namespace": pod.metadata.namespace,
+                    "node": pod.spec.node_name,
+                    "reason": reason,
+                    "message": message,
+                    "creation_time": pod.metadata.creation_timestamp.isoformat() if pod.metadata.creation_timestamp else None,
+                }
+            )
 
-                pending.append(
-                    {
-                        "name": pod.metadata.name,
-                        "namespace": pod.metadata.namespace,
-                        "node": pod.spec.node_name,
-                        "reason": reason,
-                        "message": message,
-                        "creation_time": pod.metadata.creation_timestamp.isoformat() if pod.metadata.creation_timestamp else None,
-                    }
-                )
-
-        return json.dumps(pending)
-    except ApiException as e:
-        return json.dumps({"error": f"获取Pending Pod列表失败: {str(e)}"})
+    return pending
 
 
 @tool()
@@ -397,38 +373,27 @@ def get_high_restart_kubernetes_pods(restart_threshold: int = 5, instance_name=N
     - 查看容器日志 → 使用 get_kubernetes_pod_logs
     """
     restart_threshold = coerce_int(restart_threshold, 5, lo=0, hi=10000)
-    return run_scan_tool(config, instance_name, lambda bound: _get_high_restart_kubernetes_pods_on_instance(restart_threshold, bound))
+    return _scan_pods(config, instance_name, _collect_high_restart_pods, "获取高重启Pod列表失败", restart_threshold=restart_threshold)
 
 
-def _get_high_restart_kubernetes_pods_on_instance(restart_threshold, config: RunnableConfig = None):
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        pods = core_v1.list_pod_for_all_namespaces()
-        high_restart = []
-
-        for pod in pods.items:
-            if pod.status.container_statuses:
-                high_restart_containers = []
-                for container in pod.status.container_statuses:
-                    if container.restart_count >= restart_threshold:
-                        high_restart_containers.append(
-                            {"name": container.name, "restart_count": container.restart_count, "ready": container.ready, "image": container.image}
-                        )
-
-                if high_restart_containers:
-                    high_restart.append(
-                        {
-                            "name": pod.metadata.name,
-                            "namespace": pod.metadata.namespace,
-                            "node": pod.spec.node_name,
-                            "containers": high_restart_containers,
-                        }
-                    )
-
-        return json.dumps(high_restart)
-    except ApiException as e:
-        return json.dumps({"error": f"获取高重启Pod列表失败: {str(e)}"})
+def _collect_high_restart_pods(pods, restart_threshold):
+    high_restart = []
+    for pod in pods:
+        containers = [
+            {"name": c.name, "restart_count": c.restart_count, "ready": c.ready, "image": c.image}
+            for c in pod.status.container_statuses or []
+            if c.restart_count >= restart_threshold
+        ]
+        if containers:
+            high_restart.append(
+                {
+                    "name": pod.metadata.name,
+                    "namespace": pod.metadata.namespace,
+                    "node": pod.spec.node_name,
+                    "containers": containers,
+                }
+            )
+    return high_restart
 
 
 @tool()
@@ -465,7 +430,7 @@ def get_recently_restarted_kubernetes_pods(namespace=None, top_n: int = 10, inst
     """
     namespace = str(namespace).strip() if namespace else None
     top_n = coerce_int(top_n, 10, lo=1, hi=50)
-    return run_scan_tool(config, instance_name, lambda bound: _get_recently_restarted_kubernetes_pods_on_instance(namespace, top_n, bound))
+    return _scan_pods(config, instance_name, _collect_recently_restarted_pods, "获取最近重启Pod列表失败", namespace=namespace, top_n=top_n)
 
 
 def _iter_pod_container_statuses(pod):
@@ -503,33 +468,22 @@ def _best_recent_restart_row(pod):
     return best
 
 
-def _get_recently_restarted_kubernetes_pods_on_instance(namespace, top_n, config: RunnableConfig = None):
-    prepare_context(config)
-    try:
-        core_v1 = client.CoreV1Api()
-        if namespace:
-            pods = core_v1.list_namespaced_pod(namespace)
-        else:
-            pods = core_v1.list_pod_for_all_namespaces()
-        rows = []
-        for pod in pods.items:
-            row = _best_recent_restart_row(pod)
-            if row is not None:
-                rows.append(row)
-        rows.sort(key=lambda item: item["_sort"], reverse=True)
-        items = [{key: value for key, value in row.items() if key != "_sort"} for row in rows[:top_n]]
-        return json.dumps(
-            {
-                "sort": "last_restart_time_desc",
-                "restart_count_note": _RESTART_COUNT_NOTE,
-                "items": items,
-            }
-        )
-    except ApiException as e:
-        return json.dumps({"error": f"获取最近重启Pod列表失败: {str(e)}"})
+def _collect_recently_restarted_pods(pods, top_n):
+    rows = []
+    for pod in pods:
+        row = _best_recent_restart_row(pod)
+        if row is not None:
+            rows.append(row)
+    rows.sort(key=lambda item: item["_sort"], reverse=True)
+    items = [{key: value for key, value in row.items() if key != "_sort"} for row in rows[:top_n]]
+    return {
+        "sort": "last_restart_time_desc",
+        "restart_count_note": _RESTART_COUNT_NOTE,
+        "items": items,
+    }
 
 
-@tool()
+@point_tool
 def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=None):
     """
     查看集群节点资源容量和使用情况
@@ -585,9 +539,6 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
     - 资源不足需扩容 → 建议添加新节点或优化Pod资源配置
     - 检查资源碎片化 → 使用 check_pod_distribution
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
     try:
@@ -608,24 +559,11 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
             node_name = node.metadata.name
 
             # Get node allocatable resources
-            allocatable = node.status.allocatable or {}
-            allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-            allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-            allocatable_pods = int(allocatable.get("pods", "0"))
+            allocatable_cpu, allocatable_memory, allocatable_pods = utils.node_allocatable(node, "0")
 
             # Calculate resource requests from pods on this node
             pods_on_node = node_pods.get(node_name, [])
-            requested_cpu = 0
-            requested_memory = 0
-
-            for pod in pods_on_node:
-                if pod.spec.containers:
-                    for container in pod.spec.containers:
-                        if container.resources and container.resources.requests:
-                            cpu_request = container.resources.requests.get("cpu", "0")
-                            memory_request = container.resources.requests.get("memory", "0")
-                            requested_cpu += parse_resource_quantity(cpu_request)
-                            requested_memory += parse_resource_quantity(memory_request)
+            requested_cpu, requested_memory, _ = utils.total_pod_requests(pods_on_node)
 
             # Calculate percentages
             cpu_percent = (requested_cpu / allocatable_cpu * 100) if allocatable_cpu > 0 else 0
@@ -659,7 +597,7 @@ def get_kubernetes_node_capacity(config: RunnableConfig = None, instance_name=No
         return json.dumps({"error": f"获取节点容量信息失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_name=None):
     """
     发现孤立资源（无控制器管理）- 资源清理和审计
@@ -711,9 +649,6 @@ def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_na
     - 批量清理Pod → 使用 cleanup_failed_pods
     - 查找ConfigMap使用者 → 使用 find_configmap_consumers
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
     try:
@@ -808,7 +743,7 @@ def get_kubernetes_orphaned_resources(config: RunnableConfig = None, instance_na
         return json.dumps({"error": f"获取孤立资源列表失败: {str(e)}"})
 
 
-@tool()
+@point_tool
 def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, config: RunnableConfig = None):  # noqa: C901
     """
     深度诊断单个Pod的所有问题 - 一站式故障排查
@@ -863,9 +798,6 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
     - 需要重启恢复 → 使用 restart_pod
     - 卷挂载问题 → 使用 check_kubernetes_persistent_volumes
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
@@ -902,10 +834,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
             for condition in pod.status.conditions:
                 diagnosis["conditions"].append(
                     {
-                        "type": condition.type,
-                        "status": condition.status,
-                        "reason": condition.reason,
-                        "message": condition.message,
+                        **pick_attrs(condition, "type", "status", "reason", "message"),
                         "last_transition_time": condition.last_transition_time.isoformat() if condition.last_transition_time else None,
                     }
                 )
@@ -914,11 +843,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         if pod.status.container_statuses:
             for container in pod.status.container_statuses:
                 container_info = {
-                    "name": container.name,
-                    "ready": container.ready,
-                    "restart_count": container.restart_count,
-                    "image": container.image,
-                    "image_id": container.image_id,
+                    **pick_attrs(container, "name", "ready", "restart_count", "image", "image_id"),
                     "state": {},
                 }
 
@@ -949,10 +874,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         if pod.status.init_container_statuses:
             for init_container in pod.status.init_container_statuses:
                 init_info = {
-                    "name": init_container.name,
-                    "ready": init_container.ready,
-                    "restart_count": init_container.restart_count,
-                    "image": init_container.image,
+                    **pick_attrs(init_container, "name", "ready", "restart_count", "image"),
                     "state": {},
                 }
 
@@ -1008,10 +930,7 @@ def diagnose_kubernetes_pod_issues(namespace, pod_name, instance_name=None, conf
         for event in sorted(events.items, key=_event_sort_time, reverse=True)[:10]:
             diagnosis["recent_events"].append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
-                    "count": event.count,
+                    **pick_attrs(event, "type", "reason", "message", "count"),
                     "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else None,
                 }
             )
@@ -1089,7 +1008,7 @@ def _container_started_at(container) -> str | None:
     return started.isoformat() if started else None
 
 
-@tool()
+@point_tool
 def collect_pod_restart_evidence(
     namespace,
     pod_name,
@@ -1117,9 +1036,6 @@ def collect_pod_restart_evidence(
         instance_name (str, optional): 多实例时指定集群
         config (RunnableConfig): 工具配置
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
     prepare_context(config)
     try:
         core_v1 = client.CoreV1Api()
@@ -1161,10 +1077,7 @@ def collect_pod_restart_evidence(
         for event in sorted(events.items, key=_event_sort_time, reverse=True)[:10]:
             recent_events.append(
                 {
-                    "type": event.type,
-                    "reason": event.reason,
-                    "message": event.message,
-                    "count": event.count,
+                    **pick_attrs(event, "type", "reason", "message", "count"),
                     "last_timestamp": event.last_timestamp.isoformat() if event.last_timestamp else None,
                 }
             )

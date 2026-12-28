@@ -3,6 +3,7 @@ package local
 import (
 	"encoding/json"
 	"errors"
+	"nats-executor/utils"
 	"testing"
 )
 
@@ -23,7 +24,7 @@ func (p *stubStreamPublisher) Publish(topic string, payload []byte) error {
 
 func TestLocalStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) {
 	publisher := &stubStreamPublisher{}
-	writer := newStreamLogWriter(publisher, "local.stream.instance-1", "exec-1", "stdout")
+	writer := utils.NewStreamLogWriter("Local", publisher, "local.stream.instance-1", "exec-1", "stdout")
 
 	if n, err := writer.Write([]byte("line-1\nline")); err != nil || n != len("line-1\nline") {
 		t.Fatalf("unexpected first write result: n=%d err=%v", n, err)
@@ -48,7 +49,7 @@ func TestLocalStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) 
 			t.Fatalf("event %d topic = %q, want %q", index, event.topic, wantTopic)
 		}
 
-		var payload streamEvent
+		var payload utils.StreamEvent
 		if err := json.Unmarshal(event.payload, &payload); err != nil {
 			t.Fatalf("failed to decode event %d: %v", index, err)
 		}
@@ -66,7 +67,7 @@ func TestLocalStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) 
 
 func TestLocalStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 	publisher := &stubStreamPublisher{err: errors.New("nats unavailable")}
-	writer := newStreamLogWriter(publisher, "local.stream.instance-1", "exec-1", "stderr")
+	writer := utils.NewStreamLogWriter("Local", publisher, "local.stream.instance-1", "exec-1", "stderr")
 
 	if _, err := writer.Write([]byte("warn\n\n")); err != nil {
 		t.Fatalf("write should ignore publish errors, got %v", err)
@@ -77,7 +78,7 @@ func TestLocalStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 		t.Fatalf("expected one publish attempt for the non-empty line, got %d", len(publisher.events))
 	}
 
-	var payload streamEvent
+	var payload utils.StreamEvent
 	if err := json.Unmarshal(publisher.events[0].payload, &payload); err != nil {
 		t.Fatalf("failed to decode payload: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestLocalStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 func TestLocalStreamLogWriterHandlesNoopPaths(t *testing.T) {
 	t.Run("empty write returns without publishing", func(t *testing.T) {
 		publisher := &stubStreamPublisher{}
-		writer := newStreamLogWriter(publisher, "local.stream.instance-1", "exec-1", "stdout")
+		writer := utils.NewStreamLogWriter("Local", publisher, "local.stream.instance-1", "exec-1", "stdout")
 
 		if n, err := writer.Write(nil); err != nil || n != 0 {
 			t.Fatalf("unexpected empty write result: n=%d err=%v", n, err)
@@ -102,7 +103,7 @@ func TestLocalStreamLogWriterHandlesNoopPaths(t *testing.T) {
 
 	t.Run("flush with empty buffer is a no-op", func(t *testing.T) {
 		publisher := &stubStreamPublisher{}
-		writer := newStreamLogWriter(publisher, "local.stream.instance-1", "exec-1", "stdout")
+		writer := utils.NewStreamLogWriter("Local", publisher, "local.stream.instance-1", "exec-1", "stdout")
 		writer.Flush()
 		if len(publisher.events) != 0 {
 			t.Fatalf("expected no events for empty flush, got %d", len(publisher.events))
@@ -111,11 +112,32 @@ func TestLocalStreamLogWriterHandlesNoopPaths(t *testing.T) {
 
 	t.Run("publish skips missing topic and empty lines", func(t *testing.T) {
 		publisher := &stubStreamPublisher{}
-		writer := newStreamLogWriter(publisher, "", "exec-1", "stdout")
-		writer.publish("line")
-		writer.publish("")
+		writer := utils.NewStreamLogWriter("Local", publisher, "", "exec-1", "stdout")
+		_, _ = writer.Write([]byte("line\n\n"))
+		writer.Flush()
 		if len(publisher.events) != 0 {
 			t.Fatalf("expected no events when topic or line is invalid, got %d", len(publisher.events))
 		}
 	})
+}
+
+func TestLocalStreamLogWriterPreservesSplitUTF8AndCRLF(t *testing.T) {
+	publisher := &stubStreamPublisher{}
+	writer := utils.NewStreamLogWriter("Local", publisher, "local.stream.instance-1", "exec-1", "stdout")
+	for _, b := range []byte("多字节\r\n\r\n末尾\r") {
+		if n, err := writer.Write([]byte{b}); n != 1 || err != nil {
+			t.Fatalf("write returned %d, %v", n, err)
+		}
+	}
+	writer.Flush()
+	writer.Flush()
+	if len(publisher.events) != 2 {
+		t.Fatalf("expected two non-empty lines, got %d", len(publisher.events))
+	}
+	for i, want := range []string{"多字节", "末尾"} {
+		var got utils.StreamEvent
+		if err := json.Unmarshal(publisher.events[i].payload, &got); err != nil || got.Line != want {
+			t.Fatalf("line %d: got %q, want %q, error %v", i, got.Line, want, err)
+		}
+	}
 }

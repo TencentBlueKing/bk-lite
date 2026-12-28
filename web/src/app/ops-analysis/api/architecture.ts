@@ -16,33 +16,6 @@ export const useArchitectureApi = () => {
   const shareDetailOverride = useShareCanvasDetailOverride();
   const playbackDetail = usePlaybackInitialDetail();
 
-  const getArchitectureDetail = async (id: string | number, signal?: AbortSignal) => {
-    if (shareDetailOverride) {
-      return shareDetailOverride();
-    }
-    return loadPlaybackCanvasDetail(playbackDetail, 'architecture', id, (requestSignal) => (
-      get(`/operation_analysis/api/architecture/${id}/`, { signal: requestSignal })
-    ), signal);
-  };
-
-  const saveArchitecture = async (id: string | number, data: any) => {
-    return put(`/operation_analysis/api/architecture/${id}/`, data);
-  };
-
-  const createArchitecture = async (data: any) => {
-    return post('/operation_analysis/api/architecture/', data);
-  };
-
-  const deleteArchitecture = async (id: string | number) => {
-    return del(`/operation_analysis/api/architecture/${id}/`);
-  };
-
-  const queryNodeStatus = async (instUuids: string[], signal?: AbortSignal) => {
-    return post('/operation_analysis/api/architecture/node_status/', {
-      inst_uuids: instUuids,
-    }, signal ? { signal } : undefined);
-  };
-
   const getArchitectureModels = useCallback(
     (signal?: AbortSignal) => get('/operation_analysis/api/architecture/models/', signal ? { signal } : undefined),
     [get],
@@ -58,12 +31,6 @@ export const useArchitectureApi = () => {
     [post],
   );
 
-  const queryDisplayMetrics = async (instUuids: string[], signal?: AbortSignal) => {
-    return post('/operation_analysis/api/architecture/display_metrics/', {
-      inst_uuids: instUuids,
-    }, signal ? { signal } : undefined);
-  };
-
   const getMonitorLink = useCallback(
     (monitorId: string, signal?: AbortSignal) =>
       get(
@@ -76,14 +43,30 @@ export const useArchitectureApi = () => {
   );
 
   return {
-    getArchitectureDetail,
-    saveArchitecture,
-    createArchitecture,
-    deleteArchitecture,
-    queryNodeStatus,
+    getArchitectureDetail: async (id: string | number, signal?: AbortSignal) => {
+      if (shareDetailOverride) {
+        return shareDetailOverride();
+      }
+      return loadPlaybackCanvasDetail(playbackDetail, 'architecture', id, (requestSignal) => (
+        get(`/operation_analysis/api/architecture/${id}/`, { signal: requestSignal })
+      ), signal);
+    },
+
+    saveArchitecture: async (id: string | number, data: any) =>
+      put(`/operation_analysis/api/architecture/${id}/`, data),
+    createArchitecture: async (data: any) => post('/operation_analysis/api/architecture/', data),
+    deleteArchitecture: async (id: string | number) => del(`/operation_analysis/api/architecture/${id}/`),
+    queryNodeStatus: async (instUuids: string[], signal?: AbortSignal) =>
+      post('/operation_analysis/api/architecture/node_status/', {
+        inst_uuids: instUuids,
+      }, signal ? { signal } : undefined),
     getArchitectureModels,
     searchArchitectureResources,
-    queryDisplayMetrics,
+
+    queryDisplayMetrics: async (instUuids: string[], signal?: AbortSignal) =>
+      post('/operation_analysis/api/architecture/display_metrics/', {
+        inst_uuids: instUuids,
+      }, signal ? { signal } : undefined),
     getMonitorLink,
   };
 };

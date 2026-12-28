@@ -218,3 +218,101 @@ def test_has_object_permission_model_same_org_allowed():
     pmap = {6: {"permission_instances_map": {"vmware_vc": ["Operate"]}}}
     model = {"model_id": "vmware_vc", "group": [6]}
     assert U.has_object_permission("model", OPERATE, "vmware_vc", pmap, model, default_group_id=1) is True
+
+
+def test_has_object_permission_condition_match():
+    pmap = {
+        6: {
+            "permission_instances_map": {},
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["View"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    linux = {"inst_uuid": "a", "os_type": "Linux", "organization": [6]}
+    windows = {"inst_uuid": "b", "os_type": "Windows", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "host", pmap, linux) is True
+    assert U.has_object_permission("instances", OPERATE, "host", pmap, linux) is False
+    assert U.has_object_permission("instances", VIEW, "host", pmap, windows) is False
+
+
+def test_has_object_permission_named_grant_remains_when_condition_misses():
+    pmap = {
+        6: {
+            "permission_instances_map": {"uuid-named": ["View"]},
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["View"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    named = {"inst_uuid": "uuid-named", "os_type": "Windows", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "host", pmap, named) is True
+
+
+def test_has_object_permission_all_grant_plus_condition_raises_operate_only():
+    pmap = {
+        6: {
+            "permission_instances_map": {},
+            "inst_names": [],
+            "team_permission": ["View"],
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["Operate"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    linux = {"inst_uuid": "a", "os_type": "Linux", "organization": [6]}
+    windows = {"inst_uuid": "b", "os_type": "Windows", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "host", pmap, linux) is True
+    assert U.has_object_permission("instances", OPERATE, "host", pmap, linux) is True
+    assert U.has_object_permission("instances", VIEW, "host", pmap, windows) is True
+    assert U.has_object_permission("instances", OPERATE, "host", pmap, windows) is False
+
+
+def test_has_object_permission_union_takes_operate():
+    pmap = {
+        6: {
+            "permission_instances_map": {"uuid-named": ["View"]},
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["View", "Operate"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    instance = {"inst_uuid": "uuid-named", "os_type": "Linux", "organization": [6]}
+    assert U.has_object_permission("instances", VIEW, "host", pmap, instance) is True
+    assert U.has_object_permission("instances", OPERATE, "host", pmap, instance) is True
+
+
+def test_build_permission_rule_map_keeps_condition_off_instance_keys():
+    result = U.build_permission_rule_map(
+        user_teams=[2],
+        permission_rules={
+            "team": [],
+            "instance": [{"id": "vc1", "permission": ["View"]}],
+            "condition": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["View"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        },
+    )
+    assert "vc1" in result[2]["permission_instances_map"]
+    assert "condition:linux" not in result[2]["permission_instances_map"]
+    assert result[2]["condition_grants"][0]["id"] == "condition:linux"

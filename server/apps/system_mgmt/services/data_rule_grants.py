@@ -9,6 +9,15 @@ import copy
 from apps.system_mgmt.models import GroupDataRule
 
 _NONE_GRANT = {"id": "-1", "name": "specific", "permission": []}
+CONDITION_ID_PREFIX = "condition:"
+
+
+def is_condition_rule_row(item):
+    if not isinstance(item, dict):
+        return False
+    if item.get("scope") == "condition":
+        return True
+    return str(item.get("id") or "").startswith(CONDITION_ID_PREFIX)
 
 
 def remove_instance_from_rule_list(rule_data, instance_id):

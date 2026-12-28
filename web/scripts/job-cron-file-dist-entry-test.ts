@@ -5,8 +5,13 @@ import path from 'node:path';
 const root = process.cwd();
 const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
 
-const createPage = read('src/app/job/(pages)/execution/cron-task/create/page.tsx');
-const editPage = read('src/app/job/(pages)/execution/cron-task/edit/page.tsx');
+const editor = read('src/app/job/(pages)/execution/cron-task/CronTaskEditor.tsx');
+const createRoute = read('src/app/job/(pages)/execution/cron-task/create/page.tsx');
+const editRoute = read('src/app/job/(pages)/execution/cron-task/edit/page.tsx');
+assert.match(createRoute, /<CronTaskEditor mode="create"/);
+assert.match(editRoute, /<CronTaskEditor mode="edit" taskId=\{taskId\}/);
+const createPage = createRoute + editor;
+const editPage = editRoute + editor;
 const zh = JSON.parse(read('src/app/job/locales/zh.json'));
 const en = JSON.parse(read('src/app/job/locales/en.json'));
 const menu = JSON.parse(read('src/app/job/constants/menu.json'));

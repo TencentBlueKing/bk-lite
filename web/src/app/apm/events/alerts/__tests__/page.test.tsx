@@ -144,9 +144,6 @@ vi.mock('@/app/apm/components/apm-route-shell', () => ({
   default: ({ children }: { children: React.ReactNode }) => <main>{children}</main>,
   ApmSurface: ({ children }: { children: React.ReactNode }) => <section>{children}</section>,
 }));
-vi.mock('@/components/heat-map', () => ({
-  default: () => <div>事件分布热力图</div>,
-}));
 vi.mock('@/components/time-series-composed-chart', () => ({
   default: (props: { data: Array<Record<string, unknown>>; series: Array<{ name: string }> }) => {
     chartRender(props);

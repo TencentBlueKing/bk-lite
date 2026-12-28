@@ -17,7 +17,7 @@ import { InboxOutlined } from '@ant-design/icons';
 import axios from 'axios';
 import { useAuth } from '@/context/auth';
 import { useSession } from 'next-auth/react';
-import { downloadImportTemplate } from './importTemplateDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 
 interface FieldModalProps {
   canSubmit: boolean;
@@ -86,7 +86,7 @@ const ImportInst = forwardRef<FieldModalRef, FieldModalProps>(
         const blob = new Blob([response.data], {
           type: response.headers['content-type'] as string,
         });
-        downloadImportTemplate(blob, `${modelId}导入模板.xlsx`);
+        downloadBlobFile(blob, `${modelId}导入模板.xlsx`);
       } catch (error: any) {
         message.error(error.message);
       } finally {

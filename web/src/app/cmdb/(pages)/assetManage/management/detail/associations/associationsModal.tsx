@@ -8,6 +8,7 @@ import React, {
   useImperativeHandle,
 } from 'react';
 import { Button, Form, message, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import ModelIcon from '@/app/cmdb/components/model-icon';
 import type { FormInstance } from 'antd';
@@ -142,11 +143,7 @@ const AssociationsModal = forwardRef<AssoModalRef, AssoModalProps>(
             layout="vertical"
             disabled={assoType === 'edit'}
           >
-            <Form.Item<AssoFieldType>
-              label={t('Model.sourceModel')}
-              name="src_model_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AssoFieldType> label={t('Model.sourceModel')} name="src_model_id" rules={required(t('required'))}>
               <Select allowClear disabled>
                 {allModelList.map((item) => {
                   return (
@@ -157,11 +154,7 @@ const AssociationsModal = forwardRef<AssoModalRef, AssoModalProps>(
                 })}
               </Select>
             </Form.Item>
-            <Form.Item<AssoFieldType>
-              label={t('Model.targetModel')}
-              name="dst_model_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item<AssoFieldType> label={t('Model.targetModel')} name="dst_model_id" rules={required(t('required'))}>
               <Select
                 allowClear
                 showSearch
@@ -190,16 +183,7 @@ const AssociationsModal = forwardRef<AssoModalRef, AssoModalProps>(
                 }))}
               ></Select>
             </Form.Item>
-            <Form.Item<AssoFieldType>
-              label={t('Model.associationType')}
-              name="asst_id"
-              rules={[
-                {
-                  required: true,
-                  message: t('required'),
-                },
-              ]}
-            >
+            <Form.Item<AssoFieldType> label={t('Model.associationType')} name="asst_id" rules={required(t('required'))}>
               <Select allowClear>
                 {assoTypeList.map((item) => {
                   return (
@@ -210,16 +194,7 @@ const AssociationsModal = forwardRef<AssoModalRef, AssoModalProps>(
                 })}
               </Select>
             </Form.Item>
-            <Form.Item<AssoFieldType>
-              label={t('Model.constraint')}
-              name="mapping"
-              rules={[
-                {
-                  required: true,
-                  message: t('required'),
-                },
-              ]}
-            >
+            <Form.Item<AssoFieldType> label={t('Model.constraint')} name="mapping" rules={required(t('required'))}>
               <Select>
                 {constraintList.map((item) => {
                   return (

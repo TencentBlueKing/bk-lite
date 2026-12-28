@@ -224,6 +224,44 @@ def test_update_auto_relation_rule_ok(fake_graph, patch_side_effects, monkeypatc
 # --------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("error_stage", ["write", "close", None])
+def test_delete_last_auto_rule_schedules_only_after_graph_close(monkeypatch, error_stage):
+    rule = {"rule_id": "r1", "enabled": True, "match_pairs": [{"src_field_id": "ip", "dst_field_id": "ip"}]}
+    association = {"_id": 42, "src_model_id": "host", "dst_model_id": "sw", "auto_relation_rule": {"version": 2, "rules": [rule]}}
+    events = []
+    failure = RuntimeError("graph unavailable")
+
+    class Graph:
+        def __enter__(self):
+            return self
+
+        def set_edge_properties(self, edge_id, attrs):
+            events.append(("write", edge_id, attrs))
+            if error_stage == "write":
+                raise failure
+
+        def __exit__(self, *args):
+            events.append("close")
+            if error_stage == "close":
+                raise failure
+
+    monkeypatch.setattr(ModelManage, "model_association_info_search", lambda key: association)
+    monkeypatch.setattr(f"{MODULE}.GraphClient", Graph)
+    monkeypatch.setattr(
+        "apps.cmdb.services.auto_relation_reconcile.schedule_rule_auto_relation_full_sync",
+        lambda ids: events.append(("sync", ids)),
+    )
+    expected = [("write", 42, {"auto_relation_rule": ""}), "close"]
+    if error_stage:
+        with pytest.raises(RuntimeError) as raised:
+            ModelManage.delete_model_auto_relation_rule("host", "host_conn_sw", "r1")
+        assert raised.value is failure
+    else:
+        assert ModelManage.delete_model_auto_relation_rule("host", "host_conn_sw", "r1") is True
+        expected.append(("sync", ["host_conn_sw"]))
+    assert events == expected
+
+
 @pytest.mark.django_db
 def test_delete_auto_relation_rule_no_existing(monkeypatch):
     monkeypatch.setattr(

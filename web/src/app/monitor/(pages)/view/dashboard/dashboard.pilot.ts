@@ -1,3 +1,4 @@
+import { cleanLabel } from '@/components/ai-page-context/domSnapshot';
 import type { ChartSnapshot } from '@/components/chart-snapshot';
 import type {
   AiPageContext,
@@ -13,8 +14,6 @@ const searchValue = (params: URLSearchParams, keys: string[]) => {
   }
   return '';
 };
-
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
 
 const DECORATIVE_CHART_MAX_HEIGHT = 72;
 

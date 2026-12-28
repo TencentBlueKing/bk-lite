@@ -92,127 +92,48 @@ class HuaweiCloudManager:
             return []
         return res.get("data", []) or []
 
+    def _resource_labels(self, method_name, *fields):
+        """仅投影驱动已归一化的字段，保持各模型的标签顺序及区域回退规则。"""
+        keys = ("resource_name", "resource_id", *fields)
+        rows = []
+        as_label = self._s
+        for item in self._fetch(method_name):
+            labels = {key: as_label(item.get(key)) for key in keys}
+            labels["region"] = labels["region"] or self.region
+            rows.append(labels)
+        return rows
+
     def get_evs(self):
         """云硬盘（attr-hwcloud_evs）。驱动 list_disks 已归一化。server_id 为隐藏关联→ECS。"""
-        out = []
-        for it in self._fetch("list_disks"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "disk_size": self._s(it.get("disk_size")),
-                    "disk_type": self._s(it.get("disk_type")),
-                    "category": self._s(it.get("category")),
-                    "status": self._s(it.get("status")),
-                    "charge_type": self._s(it.get("charge_type")),
-                    "zone": self._s(it.get("zone")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "create_time": self._s(it.get("create_time")),
-                    "server_id": self._s(it.get("server_id")),  # 隐藏关联字段
-                }
-            )
-        return out
+        return self._resource_labels(
+            "list_disks", "disk_size", "disk_type", "category", "status", "charge_type", "zone", "region", "create_time", "server_id"
+        )
 
     def get_obs(self):
         """对象存储桶（attr-hwcloud_obs）。驱动 list_buckets 已归一化。"""
-        out = []
-        for it in self._fetch("list_buckets"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "bucket_type": self._s(it.get("bucket_type")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "create_time": self._s(it.get("create_time")),
-                }
-            )
-        return out
+        return self._resource_labels("list_buckets", "bucket_type", "region", "create_time")
 
     def get_vpc(self):
         """VPC（attr-hwcloud_vpc）。驱动 list_vpcs 已归一化。"""
-        out = []
-        for it in self._fetch("list_vpcs"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "status": self._s(it.get("status")),
-                    "cidr": self._s(it.get("cidr")),
-                    "is_default": self._s(it.get("is_default")),
-                    "region": self._s(it.get("region")) or self.region,
-                }
-            )
-        return out
+        return self._resource_labels("list_vpcs", "status", "cidr", "is_default", "region")
 
     def get_subnet(self):
         """子网（attr-hwcloud_subnet）。vpc 为隐藏关联→VPC。"""
-        out = []
-        for it in self._fetch("list_subnets"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "status": self._s(it.get("status")),
-                    "cidr": self._s(it.get("cidr")),
-                    "gateway": self._s(it.get("gateway")),
-                    "zone": self._s(it.get("zone")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "vpc": self._s(it.get("vpc")),  # 隐藏关联字段（raw vpc_id）
-                }
-            )
-        return out
+        return self._resource_labels("list_subnets", "status", "cidr", "gateway", "zone", "region", "vpc")
 
     def get_eip(self):
         """弹性公网IP（attr-hwcloud_eip）。"""
-        out = []
-        for it in self._fetch("list_eips"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "ip_addr": self._s(it.get("ip_addr")),
-                    "status": self._s(it.get("status")),
-                    "bandwidth": self._s(it.get("bandwidth")),
-                    "charge_type": self._s(it.get("charge_type")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "create_time": self._s(it.get("create_time")),
-                }
-            )
-        return out
+        return self._resource_labels("list_eips", "ip_addr", "status", "bandwidth", "charge_type", "region", "create_time")
 
     def get_sg(self):
         """安全组（attr-hwcloud_sg）。vpc 隐藏关联（可能为空）。"""
-        out = []
-        for it in self._fetch("list_security_groups"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "is_default": self._s(it.get("is_default")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "vpc": self._s(it.get("vpc")),  # 隐藏关联字段（可能为空）
-                }
-            )
-        return out
+        return self._resource_labels("list_security_groups", "is_default", "region", "vpc")
 
     def get_elb(self):
         """负载均衡（attr-hwcloud_elb）。vpc 隐藏关联。"""
-        out = []
-        for it in self._fetch("list_load_balancers"):
-            out.append(
-                {
-                    "resource_name": self._s(it.get("resource_name")),
-                    "resource_id": self._s(it.get("resource_id")),
-                    "status": self._s(it.get("status")),
-                    "ip_version": self._s(it.get("ip_version")),
-                    "ipv6_addr": self._s(it.get("ipv6_addr")),
-                    "charge_type": self._s(it.get("charge_type")),
-                    "region": self._s(it.get("region")) or self.region,
-                    "create_time": self._s(it.get("create_time")),
-                    "vpc": self._s(it.get("vpc")),  # 隐藏关联字段
-                }
-            )
-        return out
+        return self._resource_labels(
+            "list_load_balancers", "status", "ip_version", "ipv6_addr", "charge_type", "region", "create_time", "vpc"
+        )
 
     def get_rds(self):
         """云数据库RDS（attr-hwcloud_rds）。字段取自官方 ListInstances 响应，不杜撰。

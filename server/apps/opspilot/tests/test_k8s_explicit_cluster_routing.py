@@ -30,6 +30,17 @@ CASES = [
     ("resources", "list_kubernetes_services", {}),
     ("remediation", "get_deployment_revision_history", {"deployment_name": "app", "namespace": "default"}),
     ("batch_operations", "find_configmap_consumers", {"configmap_name": "config", "namespace": "default"}),
+    ("resources", "get_kubernetes_resource_yaml", {"resource_type": "pod", "resource_name": "app", "namespace": "default"}),
+    ("resources", "get_kubernetes_pod_logs", {"pod_name": "app", "namespace": "default"}),
+    ("resources", "get_kubernetes_previous_pod_logs", {"pod_name": "app", "namespace": "default"}),
+    ("diagnostics", "diagnose_kubernetes_pod_issues", {"pod_name": "app", "namespace": "default"}),
+    ("diagnostics", "collect_pod_restart_evidence", {"pod_name": "app", "namespace": "default"}),
+    ("diagnostics_advanced", "diagnose_pending_pod_issues", {"pod_name": "app", "namespace": "default"}),
+    ("optimization", "check_scaling_capacity", {"namespace": "default", "replicas": 2}),
+    ("optimization", "validate_probe_configuration", {"deployment_name": "app", "namespace": "default"}),
+    ("optimization", "compare_deployment_revisions", {"deployment_name": "app", "namespace": "default", "revision1": 1, "revision2": 2}),
+    ("tracing", "trace_service_chain", {"service_name": "app", "namespace": "default"}),
+    ("tracing", "get_resource_events_timeline", {"resource_type": "Pod", "resource_name": "app", "namespace": "default"}),
 ]
 
 
@@ -54,6 +65,17 @@ def test_tool_selects_second_cluster(module_name, tool_name, arguments, mocker):
     bound = prepare.call_args.args[0]["configurable"]
     assert bound["instance_id"] == "two"
     assert bound["kubeconfig_data"] == "second-config"
+
+
+def test_invalid_call_fails_before_selecting_a_cluster(mocker):
+    from apps.opspilot.metis.llm.tools.kubernetes import instance_scope, resources
+
+    choose = mocker.spy(instance_scope, "prepare_point_instance")
+    prepare = mocker.patch.object(resources, "prepare_context")
+    with pytest.raises(TypeError, match="unexpected keyword argument 'unknown_option'"):
+        resources.list_kubernetes_nodes.func(config={}, unknown_option=True)
+    choose.assert_not_called()
+    prepare.assert_not_called()
 
 
 def test_workload_search_only_scans_explicit_cluster(mocker):

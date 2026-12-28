@@ -363,7 +363,7 @@ describe('APM 服务目录应用视角', () => {
 
     const card = (await screen.findByRole('link', { name: '查看应用 电商应用 详情' })).closest('article');
     expect(card).not.toBeNull();
-    const tags = within(card!).getAllByText('入口超限');
+    const tags = await within(card!).findAllByText('入口超限');
     expect(tags.length).toBeGreaterThan(0);
     expect(tags[0].closest('a')).toBeNull();
     expect(tags[0].className).toContain('pointer-events-auto');

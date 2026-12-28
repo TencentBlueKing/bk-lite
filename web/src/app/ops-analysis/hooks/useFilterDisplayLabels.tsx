@@ -17,7 +17,7 @@ import type { FilterValue, UnifiedFilterDefinition } from '@/app/ops-analysis/ty
 import type { Group } from '@/types/index';
 import { UserInfoContext } from '@/context/userInfo';
 import { usePathname } from 'next/navigation';
-import { resolveOperableGroupTree } from '@/app/system-manager/utils/moduleRoles';
+import { resolveOperableGroupTree } from '@/utils/moduleAccess';
 import { useTimeRangeList } from '@/constants/shared';
 import { useTranslation } from '@/utils/i18n';
 import {

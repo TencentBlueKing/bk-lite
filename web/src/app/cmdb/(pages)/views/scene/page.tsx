@@ -1,6 +1,10 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   Button,
@@ -203,10 +207,9 @@ const SceneViewPage = () => {
 
   const selectedModelKey = (selected?.model_ids || []).join(',');
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const modelIds = selectedModelKey ? selectedModelKey.split(',') : [];
     if (!modelIds.length) return;
-    let cancelled = false;
     Promise.all(
       modelIds.map(async (modelId) => {
         try {
@@ -216,21 +219,16 @@ const SceneViewPage = () => {
           return [modelId, []] as const;
         }
       })
-    ).then((rows) => {
-      if (!cancelled) setAttrByModel((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
-    });
+    ).then(guard((rows) => {
+      setAttrByModel((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
+    }));
     if (modelIds.some((modelId) => modelId === 'host' || modelId === 'subnet')) {
       getInstanceProxys()
-        .then((data: Array<{ proxy_id: string; proxy_name: string }>) => {
-          if (!cancelled) setProxyOptions(data || []);
-        })
-        .catch(() => {
-          if (!cancelled) setProxyOptions([]);
-        });
+        .then(guard((data: Array<{ proxy_id: string; proxy_name: string }>) => {
+          setProxyOptions(data || []);
+        }))
+        .catch(guard(() => { setProxyOptions([]); }));
     }
-    return () => {
-      cancelled = true;
-    };
   }, [selectedModelKey]);
 
   const handleSubmit = async (payload: SceneViewPayload) => {
@@ -288,14 +286,7 @@ const SceneViewPage = () => {
         message.error(payload.message || t('SceneView.noMatches'));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${selected.name}.xlsx`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      triggerBlobDownload(blob, () => `${selected.name}.xlsx`);
       message.success(t('SceneView.exported'));
     } finally {
       setExporting(false);
@@ -577,11 +568,7 @@ const SceneViewPage = () => {
                       attrs.length
                         ? getAssetColumns({ attrList: attrs, userList, t, showFieldHint: false })
                         : [
-                          {
-                            title: t('name'),
-                            dataIndex: 'inst_name',
-                            key: 'inst_name',
-                          },
+                          tableColumn('inst_name', t('name')),
                         ],
                       item.model_id
                     );

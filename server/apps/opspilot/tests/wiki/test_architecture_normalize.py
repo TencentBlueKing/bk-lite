@@ -83,3 +83,39 @@ def test_normalize_split_architecture_page_from_markitdown():
     assert "| 全局配置 |" in out and "GSE环境配置" in out
     assert "Agent状态管理 |" not in out  # old sparse header gone
     assert should_rasterize_pdf_page(out) is False
+
+
+def test_architecture_output_retains_private_labels_but_diagnostics_only_show_counts(caplog):
+    import logging
+
+    sentinel = "内部资料"
+    with caplog.at_level(logging.DEBUG, logger="opspilot"):
+        table = normalize_architecture_feature_map(_NODE_ARCH.replace("Agent", sentinel))
+        split = normalize_architecture_feature_maps_in_markdown(_NODE_ARCH_SPLIT.replace("Agent", sentinel))
+        assert normalize_architecture_feature_map(f"| {sentinel} |") is None
+    assert sentinel in table and sentinel in split
+    records = [item for item in caplog.records if item.name == "opspilot"]
+    assert [(item.msg, item.args) for item in records] == [
+        ("architecture normalize table modules=%s normalized=%s", (5, True)),
+        ("architecture normalize split-page tables=%s", (3,)),
+        (
+            "architecture normalize skip reason=%s columns=%s nonempty=%s empty_ratio=%.3f avg_len=%.2f short_ratio=%.3f",
+            ("too_few_cols_or_cells", 1, 1, 0.0, 4.0, 0.0),
+        ),
+    ]
+    assert "architecture normalize table modules=5 normalized=True" in caplog.text
+    assert "columns=1 nonempty=1 empty_ratio=0.000 avg_len=4.00 short_ratio=0.000" in caplog.text
+    assert not any(item.exc_info for item in records)
+    assert sentinel not in caplog.text
+
+
+def test_stacked_modules_keep_feature_order_and_merge_duplicate_labels():
+    markdown = """产品架构
+节点管理
+插件管理
+| A | B | B | C | D | E |
+节点管理
+| A | F |"""
+    assert normalize_architecture_feature_maps_in_markdown(markdown) == (
+        "产品架构\n\n| 模块 | 功能 |\n| --- | --- |\n| 节点管理 | A、B、C、F |\n| 插件管理 | D、E |"
+    )

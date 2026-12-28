@@ -496,6 +496,41 @@ def test_grok_rule_mutations_each_increment_one_generation(authenticated_user, c
 
 
 @pytest.mark.integration
+@pytest.mark.django_db(transaction=True)
+def test_partial_update_keeps_unsent_fields_and_records_one_mutation(authenticated_user, collect_instance, mocker):
+    authenticated_user.is_superuser = True
+    authenticated_user.save(update_fields=("is_superuser",))
+    _allow_current_team(mocker)
+    mocker.patch("apps.log.services.log_extractor.publication._publication_task")
+    rule = LogExtractor.objects.create(
+        name="before",
+        collect_instance=collect_instance,
+        extractor_type="copy",
+        source_field="message",
+        target_field="parsed.message",
+        condition={},
+        config={},
+        delete_source=False,
+        sort_order=0,
+    )
+    request = APIRequestFactory().patch(f"/api/v1/log/log_extractors/{rule.pk}/", {"name": "after"}, format="json")
+    request.COOKIES["current_team"] = "1"
+    force_authenticate(request, user=authenticated_user)
+
+    response = LogExtractorViewSet.as_view({"patch": "partial_update"})(request, pk=rule.pk)
+
+    assert response.status_code == 200
+    rule.refresh_from_db()
+    assert rule.name == "after"
+    assert rule.target_field == "parsed.message"
+    assert response.data["resource"]["name"] == "after"
+    assert response.data["generation"] == 1
+    assert SystemVectorConfigState.objects.get().desired_generation == 1
+    summary = OperationLog.objects.get(action_type="update", app="log").summary
+    assert f"rule={rule.pk}, name=after, generation=1" in summary
+
+
+@pytest.mark.integration
 @pytest.mark.django_db
 def test_grok_pattern_catalog_requires_current_team(authenticated_user):
     request = APIRequestFactory().get("/api/v1/log/log_extractors/grok_patterns/")

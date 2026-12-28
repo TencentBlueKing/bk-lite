@@ -11,7 +11,9 @@
 """
 from __future__ import annotations
 
+import logging
 import os
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -155,6 +157,39 @@ def test_import_local_dir_runtime_section_warning(importer, storage_root, caplog
             importer.import_local_dir(skill_dir2, organization_id="1")
     finally:
         os.environ.pop("OPSPILOT_REQUIRE_RUNTIME_SECTION", None)
+
+
+@pytest.mark.parametrize("source", ["local", "zip"])
+def test_runtime_warning_does_not_log_package_contents(importer, storage_root, caplog, monkeypatch, source):
+    monkeypatch.delenv("OPSPILOT_REQUIRE_RUNTIME_SECTION", raising=False)
+    sentinel = "private-example"
+    package = _make_skill_dir(storage_root / "incoming", name=sentinel, body=f"# {sentinel}")
+    if source == "zip":
+        archive = storage_root / "input.zip"
+        with zipfile.ZipFile(archive, "w") as output:
+            output.write(package / "SKILL.md", "SKILL.md")
+        result = importer.import_zip(archive)
+    else:
+        (package / f"{sentinel}.txt").symlink_to(package / "SKILL.md")
+        result = importer.import_local_dir(package)
+        assert not (result.storage_path / "extracted" / f"{sentinel}.txt").exists()
+
+    assert result.skill_id == sentinel
+    assert not result.runtime_section_present
+    assert result.skill_markdown == f"# {sentinel}"
+    records = [record for record in caplog.records if record.msg.startswith("event=skill_package_")]
+    templates = ["event=skill_package_runtime_missing source=%s SKILL.md 缺少 '## Runtime' 段(含 command/tools/artifact)"]
+    if source == "local":
+        templates.insert(0, "event=skill_package_symlink_skipped source=%s")
+    assert [record.msg for record in records] == templates
+    for record in records:
+        assert record.levelno == logging.WARNING
+        assert record.args == (source,)
+        assert record.exc_info is None
+        rendered = logging.Formatter().format(record)
+        assert rendered == record.msg % source
+        assert sentinel not in rendered
+        assert str(storage_root) not in rendered
 
 
 def test_import_local_dir_reimport_overwrites_storage(importer, storage_root):

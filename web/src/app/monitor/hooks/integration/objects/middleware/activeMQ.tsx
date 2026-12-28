@@ -1,11 +1,6 @@
-export const useActiveMQConfig = () => {
-  return {
-    instance_type: 'activemq',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'ActiveMQ-JMX': 'jmx',
-      ActiveMQ: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useActiveMQConfig = basicObjectConfig('activemq', {
+  'ActiveMQ-JMX': 'jmx',
+  ActiveMQ: 'middleware',
+});

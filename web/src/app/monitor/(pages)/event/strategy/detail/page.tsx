@@ -1,6 +1,7 @@
 'use client';
 import './register-strategy-detail-pilot';
 import { useEffect, useMemo, useState, useRef } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Button, Form, Input, message, Modal, Steps } from 'antd';
 import useApiClient from '@/utils/request';
 import OperateModal from '@/components/operate-modal';
@@ -455,142 +456,57 @@ const StrategyOperation = () => {
     }
   }, [isLoading]);
 
-  // 通知人 / 处理人候选按策略所属组织渲染；组织变更后自动剔除越界已选
-  useEffect(() => {
-    const applyPrunedNoticeUsers = (
-      pruned: Array<string | number>
-    ) => {
-      form.setFieldValue('notice_users', pruned);
-      // 开启通知且渠道需要通知人时，清空后立即触发校验，阻止带着空通知人保存
-      if (
-        shouldRequireNoticeUsers({
-          notice: form.getFieldValue('notice'),
-          noticeTypeIds: form.getFieldValue('notice_type_ids') || [],
-          channelList
-        }) &&
-        pruned.length === 0
-      ) {
-        Promise.resolve().then(() => {
-          form.validateFields(['notice_users']).catch(() => undefined);
-        });
-      }
+  // 通知人 / 处理人候选随组织变化。详情回填时仅在实际剔除通知人后重新校验。
+  const syncNoticePeople = (users: UserItem[], source: 'organization' | 'detail') => {
+    const pruneField = (field: 'notice_users' | 'handlers') => {
+      const current = form.getFieldValue(field) || [];
+      const pruned = pruneNoticeUsers(current, users);
+      // pruneNoticeUsers 仅过滤，不改变顺序或 ID 类型。
+      const changed = Array.isArray(current) && current.length !== pruned.length;
+      if (changed) form.setFieldValue(field, pruned);
+      return { changed, empty: !pruned.length };
     };
 
-    const applyPrunedHandlers = (
-      current: Array<string | number>,
-      userList: UserItem[]
-    ) => {
-      const pruned = pruneNoticeUsers(current, userList);
-      if (
-        Array.isArray(current) &&
-        (pruned.length !== current.length ||
-          pruned.some((item, index) => String(item) !== String(current[index])))
-      ) {
-        form.setFieldValue('handlers', pruned);
-      }
+    const { changed, empty } = pruneField('notice_users');
+    if (
+      empty && (changed || source === 'organization') &&
+      shouldRequireNoticeUsers({
+        notice: form.getFieldValue('notice'),
+        noticeTypeIds: form.getFieldValue('notice_type_ids') || [],
+        channelList
+      })
+    ) {
+      Promise.resolve().then(() => {
+        form.validateFields(['notice_users']).catch(() => undefined);
+      });
+    }
+    pruneField('handlers');
+  };
+
+  useCurrentEffect(({ guard }) => {
+    const applyUsers = (users: UserItem[]) => {
+      setNoticeUserList(users);
+      setNoticeUserLoadKey(organizationKey);
+      syncNoticePeople(users, 'organization');
     };
-
-    const orgIds = organizationKey
-      ? organizationKey.split(',').map((item) => Number(item))
-      : [];
-
-    if (!orgIds.length) {
-      setNoticeUserList([]);
-      setNoticeUserLoadKey('');
-      const current = form.getFieldValue('notice_users') || [];
-      if (Array.isArray(current) && current.length) {
-        applyPrunedNoticeUsers([]);
-      } else if (
-        shouldRequireNoticeUsers({
-          notice: form.getFieldValue('notice'),
-          noticeTypeIds: form.getFieldValue('notice_type_ids') || [],
-          channelList
-        })
-      ) {
-        Promise.resolve().then(() => {
-          form.validateFields(['notice_users']).catch(() => undefined);
-        });
-      }
-      applyPrunedHandlers(form.getFieldValue('handlers') || [], []);
+    if (!organizationKey) {
+      applyUsers([]);
       return;
     }
 
-    let cancelled = false;
+    const orgIds = organizationKey.split(',').map(Number);
     getAllUsers(orgIds)
-      .then((users) => {
-        if (cancelled) return;
-        const list = Array.isArray(users) ? users : [];
-        setNoticeUserList(list);
-        setNoticeUserLoadKey(organizationKey);
-        const current = form.getFieldValue('notice_users') || [];
-        const pruned = pruneNoticeUsers(current, list);
-        if (
-          Array.isArray(current) &&
-          (pruned.length !== current.length ||
-            pruned.some(
-              (item, index) => String(item) !== String(current[index])
-            ))
-        ) {
-          applyPrunedNoticeUsers(pruned);
-        } else if (
-          pruned.length === 0 &&
-          shouldRequireNoticeUsers({
-            notice: form.getFieldValue('notice'),
-            noticeTypeIds: form.getFieldValue('notice_type_ids') || [],
-            channelList
-          })
-        ) {
-          Promise.resolve().then(() => {
-            form.validateFields(['notice_users']).catch(() => undefined);
-          });
-        }
-        applyPrunedHandlers(form.getFieldValue('handlers') || [], list);
-      })
+      .then(guard((users) => {
+        applyUsers(Array.isArray(users) ? users : []);
+      }))
       .catch(() => {
         // 拉取失败时不改动已选通知人，避免误清空
       });
-
-    return () => {
-      cancelled = true;
-    };
   }, [organizationKey, form, channelList]);
 
-  // dealDetail 可能再次用详情里的 notice_users 覆盖表单，候选就绪后需再裁一次
   useEffect(() => {
-    if (!organizationKey || noticeUserLoadKey !== organizationKey) {
-      return;
-    }
-    const current = form.getFieldValue('notice_users') || [];
-    const pruned = pruneNoticeUsers(current, noticeUserList);
-    if (
-      Array.isArray(current) &&
-      (pruned.length !== current.length ||
-        pruned.some((item, index) => String(item) !== String(current[index])))
-    ) {
-      form.setFieldValue('notice_users', pruned);
-      if (
-        shouldRequireNoticeUsers({
-          notice: form.getFieldValue('notice'),
-          noticeTypeIds: form.getFieldValue('notice_type_ids') || [],
-          channelList
-        }) &&
-        pruned.length === 0
-      ) {
-        Promise.resolve().then(() => {
-          form.validateFields(['notice_users']).catch(() => undefined);
-        });
-      }
-    }
-    const currentHandlers = form.getFieldValue('handlers') || [];
-    const prunedHandlers = pruneNoticeUsers(currentHandlers, noticeUserList);
-    if (
-      Array.isArray(currentHandlers) &&
-      (prunedHandlers.length !== currentHandlers.length ||
-        prunedHandlers.some(
-          (item, index) => String(item) !== String(currentHandlers[index])
-        ))
-    ) {
-      form.setFieldValue('handlers', prunedHandlers);
+    if (organizationKey && noticeUserLoadKey === organizationKey) {
+      syncNoticePeople(noticeUserList, 'detail');
     }
   }, [formData, noticeUserList, noticeUserLoadKey, organizationKey, form, channelList]);
 
@@ -748,7 +664,7 @@ const StrategyOperation = () => {
     setMetricResolvedPluginId(null);
   }, [formData?.id]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (['add', 'builtIn'].includes(type)) return;
     if (formData?.id == null || !pluginList.length || monitorObjId == null) return;
     const collect = formData?.collect_type;
@@ -767,15 +683,13 @@ const StrategyOperation = () => {
       }
     );
     if (!metricIds.length) return;
-    let cancelled = false;
     void getMonitorMetrics({
       monitor_object_id: monitorObjId,
       id_in: metricIds.join(','),
       page: 1,
       page_size: Math.max(metricIds.length, 1)
     })
-      .then((page) => {
-        if (cancelled) return;
+      .then(guard((page) => {
         const items = (page?.items || []) as Array<{
           monitor_plugin?: string | number | null;
         }>;
@@ -783,11 +697,8 @@ const StrategyOperation = () => {
         if (pluginId == null) return;
         setMetricResolvedPluginId(pluginId);
         form.setFieldsValue({ collect_type: pluginId });
-      })
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, [
     type,
     formData?.id,
@@ -1769,15 +1680,7 @@ const StrategyOperation = () => {
         forecastLookback,
         compareOffsetHours
       });
-      params.compare_mode = compareFields.compare_mode;
-      params.compare_value_kind = compareFields.compare_value_kind;
-      params.compare_offset_hours = compareFields.compare_offset_hours;
-      params.compare_offset_days = compareFields.compare_offset_days;
-      params.compare_baseline_weeks = compareFields.compare_baseline_weeks;
-      params.count_predicate = compareFields.count_predicate;
-      params.forecast_target = compareFields.forecast_target;
-      params.forecast_target_unit = compareFields.forecast_target_unit;
-      params.forecast_lookback = compareFields.forecast_lookback;
+      Object.assign(params, compareFields);
       params.recovery_threshold = resolveRecoveryThresholdForSave({
         isTrap: isTrapPlugin,
         recoveryThreshold
@@ -1813,28 +1716,17 @@ const StrategyOperation = () => {
         ? [...new Set([...enableAlerts, 'no_data'])]
         : enableAlerts.filter((item) => item !== 'no_data');
 
+      const noDataPeriods = resolveNoDataPeriodsForSave({
+        enabled: Boolean(isNoDataEnabled),
+        detectionValue: noDataAlert,
+        detectionUnit: nodataUnit,
+        recoveryValue: noDataRecovery,
+        recoveryUnit: noDataRecoveryUnit
+      });
+      Object.assign(params, noDataPeriods);
       if (isNoDataEnabled) {
-        const noDataPeriods = resolveNoDataPeriodsForSave({
-          enabled: true,
-          detectionValue: noDataAlert,
-          detectionUnit: nodataUnit,
-          recoveryValue: noDataRecovery,
-          recoveryUnit: noDataRecoveryUnit
-        });
-        params.no_data_period = noDataPeriods.no_data_period;
-        params.no_data_recovery_period = noDataPeriods.no_data_recovery_period;
         params.no_data_level = noDataAlertLevel;
         params.no_data_alert_name = noDataAlertName;
-      } else {
-        const noDataPeriods = resolveNoDataPeriodsForSave({
-          enabled: false,
-          detectionValue: noDataAlert,
-          detectionUnit: nodataUnit,
-          recoveryValue: noDataRecovery,
-          recoveryUnit: noDataRecoveryUnit
-        });
-        params.no_data_period = noDataPeriods.no_data_period;
-        params.no_data_recovery_period = noDataPeriods.no_data_recovery_period;
       }
       if (params.notice_type_ids?.length) {
         const firstChannel = channelList.find((item) => item.id === params.notice_type_ids![0]);

@@ -13,6 +13,7 @@ from apps.alerts.utils.i18n import alerts_message
 from apps.alerts.utils.operator_log import record_operator_log
 from apps.alerts.utils.permission_scope import filter_incident_queryset_for_request
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.web_utils import WebUtils
 from apps.system_mgmt.models.user import User
 from config.drf.pagination import CustomPageNumberPagination
@@ -88,7 +89,7 @@ class IncidentUpdateViewSet(ModelViewSet):
             return WebUtils.response_error(error_message="事故不存在或无权限访问")
 
         if not self._check_collaborator_permission(incident):
-            return Response({"detail": alerts_message(request, "error.incident_update_author_or_collaborator")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(alerts_message(request, "error.incident_update_author_or_collaborator"), status=status.HTTP_403_FORBIDDEN)
 
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -102,7 +103,7 @@ class IncidentUpdateViewSet(ModelViewSet):
                 parent_update = IncidentUpdate.objects.get(id=parent_id, incident=incident, parent__isnull=True)
                 save_kwargs["parent"] = parent_update
             except IncidentUpdate.DoesNotExist:
-                return Response({"detail": alerts_message(request, "error.incident_update_target_missing")}, status=status.HTTP_400_BAD_REQUEST)
+                return drf_detail(alerts_message(request, "error.incident_update_target_missing"), status=status.HTTP_400_BAD_REQUEST)
 
         serializer.save(**save_kwargs)
 
@@ -127,7 +128,7 @@ class IncidentUpdateViewSet(ModelViewSet):
 
         instance = self.get_object()
         if instance.author != request.user.username:
-            return Response({"detail": alerts_message(request, "error.incident_update_author_edit")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(alerts_message(request, "error.incident_update_author_edit"), status=status.HTTP_403_FORBIDDEN)
 
         serializer = self.get_serializer(instance, data=request.data, partial=False)
         serializer.is_valid(raise_exception=True)
@@ -143,7 +144,7 @@ class IncidentUpdateViewSet(ModelViewSet):
 
         instance = self.get_object()
         if instance.author != request.user.username:
-            return Response({"detail": alerts_message(request, "error.incident_update_author_edit")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(alerts_message(request, "error.incident_update_author_edit"), status=status.HTTP_403_FORBIDDEN)
 
         serializer = self.get_serializer(instance, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -159,7 +160,7 @@ class IncidentUpdateViewSet(ModelViewSet):
 
         instance = self.get_object()
         if instance.author != request.user.username:
-            return Response({"detail": alerts_message(request, "error.incident_update_author_delete")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(alerts_message(request, "error.incident_update_author_delete"), status=status.HTTP_403_FORBIDDEN)
 
         record_operator_log(
             action=LogAction.DELETE,
@@ -183,7 +184,7 @@ class IncidentUpdateViewSet(ModelViewSet):
 
         username = request.user.username
         if username not in (incident.operator or []):
-            return Response({"detail": alerts_message(request, "error.incident_update_owner_pin")}, status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(alerts_message(request, "error.incident_update_owner_pin"), status=status.HTTP_403_FORBIDDEN)
 
         instance = self.get_object()
         instance.is_key_info = not instance.is_key_info

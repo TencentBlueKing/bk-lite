@@ -3,6 +3,7 @@ from django.http import JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.team_utils import get_current_team
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import WorkFlowTaskResult
 from apps.opspilot.serializers.request_serializers import SubmitApprovalRequestSerializer
 from apps.opspilot.views.chat_flow import extract_api_token, get_loader, parse_json_body, validate_openai_token
@@ -18,11 +19,11 @@ def submit_approval(request):  # pragma: no cover
     """
     loader = get_loader(request)
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "Method not allowed"}, status=405)
+        return json_failure("Method not allowed", status=405)
 
     kwargs, parse_error = parse_json_body(request)
     if parse_error:
-        return JsonResponse({"result": False, "message": parse_error}, status=400)
+        return json_failure(parse_error, status=400)
 
     # 认证：要求有效 Token
     token = extract_api_token(request)
@@ -38,7 +39,7 @@ def submit_approval(request):  # pragma: no cover
             message = "decision must be 'approve' or 'reject'"
         else:
             message = "execution_id, node_id, tool_call_id, decision are all required"
-        return JsonResponse({"result": False, "message": message}, status=400)
+        return json_failure(message, status=400)
 
     validated = serializer.validated_data
     execution_id = validated["execution_id"]
@@ -65,10 +66,7 @@ def submit_approval(request):  # pragma: no cover
     )
     if not task_result:
         if node_id not in LOCAL_SKILL_HITL_NODES or WorkFlowTaskResult.objects.filter(execution_id=execution_id).exists():
-            return JsonResponse(
-                {"result": False, "message": loader.get("error.execution_not_found", "Execution not found")},
-                status=404,
-            )
+            return json_failure(loader.get("error.execution_not_found", "Execution not found"), status=404)
         logger.warning(
             "Local skill/AGUI approval submitted without workflow task result: execution_id=%s, node_id=%s, tool_call_id=%s",
             execution_id,
@@ -87,4 +85,4 @@ def submit_approval(request):  # pragma: no cover
         decided_by=kwargs.get("decided_by", getattr(user, "username", "")),
     )
 
-    return JsonResponse({"result": True, "data": {"execution_id": execution_id, "node_id": node_id, "decision": decision}})
+    return json_success({"execution_id": execution_id, "node_id": node_id, "decision": decision})

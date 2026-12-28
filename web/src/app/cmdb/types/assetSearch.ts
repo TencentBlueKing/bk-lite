@@ -36,23 +36,3 @@ export interface SearchByModelResponse {
   page_size: number;
   data: AssetListItem[];
 }
-
-export interface TabItem {
-  key: string;
-  label: string;
-  children: Array<AssetListItem>;
-}
-
-export interface TabJsxItem {
-  key: string;
-  label: string;
-  children: React.ReactElement;
-}
-
-export interface InstDetailItem {
-  key: string;
-  label?: string;
-  children: unknown;
-  id: number | string;
-  inst_uuid?: string;
-}

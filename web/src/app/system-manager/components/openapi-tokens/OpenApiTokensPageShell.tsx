@@ -1,5 +1,6 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useMemo, useState } from 'react';
 import { Button, Popconfirm, Table, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -111,11 +112,9 @@ const OpenApiTokensPageShell: React.FC<OpenApiTokensPageShellProps> = ({
     onDelete: () => void,
   ) => (
     <div className="flex items-center gap-3">
-      <PermissionWrapper requiredPermissions={['Add']}>
-        <Button type="link" className="px-0" onClick={onEditClick}>
-          {t('common.edit')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Add" type="link" className="px-0" onClick={onEditClick}>
+        {t('common.edit')}
+      </PermissionButton>
       <PermissionWrapper requiredPermissions={['Delete']}>
         <Popconfirm
           title={t('system.settings.secret.deleteConfirm')}
@@ -311,18 +310,16 @@ const OpenApiTokensPageShell: React.FC<OpenApiTokensPageShellProps> = ({
           items={tabItems}
           className="[&>.ant-tabs-nav]:mb-4 [&>.ant-tabs-content-holder]:hidden"
           tabBarExtraContent={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => {
-                  setEditing(null);
-                  setCreateOpen(true);
-                }}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => {
+                setEditing(null);
+                setCreateOpen(true);
+              }}
+            >
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
         <div className="min-h-0 flex-1 overflow-auto">

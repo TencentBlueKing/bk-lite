@@ -247,7 +247,7 @@ class TestRenderFromApi:
 
     def test_非200_报错带状态(self, mocker):
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             return_value=self._resp(mocker, status=500),
         )
         with pytest.raises(BaseAppException, match="returned status 500"):
@@ -255,7 +255,7 @@ class TestRenderFromApi:
 
     def test_缺yaml字段_报错(self, mocker):
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             return_value=self._resp(mocker, json_data={"other": 1}),
         )
         with pytest.raises(BaseAppException, match="missing 'yaml'"):
@@ -263,7 +263,7 @@ class TestRenderFromApi:
 
     def test_正常返回yaml(self, mocker):
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             return_value=self._resp(mocker, json_data={"yaml": "kind: DaemonSet"}),
         )
         out = InfraService.render_config_from_api({"cluster_name": "c"}, "https://hook/")
@@ -273,7 +273,7 @@ class TestRenderFromApi:
         import requests
 
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             side_effect=requests.Timeout("slow"),
         )
         with pytest.raises(BaseAppException, match="timeout"):
@@ -283,7 +283,7 @@ class TestRenderFromApi:
         import requests
 
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             side_effect=requests.ConnectionError("refused"),
         )
         with pytest.raises(BaseAppException, match="request failed"):
@@ -291,7 +291,7 @@ class TestRenderFromApi:
 
     def test_json解析失败映射(self, mocker):
         mocker.patch(
-            "apps.cmdb.services.infra.requests.post",
+            "requests.post",
             return_value=self._resp(mocker, json_exc=ValueError("bad json")),
         )
         with pytest.raises(BaseAppException, match="Failed to parse response"):

@@ -33,7 +33,7 @@ import { requestLegacyThirdLoginAuthorize } from "@/utils/legacyThirdLogin";
 import type { LoginAuthLoginResult } from "./login-auth/types";
 import { PORTAL_HOME_PATH } from "@/utils/route";
 import { isScreenModeEnabled, withScreenQuery } from "@/console-layout";
-import { resolvePostLoginHref } from "@/app/ops-analysis/utils/homepageLanding";
+import { resolvePostLoginHref } from "@/app/module-link/homepage/landing";
 
 interface SigninClientProps {
   searchParams?: {

@@ -7,6 +7,7 @@
 import pytest
 
 from apps.cmdb.services.instance import (
+    InstanceBatchError,
     InstanceManage,
     _normalize_allowed_org_ids,
     apply_enum_validation_for_instance,
@@ -17,6 +18,43 @@ from apps.cmdb.services.instance import (
 from apps.core.exceptions.base_app_exception import BaseAppException
 
 MODULE = "apps.cmdb.services.instance"
+
+
+@pytest.mark.parametrize("action", ["update", "delete"])
+def test_batch_write_remaps_internal_error_to_ordered_business_identity(monkeypatch, action):
+    first = "123e4567-e89b-42d3-a456-000000000001"
+    second = "123e4567-e89b-42d3-a456-000000000002"
+    failure = InstanceBatchError("字段冲突", reason="unique_conflict", inst_id=78, field="name", index=1)
+
+    def query(uuids):
+        assert uuids == [first, second]
+        return [{"_id": 78, "inst_uuid": second}, {"_id": 55, "inst_uuid": first}]
+
+    def write(groups, roles, ids, *args, **kw):
+        assert ids == [55, 78]
+        raise failure
+
+    monkeypatch.setattr(InstanceManage, "query_entity_by_uuids", query)
+    monkeypatch.setattr(InstanceManage, "batch_instance_update", write)
+    monkeypatch.setattr(InstanceManage, "instance_batch_delete", write)
+    ids = [first, first.upper(), second]
+    with pytest.raises(InstanceBatchError) as caught:
+        if action == "update":
+            InstanceManage.batch_instance_update_by_uuids([], [], ids, {"name": "x"}, "actor")
+        else:
+            InstanceManage.instance_batch_delete_by_uuids([], [], ids, "actor")
+
+    assert caught.value.__cause__ is failure
+    assert caught.value.inst_id is None
+    assert caught.value.inst_uuid == second
+    assert caught.value.reason == failure.reason
+    assert caught.value.field == failure.field
+    assert caught.value.index == failure.index
+
+
+def test_empty_explicit_organization_scope_does_not_fall_back_to_membership():
+    with pytest.raises(BaseAppException, match="缺少 organization 范围上下文"):
+        validate_instance_organization_scope({"organization": [3]}, allowed_org_ids=[], user_groups=[{"id": 3}])
 
 
 # --------------------------------------------------------------------------

@@ -375,34 +375,29 @@ def format_time_params(param, collector):
     return f"n.{field} >= {start_param} AND n.{field} <= {end_param}"
 
 
+def _format_comparison_params(param, collector, operator, prefix):
+    from apps.cmdb.graph.validators import CQLValidator
+
+    field = CQLValidator.validate_field(param["field"])
+    value = param["value"]
+    param_name = collector.add_param(value, prefix=prefix)
+    return f"n.{field} {operator} {param_name}"
+
+
 def format_str_eq_params(param, collector):
     """参数化版本：str="""
     if param.get("field") in CLOUD_ID_FIELDS:
         return format_cloud_id_eq_params(param, collector)
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="str")
-    return f"n.{field} = {param_name}"
+    return _format_comparison_params(param, collector, "=", "str")
 
 
 def format_str_gt_params(param, collector):
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    param_name = collector.add_param(param["value"], prefix="str_cursor")
-    return f"n.{field} > {param_name}"
+    return _format_comparison_params(param, collector, ">", "str_cursor")
 
 
 def format_str_neq_params(param, collector):
     """参数化版本：str<>"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="str")
-    return f"n.{field} <> {param_name}"
+    return _format_comparison_params(param, collector, "<>", "str")
 
 
 def format_str_not_like_params(param, collector):
@@ -410,19 +405,11 @@ def format_str_not_like_params(param, collector):
 
 
 def format_time_before_params(param, collector):
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    param_name = collector.add_param(param["value"], prefix="time")
-    return f"n.{field} < {param_name}"
+    return _format_comparison_params(param, collector, "<", "time")
 
 
 def format_time_after_params(param, collector):
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    param_name = collector.add_param(param["value"], prefix="time")
-    return f"n.{field} > {param_name}"
+    return _format_comparison_params(param, collector, ">", "time")
 
 
 def format_empty_params(param, _collector):
@@ -460,94 +447,49 @@ def format_str_like_params(param, collector):
 
 def format_str_in_params(param, collector):
     """参数化版本：str[]"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="str_list")
-    return f"n.{field} IN {param_name}"
+    return _format_comparison_params(param, collector, "IN", "str_list")
 
 
 def format_user_in_params(param, collector):
     """参数化版本：user[]"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="user_list")
-    return f"n.{field} IN {param_name}"
+    return _format_comparison_params(param, collector, "IN", "user_list")
 
 
 def format_int_eq_params(param, collector):
     """参数化版本：int="""
     if param.get("field") in CLOUD_ID_FIELDS:
         return format_cloud_id_eq_params(param, collector)
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} = {param_name}"
+    return _format_comparison_params(param, collector, "=", "int")
 
 
 def format_int_gt_params(param, collector):
     """参数化版本：int>"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} > {param_name}"
+    return _format_comparison_params(param, collector, ">", "int")
 
 
 def format_int_gte_params(param, collector):
     """参数化版本：int>="""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} >= {param_name}"
+    return _format_comparison_params(param, collector, ">=", "int")
 
 
 def format_int_lt_params(param, collector):
     """参数化版本：int<"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} < {param_name}"
+    return _format_comparison_params(param, collector, "<", "int")
 
 
 def format_int_lte_params(param, collector):
     """参数化版本：int<="""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} <= {param_name}"
+    return _format_comparison_params(param, collector, "<=", "int")
 
 
 def format_int_neq_params(param, collector):
     """参数化版本：int<>"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int")
-    return f"n.{field} <> {param_name}"
+    return _format_comparison_params(param, collector, "<>", "int")
 
 
 def format_int_in_params(param, collector):
     """参数化版本：int[]"""
-    from apps.cmdb.graph.validators import CQLValidator
-
-    field = CQLValidator.validate_field(param["field"])
-    value = param["value"]
-    param_name = collector.add_param(value, prefix="int_list")
-    return f"n.{field} IN {param_name}"
+    return _format_comparison_params(param, collector, "IN", "int_list")
 
 
 def format_id_eq_params(param, collector):
@@ -624,6 +566,33 @@ def format_list_none_params(param, collector):
     value = param["value"]
     param_name = collector.add_param(value, prefix="list")
     return f"NONE(x IN {param_name} WHERE x IN {_membership_list_expr(field)})"
+
+
+def compile_search_param(param, collector=None, case_sensitive=True):
+    """Compile one FilterItem or a nested AND/OR group into a Cypher fragment."""
+    if not isinstance(param, dict):
+        return ""
+    param_type = param.get("type")
+    if param_type == "group":
+        parts = []
+        for child in param.get("query_list") or []:
+            text = compile_search_param(child, collector=collector, case_sensitive=case_sensitive)
+            if text:
+                parts.append(text)
+        if not parts:
+            return ""
+        op = "OR" if str(param.get("op") or "AND").upper() == "OR" else "AND"
+        joiner = f" {op} "
+        return f"({joiner.join(parts)})"
+    if collector is not None:
+        method = FORMAT_TYPE_PARAMS.get(param_type)
+        if not method:
+            return ""
+        return method({**param, "case_sensitive": case_sensitive}, collector) or ""
+    method = FORMAT_TYPE.get(param_type)
+    if not method:
+        return ""
+    return method(param) or ""
 
 
 # 参数化格式映射表

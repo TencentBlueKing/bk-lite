@@ -35,10 +35,14 @@ const otherColumn: DisplayColumnRow = {
   ],
 };
 
-const renderTableConfig = () =>
+const renderTableConfig = (onEdit?: () => void) =>
   renderHook(() =>
     useTableConfig({
       form: { getFieldValue: vi.fn() } as never,
+      markConfigEdit: (action) => (...args) => {
+        onEdit?.();
+        action(...args);
+      },
       chartType: 'table',
       selectedDataSource: undefined,
       availableFields: [
@@ -52,12 +56,33 @@ const renderTableConfig = () =>
   );
 
 describe('useTableConfig column field changes', () => {
+  it('仅用户操作记录编辑，尾插保留现有顺序，行间插入和拖拽重新编号', () => {
+    const edited = vi.fn();
+    const { result } = renderTableConfig(edited);
+    act(() => result.current.setDisplayColumns([{ ...styledColumn, order: 7 }]));
+    expect(edited).not.toHaveBeenCalled();
+    act(() => result.current.sectionActions.onAddNewDisplayColumn('data'));
+    expect(result.current.displayColumns.map((column) => column.order)).toEqual([7, 1]);
+    act(() => result.current.sectionActions.onAddDisplayColumn(0));
+    expect(result.current.displayColumns.map((column) => column.order)).toEqual([0, 1, 2]);
+    act(() => result.current.sectionActions.onDisplayColumnDragEnd([otherColumn, styledColumn]));
+    expect(result.current.displayColumns.map(({ id, order }) => [id, order])).toEqual([
+      [otherColumn.id, 0],
+      [styledColumn.id, 1],
+    ]);
+    act(() => result.current.sectionActions.onDeleteDisplayColumn(otherColumn.id));
+    expect(result.current.displayColumns).toEqual([styledColumn]);
+    expect(edited).toHaveBeenCalledTimes(4);
+    act(() => result.current.resetTableConfig());
+    expect(edited).toHaveBeenCalledTimes(4);
+  });
+
   it('clears only the changed column cell style when its key changes', () => {
     const { result } = renderTableConfig();
     act(() => result.current.setDisplayColumns([styledColumn, otherColumn]));
 
     act(() =>
-      result.current.handleDisplayColumnChange(
+      result.current.sectionActions.onDisplayColumnChange(
         styledColumn.id,
         'key',
         'host_name',
@@ -79,7 +104,7 @@ describe('useTableConfig column field changes', () => {
     act(() => result.current.setDisplayColumns([styledColumn]));
 
     act(() =>
-      result.current.handleDisplayColumnChange(styledColumn.id, 'key', 'status'),
+      result.current.sectionActions.onDisplayColumnChange(styledColumn.id, 'key', 'status'),
     );
 
     expect(result.current.displayColumns[0]).toEqual({
@@ -92,7 +117,7 @@ describe('useTableConfig column field changes', () => {
     const { result } = renderTableConfig();
     act(() => result.current.setDisplayColumns([styledColumn]));
     act(() =>
-      result.current.handleDisplayColumnChange(
+      result.current.sectionActions.onDisplayColumnChange(
         styledColumn.id,
         'key',
         'host_name',
@@ -332,7 +357,7 @@ it('does not probe columns with a cleared linked value and respects restored ind
     getSourceDataByApiId: query,
     t: (key) => key,
   }));
-  await act(async () => { await result.current.handleReProbeColumns(); });
+  await act(async () => { await result.current.sectionActions.onReProbeColumns(); });
   expect(query).not.toHaveBeenCalled();
   await result.current.probeDefaultDisplayColumns(source, { env: 'local' }, 'table', { env__string: false });
   expect(query).toHaveBeenCalledWith(8, { env: 'local' });

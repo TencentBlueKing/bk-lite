@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { ReloadOutlined } from '@ant-design/icons';
 import {
@@ -210,13 +211,12 @@ export default function ApmEndpointsPage() {
     load();
   }, [load]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!selected) {
       setSampleTraces([]);
       setEndpointRed(null);
       return;
     }
-    let active = true;
     setSamplesLoading(true);
     const endedAt = new Date();
     const startedAt = new Date(endedAt.getTime() - RANGE_MS[timeRange]);
@@ -228,33 +228,21 @@ export default function ApmEndpointsPage() {
       started_at: startedAt.toISOString(),
       ended_at: endedAt.toISOString(),
       limit: 20,
-    }).then((page) => {
-      if (!active) return;
+    }).then(guard((page) => {
       const matched = page.items.filter((item) => (
         item.root_span_name === selected.endpoint
         || item.root_span_name.includes(selected.route)
       ));
       setSampleTraces(matched.length ? matched : page.items.slice(0, 8));
-    }).catch(() => {
-      if (active) setSampleTraces([]);
-    });
+    })).catch(guard(() => { setSampleTraces([]); }));
     const redRequest = getServiceRed(
       selected.serviceId,
       selected.environment,
       startedAt.toISOString(),
       endedAt.toISOString(),
       selected.endpoint,
-    ).then((red) => {
-      if (active) setEndpointRed(red);
-    }).catch(() => {
-      if (active) setEndpointRed(null);
-    });
-    void Promise.all([tracesRequest, redRequest]).finally(() => {
-      if (active) setSamplesLoading(false);
-    });
-    return () => {
-      active = false;
-    };
+    ).then(guard((red) => { setEndpointRed(red); })).catch(guard(() => { setEndpointRed(null); }));
+    void Promise.all([tracesRequest, redRequest]).finally(guard(() => { setSamplesLoading(false); }));
   }, [getServiceRed, getTraces, selected, timeRange]);
 
   const environmentOptions = useMemo(() => Array.from(new Set(

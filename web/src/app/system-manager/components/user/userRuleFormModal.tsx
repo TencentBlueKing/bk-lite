@@ -214,10 +214,11 @@ const UserRuleFormModal: React.FC<UserRuleFormModalProps> = ({
       if (!node || typeof node !== 'object') {
         return false;
       }
-      const record = node as { allEnabled?: boolean; specificData?: unknown[]; type?: string };
+      const record = node as { allEnabled?: boolean; specificData?: unknown[]; conditionData?: unknown[]; type?: string };
       if (record.type) {
         return Boolean(record.allEnabled)
-          || (Array.isArray(record.specificData) && record.specificData.length > 0);
+          || (Array.isArray(record.specificData) && record.specificData.length > 0)
+          || (Array.isArray(record.conditionData) && record.conditionData.length > 0);
       }
       return Object.values(record).some((value) => walk(value));
     };

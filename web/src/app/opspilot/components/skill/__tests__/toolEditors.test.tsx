@@ -596,3 +596,36 @@ describe('连接失败反馈', () => {
     await waitFor(() => expect(screen.getByTestId('connection-status').textContent).toBe('failed'));
   });
 });
+
+it('连接测试期间切换实例，结果只回填发起测试的实例', async () => {
+  const onSave = vi.fn();
+  let finish!: () => void;
+  skillApiMocks.testMysqlConnection.mockImplementationOnce(() => new Promise<void>((resolve) => { finish = resolve; }));
+  render(<MysqlToolEditor initialKwargs={[{
+    key: 'mysql_instances',
+    value: [{ id: 'a', name: 'First', host: 'first.invalid' }, { id: 'b', name: 'Second', host: 'second.invalid' }],
+  }]} onSave={onSave} />);
+  fireEvent.click(screen.getByText('tool.mysql.testConnection'));
+  fireEvent.click(screen.getByText('Second'));
+  await act(async () => finish());
+  expect(screen.getByTestId('connection-status').textContent).toBe('untested');
+  fireEvent.click(screen.getByText('First'));
+  expect(screen.getByTestId('connection-status').textContent).toBe('success');
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+it('删除首个 PostgreSQL 实例后只保存剩余实例并更新默认 ID', () => {
+  const ref = createRef<SaveHandle>();
+  const onSave = vi.fn();
+  render(<PostgresToolEditor ref={ref} initialKwargs={[{
+    key: 'postgres_instances',
+    value: [{ id: 'one', name: 'First', host: 'a' }, { id: 'two', name: 'Second', host: 'b' }],
+  }]} onSave={onSave} />);
+  fireEvent.click(screen.getAllByLabelText('common.delete')[0]);
+  expect(ref.current?.save()).toBe(true);
+  const [instances, defaultId] = onSave.mock.calls[0][0];
+  expect(defaultId).toEqual({ key: 'postgres_default_instance_id', value: 'two' });
+  expect(JSON.parse(instances.value)).toEqual([
+    expect.objectContaining({ id: 'two', name: 'Second', port: 5432, database: 'postgres' }),
+  ]);
+});

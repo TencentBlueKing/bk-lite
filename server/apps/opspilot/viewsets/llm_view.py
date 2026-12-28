@@ -18,6 +18,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
 from apps.core.mixinx import EncryptMixin
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope
@@ -42,6 +43,7 @@ from apps.opspilot.models import LLMModel, LLMSkill, SkillPackage, SkillRequestL
 from apps.opspilot.serializers.llm_serializer import (
     LLMModelSerializer,
     LLMSerializer,
+    LLMSkillDetailSerializer,
     SkillPackageSerializer,
     SkillRequestLogSerializer,
     SkillTemplateSerializer,
@@ -176,6 +178,11 @@ class LLMViewSet(PinMixin, AuthViewSet):
             "run_model_call_limit",
         }
     )
+
+    def get_serializer_class(self):
+        if self.action == "retrieve":
+            return LLMSkillDetailSerializer
+        return super().get_serializer_class()
 
     def query_by_groups(self, request, queryset):
         """重写排序逻辑：当前用户置顶优先，再按 ID 倒序"""
@@ -511,6 +518,16 @@ class LLMViewSet(PinMixin, AuthViewSet):
         log_operation(request, "create", "opspilot", f"导入智能体: {result['name']}")
         return JsonResponse({"result": True, "data": result})
 
+    def _skill_execution_error(self, skill_id, protocol, error):
+        logger.error(
+            "event=skill_execution_failed skill_id=%s protocol=%s failed_stage=execute error_type=%s",
+            skill_id,
+            protocol,
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
+        return self.create_error_stream_response(str(error))
+
     @staticmethod
     def create_error_stream_response(error_message):
         """
@@ -602,8 +619,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             message = self.loader.get("error.skill_not_found_detail") if self.loader else "Skill not found."
             return self.create_error_stream_response(message)
         except Exception as e:
-            logger.exception("Skill execute failed: skill_id=%s", params.get("skill_id"))
-            return self.create_error_stream_response(str(e))
+            return self._skill_execution_error(params.get("skill_id"), "chat", e)
 
     @action(
         methods=["POST"],
@@ -736,8 +752,7 @@ class LLMViewSet(PinMixin, AuthViewSet):
             message = self.loader.get("error.skill_not_found_detail") if self.loader else "Skill not found."
             return self.create_error_stream_response(message)
         except Exception as e:
-            logger.exception("AGUI skill execute failed: skill_id=%s", params.get("skill_id"))
-            return self.create_error_stream_response(str(e))
+            return self._skill_execution_error(params.get("skill_id"), "agui", e)
 
     @staticmethod
     def _tool_names(tools):

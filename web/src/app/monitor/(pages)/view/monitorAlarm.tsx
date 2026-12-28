@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Alert as AntAlert, Button, Tag, message, Segmented, Popconfirm } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
@@ -55,11 +57,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   const [tableLoading, setTableLoading] = useState<boolean>(false);
   const [listLoadError, setListLoadError] = useState(false);
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [timeValues, setTimeValues] = useState<TimeValuesProps>({
     timeRange: [],
     originValue: 10080
@@ -76,9 +74,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
 
   const columns: ColumnItem[] = [
     {
-      title: t('monitor.events.level'),
-      dataIndex: 'level',
-      key: 'level',
+      ...tableColumn('level', t('monitor.events.level')),
       width: 100,
       render: (_, { level }) => (
         <Tag color={LEVEL_MAP[level] as string}>
@@ -96,9 +92,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       }]
       : []),
     {
-      title: t('common.time'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+      ...tableColumn('updated_at', t('common.time')),
       width: 160,
       sorter: (a: any, b: any) => a.id - b.id,
       render: (_, { updated_at }) => (
@@ -106,15 +100,11 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
       )
     },
     {
-      title: t('monitor.events.alertName'),
-      dataIndex: 'content',
-      key: 'content',
+      ...tableColumn('content', t('monitor.events.alertName')),
       width: 120
     },
     {
-      title: t('monitor.events.state'),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t('monitor.events.state')),
       width: 80,
       render: (_, { status }) => (
         <Tag color={status === 'new' ? 'blue' : 'var(--color-text-4)'}>

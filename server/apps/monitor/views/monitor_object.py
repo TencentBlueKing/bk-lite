@@ -5,6 +5,7 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import ValidationAppException
+from apps.core.operation_log import OperationAction
 from apps.core.user_habit import column_preference_habit_key
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.permission_utils import check_instance_permission, get_permissions_rules
@@ -25,7 +26,6 @@ from apps.monitor.services.monitor_object_cleanup import MonitorObjectCleanupPol
 from apps.monitor.services.weopsx_cloud_catalog import CLOUD_FAMILY_TYPE_IDS
 from apps.monitor.utils.display_fields import build_display_column_key, validate_display_fields
 from apps.monitor.utils.instance_id_keys import resolve_monitor_object_instance_id_keys
-from apps.system_mgmt.models.operation_log import OperationLog
 from config.drf.pagination import CustomPageNumberPagination
 
 MAX_CANDIDATE_TEAM_ID = 2_147_483_647
@@ -261,7 +261,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
     @HasPermission("object-Edit")
     def order(self, request):
         MonitorObjectService.set_object_order(request.data)
-        log_monitor(request, OperationLog.ACTION_UPDATE, "调整监控对象顺序", target_type="monitor_object", detail={})
+        log_monitor(request, OperationAction.UPDATE, "调整监控对象顺序", target_type="monitor_object", detail={})
         return WebUtils.response_success()
 
     @action(methods=["post"], detail=True, url_path="visibility")
@@ -275,7 +275,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
         MonitorObjectService.set_object_visibility(obj, bool(is_visible))
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改监控对象可见性",
             target_type="monitor_object",
             target_id=obj.id,
@@ -298,7 +298,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
         obj.save(update_fields=["display_fields", "display_fields_customized"])
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "修改对象展示字段",
             target_type="monitor_object",
             target_id=obj.id,
@@ -318,7 +318,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
         response = super().destroy(request, *args, **kwargs)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除监控对象",
             target_type="monitor_object",
             target_id=object_id,
@@ -421,7 +421,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
 
         log_monitor(
             request,
-            OperationLog.ACTION_CREATE,
+            OperationAction.CREATE,
             "新增监控对象",
             target_type="monitor_object",
             target_id=parent_obj.id,
@@ -463,7 +463,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
             )
             log_monitor(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "编辑监控对象",
                 target_type="monitor_object",
                 target_id=instance.id,
@@ -547,7 +547,7 @@ class MonitorObjectViewSet(viewsets.ModelViewSet):
 
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             "编辑监控对象",
             target_type="monitor_object",
             target_id=instance.id,
@@ -570,11 +570,11 @@ class MonitorObjectTypeViewSet(viewsets.ModelViewSet):
 
     @HasPermission("object-Add")
     def create(self, request, *args, **kwargs):
-        return log_saved(request, super().create(request, *args, **kwargs), OperationLog.ACTION_CREATE, "新增监控对象类型", target_type="monitor_object_type")
+        return log_saved(request, super().create(request, *args, **kwargs), OperationAction.CREATE, "新增监控对象类型", target_type="monitor_object_type")
 
     @HasPermission("object-Edit")
     def update(self, request, *args, **kwargs):
-        return log_saved(request, super().update(request, *args, **kwargs), OperationLog.ACTION_UPDATE, "编辑监控对象类型", target_type="monitor_object_type")
+        return log_saved(request, super().update(request, *args, **kwargs), OperationAction.UPDATE, "编辑监控对象类型", target_type="monitor_object_type")
 
     @HasPermission("object-Edit")
     def partial_update(self, request, *args, **kwargs):
@@ -586,7 +586,7 @@ class MonitorObjectTypeViewSet(viewsets.ModelViewSet):
         response = super().destroy(request, *args, **kwargs)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除监控对象类型",
             target_type="monitor_object_type",
             target_id=instance.id,

@@ -81,8 +81,7 @@ const callerFiles = [
   'src/app/monitor/dashboards/objects/common/simple-dashboard-core.tsx',
   'src/app/monitor/dashboards/objects/mysql/dashboard.tsx',
   'src/app/monitor/dashboards/objects/mongodb/dashboard.tsx',
-  'src/app/monitor/dashboards/objects/k8s-cluster/dashboard.tsx',
-  'src/app/monitor/dashboards/objects/k3s-cluster/dashboard.tsx'
+  'src/app/monitor/dashboards/objects/common/kubernetes/cluster.tsx'
 ];
 
 for (const callerFile of callerFiles) {

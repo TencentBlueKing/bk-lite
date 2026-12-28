@@ -143,9 +143,9 @@ def _actor_context_from_request(request):
     if request is None:
         return None
     try:
-        from apps.monitor.views.node_mgmt import _build_actor_context
+        from apps.monitor.utils.actor_context import build_actor_context
 
-        return _build_actor_context(request)
+        return build_actor_context(request)
     except Exception:
         logger.info("[ScanPushMonitor] 无法从请求构造 actor_context，按内部创建路径推送")
         return None

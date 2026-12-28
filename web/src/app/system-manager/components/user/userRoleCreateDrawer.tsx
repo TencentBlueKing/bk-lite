@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer, Dropdown, Form, Input, Select, message } from 'antd';
 import { DownOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
@@ -65,7 +66,7 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
   const [menuData, setMenuData] = useState<Menu[]>([]);
   const [checkedKeys, setCheckedKeys] = useState<Record<string, string[]>>({});
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!open || !context) {
       setCopyOpen(false);
       setCopyRoleId(null);
@@ -73,7 +74,6 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
     }
     setCopyOpen(false);
     setCopyRoleId(null);
-    let cancelled = false;
     form.resetFields();
     const seedRoleId = context.editingRoleId ?? context.templateRoleId;
     const seedName = context.siblingRoles.find((role) => role.id === seedRoleId)?.name;
@@ -83,7 +83,7 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
     setLoading(true);
     const load = async () => {
       const menus = await getAllMenusRef.current({ params: { client_id: context.appKey } });
-      if (cancelled) {
+      if (!isCurrent()) {
         return;
       }
       const nextMenus = Array.isArray(menus) ? menus : [];
@@ -93,7 +93,7 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
         const current = Array.isArray(roles)
           ? roles.find((role: { id: number }) => role.id === context.editingRoleId)
           : undefined;
-        if (!cancelled) {
+        if (isCurrent()) {
           form.setFieldsValue({
             roleName: current?.name ?? seedName,
             description: current?.description ?? '',
@@ -103,7 +103,7 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
       if (seedRoleId) {
         const sourceName = context.siblingRoles.find((role) => role.id === seedRoleId)?.name;
         const stored = await getRoleMenusRef.current({ params: { role_id: seedRoleId } });
-        if (!cancelled) {
+        if (isCurrent()) {
           setCheckedKeys(copiedRoleCheckedKeys(
             sourceName,
             nextMenus,
@@ -115,20 +115,11 @@ const UserRoleCreateDrawer: React.FC<UserRoleCreateDrawerProps> = ({
       }
     };
     load()
-      .catch(() => {
-        if (!cancelled) {
-          setMenuData([]);
-          setCheckedKeys({});
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard(() => {
+        setMenuData([]);
+        setCheckedKeys({});
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [context, form, open]);
 
   const localizedMenus = useMemo(

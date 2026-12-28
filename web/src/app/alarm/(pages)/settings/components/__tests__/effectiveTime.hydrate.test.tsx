@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { IntlProvider } from 'react-intl';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import EffectiveTime, { EffectiveTimeValue } from '../effectiveTime';
@@ -22,6 +23,10 @@ const hydratedWeek: EffectiveTimeValue = {
   start_time: '14:00:00',
   end_time: '16:00:00',
 };
+
+const WithLocale = ({ children }: React.PropsWithChildren) => (
+  <IntlProvider locale="zh" messages={{}}>{children}</IntlProvider>
+);
 
 function HydrateHarness({
   Component,
@@ -49,7 +54,7 @@ describe.each([
   ['alarm EffectiveTime', AlarmEffectiveTime],
 ])('%s 回填不冲时段', (_, Component) => {
   it('默认值之后写入每周 14:00-16:00 时保留原时段', async () => {
-    render(<HydrateHarness Component={Component} />);
+    render(<HydrateHarness Component={Component} />, { wrapper: WithLocale });
 
     await waitFor(() => {
       expect(screen.getByTestId('current-value').textContent).toContain('"start_time":"14:00:00"');
@@ -60,7 +65,7 @@ describe.each([
 
   it('用户切换类型时才重置为默认时段', async () => {
     const onChange = vi.fn();
-    render(<Component open value={hydratedWeek} onChange={onChange} />);
+    render(<Component open value={hydratedWeek} onChange={onChange} />, { wrapper: WithLocale });
 
     fireEvent.mouseDown(screen.getAllByRole('combobox')[0]);
     fireEvent.click(await screen.findByTitle('每天'));

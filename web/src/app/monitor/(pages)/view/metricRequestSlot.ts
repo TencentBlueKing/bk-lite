@@ -1,7 +1,13 @@
 import {
   SITE_METRIC_REQUEST_SLOT_LIMIT,
   waitForSiteMetricSlot,
+} from '@/utils/metricRequestSlot';
+
+import {
+  occupyMetricRequestSlot, releaseMetricRequestSlotIfCurrent as releaseMetricRequestSlot,
 } from '@/app/monitor/utils/metricRequestSlot';
+
+export { occupyMetricRequestSlot, releaseMetricRequestSlot };
 
 /** 遗留单页上限；实际排队走全站 SITE_METRIC_REQUEST_SLOT_LIMIT。 */
 export const MAX_CONCURRENT_REQUESTS = SITE_METRIC_REQUEST_SLOT_LIMIT;
@@ -30,26 +36,6 @@ function errorName(error: unknown): string {
     return typeof name === 'string' ? name : '';
   }
   return '';
-}
-
-export function occupyMetricRequestSlot(
-  slots: Map<number, AbortController>,
-  metricId: number,
-  controller: AbortController
-): void {
-  slots.set(metricId, controller);
-}
-
-export function releaseMetricRequestSlot(
-  slots: Map<number, AbortController>,
-  metricId: number,
-  controller: AbortController
-): boolean {
-  if (slots.get(metricId) !== controller) {
-    return false;
-  }
-  slots.delete(metricId);
-  return true;
 }
 
 export async function waitForAvailableMetricSlot(

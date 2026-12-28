@@ -148,6 +148,7 @@ TOOL_FAILURE_AUTHZ = "authz"
 TOOL_FAILURE_CONFIG = "config"
 TOOL_FAILURE_INTERNAL = "internal"
 TOOL_FAILURE_OTHER = "other"
+TOOL_FAILURE_REPAIRABLE = "repairable"
 
 # 与 chat.plannedStep.abortedByCredentials 同一句。配置正则认不出它。
 CHAT_VAULT_STOP_ZH = "步骤因凭据、权限或配置失败已中止"
@@ -181,6 +182,17 @@ _AUTHZ_FAILURE_RE = re.compile(
     r"\b403\b|forbidden|permission denied|access denied|没有权限|未授权",
     re.I,
 )
+_AUTHN_WORD_RE = re.compile(
+    r"unauthorized|invalid[_\s-]token|\binvalid token\b|"
+    r"expired[_\s-]token|\bexpired token\b|"
+    r"invalid[_\s-]?credentials|bad[_\s-]?credentials|invalid certificate|"
+    r"certificate expired|x509|authentication failed|鉴权失败",
+    re.I,
+)
+_AUTHZ_WORD_RE = re.compile(
+    r"forbidden|permission denied|access denied|没有权限|未授权",
+    re.I,
+)
 _INTERNAL_FAILURE_RE = re.compile(
     r"AttributeError|TypeError|NameError|ImportError|ModuleNotFoundError|" r"SyntaxError|IndentationError|Traceback \(most recent call last\)",
 )
@@ -191,6 +203,41 @@ _CONFIG_FAILURE_RE = re.compile(
     r"decrypt failed|Failed to decrypt|InvalidToken|解密失败",
     re.I,
 )
+
+
+def _tool_failure_payload(content: Any) -> dict | None:
+    if isinstance(content, dict):
+        return content
+    if not isinstance(content, str):
+        return None
+    text = content.strip()
+    candidates = [text]
+    marker = "执行失败:"
+    if marker in text:
+        candidates.append(text.split(marker, 1)[1].strip())
+    for item in candidates:
+        if not item.startswith("{"):
+            continue
+        try:
+            payload = json.loads(item)
+        except (ValueError, TypeError):
+            continue
+        if isinstance(payload, dict):
+            return payload
+    return None
+
+
+def tool_failure_class(content: Any) -> str:
+    payload = _tool_failure_payload(content)
+    if not payload:
+        return ""
+    data = payload.get("data") if isinstance(payload.get("data"), dict) else {}
+    value = data.get("failureClass") or payload.get("failureClass")
+    return str(value) if value else ""
+
+
+def is_repairable_tool_failure(content: Any) -> bool:
+    return tool_failure_class(content) == TOOL_FAILURE_REPAIRABLE
 
 
 def _tool_failure_text(content: Any) -> str:
@@ -207,15 +254,12 @@ def classify_tool_failure_kind(content: Any, status: str = "", *, child_process:
     """把工具/技能脚本失败分成凭据/权限/配置/其它，供外层决定是否停止调用。"""
     if not child_process and is_control_guidance(content):
         return TOOL_FAILURE_OTHER
+    if is_repairable_tool_failure(content):
+        return TOOL_FAILURE_OTHER
     # 这句现有中止文案不匹配配置正则。先认它，避免落成其它类型后继续执行。
     if chat_vault_stop_in(_tool_failure_text(content)):
         return TOOL_FAILURE_CONFIG
-    payload = content
-    if isinstance(content, str):
-        try:
-            payload = json.loads(content)
-        except (ValueError, TypeError):
-            payload = None
+    payload = _tool_failure_payload(content)
     envelope_status = _envelope_http_status(payload)
     if envelope_status == 401:
         return TOOL_FAILURE_AUTHN
@@ -232,9 +276,16 @@ def classify_tool_failure_kind(content: Any, status: str = "", *, child_process:
     ):
         return TOOL_FAILURE_OTHER
     text = _tool_failure_text(content)
-    if _AUTHN_FAILURE_RE.search(text):
+    truncated_json = payload is None and _looks_like_truncated_json(content)
+    if truncated_json:
+        # 截断回执里的组件编号可能是 401/403，不能据此当成权限失败。
+        if _AUTHN_WORD_RE.search(text):
+            return TOOL_FAILURE_AUTHN
+        if _AUTHZ_WORD_RE.search(text):
+            return TOOL_FAILURE_AUTHZ
+    elif _AUTHN_FAILURE_RE.search(text):
         return TOOL_FAILURE_AUTHN
-    if _AUTHZ_FAILURE_RE.search(text):
+    elif _AUTHZ_FAILURE_RE.search(text):
         return TOOL_FAILURE_AUTHZ
     # 应用 previous 日志常带 Traceback；只有工具硬失败才算实现异常。
     if not child_process and _INTERNAL_FAILURE_RE.search(text) and is_tool_result_failure(content, status):
@@ -244,12 +295,27 @@ def classify_tool_failure_kind(content: Any, status: str = "", *, child_process:
     return TOOL_FAILURE_OTHER
 
 
+def _looks_like_truncated_json(content: Any) -> bool:
+    text = content.strip() if isinstance(content, str) else ""
+    if not text:
+        return False
+    marker = "执行失败:"
+    if marker in text:
+        text = text.split(marker, 1)[1].strip()
+    return text.startswith("{") or text.startswith("[")
+
+
+def is_non_replanable_tool_failure(content: Any, status: str = "", *, child_process: bool = False) -> bool:
+    """旧名称。终态失败不能靠再规划同一调用修好。"""
+    return is_terminal_tool_failure(content, status, child_process=child_process)
+
+
 def is_terminal_tool_failure(content: Any, status: str = "", *, child_process: bool = False) -> bool:
     """凭据、权限、连接配置或实现异常无法通过重复调用修正，应直接收口告诉用户。
 
     技能脚本失败常带 [OPSPILOT_SKILL_RESULT]，仍按同一套分型；扫包/成功/改命令提示除外。
     """
-    if not child_process and is_control_guidance(content):
+    if (not child_process and is_control_guidance(content)) or is_repairable_tool_failure(content):
         return False
     return classify_tool_failure_kind(content, status, child_process=child_process) in {
         TOOL_FAILURE_AUTHN,
@@ -285,7 +351,7 @@ _MISSING_PARAMS_RE = re.compile(
 
 def is_missing_tool_params_failure(content: Any, status: str = "") -> bool:
     """工具/校验因查询必填参数缺失失败，应问用户而不是换工具或编 CLI。"""
-    if is_terminal_tool_failure(content, status):
+    if is_terminal_tool_failure(content, status) or is_repairable_tool_failure(content):
         return False
     text = _tool_failure_text(content)
     if not text:

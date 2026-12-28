@@ -1,3 +1,5 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useMemo } from 'react';
 import { Button, Popconfirm, Form, Modal } from 'antd';
 import CustomTable from '@/components/custom-table';
@@ -58,11 +60,7 @@ const OrganizationTab: React.FC<OrganizationTabProps> = ({
   const [addGroupForm] = Form.useForm();
 
   const columns = useMemo(() => [
-    {
-      title: t('system.role.organizationName'),
-      dataIndex: 'name',
-      key: 'name',
-    },
+    tableColumn('name', t('system.role.organizationName')),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -120,23 +118,19 @@ const OrganizationTab: React.FC<OrganizationTabProps> = ({
         }}
         actions={(
           <>
-            <PermissionWrapper requiredPermissions={['Remove group']}>
-              <Button
-                loading={deleteLoading}
-                onClick={handleBatchDeleteClick}
-                disabled={selectedGroupKeys.length === 0 || deleteLoading}
-              >
-                {t('system.common.modifydelete')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add group']}>
-              <Button
-                type="primary"
-                onClick={openGroupModal}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Remove group"
+              loading={deleteLoading}
+              onClick={handleBatchDeleteClick}
+              disabled={selectedGroupKeys.length === 0 || deleteLoading}
+            >
+              {t('system.common.modifydelete')}
+            </PermissionButton>
+            <PermissionButton permission="Add group"
+              type="primary"
+              onClick={openGroupModal}
+            >
+              {t('common.new')}
+            </PermissionButton>
           </>
         )}
       />

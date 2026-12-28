@@ -191,6 +191,25 @@ describe('opened widget hydrate', () => {
     assert.equal(values.chartThemeMode, 'default');
   });
 
+  it('keeps absent chart fields while restoring explicit zero and empty values', () => {
+    const form = buildOpenedWidgetFormValues(item, { showChartThemeMode: false });
+    form.nodeGraphSourceField = 'source';
+    form.decimalPlaces = 2;
+    form.unit = 'ms';
+    const config = {
+      ...item.valueConfig,
+      nodeGraphSourceField: undefined,
+      decimalPlaces: 0,
+      unit: '',
+      extra: 'ignored',
+    };
+    applyOpenedValueConfigToFormValues(form, config, undefined);
+    assert.equal(form.nodeGraphSourceField, 'source');
+    assert.equal(form.decimalPlaces, 0);
+    assert.equal(form.unit, '');
+    assert.equal('extra' in form, false);
+  });
+
   it('defaults nodeGraph identity to ip and cardList layout when missing', () => {
     const formValues = buildOpenedWidgetFormValues(item, {
       showChartThemeMode: false,

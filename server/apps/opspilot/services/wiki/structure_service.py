@@ -2,33 +2,33 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import re
 import unicodedata
 import uuid
 from copy import deepcopy
 
 from django.db import transaction
-from django.db.models import Max
-from jsonschema import Draft202012Validator
 
 from apps.opspilot.models import (
-    BuildRecord,
     KnowledgePage,
-    Material,
     WikiDirectory,
     WikiGeneration,
-    WikiGenerationPage,
     WikiKnowledgeBase,
     WikiStructureRevision,
 )
 from apps.opspilot.services.wiki.generation_service import GenerationServiceError, activate_generation, clone_base_snapshot, mark_generation_ready
 from apps.opspilot.services.wiki.governance_api_schemas import SchemaName, get_schema
+from apps.opspilot.services.wiki.governance_validation import WikiGovernanceError, contract_issues
 from apps.opspilot.services.wiki.purpose_schema_service import (
     FROZEN_ROOT_BY_KEY,
     FROZEN_ROOT_KEYS,
     get_template_structure,
+)
+from apps.opspilot.services.wiki.structure_projection import (
+    create_governance_candidate,
+    create_structure_revision,
+    refresh_generation_breadcrumbs,
+    snapshot_fingerprint,
 )
 
 STRUCTURE_SAVE_REQUEST = get_schema(SchemaName.STRUCTURE_SAVE_REQUEST)
@@ -45,40 +45,18 @@ BOOTSTRAP_SOURCE_FINGERPRINTS = [
 NATIVE_DIRECTORY_KEY_RE = re.compile(r"^(?:[A-Za-z][A-Za-z0-9._:-]{0,63}|__unclassified__)$")
 
 
-class StructureServiceError(Exception):
+class StructureServiceError(WikiGovernanceError):
     """Stable error returned by the structure API without leaking ORM details."""
-
-    def __init__(self, code, message, *, status_code=422, retryable=False, details=None):
-        self.code = str(code)
-        self.status_code = int(status_code)
-        self.retryable = bool(retryable)
-        self.details = dict(details or {})
-        super().__init__(message)
-
-
-def _schema_path(error):
-    return ".".join(str(part) for part in error.absolute_path) or "$"
 
 
 def _validate_contract(payload, schema, *, request):
-    errors = sorted(
-        Draft202012Validator(schema).iter_errors(payload),
-        key=lambda error: (tuple(str(part) for part in error.absolute_path), error.message),
-    )
-    if not errors:
+    issues = contract_issues(payload, schema)
+    if not issues:
         return
-    issues = [{"path": _schema_path(error), "message": error.message} for error in errors[:20]]
-    if request:
-        raise StructureServiceError(
-            "structure_request_invalid",
-            "目录结构请求不符合版本化契约",
-            status_code=400,
-            details={"issues": issues},
-        )
     raise StructureServiceError(
-        "structure_response_contract_invalid",
-        "服务端目录结构快照不符合版本化契约",
-        status_code=500,
+        "structure_request_invalid" if request else "structure_response_contract_invalid",
+        "目录结构请求不符合版本化契约" if request else "服务端目录结构快照不符合版本化契约",
+        status_code=400 if request else 500,
         details={"issues": issues},
     )
 
@@ -684,46 +662,6 @@ def _canonical_snapshot(page_types, nodes):
     return {"format_version": 1, "page_types": page_types, "directories": directories}
 
 
-def _fingerprint(snapshot):
-    canonical = json.dumps(snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(canonical).hexdigest()
-
-
-def _directory_breadcrumb(directory_id, directories_by_id):
-    breadcrumb = []
-    visited = set()
-    current_id = directory_id
-    while current_id is not None:
-        if current_id in visited:
-            raise StructureServiceError("directory_cycle", "目录父链存在循环", details={"directory_id": directory_id})
-        visited.add(current_id)
-        directory = directories_by_id.get(current_id)
-        if directory is None:
-            raise StructureServiceError(
-                "directory_parent_missing",
-                "目录父链缺少同知识库节点",
-                details={"directory_id": directory_id, "missing_id": current_id},
-            )
-        breadcrumb.append({"id": directory.pk, "key": directory.key, "name": directory.name})
-        current_id = directory.parent_id
-    breadcrumb.reverse()
-    return breadcrumb
-
-
-def _refresh_generation_breadcrumbs(candidate, local_directories):
-    directories_by_id = {directory.pk: directory for directory in local_directories}
-    members = list(candidate.page_members.select_related("directory").order_by("id"))
-    for member in members:
-        member.directory_key_snapshot = member.directory.key
-        member.directory_breadcrumb_snapshot = _directory_breadcrumb(member.directory_id, directories_by_id)
-    if members:
-        WikiGenerationPage.objects.bulk_update(
-            members,
-            ["directory_key_snapshot", "directory_breadcrumb_snapshot"],
-            batch_size=500,
-        )
-
-
 def _latest_pointers(knowledge_base):
     revision = knowledge_base.active_structure_revision
     return {
@@ -981,7 +919,7 @@ def _bootstrap_completion_errors(knowledge_base, directories, revisions, generat
         "knowledge_base_id": knowledge_base.pk,
         "revision_no": 1,
         "structure_snapshot": snapshot,
-        "fingerprint": _fingerprint(snapshot),
+        "fingerprint": snapshot_fingerprint(snapshot),
     }
     errors.extend(f"revision.{field}" for field, value in expected_revision.items() if getattr(revision, field) != value)
 
@@ -1106,39 +1044,20 @@ def bootstrap_knowledge_base(knowledge_base, *, operator=""):
     )
     bootstrap_directories = [directory, *(node["object"] for node in template_nodes)]
     snapshot = _bootstrap_snapshot(bootstrap_directories, locked.template_key)
-    fingerprint = _fingerprint(snapshot)
-    revision = WikiStructureRevision.objects.create(
-        knowledge_base=locked,
-        revision_no=1,
-        structure_snapshot=snapshot,
-        fingerprint=fingerprint,
-        created_by=actor,
-        updated_by=actor,
-    )
-    generation = WikiGeneration.objects.create(
-        knowledge_base=locked,
-        build_record=None,
-        structure_revision=revision,
+    fingerprint = snapshot_fingerprint(snapshot)
+    revision = create_structure_revision(locked, snapshot, fingerprint, actor, revision_no=1)
+    generation = create_governance_candidate(
+        locked,
+        revision,
         base_generation=None,
-        rollback_of=None,
-        kind="governance",
-        structure_fingerprint=fingerprint,
+        source_fingerprints=BOOTSTRAP_SOURCE_FINGERPRINTS,
         pipeline_version=BOOTSTRAP_PIPELINE_VERSION,
-        source_fingerprints=deepcopy(BOOTSTRAP_SOURCE_FINGERPRINTS),
-        status="preparing",
-        created_by=actor,
-        updated_by=actor,
+        actor=actor,
     )
     try:
         mark_generation_ready(generation.pk)
     except GenerationServiceError as error:
-        raise StructureServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise StructureServiceError.from_generation_error(error) from error
 
     locked.active_structure_revision = revision
     locked.updated_by = actor
@@ -1157,13 +1076,7 @@ def bootstrap_knowledge_base(knowledge_base, *, operator=""):
             expected_structure_version=revision.revision_no,
         )
     except GenerationServiceError as error:
-        raise StructureServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise StructureServiceError.from_generation_error(error) from error
     if activation.outcome != "active":
         raise StructureServiceError(
             activation.code,
@@ -1281,43 +1194,24 @@ def save_structure(knowledge_base, payload, *, operator=""):
     actor = unicodedata.normalize("NFKC", str(operator or "")).strip()[:32]
     client_ref_map = _apply_projection(locked, nodes, omitted, local_directories, actor)
     snapshot = _canonical_snapshot(page_types, nodes)
-    fingerprint = _fingerprint(snapshot)
-    revision_no = (WikiStructureRevision.objects.filter(knowledge_base=locked).aggregate(value=Max("revision_no"))["value"] or 0) + 1
-    revision = WikiStructureRevision.objects.create(
-        knowledge_base=locked,
-        revision_no=revision_no,
-        structure_snapshot=snapshot,
-        fingerprint=fingerprint,
-        created_by=actor,
-        updated_by=actor,
-    )
-    candidate = WikiGeneration.objects.create(
-        knowledge_base=locked,
-        build_record=None,
-        structure_revision=revision,
+    fingerprint = snapshot_fingerprint(snapshot)
+    revision = create_structure_revision(locked, snapshot, fingerprint, actor)
+    candidate = create_governance_candidate(
+        locked,
+        revision,
         base_generation=active_generation,
-        rollback_of=None,
-        kind="governance",
-        structure_fingerprint=fingerprint,
+        source_fingerprints=active_generation.source_fingerprints or [],
         pipeline_version=GOVERNANCE_PIPELINE_VERSION,
-        source_fingerprints=deepcopy(active_generation.source_fingerprints or []),
-        status="preparing",
-        created_by=actor,
-        updated_by=actor,
+        actor=actor,
     )
     try:
         clone_base_snapshot(candidate.pk)
-        refreshed_directories = list(WikiDirectory.objects.filter(knowledge_base=locked).order_by("id"))
-        _refresh_generation_breadcrumbs(candidate, refreshed_directories)
+        refresh_generation_breadcrumbs(
+            candidate, error_type=StructureServiceError, missing_field="missing_id", missing_message="目录父链缺少同知识库节点"
+        )
         mark_generation_ready(candidate.pk)
     except GenerationServiceError as error:
-        raise StructureServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise StructureServiceError.from_generation_error(error) from error
 
     locked.active_structure_revision = revision
     locked.updated_by = actor
@@ -1330,13 +1224,7 @@ def save_structure(knowledge_base, payload, *, operator=""):
             expected_structure_version=revision.revision_no,
         )
     except GenerationServiceError as error:
-        raise StructureServiceError(
-            error.code,
-            str(error),
-            status_code=409 if error.retryable else 422,
-            retryable=error.retryable,
-            details=error.details,
-        ) from error
+        raise StructureServiceError.from_generation_error(error) from error
     if activation.outcome != "active":
         raise StructureServiceError(
             activation.code,

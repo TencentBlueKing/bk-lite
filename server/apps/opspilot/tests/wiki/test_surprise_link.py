@@ -132,3 +132,14 @@ def test_top_n_sorted_by_weight_desc():
     out = graph_service._surprise_links(edges, community_of, by_id, min_weight=1.0)
     # 1.5 < 2.0(默认) 但这里我设了 min_weight=1.0,所以 3 条都进;按 weight 排序
     assert [e["weight"] for e in out] == sorted((e["weight"] for e in out), reverse=True)
+
+
+def test_cross_community_and_surprise_rank_before_limiting():
+    pages = {1: _page(1, "api guide"), 2: _page(2, "api reference"), 3: _page(3, "Network"), 4: _page(4, "Database")}
+    communities = {i: i for i in range(1, 6)}
+    edges = [_edge(1, 5, 8), _edge(1, 2, 6), _edge(1, 3, 3), _edge(1, 4, 3)]
+    top = graph_service._cross_community_edges(edges, communities, pages, limit=2)
+    assert [(edge["to"], edge["to_title"]) for edge in top] == [(5, ""), (2, "api reference")]
+    [surprise] = graph_service._surprise_links(edges, communities, pages, limit=1)
+    assert surprise["to"] == 4
+    assert surprise["weight"] == 3

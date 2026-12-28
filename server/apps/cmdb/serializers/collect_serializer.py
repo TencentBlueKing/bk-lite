@@ -38,9 +38,9 @@ from apps.cmdb.services.vmware_collection_scope import VmwareCollectionScope, Vm
 from apps.cmdb.services.winsphere_endpoint import normalize_winsphere_management_address
 from apps.cmdb.utils.config_file_path import validate_absolute_path
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+from apps.core.constants import CONTAINER_NODE_TYPE
 from apps.core.utils.serializers import AuthSerializer, UsernameSerializer
 from apps.core.utils.team_utils import get_current_team
-from apps.node_mgmt.constants.controller import ControllerConstants
 from apps.rpc.node_mgmt import NodeMgmt
 
 COLLECT_RESULT_PAYLOAD_FIELDS = (
@@ -288,7 +288,7 @@ class CollectModelSerializer(AuthSerializer):
         if node is None:
             raise serializers.ValidationError({"access_point": "接入点不存在或缺少访问权限"})
         team = self._get_attr_or_instance_value(attrs, "team")
-        if node.get("node_type") != ControllerConstants.NODE_TYPE_CONTAINER or not organization_ids(team).intersection(
+        if node.get("node_type") != CONTAINER_NODE_TYPE or not organization_ids(team).intersection(
             organization_ids(node.get("organization_ids"))
         ):
             raise serializers.ValidationError({"access_point": "请选择任务组织范围内的接入点"})

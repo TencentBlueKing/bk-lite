@@ -17,6 +17,7 @@ import { useTranslation } from '@/utils/i18n';
 import type { AttrFieldType, UserItem } from '@/app/cmdb/types/assetManage';
 import { getEnumOptions, getTagOptions } from '@/app/cmdb/utils/fieldUtils';
 import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import {
   buildAttrSearchCondition,
   defaultSearchField,
@@ -102,11 +103,7 @@ const ModelAttrSearch: React.FC<ModelAttrSearchProps> = ({
           onChange={(next) => handleValueCommit(next)}
           onClear={() => handleValueCommit('')}
         >
-          {proxyOptions.map((opt) => (
-            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-              {opt.proxy_name}
-            </Select.Option>
-          ))}
+          {cloudRegionOptions(proxyOptions)}
         </Select>
       );
     }

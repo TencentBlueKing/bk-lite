@@ -3,6 +3,7 @@ package ssh
 import (
 	"encoding/json"
 	"errors"
+	"nats-executor/utils"
 	"testing"
 )
 
@@ -23,7 +24,7 @@ func (p *stubPublisher) Publish(topic string, payload []byte) error {
 
 func TestStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) {
 	publisher := &stubPublisher{}
-	writer := newStreamLogWriter(publisher, "ssh.stream.instance-1", "exec-1", "stdout")
+	writer := utils.NewStreamLogWriter("SSH", publisher, "ssh.stream.instance-1", "exec-1", "stdout")
 
 	if n, err := writer.Write([]byte("line-1\nline")); err != nil || n != len("line-1\nline") {
 		t.Fatalf("unexpected first write result: n=%d err=%v", n, err)
@@ -48,7 +49,7 @@ func TestStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) {
 			t.Fatalf("event %d topic = %q, want %q", index, event.topic, wantTopic)
 		}
 
-		var payload streamEvent
+		var payload utils.StreamEvent
 		if err := json.Unmarshal(event.payload, &payload); err != nil {
 			t.Fatalf("failed to decode event %d: %v", index, err)
 		}
@@ -66,7 +67,7 @@ func TestStreamLogWriterPublishesCompleteLinesAndFlushesTail(t *testing.T) {
 
 func TestStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 	publisher := &stubPublisher{err: errors.New("nats unavailable")}
-	writer := newStreamLogWriter(publisher, "ssh.stream.instance-1", "exec-1", "stderr")
+	writer := utils.NewStreamLogWriter("SSH", publisher, "ssh.stream.instance-1", "exec-1", "stderr")
 
 	if _, err := writer.Write([]byte("warn\n\n")); err != nil {
 		t.Fatalf("write should ignore publish errors, got %v", err)
@@ -77,7 +78,7 @@ func TestStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 		t.Fatalf("expected one publish attempt for the non-empty line, got %d", len(publisher.events))
 	}
 
-	var payload streamEvent
+	var payload utils.StreamEvent
 	if err := json.Unmarshal(publisher.events[0].payload, &payload); err != nil {
 		t.Fatalf("failed to decode payload: %v", err)
 	}
@@ -89,7 +90,7 @@ func TestStreamLogWriterSkipsEmptyLinesAndPublishErrors(t *testing.T) {
 func TestStreamLogWriterHandlesNoopPaths(t *testing.T) {
 	t.Run("empty write returns without publishing", func(t *testing.T) {
 		publisher := &stubPublisher{}
-		writer := newStreamLogWriter(publisher, "ssh.stream.instance-1", "exec-1", "stdout")
+		writer := utils.NewStreamLogWriter("SSH", publisher, "ssh.stream.instance-1", "exec-1", "stdout")
 
 		if n, err := writer.Write(nil); err != nil || n != 0 {
 			t.Fatalf("unexpected empty write result: n=%d err=%v", n, err)
@@ -102,7 +103,7 @@ func TestStreamLogWriterHandlesNoopPaths(t *testing.T) {
 
 	t.Run("flush with empty buffer is a no-op", func(t *testing.T) {
 		publisher := &stubPublisher{}
-		writer := newStreamLogWriter(publisher, "ssh.stream.instance-1", "exec-1", "stdout")
+		writer := utils.NewStreamLogWriter("SSH", publisher, "ssh.stream.instance-1", "exec-1", "stdout")
 		writer.Flush()
 		if len(publisher.events) != 0 {
 			t.Fatalf("expected no events for empty flush, got %d", len(publisher.events))
@@ -111,9 +112,9 @@ func TestStreamLogWriterHandlesNoopPaths(t *testing.T) {
 
 	t.Run("publish skips missing topic and empty lines", func(t *testing.T) {
 		publisher := &stubPublisher{}
-		writer := newStreamLogWriter(publisher, "", "exec-1", "stdout")
-		writer.publish("line")
-		writer.publish("")
+		writer := utils.NewStreamLogWriter("SSH", publisher, "", "exec-1", "stdout")
+		_, _ = writer.Write([]byte("line\n\n"))
+		writer.Flush()
 		if len(publisher.events) != 0 {
 			t.Fatalf("expected no events when topic or line is invalid, got %d", len(publisher.events))
 		}

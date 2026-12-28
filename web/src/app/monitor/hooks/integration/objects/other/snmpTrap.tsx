@@ -1,10 +1,5 @@
-export const useSnmpTrapConfig = () => {
-  return {
-    instance_type: 'snmp_trap',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'SNMP Trap': 'trap',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useSnmpTrapConfig = basicObjectConfig('snmp_trap', {
+  'SNMP Trap': 'trap',
+});

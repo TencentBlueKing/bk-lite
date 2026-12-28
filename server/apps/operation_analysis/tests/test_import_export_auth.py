@@ -298,7 +298,9 @@ def test_openapi_canvas_export_rejects_dependency_without_namespace_permission(a
 
 @pytest.mark.django_db
 @pytest.mark.integration
-def test_backend_canvas_export_keeps_authorized_dependency_closure(authenticated_user, monkeypatch):
+@pytest.mark.parametrize("view", [ImportExportViewSet, OpenImportExportViewSet])
+def test_backend_canvas_export_keeps_authorized_dependency_closure(authenticated_user, monkeypatch, view, caplog):
+    authenticated_user.group_list = [{"id": 1}]
     authenticated_user.permission = {"ops-analysis": {"view-View", "data_source-View", "namespace-View"}}
     dashboard, datasource, namespace = _create_canvas_dependency_graph(datasource_groups=[1])
     monkeypatch.setattr(
@@ -309,10 +311,22 @@ def test_backend_canvas_export_keeps_authorized_dependency_closure(authenticated
     request = _build_request(
         "/operation_analysis/api/import_export/export",
         authenticated_user,
-        data={"object_type": "dashboard", "object_ids": [dashboard.id]},
+        data={"object_type": "dashboard", "object_ids": [dashboard.id], "extra": "private-sentinel"},
+        api_pass=view is OpenImportExportViewSet,
     )
 
-    response = ImportExportViewSet.as_view({"post": "export_objects"})(request)
+    with caplog.at_level("INFO", logger="operation_analysis"):
+        response = view.as_view({"post": "export_objects"})(request)
+    logs = [record for record in caplog.records if str(record.msg).startswith("Open API export request")]
+    if view is OpenImportExportViewSet:
+        assert len(logs) == 1
+        record = logs[0]
+        assert record.msg == "Open API export request: object_type=%s, object_ids=%s, organization_id=%s"
+        assert record.args == ("dashboard", [dashboard.id], 1)
+        assert record.getMessage() == f"Open API export request: object_type=dashboard, object_ids=[{dashboard.id}], organization_id=1"
+        assert not record.exc_info and "private-sentinel" not in caplog.text
+    else:
+        assert not logs
     response.render()
     payload = json.loads(response.rendered_content)
     exported = yaml.safe_load(_unwrap_payload(payload)["yaml_content"])
@@ -597,6 +611,64 @@ def test_precheck_result_includes_doc_key():
 
 
 @pytest.mark.django_db
+@pytest.mark.parametrize("view,team,groups", [(ImportExportViewSet, 2, [2]), (OpenImportExportViewSet, 1, [1, 2])])
+@pytest.mark.parametrize("failure", [None, "precheck", "permission", "conflict"])
+def test_submit_preserves_entry_scope_and_rejects_before_writes(authenticated_user, monkeypatch, view, team, groups, failure):
+    from apps.operation_analysis.services.import_export import ImportService, PrecheckService
+
+    authenticated_user.group_list = [{"id": 1}, "2"]
+    request = _build_request(
+        "/operation_analysis/import_export/import/submit",
+        authenticated_user,
+        api_pass=view is OpenImportExportViewSet,
+        current_team="2",
+        data={
+            "yaml_content": "dashboards: []",
+            "target_directory_id": 17,
+            "conflict_decisions": [{"object_key": "a", "action": "skip"}, {"object_key": "a", "action": "rename"}],
+            "secret_supplements": [{"object_key": "b", "field": "sample", "value": v} for v in ("first", "last")],
+        },
+    )
+    calls = []
+    doc = object()
+
+    def precheck(**kwargs):
+        calls.append(("precheck", kwargs["current_team"]))
+        allowed = ["skip"] if failure == "conflict" else ["rename"]
+        conflicts = [{"object_key": "a", "object_type": "dashboard", "suggested_actions": allowed}]
+        return {"valid": failure != "precheck", "conflicts": conflicts, "errors": [], "_doc": doc}
+
+    def apply_permissions(request, document, result, current_team):
+        assert document is doc and "_doc" not in result
+        calls.append(("permission", current_team))
+        return {**result, "valid": failure != "permission"}
+
+    def authorize(request, document, conflicts, decisions, current_team):
+        assert document is doc and decisions == {"a": "rename"}
+        calls.append(("submit", current_team))
+
+    def execute(service):
+        calls.append(("write", service.current_team))
+        assert service.doc is doc and service.target_directory_id == 17
+        assert service.groups == groups
+        assert service.created_by == service.updated_by == authenticated_user.username
+        assert service.secret_supplements == {"b": {"sample": "last"}}
+        assert service.conflict_decisions == {"a": "rename"}
+        return {"success": True, "results": []}
+
+    monkeypatch.setattr(PrecheckService, "precheck", staticmethod(precheck))
+    monkeypatch.setattr(ImportExportAuthorizationService, "apply_precheck_permissions", staticmethod(apply_permissions))
+    monkeypatch.setattr(ImportExportAuthorizationService, "validate_import_submit_permissions", staticmethod(authorize))
+    monkeypatch.setattr(ImportService, "execute", execute)
+    response = view.as_view({"post": "import_submit"})(request)
+    assert response.status_code == (400 if failure else 200)
+    expected = ["precheck"] if failure == "precheck" else ["precheck", "permission"]
+    if not failure:
+        expected += ["submit", "write"]
+    assert calls == [(stage, team) for stage in expected]
+
+
+@pytest.mark.django_db
 def test_backend_import_submit_logs_success_results_as_create_and_update(authenticated_user, monkeypatch):
     authenticated_user.permission = {"ops-analysis": {"view-View"}}
     request = _build_request(
@@ -606,19 +678,19 @@ def test_backend_import_submit_logs_success_results_as_create_and_update(authent
     )
 
     monkeypatch.setattr(
-        "apps.operation_analysis.views.import_export_view.PrecheckService.precheck",
+        "apps.operation_analysis.views.import_export_actions.PrecheckService.precheck",
         staticmethod(lambda **kwargs: {"valid": True, "conflicts": [], "errors": [], "_doc": None}),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.views.import_export_view.ImportExportAuthorizationService.apply_precheck_permissions",
+        "apps.operation_analysis.views.import_export_actions.ImportExportAuthorizationService.apply_precheck_permissions",
         classmethod(lambda cls, request, doc, result, current_team: result),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.views.import_export_view.ImportExportAuthorizationService.validate_conflict_decisions",
+        "apps.operation_analysis.views.import_export_actions.ImportExportAuthorizationService.validate_conflict_decisions",
         classmethod(lambda cls, conflicts, conflict_decisions: []),
     )
     monkeypatch.setattr(
-        "apps.operation_analysis.views.import_export_view.ImportExportAuthorizationService.validate_import_submit_permissions",
+        "apps.operation_analysis.views.import_export_actions.ImportExportAuthorizationService.validate_import_submit_permissions",
         classmethod(lambda cls, request, doc, conflicts, conflict_decisions, current_team: None),
     )
 
@@ -652,7 +724,7 @@ def test_backend_import_submit_logs_success_results_as_create_and_update(authent
                 "summary": {"success": 1, "overwritten": 1, "skipped": 1, "failed": 0},
             }
 
-    monkeypatch.setattr("apps.operation_analysis.views.import_export_view.ImportService", FakeImportService)
+    monkeypatch.setattr("apps.operation_analysis.views.import_export_actions.ImportService", FakeImportService)
 
     response = ImportExportViewSet.as_view({"post": "import_submit"})(request)
     response.render()

@@ -1,10 +1,5 @@
-export const useOpenGaussConfig = () => {
-  return {
-    instance_type: 'opengauss',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'OpenGauss-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useOpenGaussConfig = basicObjectConfig('opengauss', {
+  'OpenGauss-Exporter': 'exporter',
+});

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 
-vi.mock('@/app/cmdb/components/networkTopology', () => ({
+vi.mock('@/components/network-topology', () => ({
   layoutNetworkTopology: ({
     nodes,
     links,

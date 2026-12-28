@@ -24,11 +24,9 @@ vi.mock('@/utils/i18n', () => ({
   useTranslation: () => ({ t: (key: string) => key }),
 }));
 
-vi.mock('@/app/cmdb/api', () => ({
-  useModelApi: () => ({
+vi.mock('@/app/module-link/cmdbQueries', () => ({
+  useCmdbTopologyQueries: () => ({
     getModelList: async (...args: unknown[]) => apis.getModelList(...args),
-  }),
-  useInstanceApi: () => ({
     searchInstances: async (...args: unknown[]) => apis.searchInstances(...args),
     getInstanceDetail: async (...args: unknown[]) =>
       apis.getInstanceDetail(...args),

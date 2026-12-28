@@ -10,12 +10,12 @@ import { useTranslation } from '@/utils/i18n'
 import { useModelApi } from '@/app/cmdb/api'
 import { useModelDetail } from '../context'
 import type { ModelUniqueRuleItem, UniqueRuleListResponse } from '@/app/cmdb/types/assetManage'
-import UniqueRuleModal, { UniqueRuleModalRef } from './uniqueRuleModal'
+import RuleFieldsModal, { RuleFieldsModalRef } from '../ruleFieldsModal'
 
 const UniqueRulesPage: React.FC = () => {
   const { t } = useTranslation()
   const { confirm } = Modal
-  const modalRef = useRef<UniqueRuleModalRef>(null)
+  const modalRef = useRef<RuleFieldsModalRef>(null)
   const modelDetail = useModelDetail()
   const modelId = modelDetail?.model_id
   const modelPermission = modelDetail?.permission || []
@@ -164,8 +164,9 @@ const UniqueRulesPage: React.FC = () => {
         scroll={{ y: 'calc(100vh - 450px)' }}
       />
       )}
-      <UniqueRuleModal
+      <RuleFieldsModal
         ref={modalRef}
+        searchMode="label"
         onSubmit={async (fieldIds, ruleId) => {
           if (!modelId) return
           if (ruleId) {

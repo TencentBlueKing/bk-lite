@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button } from 'antd';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
@@ -43,25 +44,17 @@ export default function WirelessApSummary({
   const router = useScreenAwareRouter();
   const [summary, setSummary] = useState<ApSummary>(EMPTY);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instanceId) {
       setSummary(EMPTY);
       return;
     }
-    let alive = true;
     get('/monitor/api/monitor_instance/wireless_ap_summary/', {
       params: { parent_instance_id: instanceId },
       suppressErrorNotification: true,
     })
-      .then((data: ApSummary) => {
-        if (alive) setSummary(data || EMPTY);
-      })
-      .catch(() => {
-        if (alive) setSummary(EMPTY);
-      });
-    return () => {
-      alive = false;
-    };
+      .then(guard((data: ApSummary) => { setSummary(data || EMPTY); }))
+      .catch(guard(() => { setSummary(EMPTY); }));
   }, [get, instanceId]);
 
   if (!summary || summary.mode === 'hidden') return null;

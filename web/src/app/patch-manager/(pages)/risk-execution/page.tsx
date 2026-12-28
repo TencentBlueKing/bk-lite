@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
@@ -166,10 +167,8 @@ export default function RiskExecutionPage() {
   const api = usePatchManagerApi();
   const { isLoading } = useApiClient();
   const { convertToLocalizedTime } = useLocalizedTime();
-  const apiRef = useRef(api);
-  apiRef.current = api;
-  const localizedTimeRef = useRef(convertToLocalizedTime);
-  localizedTimeRef.current = convertToLocalizedTime;
+  const apiRef = useLatestRef(api);
+  const localizedTimeRef = useLatestRef(convertToLocalizedTime);
   const [tasks, setTasks] = useState<TaskRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedTasks, setSelectedTasks] = useState<React.Key[]>([]);

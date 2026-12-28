@@ -73,6 +73,24 @@ class TestGetCmdbModuleDataPermission:
         assert call_kwargs["permission_map"] != {}, "permission_map 不得为空字典（空字典会绕过权限过滤）"
         assert result == {"count": 1, "items": [{"name": "host-001", "id": "uuid-host-001"}]}
 
+    def test_query_list_preview_is_and_filter_and_does_not_change_permission_map(self):
+        fake_permission_map = {1: {"inst_names": [], "permission_instances_map": {}}}
+        with patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value=fake_permission_map), patch(
+            "apps.cmdb.nats.nats.InstanceManage.instance_list", return_value=([], 0)
+        ) as mock_list:
+            get_cmdb_module_data(
+                module=PERMISSION_INSTANCES,
+                child_module="host",
+                page=1,
+                page_size=10,
+                group_id=1,
+                user_info={"user": "alice", "team": 1, "domain": "domain.com"},
+                query_list='[{"field":"os_type","type":"str=","value":"Linux"}]',
+            )
+        params = mock_list.call_args[1]["params"]
+        assert {"field": "os_type", "type": "str=", "value": "Linux"} in params
+        assert mock_list.call_args[1]["permission_map"] is fake_permission_map
+
     def test_empty_permission_map_dict_would_bypass_filter(self):
         """回归测试：若 permission_map={} 传入 instance_list，确认可被检测。
 

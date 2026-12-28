@@ -2,15 +2,15 @@ import pytest
 
 
 def _kb(name):
-    from apps.opspilot.models import WikiKnowledgeBase
+    from apps.opspilot.tests.wiki.factories import WikiFactory
 
-    return WikiKnowledgeBase.objects.create(name=name, team=[1])
+    return WikiFactory().bootstrapped_knowledge_base(name=name, team=[1])
 
 
 def _material(kb, name="source"):
-    from apps.opspilot.models import Material
+    from apps.opspilot.tests.wiki.factories import WikiFactory
 
-    return Material.objects.create(
+    return WikiFactory().ready_material(
         knowledge_base=kb,
         name=name,
         material_type="text",
@@ -43,12 +43,13 @@ def _page_with_evidence(kb, material, *, title="Page", body="current", status="a
 
 
 def _stub_new_page_build(monkeypatch, build_service):
-    monkeypatch.setattr(build_service, "load_parsed_markdown", lambda material: "source body")
-    monkeypatch.setattr(build_service, "_llm_extract_facts", lambda text, llm_model_id: text)
+    from apps.opspilot.services.wiki import generation_material_build_service
+
+    monkeypatch.setattr(generation_material_build_service, "load_parsed_markdown", lambda material: "source body")
     monkeypatch.setattr(
-        build_service,
-        "_llm_generate_pages",
-        lambda kb, source_text, llm_model_id: [
+        generation_material_build_service,
+        "generate_material_pages_with_budget",
+        lambda *args, **kwargs: [
             {
                 "page_type": "concept",
                 "title": "Generated",
@@ -57,7 +58,8 @@ def _stub_new_page_build(monkeypatch, build_service):
             }
         ],
     )
-    monkeypatch.setattr(build_service, "enrich_pages_wikilinks", lambda *args, **kwargs: [])
+    monkeypatch.setattr(generation_material_build_service, "enrich_staged_pages", lambda *args, **kwargs: None)
+    monkeypatch.setattr(generation_material_build_service, "material_overview_hook", lambda *args, **kwargs: lambda candidate: None)
 
 
 def test_maintenance_errors_collects_nested_stage_failures_once():
@@ -93,23 +95,24 @@ def test_build_from_material_promotes_partial_cascade_to_retryable_build(monkeyp
     material = _material(kb)
     _stub_new_page_build(monkeypatch, build_service)
 
-    def partial_cascade(knowledge_base, affected_page_ids, event):
+    def partial_cascade(knowledge_base, affected_page_ids, event, *, stages=None):
         return {
             "status": "partial",
             "event": event,
             "affected_page_ids": list(affected_page_ids),
-            "stages": {"relations": {"status": "failed", "error": "relations unavailable"}},
+            "stages": {"page_embedding": {"status": "failed", "error": "索引服务调用失败"}},
         }
 
-    monkeypatch.setattr(build_service, "cascade", partial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", partial_cascade)
 
     build = build_service.build_from_material(material, llm_model_id=1)
+    build.refresh_from_db()
 
     assert build.status == "partial"
     assert build.stage == "done"
     assert build.affected_pages == build.maintenance["affected_page_ids"]
     assert build.maintenance["event"] == "build"
-    assert build.errors == ["relations unavailable"]
+    assert build.errors == ["索引服务调用失败"]
 
 
 @pytest.mark.django_db
@@ -120,26 +123,26 @@ def test_build_from_material_contains_cascade_exception_as_partial(monkeypatch):
     material = _material(kb)
     _stub_new_page_build(monkeypatch, build_service)
     monkeypatch.setattr(
-        build_service,
-        "cascade",
+        "apps.opspilot.services.wiki.build_generation_service.cascade",
         lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("cascade crashed")),
     )
 
     build = build_service.build_from_material(material, llm_model_id=1)
+    build.refresh_from_db()
 
     assert build.status == "partial"
-    assert build.maintenance == {
-        "status": "partial",
-        "event": "build",
-        "affected_page_ids": build.affected_pages,
-        "stages": {"cascade": {"status": "failed", "error": "cascade crashed"}},
-        "error": "cascade crashed",
+    assert build.maintenance["status"] == "partial"
+    assert build.maintenance["event"] == "build"
+    assert build.maintenance["affected_page_ids"] == build.affected_pages
+    assert build.maintenance["stages"] == {
+        "page_embedding": {"status": "failed", "error": "维护阶段执行失败"},
+        "chunk_embedding": {"status": "failed", "error": "维护阶段执行失败"},
     }
-    assert build.errors == ["cascade crashed"]
+    assert build.errors == ["维护阶段执行失败"]
 
 
 @pytest.mark.django_db
-def test_propose_update_runs_and_persists_automatic_cascade(monkeypatch):
+def test_propose_update_keeps_unchanged_page_without_reindexing(monkeypatch):
     from apps.opspilot.services.wiki import update_service
 
     kb = _kb("update-cascade")
@@ -147,7 +150,7 @@ def test_propose_update_runs_and_persists_automatic_cascade(monkeypatch):
     page = _page_with_evidence(kb, material, body="same body")
     calls = []
 
-    def partial_cascade(knowledge_base, affected_page_ids, event):
+    def partial_cascade(knowledge_base, affected_page_ids, event, *, stages=None):
         calls.append((knowledge_base.id, list(affected_page_ids), event))
         return {
             "status": "partial",
@@ -156,18 +159,19 @@ def test_propose_update_runs_and_persists_automatic_cascade(monkeypatch):
             "stages": {"page_embedding": {"status": "failed", "error": "embedding unavailable"}},
         }
 
-    monkeypatch.setattr(update_service, "cascade", partial_cascade)
+    monkeypatch.setattr("apps.opspilot.services.wiki.build_generation_service.cascade", partial_cascade)
 
     build = update_service.propose_update(
         material,
         generator=lambda current_page, source: "same body",
     )
 
-    assert calls == [(kb.id, [page.id], "material_update")]
-    assert build.status == "partial"
-    assert build.affected_pages == [page.id]
-    assert build.maintenance["affected_page_ids"] == [page.id]
-    assert build.errors == ["embedding unavailable"]
+    page.refresh_from_db()
+    assert calls == []
+    assert build.status == "success"
+    assert page.current_version.body == "same body"
+    assert build.maintenance["generation_relations"]["generation_id"] == build.generation_id
+    assert build.errors == []
 
 
 @pytest.mark.parametrize("check_type", ["material_update", "cannot_merge"])

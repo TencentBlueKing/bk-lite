@@ -1,34 +1,10 @@
-import { SITE_METRIC_REQUEST_SLOT_LIMIT } from '@/app/monitor/utils/metricRequestSlot';
+import { SITE_METRIC_REQUEST_SLOT_LIMIT } from '@/utils/metricRequestSlot';
+import {
+  isCurrentMetricRequestSlot, occupyMetricRequestSlot, releaseMetricRequestSlotIfCurrent,
+} from '@/app/monitor/utils/metricRequestSlot';
 
+export { isCurrentMetricRequestSlot, occupyMetricRequestSlot, releaseMetricRequestSlotIfCurrent };
 export const MAX_CONCURRENT_METRIC_REQUESTS = SITE_METRIC_REQUEST_SLOT_LIMIT;
-
-export function occupyMetricRequestSlot(
-  slots: Map<number, AbortController>,
-  metricId: number,
-  controller: AbortController,
-): void {
-  slots.set(metricId, controller);
-}
-
-export function isCurrentMetricRequestSlot(
-  slots: Map<number, AbortController>,
-  metricId: number,
-  controller: AbortController,
-): boolean {
-  return slots.get(metricId) === controller;
-}
-
-export function releaseMetricRequestSlotIfCurrent(
-  slots: Map<number, AbortController>,
-  metricId: number,
-  controller: AbortController,
-): boolean {
-  if (!isCurrentMetricRequestSlot(slots, metricId, controller)) {
-    return false;
-  }
-  slots.delete(metricId);
-  return true;
-}
 
 export function canEnterMetricRequestSlot(
   slots: Map<number, AbortController>,

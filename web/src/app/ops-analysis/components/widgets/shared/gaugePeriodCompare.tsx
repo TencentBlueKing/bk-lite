@@ -1,15 +1,7 @@
 import React from 'react';
 import { useTranslation } from '@/utils/i18n';
-import {
-  extractComparableValue,
-  formatPeriodCompare,
-  toComparableNumber,
-} from '@/app/ops-analysis/utils/compareQuery';
-import {
-  readScalarCalc,
-  reduceScalarRecords,
-  type ScalarCalcConfig,
-} from '@/app/ops-analysis/utils/scalarReduction';
+import type { ValueConfig } from '@/app/ops-analysis/types/dashBoard';
+import { formatPeriodCompare, resolveGaugeInput } from '@/app/ops-analysis/utils/compareQuery';
 
 const TONE_COLOR = {
   up: 'var(--color-fail)',
@@ -18,37 +10,23 @@ const TONE_COLOR = {
 };
 
 interface GaugePeriodCompareProps {
-  config?: {
-    compare?: boolean;
-    compareMode?: 'percent' | 'value';
-    selectedFields?: string[];
-    scalarCalc?: ScalarCalcConfig;
-    decimalPlaces?: number;
-    unit?: string;
-  };
-  rawData: unknown;
+  config?: Pick<ValueConfig,
+    'compare' | 'compareMode' | 'selectedFields' | 'scalarCalc' | 'decimalPlaces' | 'unit'
+  >;
+  current: number | null;
   baselineData?: unknown;
 }
 
 const GaugePeriodCompare: React.FC<GaugePeriodCompareProps> = ({
   config,
-  rawData,
+  current,
   baselineData,
 }) => {
   const { t } = useTranslation();
   if (!config?.compare) {
     return null;
   }
-  const selectedField = config.selectedFields?.[0];
-  const scalarCalc = readScalarCalc(config.scalarCalc);
-  const currentReduction = scalarCalc ? reduceScalarRecords(rawData, scalarCalc) : null;
-  const current = currentReduction
-    ? (currentReduction.status === 'value' ? currentReduction.value : null)
-    : toComparableNumber(extractComparableValue(rawData, selectedField));
-  const baselineReduction = scalarCalc ? reduceScalarRecords(baselineData, scalarCalc) : null;
-  const baseline = baselineReduction
-    ? (baselineReduction.status === 'value' ? baselineReduction.value : null)
-    : toComparableNumber(extractComparableValue(baselineData, selectedField));
+  const { numericValue: baseline } = resolveGaugeInput(baselineData, config);
   const compared = formatPeriodCompare({
     current,
     baseline,

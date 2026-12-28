@@ -32,6 +32,9 @@ const keptCopy = new Map<string, string>([
   ['仪表盘编辑状态', '搭盘协议标题，后端按这个标记读取编辑快照'],
   ['画布组件编号', '搭盘协议标题，后端按 section id 读取编号，不直接渲染'],
   ['仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。', '搭盘协议正文，后端按「无法安全搭盘」停止套用'],
+  ['大屏编辑状态', '大屏协议标题，规划按这个标记改走大屏方案'],
+  ['大屏组件编号', '大屏协议标题，规划按这个标记改走大屏方案'],
+  ['大屏编辑配置过长，本轮无法安全改这张大屏。请先减少组件后再描述调整。', '大屏协议正文，过长时前端替换编辑快照'],
   // 时钟预设的存储 id 与画面字面量，规格要求原样展示，不随界面语言改写。
   ['YYYY年M月D日', 'screen clock format id'],
   ['M月D日 HH:mm', 'screen clock format id'],
@@ -51,12 +54,11 @@ const keptCopy = new Map<string, string>([
   ['监控活跃告警::monitor/query_latest_active_alerts', '已落库的内置数据源 build_in_key，只用来识别种子项，不直接渲染'],
 ]);
 
-/** 整文件跳过：Storybook / pilot / 测试夹具。 */
+/** 整文件跳过：pilot / 测试夹具。 */
 const skipPath = (relativePath: string) => {
   if (relativePath.includes(`${path.sep}__tests__${path.sep}`)) return true;
   if (relativePath.includes(`${path.sep}locales${path.sep}`)) return true;
   if (/\.test\.(ts|tsx)$/.test(relativePath)) return true;
-  if (/\.stories\.(ts|tsx)$/.test(relativePath)) return true;
   if (/\.pilot\.ts$/.test(relativePath)) return true;
   return false;
 };

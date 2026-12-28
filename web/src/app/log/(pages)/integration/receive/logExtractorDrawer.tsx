@@ -29,6 +29,7 @@ import {
   HolderOutlined,
   PlusOutlined
 } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import useLogApi from '@/app/log/api/integration';
 import {
   ExtractorConditionItem,
@@ -943,14 +944,10 @@ const LogExtractorDrawer = ({
           disabled={!instance?.canOperate}
         >
           <div className="grid grid-cols-2 gap-x-[16px]">
-            <Form.Item name="name" label={t('common.name')} rules={[{ required: true }]}>
+            <Form.Item name="name" label={t('common.name')} rules={required()}>
               <Input />
             </Form.Item>
-            <Form.Item
-              name="extractor_type"
-              label={t('common.type')}
-              rules={[{ required: true }]}
-            >
+            <Form.Item name="extractor_type" label={t('common.type')} rules={required()}>
               <Select
                 options={EXTRACTOR_TYPES.map((value) => ({
                   value,
@@ -970,7 +967,7 @@ const LogExtractorDrawer = ({
               className={
                 extractorUsesSingleTargetField(extractorType) ? undefined : 'col-span-2'
               }
-              rules={[{ required: true }]}
+              rules={required()}
             >
               <AutoComplete options={fieldOptions} placeholder={t('log.extractor.pathPlaceholder')} />
             </Form.Item>
@@ -1022,12 +1019,7 @@ const LogExtractorDrawer = ({
                     <Form.Item
                       name={[field.name, 'field']}
                       className="mb-0 min-w-0 flex-1"
-                      rules={[
-                        {
-                          required: true,
-                          message: t('log.extractor.conditionValidate')
-                        }
-                      ]}
+                      rules={required(t('log.extractor.conditionValidate'))}
                     >
                       <AutoComplete
                         options={fieldOptions}
@@ -1037,12 +1029,7 @@ const LogExtractorDrawer = ({
                     <Form.Item
                       name={[field.name, 'op']}
                       className="mb-0 w-[132px] shrink-0"
-                      rules={[
-                        {
-                          required: true,
-                          message: t('log.extractor.conditionValidate')
-                        }
-                      ]}
+                      rules={required(t('log.extractor.conditionValidate'))}
                     >
                       <Select
                         options={EXTRACTOR_CONDITION_OPERATORS.map((op) => ({
@@ -1054,12 +1041,7 @@ const LogExtractorDrawer = ({
                     <Form.Item
                       name={[field.name, 'value']}
                       className="mb-0 min-w-0 flex-1"
-                      rules={[
-                        {
-                          required: true,
-                          message: t('log.extractor.conditionValidate')
-                        }
-                      ]}
+                      rules={required(t('log.extractor.conditionValidate'))}
                     >
                       <Input placeholder={t('log.extractor.conditionValue')} />
                     </Form.Item>
@@ -1095,11 +1077,7 @@ const LogExtractorDrawer = ({
           </Form.Item>
           {extractorType === 'split' && (
             <div className="grid grid-cols-2 gap-x-[16px]">
-              <Form.Item
-                name="delimiter"
-                label={t('log.extractor.delimiter')}
-                rules={[{ required: true }]}
-              >
+              <Form.Item name="delimiter" label={t('log.extractor.delimiter')} rules={required()}>
                 <Input />
               </Form.Item>
               <Form.Item
@@ -1114,18 +1092,10 @@ const LogExtractorDrawer = ({
           {extractorType === 'kv' && (
             <>
               <div className="grid grid-cols-2 gap-x-[16px]">
-                <Form.Item
-                  name="key_value_delimiter"
-                  label={t('log.extractor.keyValueDelimiter')}
-                  rules={[{ required: true }]}
-                >
+                <Form.Item name="key_value_delimiter" label={t('log.extractor.keyValueDelimiter')} rules={required()}>
                   <Input />
                 </Form.Item>
-                <Form.Item
-                  name="field_delimiter"
-                  label={t('log.extractor.fieldDelimiter')}
-                  rules={[{ required: true }]}
-                >
+                <Form.Item name="field_delimiter" label={t('log.extractor.fieldDelimiter')} rules={required()}>
                   <Input />
                 </Form.Item>
               </div>
@@ -1147,7 +1117,7 @@ const LogExtractorDrawer = ({
                   ? t('log.extractor.regexNamedGroupHint')
                   : undefined
               }
-              rules={[{ required: true }]}
+              rules={required()}
             >
               <Input />
             </Form.Item>
@@ -1179,7 +1149,7 @@ const LogExtractorDrawer = ({
                     {t('log.extractor.grokPatternExample')}
                   </span>
                 }
-                rules={[{ required: true }]}
+                rules={required()}
               >
                 <GrokPatternTextArea
                   rows={4}

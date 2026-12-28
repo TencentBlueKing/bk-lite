@@ -16,42 +16,6 @@ export const CARD_TEXTURE_HEIGHT = 320;
 
 export type Application3DNeonLevel = 'normal' | 'fatal' | 'error' | 'warning' | 'info' | 'remain';
 
-export const NEON_PANEL: Record<
-  Application3DNeonLevel,
-  { gradient: string; border: string; shadow: string }
-> = {
-  normal: {
-    gradient: 'var(--color-application3d-panel-normal-gradient)',
-    border: '2px solid var(--color-application3d-panel-normal-border)',
-    shadow: 'var(--color-application3d-panel-normal-shadow)',
-  },
-  fatal: {
-    gradient: 'var(--color-application3d-panel-fatal-gradient)',
-    border: '2px solid var(--color-application3d-panel-fatal-border)',
-    shadow: 'var(--color-application3d-panel-fatal-shadow)',
-  },
-  error: {
-    gradient: 'var(--color-application3d-panel-error-gradient)',
-    border: '2px solid var(--color-application3d-panel-error-border)',
-    shadow: 'var(--color-application3d-panel-error-shadow)',
-  },
-  warning: {
-    gradient: 'var(--color-application3d-panel-warning-gradient)',
-    border: '2px solid var(--color-application3d-panel-warning-border)',
-    shadow: 'var(--color-application3d-panel-warning-shadow)',
-  },
-  info: {
-    gradient: 'var(--color-application3d-panel-info-gradient)',
-    border: '2px solid var(--color-application3d-panel-info-border)',
-    shadow: 'var(--color-application3d-panel-info-shadow)',
-  },
-  remain: {
-    gradient: 'var(--color-application3d-panel-remain-gradient)',
-    border: '2px solid var(--color-application3d-panel-remain-border)',
-    shadow: 'var(--color-application3d-panel-remain-shadow)',
-  },
-};
-
 /** Legacy ParticleSystem (initScene.js) */
 export const LEGACY_PARTICLE = {
   /** Scaled down for widget GPU; faint starfield, not a glowing volume. */

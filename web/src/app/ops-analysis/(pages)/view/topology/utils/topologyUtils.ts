@@ -127,112 +127,53 @@ export const adjustSingleValueNodeSize = (node: Node, text: string, minWidth: nu
   }
 };
 
-// 创建端口组的通用函数 - 使用X6内置位置定位器
-const createPortGroup = (positionName: string, fillColor = PORT_DEFAULTS.FILL_COLOR) => ({
-  position: {
-    name: positionName,
-  },
-  attrs: {
-    circle: {
-      magnet: PORT_DEFAULTS.MAGNET,
-      stroke: PORT_DEFAULTS.STROKE_COLOR,
-      r: PORT_DEFAULTS.RADIUS,
-      fill: fillColor,
-      opacity: PORT_DEFAULTS.OPACITY.HIDDEN,
-    },
-  },
-});
-
-// 创建标准端口配置的通用函数 - 根据节点尺寸动态生成密集端口
+// 四个主端口按 X6 内置方位定位，其余端口沿边按固定像素间隔布置。
 export const createPortConfig = (
   fillColor = PORT_DEFAULTS.FILL_COLOR,
   nodeSize = { width: 120, height: 80 },
 ): TopologyPortConfig => {
-  const portGroups: TopologyPortConfig['groups'] = {};
-  const portItems: TopologyPortConfig['items'] = [];
-
-  // 主要的四个端口（可见）
-  const mainPorts = ['top', 'bottom', 'left', 'right'];
-  mainPorts.forEach(portName => {
-    portGroups[portName] = createPortGroup(portName, fillColor);
-    portItems.push({ id: portName, group: portName });
-  });
-
-  // 固定像素间隔配置
-  const PIXEL_INTERVAL = 12; // 每12像素一个端口
-  const MIN_DISTANCE_FROM_CORNER = 8; // 距离角落的最小距离
-
-  // 水平边（top, bottom）- 根据节点宽度动态生成
-  ['top', 'bottom'].forEach(side => {
-    const y = side === 'top' ? '0%' : '100%';
-    const availableWidth = nodeSize.width - 2 * MIN_DISTANCE_FROM_CORNER;
-    const numPorts = Math.floor(availableWidth / PIXEL_INTERVAL);
-
-    for (let i = 1; i <= numPorts; i++) {
-      const portName = `${side}-${i}`;
-      const xPos = MIN_DISTANCE_FROM_CORNER + i * PIXEL_INTERVAL;
-      const xPercent = (xPos / nodeSize.width) * 100;
-
-      // 跳过与主端口位置重叠的端口（中心附近）
-      if (Math.abs(xPercent - 50) < 8) continue;
-
-      portGroups[portName] = {
-        position: {
-          name: 'absolute',
-          args: { x: `${xPercent}%`, y: y }
+  const groups: TopologyPortConfig['groups'] = {};
+  const items: TopologyPortConfig['items'] = [];
+  const addPort = (id: string, position: TopologyPortConfig['groups'][string]['position']) => {
+    groups[id] = {
+      position,
+      attrs: {
+        circle: {
+          magnet: PORT_DEFAULTS.MAGNET,
+          stroke: PORT_DEFAULTS.STROKE_COLOR,
+          r: PORT_DEFAULTS.RADIUS,
+          fill: fillColor,
+          opacity: PORT_DEFAULTS.OPACITY.HIDDEN,
         },
-        attrs: {
-          circle: {
-            magnet: PORT_DEFAULTS.MAGNET,
-            stroke: PORT_DEFAULTS.STROKE_COLOR,
-            r: PORT_DEFAULTS.RADIUS,
-            fill: fillColor,
-            opacity: 0, // 完全隐藏
-          },
-        },
-      };
-      portItems.push({ id: portName, group: portName });
-    }
-  });
-
-  // 垂直边（left, right）- 根据节点高度动态生成
-  ['left', 'right'].forEach(side => {
-    const x = side === 'left' ? '0%' : '100%';
-    const availableHeight = nodeSize.height - 2 * MIN_DISTANCE_FROM_CORNER;
-    const numPorts = Math.floor(availableHeight / PIXEL_INTERVAL);
-
-    for (let i = 1; i <= numPorts; i++) {
-      const portName = `${side}-${i}`;
-      const yPos = MIN_DISTANCE_FROM_CORNER + i * PIXEL_INTERVAL;
-      const yPercent = (yPos / nodeSize.height) * 100;
-
-      // 跳过与主端口位置重叠的端口（中心附近）
-      if (Math.abs(yPercent - 50) < 10) continue;
-
-      portGroups[portName] = {
-        position: {
-          name: 'absolute',
-          args: { x: x, y: `${yPercent}%` }
-        },
-        attrs: {
-          circle: {
-            magnet: PORT_DEFAULTS.MAGNET,
-            stroke: PORT_DEFAULTS.STROKE_COLOR,
-            r: PORT_DEFAULTS.RADIUS,
-            fill: fillColor,
-            opacity: 0, // 完全隐藏
-          },
-        },
-      };
-      portItems.push({ id: portName, group: portName });
-    }
-  });
-
-  return {
-    groups: portGroups,
-    items: portItems,
+      },
+    };
+    items.push({ id, group: id });
   };
+
+  const sides = ['top', 'bottom', 'left', 'right'] as const;
+  sides.forEach((side) => addPort(side, { name: side }));
+
+  const interval = 12;
+  const cornerMargin = 8;
+  for (const side of sides) {
+    const horizontal = side === 'top' || side === 'bottom';
+    const length = horizontal ? nodeSize.width : nodeSize.height;
+    const fixed = side === 'top' || side === 'left' ? '0%' : '100%';
+    const count = Math.floor((length - 2 * cornerMargin) / interval);
+    const centerMargin = horizontal ? 8 : 10;
+    for (let index = 1; index <= count; index++) {
+      const percent = ((cornerMargin + index * interval) / length) * 100;
+      if (Math.abs(percent - 50) < centerMargin) continue;
+      const offset = `${percent}%`;
+      addPort(`${side}-${index}`, {
+        name: 'absolute',
+        args: horizontal ? { x: offset, y: fixed } : { x: fixed, y: offset },
+      });
+    }
+  }
+  return { groups, items };
 };
+
 export const createEdgeLabel = (text: string = '') => {
   return getTopologyEdgeLabelVisual(text);
 };

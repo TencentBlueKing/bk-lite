@@ -1176,13 +1176,13 @@ assert.doesNotMatch(
   'committing node metrics should not send one metric-value request per metric',
 );
 assert.match(
-  topologyIndexSource,
+  readRepoFile('src/app/ops-analysis/(pages)/view/networkTopology/utils/metricRuntime.ts'),
   /const metricRequests = metrics\.map\(\(metric\) =>/,
   'committing node metrics should build one batched metric_values payload',
 );
 assert.match(
   topologyIndexSource,
-  /api\.getMetricValues\(String\(canvasId\), metricRequests\)/,
+  /createMetricBatch\(node, metrics\)[\s\S]*api\.getMetricValues\(\s*String\(canvasId\),\s*batch\.metricRequests,\s*replaceOwnedSignal\(draftMetricAbortRef\),?\s*\)/,
   'committing node metrics should query draft metric runtime in one batch request',
 );
 assert.doesNotMatch(

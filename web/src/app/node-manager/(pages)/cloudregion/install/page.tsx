@@ -1,11 +1,13 @@
 'use client';
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { recordColumn, tableColumn } from '@/components/custom-table/tableColumn';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Drawer, Modal, Pagination, Space, Tag, Tabs, Tooltip, message } from 'antd';
 import type { TableProps } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
 import SearchCombination from '@/components/search-combination';
 import type { FieldConfig, SearchFilters } from '@/components/search-combination/types';
 import { useTranslation } from '@/utils/i18n';
@@ -395,25 +397,18 @@ const InstallPage = () => {
     });
   }, [tab]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard }) => {
     Promise.resolve(packageLoader.current({ type: 'controller', object: 'Controller' }))
-      .then((data) => {
-        if (!cancelled) {
-          setVersionPackages(Array.isArray(data) ? data : []);
-        }
-      })
+      .then(guard((data) => {
+        setVersionPackages(Array.isArray(data) ? data : []);
+      }))
       .catch(() => undefined);
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (installing) {
       return undefined;
     }
-    let cancelled = false;
     const params = {
       cloud_region_id: cloudId,
       page,
@@ -457,7 +452,7 @@ const InstallPage = () => {
           });
     request
       .then((data) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         setTotal(data?.count || 0);
@@ -472,21 +467,13 @@ const InstallPage = () => {
         setBulkRows((data?.items || []) as InstallPageBulkBatch[]);
       })
       .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setLoading(false); }));
   }, [bulkFilter, cloudId, installing, manualFilter, page, pageSize, reloadKey, remoteFilter, tab]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!detail) {
       return undefined;
     }
-    let cancelled = false;
     const params = {
       cloud_region_id: cloudId,
       page: detailPage,
@@ -501,7 +488,7 @@ const InstallPage = () => {
           : apiRef.current.listInstallPageBulkAttempts(detail.id, params);
     request
       .then((data) => {
-        if (cancelled) {
+        if (!isCurrent()) {
           return;
         }
         const total = data?.count || 0;
@@ -527,14 +514,7 @@ const InstallPage = () => {
         setBulkAttempts((data?.items || []) as InstallPageBulkAttempt[]);
       })
       .catch(() => undefined)
-      .finally(() => {
-        if (!cancelled) {
-          setDetailLoading(false);
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .finally(guard(() => { setDetailLoading(false); }));
   }, [cloudId, detail, detailPage, detailPageSize, reloadKey]);
 
   const openDetail = (next: { kind: InstallTab; id: number; taskType?: string }) => {
@@ -670,42 +650,27 @@ const InstallPage = () => {
 
   const remoteColumns: TableProps<InstallPageRemoteTask>['columns'] = useMemo(
     () => [
-      {
-        title: t('node-manager.cloudregion.installPage.createdAt'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
         width: 176,
         render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.createdBy'),
-        dataIndex: 'created_by',
-        key: 'created_by',
+      }),
+      recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
         width: 96
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.type'),
-        dataIndex: 'type',
-        key: 'type',
+      }),
+      recordColumn('type', t('node-manager.cloudregion.installPage.type'), {
         width: 72,
         render: (value: string) =>
           value === 'uninstall'
             ? t('node-manager.cloudregion.installPage.typeUninstall')
             : t('node-manager.cloudregion.installPage.typeInstall')
-      },
-      {
-        title: t('node-manager.cloudregion.Configuration.system'),
-        dataIndex: 'os',
-        key: 'os',
+      }),
+      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
         width: 88,
         render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.version'),
-        dataIndex: 'package_version',
-        key: 'package_version',
+      }),
+      recordColumn('package_version', t('node-manager.cloudregion.installPage.version'), {
         width: 160
-      },
+      }),
       {
         title: t('node-manager.cloudregion.installPage.nodeCount'),
         key: 'node_count',
@@ -738,44 +703,26 @@ const InstallPage = () => {
 
   const manualColumns: TableProps<InstallPageManualRecord>['columns'] = useMemo(
     () => [
-      {
-        title: t('node-manager.cloudregion.installPage.createdAt'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
         width: 168,
         render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.createdBy'),
-        dataIndex: 'created_by',
-        key: 'created_by',
+      }),
+      recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
         width: 88
-      },
-      {
-        title: t('node-manager.cloudregion.Configuration.system'),
-        dataIndex: 'os',
-        key: 'os',
+      }),
+      recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
         width: 80,
         render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.architecture'),
-        dataIndex: 'cpu_architecture',
-        key: 'cpu_architecture',
+      }),
+      recordColumn('cpu_architecture', t('node-manager.cloudregion.installPage.architecture'), {
         width: 72
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.version'),
-        dataIndex: 'package_version',
-        key: 'package_version',
+      }),
+      recordColumn('package_version', t('node-manager.cloudregion.installPage.version'), {
         width: 140
-      },
-      {
-        title: t('node-manager.cloudregion.installPage.nodeCount'),
-        dataIndex: 'host_count',
-        key: 'host_count',
+      }),
+      recordColumn('host_count', t('node-manager.cloudregion.installPage.nodeCount'), {
         width: 72
-      },
+      }),
       {
         title: t('node-manager.cloudregion.installPage.result'),
         key: 'result',
@@ -801,52 +748,34 @@ const InstallPage = () => {
   );
 
   const bulkColumns: TableProps<InstallPageBulkBatch>['columns'] = [
-    {
-      title: t('node-manager.cloudregion.installPage.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    recordColumn('created_at', t('node-manager.cloudregion.installPage.createdAt'), {
       width: 168,
       render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.createdBy'),
-      dataIndex: 'created_by',
-      key: 'created_by',
+    }),
+    recordColumn('created_by', t('node-manager.cloudregion.installPage.createdBy'), {
       width: 88
-    },
-    {
-      title: t('node-manager.cloudregion.Configuration.system'),
-      dataIndex: 'os',
-      key: 'os',
+    }),
+    recordColumn('os', t('node-manager.cloudregion.Configuration.system'), {
       width: 80,
       render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.version'),
-      dataIndex: 'package_version',
-      key: 'package_version',
+    }),
+    recordColumn('package_version', t('node-manager.cloudregion.installPage.version'), {
       width: 136
-    },
+    }),
     {
       title: t('node-manager.cloudregion.installPage.accepted'),
       key: 'accepted',
       width: 72,
       render: (_value, row) => `${row.accepted_count} / ${row.max_success_count}`
     },
-    {
-      title: t('node-manager.cloudregion.installPage.expiresAt'),
-      dataIndex: 'expires_at',
-      key: 'expires_at',
+    recordColumn('expires_at', t('node-manager.cloudregion.installPage.expiresAt'), {
       width: 168,
       render: (value: string) => <span className="block truncate">{formatTime(value)}</span>
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    recordColumn('status', t('node-manager.cloudregion.node.status'), {
       width: 72,
       render: (value: string) => statusText(value)
-    },
+    }),
     {
       title: t('node-manager.cloudregion.installPage.actions'),
       key: 'actions',
@@ -857,25 +786,19 @@ const InstallPage = () => {
               {t('node-manager.cloudregion.installPage.detail')}
             </Button>
             {canEdit ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => copyBatch(row)}>
-                  {t('node-manager.cloudregion.installPage.copy')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => copyBatch(row)}>
+                {t('node-manager.cloudregion.installPage.copy')}
+              </PermissionButton>
             ) : null}
             {canEdit && ADJUSTABLE_STATUSES.has(row.status) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => revokeBatch(row)}>
-                  {t('node-manager.cloudregion.installPage.revoke')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => revokeBatch(row)}>
+                {t('node-manager.cloudregion.installPage.revoke')}
+              </PermissionButton>
             ) : null}
             {canEdit && ADJUSTABLE_STATUSES.has(row.status) ? (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" onClick={() => openAdjust(row)}>
-                  {t('node-manager.cloudregion.installPage.adjust')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" onClick={() => openAdjust(row)}>
+                {t('node-manager.cloudregion.installPage.adjust')}
+              </PermissionButton>
             ) : null}
           </Space>
       )
@@ -891,28 +814,26 @@ const InstallPage = () => {
     }
     const taskId = detail.id;
     return (
-      <PermissionWrapper requiredPermissions={['Edit']}>
-        <Button
-          type="link"
-          onClick={() =>
-            retryRef.current?.showModal({
-              type: 'retry',
-              task_id: taskId,
-              task_node_id: row.task_node_id,
-              ip: row.ip,
-              node_name: row.node_name,
-              os: row.os,
-              username: row.username,
-              port: row.port,
-              winrm_scheme: row.winrm_scheme,
-              winrm_transport: row.winrm_transport,
-              winrm_cert_validation: row.winrm_cert_validation
-            })
-          }
-        >
-          {t('node-manager.cloudregion.installPage.retry')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Edit"
+        type="link"
+        onClick={() =>
+          retryRef.current?.showModal({
+            type: 'retry',
+            task_id: taskId,
+            task_node_id: row.task_node_id,
+            ip: row.ip,
+            node_name: row.node_name,
+            os: row.os,
+            username: row.username,
+            port: row.port,
+            winrm_scheme: row.winrm_scheme,
+            winrm_transport: row.winrm_transport,
+            winrm_cert_validation: row.winrm_cert_validation
+          })
+        }
+      >
+        {t('node-manager.cloudregion.installPage.retry')}
+      </PermissionButton>
     );
   };
 
@@ -921,38 +842,23 @@ const InstallPage = () => {
 
   const remoteNodeColumns: TableProps<InstallPageRemoteNode>['columns'] = [
     { title: 'IP', dataIndex: 'ip', key: 'ip', width: 112 },
-    {
-      title: t('node-manager.cloudregion.installPage.nodeName'),
-      dataIndex: 'node_name',
-      key: 'node_name',
+    tableColumn('node_name', t('node-manager.cloudregion.installPage.nodeName'), {
       width: 140
-    },
-    {
-      title: t('node-manager.cloudregion.Configuration.system'),
-      dataIndex: 'os',
-      key: 'os',
+    }),
+    tableColumn('os', t('node-manager.cloudregion.Configuration.system'), {
       width: 84,
       render: (value: string) => osLabel(value || '', linuxLabel, windowsLabel)
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.username'),
-      dataIndex: 'username',
-      key: 'username',
+    }),
+    tableColumn('username', t('node-manager.cloudregion.installPage.username'), {
       width: 88
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.port'),
-      dataIndex: 'port',
-      key: 'port',
+    }),
+    tableColumn('port', t('node-manager.cloudregion.installPage.port'), {
       width: 64
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('node-manager.cloudregion.node.status'), {
       width: 64,
       render: (value: string) => statusText(value)
-    },
+    }),
     {
       title: t('node-manager.cloudregion.installPage.actions'),
       key: 'actions',
@@ -977,48 +883,29 @@ const InstallPage = () => {
 
   const manualHostColumns: TableProps<InstallPageManualHost>['columns'] = [
     { title: 'IP', dataIndex: 'ip', key: 'ip' },
-    {
-      title: t('node-manager.cloudregion.installPage.nodeName'),
-      dataIndex: 'node_name',
-      key: 'node_name'
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    recordColumn('node_name', t('node-manager.cloudregion.installPage.nodeName')),
+    recordColumn('status', t('node-manager.cloudregion.node.status'), {
       render: (value: string) => statusText(value)
-    }
+    })
   ];
 
   const bulkAttemptColumns: TableProps<InstallPageBulkAttempt>['columns'] = [
     { title: 'IP', dataIndex: 'ip', key: 'ip', width: 120 },
-    {
-      title: t('node-manager.cloudregion.installPage.nodeName'),
-      dataIndex: 'node_name',
-      key: 'node_name',
+    recordColumn('node_name', t('node-manager.cloudregion.installPage.nodeName'), {
       width: 220,
       render: (value: string) => clippedCell(value)
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.architecture'),
-      dataIndex: 'cpu_architecture',
-      key: 'cpu_architecture',
+    }),
+    recordColumn('cpu_architecture', t('node-manager.cloudregion.installPage.architecture'), {
       width: 88
-    },
-    {
-      title: t('node-manager.cloudregion.node.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    recordColumn('status', t('node-manager.cloudregion.node.status'), {
       width: 72,
       render: (value: string) => statusText(value)
-    },
-    {
-      title: t('node-manager.cloudregion.installPage.resultNote'),
-      dataIndex: 'message',
-      key: 'message',
+    }),
+    recordColumn('message', t('node-manager.cloudregion.installPage.resultNote'), {
       width: 300,
       render: (value: string) => clippedCell(value)
-    }
+    })
   ];
 
   if (installing) {
@@ -1041,11 +928,9 @@ const InstallPage = () => {
           }}
           tabBarExtraContent={
             canInstall ? (
-              <PermissionWrapper requiredPermissions={['InstallController']}>
-                <Button type="primary" onClick={() => setInstalling(true)}>
-                  {t('node-manager.cloudregion.node.installController')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="InstallController" type="primary" onClick={() => setInstalling(true)}>
+                {t('node-manager.cloudregion.node.installController')}
+              </PermissionButton>
             ) : null
           }
           items={[

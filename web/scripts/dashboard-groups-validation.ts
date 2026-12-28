@@ -20,7 +20,7 @@ import {
   sortDashboardLayoutItems,
 } from '../src/app/ops-analysis/utils/dashboardGroups';
 import {
-  applyDashboardGridStackLayoutChanges,
+  readDashboardGridStackSnapshot,
   buildDashboardGridStackStructureKey,
   buildDashboardGridStackLayout,
   deserializeDashboardGridStackLayout,
@@ -31,6 +31,9 @@ import type {
   DashboardLayoutItem,
   DashboardWidgetLayoutItem,
 } from '../src/app/ops-analysis/types/dashBoard';
+
+const groupIdOf = (items: DashboardLayoutItem[], id: string) =>
+  items.find((item): item is DashboardWidgetLayoutItem => item.i === id && 'groupId' in item)?.groupId;
 
 const layout: DashboardLayoutItem[] = [
   { i: 'widget-b', x: 4, y: 1, w: 4, h: 3, name: 'B', valueConfig: { chartType: 'single' } },
@@ -261,7 +264,7 @@ const movedWidgetIntoGroup = syncDashboardWidgetGroupIds(
 );
 
 assert.equal(
-  movedWidgetIntoGroup.find((item) => item.i === 'free-1' && 'groupId' in item)?.groupId,
+  groupIdOf(movedWidgetIntoGroup, 'free-1'),
   'group-d',
 );
 
@@ -288,7 +291,7 @@ assert.deepEqual(
   ['c-1', 'c-2', 'new-in-group'],
 );
 assert.equal(
-  insertedIntoGroup.find((item) => item.i === 'new-in-group' && 'groupId' in item)?.groupId,
+  groupIdOf(insertedIntoGroup, 'new-in-group'),
   'group-c',
 );
 
@@ -489,7 +492,7 @@ assert.deepEqual(
 );
 
 assert.equal(
-  deserializeDashboardGridStackLayout(serializedGridStackLayout).find((item) => item.i === 'c-1' && 'groupId' in item)?.groupId,
+  groupIdOf(deserializeDashboardGridStackLayout(serializedGridStackLayout), 'c-1'),
   'group-c',
 );
 
@@ -504,33 +507,36 @@ assert.deepEqual(
 );
 
 assert.equal(
-  flattenedGridStackLayout.find((item) => item.i === 'c-1' && 'groupId' in item)?.groupId,
+  groupIdOf(flattenedGridStackLayout, 'c-1'),
   'group-c',
 );
 
-const gridStackChangedLayout = applyDashboardGridStackLayoutChanges(
+const gridStackSnapshot = [
+  { id: 'u-1', x: 0, y: 0, w: 4, h: 3 },
+  { id: 'u-2', x: 4, y: 0, w: 4, h: 3 },
+  {
+    id: 'group-c',
+    x: 0,
+    y: 6,
+    w: 12,
+    h: 1,
+    children: [
+      { id: 'c-1', x: 0, y: 0, w: 4, h: 3 },
+      { id: 'c-2', x: 4, y: 3, w: 4, h: 3 },
+    ],
+  },
+];
+const gridStackChangedLayout = readDashboardGridStackSnapshot(
   reorderWithUngrouped,
-  [
-    { id: 'u-1', x: 0, y: 0, w: 4, h: 3 },
-    { id: 'u-2', x: 4, y: 0, w: 4, h: 3 },
-    {
-      id: 'group-c',
-      x: 0,
-      y: 6,
-      w: 12,
-      h: 1,
-      children: [
-        { id: 'c-1', x: 0, y: 0, w: 4, h: 3 },
-        { id: 'c-2', x: 4, y: 3, w: 4, h: 3 },
-      ],
-    },
-  ],
+  gridStackSnapshot,
+  (id) => gridStackSnapshot.find((item) => item.id === id)?.children ?? [],
+  {},
 );
 
 assert.equal(gridStackChangedLayout.find((item) => item.i === 'group-c')?.y, 6);
 assert.equal(gridStackChangedLayout.find((item) => item.i === 'c-1')?.y, 7);
 assert.equal(
-  gridStackChangedLayout.find((item) => item.i === 'c-2' && 'groupId' in item)?.groupId,
+  groupIdOf(gridStackChangedLayout, 'c-2'),
   'group-c',
 );
 

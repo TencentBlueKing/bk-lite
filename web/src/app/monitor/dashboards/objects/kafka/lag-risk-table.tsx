@@ -1,6 +1,8 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { recordColumn } from '@/components/custom-table/tableColumn';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Table } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { useSearchParams } from 'next/navigation';
@@ -53,7 +55,7 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
   const idValuesKey = JSON.stringify(dashboard.idValues);
   const timeKey = JSON.stringify(dashboard.timeValues);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!dashboard.isDashboardMode || !dashboard.idValues.length) {
       setRows([]);
       setHistory([]);
@@ -63,7 +65,6 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
       return;
     }
 
-    let active = true;
     setLoading(true);
     setSelectedKey(null);
     const load = async () => {
@@ -79,7 +80,7 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
         dashboard.currentInstanceInterval,
         { monitorObjectId: dashboard.monitorObjectId, instanceId: dashboard.instanceId },
       )).catch(() => null);
-      if (!active) return;
+      if (!isCurrent()) return;
       const topRows = parseKafkaLagRiskRows({ lag } as KafkaLagRiskResult);
       const dimensions = topRows.map((row) => ({ consumerGroup: row.consumerGroup, topic: row.topic, partition: row.partition }));
       if (!dimensions.length) {
@@ -126,12 +127,12 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
         currentOffsetPromise,
         oldestOffsetPromise,
       ]);
-      if (!active) return;
+      if (!isCurrent()) return;
       setRows(parseKafkaLagRiskRows({ lag, currentOffset, oldestOffset } as KafkaLagRiskResult));
       setLoading(false);
       // 表格先显示；前 N 名曲线合并为一次 query_range 在后台补齐。
       const historyResult = await historyPromise;
-      if (!active) return;
+      if (!isCurrent()) return;
       setHistory(renderChart(historyResult?.data?.result || [], [{
         instance_id_values: dashboard.idValues,
         instance_name: '',
@@ -146,10 +147,6 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
       setHistoryLoading(false);
     };
     load();
-
-    return () => {
-      active = false;
-    };
     // 查询需随核心盘的实例、时间和自动刷新周期同步重载。
   }, [dashboard.currentInstanceInterval, dashboard.isDashboardMode, dashboard.loadTick, getInstanceInstantQuery, getInstanceQuery, idValuesKey, instanceIdKeys, timeKey]);
 
@@ -239,30 +236,21 @@ export function KafkaLagRiskTable({ dashboard, styles }: KafkaLagRiskTableProps)
     { title: '消费者组', dataIndex: 'consumerGroup', key: 'consumerGroup', ellipsis: true },
     { title: 'Topic', dataIndex: 'topic', key: 'topic', ellipsis: true },
     { title: '分区', dataIndex: 'partition', key: 'partition', width: 100 },
-    {
-      title: '当前偏移',
-      dataIndex: 'currentOffset',
-      key: 'currentOffset',
+    recordColumn('currentOffset', '当前偏移', {
       align: 'right',
       width: 120,
       render: formatCount,
-    },
-    {
-      title: '最早偏移',
-      dataIndex: 'oldestOffset',
-      key: 'oldestOffset',
+    }),
+    recordColumn('oldestOffset', '最早偏移', {
       align: 'right',
       width: 120,
       render: formatCount,
-    },
-    {
-      title: 'Lag',
-      dataIndex: 'lag',
-      key: 'lag',
+    }),
+    recordColumn('lag', 'Lag', {
       align: 'right',
       width: 100,
       render: (lag: number) => <span className={styles.riskLag}>{formatCount(lag)}</span>,
-    },
+    }),
   ];
 
   return (

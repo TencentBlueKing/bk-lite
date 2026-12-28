@@ -73,6 +73,27 @@ class CwQingCloud(object):
         )
 
 
+def _format_inventory(rows, resource, options, *, app_name=None):
+    result = []
+    for row in rows:
+        # 地域与可用区都来自 describe_zones，只有地域要求 region_id，二者都保留已中止的记录。
+        if resource == "region":
+            if not row.get("region_id"):
+                continue
+        elif resource != "zone" and row.get("status") == "ceased":
+            continue
+        if app_name is not None and row["app_info"]["app_name"] != app_name:
+            continue
+        format_row = get_format_method(
+            CloudPlatform.QingCloud,
+            resource,
+            project_id=options.get("project_id", ""),
+            region_id=options.get("region_id", ""),
+        )
+        result.append(format_row(row))
+    return success(result)
+
+
 class QingCloud(PrivateCloudManage):
     def __init__(self, name, host, zone, version, conn):
         """
@@ -111,20 +132,7 @@ class QingCloud(PrivateCloudManage):
         """
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, VMActionCategory.describe_instances, params)["instance_set"]
-        res = []
-        for i in data:
-            # 青云已中止的数据也会返回，需要进行过滤
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "vm",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "vm", kwargs)
 
     def create_vm(self, **kwargs):
         """
@@ -143,211 +151,67 @@ class QingCloud(PrivateCloudManage):
         """获取硬盘列表"""
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, VOLUMEActionCategory.describe_volumes, params)["volume_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "disk",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "disk", kwargs)
 
     def list_vpcs(self, ids=None, **kwargs):
         """获取VPC"""
         params = []
         data = self.handle_list(self.conn, VPCActionCategory.describe_routers, params)["router_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "vpc",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "vpc", kwargs)
 
     def list_subnets(self, ids=None, **kwargs):
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, SUBNETActionCategory.describe_vxnets, params)["vxnet_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "subnet",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "subnet", kwargs)
 
     def list_security_groups(self, ids=None, **kwargs):
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, SECURITY_GROUPActionCategory.describe_security_groups, params)[
             "security_group_set"
         ]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "security_group",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "security_group", kwargs)
 
     def list_security_group_rules(self, ids=None, **kwargs):
         data = self.handle_list(self.conn, SECURITY_GROUP_RULEActionCategory.describe_security_group_rules, None)[
             "security_group_rule_set"
         ]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "security_group_rule",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "security_group_rule", kwargs)
 
     def list_load_balancers(self, ids=None, **kwargs):
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, LOADBALANCERActionCategory.describe_loadbalancers, params)[
             "loadbalancer_set"
         ]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "loadbalancer",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "loadbalancer", kwargs)
 
     def list_listeners(self, ids=None, **kwargs):
         params = [{"zone": self.zone}, kwargs]
         data = self.handle_list(self.conn, LOADBALANCERActionCategory.describe_loadbalancer_listeners, params)[
             "loadbalancer_listener_set"
         ]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "listener",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "listener", kwargs)
 
     def list_rediss(self, ids=None, **kwargs):
         params = [kwargs]
         data = self.handle_list(self.conn, REDISActionCategory.describe_clusters, params)["cluster_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            if i["app_info"]["app_name"] == "Redis Cluster":
-                res.append(
-                    get_format_method(
-                        CloudPlatform.QingCloud,
-                        "redis",
-                        project_id=kwargs.get("project_id", ""),
-                        region_id=kwargs.get("region_id", ""),
-                    )(i)
-                )
-        return success(res)
+        return _format_inventory(data, "redis", kwargs, app_name="Redis Cluster")
 
     def list_mariadbs(self, ids=None, **kwargs):
         params = [kwargs]
         data = self.handle_list(self.conn, REDISActionCategory.describe_clusters, params)["cluster_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            if i["app_info"]["app_name"] == "QingCloud MySQL Plus":
-                res.append(
-                    get_format_method(
-                        CloudPlatform.QingCloud,
-                        "mysql",
-                        project_id=kwargs.get("project_id", ""),
-                        region_id=kwargs.get("region_id", ""),
-                    )(i)
-                )
-        return success(res)
+        return _format_inventory(data, "mysql", kwargs, app_name="QingCloud MySQL Plus")
 
     def list_images(self, id=None, **kwargs):
         """ "查询镜像
         必传字段provider值为system或self表示镜像提供者
         """
         data = self.conn.describe_images(provider="system", **kwargs)["image_set"]
-        res = []
-        for i in data:
-            if i.get("status") == "ceased":
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "image",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "image", kwargs)
 
     def list_regions(self, ids=None, **kwargs):
         data = self.conn.describe_zones()["zone_set"]
-        res = []
-        for i in data:
-            if not i.get("region_id"):
-                continue
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "region",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "region", kwargs)
 
     def list_zones(self, ids=None, **kwargs):
         data = self.conn.describe_zones(**kwargs)["zone_set"]
-        res = []
-        for i in data:
-            res.append(
-                get_format_method(
-                    CloudPlatform.QingCloud,
-                    "zone",
-                    project_id=kwargs.get("project_id", ""),
-                    region_id=kwargs.get("region_id", ""),
-                )(i)
-            )
-        return success(res)
+        return _format_inventory(data, "zone", kwargs)

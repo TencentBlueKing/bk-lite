@@ -1,11 +1,12 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
-import PermissionWrapper from '@/components/permission';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import LevelIcon from '@/app/alarm/components/levelIcon';
 import { useTranslation } from '@/utils/i18n';
-import { Grid, Typography, Row, Col, Table, Button, Space } from 'antd';
+import { Grid, Typography, Row, Col, Table, Space } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
 import { LevelItem, LevelMetaGroup } from '@/app/alarm/types/index';
@@ -41,17 +42,11 @@ export default function LevelManagementPanel({
     .trim();
 
   const levelColumns: ColumnsType<LevelItem> = [
-    {
-      title: t('settings.globalConfig.levelId'),
-      dataIndex: 'level_id',
-      key: 'level_id',
+    recordColumn('level_id', t('settings.globalConfig.levelId'), {
       width: isCompactLevelView ? 64 : 84,
       align: 'center',
-    },
-    {
-      title: t('settings.globalConfig.levelDisplayEffect'),
-      dataIndex: 'level_display_name',
-      key: 'level_display_name',
+    }),
+    recordColumn('level_display_name', t('settings.globalConfig.levelDisplayEffect'), {
       width: isCompactLevelView ? 140 : 228,
       render: (_value, record) => (
         <EventLevelTag
@@ -74,39 +69,35 @@ export default function LevelManagementPanel({
           }
         />
       ),
-    },
+    }),
     {
       title: t('settings.globalConfig.levelActions'),
       key: 'actions',
       width: isCompactLevelView ? 98 : 124,
       render: (_value, record) => (
         <Space size={isCompactLevelView ? 8 : 10}>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              className="px-0 text-[#2F6BFF]"
-              onClick={() =>
-                onOpenLevelModal(
-                  record.level_type as 'event' | 'alert' | 'incident',
-                  record,
-                )
-              }
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              className="px-0"
-              onClick={() => onDeleteLevel(record)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            className="px-0 text-[#2F6BFF]"
+            onClick={() =>
+              onOpenLevelModal(
+                record.level_type as 'event' | 'alert' | 'incident',
+                record,
+              )
+            }
+          >
+            {t('common.edit')}
+          </PermissionButton>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            danger
+            className="px-0"
+            onClick={() => onDeleteLevel(record)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </Space>
       ),
     },
@@ -145,19 +136,17 @@ export default function LevelManagementPanel({
                         {levelTypeTitles[levelType]}
                       </span>
                     </div>
-                    <PermissionWrapper requiredPermissions={['Edit']}>
-                      <Button
-                        type="link"
-                        size="small"
-                        className="px-0"
-                        onClick={() => onOpenLevelModal(levelType)}
-                      >
-                        <span className="inline-flex items-center gap-0.5">
-                          <PlusOutlined className="text-[10px]" />
-                          <span>{addLevelButtonText}</span>
-                        </span>
-                      </Button>
-                    </PermissionWrapper>
+                    <PermissionButton permission="Edit"
+                      type="link"
+                      size="small"
+                      className="px-0"
+                      onClick={() => onOpenLevelModal(levelType)}
+                    >
+                      <span className="inline-flex items-center gap-0.5">
+                        <PlusOutlined className="text-[10px]" />
+                        <span>{addLevelButtonText}</span>
+                      </span>
+                    </PermissionButton>
                   </div>
                   <div className="px-2.5 py-1.5 sm:px-3 sm:py-2">
                     <Table

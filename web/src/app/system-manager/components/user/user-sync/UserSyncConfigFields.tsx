@@ -1,4 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import {
   Alert,
   Button,
@@ -223,8 +224,7 @@ const UserSyncConfigFields: React.FC<UserSyncConfigFieldsProps> = ({
     onMappingRowsChange((prevRows) => updateMappingRowField(prevRows, index, value));
   }, [onMappingRowsChange]);
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ isCurrent }) => {
 
     // antd 5 依赖的 rc-field-form 2.7 里，setFieldValue/setFields 会走 isEqual；
     // Field 的 errors/warnings 共享 EMPTY_ERRORS 引用，被误判为 circular references。
@@ -269,27 +269,24 @@ const UserSyncConfigFields: React.FC<UserSyncConfigFieldsProps> = ({
           current_root_department_id: currentRootDepartmentIdRef.current || initialRootScopeValue,
           ...(departmentIdType ? { department_id_type: departmentIdType } : {}),
         });
-        if (!active) return;
+        if (!isCurrent()) return;
 
         setDepartmentNodes(result.items || []);
         setDepartmentSelectionMissing(result.selection_missing);
         writeRootDepartmentValue(result.selection_missing ? undefined : (result.selected_id || undefined));
       } catch {
-        if (!active) return;
+        if (!isCurrent()) return;
         setDepartmentNodes([]);
         setDepartmentSelectionMissing(false);
         setDepartmentLoadError(t('system.user.userSyncPage.departmentOptionsLoadFailed'));
       } finally {
-        if (active) {
+        if (isCurrent()) {
           setDepartmentLoading(false);
         }
       }
     }
 
     fetchDepartmentOptions();
-    return () => {
-      active = false;
-    };
   }, [departmentIdType, form, initialRootScopeValue, resolvedTemplate, rootDepartmentFieldKey, selectedInstanceId, t]);
 
   const renderManifestField = (field: TemplateField) => {

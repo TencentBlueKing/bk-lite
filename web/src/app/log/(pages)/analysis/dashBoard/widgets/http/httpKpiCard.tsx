@@ -1,10 +1,6 @@
+import { toChartNumber } from '../chartData';
 import React from 'react';
 import ComKpiCard from '../comKpiCard';
-
-const toNumber = (value: unknown) => {
-  const parsed = Number.parseFloat(String(value ?? 0));
-  return Number.isNaN(parsed) ? 0 : parsed;
-};
 
 /**
  * 将多查询结果（keyed object）按 _time 合并为单一行数组。
@@ -54,11 +50,11 @@ const calculateMetricValue = (rows: any[], config: any) => {
     const denominatorField = config?.denominatorField;
     const multiplier = Number(config?.multiplier || 1);
     const numeratorTotal = rows.reduce(
-      (sum, row) => sum + toNumber(row[numeratorField]),
+      (sum, row) => sum + toChartNumber(row[numeratorField]),
       0
     );
     const denominatorTotal = rows.reduce(
-      (sum, row) => sum + toNumber(row[denominatorField]),
+      (sum, row) => sum + toChartNumber(row[denominatorField]),
       0
     );
     const value =
@@ -66,9 +62,9 @@ const calculateMetricValue = (rows: any[], config: any) => {
         ? (numeratorTotal / denominatorTotal) * multiplier
         : 0;
     const trendData = rows.map((row) => {
-      const denominator = toNumber(row[denominatorField]);
+      const denominator = toChartNumber(row[denominatorField]);
       return denominator > 0
-        ? (toNumber(row[numeratorField]) / denominator) * multiplier
+        ? (toChartNumber(row[numeratorField]) / denominator) * multiplier
         : 0;
     });
     return { value, trendData };
@@ -79,20 +75,20 @@ const calculateMetricValue = (rows: any[], config: any) => {
     const weightField = config?.weightField;
     const weightedTotal = rows.reduce(
       (sum, row) =>
-        sum + toNumber(row[valueField]) * toNumber(row[weightField]),
+        sum + toChartNumber(row[valueField]) * toChartNumber(row[weightField]),
       0
     );
     const weightTotal = rows.reduce(
-      (sum, row) => sum + toNumber(row[weightField]),
+      (sum, row) => sum + toChartNumber(row[weightField]),
       0
     );
     const value = weightTotal > 0 ? weightedTotal / weightTotal : 0;
-    const trendData = rows.map((row) => toNumber(row[valueField]));
+    const trendData = rows.map((row) => toChartNumber(row[valueField]));
     return { value, trendData };
   }
 
   const valueField = config?.valueField || config?.displayMaps?.value;
-  const trendData = rows.map((row) => toNumber(row[valueField]));
+  const trendData = rows.map((row) => toChartNumber(row[valueField]));
   const value = trendData.reduce((sum, current) => sum + current, 0);
   return { value, trendData };
 };

@@ -133,3 +133,36 @@ def test_operation_token_rejects_changed_structure_without_partial_archive(wiki_
     assert captured.value.retryable is True
     assert directory.status == "active"
     assert directory.accepts_pages is True
+
+
+def test_merge_publishes_target_path_without_mutating_previous_membership(wiki_factory):
+    from apps.opspilot.services.wiki.page_service import create_manual_page
+
+    kb, source = _configured_kb(wiki_factory)
+    target = kb.directories.exclude(pk=source.pk).filter(accepts_pages=True).first()
+    page = create_manual_page(kb, "concept", "目录迁移", body="正文", directory_id=source.pk)
+    kb.refresh_from_db()
+    previous = kb.active_generation.page_members.get(page=page)
+    request = {
+        "action": "merge",
+        "source": {"id": source.pk, "key": source.key},
+        "target": {"id": target.pk, "key": target.key},
+        "structure_version": kb.active_structure_revision.revision_no,
+        "base_generation_id": kb.active_generation_id,
+    }
+    preview = preview_directory_operation(kb, request)
+    execute_directory_operation(
+        kb,
+        {**request, "impact_hash": preview["binding"]["impact_hash"], "operation_token": preview["operation_token"]},
+        operator="admin",
+    )
+
+    kb.refresh_from_db()
+    previous.refresh_from_db()
+    current = kb.active_generation.page_members.get(page=page)
+    assert current.page_version_id == previous.page_version_id
+    assert current.assignment_mode == previous.assignment_mode
+    assert current.directory_key_snapshot == target.key
+    assert current.directory_breadcrumb_snapshot[-1] == {**request["target"], "name": target.name}
+    assert previous.directory_key_snapshot == source.key
+    assert previous.directory_breadcrumb_snapshot[-1] == {**request["source"], "name": source.name}

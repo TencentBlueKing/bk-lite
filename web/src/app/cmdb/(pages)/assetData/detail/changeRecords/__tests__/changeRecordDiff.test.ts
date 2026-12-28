@@ -459,3 +459,41 @@ describe('buildChangeRecordDiffRows', () => {
     });
   });
 });
+
+describe('变更记录的表格匹配边界', () => {
+  const compare = (before: unknown, after: unknown, current: unknown, keyed = true) =>
+    buildChangeRecordDiffRows(
+      { label: 'instance', before_data: { d: before }, after_data: { d: after } },
+      { d: current },
+      { d: { attr_type: 'table', option: [
+        { column_id: 'k', column_type: 'number', is_row_key: keyed },
+        { column_id: 'text' },
+      ] } }
+    )[0];
+
+  it('重复数字标识优先记录首次回退原因，歧义行只计单元格', () => {
+    const { table } = compare([{ k: '01' }, { k: 1 }], [{ k: 2 }, { k: 3 }, {}], []);
+    expect(table?.matchMode).toBe('row-level');
+    expect(table?.fallbackReason).toBe('duplicate-row-key');
+    expect(table?.rows.map((r) => r.status)).toEqual(['ambiguous', 'ambiguous', 'ambiguous']);
+    expect(table?.summary).toEqual({ addedRows: 0, removedRows: 0, modifiedRows: 0, changedCells: 2 });
+  });
+
+  it('仅当前态新增的行在位置模式标记整行，行标识模式逐个比较空单元格', () => {
+    const current = [{ k: 1, text: null }];
+    const keyed = compare([], [], current).table?.rows[0];
+    const byPosition = compare([], [], current, false).table?.rows[0];
+    expect(keyed?.status).toBe('unchanged');
+    expect(keyed?.cells.map((c) => c.currentDiff)).toEqual([true, false]);
+    expect(byPosition?.status).toBe('unchanged');
+    expect(byPosition?.cells.map((c) => c.currentDiff)).toEqual([true, true]);
+  });
+
+  it('单个对象兼容一行表格，解析失败的 JSON 保留原文同时回退标量展示', () => {
+    expect(compare('{"k":1}', [{ k: 1 }], { k: 1 }).changed).toBe(false);
+    const invalid = compare('broken', '[]', []);
+    expect(invalid.kind).toBe('scalar');
+    expect(invalid.before).toBe('broken');
+    expect(invalid.changed).toBe(false);
+  });
+});

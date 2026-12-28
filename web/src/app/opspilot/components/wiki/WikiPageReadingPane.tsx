@@ -1,7 +1,9 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import CompactEmptyState from '@/components/compact-empty-state';
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
+import useCurrentEffect from "@/hooks/useCurrentEffect";
 import {
   Button,
   Drawer,
@@ -74,7 +76,7 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
     null,
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!pageId) {
       setPage(null);
       setSources([]);
@@ -82,7 +84,6 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
       return;
     }
 
-    let active = true;
     setLoading(true);
     setDrawerRelated(null);
 
@@ -100,7 +101,7 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
       fetchGraph(kbId).catch(() => ({ nodes: [], edges: [] })),
     ])
       .then(([pageDetail, sourceResult, graph]) => {
-        if (!active) return;
+        if (!isCurrent()) return;
         setPage(pageDetail);
         setSources(sourceResult.sources || []);
 
@@ -113,11 +114,7 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
           if (!title) continue;
           const hit = titleIndex.get(title.toLowerCase());
           if (hit && hit.id !== pageId) {
-            relatedMap.set(hit.id, {
-              id: hit.id,
-              title: hit.title,
-              page_type: hit.page_type,
-            });
+            relatedMap.set(hit.id, copyFields(hit, ['id', 'title', 'page_type']));
           }
         }
 
@@ -143,16 +140,8 @@ const WikiPageReadingPane: React.FC<WikiPageReadingPaneProps> = ({
 
         setRelated(Array.from(relatedMap.values()));
       })
-      .catch(() => {
-        if (active) message.error(t("common.error"));
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-
-    return () => {
-      active = false;
-    };
+      .catch(guard(() => { message.error(t("common.error")); }))
+      .finally(guard(() => { setLoading(false); }));
     // treePages 仅用于解析标题索引；以 pageId/kbId 为刷新主因，避免列表引用抖动反复请求。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [kbId, pageId]);

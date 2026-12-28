@@ -8,21 +8,17 @@ from typing import Any
 from django.http import HttpRequest, HttpResponse, JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.web_utils import json_failure
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel
+from apps.opspilot.services.skill_channel_config_aliases import fill_channel_config_aliases
 from apps.opspilot.services.dingtalk_chat_flow_utils import DingTalkChatFlowUtils
 
 REQUIRED_DINGTALK_CONFIG_KEYS = ("client_id", "client_secret")
 
 
 def normalize_dingtalk_channel_config(config: dict[str, Any] | None) -> dict[str, Any]:
-    config = dict(config or {})
-    out = dict(config)
-    if not out.get("client_id") and config.get("appKey"):
-        out["client_id"] = config["appKey"]
-    if not out.get("client_secret") and config.get("appSecret"):
-        out["client_secret"] = config["appSecret"]
-    return out
+    return fill_channel_config_aliases(config, {"client_id": ("appKey",), "client_secret": ("appSecret",)})
 
 
 def validate_dingtalk_channel_config(config: dict[str, Any]) -> list[str]:
@@ -46,7 +42,7 @@ class SkillChannelDingtalkUtils(DingTalkChatFlowUtils):
         if not channel or not channel.enabled:
             if request.method == "GET":
                 return HttpResponse("fail", status=403)
-            return JsonResponse({"result": False, "message": "渠道不存在或已下线"}, status=403)
+            return json_failure("渠道不存在或已下线", status=403)
 
         config = normalize_dingtalk_channel_config(channel.channel_config)
         missing = validate_dingtalk_channel_config(config)

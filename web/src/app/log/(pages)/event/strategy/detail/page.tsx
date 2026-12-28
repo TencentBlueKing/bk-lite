@@ -1,5 +1,6 @@
 'use client';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Button, Form, message, Steps, Tag } from 'antd';
 import useApiClient from '@/utils/request';
 import useLogEventApi from '@/app/log/api/event';
@@ -149,7 +150,7 @@ const StrategyOperation = () => {
   }, [canInitializeForm, isEdit, formData, channelList, lockedAlertType]);
 
   // 通知人候选按策略所属组织渲染；邮件渠道在组织变更后自动剔除越界已选通知人
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const applyPrunedNoticeUsers = (
       pruned: Array<string | number>
     ) => {
@@ -239,10 +240,8 @@ const StrategyOperation = () => {
       return;
     }
 
-    let cancelled = false;
     getAllUsers(orgIds)
-      .then((users) => {
-        if (cancelled) return;
+      .then(guard((users) => {
         const list = Array.isArray(users) ? users : [];
         setNoticeUserList(list);
         setNoticeUserLoadKey(organizationKey);
@@ -251,14 +250,10 @@ const StrategyOperation = () => {
           maybePruneNoticeUsers(current, list);
         }
         applyPrunedHandlers(form.getFieldValue('handlers') || [], list);
-      })
+      }))
       .catch(() => {
         // 拉取失败时不改动已选通知人，避免误清空
       });
-
-    return () => {
-      cancelled = true;
-    };
   }, [organizationKey, form, channelList]);
 
   // dealDetail 可能再次用详情里的 notice_users 覆盖表单，候选就绪后需再裁一次

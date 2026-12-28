@@ -33,11 +33,12 @@ from apps.alerts.utils.permission_scope import (
     get_current_team_from_request,
 )
 from apps.alerts.views.itsm import ItsmExecutionMixin, ItsmRuleMixin, error_response
+from apps.alerts.views.rule_audit import AuditedRuleViewSet
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import alert_logger as logger
-from apps.job_mgmt.utils.callback_signer import verify_callback_signature
+from apps.core.utils.drf_response import drf_detail
+from apps.rpc.job_callback import verify_callback_signature
 from apps.rpc.job_mgmt import JobMgmt
-from config.drf.viewsets import ModelViewSet
 
 
 def verify_job_signature(request) -> bool:
@@ -105,9 +106,10 @@ class ActionCallbackView(APIView):
         return Response({"result": True})
 
 
-class ActionRuleViewSet(ItsmRuleMixin, ModelViewSet):
+class ActionRuleViewSet(ItsmRuleMixin, AuditedRuleViewSet):
     """告警处理动作规则 CRUD 视图集。"""
 
+    rule_label = "告警处理动作规则"
     queryset = ActionRule.objects.all().order_by("-id")
     serializer_class = ActionRuleSerializer
 
@@ -135,34 +137,13 @@ class ActionRuleViewSet(ItsmRuleMixin, ModelViewSet):
     @HasPermission("action_rule-Add")
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        log_data = {
-            "action": LogAction.ADD,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警处理动作规则-创建",
-            "target_id": serializer.data["id"],
-            "overview": f"创建告警处理动作规则[{serializer.data['name']}]",
-        }
-        record_operator_log(**log_data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+        return self._create_rule(request, request.data)
 
     @HasPermission("action_rule-Edit")
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.MODIFY,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警处理动作规则-修改",
-            "target_id": instance.id,
-            "overview": f"修改告警处理动作规则[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.MODIFY, instance.id, instance.name)
         return super().update(request, *args, **kwargs)
 
     @HasPermission("action_rule-Edit")
@@ -174,15 +155,7 @@ class ActionRuleViewSet(ItsmRuleMixin, ModelViewSet):
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.DELETE,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警处理动作规则-删除",
-            "target_id": instance.id,
-            "overview": f"删除告警处理动作规则[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.DELETE, instance.id, instance.name)
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
@@ -220,16 +193,13 @@ class ActionExecutionViewSet(ItsmExecutionMixin, viewsets.ReadOnlyModelViewSet):
     def manual_trigger(self, request):
         client_key = request.headers.get("Idempotency-Key", "").strip()
         if not client_key or len(client_key) > 128:
-            return Response(
-                {"detail": alerts_message(request, "error.idempotency_key_required")},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_detail(alerts_message(request, "error.idempotency_key_required"), status=status.HTTP_400_BAD_REQUEST)
 
         authorized_group_ids = get_authorized_group_ids(request)
         alert = apply_team_scope_with_group_ids(Alert.objects.all(), authorized_group_ids).filter(alert_id=request.data.get("alert_id")).first()
         rule = ActionRule.objects.filter(id=request.data.get("rule_id")).first()
         if not alert or not rule:
-            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(alerts_message(request, "error.alert_or_rule_inaccessible"), status=status.HTTP_400_BAD_REQUEST)
 
         authorized_teams = {str(team_id) for team_id in authorized_group_ids}
         alert_teams = {str(team_id) for team_id in (alert.team or [])}
@@ -237,10 +207,10 @@ class ActionExecutionViewSet(ItsmExecutionMixin, viewsets.ReadOnlyModelViewSet):
         rule_out_of_scope = rule_teams and not (rule_teams & authorized_teams)
         rule_incompatible_with_alert = alert_teams and rule_teams and not (alert_teams & rule_teams)
         if rule_out_of_scope or rule_incompatible_with_alert:
-            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(alerts_message(request, "error.alert_or_rule_inaccessible"), status=status.HTTP_400_BAD_REQUEST)
 
         if not rule.is_active:
-            return Response({"detail": alerts_message(request, "error.alert_or_rule_inaccessible")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(alerts_message(request, "error.alert_or_rule_inaccessible"), status=status.HTTP_400_BAD_REQUEST)
 
         if rule.action_type == "itsm":
             try:
@@ -253,7 +223,7 @@ class ActionExecutionViewSet(ItsmExecutionMixin, viewsets.ReadOnlyModelViewSet):
             )
 
         if alert.status not in AlertStatus.ACTIVATE_STATUS:
-            return Response({"detail": alerts_message(request, "error.alert_closed_no_action")}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(alerts_message(request, "error.alert_closed_no_action"), status=status.HTTP_400_BAD_REQUEST)
 
         try:
             param_overrides = validate_manual_param_overrides(
@@ -261,7 +231,7 @@ class ActionExecutionViewSet(ItsmExecutionMixin, viewsets.ReadOnlyModelViewSet):
                 request.data.get("param_overrides"),
             )
         except ConfigError as exc:
-            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_detail(str(exc), status=status.HTTP_400_BAD_REQUEST)
 
         operator = getattr(request.user, "username", None) or "anonymous"
         key_digest = hashlib.sha256(client_key.encode("utf-8")).hexdigest()

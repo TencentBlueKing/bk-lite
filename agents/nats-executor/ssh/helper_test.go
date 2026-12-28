@@ -163,10 +163,10 @@ func TestSSHHelperPredicatesAndTimeoutBudgets(t *testing.T) {
 }
 
 func TestDecodeIncomingMessageRejectsMalformedPayloads(t *testing.T) {
-	if msg, ok := decodeIncomingMessage([]byte(`{"kwargs":{}}`)); ok || msg != nil {
+	if msg, ok := utils.DecodeIncomingMessage([]byte(`{"kwargs":{}}`)); ok || msg != nil {
 		t.Fatalf("expected missing args payload to be rejected, got ok=%v msg=%+v", ok, msg)
 	}
-	if msg, ok := decodeIncomingMessage([]byte(`{"args":[`)); ok || msg != nil {
+	if msg, ok := utils.DecodeIncomingMessage([]byte(`{"args":[`)); ok || msg != nil {
 		t.Fatalf("expected malformed json payload to be rejected, got ok=%v msg=%+v", ok, msg)
 	}
 }

@@ -464,6 +464,38 @@ def test_parent_timeout_recovers_existing_capturing_snapshot(config):
     assert snapshot.rows.count() == 0
 
 
+@pytest.mark.parametrize("changed", ["deadline", "execution", "capture_token"])
+def test_snapshot_commit_rechecks_ownership_after_building_rows(config, mocker, changed):
+    task = _collect_task(7)
+    with patch.object(CollectModelService, "exec_task", side_effect=lambda task, operator: _accept_with_execution(task, "child-7")):
+        run = NodeMgmtSyncService.execute_collect()
+    CollectModels.objects.filter(pk=task.pk).update(
+        exec_status=CollectRunStatusType.SUCCESS,
+        format_data={"__raw_data__": [{"__name__": "host_info_gauge", "ip": "10.10.24.11"}]},
+    )
+    build_rows = NodeMgmtSyncService._snapshot_row_payloads
+
+    def replace_owner(**kwargs):
+        result = build_rows(**kwargs)
+        assert result[0]
+        if changed == "deadline":
+            NodeMgmtSyncRun.objects.filter(pk=run.pk).update(deadline_at=timezone.now() - timedelta(seconds=1))
+        elif changed == "execution":
+            CollectModels.objects.filter(pk=task.pk).update(task_id="new-child")
+        else:
+            run.region_snapshots.update(capture_token="other-worker")
+        return result
+
+    mocker.patch.object(NodeMgmtSyncService, "_snapshot_row_payloads", side_effect=replace_owner)
+    refreshed = NodeMgmtSyncService.refresh_collect_run(run.pk)
+
+    assert refreshed.status == NodeMgmtSyncRun.STATUS_SUBMITTED
+    assert refreshed.region_states.get().status == NodeMgmtSyncRun.STATUS_SUBMITTED
+    snapshot = refreshed.region_snapshots.get()
+    assert snapshot.capture_status == NodeMgmtSyncRegionSnapshot.CAPTURE_CAPTURING
+    assert not snapshot.rows.exists()
+
+
 def test_active_capture_lease_is_fenced_then_reclaimed_after_expiry(config):
     _successful_sync(config)
     collect_task = _collect_task(7)
@@ -1082,6 +1114,7 @@ def test_region_and_parent_terminal_cas_rejects_reverse_worker_result(config):
 
 @pytest.mark.live_collect_source
 def test_collect_refresh_writes_claimed_hosts_and_skips_missing_inventory(config, mocker):
+    mocker.patch.object(NodeMgmtSyncService, "_cloud_region_zone_map", return_value={7: "华东"})
     sidecar_id = "a" * 32
     existing = {
         ("10.0.0.7", 7): {

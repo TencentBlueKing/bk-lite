@@ -109,8 +109,6 @@ const VendorModal: React.FC<VendorModalProps> = ({
       return () => {
         cancelled = true;
       };
-
-      return;
     }
 
     const defaultVendor = VENDOR_OPTIONS[0];

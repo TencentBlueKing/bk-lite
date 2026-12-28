@@ -85,7 +85,7 @@ describe('mysql overview replication KPI', () => {
     const card = replicationKpi(replicaMap(5));
     expect(card.value).toBe('5 秒');
     expect(card.subtitle).toBe('IO 运行中 · SQL 运行中');
-    expect(card.tone).toBe(HOST_THRESHOLD_COLOR.ok);
+    expect(card.tone).toBeUndefined();
     expect(card.alertLevel).toBeUndefined();
     expect(card.clickable).toBe(true);
   });
@@ -243,18 +243,23 @@ describe('mysql slow query KPI', () => {
 });
 
 describe('mysql replication empty copy', () => {
-  it('uses unconfigured and partial copy instead of one empty sentence', () => {
+  it('distinguishes unconfigured, uncollected, primary and partial replication data', () => {
     expect(readMysqlReplicationGap({})).toBe('unconfigured');
     expect(readMysqlReplicationGap({
       mysql_slaves_connected: gauge('mysql_slaves_connected', 0),
       mysql_variables_log_bin: gauge('mysql_variables_log_bin', 1)
     })).toBe('unconfigured');
     expect(text('replicationUnconfigured')).toBe('当前未配置复制');
-    expect(text('replicationUnconfiguredHint')).toBe('单机写入源；配置从库后将显示下游与位点');
+    expect(text('replicationUnconfiguredHint')).toBe('单机写入源，无主从复制指标。');
 
     expect(readMysqlReplicationGap({
       mysql_variables_read_only: gauge('mysql_variables_read_only', 1)
-    })).toBe('partial');
+    })).toBe('not_collected');
+    expect(text('replicationNotCollectedTitle')).toBe('复制状态未采集');
+    expect(readMysqlReplicationGap({
+      mysql_variables_log_slave_updates: gauge('mysql_variables_log_slave_updates', 1)
+    })).toBe('primary_no_slaves');
+    expect(text('replicationPrimaryNoSlavesTitle')).toBe('主库 · 暂无下游采点');
     expect(readMysqlReplicationGap({
       mysql_replication_source_log_pos: gauge('mysql_replication_source_log_pos', 80)
     })).toBe('partial');

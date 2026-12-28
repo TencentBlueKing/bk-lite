@@ -343,3 +343,17 @@ def test_disabled_collect_uses_latest_sync_result_without_reenabling_switch():
     assert payload["run"]["id"] == sync_run.pk
     assert payload["message"]["add"] == 1
     assert payload["detail"]["raw_data"]["count"] == 1
+
+
+def test_unexecuted_collect_keeps_known_hosts_when_no_result_is_available():
+    config = _config()
+    NodeMgmtSyncRun.objects.create(task=config, run_type=NodeMgmtSyncRun.RUN_TYPE_COLLECT, status=NodeMgmtSyncRun.STATUS_RUNNING)
+    _collect_task(1, instances=[{"id": "host-1", "name": "host-1", "ip": "10.0.0.1"}], exec_status=CollectRunStatusType.NOT_START)
+
+    payload = NodeMgmtSyncService.get_display_payload()
+
+    assert payload["task"]["id"] == config.pk
+    assert payload["display_source"] == NodeMgmtSyncService.DISPLAY_SOURCE_COLLECT
+    assert payload["run"]["status"] == "unexecuted"
+    assert payload["detail"]["raw_data"]["count"] == 1
+    assert payload["message"]["raw_host"] == payload["summary"]["raw_retained"] == 1

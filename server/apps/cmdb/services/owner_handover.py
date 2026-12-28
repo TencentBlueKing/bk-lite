@@ -31,6 +31,7 @@ from apps.cmdb.services.owner_handover_access import (
 )
 from apps.cmdb.services.owner_handover_run import HandoverRun
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.system_mgmt.models.user import EmploymentStatus
 
 __all__ = [
@@ -283,14 +284,7 @@ class OwnerHandoverService(HandoverRun):
         total = queryset.count()
         start = (page - 1) * page_size
         items = [
-            {
-                "model_id": row.model_id,
-                "model_name": row.model_name,
-                "inst_uuid": row.inst_uuid,
-                "inst_name": row.inst_name,
-                "reason_code": row.reason_code,
-                "message": row.message,
-            }
+            pick_attrs(row, "model_id", "model_name", "inst_uuid", "inst_name", "reason_code", "message")
             for row in queryset[start : start + page_size]
         ]
         return {"count": total, "page": page, "page_size": page_size, "items": items}
@@ -510,19 +504,10 @@ class OwnerHandoverService(HandoverRun):
     def _task_payload(self, task):
         return {
             "id": str(task.id),
-            "status": task.status,
-            "from_user_id": task.from_user_id,
-            "to_user_id": task.to_user_id,
-            "from_label": task.from_label,
-            "to_label": task.to_label,
-            "attr_id": task.attr_id,
-            "attr_name": task.attr_name,
-            "model_ids": task.model_ids,
-            "total_count": task.total_count,
-            "success_count": task.success_count,
-            "skipped_count": task.skipped_count,
-            "failed_count": task.failed_count,
-            "message": task.message,
+            **pick_attrs(
+                task, "status", "from_user_id", "to_user_id", "from_label", "to_label", "attr_id", "attr_name", "model_ids",
+                "total_count", "success_count", "skipped_count", "failed_count", "message",
+            ),
         }
 
     def _history_item(self, task):

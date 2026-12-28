@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { Button, Form, Input, Select, Skeleton, Switch, message } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import Password from '@/components/password';
 import GroupTreeSelect from '@/components/group-tree-select';
@@ -142,18 +143,14 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
 
       <Form form={form} layout="vertical">
         <div className="grid grid-cols-1 gap-x-4 xl:grid-cols-2">
-          <Form.Item
-            name="name"
-            label={t('common.name')}
-            rules={[{ required: true, message: t('provider.vendor.nameRequired') }]}
-          >
+          <Form.Item name="name" label={t('common.name')} rules={required(t('provider.vendor.nameRequired'))}>
             <Input placeholder={t('provider.vendor.namePlaceholder')} />
           </Form.Item>
 
           <Form.Item
             name="vendor_type"
             label={t('provider.vendor.typeLabel')}
-            rules={[{ required: true, message: t('provider.vendor.vendorTypeRequired') }]}
+            rules={required(t('provider.vendor.vendorTypeRequired'))}
           >
             <Select options={VENDOR_OPTIONS.map((option) => ({ label: vendorDisplayName(option.value, t), value: option.value }))} />
           </Form.Item>
@@ -162,7 +159,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
         <Form.Item
           name="api_base"
           label={t('provider.vendor.apiBase')}
-          rules={[{ required: true, message: t('provider.vendor.apiBaseRequired') }]}
+          rules={required(t('provider.vendor.apiBaseRequired'))}
         >
           <Input placeholder={t('provider.vendor.apiBasePlaceholder')} />
         </Form.Item>
@@ -201,11 +198,7 @@ const VendorBasicInfo: React.FC<VendorBasicInfoProps> = ({ vendorId, onUpdated }
           <Switch size="small" />
         </Form.Item>
 
-        <Form.Item
-          name="team"
-          label={t('common.organization')}
-          rules={[{ required: true, message: t('provider.vendor.groupRequired') }]}
-        >
+        <Form.Item name="team" label={t('common.organization')} rules={required(t('provider.vendor.groupRequired'))}>
           <GroupTreeSelect
             value={form.getFieldValue('team') || []}
             onChange={(value) => form.setFieldValue('team', value)}

@@ -2,15 +2,17 @@
 
 from __future__ import annotations
 
-import inspect
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pydantic.root_model  # noqa
 import pytest
 
 from apps.mlops.tasks import image_classification as image_task
+from apps.mlops.tasks import image_publication
 from apps.mlops.tasks import object_detection as object_task
 from apps.mlops.utils.zip_extract_budget import (
     ZIP_EXTRACT_CHUNK_SIZE,
@@ -180,10 +182,34 @@ def test_path_escape_is_rejected(tmp_path):
     assert not (tmp_path / "escape.txt").exists()
 
 
-def test_publish_tasks_no_longer_call_extractall():
-    image_src = inspect.getsource(image_task.publish_dataset_release_async)
-    object_src = inspect.getsource(object_task.publish_dataset_release_async)
-    assert "extractall" not in image_src
-    assert "extractall" not in object_src
-    assert "extract_zip_with_budget" in image_src
-    assert "extract_zip_with_budget" in object_src
+@pytest.mark.parametrize("module", [image_task, object_task])
+def test_publish_enforces_one_budget_across_splits(module, monkeypatch, tmp_path):
+    monkeypatch.setenv("MLOPS_DATASET_ZIP_BUDGET_MODE", "enforce")
+    monkeypatch.setenv("MLOPS_DATASET_ZIP_MAX_MEMBERS", "1")
+    monkeypatch.setenv("MLOPS_DATASET_RELEASE_EXECUTION_MODE", "shadow")
+    source = tmp_path / "source.zip"
+    _write_zip(source, {"cat.jpg": b"sample"})
+    file = SimpleNamespace(name="source.zip", open=Mock(side_effect=source.open))
+    labels = {"cat.jpg": "cat" if module is image_task else []}
+    data = SimpleNamespace(train_data=file, name="train", metadata={"classes": ["cat"], "labels": labels})
+    _, train_model = module._load_models()
+    monkeypatch.setattr(train_model.objects, "get", Mock(return_value=data))
+    release = SimpleNamespace(dataset=SimpleNamespace(name="sample"), version="v1")
+    claim = SimpleNamespace(acquired=True, release=release, owner_token=None)
+    monkeypatch.setattr(image_publication, "claim_dataset_release", Mock(return_value=claim))
+    monkeypatch.setattr(image_publication, "prepare_claim_storage", Mock(return_value=object()))
+    mark = Mock()
+    upload = Mock()
+    extractall = Mock(side_effect=AssertionError("unbounded extraction"))
+    monkeypatch.setattr(image_publication, "mark_release_as_failed", mark)
+    monkeypatch.setattr(image_publication, "save_dataset_release_object", upload)
+    monkeypatch.setattr(zipfile.ZipFile, "extractall", extractall)
+
+    result = module.publish_dataset_release_async.run(11, 1, 2, 3)
+
+    assert result["result"] is False
+    assert "kind=members actual=2 limit=1" in result["error"]
+    assert file.open.call_count == 2
+    assert mark.call_args.args[2] == result["error"]
+    upload.assert_not_called()
+    extractall.assert_not_called()

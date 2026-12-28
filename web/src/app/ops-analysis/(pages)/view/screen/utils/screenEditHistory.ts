@@ -67,9 +67,10 @@ interface HistoryEntry {
 }
 
 interface HistoryStore {
-  past: HistoryEntry[];
-  future: HistoryEntry[];
-  openField: { itemId: string | null; fieldKey: string } | null;
+  readonly entries: readonly HistoryEntry[];
+  // cursor 之前已生效，之后可重做。撤销、重做只移动游标。
+  readonly cursor: number;
+  readonly fieldOpen: boolean;
 }
 
 const stores = new WeakMap<ScreenEditSession, HistoryStore>();
@@ -88,9 +89,6 @@ const cloneDocument = (document: ScreenEditDocument): ScreenEditDocument => {
   viewSets.filters = filters;
   return { filters, viewSets };
 };
-
-const sameDocument = (left: ScreenEditDocument, right: ScreenEditDocument) =>
-  JSON.stringify(cloneDocument(left)) === JSON.stringify(cloneDocument(right));
 
 const itemExists = (document: ScreenEditDocument, itemId: string | null) =>
   Boolean(itemId && document.viewSets.items.some((item) => item.id === itemId));
@@ -125,8 +123,8 @@ const present = (
   const session: ScreenEditSession = {
     document,
     inspector,
-    canUndo: store.past.length > 0,
-    canRedo: store.future.length > 0,
+    canUndo: store.cursor > 0,
+    canRedo: store.cursor < store.entries.length,
   };
   stores.set(session, store);
   return session;
@@ -137,11 +135,7 @@ const readStore = (session: ScreenEditSession): HistoryStore => {
   if (!store) {
     throw new Error('Screen edit session is missing its history');
   }
-  return {
-    past: store.past,
-    future: store.future,
-    openField: store.openField,
-  };
+  return store;
 };
 
 export const createScreenEditSession = (
@@ -149,7 +143,7 @@ export const createScreenEditSession = (
   inspector?: Partial<ScreenEditInspector>,
 ): ScreenEditSession =>
   present(
-    { past: [], future: [], openField: null },
+    { entries: [], cursor: 0, fieldOpen: false },
     cloneDocument(document),
     { ...emptyInspector(), ...inspector },
   );
@@ -167,12 +161,9 @@ export const screenInspectorAfterReplace = (
 
 export const closeScreenFieldEdit = (session: ScreenEditSession): ScreenEditSession => {
   const store = readStore(session);
-  if (!store.openField) return session;
-  return present(
-    { ...store, openField: null },
-    session.document,
-    session.inspector,
-  );
+  return store.fieldOpen
+    ? present({ ...store, fieldOpen: false }, session.document, session.inspector)
+    : session;
 };
 
 export const commitScreenEdit = (
@@ -180,48 +171,25 @@ export const commitScreenEdit = (
   commit: ScreenEditCommit,
 ): ScreenEditSession => {
   const nextDocument = cloneDocument(commit.document);
-  if (sameDocument(session.document, nextDocument)) return session;
+  if (JSON.stringify(cloneDocument(session.document)) === JSON.stringify(nextDocument)) return session;
 
-  const store = readStore(session);
+  const { entries, cursor, fieldOpen } = readStore(session);
   const itemId = commit.itemId ?? null;
   const fieldKey = commit.fieldKey ?? null;
-  const sameOpenField = Boolean(
-    fieldKey
-    && store.openField
-    && store.openField.fieldKey === fieldKey
-    && store.openField.itemId === itemId
-    && store.past.length > 0,
-  );
+  const previous = entries[cursor - 1];
+  const merge = fieldOpen && previous?.fieldKey === fieldKey && previous.itemId === itemId;
 
-  if (sameOpenField) {
-    const past = store.past.slice();
-    const tip = past[past.length - 1];
-    past[past.length - 1] = { ...tip, after: nextDocument };
-    return present(
-      { past, future: [], openField: store.openField },
-      nextDocument,
-      session.inspector,
-    );
-  }
-
-  const past = [
-    ...store.past,
-    {
-      before: session.document,
-      after: nextDocument,
-      itemId,
-      fieldKey,
-    },
-  ];
-  const trimmed = past.length > SCREEN_EDIT_HISTORY_LIMIT
-    ? past.slice(past.length - SCREEN_EDIT_HISTORY_LIMIT)
-    : past;
+  // 续写同一字段保留首次编辑前的快照。撤销后新编辑会丢弃原来的重做分支。
+  const next = entries.slice(0, merge ? cursor - 1 : cursor);
+  next.push({
+    before: merge ? previous.before : session.document,
+    after: nextDocument,
+    itemId,
+    fieldKey,
+  });
+  if (next.length > SCREEN_EDIT_HISTORY_LIMIT) next.shift();
   return present(
-    {
-      past: trimmed,
-      future: [],
-      openField: fieldKey ? { itemId, fieldKey } : null,
-    },
+    { entries: next, cursor: next.length, fieldOpen: Boolean(fieldKey) },
     nextDocument,
     session.inspector,
   );
@@ -229,26 +197,18 @@ export const commitScreenEdit = (
 
 const moveHistory = (
   session: ScreenEditSession,
-  direction: 'undo' | 'redo',
+  direction: ScreenHistoryAction,
 ): ScreenEditSession => {
-  const store = readStore(session);
-  if (direction === 'undo') {
-    const entry = store.past[store.past.length - 1];
-    if (!entry) return session;
-    const past = store.past.slice(0, -1);
-    return present(
-      { past, future: [...store.future, entry], openField: null },
-      entry.before,
-      inspectorAfterStep(entry.itemId, entry.before, session.inspector),
-    );
-  }
-  const entry = store.future[store.future.length - 1];
+  const { entries, cursor } = readStore(session);
+  const undo = direction === 'undo';
+  const entry = entries[undo ? cursor - 1 : cursor];
   if (!entry) return session;
-  const future = store.future.slice(0, -1);
+
+  const document = undo ? entry.before : entry.after;
   return present(
-    { past: [...store.past, entry], future, openField: null },
-    entry.after,
-    inspectorAfterStep(entry.itemId, entry.after, session.inspector),
+    { entries, cursor: undo ? cursor - 1 : cursor + 1, fieldOpen: false },
+    document,
+    inspectorAfterStep(entry.itemId, document, session.inspector),
   );
 };
 
@@ -305,16 +265,7 @@ export const screenItemFieldKey = (
   }
   if (changed.length !== 1) return null;
   const key = changed[0];
-  if (
-    key === 'content'
-    || key === 'interaction'
-    || key === 'x'
-    || key === 'y'
-    || key === 'w'
-    || key === 'h'
-  ) {
-    return key;
-  }
+  if (key === 'content' || key === 'interaction' || isGeometryField(key)) return key;
   if (key === 'textStyle' && (isScreenTextItem(before) || isScreenTitleFrameItem(before))) {
     const previous = (before as ScreenTextItem).textStyle;
     const next = (after as ScreenTextItem).textStyle;
@@ -357,12 +308,6 @@ export const screenViewportFieldKey = (
 
 export type ScreenHistoryAction = 'undo' | 'redo';
 
-const applyHistoryAction = (
-  session: ScreenEditSession,
-  action: ScreenHistoryAction,
-): ScreenEditSession =>
-  (action === 'undo' ? undoScreenEdit(session) : redoScreenEdit(session));
-
 export const requestScreenHistory = (
   session: ScreenEditSession,
   action: ScreenHistoryAction,
@@ -376,11 +321,11 @@ export const requestScreenHistory = (
   return {
     needsConfirm: false,
     applied: true,
-    session: applyHistoryAction(session, action),
+    session: moveHistory(session, action),
   };
 };
 
-export const confirmScreenHistory = applyHistoryAction;
+export const confirmScreenHistory = moveHistory;
 
 export const screenHistoryShortcut = (
   event: {

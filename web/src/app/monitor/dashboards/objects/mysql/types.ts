@@ -1,11 +1,8 @@
-import { ChartData } from '@/app/monitor/types';
-import { BaseMetricConfig } from '../../shared/types';
+import type { GroupedMetricConfig, GroupedMetricSeries } from '../../shared/types';
 
 export type { MetricUnit, TrendLegendItem } from '../../shared/types';
 
-export interface MysqlMetricConfig extends BaseMetricConfig {
-  groupId?: number | string;
-}
+export type MysqlMetricConfig = GroupedMetricConfig;
 
 export interface MetricOriginMeta {
   kind: 'raw' | 'derived';
@@ -13,10 +10,7 @@ export interface MetricOriginMeta {
   queryHint: string;
 }
 
-export interface MetricSeries extends MysqlMetricConfig {
-  viewData: ChartData[];
-  loadState: 'success' | 'error';
-}
+export type MetricSeries = GroupedMetricSeries;
 
 export interface MetricSection {
   key: string;

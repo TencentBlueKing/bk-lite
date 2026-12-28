@@ -15,6 +15,7 @@ from apps.cmdb.collection.collect_plugin.topology.models import (
     NormalizedDevice,
     NormalizedPort,
 )
+from apps.core.utils.projection import pick_optional_items
 
 LLDP_PORT_SUBTYPE_INTERFACE_ALIAS = "1"
 LLDP_PORT_SUBTYPE_PORT_COMPONENT = "2"
@@ -199,11 +200,7 @@ def build_unresolved_neighbor_entry(
 
 def summarize_supporting_candidate(candidate: dict[str, Any], disposition: str, winner_link_id: str) -> dict[str, Any]:
     return {
-        "relationship_id": candidate.get("relationship_id"),
-        "relationship_type": candidate.get("relationship_type"),
-        "evidence_source": candidate.get("evidence_source"),
-        "confidence": candidate.get("confidence"),
-        "status": candidate.get("status"),
+        **pick_optional_items(candidate, "relationship_id", "relationship_type", "evidence_source", "confidence", "status"),
         "remote_device_name": candidate.get("remote_device_name"),
         "remote_port_name": candidate.get("remote_port_name"),
         "vlan": candidate.get("vlan"),
@@ -966,11 +963,7 @@ def infer_topology(normalized: dict[str, Any]) -> dict[str, Any]:
                 provenance=[
                     {
                         "type": "neighbor",
-                        "evidence_key": entry.get("evidence_key"),
-                        "protocol": entry.get("protocol"),
-                        "remote_port_subtype": entry.get("remote_port_subtype"),
-                        "remote_port_value": entry.get("remote_port_value"),
-                        "remote_address": entry.get("remote_address"),
+                        **pick_optional_items(entry, "evidence_key", "protocol", "remote_port_subtype", "remote_port_value", "remote_address"),
                         "resolution_state": entry.get("resolution_state"),
                     }
                 ],
@@ -1034,10 +1027,7 @@ def infer_topology(normalized: dict[str, Any]) -> dict[str, Any]:
                 provenance=[
                     {
                         "type": "fdb",
-                        "evidence_key": entry.get("evidence_key"),
-                        "mac": entry.get("mac"),
-                        "status": entry.get("status"),
-                        "vlan": entry.get("vlan"),
+                        **pick_optional_items(entry, "evidence_key", "mac", "status", "vlan"),
                         "signals": vlan_signals,
                     }
                 ],
@@ -1500,10 +1490,7 @@ def reconcile_topology(  # noqa: C901
                 "model_id": item.get("model_id", "interface"),
                 "asst_id": item.get("asst_id", "connect"),
                 "model_asst_id": item.get("model_asst_id", "interface_connect_interface"),
-                "relationship_type": item.get("relationship_type"),
-                "evidence_source": item.get("evidence_source"),
-                "confidence": item.get("confidence"),
-                "vlan": item.get("vlan"),
+                **pick_optional_items(item, "relationship_type", "evidence_source", "confidence", "vlan"),
                 "status": item.get("status", "current"),
             }
         )

@@ -1,7 +1,7 @@
 import React from 'react';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { Form } from 'antd';
+import { Form, type FormInstance } from 'antd';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import zh from '@/app/monitor/locales/zh.json';
@@ -382,6 +382,33 @@ describe('策略字段提示', () => {
     const metricField = screen.getAllByRole('combobox')[0].closest('.ant-select');
     expect(metricField?.textContent || '').toContain('单点成功率（%）');
     expect(metricField?.textContent || '').not.toContain('http_node_success_rate');
+  });
+
+  it('仅选告警中心时隐藏通知人，切回邮件时重新带入处理人', async () => {
+    const user = userEvent.setup();
+    const ref = React.createRef<FormInstance>();
+    const { container } = render(
+      <Form ref={ref} initialValues={{ notice: true, notice_type_ids: [1], handlers: ['u1'] }}>
+        <NotificationForm
+          channelList={[
+            { id: 1, channel_type: 'email', name: '运维邮箱' },
+            { id: 2, channel_type: 'nats', name: '告警中心通道' },
+            { id: 3, channel_type: 'custom_local', name: '自定义渠道' }
+          ]}
+          userList={[{ id: 'u1', username: 'operator' }]}
+          onLinkToSystemManage={() => undefined}
+        />
+      </Form>
+    );
+    expect(await screen.findByText('custom_local')).toBeTruthy();
+    expect(container.querySelector('.icon-jiqiren3')).toBeTruthy();
+    await waitFor(() => expect(ref.current?.getFieldValue('notice_users')).toEqual(['u1']));
+    await user.click(screen.getByText('告警中心通道'));
+    await user.click(screen.getByText('运维邮箱'));
+    expect(screen.queryByText(events.notifier)).toBeNull();
+    expect(ref.current?.getFieldValue('notice_users')).toEqual([]);
+    await user.click(screen.getByText('运维邮箱'));
+    await waitFor(() => expect(ref.current?.getFieldValue('notice_users')).toEqual(['u1']));
   });
 
   it('处理人说明出现在通知配置之外', () => {

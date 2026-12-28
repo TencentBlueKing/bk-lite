@@ -445,3 +445,24 @@ class _PairStore:
     def service_red(self, query):
         self.queries.append(query)
         return self._rows[len(self.queries) - 1]
+
+
+def test_no_traffic_defaults_only_the_aggregate_to_zero():
+    from apps.apm.services.snapshots import ApmEventSnapshotStore
+
+    policy = ApmPolicy(metric_type=ApmPolicy.MetricType.NO_TRAFFIC)
+    red = ServiceRed(None, None, None, None)
+    point = ServiceRedPoint(timezone.now(), None, None, None, None)
+    assert DjangoApmPolicyService._raw_value(policy, red) == Decimal(0)
+    assert DjangoApmPolicyService._series_value(policy, point) is None
+    assert ApmEventSnapshotStore._point_value(policy.metric_type, point) is None
+
+
+def test_snapshot_preserves_fractional_count_while_evaluation_uses_integer():
+    from apps.apm.services.snapshots import ApmEventSnapshotStore
+
+    metric = ApmPolicy.MetricType.ERROR_COUNT
+    policy = ApmPolicy(metric_type=metric)
+    point = DjangoApmPolicyService._mean_point(metric, timezone.now(), Decimal("1.75"))
+    assert DjangoApmPolicyService._series_value(policy, point) == Decimal(1)
+    assert ApmEventSnapshotStore._point_value(metric, point) == 1.75

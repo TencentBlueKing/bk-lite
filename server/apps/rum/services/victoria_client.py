@@ -6,6 +6,8 @@ from typing import Any
 from urllib.parse import urlencode, urljoin, urlparse
 from urllib.request import Request, urlopen
 
+from apps.core.utils.projection import pick_items
+
 
 class VictoriaClient:
     """VictoriaLogs LogsQL HTTP client. Analytics availability does not depend on VictoriaTraces."""
@@ -523,21 +525,9 @@ def _session_row(item: dict) -> dict:
         "sessionId": item["sessionId"],
         "startTime": _fmt_dt(item["startTime"]),
         "endTime": _fmt_dt(item["endTime"]),
-        "entryRoute": item["entryRoute"],
-        "viewCount": item["viewCount"],
-        "errorCount": item["errorCount"],
-        "actionCount": item["actionCount"],
-        "vitalCount": item["vitalCount"],
+        **pick_items(item, "entryRoute", "viewCount", "errorCount", "actionCount", "vitalCount"),
         "eventCount": len(item["eventIds"]),
-        "userAgent": item["userAgent"],
-        "geoCountry": item["geoCountry"],
-        "geoCity": item["geoCity"],
-        "userId": item["userId"],
-        "environment": item["environment"],
-        "release": item["release"],
-        "sdkName": item["sdkName"],
-        "sdkVersion": item["sdkVersion"],
-        "trafficClass": item["trafficClass"],
+        **pick_items(item, "userAgent", "geoCountry", "geoCity", "userId", "environment", "release", "sdkName", "sdkVersion", "trafficClass"),
     }
 
 

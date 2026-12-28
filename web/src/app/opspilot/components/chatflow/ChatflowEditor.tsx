@@ -23,27 +23,8 @@ import ExecuteNodeDrawer from './ExecuteNodeDrawer';
 import styles from './ChatflowEditor.module.scss';
 import type { ChatflowEditorRef, ChatflowEditorProps, ChatflowNode } from './types';
 import { isChatflowNode } from './types';
-import {
-  TimeTriggerNode,
-  NatsTriggerNode,
-  RestfulApiNode,
-  OpenAIApiNode,
-  AgentsNode,
-  AgUiNode,
-  EmbeddedChatNode,
-  HttpRequestNode,
-  IfConditionNode,
-  IntentClassificationNode,
-  NotificationNode,
-  EnterpriseWechatNode,
-  EnterpriseWechatAibotNode,
-  DingtalkNode,
-  WechatOfficialNode,
-  WebChatNode,
-  MobileNode,
-  MemoryReadNode,
-  MemoryWriteNode,
-} from './nodes';
+import { nodeComponents } from './nodes';
+import { isTriggerNodeType } from '@/app/opspilot/constants/chatflow';
 import { useNodeExecution } from './hooks/useNodeExecution';
 import { useNodeDeletion } from './hooks/useNodeDeletion';
 import { useNodeDrop } from './hooks/useNodeDrop';
@@ -278,27 +259,9 @@ const ChatflowEditor = forwardRef<ChatflowEditorRef, ChatflowEditorProps>(({ onS
       return NodeComponentWithProps;
     };
 
-    return {
-      celery: createNodeComponent(TimeTriggerNode),
-      nats: createNodeComponent(NatsTriggerNode),
-      restful: createNodeComponent(RestfulApiNode),
-      openai: createNodeComponent(OpenAIApiNode),
-      agents: createNodeComponent(AgentsNode),
-      agui: createNodeComponent(AgUiNode),
-      embedded_chat: createNodeComponent(EmbeddedChatNode),
-      web_chat: createNodeComponent(WebChatNode),
-      mobile: createNodeComponent(MobileNode),
-      condition: createNodeComponent(IfConditionNode),
-      intent_classification: createNodeComponent(IntentClassificationNode),
-      http: createNodeComponent(HttpRequestNode),
-      notification: createNodeComponent(NotificationNode),
-      enterprise_wechat: createNodeComponent(EnterpriseWechatNode),
-      enterprise_wechat_aibot: createNodeComponent(EnterpriseWechatAibotNode),
-      dingtalk: createNodeComponent(DingtalkNode),
-      wechat_official: createNodeComponent(WechatOfficialNode),
-      memory_read: createNodeComponent(MemoryReadNode),
-      memory_write: createNodeComponent(MemoryWriteNode),
-    };
+    return Object.fromEntries(
+      Object.entries(nodeComponents).map(([type, Component]) => [type, createNodeComponent(Component)]),
+    );
   }, []);
 
   const onInit = useCallback((instance: any) => {
@@ -338,9 +301,8 @@ const ChatflowEditor = forwardRef<ChatflowEditorRef, ChatflowEditorProps>(({ onS
 
           if (targetNodeId && targetNodeId !== sourceNodeId) {
             const targetNodeData = nodes.find(n => n.id === targetNodeId);
-            const noInputTypes = ['celery', 'nats', 'restful', 'openai', 'agui', 'embedded_chat', 'web_chat', 'mobile', 'enterprise_wechat', 'enterprise_wechat_aibot', 'dingtalk', 'wechat_official'];
             const nodeType = targetNodeData?.data?.type as string;
-            const hasInputHandle = nodeType && !noInputTypes.includes(nodeType);
+            const hasInputHandle = nodeType && !isTriggerNodeType(nodeType);
 
             if (hasInputHandle) {
               const newEdge: Connection = {

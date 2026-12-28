@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.enum import SkillChannelChoices
 from apps.opspilot.models import SkillChannel, SkillChannelToolOrganization, SkillConversationMessage
 from apps.opspilot.services.skill_channel_account_association import SkillChannelSenderDenied, resolve_skill_channel_actor
@@ -65,11 +66,7 @@ class _ServerToolActor:
         self.conversation_id = conversation_id
 
     def as_dict(self) -> dict:
-        return {
-            "channel_id": self.channel_id,
-            "user_id": self.user_id,
-            "conversation_id": self.conversation_id,
-        }
+        return pick_attrs(self, "channel_id", "user_id", "conversation_id")
 
 
 def discard_client_tool_actor(params) -> None:

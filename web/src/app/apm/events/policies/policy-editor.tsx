@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { CloseOutlined, DeleteOutlined, PlusOutlined } from '@ant-design/icons';
@@ -1595,7 +1596,7 @@ export default function ApmPolicyEditor({ policyId }: { policyId?: string }) {
     void loadNotificationDirectories();
   }, [form, getPolicy, getServices, isLoading, loadNotificationDirectories, policyId]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const orgIds = organizationKey
       ? organizationKey.split(',').map((item) => Number(item)).filter((item) => Number.isInteger(item) && item > 0)
       : [];
@@ -1611,10 +1612,8 @@ export default function ApmPolicyEditor({ policyId }: { policyId?: string }) {
       }
       return;
     }
-    let cancelled = false;
     void getNotificationRecipients({ organization_ids: orgIds.join(','), limit: 100 })
-      .then((users) => {
-        if (cancelled) return;
+      .then(guard((users) => {
         const list = Array.isArray(users) ? users : [];
         setHandlerUsers((prev) => {
           if (
@@ -1625,22 +1624,18 @@ export default function ApmPolicyEditor({ policyId }: { policyId?: string }) {
           }
           return list;
         });
-      })
+      }))
       .catch(() => {
         // 拉取失败时不改动已选处理人，避免误清空
       });
-    return () => {
-      cancelled = true;
-    };
   }, [form, getNotificationRecipients, organizationKey]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const scope = decodeServiceScope(serviceScope ?? '');
     if (!scope.serviceId || !scope.environment) {
       setAvailableEndpoints([]);
       return;
     }
-    let active = true;
     const endedAt = dayjs();
     void getServiceRed(
       scope.serviceId,
@@ -1648,52 +1643,30 @@ export default function ApmPolicyEditor({ policyId }: { policyId?: string }) {
       endedAt.subtract(1, 'hour').toISOString(),
       endedAt.toISOString(),
     )
-      .then((result) => {
-        if (active) setAvailableEndpoints(result.top_endpoints.map((item) => item.endpoint));
-      })
-      .catch(() => {
-        if (active) setAvailableEndpoints([]);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((result) => {
+        setAvailableEndpoints(result.top_endpoints.map((item) => item.endpoint));
+      }))
+      .catch(guard(() => { setAvailableEndpoints([]); }));
   }, [getServiceRed, serviceScope]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (scopeMode !== 'application' || !getApplications) return undefined;
-    let cancelled = false;
     void getApplications()
-      .then((items) => {
-        if (!cancelled) setApplications(items);
-      })
-      .catch(() => {
-        if (!cancelled) setApplications([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((items) => { setApplications(items); }))
+      .catch(guard(() => { setApplications([]); }));
   }, [getApplications, scopeMode]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (metricType !== 'slo_burn_rate' || !getSlos) return undefined;
-    let cancelled = false;
     void getSlos()
-      .then((items) => {
-        if (!cancelled) setSlos(items);
-      })
-      .catch(() => {
-        if (!cancelled) setSlos([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((items) => { setSlos(items); }))
+      .catch(guard(() => { setSlos([]); }));
   }, [getSlos, metricType]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (targetKind !== 'dependency' || !getServiceClientRollups) return undefined;
     const decoded = decodeServiceScope(serviceScope || '');
     if (!decoded.serviceId || !decoded.environment) return undefined;
-    let cancelled = false;
     const ended = new Date();
     const started = new Date(ended.getTime() - 5 * 60 * 1000);
     void getServiceClientRollups(decoded.serviceId, {
@@ -1701,19 +1674,13 @@ export default function ApmPolicyEditor({ policyId }: { policyId?: string }) {
       started_at: started.toISOString(),
       ended_at: ended.toISOString(),
     })
-      .then((result) => {
-        if (cancelled) return;
+      .then(guard((result) => {
         setDependencyOptions((result.rows || []).map((row) => ({
           value: encodeDependencyKey(row),
           label: `${row.system} ${row.statement}`,
         })));
-      })
-      .catch(() => {
-        if (!cancelled) setDependencyOptions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard(() => { setDependencyOptions([]); }));
   }, [getServiceClientRollups, serviceScope, targetKind]);
 
   const serviceOptions = useMemo(() => {

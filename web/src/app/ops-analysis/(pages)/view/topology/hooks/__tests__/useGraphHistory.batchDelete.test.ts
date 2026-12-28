@@ -62,6 +62,51 @@ describe('topology batch delete undo granularity', () => {
     return { nodeA, nodeB, nodeC, edgeAB };
   };
 
+  it('replays a batch in reverse on undo and in order on redo', async () => {
+    const { result } = mountHistory();
+    const { nodeA } = seedThreeNodesWithEdge();
+    const move = (x: number) => {
+      const before = { position: nodeA.getPosition() };
+      nodeA.setPosition(x, 40);
+      result.current.recordOperation({
+        action: 'move',
+        cellType: 'node',
+        cellId: nodeA.id,
+        data: { before, after: { position: nodeA.getPosition() } },
+      });
+    };
+    act(() => {
+      result.current.finishInitialization();
+      result.current.startBatch();
+      move(100);
+      move(160);
+      result.current.stopBatch();
+    });
+    act(() => result.current.undo());
+    expect(nodeA.getPosition()).toEqual({ x: 40, y: 40 });
+    await waitForUndoRedoUnlock();
+    act(() => result.current.redo());
+    expect(nodeA.getPosition()).toEqual({ x: 160, y: 40 });
+  });
+
+  it('drops the redo branch after a new edit and resets both directions on clear', async () => {
+    const { result } = mountHistory();
+    act(() => {
+      result.current.finishInitialization();
+      graph.addNode({ id: 'first' });
+      graph.addNode({ id: 'second' });
+    });
+    act(() => result.current.undo());
+    expect(result.current.canRedo).toBe(true);
+    await waitForUndoRedoUnlock();
+    act(() => { graph.addNode({ id: 'third' }); });
+    expect(cellIds(graph).nodes).toEqual(['first', 'third']);
+    expect(result.current.canRedo).toBe(false);
+    act(() => result.current.clearOperationHistory());
+    expect(result.current.canUndo).toBe(false);
+    expect(result.current.canRedo).toBe(false);
+  });
+
   it('restores a 3-node delete and its incident edge with one undo, then removes them again with one redo', async () => {
     const { result } = mountHistory();
     const { nodeA, nodeB, nodeC } = seedThreeNodesWithEdge();

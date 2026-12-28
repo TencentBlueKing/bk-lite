@@ -10,7 +10,7 @@ import {
 } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
 import { PG_PALETTE } from '../config';
-import { PostgresHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   readPostgresReplication,
   type PostgresReplicationLagCard,
@@ -106,7 +106,7 @@ function StatusCard({
         <>
           <div className={`${proChromeClass.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible`}>
             <span className="min-w-0 truncate">{label}</span>
-            <PostgresHint kind={`pg-replication-${cardKey}`} title={label} body={body} />
+            <DatabaseInfoHint kind={`pg-replication-${cardKey}`} title={label} body={body} />
           </div>
           <div className={proChromeClass.kpiValue} style={tone ? { color: tone } : undefined}>
             {text}
@@ -127,7 +127,7 @@ function LagValueCard({ card }: { card: PostgresReplicationLagCard }) {
     >
       <div className={`${proChromeClass.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible`}>
         <span className="min-w-0 truncate">{copy.label}</span>
-        <PostgresHint kind={`pg-replication-lag-${card.key}`} title={copy.label} body={copy.body} />
+        <DatabaseInfoHint kind={`pg-replication-lag-${card.key}`} title={copy.label} body={copy.body} />
       </div>
       <div
         className={proChromeClass.kpiValue}
@@ -149,7 +149,7 @@ function LagChart({ card }: { card: PostgresReplicationLagCard }) {
         data={card.points}
         legends={[{ label: copy.label, color: copy.color }]}
         emptyText={LAG_ABSENT}
-        hintNode={<PostgresHint kind={`pg-replication-lag-chart-${card.key}`} title={copy.label} body={copy.body} />}
+        hintNode={<DatabaseInfoHint kind={`pg-replication-lag-chart-${card.key}`} title={copy.label} body={copy.body} />}
       />
     </div>
   );

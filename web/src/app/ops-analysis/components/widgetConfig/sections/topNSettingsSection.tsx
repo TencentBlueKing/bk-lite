@@ -1,8 +1,6 @@
 import React from 'react';
-import { Form, Select } from 'antd';
 import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
-import { ConfigSectionTitle } from '../configTitles';
-import { ChartRoleLabel, RefreshFieldsButton } from './chartRoleLabel';
+import { DataFieldsTitle, RequiredChartField } from './chartRoleLabel';
 
 interface TopNSettingsSectionProps {
   t: (key: string) => string;
@@ -26,9 +24,6 @@ export const TopNSettingsSection: React.FC<TopNSettingsSectionProps> = ({
   const resolvedSectionTitle =
     sectionTitle !== undefined ? sectionTitle : t('topology.nodeConfig.dataSettings');
   const fieldSelectorDisabled = !selectedDataSource || loadingFields;
-  const placeholder = topNLabelFieldOptions.length === 0
-    ? t('topology.nodeConfig.clickRefreshToGetFields')
-    : t('topology.nodeConfig.selectDisplayField');
 
   return (
     <div>
@@ -40,69 +35,30 @@ export const TopNSettingsSection: React.FC<TopNSettingsSectionProps> = ({
         </div>
       ) : null}
 
-      <ConfigSectionTitle
-        actions={(
-          <RefreshFieldsButton
-            label={t('dashboard.refreshFields')}
-            loading={loadingFields}
-            disabled={!selectedDataSource}
-            onClick={onRefreshFields}
-          />
-        )}
-      >
-        {t('dashboard.dataFields')}
-      </ConfigSectionTitle>
+      <DataFieldsTitle
+        t={t}
+        loading={loadingFields}
+        disabled={!selectedDataSource}
+        onRefresh={onRefreshFields}
+      />
 
       <div>
-        <Form.Item
-          label={(
-            <ChartRoleLabel
-              text={t('topology.nodeConfig.displayField')}
-              tip={t('dashboard.topNLabelFieldTip')}
-            />
-          )}
+        <RequiredChartField
+          t={t}
           name="topNLabelField"
-          rules={[
-            {
-              required: true,
-              message: t('topology.nodeConfig.selectDisplayField'),
-            },
-          ]}
-        >
-          <Select
-            placeholder={placeholder}
-            options={topNLabelFieldOptions}
-            disabled={fieldSelectorDisabled}
-            showSearch
-            optionFilterProp="value"
-          />
-        </Form.Item>
-
-        <Form.Item
-          label={(
-            <ChartRoleLabel
-              text={t('topology.nodeConfig.valueField')}
-              tip={t('dashboard.topNValueFieldTip')}
-            />
-          )}
+          label={t('topology.nodeConfig.displayField')}
+          message={t('topology.nodeConfig.selectDisplayField')}
+          options={topNLabelFieldOptions}
+          disabled={fieldSelectorDisabled}
+        />
+        <RequiredChartField
+          t={t}
           name="topNValueField"
-          rules={[
-            {
-              required: true,
-              message: t('topology.nodeConfig.selectValueField'),
-            },
-          ]}
-        >
-          <Select
-            placeholder={topNValueFieldOptions.length === 0
-              ? t('topology.nodeConfig.clickRefreshToGetFields')
-              : t('topology.nodeConfig.selectValueField')}
-            options={topNValueFieldOptions}
-            disabled={fieldSelectorDisabled}
-            showSearch
-            optionFilterProp="value"
-          />
-        </Form.Item>
+          label={t('topology.nodeConfig.valueField')}
+          message={t('topology.nodeConfig.selectValueField')}
+          options={topNValueFieldOptions}
+          disabled={fieldSelectorDisabled}
+        />
       </div>
     </div>
   );

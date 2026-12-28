@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import { ModalRef, ModalProps, TableDataItem } from '@/app/log/types';
 import { Alert, Button, Form, Select, Spin } from 'antd';
 import React, {
@@ -118,20 +119,14 @@ const UpdateK8sConfig = forwardRef<ModalRef, ModalProps>(({ onSuccess }, ref) =>
         command ? (
           <Button onClick={handleCancel}>{t('common.close')}</Button>
         ) : (
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              loading={confirmLoading}
-              disabled={pageLoading}
-              onClick={() => {
-                void handleSubmit();
-              }}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            () => {
+              void handleSubmit();
+            },
+            handleCancel,
+            { loading: confirmLoading, disabled: pageLoading }
+          )
         )
       }
     >

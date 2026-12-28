@@ -1,6 +1,8 @@
 """Generation-scoped Wiki relation helpers."""
 
 import re
+from collections import defaultdict
+from itertools import combinations
 
 from apps.opspilot.services.wiki.active_generation_query_service import assert_read_scope_current, bind_read_scope, relation_queryset
 
@@ -14,6 +16,16 @@ def normalize_wikilink_key(value):
     if leaf.lower().endswith(".md"):
         leaf = leaf[:-3]
     return re.sub(r"[\s\-_]+", "", leaf.lower())
+
+
+def shared_page_pairs(memberships):
+    """按资料或标签分组，每个组内的无向页面对只返回一次。"""
+    groups = defaultdict(set)
+    for page_id, value in memberships:
+        groups[value].add(page_id)
+    for value, group in groups.items():
+        for pair in combinations(sorted(group), 2):
+            yield pair, value
 
 
 def list_relations(knowledge_base):

@@ -1,5 +1,6 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   forwardRef,
   useCallback,
@@ -7,14 +8,7 @@ import React, {
   useState
 } from 'react';
 import { InboxOutlined } from '@ant-design/icons';
-import {
-  Button,
-  Input,
-  Radio,
-  Table,
-  Upload,
-  message
-} from 'antd';
+import { Input, Radio, Table, Upload, message } from 'antd';
 import type { UploadProps } from 'antd';
 import OperateModal from '@/components/operate-modal';
 import { useTranslation } from '@/utils/i18n';
@@ -226,18 +220,12 @@ const MetricImportModal = forwardRef<ModalRef, MetricImportModalProps>(
         width={720}
         onCancel={handleCancel}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              disabled={!metrics.length || validCount <= 0}
-              loading={confirmLoading || previewing}
-              onClick={() => void handleSubmit()}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(
+            t,
+            () => void handleSubmit(),
+            handleCancel,
+            { disabled: !metrics.length || validCount <= 0, loading: confirmLoading || previewing }
+          )
         }
       >
         <Upload.Dragger

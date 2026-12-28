@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import type { CanvasType } from '@/app/ops-analysis/constants/canvasTypes';
+import type { CanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import {
+  toCanvasDraftResourceId,
   useCanvasDraftApi,
   type CanvasDraftHistoryItem,
   type CanvasDraftPayload,
@@ -45,21 +46,23 @@ const formatDraftRequestError = (error: unknown) => {
   return null;
 };
 
-interface UseCanvasDraftOptions {
-  resourceType: CanvasType;
-  resourceId?: number;
-  enabled: boolean;
+interface UseCanvasDraftOptions extends CanvasTarget {
+  editing: boolean;
   getPayload: () => CanvasDraftPayload;
   applyPayload: (payload: CanvasDraftPayload) => void;
 }
 
 export const useCanvasDraft = ({
-  resourceType,
-  resourceId,
-  enabled,
+  kind: resourceType,
+  canvasId,
+  shareMode,
+  isBuiltIn,
+  editing,
   getPayload,
   applyPayload,
 }: UseCanvasDraftOptions) => {
+  const resourceId = toCanvasDraftResourceId(canvasId);
+  const enabled = Boolean(editing && !shareMode && resourceId && !isBuiltIn);
   const { t } = useTranslation();
   const api = useCanvasDraftApi();
   const apiRef = useRef(api);

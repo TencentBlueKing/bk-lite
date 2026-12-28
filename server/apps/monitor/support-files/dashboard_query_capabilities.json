@@ -3994,7 +3994,6 @@
       "template": "sum by (instance_id) (rate(elasticsearch_http_total_opened{__$labels__}[__$rate_window__]))"
     },
     {
-
       "id": "dashboard:v1:76ad8f04",
       "object_names": [
         "Nginx"
@@ -7373,7 +7372,6 @@
       "template": "topk(8, max by (node_name) (elasticsearch_process_open_file_descriptors{__$labels__}))"
     },
     {
-
       "id": "dashboard:v1:ddc94289",
       "object_names": [
         "K3SNode"

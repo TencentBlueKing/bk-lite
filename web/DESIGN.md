@@ -5,7 +5,7 @@ scope: web
 runtimeTokenSource: src/theme/defaults.ts
 componentStyleSource: src/styles/globals.css
 componentOwnershipSource: COMPONENT_GOVERNANCE.md
-componentContractSource: src/stories
+componentContractSource: src/components
 themes:
   - light
   - dark
@@ -25,13 +25,13 @@ themes:
 
 | 任务 | 按需阅读 | 优先核对的实现或示例 | 重点验证 |
 | --- | --- | --- | --- |
-| 普通管理列表、行操作 | 页眉两档、List / Table Toolbar、Tables、操作按钮 | SearchActionBar、KeywordSearch、CustomTable、[表格示例](src/stories/custom-table.stories.tsx) | 当前行无左侧上下文时查询靠左、操作靠右；有标题、Tab 或视图切换时查询与操作靠右；按功能分组，不按组件类型分组 |
-| 多条件查询、树表、专业检索 | List / Table Toolbar、树与分栏、Navigation | FilterToolbar、TreeWorkspaceShell、[工具栏变体](src/stories/toolbar-family.stories.tsx) | 作用范围、触发时机、窄容器；有左树不自动决定搜索位置 |
+| 普通管理列表、行操作 | 页眉两档、List / Table Toolbar、Tables、操作按钮 | SearchActionBar、KeywordSearch、CustomTable | 当前行无左侧上下文时查询靠左、操作靠右；有标题、Tab 或视图切换时查询与操作靠右；按功能分组，不按组件类型分组 |
+| 多条件查询、树表、专业检索 | List / Table Toolbar、树与分栏、Navigation | FilterToolbar、TreeWorkspaceShell | 作用范围、触发时机、窄容器；有左树不自动决定搜索位置 |
 | 卡片目录 | Entity List Cards、页眉两档、List / Table Toolbar、加载与刷新 | GridEntityCard、ListPageHeader、CardGridSkeleton | 长标题、首载、无结果；先判断是管理目录还是浏览总览，再决定搜索位置 |
-| 详情、概览、属性面板 | Detail / Overview Workbench | DetailLayoutShell、SummaryMetricCard、[布局示例](src/stories/layout-family.stories.tsx) | 分区、溢出、滚动 |
-| 新建、编辑、步骤配置 | Inputs / Fields、Modals / Drawers、设置页 | OperateFormModal、OperateFormDrawer、[表单示例](src/stories/dynamic-form.stories.tsx) | 校验、提交、取消、焦点 |
-| 图标、批量操作、菜单 | Buttons、动作与图标、Navigation | RefreshIconButton、MoreActionsDropdown、[导航示例](src/stories/sub-layout.stories.tsx) | 图标含义、可用范围 |
-| 状态、图表、日志与画布 | 运维数据与状态、Colors、Typography | ExecutionStatusBadge、ChartRendererShell、[图表示例](src/stories/charts-family.stories.tsx) | 零值、异常、明暗主题 |
+| 详情、概览、属性面板 | Detail / Overview Workbench | DetailLayoutShell、SummaryMetricCard | 分区、溢出、滚动 |
+| 新建、编辑、步骤配置 | Inputs / Fields、Modals / Drawers、设置页 | OperateFormModal、OperateFormDrawer | 校验、提交、取消、焦点 |
+| 图标、批量操作、菜单 | Buttons、动作与图标、Navigation | RefreshIconButton、MoreActionsDropdown | 图标含义、可用范围 |
+| 状态、图表、日志与画布 | 运维数据与状态、Colors、Typography | ExecutionStatusBadge、ChartRendererShell | 零值、异常、明暗主题 |
 | 加载、刷新、骨架、按钮处理中 | 加载与刷新 | CardGridSkeleton、表格 loading、按钮 loading | 内容状态和请求状态是否分开，旧数据是否该留 |
 | 空态、无权限、加载失败、重试 | 空状态、异常与恢复 | CompactEmptyState、StandardEmptyState、ChartEmptyState、PageStatus | 原因是否可区分，是否误报暂无数据 |
 | 成功失败提示、批量结果、异步任务 | 操作反馈、批量结果与异步任务 | Message、Notification、Alert、ExecutionStatusBadge | 是否只展示服务端确认的结果 |
@@ -43,7 +43,7 @@ themes:
 | 多选、全选、批量操作 | 列表选择与批量操作、Tables | CustomTable 行选择 | 当前页与全部结果是否分清 |
 | 文案、按钮动词、中英文长度 | 文案、List / Table Toolbar | 运行时 locale、字段选择器 | 对象、原因、下一步是否清楚 |
 | AI 对话与工具输出 | 当前应用已有对话组件 | 当前应用及聊天组件包的同类实现 | 长输出、流式状态、复制；复用现有实现，不平行发明皮肤 |
-| 字体、主题、布局或动效 | Overview、Colors、暗色主题、Typography、Elevation、Layout & Styling | [主题示例](src/stories/theme.stories.tsx)、下表运行时来源 | 亮暗、缩放、跨应用影响 |
+| 字体、主题、布局或动效 | Overview、Colors、暗色主题、Typography、Elevation、Layout & Styling | 真实页面与组件测试、下表运行时来源 | 亮暗、缩放、跨应用影响 |
 | 连续切换、竞态、导出范围、局部失败 | 请求竞态与连续操作、查询条件与导出范围、局部不可用 | 当前有效请求、已生效条件、独立区域状态 | 旧结果不覆盖新结果，局部失败不拖垮整页 |
 | 页面外间距、工作区间距、嵌套留白 | Layout & Styling、页面间距 | `src/app/layout.tsx` 的 `main.main-content` | 渲染后的实际间距，不叠透明外壳 |
 | 背景、插图、页面类型差异 | Overview、Colors、背景插图与页面类型 | 控制台画布、业务首页、搜索首页、门户、仪表盘、画布 | 先判断图形职责和页面任务，再决定能否去掉 |
@@ -72,7 +72,7 @@ themes:
 | 应该选哪种布局、组件或语义 | 本文对应章节。旧页面只说明现状，历史规范不参与裁决 |
 | 当前颜色从哪里来 | [主题值](src/theme/defaults.ts) 经 [CSS 映射](src/theme/css-adapter.ts) 和 [启动注入](src/theme/bootstrap.tsx) 提供；[全局 CSS](src/styles/globals.css) 还定义表格等专用变量 |
 | AntD 实际采用什么值 | [主题适配](src/theme/antd-adapter.ts)、组件 props 和浏览器计算样式 |
-| 组件支持什么、谁维护 | 源码及类型定义决定可用接口，[Storybook](src/stories) 展示状态，[组件治理](COMPONENT_GOVERNANCE.md) 决定归属 |
+| 组件支持什么、谁维护 | 源码及类型定义决定可用接口，真实页面与回归测试展示状态，[组件治理](COMPONENT_GOVERNANCE.md) 决定归属 |
 
 规范与实际行为不同时，分别说明期望和现状。范围内已有明确目标时按目标修正；缺少决定时保留现有行为，记录最小待决问题，继续其他工作。候选页面用于观察，只有标明已确认的具体模式才可作为跨应用样板。
 
@@ -100,11 +100,11 @@ themes:
 
 1. 先跟短规则（上节）；需要时再读本文相关章节与 `COMPONENT_GOVERNANCE.md`。
 2. 按“Ant Design → `src/components` → 当前 app 组件”的顺序检索，不凭记忆创建新组件。
-3. 在 Storybook 查找相同交互或视觉契约，确认已有组件的 props 和状态。
+3. 在已有组件和页面中查找相同交互或视觉契约，确认已有组件的 props 和状态。
 4. 有合适组件时直接复用，不复制源码、不创建平行实现。
 5. 布局与间距用 Tailwind `className`；颜色用语义 token；不要新增大段行内布局（见 Layout & Styling）。
 6. 确实没有且当前只有一个 app 使用时，在 `src/app/<app>/components` 创建 app-local 组件。
-7. 只有两个及以上真实 app 已经接入同一抽象时，才提升到 `src/components`；shared 组件必须同步 Storybook。
+7. 只有两个及以上真实 app 已经接入同一抽象时，才提升到 `src/components`；shared 组件必须同步回归测试。
 8. 完成后检查亮色、暗色、loading、empty、error、disabled 和长文本状态。
 
 如果为了满足单一页面而修改 shared 组件，优先增加清晰、可复用的 variant；不能把业务字段、API 请求或 app 类型塞进 shared 组件。
@@ -438,7 +438,7 @@ BK-Lite Web 已启用 Tailwind。**布局、间距、对齐的默认且优先表
 
 ## 6. Components
 
-组件以 Ant Design 为基础，业务组件只做组合和约束，不重新发明控件。新模块优先复用 `web/src/components` 下的通用组件，例如 `CustomTable`、`sub-layout`、`operate-modal`、`ellipsis-with-tooltip`、`content-drawer`、`time-selector` 和 `permission`。机器可读的 shared 清单以 `component-ownership.manifest.json` 为准，不以组件名称或 Storybook 是否引用来猜测归属。
+组件以 Ant Design 为基础，业务组件只做组合和约束，不重新发明控件。新模块优先复用 `web/src/components` 下的通用组件，例如 `CustomTable`、`sub-layout`、`operate-modal`、`ellipsis-with-tooltip`、`content-drawer`、`time-selector` 和 `permission`。机器可读的 shared 清单以 `component-ownership.manifest.json` 为准，不以组件名称来猜测归属。
 
 **The Framework First Rule.** 写任何新界面前，先按顺序查找：1) Ant Design 是否已有对应组件；2) `web/src/components` 是否已有项目封装；3) 当前业务模块是否已有同类组件或样式；4) 只有前三者无法覆盖交互、权限、状态或领域语义时，才新增组件。新增组件必须沿用现有 token、AntD 交互语义和模块目录风格。
 
@@ -449,8 +449,8 @@ BK-Lite Web 已启用 Tailwind。**布局、间距、对齐的默认且优先表
 | Ant Design 已覆盖 | 直接使用 Ant Design，并通过 token 做轻量约束 |
 | 项目 shared 已覆盖 | 直接复用 `src/components` 的公开入口，不从内部子路径导入 |
 | 当前 app 已有同类实现 | 复用或扩展该 app 的唯一实现 |
-| 只有当前 app 需要的新业务组件 | 创建到 `src/app/<app>/components`，允许进入 Storybook，但不因此变成 shared |
-| 两个以上 app 已出现同一稳定模式 | 先明确差异维度和 props，再迁移为 shared 并补 Storybook 契约 |
+| 只有当前 app 需要的新业务组件 | 创建到 `src/app/<app>/components` |
+| 两个以上 app 已出现同一稳定模式 | 先明确差异维度和 props，再迁移为 shared 并补组件回归测试 |
 
 禁止“先放 `src/components`，以后再看是否复用”。组件默认是 app-local，跨 app 复用由真实消费者证明。
 
@@ -1249,13 +1249,13 @@ BK-Lite Web 已启用 Tailwind。**布局、间距、对齐的默认且优先表
 
 搜索命中后展开匹配路径，清空后恢复搜索前的展开状态，属于树表页的默认体验。列宽调整、连续查看上一条下一条、抽屉调宽，按任务收益决定是否接入，不要求所有页面一次做齐。涉及接口、权限或存储的新能力单独评估，不借视觉改造扩大范围。
 
-## 7. Storybook 与完成标准
+## 7. 组件验收
 
-- shared component 的新增、API 变化、视觉变化必须同步 Storybook；Storybook 是组件契约中心，不是 shared 所有权证据。
-- app-local 组件在交互复杂、状态较多或需要横向对比时也应进入对应 family story，但仍保留 app-local 所有权。
+- shared component 的新增、API 变化、视觉变化必须同步组件测试并核查所有调用方。
+- app-local 组件在交互复杂、状态较多或需要横向对比时在所属模块补充回归用例，但仍保留 app-local 所有权。
 - 每个标准组件至少验证默认、loading、empty/error（适用时）、disabled/readonly（适用时）、长文本和窄容器。
-- 所有视觉组件必须在 Storybook 或真实页面中分别检查亮色与暗色；不能只看默认主题截图。
-- UI 改造交付时必须说明：复用了哪个组件、为何没有新建 shared；若新增 app-local，说明所属 app；若修改 shared，列出受影响 app 和 Storybook 更新。
+- 所有视觉组件必须在真实页面中分别检查亮色与暗色；不能只看默认主题截图。
+- UI 改造交付时必须说明：复用了哪个组件、为何没有新建 shared；若新增 app-local，说明所属 app；若修改 shared，列出受影响 app 和回归结果。
 
 ### 自检与规则更新
 

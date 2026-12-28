@@ -1,3 +1,4 @@
+import PermissionButton from '@/components/permission/PermissionButton';
 import { useTranslation } from '@/utils/i18n';
 import { Button, Popconfirm, type TableColumnsType } from 'antd';
 import type { TableDataItem } from '@/app/node-manager/types/index';
@@ -28,17 +29,15 @@ export const useVarColumns = ({
       fixed: 'right',
       render: (key: string, text) => (
         <div>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              onClick={() => {
-                openUerModal('edit', getFormDataById(key));
-              }}
-              color="primary"
-              variant="link"
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            onClick={() => {
+              openUerModal('edit', getFormDataById(key));
+            }}
+            color="primary"
+            variant="link"
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('node-manager.cloudregion.variable.deletevariable')}

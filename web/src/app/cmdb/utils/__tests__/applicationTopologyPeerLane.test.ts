@@ -4,7 +4,7 @@ import {
   peerLaneExtra,
   peerLaneIndexByPair,
   peerLanePoints,
-} from '@/app/cmdb/utils/applicationTopologyPeerLane';
+} from '@/components/network-topology/applicationTopologyPeerLane';
 
 describe('application topology peer lane', () => {
   it('counts one lane per same-row pair and ignores cross-row links', () => {

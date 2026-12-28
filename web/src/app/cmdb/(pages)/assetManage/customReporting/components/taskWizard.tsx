@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Collapse, Drawer, Form, Input, InputNumber, Popover, Radio, Select, Space, Switch, Typography, message } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import GroupTreeSelector from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import useUnsavedConfirm from '@/hooks/useUnsavedConfirm';
@@ -251,27 +252,15 @@ export default function TaskWizard({
       }
     >
       <Form form={form} layout="vertical">
-        <Form.Item
-          label={t('CustomReporting.taskName')}
-          name="name"
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item label={t('CustomReporting.taskName')} name="name" rules={required(t('required'))}>
           <Input placeholder={t('common.inputTip')} />
         </Form.Item>
 
-        <Form.Item
-          label={t('CustomReporting.teamScope')}
-          name="team"
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item label={t('CustomReporting.teamScope')} name="team" rules={required(t('required'))}>
           <GroupTreeSelector placeholder={t('common.selectTip')} />
         </Form.Item>
 
-        <Form.Item
-          label={t('CustomReporting.mode')}
-          name="mode"
-          rules={[{ required: true, message: t('required') }]}
-        >
+        <Form.Item label={t('CustomReporting.mode')} name="mode" rules={required(t('required'))}>
           <Radio.Group>
             <Radio.Button value="standard">
               {t('CustomReporting.modeStandard')}
@@ -293,11 +282,7 @@ export default function TaskWizard({
 
         {mode === 'standard' ? (
           <>
-            <Form.Item
-              label={t('CustomReporting.targetModel')}
-              name="model_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item label={t('CustomReporting.targetModel')} name="model_id" rules={required(t('required'))}>
               <Select
                 showSearch
                 loading={modelLoading}
@@ -325,21 +310,13 @@ export default function TaskWizard({
           </>
         ) : (
           <>
-            <Form.Item
-              label={t('CustomReporting.quickModelId')}
-              name="quick_model_id"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item label={t('CustomReporting.quickModelId')} name="quick_model_id" rules={required(t('required'))}>
               <Input
                 placeholder={t('common.inputTip')}
                 disabled={isEditingQuickTask}
               />
             </Form.Item>
-            <Form.Item
-              label={t('CustomReporting.quickModelName')}
-              name="quick_model_name"
-              rules={[{ required: true, message: t('required') }]}
-            >
+            <Form.Item label={t('CustomReporting.quickModelName')} name="quick_model_name" rules={required(t('required'))}>
               <Input
                 placeholder={t('common.inputTip')}
                 disabled={isEditingQuickTask}
@@ -348,7 +325,7 @@ export default function TaskWizard({
             <Form.Item
               label={t('CustomReporting.quickModelClassification')}
               name="quick_model_classification_id"
-              rules={[{ required: true, message: t('required') }]}
+              rules={required(t('required'))}
             >
               <Select
                 showSearch
@@ -365,7 +342,7 @@ export default function TaskWizard({
           label={t('CustomReporting.identityKeys')}
           name="identity_keys"
           tooltip={t('CustomReporting.identityKeysHelp')}
-          rules={[{ required: true, message: t('required') }]}
+          rules={required(t('required'))}
         >
           <Select
             mode="tags"
@@ -402,11 +379,7 @@ export default function TaskWizard({
                   </Form.Item>
 
                   {cleanupStrategy === 'expire' ? (
-                    <Form.Item
-                      label={t('CustomReporting.expireDays')}
-                      name="expire_days"
-                      rules={[{ required: true, message: t('required') }]}
-                    >
+                    <Form.Item label={t('CustomReporting.expireDays')} name="expire_days" rules={required(t('required'))}>
                       <InputNumber min={1} className="w-full" />
                     </Form.Item>
                   ) : null}
@@ -415,7 +388,7 @@ export default function TaskWizard({
                     <Form.Item
                       label={t('CustomReporting.snapshotThreshold')}
                       name="snapshot_delete_ratio_threshold"
-                      rules={[{ required: true, message: t('required') }]}
+                      rules={required(t('required'))}
                     >
                       <InputNumber min={0} max={100} className="w-full" />
                     </Form.Item>

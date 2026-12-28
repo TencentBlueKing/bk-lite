@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import { Alert, Button, Form, Input, InputNumber, Modal, Segmented, Select, Tabs, Tag } from 'antd';
+import { Button, Form, Input, InputNumber, Modal, Segmented, Select, Tabs, Tag } from 'antd';
 import FieldGuideTip from '@/components/field-guide-tip';
 import {
   collectionHintText,
@@ -392,23 +392,6 @@ export const ScriptInterpreterSelect: React.FC<{
       options={list}
       placeholder={placeholder || '选择解释器'}
       onChange={onChange}
-    />
-  );
-};
-
-export const ScriptWindowsRunAsBanner: React.FC = () => {
-  const { t } = useTranslation();
-  const os = Form.useWatch('script_os');
-  if (os !== 'windows') return null;
-  return (
-    <Alert
-      message={t(
-        'monitor.integrations.runAsWindowsHelper',
-        'Windows 以服务账号运行，执行用户不可修改'
-      )}
-      type="info"
-      showIcon={false}
-      className="mb-2 max-w-[640px] !border-[var(--color-border-2)] !bg-[var(--color-fill-2)] !text-[var(--color-text-1)] text-xs"
     />
   );
 };

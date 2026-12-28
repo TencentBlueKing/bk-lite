@@ -1,10 +1,5 @@
-export const useDockerConfig = () => {
-  return {
-    instance_type: 'docker',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      Docker: 'docker',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useDockerConfig = basicObjectConfig('docker', {
+  Docker: 'docker',
+});

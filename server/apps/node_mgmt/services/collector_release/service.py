@@ -12,13 +12,13 @@ import uuid
 import zipfile
 from pathlib import Path
 
+from django.apps import apps
 from django.core.cache import cache
 from django.db import transaction
 
 from apps.core.exceptions.base_app_exception import ValidationAppException
 from apps.core.logger import node_logger as logger
-from apps.monitor.models import MonitorPlugin
-from apps.monitor.services.collector_release_plugin import CollectorReleasePluginService
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.package import PackageConstants
 from apps.node_mgmt.models.node_version import NodeComponentVersion
 from apps.node_mgmt.models.package import PackageVersion
@@ -48,6 +48,27 @@ from apps.node_mgmt.services.collector_release.pack import ParsedPack, parse_rel
 from apps.node_mgmt.services.package import PackageService
 from apps.node_mgmt.services.version_upgrade import VersionUpgradeService
 from apps.node_mgmt.utils.version_utils import VersionUtils
+
+_MONITOR_REQUIRED = "采集器安装包发布需要安装监控模块。"
+
+
+def _require_plugin_service():
+    if not apps.is_installed("apps.monitor"):
+        raise ValidationAppException(_MONITOR_REQUIRED, data={"code": PLUGIN_IMPORT_FAILED})
+    from apps.monitor.services.collector_release_plugin import CollectorReleasePluginService
+
+    return CollectorReleasePluginService
+
+
+def _stale_summary(plugin_name: str, plugin_result: dict, actor_context) -> dict:
+    from apps.monitor.models import MonitorPlugin
+    from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+
+    return CollectConfigUpdateService.stale_summary(
+        MonitorPlugin.objects.filter(name=plugin_name).first(),
+        actor_context,
+        previous_fingerprint=plugin_result.get("previous_fingerprint") or "",
+    )
 
 
 class _NamedZipStream(io.BufferedIOBase):
@@ -92,7 +113,13 @@ class _NamedZipStream(io.BufferedIOBase):
 
 class CollectorReleaseService:
     @staticmethod
+    def rejected_preview(error: PackIssue) -> dict:
+        return CollectorReleaseService._build_preview([error], None, None)
+
+    @staticmethod
     def preview_upload(uploaded_file) -> dict:
+        if not apps.is_installed("apps.monitor"):
+            return CollectorReleaseService.rejected_preview(issue(PLUGIN_IMPORT_FAILED, _MONITOR_REQUIRED))
         CollectorReleaseService.sweep_stale_staging()
         uploaded_file.seek(0)
         # 不再 uploaded_file.read() 整包进内存：Django 对 >2.5MB 的上传本来就已经落
@@ -268,7 +295,7 @@ class CollectorReleaseService:
         guard_issues, guard_meta = guard_pack(parsed)
         issues.extend(guard_issues)
 
-        fingerprint = CollectorReleasePluginService.current_plugin_fingerprint(parsed.collector)
+        fingerprint = _require_plugin_service().current_plugin_fingerprint(parsed.collector)
         current_version = fingerprint.get("pack_version") or ""
         plugin_changed = CollectorReleaseService._plugin_content_changed(parsed, fingerprint)
         skip_plugin = bool(current_version) and current_version == parsed.version and not plugin_changed
@@ -315,14 +342,9 @@ class CollectorReleaseService:
             if not item:
                 continue
             templates.append(
-                {
-                    "type": item.type,
-                    "config_type": item.config_type,
-                    "file_type": item.file_type,
-                    "content": item.content,
-                }
+                pick_attrs(item, "type", "config_type", "file_type", "content")
             )
-        incoming = CollectorReleasePluginService.content_sha256(parsed.metrics, parsed.ui, templates)
+        incoming = _require_plugin_service().content_sha256(parsed.metrics, parsed.ui, templates)
         current = fingerprint.get("pack_content_sha256") or ""
         if current:
             return incoming != current
@@ -340,19 +362,14 @@ class CollectorReleaseService:
     @staticmethod
     def _pack_summary(parsed: ParsedPack) -> dict:
         return {
-            "collector": parsed.collector,
-            "collect_type": parsed.collect_type,
-            "version": parsed.version,
-            "execute_parameters": parsed.execute_parameters,
+            **pick_attrs(parsed, "collector", "collect_type", "version", "execute_parameters"),
             "hashes": {
                 "metrics": parsed.metrics_sha256,
                 "ui": parsed.ui_sha256,
             },
             "artifacts": [
                 {
-                    "os": item.os,
-                    "arch": item.arch,
-                    "file": item.file,
+                    **pick_attrs(item, "os", "arch", "file"),
                     "sha256": item.computed_sha256,
                     "size": item.size,
                 }
@@ -379,6 +396,8 @@ class CollectorReleaseService:
     @staticmethod
     def _import_plugin_payload(parsed: ParsedPack, meta: dict) -> dict:
         if meta.get("skip_plugin"):
+            from apps.monitor.models import MonitorPlugin
+
             plugin_name = ""
             if isinstance(parsed.metrics, dict):
                 plugin_name = str(parsed.metrics.get("plugin") or "").strip()
@@ -395,14 +414,12 @@ class CollectorReleaseService:
         if parsed.base_template:
             templates.append(parsed.base_template.__dict__)
         try:
-            result = CollectorReleasePluginService.import_from_pack(
+            result = _require_plugin_service().import_from_pack(
                 {
                     "metrics": parsed.metrics,
                     "ui": parsed.ui,
                     "templates": templates,
-                    "collector": parsed.collector,
-                    "collect_type": parsed.collect_type,
-                    "version": parsed.version,
+                    **pick_attrs(parsed, "collector", "collect_type", "version"),
                 }
             )
         except Exception as exc:
@@ -525,6 +542,8 @@ class CollectorReleaseService:
 
     @staticmethod
     def apply(token: str, confirms: list[str] | None = None, actor_context=None) -> dict:
+        plugin_service = _require_plugin_service()
+
         confirms = set(confirms or [])
         staged = cache.get(f"{C.STAGING_CACHE_PREFIX}{token}")
         if not staged:
@@ -632,14 +651,7 @@ class CollectorReleaseService:
             if isinstance(parsed.metrics, dict):
                 plugin_name = str(parsed.metrics.get("plugin") or "").strip()
             plugin_name = plugin_result.get("plugin") or plugin_name or parsed.collector
-            plugin = MonitorPlugin.objects.filter(name=plugin_name).first()
-            from apps.monitor.services.collect_config_update import CollectConfigUpdateService
-
-            stale = CollectConfigUpdateService.stale_summary(
-                plugin,
-                actor_context,
-                previous_fingerprint=plugin_result.get("previous_fingerprint") or "",
-            )
+            stale = _stale_summary(plugin_name, plugin_result, actor_context)
             return {
                 "ok": True,
                 "collector": parsed.collector,
@@ -647,7 +659,7 @@ class CollectorReleaseService:
                 "artifacts": artifact_results,
                 "issues": [item.to_dict() for item in all_issues if item.level != LEVEL_ERROR],
                 "monitor_object_id": stale.get("monitor_object_id")
-                or CollectorReleasePluginService.resolve_entry_monitor_object_id(
+                or plugin_service.resolve_entry_monitor_object_id(
                     plugin_name=plugin_name,
                     collector=parsed.collector,
                 ),
@@ -687,12 +699,13 @@ class CollectorReleaseService:
 
     @staticmethod
     def restore_builtin(collector_name: str, actor_context=None) -> dict:
+        plugin_service = _require_plugin_service()
         from apps.node_mgmt.services.collector_release.allowlist import load_builtin_collectors
 
         owner = f"restore:{uuid.uuid4().hex}"
         CollectorReleaseService._acquire_import_lock(collector_name, owner)
         try:
-            plugin_result = CollectorReleasePluginService.restore_builtin(collector_name)
+            plugin_result = plugin_service.restore_builtin(collector_name)
             builtins = {(item.get("node_operating_system"), item.get("cpu_architecture")): item for item in load_builtin_collectors(collector_name)}
             for collector in Collector.objects.filter(name=collector_name):
                 builtin = builtins.get((collector.node_operating_system, collector.cpu_architecture))
@@ -700,14 +713,7 @@ class CollectorReleaseService:
                     collector.execute_parameters = builtin["execute_parameters"]
                 collector.imported_package_version = ""
                 collector.save(update_fields=["execute_parameters", "imported_package_version"])
-            plugin = MonitorPlugin.objects.filter(name=plugin_result.get("plugin") or collector_name).first()
-            from apps.monitor.services.collect_config_update import CollectConfigUpdateService
-
-            stale = CollectConfigUpdateService.stale_summary(
-                plugin,
-                actor_context,
-                previous_fingerprint=plugin_result.get("previous_fingerprint") or "",
-            )
+            stale = _stale_summary(plugin_result.get("plugin") or collector_name, plugin_result, actor_context)
             return {
                 "collector": collector_name,
                 "plugin": plugin_result,
@@ -753,7 +759,11 @@ class CollectorReleaseService:
             current = latest.get(key)
             if not current or VersionUtils.parse_version(pkg.version) > VersionUtils.parse_version(current):
                 latest[key] = pkg.version
-        plugins = {item.name: item.pack_version for item in MonitorPlugin.objects.filter(name__in=names)}
+        plugins = {}
+        if apps.is_installed("apps.monitor"):
+            from apps.monitor.models import MonitorPlugin
+
+            plugins = {item.name: item.pack_version for item in MonitorPlugin.objects.filter(name__in=names)}
         for item in results:
             key = (item.get("name"), item.get("node_operating_system"), item.get("cpu_architecture"))
             item["latest_package_version"] = latest.get(key, "")

@@ -18,11 +18,11 @@ vi.mock('@/utils/i18n', () => ({
   }),
 }));
 
-vi.mock('@/app/cmdb/utils/modelIcon', () => ({
+vi.mock('@/components/model-icons/catalog', () => ({
   getModelIconUrl: ({ icn }: { icn: string }) => `/assets/${icn}.svg`,
 }));
 
-vi.mock('@/app/cmdb/(pages)/assetManage/management/list/selectIcon', () => {
+vi.mock('@/components/model-icons/selectIcon', () => {
   function MockSelectIcon(
     props: { onSelect: (iconKey: string) => void },
     ref: React.Ref<{ showModal: (info: unknown) => void }>,

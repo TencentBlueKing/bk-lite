@@ -1,9 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import AccountAssociationField, { type AccountAssociationOption } from '@/components/account-association-field';
 import {
   Button,
-  Divider,
   Form,
   Input,
   Popconfirm,
@@ -25,13 +27,11 @@ import {
   DeploymentUnitOutlined,
   InfoCircleOutlined,
   CopyOutlined,
-  ExportOutlined,
 } from '@ant-design/icons';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslation } from '@/utils/i18n';
 import { useSkillApi } from '@/app/opspilot/api/skill';
-import PermissionWrapper from '@/components/permission';
 import KeywordSearch from '@/components/keyword-search';
 import { notifyWebchatAppsChanged } from '@/app/(core)/components/global-webchat/apps-changed';
 import SummaryMetricCard from '@/components/summary-metric-card';
@@ -80,67 +80,6 @@ const ASSOCIATION_PROVIDER: Record<string, string> = {
   dingtalk: 'dingtalk',
   feishu: 'feishu',
 };
-
-interface AccountAssociationOption {
-  id: number;
-  name: string;
-  integration_instance_id: number;
-  integration_instance_name: string;
-}
-
-function AccountAssociationField({
-  value,
-  onChange,
-  options,
-  loading,
-  onRefresh,
-  onManage,
-  placeholder,
-  manageLabel,
-}: {
-  value?: number | null;
-  onChange?: (value: number | null) => void;
-  options: AccountAssociationOption[];
-  loading?: boolean;
-  onRefresh?: () => void;
-  onManage?: () => void;
-  placeholder?: string;
-  manageLabel?: string;
-}) {
-  return (
-    <div className="flex items-start gap-2">
-      <Select
-        className="min-w-0 flex-1"
-        allowClear
-        placeholder={placeholder}
-        value={value ?? undefined}
-        options={options.map((item) => ({
-          value: item.id,
-          label: `${item.name}（${item.integration_instance_name}）`,
-        }))}
-        onChange={(next) => onChange?.(next ?? null)}
-        dropdownRender={(menu) => (
-          <>
-            {menu}
-            <Divider style={{ margin: '8px 0' }} />
-            <div className="px-2 pb-1">
-              <Button
-                type="link"
-                size="small"
-                icon={<ExportOutlined />}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={onManage}
-              >
-                {manageLabel}
-              </Button>
-            </div>
-          </>
-        )}
-      />
-      <Button icon={<ReloadOutlined />} loading={loading} onClick={onRefresh} />
-    </div>
-  );
-}
 
 const needsPublicLink = (channelType?: string) =>
   !!channelType && (IM_CALLBACK_TYPES.has(channelType) || channelType === 'embedded_chat');
@@ -631,10 +570,7 @@ const SkillChannelPage: React.FC = () => {
 
   const columns = useMemo(
     () => [
-      {
-        title: t('skill.channel.name', '名称'),
-        dataIndex: 'name',
-        key: 'name',
+      tableColumn('name', t('skill.channel.name', '名称'), {
         render: (name: string, item: TableItem) => {
           if (item.isSkeleton) {
             return (
@@ -669,11 +605,8 @@ const SkillChannelPage: React.FC = () => {
             </div>
           );
         },
-      },
-      {
-        title: t('skill.channel.type', '渠道类型'),
-        dataIndex: 'channel_type',
-        key: 'channel_type',
+      }),
+      tableColumn('channel_type', t('skill.channel.type', '渠道类型'), {
         width: 150,
         render: (type: string, item: TableItem) => {
           if (item.isSkeleton) {
@@ -686,11 +619,8 @@ const SkillChannelPage: React.FC = () => {
             </Tag>
           );
         },
-      },
-      {
-        title: t('skill.channel.status', '启停'),
-        dataIndex: 'enabled',
-        key: 'enabled',
+      }),
+      tableColumn('enabled', t('skill.channel.status', '启停'), {
         width: 130,
         render: (_: boolean, item: TableItem) => {
           if (item.isSkeleton) {
@@ -723,7 +653,7 @@ const SkillChannelPage: React.FC = () => {
             </div>
           );
         },
-      },
+      }),
       {
         title: t('common.action', '操作'),
         key: 'action',
@@ -857,11 +787,9 @@ const SkillChannelPage: React.FC = () => {
             <Tooltip title={t('common.refresh', '刷新')}>
               <Button icon={<ReloadOutlined />} onClick={() => void load(false)} loading={loading} />
             </Tooltip>
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-                {t('skill.channel.add', '添加渠道')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+              {t('skill.channel.add', '添加渠道')}
+            </PermissionButton>
           </>
         }
       />
@@ -897,17 +825,15 @@ const SkillChannelPage: React.FC = () => {
                 <CompactEmptyState
                   description={t('skill.channel.empty', '尚未发布任何渠道')}
                 />
-                <PermissionWrapper requiredPermissions={['Edit']}>
-                  <Button
-                    type="primary"
-                    size="small"
-                    icon={<PlusOutlined />}
-                    className="mt-2"
-                    onClick={openCreate}
-                  >
-                    {t('skill.channel.add', '添加渠道')}
-                  </Button>
-                </PermissionWrapper>
+                <PermissionButton permission="Edit"
+                  type="primary"
+                  size="small"
+                  icon={<PlusOutlined />}
+                  className="mt-2"
+                  onClick={openCreate}
+                >
+                  {t('skill.channel.add', '添加渠道')}
+                </PermissionButton>
               </div>
             ),
           }}

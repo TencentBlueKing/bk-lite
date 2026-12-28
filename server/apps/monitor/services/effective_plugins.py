@@ -3,6 +3,7 @@ import re
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import monitor_logger as logger
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.projection import pick_attrs
 from apps.monitor.constants.language import LanguageConstants
 from apps.monitor.constants.plugin import PluginConstants
 from apps.monitor.models import CollectConfig, MonitorObject, MonitorPlugin
@@ -208,11 +209,7 @@ class MonitorEffectivePluginService:
             "name": plugin.name,
             "display_name": display_name,
             "display_description": display_description,
-            "template_id": plugin.template_id,
-            "template_type": plugin.template_type,
-            "collector": plugin.collector,
-            "collect_type": plugin.collect_type,
-            "is_pre": plugin.is_pre,
+            **pick_attrs(plugin, "template_id", "template_type", "collector", "collect_type", "is_pre"),
             "is_custom": is_custom,
             "is_built_in": is_built_in,
         }

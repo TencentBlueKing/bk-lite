@@ -1,3 +1,5 @@
+export type { ThresholdField } from '@/types';
+
 export interface ListItem {
   title?: string;
   label?: string;
@@ -11,12 +13,6 @@ export interface ListItem {
 export interface TableDataItem {
   id?: number | string;
   [key: string]: any;
-}
-
-export interface ThresholdField {
-  level: string;
-  method: string;
-  value: number | null;
 }
 
 export type {

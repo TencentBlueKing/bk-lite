@@ -1,7 +1,9 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Drawer, Input, Modal, Select, Table, Tag, message } from 'antd';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import { Alert, Button, Drawer, Input, Select, Table, Tag, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useCollectApi } from '@/app/cmdb/api';
 
@@ -164,24 +166,16 @@ const ReconcileDrawer: React.FC<{
   const selectedPlugins = catalogPlugins.filter((plugin) => pluginIds.includes(plugin.id));
   const selectedModels = [...new Set(selectedPlugins.map(pluginModelId))];
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (mode !== 'form' || selectedModels.length === 0) {
       return;
     }
-    let cancelled = false;
     Promise.all(selectedModels.map((id) => api.getReconcileCandidates(id)))
-      .then((batches) => {
-        if (!cancelled) setCandidates(batches.flat());
-      })
-      .catch((error) => {
-        if (!cancelled) {
-          setCandidates([]);
-          message.error(errorText(error) || t('Collection.reconcileEmpty'));
-        }
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((batches) => { setCandidates(batches.flat()); }))
+      .catch(guard((error) => {
+        setCandidates([]);
+        message.error(errorText(error) || t('Collection.reconcileEmpty'));
+      }));
   }, [mode, selectedModels.join('|')]);
 
   const chosenTasks = candidates.filter((task) => (
@@ -313,12 +307,9 @@ const ReconcileDrawer: React.FC<{
   };
 
   const removeReconcile = (id: number) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('Collection.reconcileDeleteConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         await api.deleteCollectReconcile(id);
         message.success(t('successfullyDeleted'));

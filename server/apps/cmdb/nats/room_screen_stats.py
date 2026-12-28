@@ -5,11 +5,12 @@ import nats_client
 
 def _caller_context(user_info):
     from apps.cmdb.nats import nats as cmdb_nats
+    from apps.cmdb.services.context_permission import build_permission_map, normalize_permission_user
 
     context = user_info or {}
     return {
-        "permission_map": cmdb_nats._build_nats_permission_map(context),
-        "user": cmdb_nats._normalize_permission_user(context.get("user"), domain=context.get("domain")),
+        "permission_map": build_permission_map(context),
+        "user": normalize_permission_user(context.get("user"), domain=context.get("domain")),
         "language": cmdb_nats._resolve_nats_cmdb_language(context),
         "parse_locator": cmdb_nats._parse_room3d_server_room_locator,
         "user_info": context,

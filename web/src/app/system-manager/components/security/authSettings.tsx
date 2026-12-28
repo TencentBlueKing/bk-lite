@@ -1,10 +1,10 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React from 'react';
 import { QuestionCircleOutlined } from '@ant-design/icons';
 import { Alert, Switch, Input, InputNumber, Button, Select, Checkbox, Radio, Tooltip } from 'antd';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 
 const LABEL_CLASS = 'mr-4 flex w-40 shrink-0 items-center gap-1 text-xs leading-5';
 
@@ -477,15 +477,13 @@ const LoginSettings: React.FC<LoginSettingsProps> = ({
       </section>
 
       <div className="mt-6 flex justify-end border-t border-[var(--color-border-1)] pt-4">
-        <PermissionWrapper requiredPermissions={['Edit']}>
-          <Button
-            type="primary"
-            onClick={onSave}
-            loading={loading}
-          >
-            {t('common.save')}
-          </Button>
-        </PermissionWrapper>
+        <PermissionButton permission="Edit"
+          type="primary"
+          onClick={onSave}
+          loading={loading}
+        >
+          {t('common.save')}
+        </PermissionButton>
       </div>
     </div>
   );

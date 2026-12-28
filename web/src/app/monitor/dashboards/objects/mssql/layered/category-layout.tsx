@@ -1,22 +1,19 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState, type Key } from 'react';
+import { useEffect, type Key } from 'react';
 import { Tabs } from 'antd';
-import { useRouter, useSearchParams } from 'next/navigation';
-import useMonitorApi from '@/app/monitor/api';
+import { useDatabaseAlerts } from '../../common/use-database-alerts';
+import { useUrlTabFocus } from '../../common/use-url-tab-focus';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProTimeWindowProvider } from '../../host/layered/pro-time-window';
-import { selectProChartWindow } from '../../../shared/utils/pro-chart-window';
 import HostAlertDrawer from '../../host/layered/host-alert-drawer';
-import { hostAlertRailEvents, type HostAlertRailEvent } from '../../host/layered/events-rail';
-import { overviewHostAlertParams, readAlertCount } from '../../host/layered/host-alert-list';
 import host from '../../host/layered/layered.module.scss';
 import pageStyles from '../index.module.scss';
 import OverviewPane from './overview-pane';
 import BufferPane from './buffer-pane';
 import IoPane from './io-pane';
 import WaitsPane from './waits-pane';
-import { isMssqlTab, MSSQL_TABS, mssqlFocusJump, mssqlKpiJump, resolveMssqlTab, type MssqlTab } from './ia';
+import { isMssqlTab, MSSQL_TABS, mssqlFocusJump, mssqlKpiJump, resolveMssqlTab } from './ia';
 import type { MssqlMetricMap } from './series';
 
 interface MssqlCategoryLayoutProps {
@@ -46,52 +43,7 @@ export default function MssqlCategoryLayout({
   reloadKey = 0,
   minStepSeconds
 }: MssqlCategoryLayoutProps) {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const { getMonitorAlert } = useMonitorApi();
-  const requested = searchParams.get('mssqlTab');
-  const tabFromUrl = resolveMssqlTab(requested);
-  const [tab, setTab] = useState<MssqlTab>(tabFromUrl);
-  const [alertCount, setAlertCount] = useState<number | null>(null);
-  const [alertEvents, setAlertEvents] = useState<HostAlertRailEvent[]>([]);
-  const eventsScopeRef = useRef<string | null>(null);
-  const [alertDrawerOpen, setAlertDrawerOpen] = useState(false);
-  const alertDrawerOpenRef = useRef(false);
-  alertDrawerOpenRef.current = alertDrawerOpen;
-  const [alertRefreshKey, setAlertRefreshKey] = useState(0);
-  const [focusAlertId, setFocusAlertId] = useState('');
-  const instanceKey = String(instanceId || '');
-  const [seenInstance, setSeenInstance] = useState(instanceKey);
-  if (instanceKey !== seenInstance) {
-    setSeenInstance(instanceKey);
-    setAlertCount(null);
-  }
-  const openAlerts = useCallback(() => {
-    setFocusAlertId('');
-    setAlertDrawerOpen(true);
-    setAlertRefreshKey((key) => key + 1);
-  }, []);
-  const chartWindow = useMemo(
-    () => selectProChartWindow(timeValues, queryTimeRange),
-    [queryTimeRange, timeValues]
-  );
-  const chartWindowKey = chartWindow ? `${chartWindow.startSec}|${chartWindow.endSec}` : '';
-  const eventsScope = `${instanceKey}|${
-    chartWindow ? Math.round(chartWindow.endSec - chartWindow.startSec) : ''
-  }`;
-
-  useEffect(() => {
-    setTab(tabFromUrl);
-  }, [tabFromUrl]);
-
-  const selectTab = (next: MssqlTab, anchor?: string) => {
-    setTab(next);
-    const params = new URLSearchParams(searchParams.toString());
-    params.set('mssqlTab', next);
-    if (anchor) params.set('focus', anchor);
-    else params.delete('focus');
-    router.replace(`?${params.toString()}`, { scroll: false });
-  };
+  const { tab, selectTab, searchParams } = useUrlTabFocus('mssqlTab', resolveMssqlTab);
 
   const openTarget = (anchor: string) => {
     const target = mssqlKpiJump(anchor) || mssqlFocusJump(anchor) || (
@@ -113,37 +65,7 @@ export default function MssqlCategoryLayout({
     return () => window.cancelAnimationFrame(frame);
   }, [searchParams, tab]);
 
-  useEffect(() => {
-    if (eventsScopeRef.current === eventsScope) return;
-    const first = eventsScopeRef.current == null;
-    eventsScopeRef.current = eventsScope;
-    if (first) return;
-    setAlertEvents([]);
-  }, [eventsScope]);
-
-  useEffect(() => {
-    if (tab !== 'overview') return undefined;
-    if (!instanceKey) {
-      setAlertCount(null);
-      setAlertEvents([]);
-      return undefined;
-    }
-    let active = true;
-    getMonitorAlert(overviewHostAlertParams(instanceKey))
-      .then((data) => {
-        if (!active) return;
-        setAlertEvents(hostAlertRailEvents(data?.results));
-        if (!alertDrawerOpenRef.current) setAlertCount(readAlertCount(data, 0));
-      })
-      .catch(() => {
-        if (!active) return;
-        setAlertEvents([]);
-        if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
-  }, [chartWindowKey, getMonitorAlert, instanceKey, tab]);
+  const alerts = useDatabaseAlerts({ instanceId, tab, timeValues, queryTimeRange });
 
   return (
     <ProTimeWindowProvider
@@ -176,16 +98,8 @@ export default function MssqlCategoryLayout({
               pendingMetricNames={pendingMetricNames}
               booting={loading && pendingMetricNames.size === 0}
               batchLoading={loading}
-              alertCount={alertCount}
-              alertsOpen={alertDrawerOpen}
-              alertEvents={alertEvents}
-              onOpenAlerts={openAlerts}
+              {...alerts.overview}
               onOpenFocus={openTarget}
-              onFocusAlert={(alertId) => {
-                setFocusAlertId(alertId);
-                setAlertDrawerOpen(true);
-                setAlertRefreshKey((key) => key + 1);
-              }}
             />
           ) : null}
           {tab === 'buffer_memory' ? (
@@ -225,13 +139,8 @@ export default function MssqlCategoryLayout({
           ) : null}
         </div>
         <HostAlertDrawer
-          open={alertDrawerOpen}
-          refreshKey={alertRefreshKey}
-          instanceId={instanceKey}
+          {...alerts.drawer}
           monitorObjectId={monitorObjectId}
-          focusAlertId={focusAlertId}
-          onClose={() => setAlertDrawerOpen(false)}
-          onCount={setAlertCount}
           title="告警"
           footerHint="这里只列出当前实例尚未恢复的告警。"
           emptyCopy="当前无活跃告警"

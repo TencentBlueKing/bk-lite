@@ -113,3 +113,40 @@ def test_policy_update_rolls_back_when_periodic_task_write_fails(
     assert list(policy.policyorganization_set.values_list("organization", flat=True)) == [1]
     restored_task = PeriodicTask.objects.get(name=f"log_policy_task_{policy.id}")
     assert restored_task.crontab_id == old_crontab.id
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("http_method", ["put", "patch"])
+@pytest.mark.parametrize("organizations, expected_status", [(None, 200), ([2], 200), ([3], 403)])
+def test_policy_update_checks_assignments_before_writing(
+    authenticated_user, mocker, http_method, organizations, expected_status
+):
+    payload = _policy_payload("scope-update", [1])
+    payload.pop("organizations")
+    policy = Policy.objects.create(**payload)
+    PolicyOrganization.objects.create(policy=policy, organization=1)
+    _allow_policy_operations(mocker, policy.id, teams=[1, 2])
+    audit = mocker.patch("apps.log.views.policy.log_log")
+
+    payload["alert_name"] = "changed-name"
+    if organizations is not None:
+        payload["organizations"] = organizations
+    response = _call_policy_view(
+        http_method, f"/api/v1/log/policy/{policy.id}/", payload, authenticated_user, pk=policy.id
+    )
+
+    assert response.status_code == expected_status
+    policy.refresh_from_db()
+    bindings = list(policy.policyorganization_set.values_list("organization", flat=True))
+    tasks = PeriodicTask.objects.filter(name=f"log_policy_task_{policy.id}")
+    if expected_status == 403:
+        assert bindings == [1]
+        assert policy.alert_name == "scope-update"
+        assert not tasks.exists()
+        audit.assert_not_called()
+    else:
+        assert bindings == (organizations or [1])
+        assert policy.alert_name == "changed-name"
+        assert tasks.count() == 1
+        audit.assert_called_once()
+        assert audit.call_args.kwargs["target_id"] == policy.id

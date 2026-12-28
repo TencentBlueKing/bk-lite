@@ -1051,3 +1051,35 @@ def test_collect_service_logs_do_not_include_node_payload_or_rpc_result(region_t
     assert "node-secret" not in rendered
     assert "push-secret" not in rendered
     assert "delete-secret" not in rendered
+
+
+@pytest.mark.parametrize(("stage", "label"), [("delete", "删除"), ("push", "推送")])
+@pytest.mark.parametrize("dirty", [False, True])
+def test_node_delivery_failure_keeps_new_intent_and_logs_only_current_error(config, region_task, stage, label, dirty):
+    def fail(task):
+        if dirty:
+            NodeMgmtSyncReconciler.mark_region_delivery_pending(config, cloud_region_id=7, collect_task=task)
+        raise RuntimeError("sensitive-delivery-marker")
+
+    with (
+        patch.object(CollectModelService, "delete_butch_node_params", side_effect=fail if stage == "delete" else None),
+        patch.object(CollectModelService, "push_butch_node_params", side_effect=fail if stage == "push" else None) as push,
+        patch("apps.cmdb.services.node_mgmt_sync_reconciler.logger") as logger,
+    ):
+        result = _reconcile(config)
+
+    assert result.node_config_status == "degraded"
+    assert push.call_count == int(stage == "push")
+    state = _state(config)
+    if dirty:
+        assert (state.node_config_status, state.reason_code, state.error_message) == ("delete_pending", "", "")
+        assert not logger.mock_calls
+    else:
+        assert state.node_config_status == f"{stage}_pending"
+        assert state.reason_code == f"NODE_CONFIG_{stage.upper()}_FAILED"
+        assert state.error_message == f"RuntimeError: 节点采集参数{label}失败"
+        template = "节点采集参数%s失败: task_id=%s, error_type=%s"
+        logger.error.assert_called_once_with(template, label, region_task.pk, "RuntimeError")
+        assert template % logger.error.call_args.args[1:] == f"节点采集参数{label}失败: task_id={region_task.pk}, error_type=RuntimeError"
+        assert len(logger.mock_calls) == 1
+    assert "sensitive-delivery-marker" not in str((result, state.error_message, logger.mock_calls))

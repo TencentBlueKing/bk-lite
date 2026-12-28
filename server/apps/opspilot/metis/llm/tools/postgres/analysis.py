@@ -2,10 +2,12 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.postgres.utils import calculate_percentage, execute_readonly_query, safe_json_dumps
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def analyze_cache_hit_ratio(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析缓存命中率
@@ -38,36 +40,32 @@ def analyze_cache_hit_ratio(config: RunnableConfig = None, instance_name: str = 
     ORDER BY blks_hit + blks_read DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 计算总体命中率
-        total_hit = sum(row["blocks_hit"] for row in results)
-        total_read = sum(row["blocks_read"] for row in results)
-        overall_ratio = calculate_percentage(total_hit, total_hit + total_read)
+    # 计算总体命中率
+    total_hit = sum(row["blocks_hit"] for row in results)
+    total_read = sum(row["blocks_read"] for row in results)
+    overall_ratio = calculate_percentage(total_hit, total_hit + total_read)
 
-        # 评估缓存性能
-        if overall_ratio >= 99:
-            performance = "excellent"
-            recommendation = "缓存命中率优秀,无需调整"
-        elif overall_ratio >= 95:
-            performance = "good"
-            recommendation = "缓存命中率良好,可以考虑小幅增加shared_buffers"
-        elif overall_ratio >= 90:
-            performance = "fair"
-            recommendation = "建议增加shared_buffers以提高缓存命中率"
-        else:
-            performance = "poor"
-            recommendation = "缓存命中率偏低,强烈建议增加shared_buffers并检查查询模式"
+    # 评估缓存性能
+    if overall_ratio >= 99:
+        performance = "excellent"
+        recommendation = "缓存命中率优秀,无需调整"
+    elif overall_ratio >= 95:
+        performance = "good"
+        recommendation = "缓存命中率良好,可以考虑小幅增加shared_buffers"
+    elif overall_ratio >= 90:
+        performance = "fair"
+        recommendation = "建议增加shared_buffers以提高缓存命中率"
+    else:
+        performance = "poor"
+        recommendation = "缓存命中率偏低,强烈建议增加shared_buffers并检查查询模式"
 
-        return safe_json_dumps(
-            {"overall_cache_hit_ratio": overall_ratio, "performance": performance, "recommendation": recommendation, "by_database": results}
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"overall_cache_hit_ratio": overall_ratio, "performance": performance, "recommendation": recommendation, "by_database": results}
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def analyze_connection_pool_usage(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析连接池使用情况
@@ -132,38 +130,34 @@ def analyze_connection_pool_usage(config: RunnableConfig = None, instance_name: 
     LIMIT 10;
     """
 
-    try:
-        by_state = execute_readonly_query(state_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        by_app = execute_readonly_query(app_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        long_idle = execute_readonly_query(idle_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    by_state = execute_readonly_query(state_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    by_app = execute_readonly_query(app_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    long_idle = execute_readonly_query(idle_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 格式化空闲时长
-        for row in long_idle:
-            row["idle_duration"] = str(row["idle_duration"])
+    # 格式化空闲时长
+    for row in long_idle:
+        row["idle_duration"] = str(row["idle_duration"])
 
-        total_connections = sum(row["connection_count"] for row in by_state)
-        idle_connections = sum(row["connection_count"] for row in by_state if row["state"] == "idle")
-        idle_percent = calculate_percentage(idle_connections, total_connections)
+    total_connections = sum(row["connection_count"] for row in by_state)
+    idle_connections = sum(row["connection_count"] for row in by_state if row["state"] == "idle")
+    idle_percent = calculate_percentage(idle_connections, total_connections)
 
-        return safe_json_dumps(
-            {
-                "total_connections": total_connections,
-                "idle_connections": idle_connections,
-                "idle_percent": idle_percent,
-                "by_state": by_state,
-                "by_application": by_app,
-                "long_idle_connections": long_idle,
-                "recommendations": [
-                    "考虑减小连接池大小" if idle_percent > 50 else None,
-                    f"发现{len(long_idle)}个长时间空闲连接,检查应用连接管理" if long_idle else None,
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "total_connections": total_connections,
+        "idle_connections": idle_connections,
+        "idle_percent": idle_percent,
+        "by_state": by_state,
+        "by_application": by_app,
+        "long_idle_connections": long_idle,
+        "recommendations": [
+            "考虑减小连接池大小" if idle_percent > 50 else None,
+            f"发现{len(long_idle)}个长时间空闲连接,检查应用连接管理" if long_idle else None,
+        ],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def analyze_table_statistics(schema_name: str = "public", config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析表统计信息新鲜度
@@ -204,40 +198,36 @@ def analyze_table_statistics(schema_name: str = "public", config: RunnableConfig
     ORDER BY n_mod_since_analyze DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(schema_name,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        stale_stats = []
-        for row in results:
-            row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
-            row["last_autoanalyze"] = str(row["last_autoanalyze"]) if row["last_autoanalyze"] else "Never"
-            row["time_since_analyze"] = str(row["time_since_analyze"]) if row["time_since_analyze"] else "Never"
+    stale_stats = []
+    for row in results:
+        row["last_analyze"] = str(row["last_analyze"]) if row["last_analyze"] else "Never"
+        row["last_autoanalyze"] = str(row["last_autoanalyze"]) if row["last_autoanalyze"] else "Never"
+        row["time_since_analyze"] = str(row["time_since_analyze"]) if row["time_since_analyze"] else "Never"
 
-            # 判断统计信息是否过时
-            mod_percent = row["modification_percent"] or 0
-            if mod_percent > 20 or row["last_analyze_any"] is None:
-                row["is_stale"] = True
-                stale_stats.append(row["table_name"])
-            else:
-                row["is_stale"] = False
+        # 判断统计信息是否过时
+        mod_percent = row["modification_percent"] or 0
+        if mod_percent > 20 or row["last_analyze_any"] is None:
+            row["is_stale"] = True
+            stale_stats.append(row["table_name"])
+        else:
+            row["is_stale"] = False
 
-        return safe_json_dumps(
-            {
-                "schema": schema_name,
-                "total_tables": len(results),
-                "stale_statistics_count": len(stale_stats),
-                "tables": results,
-                "recommendations": [
-                    f"对{len(stale_stats)}个表执行ANALYZE更新统计信息" if stale_stats else None,
-                    "启用autovacuum自动更新统计信息",
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "schema": schema_name,
+        "total_tables": len(results),
+        "stale_statistics_count": len(stale_stats),
+        "tables": results,
+        "recommendations": [
+            f"对{len(stale_stats)}个表执行ANALYZE更新统计信息" if stale_stats else None,
+            "启用autovacuum自动更新统计信息",
+        ],
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def analyze_checkpoint_activity(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析检查点活动
@@ -272,34 +262,32 @@ def analyze_checkpoint_activity(config: RunnableConfig = None, instance_name: st
     FROM pg_stat_bgwriter;
     """
 
-    try:
-        result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
+    result = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)[0]
 
-        total_checkpoints = result["checkpoints_timed"] + result["checkpoints_requested"]
-        timed_percent = calculate_percentage(result["checkpoints_timed"], total_checkpoints)
+    total_checkpoints = result["checkpoints_timed"] + result["checkpoints_requested"]
+    timed_percent = calculate_percentage(result["checkpoints_timed"], total_checkpoints)
 
-        # 评估检查点配置
-        if timed_percent >= 90:
-            status = "good"
-            recommendation = "检查点主要由定时触发,配置合理"
-        elif timed_percent >= 70:
-            status = "fair"
-            recommendation = "建议适当增加max_wal_size以减少请求触发的检查点"
-        else:
-            status = "poor"
-            recommendation = "检查点频繁由请求触发,强烈建议增加max_wal_size"
+    # 评估检查点配置
+    if timed_percent >= 90:
+        status = "good"
+        recommendation = "检查点主要由定时触发,配置合理"
+    elif timed_percent >= 70:
+        status = "fair"
+        recommendation = "建议适当增加max_wal_size以减少请求触发的检查点"
+    else:
+        status = "poor"
+        recommendation = "检查点频繁由请求触发,强烈建议增加max_wal_size"
 
-        result["total_checkpoints"] = total_checkpoints
-        result["timed_percent"] = timed_percent
-        result["status"] = status
-        result["recommendation"] = recommendation
+    result["total_checkpoints"] = total_checkpoints
+    result["timed_percent"] = timed_percent
+    result["status"] = status
+    result["recommendation"] = recommendation
 
-        return safe_json_dumps(result)
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return result
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def analyze_transaction_patterns(limit: int = 20, config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     分析事务模式
@@ -336,19 +324,16 @@ def analyze_transaction_patterns(limit: int = 20, config: RunnableConfig = None,
     LIMIT %s;
     """
 
-    try:
-        results = execute_readonly_query(query, params=(limit,), config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, params=(limit,), config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 标记异常
-        for row in results:
-            rollback_percent = row["rollback_percent"] or 0
-            if rollback_percent > 10:
-                row["status"] = "high_rollback"
-            elif rollback_percent > 5:
-                row["status"] = "moderate_rollback"
-            else:
-                row["status"] = "normal"
+    # 标记异常
+    for row in results:
+        rollback_percent = row["rollback_percent"] or 0
+        if rollback_percent > 10:
+            row["status"] = "high_rollback"
+        elif rollback_percent > 5:
+            row["status"] = "moderate_rollback"
+        else:
+            row["status"] = "normal"
 
-        return safe_json_dumps({"total_databases": len(results), "databases": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_databases": len(results), "databases": results}

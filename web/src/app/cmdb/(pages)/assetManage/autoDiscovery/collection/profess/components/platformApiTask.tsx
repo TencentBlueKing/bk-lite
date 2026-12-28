@@ -1,18 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
-import { Form, Spin } from 'antd';
+import React, { useEffect } from 'react';
 
 import { getPlatformApiFormInitialValues } from '@/app/cmdb/constants/professCollection';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
-import type { ModelItem, TreeNode } from '@/app/cmdb/types/autoDiscovery';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 
-import { getCleanupFormValues, useTaskForm } from '../hooks/useTaskForm';
-import { formatTaskValues, normalizeCredentialPool, withTaskCredentialSource } from '../hooks/formatTaskValues';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
-import CredentialPoolEditor from './credentialPoolEditor';
+import { restoreTaskFields } from '../hooks/taskTargets';
+import { normalizeCredentialPool, withTaskCredentialSource } from '../hooks/formatTaskValues';
+import CollectionTaskForm, { CredentialPoolField, type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { buildPlatformApiCredentialHelp } from './credentialHelp';
 import {
   buildPlatformApiCredential,
@@ -21,29 +17,14 @@ import {
   validatePlatformApiCredential,
 } from './platformApiCredential';
 
-interface PlatformApiTaskProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
-
 /**
  * FusionInsight / OceanStor / 华三 UIS / 深信服 等平台 HTTPS 采集。
  * task_type=cloud → BaseTask 走与 VCenter/公有云相同的单资产 instUuid 选择，
  * 因此 instances 必须从 instOptions 解析，不能走 IP/selectedData 路径。
  */
-const PlatformApiTask: React.FC<PlatformApiTaskProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const PlatformApiTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const modelId = modelItem.model_id;
   const platformFormInitialValues = getPlatformApiFormInitialValues(
@@ -54,28 +35,9 @@ const PlatformApiTask: React.FC<PlatformApiTaskProps> = ({
     credentialPool: [createPlatformApiCredential(modelId)],
   };
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
+    formatValues: (values, baseData) => {
       const instance = baseRef.current?.instOptions?.find(
         (item) => item.value === values.instUuid,
       );
@@ -89,13 +51,10 @@ const PlatformApiTask: React.FC<PlatformApiTaskProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
-    ...getCleanupFormValues(values),
-    ...values,
-    taskName: isCopy ? '' : values.name,
-    organization: values.team || [],
-    accessPointId: values.access_point?.[0]?.id,
+    ...restoreTaskFields(values, isCopy),
     instUuid: values.instances?.[0]?.inst_uuid,
     credentialPool: [
       withTaskCredentialSource(normalizeCredentialPool(values.credential)[0] || {}, restorePlatformApiCredential(
@@ -157,42 +116,20 @@ const PlatformApiTask: React.FC<PlatformApiTaskProps> = ({
   };
 
   return (
-    <Spin spinning={loading}>
-      <Form {...collectionFormLayout} form={form} onFinish={onFinish} initialValues={initialValues}>
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={t('Collection.chooseAsset')}
-          timeoutProps={{
-            min: 1,
-            addonAfter: t('Collection.k8sTask.second'),
-          }}
-        >
-          <Form.Item
-            name="credentialPool"
-            rules={[{ validator: validateCredential }]}
-            validateTrigger={[]}
-          >
-            <CredentialPoolEditor
-              collectModelId={modelId}
-              vaultCategory={modelItem.credential_category}
-              vaultTypeKeys={modelItem.credential_type_keys}
-              credentialShape="platform_api"
-              showPort={modelId !== 'azure' && modelId !== 'azurelocal_cmdb'}
-              editMode={Boolean(editId)}
-              maxCount={1}
-              allowAdd={false}
-              allowRemove={false}
-              showCount={false}
-              credentialHelp={buildPlatformApiCredentialHelp(modelId, t)}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
-    </Spin>
+    <CollectionTaskForm
+      task={task}
+      instPlaceholder={t('Collection.chooseAsset')}
+    >
+      <CredentialPoolField
+        task={task}
+        formItemRules={[{ validator: validateCredential }]}
+        collectModelId={modelId}
+        credentialShape="platform_api"
+        showPort={modelId !== 'azure' && modelId !== 'azurelocal_cmdb'}
+        single
+        credentialHelp={buildPlatformApiCredentialHelp(modelId, t)}
+      />
+    </CollectionTaskForm>
   );
 };
 

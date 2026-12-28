@@ -2,12 +2,13 @@ import React from 'react';
 import { Form, Input, InputNumber, Select, Switch, Divider } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import type { AlgorithmConfig, FieldConfig, GroupConfig } from '@/app/mlops/types/task';
+import { required } from '@/utils/formRules';
 import { get } from 'lodash';
 
 interface AlgorithmFieldRendererProps {
   config: AlgorithmConfig;
   // 用于判断依赖字段的值（用于控制显示/隐藏）
-  formValues: any;
+  formValues: unknown;
 }
 
 export const AlgorithmFieldRenderer: React.FC<AlgorithmFieldRendererProps> = ({
@@ -16,114 +17,78 @@ export const AlgorithmFieldRenderer: React.FC<AlgorithmFieldRendererProps> = ({
 }) => {
   const { t } = useTranslation();
 
-  /**
-   * 检查字段是否应该显示（基于 dependencies）
-   * dependencies 格式：[['path', 'to', 'field1'], ['path', 'to', 'field2']]
-   * 所有依赖条件必须同时满足（AND 逻辑）
-   */
-  const shouldShowField = (field: FieldConfig): boolean => {
-    if (!field.dependencies || field.dependencies.length === 0) {
-      return true;
-    }
+  return <>{renderAlgorithmGroups(config.groups, t, { preview: false, formValues })}</>;
+};
 
-    // 检查所有依赖条件，必须全部为 true
-    return field.dependencies.every(dep => !!get(formValues, dep));
-  };
+type RenderMode = { preview: true } | { preview: false; formValues: unknown };
 
-  /**
-   * 渲染单个字段
-   */
-  const renderField = (field: FieldConfig) => {
-    if (!shouldShowField(field)) {
-      return null;
-    }
+function renderControl(field: FieldConfig) {
+  const { placeholder, options } = field;
+  switch (field.type) {
+    case 'inputNumber':
+      return (
+        <InputNumber
+          style={{ width: '100%' }}
+          min={field.min}
+          max={field.max}
+          step={field.step}
+          placeholder={placeholder}
+        />
+      );
+    case 'select':
+      return <Select placeholder={placeholder} options={options} />;
+    case 'multiSelect':
+      return <Select mode="multiple" placeholder={placeholder} maxTagCount={3} options={options} />;
+    case 'switch':
+      return <Switch size="small" />;
+    default:
+      return <Input placeholder={placeholder} />;
+  }
+}
 
-    const commonProps = {
-      name: field.name,
-      label: field.label,
-      rules: field.required ? [{ required: true, message: `${t('algorithmConfig.pleaseInput')}${field.label}` }] : undefined,
-      tooltip: field.tooltip,
-      initialValue: field.defaultValue,
-      layout: (field.layout === 'horizontal' ? 'horizontal' : undefined) as any,
-    };
-
-    let fieldElement;
-
-    switch (field.type) {
-      case 'input':
-        fieldElement = <Input placeholder={field.placeholder} />;
-        break;
-
-      case 'inputNumber':
-        fieldElement = (
-          <InputNumber
-            style={{ width: '100%' }}
-            min={field.min}
-            max={field.max}
-            step={field.step}
-            placeholder={field.placeholder}
-          />
-        );
-        break;
-
-      case 'select':
-        fieldElement = (
-          <Select
-            placeholder={field.placeholder}
-            options={field.options}
-          />
-        );
-        break;
-
-      case 'multiSelect':
-        fieldElement = (
-          <Select
-            mode="multiple"
-            placeholder={field.placeholder}
-            maxTagCount={3}
-            options={field.options}
-          />
-        );
-        break;
-
-      case 'switch':
-        return (
-          <Form.Item
-            key={JSON.stringify(field.name)}
-            {...commonProps}
-            valuePropName="checked"
-          >
-            <Switch size="small" />
-          </Form.Item>
-        );
-
-      case 'stringArray':
-        fieldElement = <Input placeholder={field.placeholder} />;
-        break;
-
-      default:
-        fieldElement = <Input placeholder={field.placeholder} />;
-    }
+export function renderAlgorithmGroups(
+  groups: AlgorithmConfig['groups'],
+  t: (key: string) => string,
+  mode: RenderMode,
+) {
+  const renderField = (field: FieldConfig, index: number) => {
+    const key = mode.preview
+      ? `${Array.isArray(field.name) ? field.name.join('.') : field.name}-${index}`
+      : JSON.stringify(field.name);
 
     return (
-      <Form.Item key={JSON.stringify(field.name)} {...commonProps}>
-        {fieldElement}
+      <Form.Item
+        key={key}
+        name={field.name}
+        label={field.label}
+        rules={field.required ? required(`${t('algorithmConfig.pleaseInput')}${field.label}`) : undefined}
+        tooltip={field.tooltip}
+        initialValue={field.defaultValue}
+        {...(mode.preview ? {} : { layout: field.layout === 'horizontal' ? field.layout : undefined })}
+        {...(field.type === 'switch' ? { valuePropName: 'checked' } : {})}
+      >
+        {renderControl(field)}
       </Form.Item>
     );
   };
 
-  /**
-   * 渲染一个字段组
-   */
   const renderGroup = (group: GroupConfig, groupIndex: number) => {
-    const visibleFields = group.fields.filter(shouldShowField);
-    if (visibleFields.length === 0) return null;
+    // 预览展示所有配置。训练表单保留隐藏字段的位置，避免改变同组控件的状态。
+    if (mode.preview && !group.fields?.length) return null;
+    const fields = group.fields.map((field, index) => {
+      if (mode.preview === false && field.dependencies?.length &&
+          !field.dependencies.every(path => get(mode.formValues, path))) {
+        return null;
+      }
+      return renderField(field, index);
+    });
+    if (!fields.some(Boolean)) return null;
 
     return (
       <React.Fragment key={`${group.title || 'group'}-${groupIndex}`}>
         {/* 组标题 */}
         {group.title && (
-          <Divider orientation="start" orientationMargin="0" plain style={{ borderColor: '#d1d5db' }}>
+          <Divider orientation={mode.preview ? 'left' : 'start'} orientationMargin="0" plain style={{ borderColor: '#d1d5db' }}>
             {group.title}
           </Divider>
         )}
@@ -136,21 +101,14 @@ export const AlgorithmFieldRenderer: React.FC<AlgorithmFieldRendererProps> = ({
         )}
 
         {/* 字段渲染 */}
-        {group.fields.map((field) => renderField(field))}
+        {fields}
       </React.Fragment>
     );
   };
 
-  return (
-    <>
-      {/* Hyperparams 组 */}
-      {config.groups.hyperparams?.map((group, index) => renderGroup(group, index))}
-
-      {/* Preprocessing 组 */}
-      {config.groups.preprocessing?.map((group, index) => renderGroup(group, index))}
-
-      {/* Feature Engineering 组 */}
-      {config.groups.feature_engineering?.map((group, index) => renderGroup(group, index))}
-    </>
-  );
-};
+  return [
+    groups.hyperparams?.map(renderGroup),
+    groups.preprocessing?.map(renderGroup),
+    groups.feature_engineering?.map(renderGroup),
+  ];
+}

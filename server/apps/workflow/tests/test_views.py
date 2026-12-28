@@ -41,7 +41,8 @@ def _configured_health_definition():
             "timeout_seconds": 600,
         }
     )
-    definition["tasks"][1]["inputParameters"]["template_snapshot"] = {
+    report = next(task for task in definition["tasks"] if task["taskReferenceName"] == "report")
+    report["inputParameters"]["template_snapshot"] = {
         "object_key": "workflow/templates/frozen/health.docx",
         "format": "docx",
         "sha256": "a" * 64,
@@ -51,14 +52,19 @@ def _configured_health_definition():
     return definition
 
 
-def _notification_task(reference: str, *, body: str = "流程通知") -> dict:
+@pytest.fixture
+def email_channel_id(db):
+    return Channel.objects.create(name="工作流测试邮件", channel_type=ChannelChoices.EMAIL, config={}, team=[7]).pk
+
+
+def _notification_task(reference: str, channel_id: int, *, body: str = "流程通知") -> dict:
     return {
         "name": "bklite_notification",
         "taskReferenceName": reference,
         "type": "SIMPLE",
         "inputParameters": {
             "notification_type": "EMAIL",
-            "channel_id": 1,
+            "channel_id": channel_id,
             "recipients": ["ops@example.com"],
             "title": "流程通知",
             "body": body,
@@ -399,15 +405,15 @@ def test_team_only_update_checks_name_in_new_organizations(superuser):
 
 
 @pytest.mark.django_db
-def test_publish_excludes_disabled_simple_node_but_keeps_it_in_draft(superuser, mocker):
+def test_publish_excludes_disabled_simple_node_but_keeps_it_in_draft(superuser, email_channel_id, mocker):
     _enable_notification()
     definition = {
         "name": "disabled-node-draft",
         "version": 1,
         "schemaVersion": 2,
         "tasks": [
-            _notification_task("disabled_transform", body="停用"),
-            _notification_task("active_transform", body="启用"),
+            _notification_task("disabled_transform", email_channel_id, body="停用"),
+            _notification_task("active_transform", email_channel_id, body="启用"),
         ],
     }
     workflow = Workflow.objects.create(
@@ -439,20 +445,20 @@ def test_publish_excludes_disabled_simple_node_but_keeps_it_in_draft(superuser, 
 
 
 @pytest.mark.django_db
-def test_validate_blocks_reference_to_disabled_node_output(superuser):
+def test_validate_blocks_reference_to_disabled_node_output(superuser, email_channel_id):
     definition = {
         "name": "broken-disabled-node",
         "version": 1,
         "schemaVersion": 2,
         "tasks": [
-            _notification_task("disabled_transform", body="停用"),
+            _notification_task("disabled_transform", email_channel_id, body="停用"),
             {
                 "name": "bklite_notification",
                 "taskReferenceName": "active_transform",
                 "type": "SIMPLE",
                 "inputParameters": {
                     "notification_type": "EMAIL",
-                    "channel_id": 1,
+                    "channel_id": email_channel_id,
                     "body": "${disabled_transform.output.value}",
                 },
             },
@@ -781,7 +787,10 @@ def test_publish_and_run_freeze_version_and_authorize_targets(superuser, mocker)
     assert version.resource_snapshot["templates"] == []
     assert version.resource_snapshot["capability_profiles"] == []
     assert "required_metrics" not in version.definition["tasks"][0]["inputParameters"]
-    assert report_inputs["data"] == "${scan.output}"
+    summary_inputs = next(task["inputParameters"] for task in version.definition["tasks"] if task["taskReferenceName"] == "summarize")
+    assert summary_inputs["data"] == "${scan.output}"
+    assert report_inputs["data"] == "${summarize.output}"
+    assert report_inputs["template_snapshot"]["object_key"] == "workflow/templates/frozen/health.docx"
     assert "template" not in report_inputs
     assert run_response.status_code == 201
     assert plan_response.data["target_fields"][0]["key"] == "targets"
@@ -1037,7 +1046,7 @@ def test_run_rejects_unsupported_target_os_before_creating_execution(superuser, 
 
 
 @pytest.mark.django_db
-def test_generic_workflow_runs_with_schema_validated_inputs_without_host_targets(superuser, mocker):
+def test_generic_workflow_runs_with_schema_validated_inputs_without_host_targets(superuser, email_channel_id, mocker):
     definition = {
         "name": "generic",
         "version": 1,
@@ -1050,7 +1059,7 @@ def test_generic_workflow_runs_with_schema_validated_inputs_without_host_targets
                 "type": "SIMPLE",
                 "inputParameters": {
                     "notification_type": "EMAIL",
-                    "channel_id": 1,
+                    "channel_id": email_channel_id,
                     "body": "${workflow.input.service}",
                 },
             }
@@ -1269,8 +1278,8 @@ def test_enable_and_delete_reconcile_managed_nats_channels(
 
 
 @pytest.mark.django_db
-def test_soft_delete_preserves_terminal_history_and_disables_triggers(superuser):
-    definition = {"tasks": [_notification_task("notify_delete")]}
+def test_soft_delete_preserves_terminal_history_and_disables_triggers(superuser, email_channel_id):
+    definition = {"tasks": [_notification_task("notify_delete", email_channel_id)]}
     workflow = Workflow.objects.create(
         name="可删除流程",
         team=[7],
@@ -1360,7 +1369,7 @@ def test_soft_delete_rejects_every_non_terminal_execution(superuser, execution_s
 
 
 @pytest.mark.django_db
-def test_historical_version_restores_only_draft_without_changing_live_version(superuser):
+def test_historical_version_restores_only_draft_without_changing_live_version(superuser, email_channel_id):
     workflow = Workflow.objects.create(
         name="版本隔离",
         team=[7],
@@ -1368,7 +1377,7 @@ def test_historical_version_restores_only_draft_without_changing_live_version(su
         current_version=2,
         status=Workflow.Status.PUBLISHED,
     )
-    v1 = {"tasks": [_notification_task("v1")]}
+    v1 = {"tasks": [_notification_task("v1", email_channel_id)]}
     WorkflowVersion.objects.create(workflow=workflow, version=1, definition=v1, canvas_metadata={"positions": {"v1": {"x": 1, "y": 2}}})
     WorkflowVersion.objects.create(workflow=workflow, version=2, definition=workflow.definition)
     WorkflowExecution.objects.create(workflow=workflow, workflow_version=1, team=[7])
@@ -1397,7 +1406,7 @@ def test_historical_version_restores_only_draft_without_changing_live_version(su
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("connected_case", ["true", "false"])
-def test_publish_keeps_single_exit_notification_in_its_condition_case(superuser, mocker, connected_case):
+def test_publish_keeps_single_exit_notification_in_its_condition_case(superuser, email_channel_id, mocker, connected_case):
     _enable_notification()
     workflow = Workflow.objects.create(
         name="单出口条件通知",
@@ -1414,7 +1423,7 @@ def test_publish_keeps_single_exit_notification_in_its_condition_case(superuser,
                     "decisionCases": {"true": [], "false": []},
                     "defaultCase": [],
                 },
-                _notification_task("notify"),
+                _notification_task("notify", email_channel_id),
             ]
         },
         canvas_metadata={
@@ -1456,8 +1465,8 @@ def test_publish_reassigns_form_trigger_name_without_changing_existing_endpoint(
     Group.objects.create(id=7, name="运维组")
     recipient = User.objects.create(username="recipient", domain=superuser.domain, group_list=[7])
     channel = Channel.objects.create(name="通知", channel_type=ChannelChoices.EMAIL, config={}, team=[7])
-    task = _notification_task("notify")
-    task["inputParameters"].update(channel_id=channel.pk, recipients=[str(recipient.pk)])
+    task = _notification_task("notify", channel.pk)
+    task["inputParameters"].update(recipients=[str(recipient.pk)])
     workflow = Workflow.objects.create(name="替换表单入口", team=[7], definition={"tasks": [task]}, current_version=3)
     original, retained = [
         WorkflowTrigger.objects.create(workflow=workflow, node_key=key, name=name, trigger_type="FORM")
@@ -1507,9 +1516,9 @@ def test_publish_reassigns_form_trigger_name_without_changing_existing_endpoint(
 
 
 @pytest.mark.django_db
-def test_publish_records_atom_keys(superuser, mocker):
+def test_publish_records_atom_keys(superuser, email_channel_id, mocker):
     _enable_notification()
-    definition = {"tasks": [_notification_task("notify")]}
+    definition = {"tasks": [_notification_task("notify", email_channel_id)]}
     workflow = Workflow.objects.create(
         name="原子快照",
         team=[7],
@@ -1534,9 +1543,9 @@ def test_publish_records_atom_keys(superuser, mocker):
 
 @pytest.mark.django_db
 @pytest.mark.parametrize("rejected_path", ["/api/metadata/taskdefs", "/api/metadata/workflow"])
-def test_publish_returns_engine_rejection_without_publishing(superuser, mocker, rejected_path):
+def test_publish_returns_engine_rejection_without_publishing(superuser, email_channel_id, mocker, rejected_path):
     _enable_notification()
-    definition = {"tasks": [_notification_task("notify")]}
+    definition = {"tasks": [_notification_task("notify", email_channel_id)]}
     workflow = Workflow.objects.create(name="引擎拒绝发布", team=[7], definition=definition)
     requests = []
 
@@ -1580,8 +1589,7 @@ def test_publish_enables_workflow(superuser, mocker):
         team=[7],
     )
     _enable_notification()
-    task = _notification_task("notify")
-    task["inputParameters"]["channel_id"] = channel.id
+    task = _notification_task("notify", channel.pk)
     workflow = Workflow.objects.create(
         name="发布即启用",
         team=[7],
@@ -1991,3 +1999,45 @@ def test_shared_artifact_link_uses_token_and_keeps_detail_download_private(mocke
     assert client.get(f"/api/v1/workflow/api/artifacts/{artifact.id}/download/").status_code == 401
     ExecutionArtifact.objects.filter(pk=artifact.pk).update(expires_at=timezone.now())
     assert client.get(backend_url(link)).status_code == 410
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("intervening_change", "expected_code"),
+    [
+        ({"draft_revision": 2, "name": "新草稿"}, "DRAFT_REVISION_CONFLICT"),
+        ({"current_version": 1}, "PUBLISH_VERSION_CONFLICT"),
+        ({"deleted_by": "other"}, None),
+    ],
+)
+def test_publish_rechecks_state_after_engine_registration(superuser, mocker, intervening_change, expected_code):
+    _enable_notification()
+    channel = Channel.objects.create(name="发布通知", channel_type=ChannelChoices.EMAIL, config={}, team=[7])
+    task = _notification_task("notify", channel.pk)
+    workflow = Workflow.objects.create(name="发布期间被更新", team=[7], definition={"tasks": [task]}, draft_revision=1)
+    changes = dict(intervening_change)
+    if "deleted_by" in changes:
+        changes["deleted_at"] = timezone.now()
+
+    def register(_definition):
+        Workflow.all_objects.filter(pk=workflow.pk).update(**changes)
+
+    client = mocker.patch("apps.workflow.views.ConductorClient").return_value
+    client.register_workflow.side_effect = register
+    sync = mocker.patch("apps.workflow.views.sync_published_triggers")
+    response = WorkflowViewSet.as_view({"post": "publish"})(
+        _request(APIRequestFactory(), "post", f"/workflows/{workflow.pk}/publish/", superuser, {"draft_revision": 1}),
+        pk=workflow.pk,
+    )
+
+    client.register_workflow.assert_called_once()
+    assert response.status_code == 409
+    assert response.data.get("code") == expected_code
+    assert set(response.data) == ({"detail", "code"} if expected_code else {"detail"})
+    assert not WorkflowVersion.objects.filter(workflow=workflow).exists()
+    sync.assert_not_called()
+    saved = Workflow.all_objects.get(pk=workflow.pk)
+    assert saved.name == changes.get("name", workflow.name)
+    assert saved.current_version == changes.get("current_version", 0)
+    assert saved.draft_revision == changes.get("draft_revision", 1)
+    assert saved.deleted_at == changes.get("deleted_at")

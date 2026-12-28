@@ -6,6 +6,7 @@ from rest_framework.viewsets import GenericViewSet
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException
+from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.web_utils import WebUtils
 from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
@@ -21,7 +22,6 @@ from apps.node_mgmt.serializers.cloud_region import (
     CloudRegionUpdateSerializer,
 )
 from apps.node_mgmt.services.cloudregion import RegionService
-from apps.system_mgmt.models.operation_log import OperationLog
 
 CLOUD_REGION_EDIT_PERMISSIONS = "cloud_region-Edit,cloud_region_list-Edit,cloud_region_environment-Edit"
 CLOUD_REGION_ENVIRONMENT_EDIT_PERMISSIONS = "cloud_region-Edit,cloud_region_environment-Edit"
@@ -104,7 +104,7 @@ class CloudRegionViewSet(
             data = response.data if isinstance(response.data, dict) else {}
             log_node(
                 request,
-                OperationLog.ACTION_UPDATE,
+                OperationAction.UPDATE,
                 "编辑云区域",
                 target_type="cloud_region",
                 target_id=data.get("id") or cloud_region_id,
@@ -129,7 +129,7 @@ class CloudRegionViewSet(
         )
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "暂存代理地址",
             target_type="cloud_region",
             target_id=cloud_region.id,
@@ -149,7 +149,7 @@ class CloudRegionViewSet(
         )
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "激活代理地址",
             target_type="cloud_region",
             target_id=cloud_region.id,
@@ -164,7 +164,7 @@ class CloudRegionViewSet(
         cloud_region = RegionService.cancel_pending_proxy_address(int(kwargs["pk"]))
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "取消代理地址",
             target_type="cloud_region",
             target_id=cloud_region.id,
@@ -196,7 +196,7 @@ class CloudRegionViewSet(
             RegionService.init_env_vars(cloud_region_id)
             log_node(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "新增云区域",
                 target_type="cloud_region",
                 target_id=cloud_region_id,
@@ -220,7 +220,7 @@ class CloudRegionViewSet(
         if succeeded(response):
             log_node(
                 request,
-                OperationLog.ACTION_DELETE,
+                OperationAction.DELETE,
                 "删除云区域",
                 target_type="cloud_region",
                 target_id=region_id,
@@ -289,7 +289,7 @@ class CloudRegionViewSet(
         deploy_script = RegionService.get_deploy_script(request.data)
         log_node(
             request,
-            OperationLog.ACTION_EXECUTE,
+            OperationAction.EXECUTE,
             "生成云区域部署命令",
             target_type="cloud_region",
             target_id=cloud_region_id or "",

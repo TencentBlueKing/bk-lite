@@ -1,5 +1,6 @@
 import React from 'react';
 import { Form, Input, Select, InputNumber, Radio, Switch, Tag } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import ConditionSelector from './conditionSelector';
 import { StrategyFields } from '@/app/log/types/event';
@@ -106,11 +107,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
           <span className="w-[100px]">{t('log.integration.logGroup')}</span>
         }
       >
-        <Form.Item
-          name="log_groups"
-          noStyle
-          rules={[{ required: true, message: t('common.required') }]}
-        >
+        <Form.Item name="log_groups" noStyle rules={required(t('common.required'))}>
           <Select
             style={{ width: '100%' }}
             showSearch
@@ -133,11 +130,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
           <span className="w-[100px]">{t('log.event.queryCriteria')}</span>
         }
       >
-        <Form.Item
-          name="query"
-          noStyle
-          rules={[{ required: true, message: t('common.required') }]}
-        >
+        <Form.Item name="query" noStyle rules={required(t('common.required'))}>
           <LogQueryInput
             placeholder={t('common.inputMsg')}
             className="w-full"
@@ -165,12 +158,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
             name="show_fields"
             noStyle
             normalize={(value) => getDefaultShowFields(value)}
-            rules={[
-              {
-                required: true,
-                message: t('common.required')
-              }
-            ]}
+            rules={required(t('common.required'))}
           >
             <Select
               style={{ width: '100%' }}
@@ -291,16 +279,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
         required
         label={<span className="w-[100px]">{t('log.event.frequency')}</span>}
       >
-        <Form.Item
-          name="schedule"
-          noStyle
-          rules={[
-            {
-              required: true,
-              message: t('common.required')
-            }
-          ]}
-        >
+        <Form.Item name="schedule" noStyle rules={required(t('common.required'))}>
           <InputNumber
             className="w-full"
             min={SCHEDULE_UNIT_MAP[`${unit}Min`]}
@@ -399,16 +378,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
         required
         label={<span className="w-[100px]">{t('log.event.period')}</span>}
       >
-        <Form.Item
-          name="period"
-          noStyle
-          rules={[
-            {
-              required: true,
-              message: t('common.required')
-            }
-          ]}
-        >
+        <Form.Item name="period" noStyle rules={required(t('common.required'))}>
           <InputNumber
             className="w-full"
             min={SCHEDULE_UNIT_MAP[`${periodUnit}Min`]}
@@ -442,12 +412,7 @@ const AlertConditionsForm: React.FC<AlertConditionsFormProps> = ({
         <Form.Item<StrategyFields>
           name="alert_level"
           label={<span className="w-[100px]">{t('log.event.alarmLevel')}</span>}
-          rules={[
-            {
-              required: true,
-              message: t('common.required')
-            }
-          ]}
+          rules={required(t('common.required'))}
         >
           <Radio.Group>
             {LEVEL_LIST.map((item) => (

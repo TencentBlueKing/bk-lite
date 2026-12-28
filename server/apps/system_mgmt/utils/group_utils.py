@@ -35,7 +35,7 @@ def split_group_ids_by_sync_source(group_ids, owner_source_id):
     return own_source_ids, local_ids, foreign_ids
 
 
-class GroupUtils(object):
+class GroupUtils:
     @staticmethod
     def active_queryset(**filters):
         """正常使用路径的活动组织查询：始终带 is_delete=False。"""
@@ -62,42 +62,11 @@ class GroupUtils(object):
         :return: 包含自身及所有子孙组织的ID列表
         """
         with stage("tree"):
-            if isinstance(group_ids, (int, str)):
-                group_ids = [int(group_ids)]
-            else:
-                group_ids = [int(gid) for gid in group_ids]
-            all_groups = list(GroupUtils._group_relation_queryset(include_deleted).values_list("id", "parent_id"))
-            active_ids = {gid for gid, _pid in all_groups}
-            children_map = {}
-            for gid, pid in all_groups:
-                if pid is not None:
-                    children_map.setdefault(pid, []).append(gid)
-
-            def collect_descendants(gid, result_set):
-                if gid not in active_ids:
-                    return
-                result_set.add(gid)
-                for child_id in children_map.get(gid, []):
-                    collect_descendants(child_id, result_set)
-
-            result = set()
-            for gid in group_ids:
-                collect_descendants(gid, result)
-            return list(result)
+            return GroupUtils.get_group_with_descendants_filtered(group_ids, include_deleted=include_deleted)
 
     @staticmethod
     def get_group_with_descendants_filtered(group_ids, group_list=None, include_deleted=False):
-        """
-        获取指定组织及其所有子孙组织的ID列表，支持权限过滤（单次数据库查询）
-
-        此方法是 get_group_with_descendants() 的增强版本，支持 group_list 权限过滤。
-        用于替代存在 N+1 查询问题的 get_all_child_groups() 方法。
-
-        :param group_ids: 组织ID或组织ID列表
-        :param group_list: 用户有权限的组织ID列表，如果为None则不过滤
-        :param include_deleted: 是否包含已归档组织；默认 False（活动投影）
-        :return: 包含自身及所有子孙组织的ID列表（已过滤权限）
-        """
+        """可穿过未授权的父节点，结果只包含有权限的节点。归档节点默认截断路径。"""
         if isinstance(group_ids, (int, str)):
             group_ids = [int(group_ids)]
         else:
@@ -193,27 +162,18 @@ class GroupUtils(object):
         if not include_children:
             return [target_group_id]
 
-        # 包含子组织：获取所有子组织（仅限用户有权限的）
-        # 使用优化后的单次查询方法替代 N+1 的 get_all_child_groups
-        authorized_groups = GroupUtils.get_group_with_descendants_filtered(target_group_id, group_list=user_group_list)
-
-        return authorized_groups
+        return GroupUtils.get_group_with_descendants_filtered(target_group_id, group_list=user_group_list)
 
     @staticmethod
     def build_group_tree(groups, is_superuser=False, user_groups=None):
         """构建组的树状结构，只展示用户有权限的组及其父级组"""
         with stage("tree"):
-            if user_groups is None:
-                user_groups = []
-
-            group_dict = GroupUtils._build_group_dict(groups, is_superuser, user_groups)
-
-            if is_superuser:
-                return GroupUtils._assemble_tree(group_dict)
-
-            visible_group_ids = GroupUtils._get_visible_groups(group_dict, user_groups)
-
-            return GroupUtils._build_filtered_tree(group_dict, visible_group_ids, user_groups)
+            user_groups = [] if user_groups is None else user_groups
+            nodes = GroupUtils._build_group_dict(groups, is_superuser, user_groups)
+            if not is_superuser:
+                visible = GroupUtils._get_visible_groups(nodes, user_groups)
+                nodes = {gid: nodes[gid] for gid in visible if gid in nodes}
+            return GroupUtils._assemble_tree(nodes)
 
     @staticmethod
     def _build_group_dict(groups, is_superuser=False, user_groups=None):
@@ -257,102 +217,43 @@ class GroupUtils(object):
         :param group_dict: 组字典
         :return: 根节点列表（按ID正序排序）
         """
-        root_groups = []
-
-        for group_id, group_data in group_dict.items():
-            if "parentId" in group_data and group_data["parentId"] in group_dict:
-                parent_id = group_data["parentId"]
-                group_dict[parent_id]["subGroups"].append(group_data)
-                group_dict[parent_id]["subGroupCount"] += 1
+        roots = []
+        # 按 ID 顺序挂接，根与同一父级下的子组织均保持升序。
+        for group_id in sorted(group_dict):
+            node = group_dict[group_id]
+            parent = group_dict.get(node["parentId"]) if "parentId" in node else None
+            if parent:
+                parent["subGroups"].append(node)
+                parent["subGroupCount"] += 1
             else:
-                root_groups.append(group_data)
-
-        # 对根节点按ID正序排序
-        root_groups.sort(key=lambda x: x["id"])
-
-        # 递归对所有子节点按ID正序排序
-        def sort_subgroups(groups):
-            for group in groups:
-                if group["subGroups"]:
-                    group["subGroups"].sort(key=lambda x: x["id"])
-                    sort_subgroups(group["subGroups"])
-
-        sort_subgroups(root_groups)
-
-        return root_groups
+                roots.append(node)
+        return roots
 
     @staticmethod
     def _get_visible_groups(group_dict, user_groups):
-        """递归获取需要展示的组ID集合"""
-        visible_ids = set(user_groups)
-
-        # 递归向上查找父级组
-        def add_parent_groups(group_id):
-            if group_id in group_dict and "parentId" in group_dict[group_id]:
-                parent_id = group_dict[group_id]["parentId"]
-                if parent_id not in visible_ids:
-                    visible_ids.add(parent_id)
-                    add_parent_groups(parent_id)
-
-        for group_id in user_groups:
-            add_parent_groups(group_id)
-
-        return visible_ids
-
-    @staticmethod
-    def _build_filtered_tree(group_dict, visible_group_ids, user_groups):
-        """构建过滤后的树结构"""
-        filtered_dict = {}
-
-        # 创建过滤后的组字典
-        for group_id in visible_group_ids:
-            if group_id in group_dict:
-                group_data = group_dict[group_id].copy()
-                group_data["hasAuth"] = group_id in user_groups
-                group_data["subGroups"] = []
-                group_data["subGroupCount"] = 0
-                filtered_dict[group_id] = group_data
-
-        # 使用统一的树组装方法
-        return GroupUtils._assemble_tree(filtered_dict)
+        """展示授权组织及路径上的父级，不改变父级的 hasAuth。"""
+        visible = set(user_groups)
+        for start in user_groups:
+            current = start
+            while current in group_dict and "parentId" in group_dict[current]:
+                current = group_dict[current]["parentId"]
+                if current in visible:
+                    break
+                visible.add(current)
+        return visible
 
     @staticmethod
     def build_group_paths(groups, user_groups):
-        """
-        构建用户组的父级路径格式
-        例如：用户在 tree1 组，父级链为 Default -> tree1，则返回 "Default/tree1"
-
-        :param groups: 组查询集（需包含用户所在组及其所有父级组）
-        :param user_groups: 用户所属的组ID列表
-        :return: 组路径字符串列表，例如 ["Default/tree1", "Default/tree2"]
-        """
-        # 构建组字典，便于查找
-        group_dict = {}
-        for group in groups:
-            group_dict[group.id] = {
-                "id": group.id,
-                "name": group.name,
-                "parent_id": getattr(group, "parent_id", None),
-            }
-
-        # 递归获取从根到当前组的完整路径
-        def get_path_from_root(group_id):
-            """获取从根组织到当前组织的完整路径"""
-            path_parts = []
-            current_id = group_id
-
-            while current_id and current_id in group_dict:
-                current_group = group_dict[current_id]
-                path_parts.insert(0, current_group["name"])  # 插入到开头，保持从根到叶的顺序
-                current_id = current_group["parent_id"]
-
-            return "/".join(path_parts)
-
-        # 为用户所在的每个组构建路径信息
-        group_paths = []
-        for group_id in user_groups:
-            if group_id in group_dict:
-                path = get_path_from_root(group_id)
-                group_paths.append(path)
-
-        return group_paths
+        """按输入顺序返回各直属组的完整路径，保留重复项并跳过未知组。"""
+        by_id = {group.id: (group.name, getattr(group, "parent_id", None)) for group in groups}
+        paths = []
+        for start in user_groups:
+            if start not in by_id:
+                continue
+            parts = []
+            current = start
+            while current and current in by_id:
+                name, current = by_id[current]
+                parts.append(name)
+            paths.append("/".join(reversed(parts)))
+        return paths

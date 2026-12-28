@@ -16,50 +16,29 @@ from apps.apm.services.access import visible_organization_ids
 from apps.apm.services.contracts import SpanDetail, TraceDetail, TraceSearchQuery, TraceSummary
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
+from apps.core.utils.projection import pick_attrs
 
 _TRACE_ID_RE = re.compile(r"^[0-9a-fA-F]{16}(?:[0-9a-fA-F]{16})?$")
 
 
 def _summary_data(item: TraceSummary) -> dict[str, object]:
-    return {
-        "trace_id": item.trace_id,
-        "started_at": item.started_at,
-        "duration_ms": item.duration_ms,
-        "service_namespace": item.service_namespace,
-        "service_name": item.service_name,
-        "environment": item.environment,
-        "instance_id": item.instance_id,
-        "status": item.status,
-        "root_span_name": item.root_span_name,
-        "span_count": item.span_count,
-    }
+    return pick_attrs(
+        item, "trace_id", "started_at", "duration_ms", "service_namespace", "service_name", "environment", "instance_id", "status",
+        "root_span_name", "span_count",
+    )
 
 
 def _span_data(span: SpanDetail) -> dict[str, object]:
-    return {
-        "span_id": span.span_id,
-        "parent_span_id": span.parent_span_id,
-        "name": span.name,
-        "started_at": span.started_at,
-        "duration_ms": span.duration_ms,
-        "status": span.status,
-        "attributes": span.attributes,
-        "service_namespace": span.service_namespace,
-        "service_name": span.service_name,
-        "environment": span.environment,
-        "instance_id": span.instance_id,
-        "kind": span.kind,
-    }
+    return pick_attrs(
+        span, "span_id", "parent_span_id", "name", "started_at", "duration_ms", "status", "attributes", "service_namespace",
+        "service_name", "environment", "instance_id", "kind",
+    )
 
 
 def _detail_data(detail: TraceDetail) -> dict[str, object]:
     return {
-        "trace_id": detail.trace_id,
-        "service_namespace": detail.service_namespace,
-        "service_name": detail.service_name,
-        "environment": detail.environment,
-        "instance_id": detail.instance_id,
-        "truncated": detail.truncated,
+        **pick_attrs(detail, "trace_id", "service_namespace", "service_name", "environment", "instance_id", "truncated"),
         "spans": [_span_data(span) for span in detail.spans],
     }
 
@@ -79,10 +58,7 @@ class ApmTraceViewSet(viewsets.ViewSet):
             return Response({"items": [], "next_cursor": None})
         serializer = TraceSearchSerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         query = TraceSearchQuery(
             started_at=data["started_at"],
@@ -113,10 +89,7 @@ class ApmTraceViewSet(viewsets.ViewSet):
                 encode_cursor=lambda item: _encode_cursor(item.started_at, item.trace_id),
             )
         except ValueError as exc:
-            return Response(
-                {"code": "invalid_query", "detail": str(exc)},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response({"items": [_summary_data(item) for item in visible], "next_cursor": next_cursor})

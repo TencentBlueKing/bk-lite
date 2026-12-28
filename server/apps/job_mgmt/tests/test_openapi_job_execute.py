@@ -503,6 +503,40 @@ def test_api_tenant_can_submit_async_library_script(tenant):
     mock_delay.assert_called_once()
 
 
+@pytest.mark.parametrize("endpoint", ["openapi_script_execute", "openapi_script_execute_async"])
+def test_rejected_script_only_logs_bounded_identifiers(tenant, endpoint, caplog, mocker):
+    from apps.job_mgmt import openapi_api
+
+    sentinel = "PRIVATE_SCRIPT_SENTINEL"
+    run = mocker.patch.object(openapi_api, "_run_script_execute")
+    ids = list(range(10001, 10026))
+    params = {
+        "team": [tenant.team.id],
+        "user_info": {"user": "actor", "domain": "test"},
+        "target_source": "manual",
+        "target_list": [{"target_id": pk, "name": sentinel} for pk in ids],
+        "script_content": sentinel,
+        "params": [sentinel],
+    }
+    if endpoint.endswith("_async"):
+        params["callback_context"] = {"callback_token": sentinel}
+
+    result = getattr(openapi_api, endpoint)(**params)
+    run.assert_not_called()
+    assert result == {"result": False, "message": "部分目标不存在或无权访问该组织的目标"}
+    records = [record for record in caplog.records if record.name == openapi_api.logger.name]
+    assert len(records) == 1
+    record = records[0]
+    assert not record.exc_info and record.levelname == "WARNING"
+    assert record.msg == f"[{endpoint}] scope rejected: user=%s domain=%s team=%s target_source=%s target_count=%s target_ids=%s reason=%s"
+    assert record.args == ("actor", "test", tenant.team.id, "manual", len(ids), ids[:20], result["message"])
+    assert record.getMessage() == (
+        f"[{endpoint}] scope rejected: user=actor domain=test team={tenant.team.id} target_source=manual "
+        f"target_count=25 target_ids={ids[:20]} reason={result['message']}"
+    )
+    assert sentinel not in caplog.text
+
+
 @pytest.mark.parametrize("collision", [False, True])
 def test_retrying_script_keeps_the_original_execution(tenant, miss_first_job_replay, collision):
     body = _execute_body(tenant, idempotency_key="first-request")

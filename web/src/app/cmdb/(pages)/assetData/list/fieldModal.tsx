@@ -22,7 +22,8 @@ import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { AttrFieldType, UserItem, FullInfoGroupItem, FullInfoAttrItem, FieldConfig } from '@/app/cmdb/types/assetManage';
 import { deepClone, getStringValidationRule, getNumberRangeRule, normalizeTimeValueForForm, normalizeTimeValueForSubmit, getFieldItem } from '@/app/cmdb/utils/common';
-import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { isCloudRegionAttr, isModelCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import { getEnumDefaultValueForForm } from '@/app/cmdb/utils/enumDefaultValue';
 import { useInstanceApi } from '@/app/cmdb/api';
 import styles from './filterBar.module.scss';
@@ -249,23 +250,13 @@ const FieldMoadal = forwardRef<FieldModalRef, FieldModalProps>(
       const hostDisabled = modelId === 'host' && item.attr_id === 'inst_name';
 
       // 特殊处理-主机/子网的云区域为下拉选项（弹窗中）
-      if (
-        (item.attr_id === 'cloud' && modelId === 'host') ||
-        (item.attr_id === 'cloud_id' && modelId === 'subnet')
-      ) {
+      if (isModelCloudRegionAttr(modelId, item.attr_id)) {
         return (
           <Select
             disabled={fieldDisabled}
             placeholder={t('common.selectTip')}
           >
-            {proxyOptions.map((opt) => (
-              <Select.Option
-                key={String(opt.proxy_id)}
-                value={Number(opt.proxy_id)}
-              >
-                {opt.proxy_name}
-              </Select.Option>
-            ))}
+            {cloudRegionOptions(proxyOptions)}
           </Select>
         );
       }

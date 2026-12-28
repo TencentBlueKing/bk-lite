@@ -18,6 +18,7 @@ from nats.js.errors import NotFoundError, ObjectNotFoundError
 
 from apps.core.logger import job_logger as logger
 from apps.core.openapi.async_callback import deliver_gateway_callback as _deliver_async_callback
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.safe_requests import safe_post
 from apps.core.utils.ssrf_validator import SSRFValidator
 from apps.job_mgmt.config import CALLBACK_CANCEL_RECONCILE_GRACE_SECONDS
@@ -25,8 +26,8 @@ from apps.job_mgmt.constants import CallbackType, ExecutionStatus
 from apps.job_mgmt.models import JobCompletionOutbox, JobExecution
 from apps.job_mgmt.services.callback_service import build_callback_payload, publish_job_result_to_subject
 from apps.job_mgmt.services.execution_stream_service import publish_done_sentinel
-from apps.job_mgmt.utils.callback_signer import get_signed_headers
-from apps.node_mgmt.utils.s3 import delete_s3_file
+from apps.rpc.job_callback import get_signed_headers
+from apps.rpc.object_store import delete_s3_file
 from apps.rpc.sensitive import sanitize_sensitive_data
 
 OUTBOX_DISPATCH_BATCH_SIZE = 200
@@ -50,10 +51,7 @@ def _cleanup_delivery_id(execution_id: int, discriminator: str) -> str:
 def _web_callback_payload(execution, delivery_id: str) -> dict:
     return {
         "task_id": execution.id,
-        "status": execution.status,
-        "total_count": execution.total_count,
-        "success_count": execution.success_count,
-        "failed_count": execution.failed_count,
+        **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
         "finished_at": execution.finished_at.isoformat() if execution.finished_at else None,
         "delivery_id": delivery_id,
     }
@@ -129,10 +127,7 @@ def _build_terminal_intents(execution) -> list[tuple[str, str, dict]]:
                             "result": result,
                             "data": {
                                 "execution_id": str(execution.id),
-                                "status": execution.status,
-                                "total_count": execution.total_count,
-                                "success_count": execution.success_count,
-                                "failed_count": execution.failed_count,
+                                **pick_attrs(execution, "status", "total_count", "success_count", "failed_count"),
                                 "finished_at": finished_at,
                             },
                         },

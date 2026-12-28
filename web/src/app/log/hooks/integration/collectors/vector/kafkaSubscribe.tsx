@@ -1,3 +1,4 @@
+import { getPluginConfig } from '../catalog';
 import React from 'react';
 import { IntegrationLogInstance } from '@/app/log/types/integration';
 import { TableDataItem } from '@/app/log/types';
@@ -7,14 +8,11 @@ import {
   getVectorKafkaSubscribeDefaultForm,
   getVectorKafkaSubscribeParams
 } from './kafkaSubscribeDefaults';
+import { getAutoParams, getManualConfig } from '../config';
 
 export const useVectorConfig = () => {
   const commonFormItems = useKafkaSubscribeVectorFormItems();
-  const pluginConfig = {
-    collector: 'Vector',
-    collect_type: 'kafka_subscribe',
-    icon: 'mm-kafka_Kafka'
-  };
+  const pluginConfig = getPluginConfig('kafka_subscribe');
 
   return {
     getConfig: (extra: {
@@ -48,18 +46,12 @@ export const useVectorConfig = () => {
           },
           columns: [],
           getParams: (row: IntegrationLogInstance, config: TableDataItem) => {
-            const dataSource = config.dataSource || [];
-            return {
-              collector: pluginConfig.collector,
-              collect_type: pluginConfig.collect_type,
-              configs: [buildKafkaSubscribeContent(row)],
-              instances: dataSource.map((item: TableDataItem) => {
-                return {
-                  ...item,
-                  node_ids: [item.node_ids].flat()
-                };
-              })
-            };
+            return getAutoParams(
+              pluginConfig,
+              buildKafkaSubscribeContent(row),
+              config,
+              'shallow'
+            );
           }
         },
         edit: {
@@ -67,17 +59,7 @@ export const useVectorConfig = () => {
           getDefaultForm: getVectorKafkaSubscribeDefaultForm,
           getParams: getVectorKafkaSubscribeParams
         },
-        manual: {
-          defaultForm: {},
-          formItems,
-          getParams: (row: TableDataItem) => {
-            return {
-              instance_name: row.instance_name,
-              instance_id: row.instance_id
-            };
-          },
-          getConfigText: () => '--'
-        }
+        manual: getManualConfig(formItems)
       };
       return {
         ...pluginConfig,

@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { Table, Tag, Button, Segmented, Space, Modal, DatePicker, Alert, message, Select, Dropdown, Drawer, Tooltip, Switch, Radio, Steps, Popconfirm, Input, Popover, Form } from 'antd';
 import PermissionWrapper from '@/components/permission';
@@ -634,14 +636,7 @@ export default function RiskPendingPage() {
   const downloadWorkbook = async (workbook: ExcelJS.Workbook, filename: string) => {
     const buffer = await workbook.xlsx.writeBuffer();
     const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = filename;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    triggerBlobDownload(blob, filename);
   };
 
   const handleExportAll = async () => {

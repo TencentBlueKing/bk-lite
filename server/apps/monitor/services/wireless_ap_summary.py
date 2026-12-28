@@ -1,6 +1,7 @@
 """一台无线设备下的 AP 子对象概况。只读，不创建实例。"""
 
 from apps.core.logger import monitor_logger as logger
+from apps.core.utils.numeric import float_or_default
 from apps.monitor.models.monitor_object import MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.utils.dimension import parse_instance_id
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
@@ -35,15 +36,8 @@ def _escape_label(value):
     return str(value).replace("\\", "\\\\").replace('"', '\\"').replace("\n", "")
 
 
-def _number(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def _classify(metric_name, value):
-    number = _number(value)
+    number = float_or_default(value)
     if number is None:
         return "other"
     if metric_name == "wlan_ap_run_state":

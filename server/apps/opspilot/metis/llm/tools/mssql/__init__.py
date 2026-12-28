@@ -8,16 +8,8 @@
 - utils: 通用辅助函数
 """
 
-# 工具集构造参数元数据
-CONSTRUCTOR_PARAMS = [
-    {"name": "mssql_instances", "type": "string", "required": False, "description": "MSSQL多实例JSON配置"},
-    {"name": "mssql_default_instance_id", "type": "string", "required": False, "description": "默认MSSQL实例ID"},
-]
 
-# 导入所有工具函数
-
-# 故障诊断工具
-from apps.opspilot.metis.llm.tools.mssql.diagnostics import (  # noqa: E402
+from .diagnostics import (
     check_database_health,
     check_replication_lag,
     diagnose_connection_issues,
@@ -26,9 +18,7 @@ from apps.opspilot.metis.llm.tools.mssql.diagnostics import (  # noqa: E402
     diagnose_slow_queries,
     get_failed_queries,
 )
-
-# 动态SQL查询工具
-from apps.opspilot.metis.llm.tools.mssql.dynamic import (  # noqa: E402
+from .dynamic import (
     execute_fallback_readonly_sql,
     execute_safe_select,
     explain_query_plan,
@@ -36,9 +26,7 @@ from apps.opspilot.metis.llm.tools.mssql.dynamic import (  # noqa: E402
     get_table_schema_details,
     search_tables_by_keyword,
 )
-
-# 监控指标采集工具
-from apps.opspilot.metis.llm.tools.mssql.monitoring import (  # noqa: E402
+from .monitoring import (
     check_agent_jobs,
     check_backup_status,
     check_database_size_growth,
@@ -49,9 +37,7 @@ from apps.opspilot.metis.llm.tools.mssql.monitoring import (  # noqa: E402
     get_table_metrics,
     get_wait_stats,
 )
-
-# 基础资源查询工具
-from apps.opspilot.metis.llm.tools.mssql.resources import (  # noqa: E402
+from .resources import (
     get_current_database_info,
     get_database_config,
     get_table_structure,
@@ -61,9 +47,7 @@ from apps.opspilot.metis.llm.tools.mssql.resources import (  # noqa: E402
     list_mssql_schemas,
     list_mssql_tables,
 )
-
-# 通用工具函数
-from apps.opspilot.metis.llm.tools.mssql.utils import (  # noqa: E402
+from .utils import (
     calculate_percentage,
     format_duration,
     format_size,
@@ -71,10 +55,13 @@ from apps.opspilot.metis.llm.tools.mssql.utils import (  # noqa: E402
     prepare_context,
 )
 
+CONSTRUCTOR_PARAMS = [
+    {"name": "mssql_instances", "type": "string", "required": False, "description": "MSSQL多实例JSON配置"},
+    {"name": "mssql_default_instance_id", "type": "string", "required": False, "description": "默认MSSQL实例ID"},
+]
+
 __all__ = [
-    # 构造参数
     "CONSTRUCTOR_PARAMS",
-    # 基础资源查询工具 (P0)
     "get_current_database_info",
     "list_mssql_databases",
     "list_mssql_tables",
@@ -83,14 +70,12 @@ __all__ = [
     "get_table_structure",
     "list_mssql_logins",
     "get_database_config",
-    # 动态SQL查询工具 (P0) - 安全的动态查询生成和执行
     "get_table_schema_details",
     "search_tables_by_keyword",
     "execute_safe_select",
     "execute_fallback_readonly_sql",
     "explain_query_plan",
     "get_sample_data",
-    # 故障诊断工具 (P0)
     "diagnose_slow_queries",
     "diagnose_lock_conflicts",
     "diagnose_connection_issues",
@@ -98,7 +83,6 @@ __all__ = [
     "check_replication_lag",
     "diagnose_deadlocks",
     "get_failed_queries",
-    # 监控指标采集工具 (P1)
     "get_database_metrics",
     "get_table_metrics",
     "get_wait_stats",
@@ -108,7 +92,6 @@ __all__ = [
     "check_agent_jobs",
     "check_replication_status",
     "check_database_size_growth",
-    # 通用工具函数
     "prepare_context",
     "format_size",
     "format_duration",

@@ -4,6 +4,7 @@ import pytest
 from nats.js.errors import ObjectNotFoundError
 
 from apps.node_mgmt.utils import s3
+from apps.rpc import object_store
 
 
 @pytest.mark.unit
@@ -36,7 +37,7 @@ async def test_delete_s3_files_reuses_connection_bounds_concurrency_and_reports_
         async def close(self):
             self.close_count += 1
 
-    monkeypatch.setattr(s3, "JetStreamService", FakeJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", FakeJetStreamService)
 
     results = await s3.delete_s3_files(
         ["first", "missing", "first", "failed"],
@@ -71,9 +72,16 @@ async def test_delete_s3_files_closes_partially_initialized_connection(monkeypat
         async def close(self):
             self.close_count += 1
 
-    monkeypatch.setattr(s3, "JetStreamService", FailingJetStreamService)
+    monkeypatch.setattr(object_store, "JetStreamService", FailingJetStreamService)
 
     with pytest.raises(RuntimeError, match="object store initialization failed"):
         await s3.delete_s3_files(["first"], max_concurrency=1)
 
     assert instances[0].close_count == 1
+
+
+@pytest.mark.unit
+async def test_empty_cleanup_never_opens_a_connection(mocker):
+    service = mocker.patch.object(object_store, "JetStreamService")
+    assert await s3.delete_s3_files([], max_concurrency=0) == {}
+    service.assert_not_called()

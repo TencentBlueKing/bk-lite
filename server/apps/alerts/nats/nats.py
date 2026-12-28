@@ -28,6 +28,7 @@ from apps.alerts.notification_templates.timefmt import DEFAULT_DISPLAY_TIMEZONE,
 from apps.alerts.utils.permission_scope import apply_operator_scope, apply_team_scope_with_group_ids
 from apps.core.logger import alert_logger as logger
 from apps.core.utils.internal_event_auth import TRUSTED_INTERNAL_EVENT_CALLERS, legacy_internal_event_auth_allowed, verify_internal_event
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids
 from apps.core.utils.time_util import parse_rfc3339_range_utc, parse_rfc3339_utc
 from apps.core.utils.trend_granularity import resolve_trend_group_by_from_range
@@ -1526,20 +1527,11 @@ def _format_alert_datetime(value, timezone_name=None):
 
 def _serialize_alert_for_tool(alert, *, detail=False, timezone_name=None):
     data = {
-        "alert_id": alert.alert_id,
-        "title": alert.title,
-        "content": alert.content,
-        "status": alert.status,
-        "level": alert.level,
+        **pick_attrs(alert, "alert_id", "title", "content", "status", "level"),
         "source_name": alert.source_name or "",
         "operator": alert.operator or [],
         "owners": getattr(alert, "owners", None) or [],
-        "item": alert.item,
-        "resource_id": alert.resource_id,
-        "resource_type": alert.resource_type,
-        "resource_name": alert.resource_name,
-        "rule_id": alert.rule_id,
-        "fingerprint": alert.fingerprint,
+        **pick_attrs(alert, "item", "resource_id", "resource_type", "resource_name", "rule_id", "fingerprint"),
         "dimensions": alert.dimensions or {},
         "first_event_time": _format_alert_datetime(alert.first_event_time, timezone_name),
         "last_event_time": _format_alert_datetime(alert.last_event_time, timezone_name),

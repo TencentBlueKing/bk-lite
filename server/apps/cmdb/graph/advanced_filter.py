@@ -1,6 +1,6 @@
 """把高级筛选编译成一条参数化查询。"""
 
-from apps.cmdb.graph.format_type import FORMAT_TYPE_PARAMS, apply_node_alias
+from apps.cmdb.graph.format_type import apply_node_alias, compile_search_param
 from apps.cmdb.graph.validators import CQLValidator
 
 MAX_CONDITIONS = 10
@@ -36,10 +36,7 @@ class AdvancedFilterTimeout(Exception):
 def format_node_conditions(params, alias, logic, collector, case_sensitive=True):
     parts = []
     for param in params or []:
-        method = FORMAT_TYPE_PARAMS.get(param.get("type"))
-        if not method:
-            continue
-        text = method({**param, "case_sensitive": case_sensitive}, collector)
+        text = compile_search_param(param, collector=collector, case_sensitive=case_sensitive)
         if text:
             parts.append(apply_node_alias(text, alias))
     if not parts:

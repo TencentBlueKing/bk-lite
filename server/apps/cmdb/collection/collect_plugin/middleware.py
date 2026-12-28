@@ -6,7 +6,6 @@ import codecs
 import json
 
 from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
 from apps.cmdb.collection.plugins import get_collection_plugin
 from apps.cmdb.collection.plugins.base import bind_collection_mapping
 from apps.cmdb.constants.constants import CollectPluginTypes
@@ -46,21 +45,10 @@ class MiddlewareCollectMetrics(CollectBase):
         return list(getattr(plugin_cls, "metric_names", ()))
 
     def format_data(self, data):
-        for index_data in data["result"]:
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
-            # 原始版本没有result，2025.11.27修改stargazer格式，将采集数据放到result中
+        for metric_name, value, metric in self._metric_samples(data["result"], require_success=True):
             result_data = {}
-            if index_data["metric"].get("collect_status", "failed") == "failed":
-                continue
-            if index_data["metric"].get("result", False) or index_data["metric"].get("success", False):
-                result_json = index_data["metric"].get("result", "{}")
+            if metric.get("result", False) or metric.get("success", False):
+                result_json = metric.get("result", "{}")
                 if result_json and result_json != "{}":
                     try:
                         unescaped_json = codecs.decode(result_json, "unicode_escape")
@@ -70,12 +58,12 @@ class MiddlewareCollectMetrics(CollectBase):
                 if isinstance(result_data, dict) and not result_data:
                     # JOB 扫描常把 listen_port/ip_addr 打在 metric 标签上，result 仍是 "{}"。
                     # 空嵌套 JSON 不能再整行丢弃，否则收口按端口拆 hit 会误删成功枪。
-                    if not self._metric_has_identity_tags(index_data["metric"]):
+                    if not self._metric_has_identity_tags(metric):
                         continue
             index_dict = dict(
                 index_key=metric_name,
                 index_value=value,
-                **index_data["metric"],
+                **metric,
                 **result_data,  # 将解析后的JSON数据合并到index_dict中
             )
 

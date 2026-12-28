@@ -10,7 +10,7 @@ import {
   isPortalHomePath,
   preferenceLandingHref,
   resolvePostLoginHref,
-} from '../homepageLanding';
+} from '@/app/module-link/homepage/landing';
 
 const origin = 'https://lite.example';
 

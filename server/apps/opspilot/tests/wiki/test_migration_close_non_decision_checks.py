@@ -4,11 +4,14 @@ from django.db.migrations.executor import MigrationExecutor
 
 
 @pytest.mark.django_db(transaction=True)
-def test_migration_closes_diagnostics_and_admits_legacy_qa_candidate():
+def test_migration_closes_diagnostics_and_admits_legacy_qa_candidate(request):
     migrate_from = [("opspilot", "0064_decision_rule")]
     migrate_to = [("opspilot", "0065_close_non_decision_checks")]
 
     executor = MigrationExecutor(connection)
+    # 回退会连带撤销其他应用的依赖迁移，断言失败时也要恢复全部叶节点。
+    latest = executor.loader.graph.leaf_nodes()
+    request.addfinalizer(lambda: MigrationExecutor(connection).migrate(latest))
     executor.migrate(migrate_from)
     old_apps = executor.loader.project_state(migrate_from).apps
     KnowledgeBase = old_apps.get_model("opspilot", "WikiKnowledgeBase")

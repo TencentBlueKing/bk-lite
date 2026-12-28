@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from rest_framework.viewsets import GenericViewSet
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 from apps.opspilot.enum import WorkFlowExecuteType
 from apps.opspilot.models import WorkFlowTaskNodeResult, WorkFlowTaskResult
 from apps.opspilot.serializers.workflow_task_result_serializer import WorkFlowTaskResultSerializer
@@ -100,7 +101,7 @@ class WorkFlowTaskResultViewSet(TeamPermissionMixin, mixins.ListModelMixin, mixi
         """获取工作流任务执行结果列表"""
         bot_id = request.query_params.get("bot_id")
         if not bot_id:
-            return Response({"detail": "bot_id参数是必需的。"}, status=400)
+            return drf_detail("bot_id参数是必需的。", status=400)
 
         # 验证用户有权限访问该 bot
         self._validate_bot_permission(request, bot_id)
@@ -113,7 +114,7 @@ class WorkFlowTaskResultViewSet(TeamPermissionMixin, mixins.ListModelMixin, mixi
         """按 execution_id 查询节点进度列表"""
         execution_id = request.query_params.get("execution_id", "")
         if not execution_id:
-            return Response({"detail": "execution_id参数是必需的。"}, status=400)
+            return drf_detail("execution_id参数是必需的。", status=400)
 
         # 按当前 team 鉴权 execution_id（非本团队 / 不存在 → 404），再用已鉴权的 id 查节点
         execution_id, _task_result = self._authorize_execution(execution_id, "")
@@ -166,7 +167,7 @@ class WorkFlowTaskResultViewSet(TeamPermissionMixin, mixins.ListModelMixin, mixi
         node_id = request.query_params.get("node_id", "")
 
         if not node_id:
-            return Response({"detail": "node_id参数是必需的。"}, status=400)
+            return drf_detail("node_id参数是必需的。", status=400)
 
         # 按当前 team 鉴权（非本团队 / 不存在 → 404），节点查询基于已鉴权的 execution_id
         execution_id, task_result = self._authorize_execution(execution_id, task_result_id)
@@ -175,6 +176,6 @@ class WorkFlowTaskResultViewSet(TeamPermissionMixin, mixins.ListModelMixin, mixi
 
         node = WorkFlowTaskNodeResult.objects.filter(node_filters).order_by("-id").first()
         if not node:
-            return Response({"detail": "未找到对应的节点执行记录。"}, status=404)
+            return drf_detail("未找到对应的节点执行记录。", status=404)
 
         return Response({"input_params": node.input_data or {}, "output_params": node.output_data or {}, "status": node.status})

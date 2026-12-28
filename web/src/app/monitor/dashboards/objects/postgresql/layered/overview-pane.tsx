@@ -21,7 +21,7 @@ import { PG_PALETTE } from '../config';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { formatCacheHitPercent } from './cache-hit';
 import { postgresKpiJump } from './ia';
-import { PostgresHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   cacheHitReading,
   formatEventCount,
@@ -178,7 +178,7 @@ export default function OverviewPane({
     const metricCards: KpiTileModel[] = KPI_SPECS.map((item) => {
       const label = item.key === 'deadlock' ? dt(item.label) : item.label;
       const body = item.key === 'deadlock' ? dt(item.body) : item.body;
-      const info = <PostgresHint kind={`pg-kpi-${item.key}`} title={label} body={body} />;
+      const info = <DatabaseInfoHint kind={`pg-kpi-${item.key}`} title={label} body={body} />;
       const jump = postgresKpiJump(item.key);
       const activate = jump
         ? { onActivate: () => onOpenFocus(jump.anchor), activatesDialog: false as const }
@@ -262,7 +262,7 @@ export default function OverviewPane({
                   <FocusShortcutTitle
                     label={card.label}
                     unit={axis.unitLabel}
-                    hint={<PostgresHint kind={`pg-focus-${card.key}`} title={card.label} body={card.body} />}
+                    hint={<DatabaseInfoHint kind={`pg-focus-${card.key}`} title={card.label} body={card.body} />}
                   />
                   {loading ? <ProDashLoading size="small" /> : (
                     <div

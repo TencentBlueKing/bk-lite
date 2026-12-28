@@ -1,3 +1,4 @@
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { memo, useCallback, useMemo } from 'react';
 
 export interface ChartDimensionFilterProps {
@@ -8,18 +9,6 @@ export interface ChartDimensionFilterProps {
   onLegendClick: (key: string) => void;
   title: string;
 }
-
-const getChartAreaKeys = (arr: Array<Record<string, any>>) => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys);
-};
 
 const buildDimensionLabel = (detail: any) => {
   const arr = (detail || []).map((item: any) => `${item.label}: ${item.value}`);

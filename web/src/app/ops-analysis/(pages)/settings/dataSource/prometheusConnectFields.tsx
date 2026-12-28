@@ -4,35 +4,24 @@ import React from "react";
 import { Form, Input, InputNumber, Select, Button, Collapse } from "antd";
 import { useTranslation } from "@/utils/i18n";
 import { ConnectCard } from "./operateModalFormLayout";
+import { ConnectionAuthFields, ConnectionUrlField } from "./connectionFields";
 
 interface PrometheusConnectFieldsProps {
   definitionReadOnly: boolean;
-  prometheusAuthType: string;
+  authType: string;
   prometheusQueryType: string;
   testConnectionLoading: boolean;
   onTestConnection: () => void;
-  onPasswordFocus: (event: React.FocusEvent<HTMLInputElement>) => void;
-  onPasswordBlur: (event: React.FocusEvent<HTMLInputElement>) => void;
-  onSecretFocus: (
-    fieldPath: (string | number)[],
-    event: React.FocusEvent<HTMLInputElement>,
-  ) => void;
-  onSecretBlur: (
-    fieldPath: (string | number)[],
-    event: React.FocusEvent<HTMLInputElement>,
-  ) => void;
+  hasSavedSource: boolean;
 }
 
 export const PrometheusConnectFields: React.FC<PrometheusConnectFieldsProps> = ({
   definitionReadOnly,
-  prometheusAuthType,
+  authType,
   prometheusQueryType,
   testConnectionLoading,
   onTestConnection,
-  onPasswordFocus,
-  onPasswordBlur,
-  onSecretFocus,
-  onSecretBlur,
+  hasSavedSource,
 }) => {
   const { t } = useTranslation();
 
@@ -40,77 +29,13 @@ export const PrometheusConnectFields: React.FC<PrometheusConnectFieldsProps> = (
     <Form.Item>
       <ConnectCard>
         <div className="grid grid-cols-2 gap-x-3">
-          <Form.Item
-            name={["connection_config", "url"]}
-            label={t("dataSource.url")}
-            className="!mb-2"
-            rules={[{ required: true, message: t("common.inputMsg") }]}
-          >
-            <Input placeholder="https://prometheus.example.com" disabled={definitionReadOnly} />
-          </Form.Item>
-          <Form.Item
-            name={["connection_config", "auth_type"]}
-            label={t("dataSource.authType")}
-            className="!mb-2"
-            initialValue="none"
-          >
-            <Select
-              disabled={definitionReadOnly}
-              options={[
-                { label: t("dataSource.authTypes.none"), value: "none" },
-                { label: t("dataSource.authTypes.basic"), value: "basic" },
-                { label: t("dataSource.authTypes.bearer"), value: "bearer" },
-              ]}
-            />
-          </Form.Item>
-          {prometheusAuthType === "basic" && (
-            <>
-              <Form.Item
-                name={["connection_config", "username"]}
-                label={t("dataSource.username")}
-                className="!mb-2"
-                rules={[{ required: true, message: t("common.inputMsg") }]}
-              >
-                <Input disabled={definitionReadOnly} />
-              </Form.Item>
-              <Form.Item
-                name={["connection_config", "password"]}
-                label={t("dataSource.password")}
-                className="!mb-2"
-                rules={[{ required: true, message: t("common.inputMsg") }]}
-              >
-                <Input.Password
-                  autoComplete="new-password"
-                  disabled={definitionReadOnly}
-                  onFocus={onPasswordFocus}
-                  onBlur={onPasswordBlur}
-                />
-              </Form.Item>
-            </>
-          )}
-          {prometheusAuthType === "bearer" && (
-            <Form.Item
-              name={["connection_config", "token"]}
-              label={t("dataSource.token")}
-              className="!mb-2"
-              rules={[{ required: true, message: t("common.inputMsg") }]}
-            >
-              <Input.Password
-                autoComplete="new-password"
-                disabled={definitionReadOnly}
-                onFocus={(event) => onSecretFocus(["connection_config", "token"], event)}
-                onBlur={(event) => onSecretBlur(["connection_config", "token"], event)}
-              />
-            </Form.Item>
-          )}
-          <Form.Item
-            name={["connection_config", "timeout_seconds"]}
-            label={t("dataSource.timeout")}
-            className="!mb-2"
-            initialValue={30}
-          >
-            <InputNumber min={1} max={120} className="w-full" disabled={definitionReadOnly} />
-          </Form.Item>
+          <ConnectionUrlField placeholder="https://prometheus.example.com" disabled={definitionReadOnly} />
+          <ConnectionAuthFields
+            source="prometheus"
+            authType={authType}
+            disabled={definitionReadOnly}
+            hasSavedSource={hasSavedSource}
+          />
         </div>
         {definitionReadOnly ? null : (
           <div className="mb-3 text-right">

@@ -21,7 +21,7 @@ import {
   useConsoleLayout,
   withScreenQuery,
 } from '@/console-layout';
-import { isDashboardHomepagePath } from '@/app/ops-analysis/utils/homepageLanding';
+import { isDashboardHomepagePath } from '@/app/module-link/homepage/landing';
 import { useMenus } from '@/context/menus';
 import { useClientData } from '@/context/client';
 import { usePermissions } from '@/context/permissions';
@@ -32,8 +32,8 @@ import { Watermark, message } from 'antd';
 import Spin from '@/components/spin';
 import { portalBrandingDefaults, usePortalBranding } from '@/hooks/usePortalBranding';
 import { watermarkFontColor } from '@/utils/watermarkPaint';
-import { getProfessionalDashboardPermissionPath } from '@/app/monitor/dashboards/metadata';
-import { isProfessionalDashboardRoute } from '@/app/monitor/dashboards/shared/utils';
+import { getProfessionalDashboardPermissionPath } from '@bk-lite/monitor-navigation';
+import { isProfessionalDashboardRoute } from '@/app/routeScope';
 import '@/styles/globals.css';
 import '@/utils/antdConfig';
 import WithSideMenuLayout from '@/components/sub-layout';
@@ -48,7 +48,7 @@ import { isModuleLinkRoute, PORTAL_HOME_PATH } from '@/utils/route';
 import { useUserInfoContext } from '@/context/userInfo';
 import { OrgScopeContent } from '@/app/(core)/OrgScopeContent';
 import { RouteScopedLayout } from '@/app/routeScopedLayout';
-import RumBootstrap from '@/components/rum-bootstrap';
+import RumBootstrap from '@/app/(core)/components/rum-bootstrap';
 import dynamic from 'next/dynamic';
 
 const GlobalWebchat = dynamic(

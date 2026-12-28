@@ -127,13 +127,20 @@ assert.equal(
 
 const editorSource = readFileSync(
   new URL(
-    '../src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPoolEditor.tsx',
+    '../src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialPlatformFields.tsx',
     import.meta.url,
   ),
   'utf8',
 );
 assert.match(editorSource, /credentialSchema\?\.fields\.map/);
-assert.match(editorSource, /<label className=.*htmlFor=/);
+const controlSource = readFileSync(
+  new URL(
+    '../src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/credentialFieldControls.tsx',
+    import.meta.url,
+  ),
+  'utf8',
+);
+assert.match(controlSource, /<label className=.*htmlFor=/);
 assert.match(editorSource, /id=\{inputId\}/);
 
 console.log('WinSphere credential contract passed');

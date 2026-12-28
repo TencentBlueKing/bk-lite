@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Checkbox, Modal, Select, Table, Tabs } from 'antd';
 import TopSection from '@/components/top-section';
 import { useTranslation } from '@/utils/i18n';
@@ -424,18 +425,16 @@ const OwnerHandoverPage: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [task?.id, task?.status]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!task || ACTIVE.has(task.status)) return undefined;
     const items = previewRef.current?.items ?? [];
     if (!items.length) return undefined;
-    let cancelled = false;
     api
       .getOutcomes(
         task.id,
         items.map((item) => item.inst_uuid)
       )
-      .then((rows) => {
-        if (cancelled) return;
+      .then(guard((rows) => {
         const byUuid = new Map(rows.map((row) => [row.inst_uuid, row.transfer_status]));
         setPreview((current) =>
           current
@@ -448,13 +447,8 @@ const OwnerHandoverPage: React.FC = () => {
             }
             : current
         );
-      })
-      .catch((err) => {
-        if (!cancelled) setError(errorText(err));
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .catch(guard((err) => { setError(errorText(err)); }));
   }, [task?.id, task?.status]);
 
   const distribution = useMemo(() => {

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import { parseAlertTrendValue, type RumAlertTrendPoint } from '@/app/rum/api';
 
 export default function AlertMetricTrend({

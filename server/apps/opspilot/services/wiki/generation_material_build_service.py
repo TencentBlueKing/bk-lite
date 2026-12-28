@@ -10,9 +10,9 @@ from apps.opspilot.services.wiki.build_generation_service import (
     finalize_build_generation,
     material_fingerprint,
     stage_ai_page,
+    validate_frozen_generation_identity,
 )
 from apps.opspilot.services.wiki.build_service import (
-    _canonical_title,
     _create_review_candidate,
     _invoke_llm,
     _normalize_page_data_title,
@@ -23,33 +23,17 @@ from apps.opspilot.services.wiki.build_service import (
     as_material_page_generation,
     generate_material_pages_with_budget,
     generation_publish_status,
-    generation_skip_checkpoint,
     material_source_metadata,
-    prepare_page_data_with_contact_facts,
-    published_pages_missing_contact_facts,
 )
-from apps.opspilot.services.wiki.colloquial_alias_service import enrich_generation_colloquial_aliases_safely
 from apps.opspilot.services.wiki.chat_material_service import is_chat_sourced_material
 from apps.opspilot.services.wiki.conflict_candidate_routing_service import route_material_conflicts
-from apps.opspilot.services.wiki.directory_assignment_service import resolve_page_directory
-from apps.opspilot.services.wiki.generation_wikilink_enrichment_service import apply_generation_wikilink_trace, enrich_generation_pages_wikilinks
+from apps.opspilot.services.wiki.directory_assignment_service import DirectoryBatch, resolve_generated_page_directory
+from apps.opspilot.services.wiki.generation_publication_service import enrich_staged_pages, material_overview_hook, save_published_build
 from apps.opspilot.services.wiki.material_build_queue_service import MaterialBuildCancelled
+from apps.opspilot.services.wiki.material_contacts import MaterialContacts
 from apps.opspilot.services.wiki.material_service import load_parsed_markdown
-from apps.opspilot.services.wiki.title_service import retitle_unrelated_page
-from apps.opspilot.services.wiki.title_service import title_alias_terms_for_enrichment as _title_alias_terms_for_enrichment
-from apps.opspilot.services.wiki.title_service import title_identity_key
-from apps.opspilot.services.wiki.update_service import _validate_frozen_generation_identity
+from apps.opspilot.services.wiki.title_service import retitle_unrelated_page, title_identity_key
 from apps.opspilot.services.wiki.wiki_budget_service import WikiBudgetExceeded, new_material_call_budget
-
-
-def _confidence(page_data):
-    value = page_data.get("directory_confidence")
-    if value is None:
-        value = page_data.get("confidence")
-    try:
-        return max(0.0, min(1.0, float(value)))
-    except (TypeError, ValueError):
-        return None
 
 
 def _prompt_source_trace(source_metadata):
@@ -84,26 +68,15 @@ def _log_material_build_token_usage(*, material, build, budget, status, llm_mode
     )
 
 
-def _existing_pages(knowledge_base):
-    result = {}
-    if not knowledge_base.active_generation_id:
-        return result
-    members = (
-        WikiGeneration.objects.get(pk=knowledge_base.active_generation_id)
-        .page_members.filter(page_status="active")
-        .select_related("page", "page__current_version")
-        .order_by("page_id")
-    )
+def _base_pages(generation_id):
+    """标题按原页面身份匹配，目录按任务固定的基线版本路由。"""
+    pages = {}
+    directory_ids = {}
+    members = WikiGeneration.objects.get(pk=generation_id).page_members.filter(page_status="active").select_related("page").order_by("page_id")
     for member in members:
-        result.setdefault(title_identity_key(member.page.title), member.page)
-    return result
-
-
-def _base_directory(context, page):
-    if page is None or context.base_generation_id is None:
-        return None
-    membership = WikiGeneration.objects.get(pk=context.base_generation_id).page_members.select_related("directory").filter(page=page).first()
-    return membership.directory if membership is not None else page.directory
+        pages.setdefault(title_identity_key(member.page.title), member.page)
+        directory_ids[member.page_id] = member.directory_id
+    return pages, directory_ids
 
 
 def build_material_with_generation(
@@ -135,7 +108,7 @@ def build_material_with_generation(
         material = Material.objects.select_related("knowledge_base", "current_version").get(pk=material.pk)
         knowledge_base = material.knowledge_base
         current_source_fingerprints = [material_fingerprint(material)]
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             knowledge_base,
             frozen_identity,
             source_fingerprints=current_source_fingerprints,
@@ -148,7 +121,7 @@ def build_material_with_generation(
             source_fingerprints=frozen_source_fingerprints,
             operator=operator,
         )
-        _validate_frozen_generation_identity(
+        validate_frozen_generation_identity(
             knowledge_base,
             frozen_identity,
             source_fingerprints=current_source_fingerprints,
@@ -197,7 +170,6 @@ def build_material_with_generation(
         page_actions = []
         directory_trace = []
         evidence_records = []
-        pending_material_ids_by_page = {}
         enrichment_page_ids = set()
         affected = []
         counts = {
@@ -207,14 +179,16 @@ def build_material_with_generation(
             "unchanged": 0,
             "pending_review": 0,
         }
-        existing = _existing_pages(knowledge_base)
+        existing, base_directories = _base_pages(context.base_generation_id)
+        directory_batch = DirectoryBatch(revision)
         threshold = float((knowledge_base.generation_rules or {}).get("directory_confidence_threshold", 0.6))
+        contacts = MaterialContacts(text)
         publishable_page_payloads = []
 
         for incoming_index, raw_page_data in enumerate(pages_data):
             page_data = _normalize_page_data_title(knowledge_base, raw_page_data)
             # 写入前按单页再补一次：主题页若进待审批，source 仍必须带上联系方式。
-            page_data = prepare_page_data_with_contact_facts(text, page_data)
+            page_data = contacts.prepare(page_data)
             title = page_data.get("title") or ""
             page = existing.get(title_identity_key(title))
             comparison = conflict_routing.comparisons.get(incoming_index)
@@ -237,25 +211,20 @@ def build_material_with_generation(
                     page = comparison_page
                     title = comparison_page.title
                     page_data = {**page_data, "title": title}
-                    page_data = prepare_page_data_with_contact_facts(text, page_data)
+                    page_data = contacts.prepare(page_data)
 
             identity_ambiguous = bool(
                 page is not None and comparison is not None and comparison.get("old_page_id") == page.pk and comparison.get("relation") == "unrelated"
             )
-            confidence = _confidence(page_data)
-            assignment = resolve_page_directory(
-                knowledge_base=knowledge_base,
-                structure_revision=revision,
-                page_type=page_data.get("page_type") or "concept",
-                assignment_mode=(page.directory_assignment_mode if page is not None else "auto"),
-                current_directory=_base_directory(context, page),
-                suggested_key=page_data.get("directory_key"),
-                suggestion_source="llm",
+            assignment = resolve_generated_page_directory(
+                knowledge_base,
+                revision,
+                page_data,
+                assignment_mode=page.directory_assignment_mode if page is not None else "auto",
+                current_directory=base_directories.get(page.pk, page.directory_id) if page is not None else None,
+                directory_rows=directory_batch,
                 classification_root_id=classification_root_id,
-                confidence=confidence,
-                schema_mismatch=bool(page_data.get("directory_schema_mismatch", False)),
-                suggestion_reason=page_data.get("directory_reason") or "",
-                low_confidence=confidence is not None and confidence < threshold,
+                threshold=threshold,
             )
             directory_item = assignment.as_build_trace()
             directory_item.update({"title": title, "material_id": material.pk})
@@ -321,34 +290,15 @@ def build_material_with_generation(
                 },
                 okf_sources=[{"resource": material.name, "material_id": material.pk}],
             )
-            existing[title_identity_key(staged.title)] = KnowledgePage.objects.get(pk=staged.page_id)
-            count_key = {
-                "create": "new",
-                "restore": "restored",
-                "update": "updated",
-                "unchanged": "unchanged",
-            }[staged.action]
-            counts[count_key] += 1
+            saved_page = KnowledgePage.objects.get(pk=staged.page_id)
+            existing[title_identity_key(staged.title)] = saved_page
+            counts[staged.build_count_key] += 1
             affected.append(staged.page_id)
-            action_item = {
-                "page_id": staged.page_id,
-                "page_version_id": staged.page_version_id,
-                "title": staged.title,
-                "action": staged.action,
-                "material_id": material.pk,
-                "locator": locator,
-                "directory_id": staged.directory_id,
-                "assignment_mode": staged.assignment_mode,
-            }
+            action_item = staged.as_material_action(material.pk, locator=locator)
             page_actions.append(action_item)
-            trace_item = _page_action_trace(
-                KnowledgePage.objects.get(pk=staged.page_id),
-                count_key if count_key != "restored" else "updated",
-                locator,
-            )
+            trace_item = _page_action_trace(saved_page, staged.action, locator)
             trace_item.update(action_item)
             source_trace["page_actions"].append(trace_item)
-            pending_material_ids_by_page.setdefault(staged.page_id, set()).add(material.pk)
             enrichment_page_ids.add(staged.page_id)
             evidence_records.append(
                 {
@@ -359,55 +309,32 @@ def build_material_with_generation(
                 }
             )
 
-        missing_on_publishable = published_pages_missing_contact_facts(text, publishable_page_payloads)
+        missing_on_publishable = contacts.missing_from(publishable_page_payloads)
         if missing_on_publishable:
             logger.error(
-                "wiki_build_contact_facts_missing_after_prepare material_id=%s missing=%s publishable_titles=%s",
+                "wiki_build_contact_facts_missing_after_prepare material_id=%s build_id=%s failed_stage=contact_check "
+                "error_type=MissingContactFacts missing_count=%s publishable_count=%s",
                 material.pk,
-                [item.get("value") for item in missing_on_publishable],
-                [item.get("title") for item in publishable_page_payloads],
+                build.pk,
+                len(missing_on_publishable),
+                len(publishable_page_payloads),
             )
             source_trace["contact_facts_missing"] = [{"kind": item.get("kind"), "value": item.get("value")} for item in missing_on_publishable]
 
-        enrichment_results = enrich_generation_pages_wikilinks(
-            context.candidate_generation_id,
-            enrichment_page_ids,
-            None,
-            _invoke_llm,
-            build_record=build,
+        enrich_staged_pages(
+            knowledge_base,
+            context,
+            build,
+            page_ids=enrichment_page_ids,
+            page_actions=page_actions,
+            source_trace=source_trace,
             operator=operator,
-            canonicalize=lambda value: _canonical_title(knowledge_base, value),
-            alias_terms_resolver=lambda value: _title_alias_terms_for_enrichment(
-                knowledge_base,
-                value,
-            ),
-        )
-        apply_generation_wikilink_trace(page_actions, enrichment_results)
-        apply_generation_wikilink_trace(
-            source_trace["page_actions"],
-            enrichment_results,
-        )
-        source_trace["colloquial_aliases"] = enrich_generation_colloquial_aliases_safely(
-            context.candidate_generation_id,
-            enrichment_page_ids,
             llm_model_id=llm_model_id,
             invoke_llm=_invoke_llm,
             budget=budget,
-            llm_when="if_empty",
         )
 
         published_build = None
-
-        def pre_activation_hook(candidate):
-            from apps.opspilot.services.wiki.generation_navigation_service import enhance_generation_overviews
-
-            result = enhance_generation_overviews(
-                candidate.pk,
-                llm_model_id=llm_model_id,
-                budget=budget,
-                invoke_llm=_invoke_llm,
-            )
-            source_trace["semantic_overview"] = result
 
         def activation_hook(_candidate, locked_kb, relation_result):
             nonlocal published_build
@@ -419,7 +346,7 @@ def build_material_with_generation(
                 raise MaterialBuildCancelled()
             locked_material = Material.objects.select_for_update().get(pk=material.pk, knowledge_base=locked_kb)
             locked_source_fingerprints = [material_fingerprint(locked_material)]
-            _validate_frozen_generation_identity(
+            validate_frozen_generation_identity(
                 locked_kb,
                 frozen_identity,
                 source_fingerprints=locked_source_fingerprints,
@@ -438,32 +365,16 @@ def build_material_with_generation(
                 "classification_root_id": classification_root_id,
                 "source_trace": source_trace,
             }
-            locked_build.counts = counts
-            locked_build.affected_pages = list(dict.fromkeys(affected))
             locked_build.maintenance = {
                 **(locked_build.maintenance or {}),
                 "generation_relations": relation_result,
             }
-            locked_build.errors = list(skipped)
-            locked_build.budget_trace = budget.trace()
-            locked_build.checkpoint = generation_skip_checkpoint(skipped)
-            locked_build.stage = "done"
-            locked_build.status = generation_publish_status(skipped)
-            locked_build.progress = 100
-            locked_build.save(
-                update_fields=[
-                    "inputs",
-                    "counts",
-                    "affected_pages",
-                    "maintenance",
-                    "errors",
-                    "budget_trace",
-                    "checkpoint",
-                    "stage",
-                    "status",
-                    "progress",
-                    "updated_at",
-                ]
+            save_published_build(
+                locked_build,
+                counts=counts,
+                affected_page_ids=affected,
+                skipped=skipped,
+                budget_trace=budget.trace(),
             )
             locked_material.status = "built"
             locked_material.save(update_fields=["status", "updated_at"])
@@ -477,9 +388,8 @@ def build_material_with_generation(
             build_record=build,
             page_actions=page_actions,
             directory_trace=directory_trace,
-            pending_material_ids_by_page=pending_material_ids_by_page,
             evidence_records=evidence_records,
-            pre_activation_hook=pre_activation_hook,
+            pre_activation_hook=material_overview_hook(source_trace, llm_model_id=llm_model_id, budget=budget, invoke_llm=_invoke_llm),
             activation_hook=activation_hook,
         )
         _log_material_build_token_usage(
@@ -489,7 +399,9 @@ def build_material_with_generation(
             status=generation_publish_status(skipped),
             llm_model_id=llm_model_id,
         )
-        return published_build or build
+        result = published_build or build
+        result.refresh_from_db()
+        return result
     except MaterialBuildCancelled:
         if context is not None:
             fail_build_generation(
@@ -532,23 +444,14 @@ def build_material_with_generation(
             build.stage = "budget_exhausted"
             build.status = "budget_exhausted"
             build.progress = 100
-            build.errors = [
-                {
-                    "code": exc.code,
-                    "message": str(exc),
-                    "details": exc.details,
-                }
-            ]
+            build.errors = [exc.build_error()]
             build.budget_trace = budget.trace()
             build.checkpoint = {
                 "source_fingerprints": frozen_source_fingerprints,
                 "structure_revision_id": frozen_identity.get("structure_revision_id"),
                 "structure_fingerprint": frozen_identity.get("structure_fingerprint"),
                 "pipeline_version": frozen_identity.get("pipeline_version"),
-                "stopped_stage": exc.details.get("next_stage") or build.stage,
-                "partial_map_outputs": list(exc.details.get("partial_map_outputs") or []),
-                "map_chunk_count": exc.details.get("map_chunk_count"),
-                "completed_map_calls": exc.details.get("completed_map_calls", 0),
+                **exc.checkpoint(),
             }
         else:
             build.stage = "failed"

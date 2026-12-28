@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildOpsAnalysisViewHref } from '../viewHref';
+import { buildOpsAnalysisViewHref } from '@/app/module-link/homepage/viewHref';
 
 describe('ops-analysis view href', () => {
   it('keeps screen when replacing type and id', () => {

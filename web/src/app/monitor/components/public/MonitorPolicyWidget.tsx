@@ -1,14 +1,14 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import { Button, Spin } from 'antd';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useTranslation } from '@/utils/i18n';
 import CompactEmptyState from '@/components/compact-empty-state';
 import useMonitorApi from '@/app/monitor/api';
 import MonitorPolicy from '@/app/monitor/(pages)/view/monitorPolicy';
 import { resolveMonitorPublicContext } from './resolveMonitorPublicContext';
 import type { MonitorPublicContext } from './resolveMonitorPublicContext';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 
 export interface MonitorPolicyWidgetProps {
   monitorId: string;
@@ -26,56 +26,22 @@ const MonitorPolicyWidget = ({ monitorId }: MonitorPolicyWidgetProps) => {
     getEffectivePlugins,
   };
   const [context, setContext] = useState<MonitorPublicContext | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'monitor.views.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
+  useCurrentEffect(({ guard }) => {
+    widget.begin();
     setContext(null);
     resolveMonitorPublicContext(monitorId, apisRef.current, {
       refresh: reloadKey > 0,
     })
-      .then((next) => {
-        if (!cancelled) setContext(next);
-      })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              t,
-              'monitor.views.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((next) => { setContext(next); }))
+      .catch(guard(widget.fail))
+      .finally(guard(widget.finish));
   }, [monitorId, reloadKey, t]);
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-  if (error || !context) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error || !context) {
+    return widget.renderStatus();
   }
   if (!context.form.instance_id) {
     return (

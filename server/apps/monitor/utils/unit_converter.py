@@ -57,10 +57,9 @@ class UnitConverter:
         if normalized_unit in UnitConverterConstants.STANDALONE_UNITS:
             return None
 
-        # 遍历所有体系，查找包含该单位的体系
-        for system_name, system_config in UnitConverterConstants.UNIT_SYSTEMS.items():
-            if normalized_unit in system_config["units"]:
-                return system_name
+        system = UnitConverterConstants.SYSTEM_BY_UNIT.get(normalized_unit)
+        if system:
+            return system
 
         logger.warning(f"未找到单位 '{unit}' 所属的体系")
         return None
@@ -269,7 +268,7 @@ class UnitConverter:
         )
 
         if target_multiplier == 0:
-            logger.error(f"目标单位倍数为 0，无法转换")
+            logger.error("目标单位倍数为 0，无法转换")
             return values
 
         conversion_ratio = source_multiplier / target_multiplier
@@ -416,194 +415,78 @@ class UnitConverter:
         if normalized_unit in UnitConverterConstants.STANDALONE_UNITS:
             return True
 
-        return any(
-            normalized_unit in system_config["units"]
-            for system_config in UnitConverterConstants.UNIT_SYSTEMS.values()
-        )
+        return normalized_unit in UnitConverterConstants.SYSTEM_BY_UNIT
 
     @classmethod
     def get_all_units(cls) -> list:
-        """
-        获取所有支持的单位列表
-
-        :return: 单位列表，每个单位包含：unit_id, unit_name, category, system, display_unit, description
-        """
+        """按体系、档位、独立单位的原始顺序返回新建的选项。"""
+        catalog = UnitConverterConstants
         units = []
-
-        # 遍历所有体系
-        for system_name, system_config in UnitConverterConstants.UNIT_SYSTEMS.items():
-            unit_ids = system_config["units"]
-            display_units = system_config.get("display_units", [])
-            base = system_config.get("base")
-
-            for i, unit_id in enumerate(unit_ids):
-                display_unit = display_units[i] if i < len(display_units) else unit_id
-
-                # 生成单位描述
-                description = cls._generate_unit_description(unit_id, system_name, base)
-
-                # 获取单位分类
-                category = UnitConverterConstants.UNIT_CATEGORY_MAPPING.get(
-                    unit_id, "Other"
-                )
-
-                units.append(
-                    {
-                        "unit_id": unit_id,
-                        "unit_name": cls._get_unit_display_name(unit_id),
-                        "category": category,
-                        "system": system_name,
-                        "display_unit": display_unit,
-                        "description": description,
-                        "is_standalone": False,
-                    }
-                )
-
-        # 添加独立单位（不支持转换）
-        for unit_id in UnitConverterConstants.STANDALONE_UNITS:
-            display_unit = UnitConverterConstants.DISPLAY_UNIT_MAPPING.get(
-                unit_id, unit_id
-            )
-
-            # 获取单位分类
-            category = UnitConverterConstants.UNIT_CATEGORY_MAPPING.get(
-                unit_id, "Other"
-            )
-
-            units.append(
-                {
-                    "unit_id": unit_id,
-                    "unit_name": cls._get_unit_display_name(unit_id),
-                    "category": category,
-                    "system": None,
-                    "display_unit": display_unit,
-                    "description": "独立单位，不支持转换",
-                    "is_standalone": True,
-                }
-            )
-
+        for unit_id in (*catalog.SYSTEM_BY_UNIT, *catalog.STANDALONE_UNITS):
+            system = catalog.SYSTEM_BY_UNIT.get(unit_id)
+            units.append({
+                "unit_id": unit_id,
+                "unit_name": cls._get_unit_display_name(unit_id),
+                "category": catalog.UNIT_CATEGORY_MAPPING[unit_id],
+                "system": system,
+                "display_unit": catalog.DISPLAY_UNIT_MAPPING[unit_id],
+                "description": catalog.SYSTEM_DESCRIPTIONS[system] if system else "独立单位，不支持转换",
+                "is_standalone": system is None,
+            })
         return units
+
+    _DISPLAY_NAMES = {
+        # Data Rate (bits)
+        "bitps": "bits/sec (b/s)",
+        "kbitps": "kilobits/sec (Kb/s)",
+        "mbitps": "megabits/sec (Mb/s)",
+        "gbitps": "gigabits/sec (Gb/s)",
+        "tbitps": "terabits/sec (Tb/s)",
+        "pbitps": "petabits/sec (Pb/s)",
+        # Data Rate (bytes)
+        "byteps": "bytes/sec (B/s)",
+        "kibyteps": "kibibytes/sec (KiB/s)",
+        "mibyteps": "mebibytes/sec (MiB/s)",
+        "gibyteps": "gibibytes/sec (GiB/s)",
+        "tibyteps": "tebibytes/sec (TiB/s)",
+        "pibyteps": "pebibytes/sec (PiB/s)",
+        # Time
+        "ns": "nanoseconds (ns)",
+        "µs": "microseconds (µs)",
+        "ms": "milliseconds (ms)",
+        "s": "seconds (s)",
+        "m": "minutes (m)",
+        "h": "hours (h)",
+        "d": "days (d)",
+        # Rate
+        "cps": "counts/sec (cps)",
+        "hertz": "Hertz (Hz)",
+        "kilohertz": "Kilohertz (KHz)",
+        "megahertz": "Megahertz (MHz)",
+        "msps": "milliseconds/sec(ms/s)",  # 注意：括号前无空格
+        # Temperature
+        "celsius": "Celsius (°C)",
+        "fahrenheit": "Fahrenheit (°F)",
+        "kelvin": "Kelvin (K)",
+        # Other
+        "watts": "Watts (W)",
+        "volts": "Volts (V)",
+    }
 
     @classmethod
     def _get_unit_display_name(cls, unit_id: str) -> str:
-        """
-        获取单位的显示名称（用于前端展示）
-
-        :param unit_id: 单位ID
-        :return: 显示名称
-        """
-        # 单位ID到显示名称的映射
-        unit_display_names = {
-            # Base
-            "none": "none",
-            "percent": "percent",
-            # Count
-            "counts": "counts",
-            "thousand": "thousand (K)",
-            "million": "million (Mil)",
-            "billion": "billion (Bil)",
-            "trillion": "trillion (Tri)",
-            "quadrillion": "quadrillion (Quadr)",
-            "quintillion": "quintillion (Quint)",
-            "sextillion": "sextillion (Sext)",
-            "septillion": "septillion (Sept)",
-            # Data (bits)
-            "bits": "bits (b)",
-            "kilobits": "kilobits (Kb)",
-            "megabits": "megabits (Mb)",
-            "gigabits": "gigabits (Gb)",
-            "terabits": "terabits (Tb)",
-            "petabits": "petabits (Pb)",
-            # Data (bytes)
-            "bytes": "bytes (B)",
-            "kibibytes": "kibibytes (KiB)",
-            "mebibytes": "mebibytes (MiB)",
-            "gibibytes": "gibibytes (GiB)",
-            "tebibytes": "tebibytes (TiB)",
-            "pebibytes": "pebibytes (PiB)",
-            # Data Rate (bits)
-            "bitps": "bits/sec (b/s)",
-            "kbitps": "kilobits/sec (Kb/s)",
-            "mbitps": "megabits/sec (Mb/s)",
-            "gbitps": "gigabits/sec (Gb/s)",
-            "tbitps": "terabits/sec (Tb/s)",
-            "pbitps": "petabits/sec (Pb/s)",
-            # Data Rate (bytes)
-            "byteps": "bytes/sec (B/s)",
-            "kibyteps": "kibibytes/sec (KiB/s)",
-            "mibyteps": "mebibytes/sec (MiB/s)",
-            "gibyteps": "gibibytes/sec (GiB/s)",
-            "tibyteps": "tebibytes/sec (TiB/s)",
-            "pibyteps": "pebibytes/sec (PiB/s)",
-            # Time
-            "ns": "nanoseconds (ns)",
-            "µs": "microseconds (µs)",
-            "ms": "milliseconds (ms)",
-            "s": "seconds (s)",
-            "m": "minutes (m)",
-            "h": "hours (h)",
-            "d": "days (d)",
-            # Rate
-            "cps": "counts/sec (cps)",
-            "hertz": "Hertz (Hz)",
-            "kilohertz": "Kilohertz (KHz)",
-            "megahertz": "Megahertz (MHz)",
-            "msps": "milliseconds/sec(ms/s)",  # 注意：括号前无空格
-            # Temperature
-            "celsius": "Celsius (°C)",
-            "fahrenheit": "Fahrenheit (°F)",
-            "kelvin": "Kelvin (K)",
-            # Other
-            "watts": "Watts (W)",
-            "volts": "Volts (V)",
-        }
-
-        return unit_display_names.get(unit_id, unit_id)
+        if UnitConverterConstants.SYSTEM_BY_UNIT.get(unit_id) in ("count", "data_bits", "data_bytes"):
+            symbol = UnitConverterConstants.DISPLAY_UNIT_MAPPING[unit_id]
+            return f"{unit_id} ({symbol})" if symbol else unit_id
+        return cls._DISPLAY_NAMES.get(unit_id, unit_id)
 
     @classmethod
-    def _generate_unit_description(
-        cls, unit_id: str, system_name: str, base: int
-    ) -> str:
-        """
-        生成单位描述
-
-        :param unit_id: 单位ID
-        :param system_name: 体系名称
-        :param base: 进制
-        :return: 描述文本
-        """
-        system_desc_map = {
-            "percent": "百分比体系",
-            "count": "计数体系 (1000进制)",
-            "data_bits": "数据-比特体系 (1000进制)",
-            "data_bytes": "数据-字节体系 (1024进制)",
-            "data_rate_bits": "数据速率-比特体系 (1000进制)",
-            "datarate_bytes": "数据速率-字节体系 (1024进制)",
-            "time": "时间体系",
-            "hertz": "频率体系 (1000进制)",
-        }
-
-        return system_desc_map.get(system_name, f"{system_name} 体系")
-
-    @classmethod
-    def get_units_by_system(cls, system_name: str = None) -> list:
-        """
-        按体系获取单位列表
-
-        :param system_name: 体系名称，如果为 None 则按体系分组返回所有单位
-        :return: 单位列表或分组字典
-        """
+    def get_units_by_system(cls, system_name: str | None = None) -> list | dict:
+        units = cls.get_all_units()
         if system_name:
-            # 返回指定体系的单位
-            all_units = cls.get_all_units()
-            return [unit for unit in all_units if unit["system"] == system_name]
-        else:
-            # 按体系分组返回
-            all_units = cls.get_all_units()
-            grouped = {}
-            for unit in all_units:
-                system = unit["system"] or "standalone"
-                if system not in grouped:
-                    grouped[system] = []
-                grouped[system].append(unit)
-            return grouped
+            return [unit for unit in units if unit["system"] == system_name]
+
+        grouped = {}
+        for unit in units:
+            grouped.setdefault(unit["system"] or "standalone", []).append(unit)
+        return grouped

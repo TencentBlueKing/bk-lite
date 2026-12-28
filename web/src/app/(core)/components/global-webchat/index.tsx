@@ -6,6 +6,7 @@ import { message } from 'antd';
 
 import { installPageContextBridge } from '@/components/ai-page-context/registry';
 import { dispatchCompletedToolResult } from '@/components/ai-tool-results/registry';
+import { bumpAnalysisTurn } from '@/app/ops-analysis/utils/analysisWriteIdentity';
 import {
   APP_VIEW_FULLSCREEN_EVENT,
   isAppViewFullscreenActive,
@@ -58,6 +59,7 @@ interface WebChatPlatformConfig {
   manageAgentsUrl?: string;
   collectContext?: (hint?: { message?: string }) => Promise<unknown>;
   onToolResult?: (result: { toolCallId: string; toolCallName: string; content: string }) => void;
+  onStreamingStop?: () => void;
 }
 
 interface WebChatBrowserApi {
@@ -193,10 +195,14 @@ const GlobalWebchat = () => {
           manageAgentsUrl: MANAGE_AGENTS_URL,
           collectContext: async (hint) => {
             installPageContextBridge();
+            if (hint?.message) bumpAnalysisTurn();
             return window.__BK_AI_PAGE_CONTEXT__?.collect(hint) ?? null;
           },
           onToolResult: (result) => {
             dispatchCompletedToolResult(result);
+          },
+          onStreamingStop: () => {
+            bumpAnalysisTurn();
           },
         },
         null,

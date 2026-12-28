@@ -1,6 +1,8 @@
 'use client';
 
 import React, { useMemo } from 'react';
+import type { MetricUnit } from '../../../shared/types';
+import type { ThinLegend } from '../../host/layered/thin-time-series';
 import type { ChartData } from '@/app/monitor/types';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { mergeChartSeries, mergeChartSeriesAligned } from '../../../shared/utils/chart-data';
@@ -109,16 +111,15 @@ const percentReading = (metric: MetricSeries | undefined) => {
   return `${formatted.value}${formatted.unit || ''}`;
 };
 
+function usePrimarySeries(metric: MetricSeries | undefined) {
+  const data = metric?.viewData;
+  return useMemo(() => primaryChartSeries(data), [data]);
+}
+
 export default function PerformancePane({ metricMap, pendingMetricNames }: PerformancePaneProps) {
   const { t } = useDashboardText();
-  const maxUsed = useMemo(
-    () => seriesOf(metricMap.mysql_max_used_connections),
-    [metricMap.mysql_max_used_connections?.viewData]
-  );
-  const threadsCreated = useMemo(
-    () => seriesOf(metricMap.mysql_threads_created_rate),
-    [metricMap.mysql_threads_created_rate?.viewData]
-  );
+  const maxUsed = usePrimarySeries(metricMap.mysql_max_used_connections);
+  const threadsCreated = usePrimarySeries(metricMap.mysql_threads_created_rate);
   const connection = useMemo(() => mergeChartSeriesAligned([
     { key: 'connected', label: mysqlCategoryText(t, 'currentConnections'), data: seriesOf(metricMap.mysql_threads_connected) },
     { key: 'running', label: mysqlCategoryText(t, 'activeSessions'), data: seriesOf(metricMap.mysql_threads_running) }
@@ -195,39 +196,15 @@ export default function PerformancePane({ metricMap, pendingMetricNames }: Perfo
   const buffer = useMemo(() => mergeChartSeries([
     { key: 'hit', label: mysqlCategoryText(t, 'hitRate'), data: seriesOf(metricMap.mysql_buffer_pool_hit_ratio) }
   ]), [metricMap.mysql_buffer_pool_hit_ratio?.viewData, t]);
-  const dirty = useMemo(
-    () => seriesOf(metricMap.mysql_buffer_pool_dirty_ratio),
-    [metricMap.mysql_buffer_pool_dirty_ratio?.viewData]
-  );
-  const deadlocks = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_deadlocks_rate),
-    [metricMap.mysql_innodb_deadlocks_rate?.viewData]
-  );
+  const dirty = usePrimarySeries(metricMap.mysql_buffer_pool_dirty_ratio);
+  const deadlocks = usePrimarySeries(metricMap.mysql_innodb_deadlocks_rate);
 
-  const abortedConnects = useMemo(
-    () => seriesOf(metricMap.mysql_aborted_connects_rate),
-    [metricMap.mysql_aborted_connects_rate?.viewData]
-  );
-  const abortedClients = useMemo(
-    () => seriesOf(metricMap.mysql_aborted_clients_rate),
-    [metricMap.mysql_aborted_clients_rate?.viewData]
-  );
-  const slowQueries = useMemo(
-    () => seriesOf(metricMap.mysql_slow_queries_rate),
-    [metricMap.mysql_slow_queries_rate?.viewData]
-  );
-  const selectScan = useMemo(
-    () => seriesOf(metricMap.mysql_select_scan_rate),
-    [metricMap.mysql_select_scan_rate?.viewData]
-  );
-  const rowLockWaits = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_row_lock_waits_rate),
-    [metricMap.mysql_innodb_row_lock_waits_rate?.viewData]
-  );
-  const rowLockTime = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_row_lock_time_avg),
-    [metricMap.mysql_innodb_row_lock_time_avg?.viewData]
-  );
+  const abortedConnects = usePrimarySeries(metricMap.mysql_aborted_connects_rate);
+  const abortedClients = usePrimarySeries(metricMap.mysql_aborted_clients_rate);
+  const slowQueries = usePrimarySeries(metricMap.mysql_slow_queries_rate);
+  const selectScan = usePrimarySeries(metricMap.mysql_select_scan_rate);
+  const rowLockWaits = usePrimarySeries(metricMap.mysql_innodb_row_lock_waits_rate);
+  const rowLockTime = usePrimarySeries(metricMap.mysql_innodb_row_lock_time_avg);
   const scanSeries = useMemo(() => mergeChartSeriesAligned([
     { key: 'slow', label: mysqlCategoryText(t, 'kpiSlow'), data: slowQueries },
     { key: 'selectScan', label: mysqlCategoryText(t, 'selectScan'), data: selectScan }
@@ -236,533 +213,243 @@ export default function PerformancePane({ metricMap, pendingMetricNames }: Perfo
     { key: 'rowLockWaits', label: mysqlCategoryText(t, 'rowLockWaits'), data: rowLockWaits },
     { key: 'deadlocks', label: mysqlCategoryText(t, 'deadlocks'), data: deadlocks }
   ]), [rowLockWaits, deadlocks, t]);
-  const lockWaitThreads = useMemo(
-    () => seriesOf(metricMap.mysql_process_list_threads_waiting_for_lock),
-    [metricMap.mysql_process_list_threads_waiting_for_lock?.viewData]
-  );
-  const tmpDisk = useMemo(
-    () => seriesOf(metricMap.mysql_tmp_disk_table_ratio),
-    [metricMap.mysql_tmp_disk_table_ratio?.viewData]
-  );
-  const tableLockWaits = useMemo(
-    () => seriesOf(metricMap.mysql_table_locks_waited_rate),
-    [metricMap.mysql_table_locks_waited_rate?.viewData]
-  );
-  const logWaits = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_log_waits_rate),
-    [metricMap.mysql_innodb_log_waits_rate?.viewData]
-  );
-  const dirtyPages = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_buffer_pool_pages_dirty),
-    [metricMap.mysql_innodb_buffer_pool_pages_dirty?.viewData]
-  );
-  const dataFsyncs = useMemo(
-    () => seriesOf(metricMap.mysql_innodb_data_fsyncs_rate),
-    [metricMap.mysql_innodb_data_fsyncs_rate?.viewData]
-  );
+  const lockWaitThreads = usePrimarySeries(metricMap.mysql_process_list_threads_waiting_for_lock);
+  const tmpDisk = usePrimarySeries(metricMap.mysql_tmp_disk_table_ratio);
+  const tableLockWaits = usePrimarySeries(metricMap.mysql_table_locks_waited_rate);
+  const logWaits = usePrimarySeries(metricMap.mysql_innodb_log_waits_rate);
+  const dirtyPages = usePrimarySeries(metricMap.mysql_innodb_buffer_pool_pages_dirty);
+  const dataFsyncs = usePrimarySeries(metricMap.mysql_innodb_data_fsyncs_rate);
 
-  const slotLoading = (names: readonly string[], points: { length: number }) => (
-    points.length === 0 && names.some((name) => pendingMetricNames.has(name))
-  );
-  const connectionAwaiting = slotLoading(
-    ['mysql_threads_connected', 'mysql_threads_running'],
-    connection
-  );
-  const throughputAwaiting = slotLoading(
-    ['mysql_queries_rate', 'mysql_tps_rate', 'mysql_com_commit_rate', 'mysql_com_rollback_rate'],
-    throughput
-  );
-  const tpsAwaiting = slotLoading(
-    ['mysql_tps_rate', 'mysql_com_commit_rate', 'mysql_com_rollback_rate'],
-    tpsMix
-  );
-  const writesAwaiting = slotLoading(
-    ['mysql_com_insert_rate', 'mysql_com_update_rate', 'mysql_com_delete_rate'],
-    statementMix
-  );
-  const innodbAwaiting = slotLoading(
-    ['mysql_innodb_data_reads_rate', 'mysql_innodb_data_writes_rate', 'mysql_innodb_os_log_fsyncs_rate'],
-    innodb
-  );
-  const innodbRowsAwaiting = slotLoading(
-    [
-      'mysql_innodb_rows_read_rate',
-      'mysql_innodb_rows_inserted_rate',
-      'mysql_innodb_rows_updated_rate',
-      'mysql_innodb_rows_deleted_rate'
-    ],
-    innodbRows
-  );
-  const bufferAwaiting = slotLoading(['mysql_buffer_pool_hit_ratio'], buffer);
-  const dirtyAwaiting = slotLoading(['mysql_buffer_pool_dirty_ratio'], dirty);
-  const dirtyPagesAwaiting = slotLoading(['mysql_innodb_buffer_pool_pages_dirty'], dirtyPages);
-  const dataFsyncsAwaiting = slotLoading(['mysql_innodb_data_fsyncs_rate'], dataFsyncs);
-  const logWaitsAwaiting = slotLoading(['mysql_innodb_log_waits_rate'], logWaits);
-  const lockWaitAwaiting = slotLoading(['mysql_process_list_threads_waiting_for_lock'], lockWaitThreads);
-  const tmpDiskAwaiting = slotLoading(['mysql_tmp_disk_table_ratio'], tmpDisk);
-  const tableLockAwaiting = slotLoading(['mysql_table_locks_waited_rate'], tableLockWaits);
-  const scanAwaiting = slotLoading(
-    ['mysql_slow_queries_rate', 'mysql_select_scan_rate'],
-    scanSeries
-  );
-  const locksAwaiting = slotLoading(
-    ['mysql_innodb_row_lock_waits_rate', 'mysql_innodb_deadlocks_rate'],
-    lockSeries
-  );
   const empty = mysqlCategoryText(t, 'noCollectData');
+  type ChartProps = React.ComponentProps<typeof ThinTimeSeries>;
+  interface Line {
+    name: string;
+    legend: ThinLegend;
+  }
+  const line = (name: string, label: string, color: string, reading?: string): Line =>
+    ({ name, legend: { label, color, reading } });
+  const copy = (key: Parameters<typeof mysqlCategoryText>[1]) => mysqlCategoryText(t, key);
+  const rateLine = (name: string, label: string, color: string) =>
+    line(name, label, color, rateReading(metricMap[name]));
+  const count = (points: ChartData[]) => seriesReading(points, 'counts');
+  const single = (points: ChartData[]) => points.map((point) => ({ time: point.time, value1: point.value1 }));
+  const resolve = (
+    title: string,
+    unit: MetricUnit,
+    data: ChartData[],
+    lines: Line[],
+    options: {
+      hint?: string;
+      visibility?: 'always' | 'withData';
+      keepLegend?: boolean;
+      pendingNames?: string[];
+      loadingData?: ChartData[];
+      className?: string;
+    } = {}
+  ) => {
+    const needsSamples = options.visibility === 'withData';
+    const awaiting = !needsSamples && (options.loadingData ?? data).length === 0 && (
+      lines.some(({ name }) => pendingMetricNames.has(name)) ||
+      !!options.pendingNames?.some((name) => pendingMetricNames.has(name))
+    );
+    return {
+      visible: options.visibility === 'always' || awaiting || data.length > 0,
+      props: {
+        title,
+        unit,
+        data,
+        loading: needsSamples ? undefined : awaiting,
+        emptyText: empty,
+        hint: options.hint,
+        keepLegend: options.keepLegend,
+        className: options.className,
+        legends: lines.map(({ legend }) => legend)
+      } satisfies ChartProps
+    };
+  };
+  const connections = resolve(copy('connectionsAndSessions'), 'counts', connection, [
+    line('mysql_threads_connected', copy('currentConnections'), HOST_SERIES_COLOR.memUsed,
+      seriesReading(seriesOf(metricMap.mysql_threads_connected), 'counts')),
+    line('mysql_threads_running', copy('activeSessions'), HOST_SERIES_COLOR.load1,
+      seriesReading(seriesOf(metricMap.mysql_threads_running), 'counts'))
+  ], { hint: copy('connectionsHint'), keepLegend: true });
+  const throughputChart = resolve(copy('qpsTps'), 'cps', throughput, [
+    line('mysql_queries_rate', copy('qps'), HOST_SERIES_COLOR.memAvailable,
+      seriesReading(seriesOf(metricMap.mysql_queries_rate), 'cps')),
+    line('mysql_tps_rate', copy('tps'), HOST_PALETTE.orange, seriesReading(tpsTotal, 'cps'))
+  ], { hint: copy('qpsTpsHint'), keepLegend: true,
+    pendingNames: ['mysql_com_commit_rate', 'mysql_com_rollback_rate'] });
+  const max = resolve(copy('maxUsedConnections'), 'counts', single(maxUsed), [
+    line('mysql_max_used_connections', copy('maxUsedConnections'), HOST_PALETTE.neutral, count(maxUsed))
+  ], { hint: copy('maxUsedConnectionsHint'), visibility: 'withData' });
+  const created = resolve(copy('threadsCreated'), 'cps', single(threadsCreated), [
+    rateLine('mysql_threads_created_rate', copy('threadsCreated'), HOST_SERIES_COLOR.load5)
+  ], { visibility: 'withData' });
+  // TPS 可回退到总速率序列，等待状态仍取决于提交和回滚两条明细曲线。
+  const tps = resolve(copy('tpsChart'), 'cps', tpsMix.length ? tpsMix : mergeChartSeries([
+    { key: 'tps', label: copy('tps'), data: tpsTotal }
+  ]), tpsMix.length ? [
+    rateLine('mysql_com_commit_rate', copy('commit'), HOST_SERIES_COLOR.memAvailable),
+    rateLine('mysql_com_rollback_rate', copy('rollback'), HOST_PALETTE.rose)
+  ] : [rateLine('mysql_tps_rate', copy('tps'), HOST_PALETTE.orange)],
+  { hint: copy('tpsHint'), keepLegend: true,
+    pendingNames: ['mysql_tps_rate', 'mysql_com_commit_rate', 'mysql_com_rollback_rate'],
+    loadingData: tpsMix });
+  const rows = resolve(copy('innodbRows'), 'cps', innodbRows, [
+    rateLine('mysql_innodb_rows_read_rate', copy('rowsRead'), HOST_SERIES_COLOR.memUsed),
+    rateLine('mysql_innodb_rows_inserted_rate', copy('rowsInserted'), HOST_PALETTE.orange),
+    rateLine('mysql_innodb_rows_updated_rate', copy('rowsUpdated'), HOST_SERIES_COLOR.load5),
+    rateLine('mysql_innodb_rows_deleted_rate', copy('rowsDeleted'), HOST_PALETTE.rose)
+  ], { hint: copy('innodbRowsHint') });
+  const writesChart = resolve(copy('writeStatements'), 'cps', statementMix, [
+    rateLine('mysql_com_insert_rate', 'INSERT', HOST_PALETTE.orange),
+    rateLine('mysql_com_update_rate', 'UPDATE', HOST_SERIES_COLOR.load5),
+    rateLine('mysql_com_delete_rate', 'DELETE', HOST_PALETTE.rose)
+  ]);
+  const innodbChart = resolve(copy('innodbRw'), 'cps', innodb, [
+    rateLine('mysql_innodb_data_reads_rate', copy('innodbRead'), HOST_SERIES_COLOR.diskRead),
+    rateLine('mysql_innodb_data_writes_rate', copy('innodbWrite'), HOST_SERIES_COLOR.diskWrite),
+    rateLine('mysql_innodb_os_log_fsyncs_rate', copy('innodbRedoShort'), HOST_SERIES_COLOR.load1)
+  ], { hint: copy('innodbRwHint'), className: pro.pairFill });
+  const bufferChart = resolve(copy('bufferHit'), 'percent', buffer, [
+    line('mysql_buffer_pool_hit_ratio', copy('hitRate'), HOST_SERIES_COLOR.cpu)
+  ], { hint: copy('bufferHitHint'), visibility: 'always' });
+  const dirtyChart = resolve(copy('dirtyRatio'), 'percent', single(dirty), [
+    line('mysql_buffer_pool_dirty_ratio', copy('dirtyRatio'), HOST_PALETTE.amber,
+      percentReading(metricMap.mysql_buffer_pool_dirty_ratio))
+  ], { hint: copy('dirtyRatioHint') });
+  const dirtyPagesChart = resolve(copy('dirtyPages'), 'counts', single(dirtyPages), [
+    line('mysql_innodb_buffer_pool_pages_dirty', copy('dirtyPages'), HOST_PALETTE.amber, count(dirtyPages))
+  ], { hint: copy('dirtyPagesHint') });
+  const fsyncChart = resolve(copy('dataFsyncs'), 'cps', single(dataFsyncs), [
+    rateLine('mysql_innodb_data_fsyncs_rate', copy('dataFsyncs'), HOST_SERIES_COLOR.diskWrite)
+  ], { hint: copy('dataFsyncsHint') });
+  const abortedConnectChart = resolve(copy('abortedConnects'), 'cps', single(abortedConnects), [
+    line('mysql_aborted_connects_rate', copy('abortedConnects'), HOST_PALETTE.rose)
+  ], { hint: copy('abortedConnectsHint'), visibility: 'withData' });
+  const abortedClientChart = resolve(copy('abortedClients'), 'cps', single(abortedClients), [
+    line('mysql_aborted_clients_rate', copy('abortedClients'), HOST_PALETTE.orange)
+  ], { hint: copy('abortedClientsHint'), visibility: 'withData' });
+  const lockWait = resolve(copy('lockWaitSessions'), 'counts', single(lockWaitThreads), [
+    line('mysql_process_list_threads_waiting_for_lock', copy('lockWaitSessions'), HOST_PALETTE.orange,
+      count(lockWaitThreads))
+  ], { hint: copy('lockWaitSessionsHint'), visibility: 'always' });
+  const tmp = resolve(copy('tmpDiskRatio'), 'percent', single(tmpDisk), [
+    line('mysql_tmp_disk_table_ratio', copy('tmpDiskRatio'), HOST_SERIES_COLOR.load5,
+      percentReading(metricMap.mysql_tmp_disk_table_ratio))
+  ], { hint: copy('tmpDiskRatioHint'), visibility: 'always' });
+  const tableLock = resolve(copy('tableLockWaits'), 'cps', single(tableLockWaits), [
+    rateLine('mysql_table_locks_waited_rate', copy('tableLockWaits'), HOST_PALETTE.amber)
+  ], { hint: copy('tableLockWaitsHint'), visibility: 'always' });
+  const logWait = resolve(copy('logWaits'), 'cps', single(logWaits), [
+    rateLine('mysql_innodb_log_waits_rate', copy('logWaits'), HOST_PALETTE.orange)
+  ], { hint: copy('logWaitsHint') });
+  const scan = resolve(copy('scan'), 'cps', scanSeries, [
+    rateLine('mysql_slow_queries_rate', copy('kpiSlow'), HOST_SERIES_COLOR.load1),
+    rateLine('mysql_select_scan_rate', copy('selectScan'), HOST_SERIES_COLOR.memAvailable)
+  ], { hint: copy('scanHint'), keepLegend: true });
+  const locks = resolve(copy('locks'), 'cps', lockSeries, [
+    rateLine('mysql_innodb_row_lock_waits_rate', copy('rowLockWaits'), HOST_PALETTE.orange),
+    rateLine('mysql_innodb_deadlocks_rate', copy('deadlocks'), HOST_PALETTE.rose)
+  ], { hint: copy('locksHint'), keepLegend: true });
+  const rowLockTimeChart = resolve(copy('rowLockTime'), 'ms', single(rowLockTime), [
+    line('mysql_innodb_row_lock_time_avg', copy('rowLockTime'), HOST_PALETTE.rose,
+      durationReading(metricMap.mysql_innodb_row_lock_time_avg))
+  ], { hint: copy('rowLockTimeHint'), visibility: 'withData' });
 
-  const innodbCard = innodbHasLoad(metricMap) || innodbAwaiting ? (
-    <ThinTimeSeries
-      className={pro.pairFill}
-      title={mysqlCategoryText(t, 'innodbRw')}
-      hint={mysqlCategoryText(t, 'innodbRwHint')}
-      loading={innodbAwaiting}
-      unit="cps"
-      data={innodb}
-      legends={[
-        { label: mysqlCategoryText(t, 'innodbRead'), color: HOST_SERIES_COLOR.diskRead, reading: rateReading(metricMap.mysql_innodb_data_reads_rate) },
-        { label: mysqlCategoryText(t, 'innodbWrite'), color: HOST_SERIES_COLOR.diskWrite, reading: rateReading(metricMap.mysql_innodb_data_writes_rate) },
-        { label: mysqlCategoryText(t, 'innodbRedoShort'), color: HOST_SERIES_COLOR.load1, reading: rateReading(metricMap.mysql_innodb_os_log_fsyncs_rate) }
-      ]}
-    />
-  ) : (
-    <div className={pro.innodbEmpty}>
-      <GrayTabEmptyState
-        title={innodb.length > 0 ? mysqlCategoryText(t, 'innodbQuiet') : empty}
-        hint={mysqlCategoryText(t, 'innodbQuietHint')}
-      />
+  const connectionCharts = [connections, throughputChart, max].filter((chart) => chart.visible);
+  const tpsCharts = [tps, rows].filter((chart) => chart.visible);
+  const bufferCharts = [bufferChart, dirtyChart, dirtyPagesChart, fsyncChart].filter((chart) => chart.visible);
+  const qualityCharts = [abortedConnectChart, abortedClientChart].filter((chart) => chart.visible);
+  const scanCharts = [scan, locks, rowLockTimeChart].filter((chart) => chart.visible);
+  const cardClass = (wide: boolean) => (wide ? `min-w-0 ${pro.perfWide}` : 'min-w-0');
+  const card = (chart: typeof connections, id?: string, wide = false) => (
+    <div id={id} className={cardClass(wide)}>
+      <ThinTimeSeries {...chart.props} />
     </div>
   );
-
-  const showConnections = connectionAwaiting || connection.length > 0;
-  const showMaxUsed = maxUsed.length > 0;
-  const showThreadsCreated = threadsCreated.length > 0;
-  const showThroughput = throughputAwaiting || throughput.length > 0;
-  const connectionRowCount = [showConnections, showThroughput, showMaxUsed].filter(Boolean).length;
-  const connectionRowClass = connectionRowCount >= 3 ? pro.perfGrid3 : `${pro.perfGrid} ${pro.perfFill}`;
-  const connectionWide = connectionRowCount === 1;
-  const showTps = tpsAwaiting || tpsMix.length > 0 || tpsTotal.length > 0;
-  const showWrites = writesAwaiting || statementMix.length > 0;
-  const showInnodb = innodbAwaiting || innodb.length > 0;
-  const showInnodbRows = innodbRowsAwaiting || innodbRows.length > 0;
-  const showBuffer = true;
-  const showDirty = dirtyAwaiting || dirty.length > 0;
-  const showDirtyPages = dirtyPagesAwaiting || dirtyPages.length > 0;
-  const showDataFsyncs = dataFsyncsAwaiting || dataFsyncs.length > 0;
-  const showLogWaits = logWaitsAwaiting || logWaits.length > 0;
-  const showScan = scanAwaiting || scanSeries.length > 0;
-  const showLocks = locksAwaiting || lockSeries.length > 0;
-  const showRowLockTime = rowLockTime.length > 0;
-  const mergedScanLockCount = [showScan, showLocks, showRowLockTime].filter(Boolean).length;
-  const scanLockCount = 3 + (showLogWaits ? 1 : 0);
-  const cardClass = (wide: boolean) => (wide ? `min-w-0 ${pro.perfWide}` : 'min-w-0');
-  const writeInnodbPair = showWrites && showInnodb;
-  const bufferCount = [showBuffer, showDirty, showDirtyPages, showDataFsyncs].filter(Boolean).length;
+  const pair = writesChart.visible && innodbChart.visible;
 
   return (
     <>
-      {connectionRowCount > 0 || showThreadsCreated ? (
-        <ProSection title={mysqlCategoryText(t, 'connectionsAndThroughput')}>
-          {connectionRowCount > 0 ? (
-          <div
-            className={connectionRowClass}
-            data-perf-section="connections"
-            data-perf-count={connectionRowCount}
-          >
-            {showConnections ? (
-              <div id="mysql-perf-connections" className={cardClass(connectionWide)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'connectionsAndSessions')}
-                  hint={mysqlCategoryText(t, 'connectionsHint')}
-                  loading={connectionAwaiting}
-                  unit="counts"
-                  data={connection}
-                  emptyText={empty}
-                  keepLegend
-                  legends={[
-                    {
-                      label: mysqlCategoryText(t, 'currentConnections'),
-                      color: HOST_SERIES_COLOR.memUsed,
-                      reading: seriesReading(seriesOf(metricMap.mysql_threads_connected), 'counts')
-                    },
-                    {
-                      label: mysqlCategoryText(t, 'activeSessions'),
-                      color: HOST_SERIES_COLOR.load1,
-                      reading: seriesReading(seriesOf(metricMap.mysql_threads_running), 'counts')
-                    }
-                  ]}
-                />
-              </div>
-            ) : null}
-            {showThroughput ? (
-              <div id="mysql-perf-throughput" className={cardClass(connectionWide)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'qpsTps')}
-                  hint={mysqlCategoryText(t, 'qpsTpsHint')}
-                  loading={throughputAwaiting}
-                  unit="cps"
-                  data={throughput}
-                  emptyText={empty}
-                  keepLegend
-                  legends={[
-                    {
-                      label: mysqlCategoryText(t, 'qps'),
-                      color: HOST_SERIES_COLOR.memAvailable,
-                      reading: seriesReading(seriesOf(metricMap.mysql_queries_rate), 'cps')
-                    },
-                    {
-                      label: mysqlCategoryText(t, 'tps'),
-                      color: HOST_PALETTE.orange,
-                      reading: seriesReading(tpsTotal, 'cps')
-                    }
-                  ]}
-                />
-              </div>
-            ) : null}
-            {showMaxUsed ? (
-              <div id="mysql-perf-max-used" className={cardClass(connectionWide)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'maxUsedConnections')}
-                  hint={mysqlCategoryText(t, 'maxUsedConnectionsHint')}
-                  unit="counts"
-                  data={maxUsed.map((point) => ({ time: point.time, value1: point.value1 }))}
-                  emptyText={empty}
-                  legends={[{
-                    label: mysqlCategoryText(t, 'maxUsedConnections'),
-                    color: HOST_PALETTE.neutral,
-                    reading: seriesReading(maxUsed, 'counts')
-                  }]}
-                />
-              </div>
-            ) : null}
-          </div>
+      {connectionCharts.length > 0 || created.visible ? (
+        <ProSection title={copy('connectionsAndThroughput')}>
+          {connectionCharts.length > 0 ? (
+            <div className={connectionCharts.length >= 3 ? pro.perfGrid3 : `${pro.perfGrid} ${pro.perfFill}`}
+              data-perf-section="connections" data-perf-count={connectionCharts.length}>
+              {connections.visible ? card(connections, 'mysql-perf-connections', connectionCharts.length === 1) : null}
+              {throughputChart.visible ? card(throughputChart, 'mysql-perf-throughput', connectionCharts.length === 1) : null}
+              {max.visible ? card(max, 'mysql-perf-max-used', connectionCharts.length === 1) : null}
+            </div>
           ) : null}
-          {showThreadsCreated ? (
+          {created.visible ? (
             <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-section="threads-created">
-              <div className={cardClass(true)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'threadsCreated')}
-                  unit="cps"
-                  data={threadsCreated.map((point) => ({ time: point.time, value1: point.value1 }))}
-                  emptyText={empty}
-                  legends={[{
-                    label: mysqlCategoryText(t, 'threadsCreated'),
-                    color: HOST_SERIES_COLOR.load5,
-                    reading: rateReading(metricMap.mysql_threads_created_rate)
-                  }]}
-                />
-              </div>
+              {card(created, undefined, true)}
             </div>
           ) : null}
         </ProSection>
       ) : null}
-      {showTps || showInnodbRows ? (
-        <ProSection title={showTps ? mysqlCategoryText(t, 'tpsChart') : mysqlCategoryText(t, 'innodbRows')}>
+      {tpsCharts.length > 0 ? (
+        <ProSection title={tps.visible ? copy('tpsChart') : copy('innodbRows')}>
           <div className={`${pro.perfGrid} ${pro.perfFill}`}>
-            {showTps ? (
-              <div id="mysql-perf-tps" className={cardClass(!showInnodbRows)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'tpsChart')}
-                  hint={mysqlCategoryText(t, 'tpsHint')}
-                  loading={tpsAwaiting}
-                  unit="cps"
-                  data={tpsMix.length ? tpsMix : mergeChartSeries([{ key: 'tps', label: mysqlCategoryText(t, 'tps'), data: tpsTotal }])}
-                  emptyText={empty}
-                  keepLegend
-                  legends={tpsMix.length ? [
-                    { label: mysqlCategoryText(t, 'commit'), color: HOST_SERIES_COLOR.memAvailable, reading: rateReading(metricMap.mysql_com_commit_rate) },
-                    { label: mysqlCategoryText(t, 'rollback'), color: HOST_PALETTE.rose, reading: rateReading(metricMap.mysql_com_rollback_rate) }
-                  ] : [
-                    { label: mysqlCategoryText(t, 'tps'), color: HOST_PALETTE.orange, reading: rateReading(metricMap.mysql_tps_rate) }
-                  ]}
-                />
-              </div>
-            ) : null}
-            {showInnodbRows ? (
-              <div id="mysql-perf-rows" className={cardClass(!showTps)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'innodbRows')}
-                  hint={mysqlCategoryText(t, 'innodbRowsHint')}
-                  loading={innodbRowsAwaiting}
-                  unit="cps"
-                  data={innodbRows}
-                  emptyText={empty}
-                  legends={[
-                    { label: mysqlCategoryText(t, 'rowsRead'), color: HOST_SERIES_COLOR.memUsed, reading: rateReading(metricMap.mysql_innodb_rows_read_rate) },
-                    { label: mysqlCategoryText(t, 'rowsInserted'), color: HOST_PALETTE.orange, reading: rateReading(metricMap.mysql_innodb_rows_inserted_rate) },
-                    { label: mysqlCategoryText(t, 'rowsUpdated'), color: HOST_SERIES_COLOR.load5, reading: rateReading(metricMap.mysql_innodb_rows_updated_rate) },
-                    { label: mysqlCategoryText(t, 'rowsDeleted'), color: HOST_PALETTE.rose, reading: rateReading(metricMap.mysql_innodb_rows_deleted_rate) }
-                  ]}
-                />
-              </div>
-            ) : null}
+            {tps.visible ? card(tps, 'mysql-perf-tps', tpsCharts.length === 1) : null}
+            {rows.visible ? card(rows, 'mysql-perf-rows', tpsCharts.length === 1) : null}
           </div>
         </ProSection>
       ) : null}
-      {showWrites || showInnodb ? (
-        <div
-          className={writeInnodbPair ? pro.pairRowSide : pro.pairRow}
-          data-perf-pair={writeInnodbPair ? 'side' : 'single'}
-        >
-          {showWrites ? (
-            <ProSection className={pro.pairCol} title={mysqlCategoryText(t, 'writesAndStatements')}>
-              <ThinTimeSeries
-                className={writeInnodbPair ? pro.pairFill : undefined}
-                title={mysqlCategoryText(t, 'writeStatements')}
-                loading={writesAwaiting}
-                unit="cps"
-                data={statementMix}
-                emptyText={empty}
-                legends={[
-                  { label: 'INSERT', color: HOST_PALETTE.orange, reading: rateReading(metricMap.mysql_com_insert_rate) },
-                  { label: 'UPDATE', color: HOST_SERIES_COLOR.load5, reading: rateReading(metricMap.mysql_com_update_rate) },
-                  { label: 'DELETE', color: HOST_PALETTE.rose, reading: rateReading(metricMap.mysql_com_delete_rate) }
-                ]}
-              />
+      {writesChart.visible || innodbChart.visible ? (
+        <div className={pair ? pro.pairRowSide : pro.pairRow} data-perf-pair={pair ? 'side' : 'single'}>
+          {writesChart.visible ? (
+            <ProSection className={pro.pairCol} title={copy('writesAndStatements')}>
+              <ThinTimeSeries {...writesChart.props} className={pair ? pro.pairFill : undefined} />
             </ProSection>
           ) : null}
-          {showInnodb ? (
-            <ProSection id="mysql-perf-innodb" className={pro.pairCol} title={mysqlCategoryText(t, 'innodb')}>
-              {innodbCard}
+          {innodbChart.visible ? (
+            <ProSection id="mysql-perf-innodb" className={pro.pairCol} title={copy('innodb')}>
+              {innodbHasLoad(metricMap) || innodbChart.props.loading ? (
+                <ThinTimeSeries {...innodbChart.props} emptyText={undefined} />
+              ) : (
+                <div className={pro.innodbEmpty}>
+                  <GrayTabEmptyState title={innodb.length > 0 ? copy('innodbQuiet') : empty}
+                    hint={copy('innodbQuietHint')} />
+                </div>
+              )}
             </ProSection>
           ) : null}
         </div>
       ) : null}
-      <ProSection title={mysqlCategoryText(t, 'bufferPool')}>
-        <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-count={bufferCount}>
-          <div id="mysql-perf-buffer" className={cardClass(bufferCount === 1)}>
-            <ThinTimeSeries
-              title={mysqlCategoryText(t, 'bufferHit')}
-              hint={mysqlCategoryText(t, 'bufferHitHint')}
-              loading={bufferAwaiting}
-              unit="percent"
-              data={buffer}
-              emptyText={empty}
-              legends={[{ label: mysqlCategoryText(t, 'hitRate'), color: HOST_SERIES_COLOR.cpu }]}
-            />
-          </div>
-          {showDirty ? (
-            <div id="mysql-perf-dirty" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'dirtyRatio')}
-                hint={mysqlCategoryText(t, 'dirtyRatioHint')}
-                loading={dirtyAwaiting}
-                unit="percent"
-                data={dirty.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'dirtyRatio'),
-                  color: HOST_PALETTE.amber,
-                  reading: percentReading(metricMap.mysql_buffer_pool_dirty_ratio)
-                }]}
-              />
-            </div>
-          ) : null}
-          {showDirtyPages ? (
-            <div id="mysql-perf-dirty-pages" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'dirtyPages')}
-                hint={mysqlCategoryText(t, 'dirtyPagesHint')}
-                loading={dirtyPagesAwaiting}
-                unit="counts"
-                data={dirtyPages.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'dirtyPages'),
-                  color: HOST_PALETTE.amber,
-                  reading: seriesReading(dirtyPages, 'counts')
-                }]}
-              />
-            </div>
-          ) : null}
-          {showDataFsyncs ? (
-            <div id="mysql-perf-data-fsyncs" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'dataFsyncs')}
-                hint={mysqlCategoryText(t, 'dataFsyncsHint')}
-                loading={dataFsyncsAwaiting}
-                unit="cps"
-                data={dataFsyncs.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'dataFsyncs'),
-                  color: HOST_SERIES_COLOR.diskWrite,
-                  reading: rateReading(metricMap.mysql_innodb_data_fsyncs_rate)
-                }]}
-              />
-            </div>
-          ) : null}
+      <ProSection title={copy('bufferPool')}>
+        <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-count={bufferCharts.length}>
+          {card(bufferChart, 'mysql-perf-buffer', bufferCharts.length === 1)}
+          {dirtyChart.visible ? card(dirtyChart, 'mysql-perf-dirty') : null}
+          {dirtyPagesChart.visible ? card(dirtyPagesChart, 'mysql-perf-dirty-pages') : null}
+          {fsyncChart.visible ? card(fsyncChart, 'mysql-perf-data-fsyncs') : null}
         </div>
       </ProSection>
-      {abortedConnects.length > 0 || abortedClients.length > 0 ? (
-        <ProSection id="mysql-perf-quality" title={mysqlCategoryText(t, 'connectionQuality')}>
+      {qualityCharts.length > 0 ? (
+        <ProSection id="mysql-perf-quality" title={copy('connectionQuality')}>
           <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-section="quality">
-            {abortedConnects.length > 0 ? (
-              <div className={cardClass(abortedClients.length === 0)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'abortedConnects')}
-                  hint={mysqlCategoryText(t, 'abortedConnectsHint')}
-                  unit="cps"
-                  data={abortedConnects.map((point) => ({ time: point.time, value1: point.value1 }))}
-                  emptyText={empty}
-                  legends={[{ label: mysqlCategoryText(t, 'abortedConnects'), color: HOST_PALETTE.rose }]}
-                />
-              </div>
-            ) : null}
-            {abortedClients.length > 0 ? (
-              <div className={cardClass(abortedConnects.length === 0)}>
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'abortedClients')}
-                  hint={mysqlCategoryText(t, 'abortedClientsHint')}
-                  unit="cps"
-                  data={abortedClients.map((point) => ({ time: point.time, value1: point.value1 }))}
-                  emptyText={empty}
-                  legends={[{ label: mysqlCategoryText(t, 'abortedClients'), color: HOST_PALETTE.orange }]}
-                />
-              </div>
-            ) : null}
+            {abortedConnectChart.visible ? card(abortedConnectChart, undefined, qualityCharts.length === 1) : null}
+            {abortedClientChart.visible ? card(abortedClientChart, undefined, qualityCharts.length === 1) : null}
           </div>
         </ProSection>
       ) : null}
-      <ProSection id="mysql-perf-scan-lock" title={mysqlCategoryText(t, 'scanAndLock')}>
-          <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-section="scan-lock" data-perf-count={scanLockCount}>
-            <div id="mysql-perf-lock-wait" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'lockWaitSessions')}
-                hint={mysqlCategoryText(t, 'lockWaitSessionsHint')}
-                loading={lockWaitAwaiting}
-                unit="counts"
-                data={lockWaitThreads.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'lockWaitSessions'),
-                  color: HOST_PALETTE.orange,
-                  reading: seriesReading(lockWaitThreads, 'counts')
-                }]}
-              />
-            </div>
-            <div id="mysql-perf-tmp-disk" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'tmpDiskRatio')}
-                hint={mysqlCategoryText(t, 'tmpDiskRatioHint')}
-                loading={tmpDiskAwaiting}
-                unit="percent"
-                data={tmpDisk.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'tmpDiskRatio'),
-                  color: HOST_SERIES_COLOR.load5,
-                  reading: percentReading(metricMap.mysql_tmp_disk_table_ratio)
-                }]}
-              />
-            </div>
-            <div id="mysql-perf-table-lock" className="min-w-0">
-              <ThinTimeSeries
-                title={mysqlCategoryText(t, 'tableLockWaits')}
-                hint={mysqlCategoryText(t, 'tableLockWaitsHint')}
-                loading={tableLockAwaiting}
-                unit="cps"
-                data={tableLockWaits.map((point) => ({ time: point.time, value1: point.value1 }))}
-                emptyText={empty}
-                legends={[{
-                  label: mysqlCategoryText(t, 'tableLockWaits'),
-                  color: HOST_PALETTE.amber,
-                  reading: rateReading(metricMap.mysql_table_locks_waited_rate)
-                }]}
-              />
-            </div>
-            {showLogWaits ? (
-              <div id="mysql-perf-log-waits" className="min-w-0">
-                <ThinTimeSeries
-                  title={mysqlCategoryText(t, 'logWaits')}
-                  hint={mysqlCategoryText(t, 'logWaitsHint')}
-                  loading={logWaitsAwaiting}
-                  unit="cps"
-                  data={logWaits.map((point) => ({ time: point.time, value1: point.value1 }))}
-                  emptyText={empty}
-                  legends={[{
-                    label: mysqlCategoryText(t, 'logWaits'),
-                    color: HOST_PALETTE.orange,
-                    reading: rateReading(metricMap.mysql_innodb_log_waits_rate)
-                  }]}
-                />
-              </div>
-            ) : null}
+      <ProSection id="mysql-perf-scan-lock" title={copy('scanAndLock')}>
+        <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-section="scan-lock"
+          data-perf-count={3 + Number(logWait.visible)}>
+          {card(lockWait, 'mysql-perf-lock-wait')}
+          {card(tmp, 'mysql-perf-tmp-disk')}
+          {card(tableLock, 'mysql-perf-table-lock')}
+          {logWait.visible ? card(logWait, 'mysql-perf-log-waits') : null}
+        </div>
+        {scanCharts.length > 0 ? (
+          <div className={`${pro.perfGrid} ${pro.perfFill}`} data-perf-section="scan-lock-merged"
+            data-perf-count={scanCharts.length}>
+            {scan.visible ? card(scan, undefined, scanCharts.length === 1) : null}
+            {locks.visible ? card(locks, undefined, scanCharts.length === 1) : null}
+            {rowLockTimeChart.visible ? card(rowLockTimeChart, undefined, scanCharts.length === 1) : null}
           </div>
-          {mergedScanLockCount > 0 ? (
-            <div
-              className={`${pro.perfGrid} ${pro.perfFill}`}
-              data-perf-section="scan-lock-merged"
-              data-perf-count={mergedScanLockCount}
-            >
-              {showScan ? (
-                <div className={cardClass(mergedScanLockCount === 1)}>
-                  <ThinTimeSeries
-                    title={mysqlCategoryText(t, 'scan')}
-                    hint={mysqlCategoryText(t, 'scanHint')}
-                    loading={scanAwaiting}
-                    unit="cps"
-                    data={scanSeries}
-                    emptyText={empty}
-                    keepLegend
-                    legends={[
-                      {
-                        label: mysqlCategoryText(t, 'kpiSlow'),
-                        color: HOST_SERIES_COLOR.load1,
-                        reading: rateReading(metricMap.mysql_slow_queries_rate)
-                      },
-                      {
-                        label: mysqlCategoryText(t, 'selectScan'),
-                        color: HOST_SERIES_COLOR.memAvailable,
-                        reading: rateReading(metricMap.mysql_select_scan_rate)
-                      }
-                    ]}
-                  />
-                </div>
-              ) : null}
-              {showLocks ? (
-                <div className={cardClass(mergedScanLockCount === 1)}>
-                  <ThinTimeSeries
-                    title={mysqlCategoryText(t, 'locks')}
-                    hint={mysqlCategoryText(t, 'locksHint')}
-                    loading={locksAwaiting}
-                    unit="cps"
-                    data={lockSeries}
-                    emptyText={empty}
-                    keepLegend
-                    legends={[
-                      {
-                        label: mysqlCategoryText(t, 'rowLockWaits'),
-                        color: HOST_PALETTE.orange,
-                        reading: rateReading(metricMap.mysql_innodb_row_lock_waits_rate)
-                      },
-                      {
-                        label: mysqlCategoryText(t, 'deadlocks'),
-                        color: HOST_PALETTE.rose,
-                        reading: rateReading(metricMap.mysql_innodb_deadlocks_rate)
-                      }
-                    ]}
-                  />
-                </div>
-              ) : null}
-              {showRowLockTime ? (
-                <div className={cardClass(mergedScanLockCount === 1)}>
-                  <ThinTimeSeries
-                    title={mysqlCategoryText(t, 'rowLockTime')}
-                    hint={mysqlCategoryText(t, 'rowLockTimeHint')}
-                    unit="ms"
-                    data={rowLockTime.map((point) => ({ time: point.time, value1: point.value1 }))}
-                    emptyText={empty}
-                    legends={[{
-                      label: mysqlCategoryText(t, 'rowLockTime'),
-                      color: HOST_PALETTE.rose,
-                      reading: durationReading(metricMap.mysql_innodb_row_lock_time_avg)
-                    }]}
-                  />
-                </div>
-              ) : null}
-            </div>
-          ) : null}
+        ) : null}
       </ProSection>
     </>
   );

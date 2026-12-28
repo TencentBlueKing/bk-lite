@@ -1,16 +1,14 @@
-import base64
 import re
-import tempfile
 from io import BytesIO
 from typing import List
 
 import fitz
 import pandas as pd
 from langchain_core.documents import Document
-from apps.core.logger import opspilot_logger as logger
 from tabula.io import read_pdf
-from tqdm import tqdm
 
+from apps.core.logger import opspilot_logger as logger
+from apps.opspilot.metis.llm.loader.embedded_image import log_load_failure, recognize_image
 from apps.opspilot.metis.ocr.base_ocr import BaseOCR
 
 
@@ -34,7 +32,7 @@ class PDFLoader:
     def _get_table_areas(self, pdf):
         """获取所有页面的表格区域"""
         table_areas = []
-        for page in tqdm(pdf, desc=f"检测PDF表格区域[{self.file_path}]"):
+        for page in pdf:
             # 使用 fitz 的表格检测功能
             tables = page.find_tables()
             if tables and tables.tables:
@@ -74,47 +72,24 @@ class PDFLoader:
                 return " ".join(self.remove_unicode_chars(text) for text in text_blocks).strip()
             return ""
         except Exception as e:
-            logger.error(f"提取页面文本失败: {e}")
+            log_load_failure("pdf", "page_text", e)
             return ""
 
     def _parse_images(self, pdf):
         """解析PDF中的图片内容"""
         docs = []
         if not self.ocr:
-            logger.info(f"[{self.file_path}]未配置OCR,跳过图片解析")
             return docs
 
-        for page_number in tqdm(range(1, len(pdf) + 1), desc=f"解析PDF图片[{self.file_path}]"):
+        for page_number in range(1, len(pdf) + 1):
             page = pdf[page_number - 1]
-            for image_number, image in enumerate(page.get_images(), start=1):
-                tmp_file_path = None
+            for image in page.get_images():
                 try:
-                    xref_value = image[0]
-                    base_image = pdf.extract_image(xref_value)
-                    image_bytes = base_image["image"]
-
-                    image_base64 = base64.b64encode(image_bytes).decode("utf-8")
-
-                    # 在 Windows 上，需要先关闭文件后再使用，避免权限错误
-                    with tempfile.NamedTemporaryFile(delete=False, suffix=".png") as tmp_file:
-                        tmp_file.write(image_bytes)
-                        tmp_file.flush()
-                        tmp_file_path = tmp_file.name
-
-                    predict_result = self.ocr.predict(tmp_file_path)
-                    metadata = {"format": "image", "page": page_number, "image_base64": image_base64}
-                    docs.append(Document(predict_result, metadata=metadata))
-                except Exception as e:
-                    logger.error(f"解析图片失败: {e}")
-                finally:
-                    # 清理临时文件
-                    if tmp_file_path:
-                        try:
-                            import os
-
-                            os.unlink(tmp_file_path)
-                        except Exception as cleanup_error:
-                            logger.warning(f"清理临时文件失败 {tmp_file_path}: {cleanup_error}")
+                    image_bytes = pdf.extract_image(image[0])["image"]
+                    text, encoded = recognize_image(self.ocr, image_bytes)
+                    docs.append(Document(text, metadata={"format": "image", "page": page_number, "image_base64": encoded}))
+                except Exception as exc:
+                    log_load_failure("pdf", "image", exc, page_number)
 
         return docs
 
@@ -131,12 +106,11 @@ class PDFLoader:
                     table_docs = Document(pd.DataFrame(table).to_markdown(index=False), metadata={"format": "table", "page": page_num})
                     docs.append(table_docs)
         except Exception as e:
-            logger.error(f"解析PDF表格失败: {e}", exc_info=True)
+            log_load_failure("pdf", "tables", e)
 
         return docs
 
     def load(self) -> List[Document]:
-        logger.info(f"解析PDF文件：{self.file_path}, 模式: {self.load_mode}")
         docs = []
 
         with fitz.open(self.file_path) as pdf:
@@ -151,7 +125,7 @@ class PDFLoader:
                 if self.load_mode == "full":
                     # 整个文档作为一个Document
                     full_text = ""
-                    for page in tqdm(pdf, desc=f"解析PDF文本[{self.file_path}]"):
+                    for page in pdf:
                         page_text = self._extract_page_text(page, table_areas)
                         if page_text:
                             full_text += page_text + " "
@@ -161,15 +135,15 @@ class PDFLoader:
 
                 elif self.load_mode == "page":
                     # 每页一个Document
-                    for page_number, page in enumerate(tqdm(pdf, desc=f"按页解析PDF文本[{self.file_path}]"), 1):
+                    for page_number, page in enumerate(pdf, 1):
                         page_text = self._extract_page_text(page, table_areas)
                         if page_text:
                             docs.append(Document(page_text, metadata={"format": "text", "page": page_number}))
             except Exception as e:
-                logger.error(f"解析PDF文本失败: {e}", exc_info=True)
+                log_load_failure("pdf", "text", e)
 
             # 解析表格
             docs.extend(self._parse_tables())
 
-            logger.info(f"成功解析PDF文件：{self.file_path}，共提取 {len(docs)} 个文档片段")
+            logger.info("event=document_loaded source=pdf count=%s", len(docs))
             return docs

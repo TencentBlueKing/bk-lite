@@ -38,7 +38,7 @@ cd webchat && npm run build && npm run test  # webchat
 - `pnpm install` 被拒 → 你在 web/mobile 用了非 pnpm。
 - `next build` 内存不足 → 参考 `web/Dockerfile` 的 `NODE_OPTIONS`,本地降并发。
 - `mobile dev:tauri` 连不上后端 → 确认 `src-tauri/tauri.conf.json` 的 `devUrl=3001` 且后端可达。
-- Storybook:`pnpm storybook`(:6006)。
+- 组件归属通过 `pnpm check:component-ownership` 检查。组件行为在真实页面和回归测试中验证。
 
 ## 6. 前端验收清单(发版/重要页面前自检)
 

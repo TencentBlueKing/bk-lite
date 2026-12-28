@@ -43,6 +43,40 @@ interface ChangeUserStatusResponse {
   skipped: ChangeUserStatusSkippedItem[];
 }
 
+interface BatchUpdateUsersParams {
+  user_ids: Key[];
+  group_ids?: Key[];
+  role_ids?: number[];
+  rule_ids?: number[];
+  overwrite_conflicts?: boolean;
+}
+
+interface BatchUpdateUsersFailedItem {
+  id: number;
+  username?: string;
+  reason: string;
+}
+
+interface BatchUpdateUsersConflictItem {
+  user_id: number;
+  username: string;
+  group_id: number;
+  app: string;
+  current_rule_id: number;
+  current_rule_name: string;
+  submitted_rule_id: number;
+  submitted_rule_name: string;
+}
+
+interface BatchUpdateUsersResponse {
+  total: number;
+  success_ids: number[];
+  failed: BatchUpdateUsersFailedItem[];
+  conflicts: BatchUpdateUsersConflictItem[];
+  pending_user_ids: number[];
+  overwrite_required: boolean;
+}
+
 interface UserImportFailure {
   row_number: number;
   username: string;
@@ -94,6 +128,10 @@ type TableRowSelection<T extends object = object> =
 export type {
   Access,
   BruteForceStatus,
+  BatchUpdateUsersConflictItem,
+  BatchUpdateUsersFailedItem,
+  BatchUpdateUsersParams,
+  BatchUpdateUsersResponse,
   ChangeUserStatusAction,
   ChangeUserStatusParams,
   ChangeUserStatusResponse,

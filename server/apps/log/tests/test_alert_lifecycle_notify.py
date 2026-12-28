@@ -192,7 +192,7 @@ def test_recovered_event_matches_closed_contract(alert_center_channel, mocker):
     alert.operator = ""
     alert.save(update_fields=["status", "end_event_time", "operator"])
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
 
@@ -231,7 +231,7 @@ def test_notify_created_sends_standard_envelope_without_notice_users(alert_cente
     policy = _make_policy(alert_center_channel, notice_users=[])
     _, event = _make_alert_event(policy)
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
 
@@ -270,7 +270,7 @@ def test_notify_created_retries_exception_without_leaking_payload(alert_center_c
     policy = _make_policy(alert_center_channel)
     _, event = _make_alert_event(policy)
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         side_effect=[RuntimeError("channel down"), {"result": True}],
     )
     sleep = mocker.patch("apps.log.services.alert_lifecycle_notify.time.sleep")
@@ -296,7 +296,7 @@ def test_channel_failure_log_omits_response_body(alert_center_channel, mocker, c
     alert, event = _make_alert_event(policy)
     response = {"result": False, "message": _RESPONSE_BODY_SENTINEL}
     mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value=response,
     )
     _capture_notify_logs(caplog)
@@ -329,7 +329,7 @@ def test_exception_retry_logs_one_traceback_on_final_attempt(alert_center_channe
     alert, event = _make_alert_event(policy)
     error = RuntimeError(_RESPONSE_BODY_SENTINEL)
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         side_effect=error,
     )
     sleep = mocker.patch("apps.log.services.alert_lifecycle_notify.time.sleep")

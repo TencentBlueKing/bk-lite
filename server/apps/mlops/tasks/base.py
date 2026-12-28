@@ -699,9 +699,7 @@ def mark_release_as_failed(
                 )
 
         if updated:
-            logger.info(
-                f"标记发布记录为失败 - Model: {release_model.__name__}, " f"Release ID: {release_id}" + (f", 原因: {error_message}" if error_message else "")
-            )
+            logger.info("event=mlops_release_marked_failed model=%s release_id=%s", release_model.__name__, release_id)
         return updated
 
     except release_model.DoesNotExist:

@@ -62,7 +62,7 @@ describe('host alert query window', () => {
   it('adds the created range and can drop status_in', () => {
     const window = { startMs: start, endMs: end };
     const params = activeHostAlertParams('host-1', 1, 20, { window });
-    expect(params.status_in).toBe('new');
+    expect(params).toHaveProperty('status_in', 'new');
     expect(params.created_at_after).toBe(new Date(start).toISOString());
     expect(params.created_at_before).toBe(new Date(end).toISOString());
     const open = activeHostAlertParams('host-1', 1, 20, { window, allStatuses: true });
@@ -83,8 +83,11 @@ describe('host alert query window', () => {
       ['mongodb', 'mongodb/layered/category-layout.tsx'],
       ['mssql', 'mssql/layered/category-layout.tsx']
     ] as const;
+    const sharedAlerts = readFileSync(resolve(objects, 'common/use-database-alerts.ts'), 'utf8');
     overview.forEach(([name, file]) => {
-      const text = readFileSync(resolve(objects, file), 'utf8');
+      const layout = readFileSync(resolve(objects, file), 'utf8');
+      if (name !== 'host') expect(layout, name).toContain('useDatabaseAlerts(');
+      const text = name === 'host' ? layout : layout + sharedAlerts;
       const calls = [...text.matchAll(/overviewHostAlertParams\(([^)]*)\)/g)].map((match) => match[1]);
       expect(calls.length, name).toBeGreaterThan(0);
       calls.forEach((args) => {
@@ -98,8 +101,8 @@ describe('host alert query window', () => {
     expect(mysql).not.toMatch(/activeHostAlertParams\([^)]*allStatuses/);
     expect(mysql).not.toContain('allStatuses');
     expect(mysql).not.toContain('timeRange=');
-    expect(overviewHostAlertParams('redis-1').status_in).toBe('new');
-    expect(activeHostAlertParams('mysql-1', 3, 50).status_in).toBe('new');
+    expect(overviewHostAlertParams('redis-1')).toHaveProperty('status_in', 'new');
+    expect(activeHostAlertParams('mysql-1', 3, 50)).toHaveProperty('status_in', 'new');
   });
 
   it('formats the first-seen clock by calendar distance', () => {

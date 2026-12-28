@@ -1835,3 +1835,31 @@ def test_grouped_unique_span_limit_is_distinct_from_query_failure(monkeypatch):
         store.service_red_grouped(GroupedServiceRedQuery("shop", "checkout", "prod", now - timedelta(minutes=1), now, group_by=("name",)))
     assert type(caught.value) is TelemetryStoreUnavailable
     assert not isinstance(caught.value, TelemetryGroupedReadFallback)
+
+
+def test_single_and_grouped_trends_keep_distinct_duplicate_series_semantics():
+    now = timezone.now()
+    matrix = {
+        "status": "success",
+        "data": {
+            "resultType": "matrix",
+            "result": [
+                {"metric": {"__name__": "requests", "name": "GET /a"}, "values": [[1_785_888_000, "2"]]},
+                {"metric": {"__name__": "requests", "name": "GET /a"}, "values": [[1_785_948_000, "3"]]},
+            ],
+        },
+    }
+    session = Mock()
+    session.get.side_effect = [_response(_vector(requests=3)), _response(matrix)]
+    store = VictoriaTracesTelemetryStore(endpoint="http://traces.test", session=session)
+    single = store.service_red(
+        ServiceMetricQuery("shop", "checkout", "prod", now - timedelta(days=2), now, include_breakdown=True, include_endpoints=False)
+    )
+
+    session.get.side_effect = [_response(_grouped_vector([({"name": "GET /a"}, {"requests": 3})])), _response(matrix)]
+    grouped = store.service_red_grouped(
+        GroupedServiceRedQuery("shop", "checkout", "prod", now - timedelta(days=2), now, group_by=("name",), include_breakdown=True)
+    )
+
+    assert [point.request_count for point in single.timeseries] == [3]
+    assert [point.request_count for point in grouped[("GET /a",)].timeseries] == [2, 3]

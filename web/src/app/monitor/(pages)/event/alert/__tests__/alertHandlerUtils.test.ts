@@ -5,7 +5,7 @@ import {
   canReassignAlert,
   formatAlertHandlers,
   hasAlertHandlers
-} from '../alertHandlerUtils';
+} from '@/components/alert-handler-actions/handlers';
 
 describe('监控告警处理人操作', () => {
   it('空处理人的活跃告警可认领分派，有处理人或非活跃不可', () => {

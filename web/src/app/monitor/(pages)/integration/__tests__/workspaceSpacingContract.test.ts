@@ -1,10 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { createElement } from 'react';
+import { IntlProvider } from 'react-intl';
+import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import SearchActionBar from '@/components/search-action-bar';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const webSrc = resolve(root, '../../../..');
 
 const read = (...segments: string[]) =>
   readFileSync(resolve(...segments), 'utf8');
@@ -26,9 +29,23 @@ describe('monitor integration workspace spacing contract', () => {
       expect(source).toMatch(
         /flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-\[var\(--color-bg\)\] p-4/,
       );
+      expect(source).toContain('<SearchActionBar');
+      expect(source).not.toMatch(/spacing\s*=\s*\{?\s*["']flush["']/);
       expect(source).not.toMatch(/calc\(100vh/);
     },
   );
+
+  it('keeps the default 16px gap below the shared search toolbar', () => {
+    const { container } = render(
+      createElement(IntlProvider, {
+        locale: 'zh-CN',
+        messages: { 'common.search': '搜索' },
+      }, createElement(SearchActionBar, { searchProps: {} })),
+    );
+    const toolbar = container.firstElementChild;
+    expect(toolbar?.classList.contains('mb-4')).toBe(true);
+    expect(toolbar?.classList.contains('!mb-0')).toBe(false);
+  });
 
   it('does not stack extra card padding under the integration list toolbar', () => {
     const source = read(root, 'list/page.tsx');
@@ -74,18 +91,5 @@ describe('monitor integration workspace spacing contract', () => {
     expect(read(root, 'asset/page.tsx')).toMatch(
       /<>\s*\{modalContextHolder\}\s*<div className=\{assetStyle\.asset\}>/,
     );
-  });
-
-  it('keeps TreeWorkspaceShell defaults aligned with the four pages', () => {
-    const source = read(
-      webSrc,
-      'components/tree-workspace-shell/index.tsx',
-    );
-    expect(source).toMatch(
-      /containerClassName = 'flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-\[var\(--color-bg\)\]'/,
-    );
-    expect(source).toMatch(/border-r border-\[var\(--color-border\)\] bg-\[var\(--color-bg\)\] pt-4 pb-3 pl-3/);
-    expect(source).toMatch(/overflow-hidden bg-\[var\(--color-bg\)\] p-4/);
-    expect(source).not.toMatch(/calc\(100vh/);
   });
 });

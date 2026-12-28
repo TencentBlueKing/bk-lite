@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Button, Checkbox, DatePicker, Form, Input, Modal, Radio, Select, Table } from 'antd';
 import dayjs, { type Dayjs } from 'dayjs';
 import { v4 as uuid } from 'uuid';
@@ -44,15 +45,19 @@ function SessionPicker({ skillId, selected, onChange, channel, person, channelTy
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setLoading(true);
     setFailed(false);
     fetchRef.current({ skill_id: skillId, title, page, page_size: 5, channel_id: channel, person, channel_types: channelTypes })
-      .then(data => { if (active) { setRows(data.items); setCount(data.count); } })
-      .catch(() => { if (active) { setRows([]); setFailed(true); } })
-      .finally(() => { if (active) setLoading(false); });
-    return () => { active = false; };
+      .then(guard(data => {
+        setRows(data.items);
+        setCount(data.count);
+      }))
+      .catch(guard(() => {
+        setRows([]);
+        setFailed(true);
+      }))
+      .finally(guard(() => { setLoading(false); }));
   }, [skillId, title, page, channel, person, channelTypes]);
   return <div className="space-y-2">
     {failed && <Alert type="error" message={t('skill.analysis.loadError')} />}
@@ -99,13 +104,11 @@ export default function AnalysisConfig({ api, skillId, channel, channelName, per
       end: dayjs.tz(dates[1].add(1, 'day').format('YYYY-MM-DD'), timeZone).toISOString() };
   }, [mode, channel, person, title, dates, timeZone]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!channelQuery) return;
-    let active = true;
     api.channels(channelQuery)
-      .then(items => { if (active) setChannels({ query: channelQuery, items }); })
-      .catch(() => { if (active) setChannels({ query: channelQuery }); });
-    return () => { active = false; };
+      .then(guard(items => { setChannels({ query: channelQuery, items }); }))
+      .catch(guard(() => { setChannels({ query: channelQuery }); }));
   }, [api, channelQuery]);
 
   const options = channels?.query === channelQuery ? channels.items : undefined;

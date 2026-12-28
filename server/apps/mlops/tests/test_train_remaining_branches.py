@@ -12,7 +12,8 @@ from rest_framework.test import APIRequestFactory
 from apps.base.tests.factories import UserFactory
 from apps.mlops.constants import DatasetReleaseStatus, TrainJobStatus
 from apps.mlops.tests.test_views_actions_param import ALGO_IDS, ALGOS, _call, _model, _patch_mlflow, _view_module
-from apps.mlops.utils.webhook_client import WebhookError
+from apps.mlops.utils.webhook_client import WebhookClient, WebhookError
+from apps.mlops.views import training
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
 factory = APIRequestFactory()
@@ -55,7 +56,7 @@ def _ready_job(model_module, basename):
 def _prep_train(monkeypatch, suffix):
     mod = _view_module(suffix)
     monkeypatch.setattr(
-        mod,
+        training,
         "get_mlflow_train_config",
         lambda: types.SimpleNamespace(
             bucket="b",
@@ -65,7 +66,7 @@ def _prep_train(monkeypatch, suffix):
             minio_secret_key="sk",
         ),
     )
-    monkeypatch.setattr(mod, "get_image_by_prefix", lambda p, algo: "repo/train:1")
+    monkeypatch.setattr(training, "get_image_by_prefix", lambda p, algo: "repo/train:1")
     return mod
 
 
@@ -75,13 +76,12 @@ def test_train_mlflow_count_and_stop_ignored(monkeypatch, superuser, suffix, pre
     mod = _prep_train(monkeypatch, suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=lambda name: types.SimpleNamespace(experiment_id="1"),
         get_experiment_runs=lambda eid, **kw: pd.DataFrame({"run_id": ["a", "b"]}),
     )
-    monkeypatch.setattr(mod.WebhookClient, "stop", staticmethod(Mock(side_effect=WebhookError("gone"))))
+    monkeypatch.setattr(WebhookClient, "stop", staticmethod(Mock(side_effect=WebhookError("gone"))))
     train_mock = Mock(return_value={"ok": True})
-    monkeypatch.setattr(mod.WebhookClient, "train", staticmethod(train_mock))
+    monkeypatch.setattr(WebhookClient, "train", staticmethod(train_mock))
     delay = Mock()
     from apps.mlops.tasks.poll_train_job_status import poll_train_job_status as poll_task
 
@@ -101,11 +101,10 @@ def test_train_mlflow_count_exception_falls_back_to_zero(monkeypatch, superuser,
     mod = _prep_train(monkeypatch, suffix)
     _patch_mlflow(
         monkeypatch,
-        suffix,
         get_experiment_by_name=Mock(side_effect=RuntimeError("mlflow down")),
     )
-    monkeypatch.setattr(mod.WebhookClient, "stop", staticmethod(Mock()))
-    monkeypatch.setattr(mod.WebhookClient, "train", staticmethod(Mock(return_value={"ok": True})))
+    monkeypatch.setattr(WebhookClient, "stop", staticmethod(Mock()))
+    monkeypatch.setattr(WebhookClient, "train", staticmethod(Mock(return_value={"ok": True})))
     delay = Mock()
     from apps.mlops.tasks.poll_train_job_status import poll_train_job_status as poll_task
 

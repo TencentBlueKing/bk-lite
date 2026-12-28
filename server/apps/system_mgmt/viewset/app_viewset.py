@@ -1,14 +1,16 @@
 from django.db import transaction
 from django.db.models import Q
-from django.http import JsonResponse
 
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.operation_log import success_logger_for
 from apps.core.utils.permission_cache import clear_users_permission_cache
 from apps.core.utils.viewset_utils import LanguageViewSet
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import App, Group, Role, User
 from apps.system_mgmt.serializers.app_serializer import AppSerializer
 from apps.system_mgmt.utils.group_utils import GroupUtils
-from apps.system_mgmt.utils.operation_log_utils import log_operation
+
+_record_app_change = success_logger_for("system-manager", default_target_type="app")
 
 
 class AppViewSet(LanguageViewSet):
@@ -32,7 +34,7 @@ class AppViewSet(LanguageViewSet):
         obj = self.get_object()
         if obj.is_build_in:
             message = self.loader.get("error.cannot_delete_builtin_app") if self.loader else "Cannot delete built-in application"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         app_name = obj.name
         role_ids = list(Role.objects.filter(app=app_name).values_list("id", flat=True))
@@ -45,16 +47,7 @@ class AppViewSet(LanguageViewSet):
 
         # 记录操作日志
         if response.status_code == 204:
-            log_operation(
-                request,
-                "delete",
-                "system-manager",
-                f"删除应用: {app_name}",
-                target_type="app",
-                target_id=obj.id,
-                target_name=app_name,
-                outcome="success",
-            )
+            _record_app_change(request, "delete", f"删除应用: {app_name}", target_id=obj.id, target_name=app_name)
 
         return response
 
@@ -65,16 +58,7 @@ class AppViewSet(LanguageViewSet):
         if response.status_code == 201:
             app_name = response.data.get("name", "")
             Role.objects.get_or_create(name="user", app=app_name)
-            log_operation(
-                request,
-                "create",
-                "system-manager",
-                f"新增应用: {app_name}",
-                target_type="app",
-                target_id=response.data.get("id"),
-                target_name=app_name,
-                outcome="success",
-            )
+            _record_app_change(request, "create", f"新增应用: {app_name}", target_id=response.data.get("id"), target_name=app_name)
 
         return response
 
@@ -96,16 +80,7 @@ class AppViewSet(LanguageViewSet):
 
         if response.status_code == 200:
             new_name = response.data.get("name", "")
-            log_operation(
-                request,
-                "update",
-                "system-manager",
-                f"编辑应用: {new_name}",
-                target_type="app",
-                target_id=obj.id,
-                target_name=new_name,
-                outcome="success",
-            )
+            _record_app_change(request, "update", f"编辑应用: {new_name}", target_id=obj.id, target_name=new_name)
 
         return response
 

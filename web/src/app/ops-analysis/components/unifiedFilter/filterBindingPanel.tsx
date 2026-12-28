@@ -19,6 +19,7 @@ interface FilterBindingPanelProps {
   definitions: UnifiedFilterDefinition[];
   dataSourceParams: ParamItem[];
   filterBindings: FilterBindings;
+  readOnly?: boolean;
   onChange?: (bindings: FilterBindings) => void;
 }
 
@@ -33,6 +34,7 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
   definitions,
   dataSourceParams,
   filterBindings,
+  readOnly = false,
   onChange,
 }) => {
   const { t } = useTranslation();
@@ -124,7 +126,7 @@ const FilterBindingPanel: React.FC<FilterBindingPanelProps> = ({
               <Switch
                 size="small"
                 checked={canBind && followsFilter}
-                disabled={!canBind}
+                disabled={readOnly || !canBind}
                 onChange={(checked) => {
                   if (!onChange || !canBind) return;
                   onChange({

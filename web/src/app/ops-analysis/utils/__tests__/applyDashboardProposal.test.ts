@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import type { DashboardLayoutItem, UnifiedFilterDefinition } from '@/app/ops-analysis/types/dashBoard';
 import { applyDashboardProposal, proposalTargetsDashboard } from '../applyDashboardProposal';
+import { buildDashboardSections } from '../dashboardGroups';
 import { buildDashboardGridStackLayout } from '../dashboardGridStack';
 
 const allocateId = (preferred: string | undefined, used: Set<string>) => {
@@ -3956,5 +3957,194 @@ test('keeps a stored optional param when the proposal omits its value', () => {
     ? clearedCard.valueConfig?.dataSourceParams?.find((item) => item.name === 'organization_id')
     : undefined;
   assert.equal(clearedParam?.value, '');
+});
+
+test('a new widget with a matching groupId belongs to that new group', () => {
+  const result = applyDashboardProposal({
+    layout: [],
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      groups: [{ i: 'g1', name: '总览指标' }],
+      layout: [{
+        i: 'card-new',
+        name: '监控对象',
+        groupId: 'g1',
+        valueConfig: { chartType: 'single', dataSource: 11, selectedFields: ['total'] },
+      }],
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const card = result.layout.find((item) => item.i === 'card-new');
+  assert.equal(card && 'groupId' in card ? card.groupId : 'missing', 'g1');
+  const sections = buildDashboardSections(result.layout);
+  assert.deepEqual(sections.groups.map((section) => section.group.i), ['g1']);
+  assert.deepEqual(sections.groups[0]?.widgets.map((item) => item.i), ['card-new']);
+  assert.deepEqual(sections.ungrouped.map((item) => item.i), []);
+});
+
+test('an existing widget keeps its group when groupId is omitted and leaves when groupId is null', () => {
+  const canvas: DashboardLayoutItem[] = [
+    { i: 'group-1', itemType: 'group', x: 0, y: 0, w: 24, h: 2, name: '图表' },
+    {
+      i: 'card-1',
+      x: 0,
+      y: 2,
+      w: 8,
+      h: 4,
+      groupId: 'group-1',
+      name: '监控对象',
+      valueConfig: { chartType: 'single', dataSource: 11, selectedFields: ['total'] },
+    },
+  ];
+  const chart = {
+    chartType: 'single' as const,
+    dataSource: 11,
+    selectedFields: ['total'],
+  };
+  const omitted = applyDashboardProposal({
+    layout: canvas,
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{ i: 'card-1', name: '监控对象', valueConfig: chart }],
+    },
+  });
+  assert.equal(omitted.ok, true);
+  if (!omitted.ok) return;
+  const kept = omitted.layout.find((item) => item.i === 'card-1');
+  assert.equal(kept && 'groupId' in kept ? kept.groupId : 'missing', 'group-1');
+
+  const cleared = applyDashboardProposal({
+    layout: canvas,
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{ i: 'card-1', name: '监控对象', groupId: null, valueConfig: chart }],
+    },
+  });
+  assert.equal(cleared.ok, true);
+  if (!cleared.ok) return;
+  const left = cleared.layout.find((item) => item.i === 'card-1');
+  assert.equal(left && 'groupId' in left ? left.groupId : 'missing', null);
+  assert.equal(cleared.layout.some((item) => item.i === 'group-1'), true);
+});
+
+test('an unmatched groupId is not kept and the rest of the widget is still applied', () => {
+  const canvas: DashboardLayoutItem[] = [
+    { i: 'group-1', itemType: 'group', x: 0, y: 0, w: 24, h: 2, name: '图表' },
+    {
+      i: 'card-1',
+      x: 0,
+      y: 2,
+      w: 8,
+      h: 4,
+      groupId: 'group-1',
+      name: '监控对象',
+      valueConfig: { chartType: 'single', dataSource: 11, selectedFields: ['total'] },
+    },
+  ];
+  const result = applyDashboardProposal({
+    layout: canvas,
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      groups: [{ i: 'g1', name: '总览指标' }],
+      layout: [
+        {
+          i: 'card-1',
+          name: '监控对象',
+          groupId: '不存在的组',
+          valueConfig: { chartType: 'single', dataSource: 11, selectedFields: ['total'] },
+        },
+        {
+          i: 'card-new',
+          name: '监控实例',
+          groupId: '不存在的组',
+          valueConfig: { chartType: 'single', dataSource: 12, selectedFields: ['count'] },
+        },
+      ],
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const kept = result.layout.find((item) => item.i === 'card-1');
+  const created = result.layout.find((item) => item.i === 'card-new');
+  assert.equal(kept && 'groupId' in kept ? kept.groupId : 'missing', 'group-1');
+  assert.equal(kept && 'valueConfig' in kept ? kept.valueConfig?.selectedFields?.[0] : '', 'total');
+  assert.equal(created && 'groupId' in created ? created.groupId : 'missing', null);
+  assert.equal(created && 'valueConfig' in created ? created.valueConfig?.dataSource : 0, 12);
+  assert.deepEqual(
+    result.skips?.filter((item) => item.reason === 'group-unmatched').map((item) => item.i),
+    ['card-1', 'card-new'],
+  );
+});
+
+test('a title and height delta keeps valueConfig, position, width, and group membership', () => {
+  const result = applyDashboardProposal({
+    layout: layout(),
+    filters: filters(),
+    filterValues: { filter_organization: 'org-live' },
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{ i: 'card-1', name: '故障', h: 6 }],
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const card = result.layout.find((item) => item.i === 'card-1');
+  assert.equal(card && 'name' in card ? card.name : '', '故障');
+  assert.equal(card && 'h' in card ? card.h : 0, 6);
+  assert.equal(card && 'x' in card ? card.x : -1, 0);
+  assert.equal(card && 'y' in card ? card.y : -1, 0);
+  assert.equal(card && 'w' in card ? card.w : 0, 3);
+  assert.equal(card && 'groupId' in card ? card.groupId : '', 'group-1');
+  assert.deepEqual(card && 'valueConfig' in card ? card.valueConfig : {}, layout()[1].valueConfig);
+});
+
+test('sets displayLimit on an existing card that never stored it', () => {
+  const result = applyDashboardProposal({
+    layout: [{
+      i: 'rank-1',
+      x: 0,
+      y: 0,
+      w: 8,
+      h: 6,
+      name: '告警排行',
+      valueConfig: {
+        chartType: 'topN',
+        dataSource: 4,
+        topNLabelField: 'name',
+        topNValueField: 'count',
+        dataSourceParams: [{ name: 'limit', value: 5 }],
+      },
+    }],
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{ i: 'rank-1', valueConfig: { displayLimit: 10 } }],
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const card = result.layout.find((item) => item.i === 'rank-1');
+  assert.ok(card && 'valueConfig' in card && card.valueConfig);
+  if (!card || !('valueConfig' in card) || !card.valueConfig) return;
+  assert.equal(card.valueConfig.displayLimit, 10);
+  assert.equal(card.valueConfig.dataSource, 4);
+  assert.equal(card.valueConfig.dataSourceParams?.[0]?.value, 5);
+  assert.equal(card.valueConfig.topNLabelField, 'name');
 });
 

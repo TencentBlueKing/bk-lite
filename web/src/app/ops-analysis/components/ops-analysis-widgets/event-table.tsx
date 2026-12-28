@@ -182,6 +182,7 @@ const OpsAnalysisEventTable: React.FC<OpsAnalysisEventTableProps> = ({
               : false
           }
           onChange={isPaginated ? handleTableChange : undefined}
+          measuredScrollY
           scroll={{
             x: 'max-content',
             y: tableScrollY,

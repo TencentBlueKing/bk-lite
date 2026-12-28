@@ -1,21 +1,5 @@
 import { ThresholdField, FilterItem } from '@/app/monitor/types';
 
-export interface CardItem {
-  icon?: string;
-  title: string;
-  tag?: string;
-  description?: string;
-  value: string | number;
-}
-
-export interface SelectCardProps {
-  data: CardItem[];
-  value?: (string | number)[];
-  onChange?: (value: (string | number)[]) => void;
-  cardWidth?: number;
-  showCheckbox?: boolean;
-}
-
 export interface PluginItem {
   id: number;
   name: string;

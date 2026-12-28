@@ -1,10 +1,5 @@
-export const useKingBaseConfig = () => {
-  return {
-    instance_type: 'kingbase',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'KingBase-Exporter': 'exporter',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useKingBaseConfig = basicObjectConfig('kingbase', {
+  'KingBase-Exporter': 'exporter',
+});

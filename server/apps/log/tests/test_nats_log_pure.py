@@ -191,6 +191,27 @@ def test_resolve_log_group_scope_returns_empty_without_username():
     assert nats_log._resolve_log_group_scope({"user": "u"}) == []  # 缺 team
 
 
+def test_log_group_rejects_actor_objects_accepted_by_alert_scope(mocker):
+    rpc = mocker.patch.object(
+        nats_log.SystemMgmt,
+        "get_authorized_groups_scoped",
+        return_value={"result": True, "data": [1], "is_superuser": False},
+    )
+    user_info = {"user": SimpleNamespace(username="u"), "domain": "domain.com", "team": "1", "is_superuser": True}
+
+    assert nats_log._resolve_log_group_scope(user_info) == []
+    rpc.assert_not_called()
+
+    scope_ids, trusted, error = nats_log._get_log_actor_scope(user_info)
+    assert error is None
+    assert set(scope_ids) == {1}
+    assert trusted["is_superuser"] is False
+    rpc.assert_called_once_with(
+        {"username": "u", "domain": "domain.com", "current_team": 1, "app": "log"},
+        include_children=False,
+    )
+
+
 def test_resolve_log_group_scope_superuser_is_current_team_scoped(mocker):
     groups = [SimpleNamespace(id="g1", name="g1", rule=None)]
     mocker.patch(

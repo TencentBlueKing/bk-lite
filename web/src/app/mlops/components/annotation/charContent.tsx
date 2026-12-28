@@ -1,4 +1,5 @@
 "use client";
+import PermissionButton from '@/components/permission/PermissionButton';
 import {
   useEffect,
   useState,
@@ -21,7 +22,6 @@ import {
 } from "antd";
 import LineChart from "@/app/mlops/components/charts/lineChart";
 import CustomTable from "@/components/custom-table";
-import PermissionWrapper from '@/components/permission';
 import { ColumnItem, TableDataItem, DatasetType } from '@/app/mlops/types';
 import { AnnotationData } from '@/app/mlops/types/manage';
 
@@ -113,11 +113,9 @@ const ChartContent = ({
           width: 30,
           render: (_, record) => {
             return (
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button color="danger" variant="link" className="justify-start items-center p-0!" onClick={() => handleDelete(record)}>
-                  {t('common.delete')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" color="danger" variant="link" className="justify-start items-center p-0!" onClick={() => handleDelete(record)}>
+                {t('common.delete')}
+              </PermissionButton>
             )
           }
         })
@@ -633,9 +631,7 @@ const ChartContent = ({
                     algorithmType === DatasetType.ANOMALY_DETECTION && (
                       <>
                         <Button className="mr-4" onClick={handleCancel}>{t('common.cancel')}</Button>
-                        <PermissionWrapper requiredPermissions={['Edit']}>
-                          <Button type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</Button>
-                        </PermissionWrapper>
+                        <PermissionButton permission="Edit" type="primary" loading={loadingState.saveLoading} onClick={handleSave}>{t('common.save')}</PermissionButton>
                       </>
                     )
                   }

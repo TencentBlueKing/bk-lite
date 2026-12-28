@@ -1,6 +1,5 @@
 import uuid
 
-import requests
 from django.core.cache import cache
 
 from apps.cmdb.constants.infra import InfraConstants
@@ -12,14 +11,14 @@ from apps.core.utils.k8s_daemonset_tolerations import (
     include_stored_tolerations,
     normalize_k8s_daemonset_tolerations,
 )
-from apps.core.utils.webhook_tls import get_webhook_tls_verify
+from apps.core.utils.k8s_render import request_kubernetes_yaml
 from apps.rpc.node_mgmt import NodeMgmt
 
 CACHE_KEY_PREFIX = "cmdb_infra_install_token:"
 
 
 class InfraService:
-    """CMDB 基础设施配置服务 - 代理调用外部 infra API（与 monitor.InfraService 对齐，独立实现）"""
+    """CMDB 基础设施配置服务 - 代理调用外部 infra API"""
 
     @staticmethod
     def generate_install_token(cluster_name: str, cloud_region_id: str, tolerations=TOLERATIONS_UNSET) -> str:
@@ -155,31 +154,7 @@ class InfraService:
             raise BaseAppException("Webhook API URL is required")
 
         try:
-            response = requests.post(
-                api_url,
-                json=params,
-                headers={"Content-Type": "application/json"},
-                timeout=InfraConstants.REQUEST_TIMEOUT,
-                verify=get_webhook_tls_verify(),
-            )
-
-            if response.status_code != 200:
-                raise BaseAppException(f"Infra API returned status {response.status_code}: {response.text}")
-
-            response_data = response.json()
-            yaml_content = response_data.get("yaml")
-
-            if not yaml_content:
-                raise BaseAppException("Invalid response from infra API: missing 'yaml' field")
-
-            return yaml_content
-
-        except requests.Timeout as e:
-            raise BaseAppException(f"Infra API request timeout: {str(e)}")
-        except requests.RequestException as e:
-            raise BaseAppException(f"Infra API request failed: {str(e)}")
-        except ValueError as e:
-            raise BaseAppException(f"Failed to parse response from infra API: {str(e)}")
+            return request_kubernetes_yaml(api_url, params, timeout=InfraConstants.REQUEST_TIMEOUT)
         except BaseAppException:
             raise
         except Exception as e:

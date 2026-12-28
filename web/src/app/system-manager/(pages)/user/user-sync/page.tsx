@@ -1,5 +1,8 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { runWithLoading } from '@/utils/runWithLoading';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
@@ -11,7 +14,6 @@ import {
 import { PlusOutlined, ReloadOutlined } from '@ant-design/icons';
 
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import TopSection from '@/components/top-section';
 import SystemManagerWorkbenchShell, {
   SystemManagerWorkbenchPanel,
@@ -114,11 +116,7 @@ const UserSyncPage: React.FC = () => {
   const [recordsOpen, setRecordsOpen] = useState(false);
   const [records, setRecords] = useState<RecordRow[]>([]);
   const [recordsLoading, setRecordsLoading] = useState(false);
-  const [recordsPagination, setRecordsPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 10,
-  });
+  const [recordsPagination, setRecordsPagination] = useState(createPagination(10));
   const [recordsSearch, setRecordsSearch] = useState('');
 
   // 同步进度 Drawer 状态(用户从 records 表格点击行进入)
@@ -126,15 +124,8 @@ const UserSyncPage: React.FC = () => {
   const [progressRun, setProgressRun] = useState<UserSyncRun | null>(null);
   const [progressLoading, setProgressLoading] = useState(false);
 
-  const fetchSources = async () => {
-    setLoading(true);
-    try {
-      const data = await getSyncSources();
-      setSources(data);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const fetchSources = () =>
+    runWithLoading(setLoading, () => getSyncSources(), (data) => setSources(data));
 
   const fetchAvailableInstances = async () => {
     setProvidersLoading(true);
@@ -212,14 +203,8 @@ const UserSyncPage: React.FC = () => {
     setCreateOpen(true);
   };
 
-  const handleRefresh = async () => {
-    setRefreshing(true);
-    try {
-      await Promise.all([fetchSources(), fetchAvailableInstances()]);
-    } finally {
-      setRefreshing(false);
-    }
-  };
+  const handleRefresh = () =>
+    runWithLoading(setRefreshing, () => Promise.all([fetchSources(), fetchAvailableInstances()]));
 
   const closeCreate = () => {
     if (!createLoading && !createPreviewLoading) {
@@ -509,11 +494,9 @@ const UserSyncPage: React.FC = () => {
       >
         {t('common.refresh')}
       </Button>
-      <PermissionWrapper requiredPermissions={['Add']}>
-        <Button type="primary" icon={<PlusOutlined />} onClick={openAdd}>
-          {t('common.new')}
-        </Button>
-      </PermissionWrapper>
+      <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openAdd}>
+        {t('common.new')}
+      </PermissionButton>
     </>
   ), [handleRefresh, openAdd, openRecords, refreshing, sources.length, t]);
 

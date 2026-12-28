@@ -180,3 +180,21 @@ class TestByVendor:
         assert resp.status_code == 200
         ids = {item["id"] for item in self._data(resp)}
         assert ids == {hit_name.id, hit_model.id}
+
+
+@pytest.mark.parametrize("operation, permission", [("list", "View"), ("create", "Add"), ("update", "Setting"), ("destroy", "Delete")])
+@pytest.mark.parametrize("kind", ["embed", "ocr", "rerank"])
+def test_provider_permission_scope(mocker, operation, permission, kind):
+    from apps.core.utils.viewset_utils import AuthViewSet
+    from apps.opspilot.viewsets import EmbedProviderViewSet, OCRProviderViewSet, RerankProviderViewSet
+
+    view = {"embed": EmbedProviderViewSet, "ocr": OCRProviderViewSet, "rerank": RerankProviderViewSet}[kind]()
+    assert view.permission_key == view.serializer_class.permission_key == f"provider.{kind}_model"
+    handler = mocker.patch.object(AuthViewSet, operation)
+    grant = {f"provide_list-{permission}"}
+    request = SimpleNamespace(user=SimpleNamespace(permission={"other": grant}))
+    assert getattr(view, operation)(request).status_code == 403
+    handler.assert_not_called()
+    request.user.permission = {"opspilot": grant}
+    assert getattr(view, operation)(request) is handler.return_value
+    handler.assert_called_once_with(request)

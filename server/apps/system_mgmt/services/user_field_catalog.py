@@ -2,6 +2,7 @@
 
 import re
 
+from apps.core.utils.projection import pick_attrs
 from apps.system_mgmt.models.user_field import UserFieldDefinition, UserFieldType, UserFieldValue
 from apps.system_mgmt.services.user_profile import PROFILE_KEYS, field_mapping_targets
 
@@ -30,12 +31,7 @@ def _clean_type(raw):
 
 def serialize_definition(definition):
     return {
-        "id": definition.id,
-        "name": definition.name,
-        "key": definition.key,
-        "field_type": definition.field_type,
-        "description": definition.description,
-        "is_enabled": definition.is_enabled,
+        **pick_attrs(definition, "id", "name", "key", "field_type", "description", "is_enabled"),
         "has_values": UserFieldValue.objects.filter(field=definition).exists(),
         "mapped": bool(field_mapping_targets(definition.key)),
     }

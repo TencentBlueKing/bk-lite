@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import './register-incidents-pilot';
 import React, { useState, useEffect } from 'react';
 import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
@@ -40,11 +42,7 @@ const IncidentsPage: React.FC = () => {
     push_source_ids: [],
     resource_names: [],
   });
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   const timeDefaultValue: TimeSelectorDefaultValue = {
     selectValue: 0,
@@ -67,10 +65,7 @@ const IncidentsPage: React.FC = () => {
   };
 
   const columns: ColumnsType<IncidentTableDataItem> = [
-    {
-      title: t('alarms.level'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('alarms.level'), {
       width: 100,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'level', onOpenDetail),
@@ -86,60 +81,39 @@ const IncidentsPage: React.FC = () => {
           />
         );
       },
-    },
-    {
-      title: t('alarms.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('alarms.createTime'), {
       width: 170,
       // TODO(timezone): 与全站 convertToLocalizedTime 约定不一致——当前原样显示后端 DRF 输出的用户时区串，
       // 数值恰好正确，但属隐式依赖。后续统一为 convertToLocalizedTime 以消除约定分裂。
-    },
-    {
-      title: t('alarms.incidentName'),
-      dataIndex: 'title',
-      key: 'title',
+    }),
+    tableColumn('title', t('alarms.incidentName'), {
       width: 180,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'title', onOpenDetail),
-    },
-    {
-      title: t('alarms.source'),
-      dataIndex: 'sources',
-      key: 'sources',
+    }),
+    tableColumn('sources', t('alarms.source'), {
       width: 140,
-    },
-    {
-      title: t('incidents.alarmCount'),
-      dataIndex: 'alert_count',
-      key: 'alert_count',
+    }),
+    tableColumn('alert_count', t('incidents.alarmCount'), {
       width: 140,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'alert_count', onOpenDetail),
-    },
-    {
-      title: t('alarms.state'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('alarms.state'), {
       width: 120,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'status', onOpenDetail),
       render: (val: string) => (
         <AlarmStatusText quiet status={val} label={val ? t(`alarms.${val}`) : '--'} />
       ),
-    },
-    {
-      title: t('alarms.duration'),
-      dataIndex: 'duration',
-      key: 'duration',
+    }),
+    tableColumn('duration', t('alarms.duration'), {
       width: 120,
       onCell: (record) =>
         getIncidentDetailTriggerCellProps(record, 'duration', onOpenDetail),
-    },
-    {
-      title: t('alarms.assignee'),
-      dataIndex: 'operator_users',
-      key: 'operator_users',
+    }),
+    tableColumn('operator_users', t('alarms.assignee'), {
       width: 200,
       shouldCellUpdate: (
         prev: IncidentTableDataItem,
@@ -147,7 +121,7 @@ const IncidentsPage: React.FC = () => {
       ) => prev?.operator_users !== next?.operator_users,
       render: (_: any, { operator_users }: IncidentTableDataItem) =>
         operator_users ? <UserAvatar userName={operator_users} /> : '--',
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',

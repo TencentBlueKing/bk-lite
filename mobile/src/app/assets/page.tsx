@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { DownOutline } from 'antd-mobile-icons';
 import { useRouter, useSearchParams } from 'next/navigation';
 import MobilePageHeader from '@/components/mobile-page-header';
@@ -91,8 +92,7 @@ function AssetsPageContent() {
   const follow = useFollowedAssets();
   const lastAllQueryRef = useRef(initialSnapshot.current?.data.lastAllQuery || '');
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const requestId = useRef(0);
-  const requestController = useRef<AbortController | null>(null);
+  const [assetRequest] = useState(createLatestRequest);
   const modelMap = useMemo(() => new Map(catalog.models.map((model) => [model.id, model])), [catalog.models]);
   const inAllWorkbench = activeTab === 'all' && Boolean(classificationId);
   // 切到「我关注的」时 URL/暂存仍带分类，第二 Tab 继续显示分类名。
@@ -117,27 +117,24 @@ function AssetsPageContent() {
   const showAllTabWorkbenchChrome = Boolean(workbenchLabelMeta);
 
   const loadFollowed = useCallback(async (preserveContent = false) => {
-    const currentId = ++requestId.current;
-    requestController.current?.abort();
-    const controller = new AbortController();
-    requestController.current = controller;
+    const signal = assetRequest.start();
     if (!preserveContent) setStatus('loading');
     try {
       const [nextCatalog, config] = await Promise.all([
-        listAssetCatalog(controller.signal),
-        getFollowedConfig(controller.signal),
+        listAssetCatalog(signal),
+        getFollowedConfig(signal),
       ]);
-      const nextFollowed = await resolveFollowedAssets(config, nextCatalog.models, controller.signal);
-      if (currentId !== requestId.current) return;
+      const nextFollowed = await resolveFollowedAssets(config, nextCatalog.models, signal);
+      if (signal.aborted) return;
       setCatalog(nextCatalog);
       setFollowed(nextFollowed);
       setStatus('ready');
     } catch (error) {
-      if (controller.signal.aborted || currentId !== requestId.current) return;
+      if (signal.aborted) return;
       if (!preserveContent) setStatus('error');
       throw error;
     }
-  }, []);
+  }, [assetRequest]);
 
   useEffect(() => {
     if (activeTab !== 'followed') return;
@@ -152,12 +149,11 @@ function AssetsPageContent() {
     // 星标配置与列表同机刷新：在「全部」/详情页产生的关注变更，回到本 Tab 时星态不失真
     void follow.reload().catch(() => undefined);
     return () => {
-      requestId.current += 1;
-      requestController.current?.abort();
+      assetRequest.cancel();
     };
     // 进入「我关注的」时拉取；followed 变化不重复触发。
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, cacheScope, loadFollowed, follow.reload]);
+  }, [assetRequest, activeTab, cacheScope, loadFollowed, follow.reload]);
 
   useEffect(() => {
     // 无可用 snapshot 时本身会重新拉数，清掉遗留失效标记。

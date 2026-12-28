@@ -6,7 +6,6 @@ import { useState, useEffect, useCallback, useMemo } from 'react';
 import useAlgorithmConfigApi from '@/app/mlops/api/algorithmConfig';
 import type { 
   AlgorithmConfigEntity, 
-  AlgorithmConfigListItem,
   AlgorithmType,
 } from '@/app/mlops/types/algorithmConfig';
 import type { AlgorithmConfig } from '@/app/mlops/types/task';
@@ -79,7 +78,6 @@ export const useAlgorithmConfigs = (
     } finally {
       setLoading(false);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [algorithmType]);
 
   // 初始加载
@@ -91,65 +89,6 @@ export const useAlgorithmConfigs = (
     ...transformedData,
     loading,
     error,
-    refresh: loadConfigs,
-  };
-};
-
-/**
- * 获取所有算法类型的配置（用于管理页面）
- */
-export const useAllAlgorithmConfigs = () => {
-  const { getAlgorithmConfigList } = useAlgorithmConfigApi();
-
-  const [configs, setConfigs] = useState<AlgorithmConfigListItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    pageSize: 10,
-    total: 0,
-  });
-
-  const loadConfigs = useCallback(async (params?: {
-    algorithm_type?: AlgorithmType;
-    page?: number;
-    page_size?: number;
-  }) => {
-    setLoading(true);
-    setError(null);
-
-    try {
-      const data = await getAlgorithmConfigList({
-        algorithm_type: params?.algorithm_type,
-        page: params?.page || pagination.current,
-        page_size: params?.page_size || pagination.pageSize,
-      });
-
-      setConfigs(data.items);
-      setPagination(prev => ({
-        ...prev,
-        total: data.count,
-        current: params?.page || prev.current,
-      }));
-    } catch (err) {
-      console.error('Failed to load algorithm configs:', err);
-      setError(err instanceof Error ? err.message : 'Unknown error');
-    } finally {
-      setLoading(false);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pagination.current, pagination.pageSize]);
-
-  useEffect(() => {
-    loadConfigs();
-  }, []);
-
-  return {
-    configs,
-    loading,
-    error,
-    pagination,
-    setPagination,
     refresh: loadConfigs,
   };
 };

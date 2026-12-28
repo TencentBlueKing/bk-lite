@@ -8,6 +8,7 @@ from apps.alerts.constants import AlertStatus
 from apps.alerts.models.models import Alert, Event, Incident
 from apps.alerts.service.source_names import source_names_by_alert
 from apps.alerts.utils.permission_scope import apply_team_scope_with_group_ids
+from apps.core.utils.projection import pick_attrs
 
 DIMENSION_PRIORITY = {
     "service": 4,
@@ -115,16 +116,9 @@ class RelatedAlertsService:
 
             result.append(
                 {
-                    "id": candidate.id,
-                    "alert_id": candidate.alert_id,
-                    "title": candidate.title,
-                    "content": candidate.content,
-                    "push_source_ids": candidate.push_source_ids,
+                    **pick_attrs(candidate, "id", "alert_id", "title", "content", "push_source_ids"),
                     "source_names": source_names[candidate.pk],
-                    "level": candidate.level,
-                    "status": candidate.status,
-                    "first_event_time": candidate.first_event_time,
-                    "last_event_time": candidate.last_event_time,
+                    **pick_attrs(candidate, "level", "status", "first_event_time", "last_event_time"),
                     "incidents": cls._get_incidents_summary(candidate),
                     "similarity_score": score,
                     "match_reason": cls._get_match_reason(matched_dimensions, score),
@@ -207,11 +201,7 @@ class RelatedAlertsService:
                 reverse=True,
             )
             return [
-                {
-                    "id": incident.id,
-                    "incident_id": incident.incident_id,
-                    "title": incident.title,
-                }
+                pick_attrs(incident, "id", "incident_id", "title")
                 for incident in incidents
             ]
         return list(

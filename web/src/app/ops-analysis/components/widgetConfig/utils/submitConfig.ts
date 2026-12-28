@@ -1,15 +1,20 @@
+import { copyFields } from '@/utils/copyFields';
 import type {
   CardListConfig,
   DashboardActionConfig,
+  DashboardLayoutItem,
   FilterBindings,
   TableColumnConfigItem,
   TableConfig,
   TableFilterFieldConfig,
   ValueConfig,
+  NodeGraphFieldConfig,
+  NumericUnitFieldConfig,
+  TopNFieldConfig,
   WidgetConfig,
 } from '@/app/ops-analysis/types/dashBoard';
-import type { ParamItem } from '@/app/ops-analysis/types/dataSource';
-import type { OpsChartThemeMode } from '@/app/ops-analysis/utils/chartTheme';
+import { isDashboardWidgetItem } from '@/app/ops-analysis/utils/dashboardGroups';
+import type { DisplayColumnRow } from './columnProbing';
 import { normalizeInteractionLink } from '@/app/ops-analysis/utils/interactionLink';
 import {
   isFiniteNumber,
@@ -17,9 +22,7 @@ import {
 } from '@/app/ops-analysis/utils/thresholdUtils';
 import {
   type ApplicationTopologyConfig,
-  type NetworkStatusTopologyConfig,
   type RelatedTopologyConfig,
-  type Room3DConfig,
   type SceneWidgetType,
 } from '@/app/ops-analysis/types/sceneWidget';
 import {
@@ -35,84 +38,39 @@ import {
 } from '@/app/ops-analysis/utils/applicationTopologyCanvasFilter';
 import { ROOM3D_FILTER_ID } from '@/app/ops-analysis/utils/room3DScreenFilter';
 import { resolveOpsTableColumnWidth } from '@/app/ops-analysis/utils/opsTableColumn';
-import {
-  resolveApplication3DWallConfig,
-  type Application3DWallConfig,
-} from '@/app/ops-analysis/utils/application3DWallConfig';
-import { applyChartDisplay } from '@/app/ops-analysis/utils/chartDisplay';
-import { toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
-import { persistLineBarFormFields, persistLineBarOverlay, planOverlayMapping } from '@/app/ops-analysis/utils/lineBarFieldMapping';
-import { LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
-import {
-  persistSingleValueStyle,
-  type SingleValueStyleConfig,
-} from '@/app/ops-analysis/utils/singleValueStyle';
+import { resolveApplication3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
+import { applyChartDisplay, VALUE_FORMAT_CHART_TYPES } from '@/app/ops-analysis/utils/chartDisplay';
+import { COMPOSED_LINE_BAR_CHART_TYPE, toComposedValueConfig } from '@/app/ops-analysis/composedLineBar/config';
+import { persistLineBarFormFields, planOverlayMapping, type LineBarFormFields } from '@/app/ops-analysis/utils/lineBarFieldMapping';
+import { applyLineBarOverlay, LINE_BAR_OVERLAY_KEYS } from '@/app/ops-analysis/utils/lineBarOverlay';
+import { persistSingleValueStyle } from '@/app/ops-analysis/utils/singleValueStyle';
 import {
   scalarCalcFromForm,
   type ScalarCalcMethod,
 } from '@/app/ops-analysis/utils/scalarReduction';
 
-export interface WidgetConfigFormValues {
-  name: string;
-  description?: string;
+// 直接回填的字段沿用文档类型。未填完整的编辑态、布尔开关和计算方式单独建模。
+type WidgetFormFields = Pick<WidgetConfig,
+  | 'name' | 'description' | 'sceneWidgetType' | 'networkStatusTopology'
+  | 'relatedTopology' | 'applicationTopology' | 'room3D' | 'application3DWall'
+  | 'chartThemeMode' | 'dataSource' | 'compare' | 'compareMode' | 'dataSourceParams'
+  | 'params' | 'tableConfig' | 'selectedFields' | 'descriptionField' | 'displayLimit'
+  | 'sortByValue' | 'multiValueLabelField' | 'multiValueValueField' | 'valueMappings'
+  | 'gaugeMin' | 'gaugeMax' | 'gaugeShape' | 'eventTimeline' | 'radar'
+  | 'actions' | 'singleStyle' | 'appearance'
+>;
+
+export interface WidgetConfigFormValues extends WidgetFormFields, LineBarFormFields,
+  NodeGraphFieldConfig, NumericUnitFieldConfig, TopNFieldConfig {
   chartType: string;
-  sceneWidgetType?: SceneWidgetType;
-  networkStatusTopology?: NetworkStatusTopologyConfig;
-  relatedTopology?: RelatedTopologyConfig;
-  applicationTopology?: ApplicationTopologyConfig;
-  room3D?: Room3DConfig;
-  application3DWall?: Application3DWallConfig;
-  chartThemeMode?: OpsChartThemeMode;
-  dataSource?: string | number;
-  compare?: boolean;
-  compareMode?: 'percent' | 'value';
   scalarCalcMethod?: ScalarCalcMethod;
   scalarCalcTimeField?: string;
-  dataSourceParams?: ParamItem[];
-  params?: Record<string, string | number | boolean | [number, number] | null>;
-  tableConfig?: TableConfig;
-  selectedFields?: string[];
-  descriptionField?: string;
-  topNLabelField?: string;
-  topNValueField?: string;
   topNScalarFields?: Array<{ field?: string; label?: string }>;
-  barMode?: 'relative' | 'absolute';
-  barMax?: number;
-  dimensionField?: string;
-  valueField?: string;
-  valueFields?: string[];
-  seriesField?: string;
-  overlayFields?: string[];
-  overlaySeriesField?: string;
-  overlayRightAxis?: boolean;
-  overlayUnit?: string;
-  overlayUnitId?: string;
-  overlayConversionFactor?: number;
-  overlayDecimalPlaces?: number;
   pieScalarFields?: Array<{ field?: string; label?: string }>;
-  displayLimit?: number;
-  sortByValue?: boolean;
   stackBars?: boolean;
   autoScroll?: boolean;
   scrollSeconds?: number | null;
   referenceLines?: Array<{ name?: string; value?: number | null; color?: string }>;
-  multiValueLabelField?: string;
-  multiValueValueField?: string;
-  nodeGraphIdentityMode?: 'ip' | 'service';
-  nodeGraphSourceField?: string;
-  nodeGraphTargetField?: string;
-  nodeGraphValueField?: string;
-  nodeGraphTargetPortField?: string;
-  unit?: string;
-  unitId?: string;
-  valueMappings?: ValueConfig['valueMappings'];
-  conversionFactor?: number;
-  decimalPlaces?: number;
-  gaugeMin?: number;
-  gaugeMax?: number;
-  gaugeShape?: 'semicircle' | 'circle';
-  eventTimeline?: ValueConfig['eventTimeline'];
-  radar?: ValueConfig['radar'];
   cardList?: {
     titleField?: string;
     descriptionField?: string;
@@ -127,24 +85,16 @@ export interface WidgetConfigFormValues {
     trailingSecondaryField?: string;
     layout?: 'list' | 'grid';
   };
-  actions?: DashboardActionConfig[];
-  singleStyle?: SingleValueStyleConfig;
   interaction?: {
     kind: 'none' | 'title' | 'data';
     name: string;
     url: string;
     openMode: 'sameTab' | 'newTab';
   };
-  appearance?: ValueConfig['appearance'];
   sources?: Array<Record<string, unknown>>;
 }
 
-type SubmitDisplayColumn = TableColumnConfigItem & {
-  id: string;
-  isDefault?: boolean;
-};
-
-type DataSubmitColumn = Omit<SubmitDisplayColumn, 'columnType'> & {
+type DataSubmitColumn = Omit<DisplayColumnRow, 'columnType'> & {
   columnType?: 'data';
 };
 
@@ -176,7 +126,7 @@ export interface BuildWidgetSubmitConfigInput {
   selectedFields: string[];
   thresholdColors: ThresholdColorConfig[];
   filterBindings: FilterBindings;
-  displayColumns: SubmitDisplayColumn[];
+  displayColumns: DisplayColumnRow[];
   filterFields: SubmitFilterField[];
   /** 旧操作列。提交忽略它，保存时由 applyInteractionLink 删掉 valueConfig.actions。 */
   actions?: DashboardActionConfig[];
@@ -245,32 +195,29 @@ const buildWidgetConfigBase = (
 const buildSceneWidgetConfig = (
   values: WidgetConfigFormValues,
 ): WidgetConfig => {
+  const sceneBase = (type: SceneWidgetType) => ({
+    name: values.name,
+    description: values.description,
+    chartType: type,
+    sceneWidgetType: type,
+  });
   if (values.sceneWidgetType === 'application3D') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'application3D',
-      sceneWidgetType: 'application3D',
+      ...sceneBase('application3D'),
       application3DWall: resolveApplication3DWallConfig(values.application3DWall),
       appearance: values.appearance || { frame: 'bare' },
     };
   }
   if (values.sceneWidgetType === 'relatedTopology') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'relatedTopology',
-      sceneWidgetType: 'relatedTopology',
+      ...sceneBase('relatedTopology'),
       relatedTopology: persistRelatedTopologyConfig(values.relatedTopology),
       appearance: values.appearance,
     };
   }
   if (values.sceneWidgetType === 'applicationTopology') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'applicationTopology',
-      sceneWidgetType: 'applicationTopology',
+      ...sceneBase('applicationTopology'),
       applicationTopology: persistApplicationTopologyConfig(values.applicationTopology),
       filterBindings: {
         [APPLICATION_TOPOLOGY_FILTER_ID]: true,
@@ -281,10 +228,7 @@ const buildSceneWidgetConfig = (
   }
   if (values.sceneWidgetType === 'room3D') {
     return {
-      name: values.name,
-      description: values.description,
-      chartType: 'room3D',
-      sceneWidgetType: 'room3D',
+      ...sceneBase('room3D'),
       room3D: persistRoom3DConfig({
         rackTopLine1: values.room3D?.rackTopLine1,
         rackTopLine2: values.room3D?.rackTopLine2,
@@ -295,20 +239,10 @@ const buildSceneWidgetConfig = (
   }
   const topologyConfig = values.networkStatusTopology;
   return {
-    name: values.name,
-    description: values.description,
-    chartType: 'networkStatusTopology',
-    sceneWidgetType: 'networkStatusTopology',
+    ...sceneBase('networkStatusTopology'),
     networkStatusTopology: buildPersistedNetworkStatusTopologyConfig({
+      ...topologyConfig,
       instUuids: topologyConfig?.instUuids || [],
-      nodeLimit: topologyConfig?.nodeLimit,
-      linkTrafficDisplays: topologyConfig?.linkTrafficDisplays,
-      inboundTrafficThresholds: topologyConfig?.inboundTrafficThresholds,
-      outboundTrafficThresholds: topologyConfig?.outboundTrafficThresholds,
-      layoutMode: topologyConfig?.layoutMode,
-      layoutByMode: topologyConfig?.layoutByMode,
-      nodePositions: topologyConfig?.nodePositions,
-      linkVertices: topologyConfig?.linkVertices,
     }),
     appearance: values.appearance,
   };
@@ -346,22 +280,12 @@ const buildTableConfig = ({
       Boolean(column.key) && column.columnType !== 'actions'
     ));
 
-  const duplicateKeySet = new Set<string>();
-  const hasDuplicateKeys = validDisplayColumns.some((column) => {
-    if (duplicateKeySet.has(column.key)) return true;
-    duplicateKeySet.add(column.key);
-    return false;
-  });
-
-  if (hasDuplicateKeys && !forPreview) {
-    return { error: 'duplicateFieldKey' };
-  }
-
-  const hasVisibleColumn = validDisplayColumns.some(
-    (column) => column.visible !== false,
-  );
-  if (!hasVisibleColumn && !forPreview) {
-    return { error: 'atLeastOneVisibleColumn' };
+  if (!forPreview) {
+    const keys = new Set(validDisplayColumns.map(column => column.key));
+    if (keys.size !== validDisplayColumns.length) return { error: 'duplicateFieldKey' };
+    if (!validDisplayColumns.some(column => column.visible !== false)) {
+      return { error: 'atLeastOneVisibleColumn' };
+    }
   }
 
   if (validDisplayColumns.length > 0) {
@@ -401,38 +325,60 @@ const buildTableConfig = ({
   };
 };
 
-const applySingleValueConfig = (
+const applyScalarConfig = (
   result: WidgetConfig,
   values: WidgetConfigFormValues,
   selectedFields: string[],
   thresholdColors: ThresholdColorConfig[],
+  chartType: 'single' | 'gauge',
   includeSingleStyle: boolean,
 ) => {
   result.selectedFields = selectedFields;
   result.thresholdColors = thresholdColors;
-  result.compare = !!values.compare;
-  result.compareMode = values.compareMode || 'percent';
-  const descriptionField = values.descriptionField?.trim();
-  if (descriptionField) {
-    result.descriptionField = descriptionField;
+  if (chartType === 'single') {
+    result.compare = !!values.compare;
+    result.compareMode = values.compareMode || 'percent';
+    const descriptionField = values.descriptionField?.trim();
+    if (descriptionField) {
+      result.descriptionField = descriptionField;
+    }
   }
   applyValueFormatFields(result, values);
   result.valueMappings = values.valueMappings || undefined;
+  if (chartType === 'gauge') {
+    if (values.gaugeMin !== undefined) result.gaugeMin = values.gaugeMin;
+    if (values.gaugeMax !== undefined) result.gaugeMax = values.gaugeMax;
+    if (values.gaugeShape !== undefined) result.gaugeShape = values.gaugeShape;
+    result.compare = !!values.compare;
+    result.compareMode = values.compareMode || 'percent';
+  }
   const scalarCalc = scalarCalcFromForm({
     method: values.scalarCalcMethod,
     field: selectedFields[0],
     timeField: values.scalarCalcTimeField,
   });
   if (scalarCalc) result.scalarCalc = scalarCalc;
-  if (!includeSingleStyle) return;
-  // 显式写入，包含 undefined，仪表盘合并时才能清掉已关闭的样式。
-  result.singleStyle = persistSingleValueStyle(values.singleStyle);
+  if (chartType === 'single' && includeSingleStyle) {
+    // 显式写入，包含 undefined，仪表盘合并时才能清掉已关闭的样式。
+    result.singleStyle = persistSingleValueStyle(values.singleStyle);
+  }
 };
 
 const trimOptionalField = (value?: string) => {
   const trimmed = value?.trim();
   return trimmed ? trimmed : undefined;
 };
+
+const TOP_N_FIELDS = ['topNLabelField', 'topNValueField', 'topNScalarFields', 'barMode', 'barMax'] as const;
+const LINE_BAR_FIELDS = ['dimensionField', 'valueField', 'valueFields', 'seriesField'] as const;
+const MULTI_VALUE_FIELDS = ['multiValueLabelField', 'multiValueValueField'] as const;
+const NODE_GRAPH_FIELDS = [
+  'nodeGraphIdentityMode',
+  'nodeGraphSourceField',
+  'nodeGraphTargetField',
+  'nodeGraphValueField',
+  'nodeGraphTargetPortField',
+] as const;
 
 const CARD_LIST_FOREIGN_KEYS = [
   'tableConfig',
@@ -441,22 +387,10 @@ const CARD_LIST_FOREIGN_KEYS = [
   'radar',
   'selectedFields',
   'descriptionField',
-  'topNLabelField',
-  'topNValueField',
-  'topNScalarFields',
-  'barMode',
-  'barMax',
-  'dimensionField',
-  'valueField',
-  'valueFields',
-  'seriesField',
-  'multiValueLabelField',
-  'multiValueValueField',
-  'nodeGraphIdentityMode',
-  'nodeGraphSourceField',
-  'nodeGraphTargetField',
-  'nodeGraphValueField',
-  'nodeGraphTargetPortField',
+  ...TOP_N_FIELDS,
+  ...LINE_BAR_FIELDS,
+  ...MULTI_VALUE_FIELDS,
+  ...NODE_GRAPH_FIELDS,
 ] as const;
 
 const OPTIONAL_NUMERIC_DISPLAY_FIELDS = [
@@ -487,27 +421,6 @@ const applyValueFormatFields = (
   applyOptionalNumericDisplayFields(result, values);
 };
 
-const VALUE_FORMAT_CHART_TYPES = new Set([
-  'line',
-  'bar',
-  'pie',
-  'multiValue',
-  'nodeGraph',
-  'topN',
-]);
-
-const stripUnsetOptionalNumericDisplayFields = <T extends object>(
-  valueConfig: T,
-): T => {
-  const next = { ...valueConfig } as T & Record<string, unknown>;
-  for (const key of OPTIONAL_NUMERIC_DISPLAY_FIELDS) {
-    if (!isFiniteNumber(next[key])) {
-      delete next[key];
-    }
-  }
-  return next;
-};
-
 export const omitForeignChartTypeFields = <T extends object>(
   valueConfig: T,
   chartType: string,
@@ -521,7 +434,11 @@ export const omitForeignChartTypeFields = <T extends object>(
     delete next.cardList;
   }
   delete next.actions;
-  if (chartType !== 'line' && chartType !== 'bar') {
+  if (chartType === 'line' || chartType === 'bar') {
+    // 从合成图切回单图，不能留下两路来源。
+    delete next.sources;
+    delete next.seriesVisibility;
+  } else {
     for (const key of LINE_BAR_OVERLAY_KEYS) {
       delete next[key];
     }
@@ -529,10 +446,9 @@ export const omitForeignChartTypeFields = <T extends object>(
   if (chartType !== 'single' && chartType !== 'gauge') {
     delete next.scalarCalc;
   }
-  if (chartType !== 'single') {
-    delete next.singleStyle;
-  } else if (
-    !next.singleStyle
+  if (
+    chartType !== 'single'
+    || !next.singleStyle
     || typeof next.singleStyle !== 'object'
     || Array.isArray(next.singleStyle)
     || Object.keys(next.singleStyle).length === 0
@@ -547,76 +463,34 @@ export const omitForeignChartTypeFields = <T extends object>(
       delete next.valueMappings;
     }
   }
-  // 折线/柱状保存按字段合并，未列出的键会留下来。切回单图时删掉合成图的一对来源。
-  if (chartType === 'line' || chartType === 'bar') {
-    delete next.sources;
-    delete next.seriesVisibility;
+  for (const key of OPTIONAL_NUMERIC_DISPLAY_FIELDS) {
+    if (!isFiniteNumber(next[key])) delete next[key];
   }
-  return stripUnsetOptionalNumericDisplayFields(next);
+  return next;
 };
+
+// 仪表盘用缺省值覆盖已有配置。保留字段顺序和显式 undefined，避免把表单私有字段写入看板。
+const DASHBOARD_PATCH_FIELDS = [
+  'dataSource', 'chartType', 'sceneWidgetType',
+  'networkStatusTopology', 'relatedTopology', 'applicationTopology', 'room3D', 'application3DWall',
+  'dataSourceParams', 'tableConfig', 'filterBindings', 'selectedFields', 'scalarCalc', 'descriptionField',
+  ...TOP_N_FIELDS,
+  ...LINE_BAR_FIELDS,
+  ...LINE_BAR_OVERLAY_KEYS,
+  'pieScalarFields',
+  ...MULTI_VALUE_FIELDS,
+  'eventTimeline', 'radar',
+  ...NODE_GRAPH_FIELDS,
+  'unit', 'unitId', 'valueMappings', 'chartThemeMode', 'appearance',
+  ...OPTIONAL_NUMERIC_DISPLAY_FIELDS, 'thresholdColors',
+  'gaugeMin', 'gaugeMax', 'gaugeShape', 'cardList',
+  'compare', 'compareMode', 'singleStyle', 'interaction', 'actions',
+] as const;
 
 export const dashboardWidgetValueConfigPatch = (
   config: WidgetConfig,
 ): ValueConfig => {
-  const patch: ValueConfig & Record<string, unknown> = {
-    dataSource: config.dataSource,
-    chartType: config.chartType,
-    sceneWidgetType: config.sceneWidgetType,
-    networkStatusTopology: config.networkStatusTopology,
-    relatedTopology: config.relatedTopology,
-    applicationTopology: config.applicationTopology,
-    room3D: config.room3D,
-    application3DWall: config.application3DWall,
-    dataSourceParams: config.dataSourceParams,
-    tableConfig: config.tableConfig,
-    filterBindings: config.filterBindings,
-    selectedFields: config.selectedFields,
-    scalarCalc: config.scalarCalc,
-    descriptionField: config.descriptionField,
-    topNLabelField: config.topNLabelField,
-    topNValueField: config.topNValueField,
-    topNScalarFields: config.topNScalarFields,
-    barMode: config.barMode,
-    barMax: config.barMax,
-    dimensionField: config.dimensionField,
-    valueField: config.valueField,
-    valueFields: config.valueFields,
-    seriesField: config.seriesField,
-    overlayFields: config.overlayFields,
-    overlaySeriesField: config.overlaySeriesField,
-    overlayRightAxis: config.overlayRightAxis,
-    overlayUnit: config.overlayUnit,
-    overlayUnitId: config.overlayUnitId,
-    overlayConversionFactor: config.overlayConversionFactor,
-    overlayDecimalPlaces: config.overlayDecimalPlaces,
-    pieScalarFields: config.pieScalarFields,
-    multiValueLabelField: config.multiValueLabelField,
-    multiValueValueField: config.multiValueValueField,
-    eventTimeline: config.eventTimeline,
-    radar: config.radar,
-    nodeGraphIdentityMode: config.nodeGraphIdentityMode,
-    nodeGraphSourceField: config.nodeGraphSourceField,
-    nodeGraphTargetField: config.nodeGraphTargetField,
-    nodeGraphValueField: config.nodeGraphValueField,
-    nodeGraphTargetPortField: config.nodeGraphTargetPortField,
-    unit: config.unit,
-    unitId: config.unitId,
-    valueMappings: config.valueMappings,
-    chartThemeMode: config.chartThemeMode,
-    appearance: config.appearance,
-    conversionFactor: config.conversionFactor,
-    decimalPlaces: config.decimalPlaces,
-    thresholdColors: config.thresholdColors,
-    gaugeMin: config.gaugeMin,
-    gaugeMax: config.gaugeMax,
-    gaugeShape: config.gaugeShape,
-    cardList: config.cardList,
-    compare: config.compare,
-    compareMode: config.compareMode,
-    singleStyle: config.singleStyle,
-    interaction: config.interaction,
-    actions: config.actions,
-  };
+  const patch = copyFields(config, DASHBOARD_PATCH_FIELDS);
   applyChartDisplay(patch, config);
   return patch;
 };
@@ -624,11 +498,8 @@ export const dashboardWidgetValueConfigPatch = (
 export const buildAddedDashboardWidgetValueConfig = (
   config: WidgetConfig,
 ): ValueConfig => {
-  const draft: ValueConfig & Record<string, unknown> = {
-    ...dashboardWidgetValueConfigPatch(config),
-    dataSourceParams: config.dataSourceParams || [],
-  };
-  applyChartDisplay(draft, config);
+  const draft = dashboardWidgetValueConfigPatch(config);
+  draft.dataSourceParams = config.dataSourceParams || [];
   return omitForeignChartTypeFields(draft, config.chartType || '');
 };
 
@@ -649,6 +520,36 @@ export const mergeSanitizedWidgetValueConfig = (
   return omitForeignChartTypeFields(merged, chartType);
 };
 
+/** 局部编辑保留旧字段，合成图整体替换。来源校验失败时不产生可提交的布局。 */
+export const applyDashboardWidgetEdit = (
+  layout: DashboardLayoutItem[],
+  widgetId: string | undefined,
+  values: WidgetConfig,
+): DashboardLayoutItem[] | undefined => {
+  const current = layout.find(item => item.i === widgetId && isDashboardWidgetItem(item));
+  const chartType = values.chartType
+    || (current && isDashboardWidgetItem(current) && current.valueConfig?.chartType)
+    || '';
+  let composed: ValueConfig | undefined;
+  if (chartType === COMPOSED_LINE_BAR_CHART_TYPE) {
+    const saved = toComposedValueConfig(values);
+    if (!saved.ok) return undefined;
+    composed = saved.valueConfig;
+  }
+
+  return layout.map(item => {
+    if (item.i !== widgetId || !isDashboardWidgetItem(item)) return item;
+    return {
+      ...item,
+      name: values.name,
+      description: values.description,
+      valueConfig: composed ?? mergeSanitizedWidgetValueConfig(
+        item.valueConfig, dashboardWidgetValueConfigPatch(values), chartType,
+      ),
+    };
+  });
+};
+
 /**
  * 提交结果故意不带这些键，表示用户清空了。大屏用对象展开合并时，
  * 缺键不会覆盖旧值，所以要在这里删掉。
@@ -656,10 +557,7 @@ export const mergeSanitizedWidgetValueConfig = (
 const SCREEN_OPTIONAL_KEYS_CLEARED_WHEN_ABSENT = [
   'scalarCalc',
   'descriptionField',
-  'dimensionField',
-  'valueField',
-  'valueFields',
-  'seriesField',
+  ...LINE_BAR_FIELDS,
   ...LINE_BAR_OVERLAY_KEYS,
   'nodeGraphTargetPortField',
 ] as const;
@@ -704,12 +602,7 @@ export const mergeScreenWidgetValueConfig = (
   }
 
   if (chartType === 'line' || chartType === 'bar') {
-    const overlay = persistLineBarOverlay(submitted) as Record<string, unknown>;
-    const record = merged as Record<string, unknown>;
-    for (const key of LINE_BAR_OVERLAY_KEYS) {
-      if (overlay[key] === undefined) delete record[key];
-      else record[key] = overlay[key];
-    }
+    applyLineBarOverlay(merged, submitted);
   }
 
   applyChartDisplay(merged, { ...submitted, chartType });
@@ -791,29 +684,6 @@ const applyCardListConfig = (
   return undefined;
 };
 
-const applyGaugeConfig = (
-  result: WidgetConfig,
-  values: WidgetConfigFormValues,
-  selectedFields: string[],
-  thresholdColors: ThresholdColorConfig[],
-) => {
-  result.selectedFields = selectedFields;
-  result.thresholdColors = thresholdColors;
-  applyValueFormatFields(result, values);
-  result.valueMappings = values.valueMappings || undefined;
-  if (values.gaugeMin !== undefined) result.gaugeMin = values.gaugeMin;
-  if (values.gaugeMax !== undefined) result.gaugeMax = values.gaugeMax;
-  if (values.gaugeShape !== undefined) result.gaugeShape = values.gaugeShape;
-  result.compare = !!values.compare;
-  result.compareMode = values.compareMode || 'percent';
-  const scalarCalc = scalarCalcFromForm({
-    method: values.scalarCalcMethod,
-    field: selectedFields[0],
-    timeField: values.scalarCalcTimeField,
-  });
-  if (scalarCalc) result.scalarCalc = scalarCalc;
-};
-
 export const buildWidgetSubmitConfig = ({
   values,
   chartType,
@@ -864,48 +734,33 @@ export const buildWidgetSubmitConfig = ({
     }
   }
 
-  if (!showChartThemeMode) {
-    // chartThemeMode is omitted by default
-  } else if (values.chartThemeMode && values.chartThemeMode !== 'default') {
+  if (showChartThemeMode && values.chartThemeMode && values.chartThemeMode !== 'default') {
     result.chartThemeMode = values.chartThemeMode;
   }
 
   applyInteractionLink(result, values, chartType);
 
-  if (chartType === 'single') {
-    applySingleValueConfig(
+  if (chartType === 'single' || chartType === 'gauge') {
+    applyScalarConfig(
       result,
       values,
       selectedFields,
       thresholdColors,
+      chartType,
       includeSingleStyle,
     );
-  }
-
-  if (chartType === 'gauge') {
-    applyGaugeConfig(result, values, selectedFields, thresholdColors);
   }
 
   if (VALUE_FORMAT_CHART_TYPES.has(chartType)) {
     applyValueFormatFields(result, values);
   }
 
-  if (chartType === 'composedLineBar') {
-    const saved = toComposedValueConfig({
-      interaction: values.interaction,
-      sources: values.sources,
-    });
-    if (!saved.ok) {
-      return { error: 'composedLineBarInvalid' };
-    }
-    result.chartType = saved.valueConfig.chartType;
+  if (chartType === COMPOSED_LINE_BAR_CHART_TYPE) {
+    const saved = toComposedValueConfig(values);
+    if (!saved.ok) return { error: 'composedLineBarInvalid' };
+    // 交互和数据源都属于各自的来源，根节点只保留组件元数据和两路来源。
     result.sources = saved.valueConfig.sources;
-    delete (result as WidgetConfig & { seriesVisibility?: unknown }).seriesVisibility;
-    if (saved.valueConfig.interaction) {
-      result.interaction = saved.valueConfig.interaction;
-    } else {
-      delete result.interaction;
-    }
+    delete result.interaction;
     delete result.dataSource;
     delete result.dataSourceParams;
   }
@@ -926,13 +781,7 @@ export const buildWidgetSubmitConfig = ({
     if (!forPreview && planOverlayMapping(values).kind === 'conflict') {
       return { error: 'lineBarSeriesFieldConflict' };
     }
-    const overlay = persistLineBarOverlay(values);
-    const overlayRecord = overlay as Record<string, unknown>;
-    const resultRecord = result as unknown as Record<string, unknown>;
-    for (const key of LINE_BAR_OVERLAY_KEYS) {
-      if (overlayRecord[key] === undefined) delete resultRecord[key];
-      else resultRecord[key] = overlayRecord[key];
-    }
+    applyLineBarOverlay(result, values);
   }
 
   if (chartType === 'pie') {

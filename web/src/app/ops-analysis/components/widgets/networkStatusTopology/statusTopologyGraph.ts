@@ -1,6 +1,6 @@
 import { Graph } from '@antv/x6';
-import { getIconUrl } from '@/app/cmdb/utils/common';
-import type { NetworkTopologyLink, NetworkTopologyNode } from '@/app/cmdb/components/networkTopology';
+import { getIconUrl } from '@/components/model-icons/catalog';
+import type { NetworkTopologyLink, NetworkTopologyNode } from '@/components/network-topology';
 import {
   buildParallelConnectorPath,
   STATUS_TOPOLOGY_PARALLEL_CONNECTOR,

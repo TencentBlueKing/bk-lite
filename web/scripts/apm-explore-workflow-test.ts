@@ -25,7 +25,7 @@ assert.doesNotMatch(traces, /windowErrorCount/, '调用链页不得把另一次 
 assert.match(traces, /ERROR_PRESENCE_LIMIT/, '当前页全绿时只允许 limit=1 的失败存在性探测');
 assert.match(traces, /hiddenWindowError/, '当前页没有失败时必须提示近窗仍有失败样本');
 assert.match(traces, /errorSampleHint/, '勾选错误后必须说明这是失败样本而不是全窗清单');
-assert.match(traces, /按 key:value 过滤/, '调用链页搜索框应对齐 Storybook 的 key:value 形态');
+assert.match(traces, /按 key:value 过滤/, '调用链页搜索框应提示 key:value 格式');
 assert.match(traces, /value: 'spans', label: 'Spans'/, '调用链页必须开放 Spans 视角');
 assert.match(traces, /getSpans\(/, 'Spans 视角必须调用受控 Span 检索 API');
 assert.doesNotMatch(traces, /Spans 检索将在数据能力就绪后开放/, 'Spans 能力就绪后不得再展示禁用提示');

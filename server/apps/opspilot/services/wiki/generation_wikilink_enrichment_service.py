@@ -3,16 +3,9 @@
 from django.db import transaction
 from django.db.models import Max
 
-from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import KnowledgePage, PageVersion, WikiGeneration, WikiGenerationPage, WikiKnowledgeBase
 from apps.opspilot.services.wiki.generation_service import put_generation_member
-from apps.opspilot.services.wiki.wikilink_enrichment_service import (
-    _body_contains_candidate_term,
-    _build_enrichment_prompt,
-    _direct_wikilink_suggestions,
-    apply_wikilink_suggestions,
-    parse_wikilink_suggestions,
-)
+from apps.opspilot.services.wiki.wikilink_enrichment_service import WikilinkResult, allowed_title_map, enrich_wikilink_body
 
 _TRACE_ACTIONS = frozenset({"create", "restore", "update", "unchanged"})
 
@@ -54,29 +47,6 @@ def _candidate_members(candidate_id, page_ids):
             details={"generation_id": candidate.pk, "page_ids": missing_ids},
         )
     return candidate, members, requested_ids
-
-
-def _allowed_titles(members, source_page_id, canonicalize, alias_terms_resolver):
-    actual_titles = {_member_title(member) for member in members if _member_title(member)}
-    allowed = {}
-    for member in members:
-        if member.page_id == source_page_id:
-            continue
-        title = _member_title(member)
-        if not title:
-            continue
-        target_title = title
-        if canonicalize:
-            canonical = (canonicalize(title) or "").strip()
-            if canonical in actual_titles:
-                target_title = canonical
-        allowed[title] = target_title
-        allowed[target_title] = target_title
-        if alias_terms_resolver:
-            for alias in alias_terms_resolver(target_title) or []:
-                if alias:
-                    allowed[alias] = target_title
-    return allowed
 
 
 @transaction.atomic
@@ -168,28 +138,19 @@ def _replace_candidate_member_version(
     return version.pk
 
 
-def _trace_result(
-    member,
-    *,
-    status,
-    method="none",
-    inserted_count=0,
-    result_page_version_id=None,
-    reason=None,
-    error_type=None,
-):
+def _trace_result(member, outcome, result_page_version_id=None):
     result = {
         "page_id": member.page_id,
-        "status": status,
-        "method": method,
-        "inserted_count": int(inserted_count),
+        "status": outcome.status,
+        "method": outcome.method,
+        "inserted_count": outcome.inserted_count,
         "source_page_version_id": member.page_version_id,
         "result_page_version_id": result_page_version_id or member.page_version_id,
     }
-    if reason:
-        result["reason"] = str(reason)[:64]
-    if error_type:
-        result["error_type"] = str(error_type)[:64]
+    if outcome.reason:
+        result["reason"] = outcome.reason[:64]
+    if outcome.error_type:
+        result["error_type"] = outcome.error_type[:64]
     return result
 
 
@@ -211,114 +172,38 @@ def enrich_generation_pages_wikilinks(
         return []
 
     results = []
+    titles = None
     for member in members:
         if member.page_id not in requested_ids:
             continue
         if member.page_version.created_in_generation_id != candidate.pk:
-            results.append(
-                _trace_result(
-                    member,
-                    status="skipped",
-                    reason="reused_page_version",
-                )
-            )
+            results.append(_trace_result(member, WikilinkResult("skipped", reason="reused_page_version")))
             continue
-
-        allowed_titles = _allowed_titles(
-            members,
+        if titles is None:
+            titles = {target.page_id: _member_title(target) for target in members}
+        allowed = allowed_title_map(titles, member.page_id, canonicalize, alias_terms_resolver)
+        outcome = enrich_wikilink_body(
             member.page_id,
-            canonicalize,
-            alias_terms_resolver,
+            titles[member.page_id],
+            member.page_version.body or "",
+            allowed,
+            llm_model_id,
+            invoke_llm,
+            generation_id=candidate.pk,
         )
-        if not allowed_titles:
-            results.append(_trace_result(member, status="skipped", reason="no_target_page"))
-            continue
-
-        body = member.page_version.body or ""
-        if not _body_contains_candidate_term(body, allowed_titles):
-            results.append(_trace_result(member, status="skipped", reason="no_candidate_term"))
-            continue
-
-        method = "direct"
-        suggestions = _direct_wikilink_suggestions(body, allowed_titles)
-        enriched_body, inserted = apply_wikilink_suggestions(
-            body,
-            suggestions,
-            allowed_titles,
-        )
-        if inserted <= 0 or enriched_body == body:
-            if not llm_model_id:
-                results.append(
-                    _trace_result(
-                        member,
-                        status="unchanged",
-                        method=method,
-                        reason="llm_model_missing",
-                    )
-                )
-                continue
-            method = "llm"
-            prompt = _build_enrichment_prompt(
-                _member_title(member),
-                body,
-                sorted(set(allowed_titles.values())),
+        version_id = None
+        if outcome.status == "changed":
+            version_id = _replace_candidate_member_version(
+                candidate.pk,
+                page_id=member.page_id,
+                source_page_version_id=member.page_version_id,
+                body=outcome.body,
+                build_record=build_record,
+                operator=operator,
+                method=outcome.method,
+                inserted_count=outcome.inserted_count,
             )
-            try:
-                raw = invoke_llm(llm_model_id, prompt)
-            except Exception as exc:  # noqa: BLE001 - 单页失败不得污染候选正文
-                logger.exception(
-                    "wiki generation wikilink enrichment failed generation=%s page=%s",
-                    candidate.pk,
-                    member.page_id,
-                )
-                results.append(
-                    _trace_result(
-                        member,
-                        status="llm_failed",
-                        method=method,
-                        error_type=type(exc).__name__,
-                    )
-                )
-                continue
-            if not isinstance(raw, str) or not raw.strip():
-                results.append(
-                    _trace_result(
-                        member,
-                        status="llm_failed",
-                        method=method,
-                        error_type="empty_response",
-                    )
-                )
-                continue
-            enriched_body, inserted = apply_wikilink_suggestions(
-                body,
-                parse_wikilink_suggestions(raw),
-                allowed_titles,
-            )
-
-        if inserted <= 0 or enriched_body == body:
-            results.append(_trace_result(member, status="unchanged", method=method))
-            continue
-
-        result_version_id = _replace_candidate_member_version(
-            candidate.pk,
-            page_id=member.page_id,
-            source_page_version_id=member.page_version_id,
-            body=enriched_body,
-            build_record=build_record,
-            operator=operator,
-            method=method,
-            inserted_count=inserted,
-        )
-        results.append(
-            _trace_result(
-                member,
-                status="changed",
-                method=method,
-                inserted_count=inserted,
-                result_page_version_id=result_version_id,
-            )
-        )
+        results.append(_trace_result(member, outcome, version_id))
     return results
 
 

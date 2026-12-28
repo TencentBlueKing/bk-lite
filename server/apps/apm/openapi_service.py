@@ -13,6 +13,7 @@ from apps.apm.models import ApmApplication, ApmService, ApmServiceInstance
 from apps.apm.services.contracts import ServiceMetricQuery, TraceSearchQuery
 from apps.apm.services.query import MAX_METRIC_WINDOW, DjangoTelemetryQueryService
 from apps.apm.services.trace_access import TraceAccessResolver, collect_visible_page
+from apps.core.utils.projection import pick_attrs
 from apps.core.openapi.serializers import aware_display_datetime
 
 TRACE_WINDOW = timedelta(hours=1)
@@ -142,12 +143,7 @@ def query_service_metrics(*, team, service_id, start, end, environment=""):
         "environment": environment or "",
         "start": start.isoformat(),
         "end": end.isoformat(),
-        "request_rate": red.request_rate,
-        "error_rate": red.error_rate,
-        "p95_ms": red.p95_ms,
-        "p99_ms": red.p99_ms,
-        "request_count": red.request_count,
-        "error_count": red.error_count,
+        **pick_attrs(red, "request_rate", "error_rate", "p95_ms", "p99_ms", "request_count", "error_count"),
         "timeseries": [
             {
                 "timestamp": point.timestamp.isoformat(),
@@ -253,12 +249,7 @@ def _trace_item(item):
     return {
         "trace_id": item.trace_id,
         "started_at": item.started_at.isoformat(),
-        "duration_ms": item.duration_ms,
-        "service_name": item.service_name,
-        "environment": item.environment,
-        "status": item.status,
-        "root_span_name": item.root_span_name,
-        "span_count": item.span_count,
+        **pick_attrs(item, "duration_ms", "service_name", "environment", "status", "root_span_name", "span_count"),
     }
 
 

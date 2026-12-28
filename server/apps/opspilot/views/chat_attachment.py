@@ -5,6 +5,7 @@ from django.http import FileResponse, JsonResponse
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.exempt import api_exempt
 from apps.core.utils.team_utils import get_current_team
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import ChatAttachment
 from apps.opspilot.services.chat_attachment_service import (
     ChatAttachmentError,
@@ -47,7 +48,7 @@ def _error_response(exc: ChatAttachmentError):
 @api_exempt
 def upload_chat_attachment(request):
     if request.method != "POST":
-        return JsonResponse({"result": False, "message": "方法不允许"}, status=405)
+        return json_failure("方法不允许", status=405)
     upload = request.FILES.get("file")
     if upload is None:
         return JsonResponse({"result": False, "message": "file 必填", "code": "file_required"}, status=400)
@@ -58,14 +59,14 @@ def upload_chat_attachment(request):
     except ChatAttachmentError as exc:
         return _error_response(exc)
     except SkillChannelChatError as exc:
-        return JsonResponse({"result": False, "message": exc.message}, status=exc.status)
-    return JsonResponse({"result": True, "data": serialize_attachment(attachment)})
+        return json_failure(exc.message, status=exc.status)
+    return json_success(serialize_attachment(attachment))
 
 
 @api_exempt
 def chat_attachment_status(request, attachment_id: int):
     if request.method != "GET":
-        return JsonResponse({"result": False, "message": "方法不允许"}, status=405)
+        return json_failure("方法不允许", status=405)
     try:
         attachment = _owned_attachment(request, attachment_id)
     except ChatAttachmentError as exc:
@@ -73,13 +74,13 @@ def chat_attachment_status(request, attachment_id: int):
     payload = serialize_attachment(attachment)
     if attachment.status == ChatAttachment.STATUS_FAILED:
         payload["failure_reason"] = attachment.failure_reason
-    return JsonResponse({"result": True, "data": payload})
+    return json_success(payload)
 
 
 @api_exempt
 def download_chat_attachment(request, attachment_id: int):
     if request.method != "GET":
-        return JsonResponse({"result": False, "message": "方法不允许"}, status=405)
+        return json_failure("方法不允许", status=405)
     try:
         attachment = _owned_attachment(request, attachment_id)
     except ChatAttachmentError as exc:

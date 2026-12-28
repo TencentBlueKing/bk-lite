@@ -97,6 +97,8 @@ describe('rum DESIGN four-state helpers', () => {
 
 describe('rum page four-state presence (static)', () => {
   const pages = walkPages(RUM_ROOT);
+  const pageLoader = readFileSync(join(RUM_ROOT, 'lib/use-authed-effect.ts'), 'utf8');
+  const usesPageLoader = (src: string) => src.includes('useRumPageLoad(authReady,') && src.includes('onFailure:');
   const rel = (file: string) => file.slice(RUM_ROOT.length + 1).replace(/\\/g, '/');
 
   it('finds the route pages under web/src/app/rum', () => {
@@ -142,7 +144,9 @@ describe('rum page four-state presence (static)', () => {
         src.includes('Skeleton') ||
         src.includes('Spin');
       const hasEmpty = src.includes('<Empty') || src.includes('Empty ');
-      const hasErrorHandling = src.includes('catch');
+      const hasErrorHandling = usesPageLoader(src)
+        ? pageLoader.includes('onFailure();') && pageLoader.includes('if (!isCancelled()) onFailure();')
+        : src.includes('catch');
       expect(hasLoading, `${file} missing loading`).toBe(true);
       expect(hasEmpty, `${file} missing empty`).toBe(true);
       expect(hasErrorHandling, `${file} missing catch`).toBe(true);
@@ -174,7 +178,7 @@ describe('rum page four-state presence (static)', () => {
     const workspace = readFileSync(join(RUM_ROOT, 'funnels/funnels-workspace.tsx'), 'utf8');
     expect(workspace.includes('pending')).toBe(true);
     expect(workspace.includes('<Empty')).toBe(true);
-    expect(workspace.includes('catch')).toBe(true);
+    expect(usesPageLoader(workspace)).toBe(true);
     const policyEditor = readFileSync(join(RUM_ROOT, 'monitors/ui/monitor-policy-editor.tsx'), 'utf8');
     expect(policyEditor.includes('RumBone')).toBe(true);
     expect(policyEditor.includes('<Empty')).toBe(true);
@@ -185,7 +189,8 @@ describe('rum page four-state presence (static)', () => {
     for (const rel of ['applications/page.tsx', 'sessions/page.tsx'] as const) {
       const src = readFileSync(join(RUM_ROOT, rel), 'utf8');
       expect(src.includes('authReady'), `${rel} missing authReady gate`).toBe(true);
-      expect(src.includes('useRumAuthedEffect'), `${rel} missing cancelled authed load`).toBe(true);
+      expect(usesPageLoader(src), `${rel} missing page loader`).toBe(true);
+      expect(pageLoader).toContain('useRumAuthedEffect(authReady,');
       expect(src.includes('RumPageError'), `${rel} missing failed-load chrome`).toBe(true);
       // Refetch (e.g. time-window change) must enter loading even when prior page is cached.
       expect(

@@ -1,7 +1,3 @@
-from django.conf import settings
+"""供旧版系统管理独立升级期间导入，行为由 apps.rpc.workflow 统一维护。"""
 
-
-def build_nats_trigger_subject(workflow_id: int, node_key: str) -> str:
-    """Return the stable, platform-owned subject for one published NATS trigger."""
-    namespace = str(getattr(settings, "NATS_NAMESPACE", "bklite") or "bklite").strip(".")
-    return f"{namespace}.workflow.{workflow_id}.{node_key}"
+from apps.rpc.workflow import build_nats_trigger_subject  # noqa: F401

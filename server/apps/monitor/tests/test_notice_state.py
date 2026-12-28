@@ -166,6 +166,10 @@ def test_retrieve_returns_channels_and_list_does_not(api_client, mocker):
         return_value={"data": {"all": {"team": [1]}}, "team": [1]},
     )
     mocker.patch(
+        "apps.monitor.services.alert_access.get_permissions_rules",
+        return_value={"data": {"all": {"team": [1]}}, "team": [1]},
+    )
+    mocker.patch(
         "apps.core.utils.current_team_scope.SystemMgmt.get_authorized_groups_scoped",
         return_value={"result": True, "data": [1]},
     )

@@ -196,6 +196,7 @@ async def _execute(ctx, events):
         except TimeoutError as exc:
             answer = session.analysis_failed()
             if not answer:
+                session.flush_held_canvas_delivery()
                 raise RunError("智能体执行超时") from exc
         else:
             answer = session.finalize_answer(answer)

@@ -5,14 +5,14 @@ from datetime import datetime, timezone
 from kubernetes import client
 from kubernetes.client import ApiException
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
-from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, parse_resource_quantity, prepare_context
+from apps.core.utils.projection import pick_attrs
+from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import point_tool
+from apps.opspilot.metis.llm.tools.kubernetes.utils import format_bytes, node_allocatable, pod_container_requests, prepare_context
 
 
-@tool()
+@point_tool
 def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name=None):  # noqa: C901
     """
     深度诊断Node健康状态、压力和调度能力
@@ -81,9 +81,6 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
     - Taint分析基于当前Pod配置，实际调度还受其他因素影响
     - 资源碎片化分析基于requests，不考虑实际使用
     """
-    config, instance_error = prepare_point_instance(config, instance_name)
-    if instance_error:
-        return instance_error
 
     prepare_context(config)
 
@@ -121,10 +118,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
         if node.status.conditions:
             for condition in node.status.conditions:
                 condition_info = {
-                    "type": condition.type,
-                    "status": condition.status,
-                    "reason": condition.reason,
-                    "message": condition.message,
+                    **pick_attrs(condition, "type", "status", "reason", "message"),
                     "last_transition": condition.last_transition_time.isoformat() if condition.last_transition_time else None,
                 }
                 result["conditions"].append(condition_info)
@@ -169,9 +163,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
         if node.spec.taints:
             for taint in node.spec.taints:
                 taint_info = {
-                    "key": taint.key,
-                    "value": taint.value,
-                    "effect": taint.effect,
+                    **pick_attrs(taint, "key", "value", "effect"),
                     "description": f"{taint.key}={taint.value}:{taint.effect}",
                 }
                 result["taints"].append(taint_info)
@@ -196,10 +188,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
             result["recommendations"].append("如果维护完成，使用 kubectl uncordon 恢复调度")
 
         # 4. 资源分析
-        allocatable = node.status.allocatable or {}
-        allocatable_cpu = parse_resource_quantity(allocatable.get("cpu", "0"))
-        allocatable_memory = parse_resource_quantity(allocatable.get("memory", "0"))
-        allocatable_pods = int(allocatable.get("pods", "110"))
+        allocatable_cpu, allocatable_memory, allocatable_pods = node_allocatable(node, "110")
 
         # 获取节点上的Pod
         pods = core_v1.list_pod_for_all_namespaces(field_selector=f"spec.nodeName={node_name}")
@@ -219,15 +208,11 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
                 pod_cpu = 0
                 pod_memory = 0
 
-                if pod.spec.containers:
-                    for container in pod.spec.containers:
-                        if container.resources and container.resources.requests:
-                            cpu_req = parse_resource_quantity(container.resources.requests.get("cpu", "0"))
-                            mem_req = parse_resource_quantity(container.resources.requests.get("memory", "0"))
-                            allocated_cpu += cpu_req
-                            allocated_memory += mem_req
-                            pod_cpu += cpu_req
-                            pod_memory += mem_req
+                for cpu_req, mem_req in pod_container_requests(pod):
+                    allocated_cpu += cpu_req
+                    allocated_memory += mem_req
+                    pod_cpu += cpu_req
+                    pod_memory += mem_req
 
                 # 记录最大Pod
                 if pod_cpu > largest_pod["cpu"]:
@@ -297,9 +282,7 @@ def diagnose_node_issues(node_name, config: RunnableConfig = None, instance_name
                 "os_image": node_info.os_image,
                 "kernel_version": node_info.kernel_version,
                 "container_runtime": node_info.container_runtime_version,
-                "kubelet_version": node_info.kubelet_version,
-                "kube_proxy_version": node_info.kube_proxy_version,
-                "architecture": node_info.architecture,
+                **pick_attrs(node_info, "kubelet_version", "kube_proxy_version", "architecture"),
             }
 
         # 获取节点角色

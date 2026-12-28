@@ -105,17 +105,16 @@ def test_verify_token_uses_legacy_nats_api_collect_ancestor_patch(monkeypatch):
             return FakeRoleList()
 
     class FakeGroupQuerySet:
-        def filter(self, **kwargs):
-            captured["group_filter"] = kwargs
+        def prefetch_related(self, *fields):
+            assert fields == ("roles",)
             return self
 
         def order_by(self, *args):
-            return [types.SimpleNamespace(id=1, name="team-a", parent_id=None)]
+            return [types.SimpleNamespace(id=1, name="team-a", parent_id=None, is_builtin=False)]
 
-    class FakeGroupObjects:
-        @staticmethod
-        def prefetch_related(*args):
-            return FakeGroupQuerySet()
+    def active_groups(**kwargs):
+        captured["group_filter"] = kwargs
+        return FakeGroupQuerySet()
 
     class FakeMenuQuerySet:
         @staticmethod
@@ -164,7 +163,7 @@ def test_verify_token_uses_legacy_nats_api_collect_ancestor_patch(monkeypatch):
     monkeypatch.setattr(nats_api._auth, "set_cached_token_info", lambda username, domain, result, **kwargs: True)
     monkeypatch.setattr(nats_api._auth, "User", types.SimpleNamespace(objects=FakeUserObjects()))
     monkeypatch.setattr(nats_api._auth, "Role", types.SimpleNamespace(objects=FakeRoleObjects()))
-    monkeypatch.setattr(nats_api._auth, "Group", types.SimpleNamespace(objects=FakeGroupObjects()))
+    monkeypatch.setattr(nats_api._auth.GroupUtils, "active_queryset", active_groups)
     monkeypatch.setattr(nats_api._auth, "Menu", types.SimpleNamespace(objects=FakeMenuObjects()))
     monkeypatch.setattr(nats_api._auth.GroupUtils, "build_group_tree", lambda queryset, is_superuser, group_ids: [])
     monkeypatch.setattr(nats_api._auth.cache, "get", lambda key: None)

@@ -3,10 +3,12 @@
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
+from apps.opspilot.metis.llm.tools.common.db_output import json_tool_result
 from apps.opspilot.metis.llm.tools.mssql.utils import execute_readonly_query, format_size, safe_json_dumps
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_database_metrics(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取数据库级别监控指标
@@ -57,27 +59,24 @@ def get_database_metrics(config: RunnableConfig = None, instance_name: str = Non
     ORDER BY buffer_pool_reads DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
-        cache_stats = execute_readonly_query(cache_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    cache_stats = execute_readonly_query(cache_query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 创建缓存统计映射
-        cache_map = {row["database_name"]: row for row in cache_stats}
+    # 创建缓存统计映射
+    cache_map = {row["database_name"]: row for row in cache_stats}
 
-        # 格式化和增强数据
-        for row in results:
-            row["create_date"] = str(row["create_date"]) if row["create_date"] else None
+    # 格式化和增强数据
+    for row in results:
+        row["create_date"] = str(row["create_date"]) if row["create_date"] else None
 
-            # 合并缓存统计
-            db_name = row["database_name"]
-            if db_name in cache_map:
-                row["buffer_pool_reads"] = cache_map[db_name]["buffer_pool_reads"]
-                row["index_seeks"] = cache_map[db_name]["index_seeks"]
-                row["index_scans"] = cache_map[db_name]["index_scans"]
+        # 合并缓存统计
+        db_name = row["database_name"]
+        if db_name in cache_map:
+            row["buffer_pool_reads"] = cache_map[db_name]["buffer_pool_reads"]
+            row["index_seeks"] = cache_map[db_name]["index_seeks"]
+            row["index_scans"] = cache_map[db_name]["index_scans"]
 
-        return safe_json_dumps({"total_databases": len(results), "databases": results})
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {"total_databases": len(results), "databases": results}
 
 
 @tool()
@@ -172,6 +171,7 @@ def get_table_metrics(schema_name: str = "dbo", table: str = None, config: Runna
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_wait_stats(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取等待统计信息
@@ -218,26 +218,22 @@ def get_wait_stats(config: RunnableConfig = None, instance_name: str = None, ins
     ORDER BY wait_time_ms DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 分类等待类型
-        io_waits = [r for r in results if "PAGEIO" in r["wait_type"] or "IO" in r["wait_type"]]
-        lock_waits = [r for r in results if "LCK" in r["wait_type"]]
-        memory_waits = [r for r in results if "MEMORY" in r["wait_type"] or "RESOURCE" in r["wait_type"]]
+    # 分类等待类型
+    io_waits = [r for r in results if "PAGEIO" in r["wait_type"] or "IO" in r["wait_type"]]
+    lock_waits = [r for r in results if "LCK" in r["wait_type"]]
+    memory_waits = [r for r in results if "MEMORY" in r["wait_type"] or "RESOURCE" in r["wait_type"]]
 
-        return safe_json_dumps(
-            {
-                "total_wait_types": len(results),
-                "all_waits": results,
-                "summary": {"io_related_waits": len(io_waits), "lock_related_waits": len(lock_waits), "memory_related_waits": len(memory_waits)},
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "total_wait_types": len(results),
+        "all_waits": results,
+        "summary": {"io_related_waits": len(io_waits), "lock_related_waits": len(lock_waits), "memory_related_waits": len(memory_waits)},
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_instance_metrics(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取实例级别监控指标
@@ -320,44 +316,40 @@ def get_instance_metrics(config: RunnableConfig = None, instance_name: str = Non
         @@VERSION as full_version;
     """
 
+    perf_counters = execute_readonly_query(perf_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    memory_info = execute_readonly_query(memory_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    server_info = execute_readonly_query(server_query, config=config, instance_name=instance_name, instance_id=instance_id)
+
+    # CPU信息可能不总是可用
     try:
-        perf_counters = execute_readonly_query(perf_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        memory_info = execute_readonly_query(memory_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        server_info = execute_readonly_query(server_query, config=config, instance_name=instance_name, instance_id=instance_id)
+        cpu_info = execute_readonly_query(cpu_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    except Exception:
+        cpu_info = [{"sql_cpu_percent": None, "system_idle_percent": None}]
 
-        # CPU信息可能不总是可用
-        try:
-            cpu_info = execute_readonly_query(cpu_query, config=config, instance_name=instance_name, instance_id=instance_id)
-        except Exception:
-            cpu_info = [{"sql_cpu_percent": None, "system_idle_percent": None}]
-
-        # 组织性能计数器
-        perf_by_category = {}
-        for row in perf_counters:
-            category = row["object_name"].strip()
-            if category not in perf_by_category:
-                perf_by_category[category] = []
-            perf_by_category[category].append(
-                {
-                    "counter": row["counter_name"].strip(),
-                    "instance": row["instance_name"].strip() if row["instance_name"] else "",
-                    "value": row["cntr_value"],
-                }
-            )
-
-        return safe_json_dumps(
+    # 组织性能计数器
+    perf_by_category = {}
+    for row in perf_counters:
+        category = row["object_name"].strip()
+        if category not in perf_by_category:
+            perf_by_category[category] = []
+        perf_by_category[category].append(
             {
-                "server_info": server_info[0] if server_info else {},
-                "memory": memory_info[0] if memory_info else {},
-                "cpu": cpu_info[0] if cpu_info else {},
-                "performance_counters": perf_by_category,
+                "counter": row["counter_name"].strip(),
+                "instance": row["instance_name"].strip() if row["instance_name"] else "",
+                "value": row["cntr_value"],
             }
         )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+
+    return {
+        "server_info": server_info[0] if server_info else {},
+        "memory": memory_info[0] if memory_info else {},
+        "cpu": cpu_info[0] if cpu_info else {},
+        "performance_counters": perf_by_category,
+    }
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def get_io_stats(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     获取I/O统计信息
@@ -406,25 +398,20 @@ def get_io_stats(config: RunnableConfig = None, instance_name: str = None, insta
     ORDER BY vfs.io_stall DESC;
     """
 
-    try:
-        results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
+    results = execute_readonly_query(query, config=config, instance_name=instance_name, instance_id=instance_id)
 
-        # 识别高延迟文件(>20ms平均延迟)
-        high_latency_files = [r for r in results if r["avg_read_latency_ms"] > 20 or r["avg_write_latency_ms"] > 20]
+    # 识别高延迟文件(>20ms平均延迟)
+    high_latency_files = [r for r in results if r["avg_read_latency_ms"] > 20 or r["avg_write_latency_ms"] > 20]
 
-        return safe_json_dumps(
-            {
-                "total_files": len(results),
-                "files": results,
-                "high_latency_files": len(high_latency_files),
-                "recommendations": [
-                    "检查高延迟文件的磁盘性能" if high_latency_files else None,
-                    "考虑将高I/O文件移动到更快的存储" if high_latency_files else None,
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "total_files": len(results),
+        "files": results,
+        "high_latency_files": len(high_latency_files),
+        "recommendations": [
+            "检查高延迟文件的磁盘性能" if high_latency_files else None,
+            "考虑将高I/O文件移动到更快的存储" if high_latency_files else None,
+        ],
+    }
 
 
 @tool()
@@ -792,6 +779,7 @@ def check_agent_jobs(
 
 
 @tool()
+@json_tool_result(safe_json_dumps)
 def check_replication_status(config: RunnableConfig = None, instance_name: str = None, instance_id: str = None):
     """
     检查数据库复制(发布/订阅)状态
@@ -913,96 +901,90 @@ def check_replication_status(config: RunnableConfig = None, instance_name: str =
     SELECT CASE WHEN OBJECT_ID('sys.publications', 'V') IS NOT NULL THEN 1 ELSE 0 END as has_publications_table;
     """
 
-    try:
-        # 首先检查sys.publications表是否存在
-        table_check = execute_readonly_query(publications_table_check, config=config, instance_name=instance_name, instance_id=instance_id)
-        has_publications_table = table_check[0]["has_publications_table"] == 1 if table_check else False
+    table_check = execute_readonly_query(publications_table_check, config=config, instance_name=instance_name, instance_id=instance_id)
+    has_publications_table = table_check[0]["has_publications_table"] == 1 if table_check else False
 
-        if not has_publications_table:
-            return safe_json_dumps({"has_replication": False, "message": "当前数据库未配置复制功能（sys.publications表不存在）"})
+    if not has_publications_table:
+        return {"has_replication": False, "message": "当前数据库未配置复制功能（sys.publications表不存在）"}
 
-        # 检查是否有分发数据库
-        dist_check = execute_readonly_query(distributor_check, config=config, instance_name=instance_name, instance_id=instance_id)
-        has_distributor = dist_check[0]["has_distributor"] == 1 if dist_check else False
+    # 检查是否有分发数据库
+    dist_check = execute_readonly_query(distributor_check, config=config, instance_name=instance_name, instance_id=instance_id)
+    has_distributor = dist_check[0]["has_distributor"] == 1 if dist_check else False
 
-        if not has_distributor:
-            # 没有分发数据库，检查是否有发布
-            try:
-                publications = execute_readonly_query(publications_query, config=config, instance_name=instance_name, instance_id=instance_id)
-                if not publications:
-                    return safe_json_dumps({"has_replication": False, "message": "当前数据库未配置复制功能"})
-            except Exception:
-                return safe_json_dumps({"has_replication": False, "message": "当前数据库未配置复制功能或无权限查看"})
-
-        # 获取发布信息
-        publications = []
+    if not has_distributor:
+        # 没有分发数据库，检查是否有发布
         try:
             publications = execute_readonly_query(publications_query, config=config, instance_name=instance_name, instance_id=instance_id)
+            if not publications:
+                return {"has_replication": False, "message": "当前数据库未配置复制功能"}
         except Exception:
-            pass
+            return {"has_replication": False, "message": "当前数据库未配置复制功能或无权限查看"}
 
-        # 获取订阅信息
-        subscriptions = []
+    # 获取发布信息
+    publications = []
+    try:
+        publications = execute_readonly_query(publications_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    except Exception:
+        pass
+
+    # 获取订阅信息
+    subscriptions = []
+    try:
+        subscriptions = execute_readonly_query(subscriptions_query, config=config, instance_name=instance_name, instance_id=instance_id)
+    except Exception:
+        pass
+
+    # 获取代理状态
+    agents = []
+    if has_distributor:
         try:
-            subscriptions = execute_readonly_query(subscriptions_query, config=config, instance_name=instance_name, instance_id=instance_id)
+            agents = execute_readonly_query(agents_query, config=config, instance_name=instance_name, instance_id=instance_id)
+            for row in agents:
+                row["start_time"] = str(row["start_time"]) if row.get("start_time") else None
+                row["last_activity_time"] = str(row["last_activity_time"]) if row.get("last_activity_time") else None
+                if row.get("last_message") and len(row["last_message"]) > 300:
+                    row["last_message"] = row["last_message"][:300] + "..."
         except Exception:
             pass
 
-        # 获取代理状态
-        agents = []
-        if has_distributor:
-            try:
-                agents = execute_readonly_query(agents_query, config=config, instance_name=instance_name, instance_id=instance_id)
-                for row in agents:
-                    row["start_time"] = str(row["start_time"]) if row.get("start_time") else None
-                    row["last_activity_time"] = str(row["last_activity_time"]) if row.get("last_activity_time") else None
-                    if row.get("last_message") and len(row["last_message"]) > 300:
-                        row["last_message"] = row["last_message"][:300] + "..."
-            except Exception:
-                pass
+    # 获取待处理命令
+    pending = []
+    if has_distributor:
+        try:
+            pending = execute_readonly_query(pending_commands_query, config=config, instance_name=instance_name, instance_id=instance_id)
+            for row in pending:
+                row["oldest_command_time"] = str(row["oldest_command_time"]) if row.get("oldest_command_time") else None
+        except Exception:
+            pass
 
-        # 获取待处理命令
-        pending = []
-        if has_distributor:
-            try:
-                pending = execute_readonly_query(pending_commands_query, config=config, instance_name=instance_name, instance_id=instance_id)
-                for row in pending:
-                    row["oldest_command_time"] = str(row["oldest_command_time"]) if row.get("oldest_command_time") else None
-            except Exception:
-                pass
+    # 识别问题
+    issues = []
+    failed_agents = [a for a in agents if a.get("status_desc") == "失败"]
+    high_latency = [p for p in pending if p.get("max_latency_seconds", 0) > 300]  # 5分钟以上
 
-        # 识别问题
-        issues = []
-        failed_agents = [a for a in agents if a.get("status_desc") == "失败"]
-        high_latency = [p for p in pending if p.get("max_latency_seconds", 0) > 300]  # 5分钟以上
+    for agent in failed_agents:
+        issues.append(f"复制代理失败: {agent['agent_name']}")
+    for item in high_latency:
+        issues.append(f"复制延迟超过5分钟: {item['agent_name']} ({item['pending_commands']}条待处理)")
 
-        for agent in failed_agents:
-            issues.append(f"复制代理失败: {agent['agent_name']}")
-        for item in high_latency:
-            issues.append(f"复制延迟超过5分钟: {item['agent_name']} ({item['pending_commands']}条待处理)")
-
-        return safe_json_dumps(
-            {
-                "has_replication": True,
-                "has_distributor": has_distributor,
-                "publications": publications,
-                "publication_count": len(publications),
-                "subscriptions": subscriptions,
-                "subscription_count": len(subscriptions),
-                "agents": agents,
-                "agent_count": len(agents),
-                "pending_commands": pending,
-                "issues": issues,
-                "has_issues": len(issues) > 0,
-                "recommendations": [
-                    "检查失败的复制代理并查看错误日志" if failed_agents else None,
-                    "排查高延迟的复制链路" if high_latency else None,
-                    "确保网络连接稳定" if issues else None,
-                ],
-            }
-        )
-    except Exception as e:
-        return safe_json_dumps({"error": str(e)})
+    return {
+        "has_replication": True,
+        "has_distributor": has_distributor,
+        "publications": publications,
+        "publication_count": len(publications),
+        "subscriptions": subscriptions,
+        "subscription_count": len(subscriptions),
+        "agents": agents,
+        "agent_count": len(agents),
+        "pending_commands": pending,
+        "issues": issues,
+        "has_issues": len(issues) > 0,
+        "recommendations": [
+            "检查失败的复制代理并查看错误日志" if failed_agents else None,
+            "排查高延迟的复制链路" if high_latency else None,
+            "确保网络连接稳定" if issues else None,
+        ],
+    }
 
 
 @tool()

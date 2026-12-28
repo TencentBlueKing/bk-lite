@@ -132,7 +132,7 @@
 - 非关键、可重建的外部资源失败不得阻断服务启动。
 - 新增对外 API 一律经 OpenAPI 网关暴露（内部函数用 `@openapi_expose`，外部服务写 KV 注册表），不得新增散落的 `open_api` 端点或对外端口；暴露端点必须附双租户测试并登记。见 `specs/capabilities/openapi-gateway.md`。
 - 向目标主机下发或执行操作必须有资源边界、幂等/回滚和相应测试。
-- Web 改动优先复用 Ant Design、现有组件和 Storybook；共享抽象必须已有多个真实使用方。
+- Web 改动优先复用 Ant Design、现有组件和真实页面用例；共享抽象必须已有多个真实使用方。
   视觉与布局细则见上文「Web UI 硬约束」，勿每次通读 `web/DESIGN.md`。
 
 ## Cursor Cloud specific instructions

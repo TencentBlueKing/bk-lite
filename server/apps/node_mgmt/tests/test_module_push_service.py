@@ -1,10 +1,10 @@
 import pytest
 from django.core.cache import cache
 
+from apps.core.module_push_contract import LINK_CONFLICT
 from apps.node_mgmt.models import Node
 from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.sidecar import NodeOrganization
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
 
 
 @pytest.fixture(autouse=True)

@@ -13,9 +13,9 @@ for (const key of ['reindexKnowledgeBase', 'reindexKnowledgeBaseTip', 'reindexKn
   assert.ok(en.wiki[key], `missing en wiki.${key}`);
 }
 
-assert.match(wikiApi, /const reindexKnowledgeBase = \(id: number\): Promise<BuildRecord> =>/);
+assert.match(wikiApi, /reindexKnowledgeBase: \(id: number\): Promise<BuildRecord> =>/);
 assert.match(wikiApi, /\/knowledge_base\/\$\{id\}\/reindex\//);
-assert.match(wikiApi, /reindexKnowledgeBase,/);
+assert.match(wikiApi, /\breindexKnowledgeBase:\s*\(/);
 
 assert.match(settingsTab, /reindexKnowledgeBase,/);
 assert.match(settingsTab, /const \[reindexConfirmOpen,\s*setReindexConfirmOpen\]/);

@@ -6,7 +6,7 @@ import K8sTaskForm from '../k8sTask';
 import CollectorInstall from './collectorInstall';
 import AccessComplete from './accessComplete';
 import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
-import type { K8sDaemonSetToleration } from '@/app/monitor/components/k8s-collector-install-step';
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 
 interface Props {
   onClose: () => void;

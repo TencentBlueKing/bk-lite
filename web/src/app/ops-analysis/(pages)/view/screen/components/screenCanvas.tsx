@@ -9,21 +9,16 @@ import {
   FilterTemplateTitleGate,
 } from "@/app/ops-analysis/context/filterTemplate";
 import { useTranslation } from "@/utils/i18n";
-import type {
-  FilterValue,
-  ScreenLayoutMode,
-  UnifiedFilterDefinition,
-} from "@/app/ops-analysis/types/dashBoard";
+import type { ScreenLayoutMode } from "@/app/ops-analysis/types/dashBoard";
+import type { NetworkStatusTopologyConfig } from "@/app/ops-analysis/types/sceneWidget";
 import type { DatasourceItem } from "@/app/ops-analysis/types/dataSource";
 import type {
   ScreenDisplayAdapter,
   ScreenItem,
   ScreenItemGeometry,
   ScreenViewSets,
-  ScreenWidgetItem,
 } from "@/app/ops-analysis/types/screen";
 import type { DashboardWidgetRenderResult } from "@/app/ops-analysis/renderContract";
-import type { CanvasRuntimeRefreshCause } from "@/app/ops-analysis/utils/canvasRefreshTimer";
 import type { OpsChartThemeMode } from "@/app/ops-analysis/utils/chartTheme";
 import { getScreenRndNodeClassName } from "../utils/classNames";
 import {
@@ -55,7 +50,7 @@ import {
   ChromeFontDensityProvider,
   ScreenChromeSkinStyles,
 } from "./screenChromeSkins";
-import ScreenWidgetRenderer from "./screenWidgetRenderer";
+import ScreenWidgetRenderer, { type ScreenWidgetDataProps } from "./screenWidgetRenderer";
 
 const RndComponent = Rnd as unknown as React.ComponentType<any>;
 
@@ -65,29 +60,21 @@ const OUTSIDE_CANVAS_CLICK_TOLERANCE_PX = 4;
 const isCanvasFrameTarget = (target: EventTarget | null) =>
   target instanceof Element && Boolean(target.closest(".screen-canvas-stage"));
 
-interface ScreenCanvasProps {
-  viewSets: ScreenViewSets;
-  fullscreen?: boolean;
-  editMode?: boolean;
-  shareMode?: boolean;
-  selectedItemId?: string | null;
-  refreshVersion?: number;
-  refreshCause?: CanvasRuntimeRefreshCause;
-  screenId?: string | number;
-  filterDefinitions?: UnifiedFilterDefinition[];
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterSearchVersion?: number;
-  namespaceSearchVersion?: number;
-  builtinNamespaceId?: number;
-  dataSourceResolver?: (
-    dataSource?: string | number,
-  ) => DatasourceItem | undefined;
-  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
+interface ScreenItemActions {
   onSelectItem?: (itemId: string | null) => void;
   onMoveItem?: (itemId: string, position: { x: number; y: number }) => void;
   onResizeItem?: (itemId: string, size: { w: number; h: number }) => void;
   onEditItem?: (itemId: string) => void;
   onOpenItemMenu?: (itemId: string, point: { x: number; y: number }) => void;
+}
+
+interface ScreenCanvasProps extends ScreenItemActions, Partial<ScreenWidgetDataProps> {
+  viewSets: ScreenViewSets;
+  fullscreen?: boolean;
+  editMode?: boolean;
+  shareMode?: boolean;
+  selectedItemId?: string | null;
+  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
   onDropChrome?: (
     payload: ScreenChromeDragPayload,
     point: { x: number; y: number },
@@ -95,9 +82,7 @@ interface ScreenCanvasProps {
   forceContain?: boolean;
   onTopologyLayoutChange?: (
     itemId: string,
-    next: NonNullable<
-      NonNullable<ScreenWidgetItem['valueConfig']>['networkStatusTopology']
-    >,
+    next: NetworkStatusTopologyConfig,
   ) => void;
   onDismissInspector?: () => void;
   onFilterTemplateSettled?: () => void;
@@ -109,17 +94,7 @@ interface CanvasSize {
   height: number;
 }
 
-interface WidgetGeometry {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-interface ScreenDragBounds {
-  width: number;
-  height: number;
-}
+type WidgetGeometry = Pick<ScreenItemGeometry, "x" | "y" | "w" | "h">;
 
 interface DragSession {
   pointerId: number;
@@ -132,7 +107,7 @@ interface DragSession {
   moved: boolean;
 }
 
-interface ScreenRndItemProps {
+interface ScreenRndItemProps extends ScreenItemActions {
   item: ScreenItemGeometry;
   editable: boolean;
   selected: boolean;
@@ -141,11 +116,6 @@ interface ScreenRndItemProps {
   minWidth?: number;
   minHeight?: number;
   children: React.ReactNode;
-  onSelectItem?: (itemId: string | null) => void;
-  onMoveItem?: (itemId: string, position: { x: number; y: number }) => void;
-  onResizeItem?: (itemId: string, size: { w: number; h: number }) => void;
-  onEditItem?: (itemId: string) => void;
-  onOpenItemMenu?: (itemId: string, point: { x: number; y: number }) => void;
   passThroughPointerEvents?: boolean;
 }
 
@@ -166,7 +136,7 @@ const getMovedScreenGeometry = (
   start: WidgetGeometry,
   delta: { clientX: number; clientY: number },
   scale: number,
-  bounds: ScreenDragBounds,
+  bounds: CanvasSize,
 ): WidgetGeometry => {
   const safeScale = getSafeDragScale(scale);
   const maxX = Math.max(bounds.width - start.w, 0);
@@ -476,7 +446,7 @@ const ScreenRndItem: React.FC<ScreenRndItemProps> = React.memo(
 
 ScreenRndItem.displayName = "ScreenRndItem";
 
-interface ScreenCanvasNodeProps {
+interface ScreenCanvasNodeProps extends ScreenItemActions, ScreenWidgetDataProps {
   item: ScreenItem;
   editable: boolean;
   selected: boolean;
@@ -487,23 +457,7 @@ interface ScreenCanvasNodeProps {
   screenUiScale: number;
   layoutMode: ScreenLayoutMode;
   chartThemeMode: OpsChartThemeMode;
-  refreshVersion: number;
-  refreshCause?: CanvasRuntimeRefreshCause;
-  screenId?: string | number;
-  filterDefinitions?: UnifiedFilterDefinition[];
-  unifiedFilterValues?: Record<string, FilterValue>;
-  filterSearchVersion?: number;
-  namespaceSearchVersion?: number;
-  builtinNamespaceId?: number;
-  dataSourceResolver: (
-    dataSource?: string | number,
-  ) => DatasourceItem | undefined;
-  onWidgetRenderStatus?: (result: DashboardWidgetRenderResult) => void;
-  onSelectItem?: (itemId: string | null) => void;
-  onMoveItem?: (itemId: string, position: { x: number; y: number }) => void;
-  onResizeItem?: (itemId: string, size: { w: number; h: number }) => void;
-  onEditItem?: (itemId: string) => void;
-  onOpenItemMenu?: (itemId: string, point: { x: number; y: number }) => void;
+  onWidgetRenderStatus?: ScreenCanvasProps["onWidgetRenderStatus"];
   onTopologyLayoutChange?: ScreenCanvasProps["onTopologyLayoutChange"];
   layoutEditable: boolean;
 }
@@ -519,15 +473,6 @@ const ScreenCanvasNode = React.memo(function ScreenCanvasNode({
   screenUiScale,
   layoutMode,
   chartThemeMode,
-  refreshVersion,
-  refreshCause,
-  screenId,
-  filterDefinitions,
-  unifiedFilterValues,
-  filterSearchVersion,
-  namespaceSearchVersion,
-  builtinNamespaceId,
-  dataSourceResolver,
   onWidgetRenderStatus,
   onSelectItem,
   onMoveItem,
@@ -536,6 +481,7 @@ const ScreenCanvasNode = React.memo(function ScreenCanvasNode({
   onOpenItemMenu,
   onTopologyLayoutChange,
   layoutEditable,
+  ...widgetData
 }: ScreenCanvasNodeProps) {
   const isWidget = isScreenWidgetItem(item);
   const viewportPixels = layoutMode === "viewportPixels";
@@ -551,22 +497,14 @@ const ScreenCanvasNode = React.memo(function ScreenCanvasNode({
       item={item}
       selected={editable && selected}
       editMode={editable}
-      refreshVersion={refreshVersion}
-      refreshCause={refreshCause}
-      screenId={screenId}
+      {...widgetData}
       fitScale={fitScale}
       scaleX={scale}
       scaleY={scaleY}
       screenDensity={screenDensity}
       screenUiScale={screenUiScale}
       layoutMode={layoutMode}
-      dataSourceResolver={dataSourceResolver}
       chartThemeMode={chartThemeMode}
-      filterDefinitions={filterDefinitions}
-      unifiedFilterValues={unifiedFilterValues}
-      filterSearchVersion={filterSearchVersion}
-      namespaceSearchVersion={namespaceSearchVersion}
-      builtinNamespaceId={builtinNamespaceId}
       onRenderStatus={onWidgetRenderStatus}
       layoutEditable={layoutEditable}
       onTopologyLayoutChange={
@@ -589,10 +527,10 @@ const ScreenCanvasNode = React.memo(function ScreenCanvasNode({
       scale={rndScale}
       scaleY={rndScaleY}
       minWidth={
-        isScreenWidgetItem(item) ? (item.chartType === 'single' ? 72 : 160) : 24
+        isWidget ? (item.chartType === 'single' ? 72 : 160) : 24
       }
       minHeight={
-        isScreenWidgetItem(item) ? (item.chartType === 'single' ? 40 : 110) : 16
+        isWidget ? (item.chartType === 'single' ? 40 : 110) : 16
       }
       onSelectItem={onSelectItem}
       onMoveItem={onMoveItem}
@@ -614,26 +552,17 @@ const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
   selectedItemId = null,
   refreshVersion = 0,
   refreshCause = "manual",
-  screenId,
-  filterDefinitions,
-  unifiedFilterValues,
   filterSearchVersion = 0,
   namespaceSearchVersion = 0,
-  builtinNamespaceId,
   dataSourceResolver,
-  onWidgetRenderStatus,
-  onSelectItem,
-  onMoveItem,
-  onResizeItem,
-  onEditItem,
-  onOpenItemMenu,
   onDropChrome,
-  onTopologyLayoutChange,
   onDismissInspector,
   onFilterTemplateSettled,
   resolveFilterTextRef,
   forceContain = false,
+  ...nodeProps
 }) => {
+  const { screenId, filterDefinitions, unifiedFilterValues, onSelectItem } = nodeProps;
   const { t } = useTranslation();
   const containerRef = useRef<HTMLDivElement>(null);
   const outsidePointerRef = useRef<{ x: number; y: number } | null>(null);
@@ -853,6 +782,7 @@ const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
           ) : (
             viewSets.items.map((item) => (
               <ScreenCanvasNode
+                {...nodeProps}
                 key={item.id}
                 item={item}
                 editable={editable}
@@ -866,20 +796,9 @@ const ScreenCanvas: React.FC<ScreenCanvasProps> = ({
                 chartThemeMode={screenTheme.chartThemeMode}
                 refreshVersion={refreshVersion ?? 0}
                 refreshCause={refreshCause}
-                screenId={screenId}
-                filterDefinitions={filterDefinitions}
-                unifiedFilterValues={unifiedFilterValues}
                 filterSearchVersion={filterSearchVersion}
                 namespaceSearchVersion={namespaceSearchVersion}
-                builtinNamespaceId={builtinNamespaceId}
                 dataSourceResolver={resolveDataSource}
-                onWidgetRenderStatus={onWidgetRenderStatus}
-                onSelectItem={onSelectItem}
-                onMoveItem={onMoveItem}
-                onResizeItem={onResizeItem}
-                onEditItem={onEditItem}
-                onOpenItemMenu={onOpenItemMenu}
-                onTopologyLayoutChange={onTopologyLayoutChange}
                 layoutEditable={Boolean(editMode && !shareMode)}
               />
             ))

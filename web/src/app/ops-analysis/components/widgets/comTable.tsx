@@ -3,27 +3,20 @@ import React, {
   useState,
   useMemo,
   useCallback,
-  useRef,
 } from 'react';
 import { Input, Select, DatePicker, Tooltip } from 'antd';
 import { SearchOutlined } from '@ant-design/icons';
 import type { ColumnsType } from 'antd/es/table';
 import { useTranslation } from '@/utils/i18n';
-import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
-import CustomTable from '@/components/custom-table';
 import {
-  getOpsChartThemeByMode,
-  isScreenChartThemeMode,
-} from '@/app/ops-analysis/utils/chartTheme';
+  WidgetTableFrame,
+  type WidgetTableProps,
+  type WidgetTableRow,
+} from './shared/tableFrame';
 import {
   resolveTableLikeColumns,
 } from './shared/tableLikeData';
-import { useTableBodyScrollY } from './shared/useTableBodyScrollY';
-import styles from './comTable.module.scss';
-import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import type {
-  ScreenRenderContext,
-  ValueConfig,
   TableColumnConfigItem,
   TableFilterFieldConfig,
 } from '@/app/ops-analysis/types/dashBoard';
@@ -42,8 +35,6 @@ import {
   formatVisibleChartValue,
   hasValueFormatConfigured,
 } from '@/app/ops-analysis/utils/chartValueFormat';
-import { rowScrollRead, watchTableAutoScroll } from '@/app/ops-analysis/utils/rowAutoScroll';
-import { getScreenWidgetScale } from './shared/screenMetrics';
 import { useTableServerQuery } from '@/app/ops-analysis/utils/useTableServerQuery';
 import {
   applyTableRowFilters,
@@ -61,19 +52,8 @@ const TOOLTIP_STYLES = {
   body: { whiteSpace: 'pre-line' as const, maxWidth: TOOLTIP_MAX_WIDTH },
 };
 
-interface ComTableProps {
-  rawData: any;
-  loading?: boolean;
-  onReady?: (ready: boolean) => void;
-  config?: ValueConfig;
-  dataSource?: DatasourceItem;
-  screenRenderContext?: ScreenRenderContext;
-  onQueryChange?: (params: Record<string, any>) => void;
+interface ComTableProps extends WidgetTableProps {
   paginationResetKey?: string;
-}
-
-interface TableDataItem {
-  [key: string]: any;
 }
 
 const ComTable: React.FC<ComTableProps> = ({
@@ -101,13 +81,7 @@ const ComTable: React.FC<ComTableProps> = ({
     const queryList = buildTableQueryList(filters);
     return queryList.length > 0 ? { query_list: queryList } : undefined;
   }, [filters]);
-  const {
-    rows: tableData,
-    pagination,
-    isPaginated,
-    handleTableChange,
-    resetToFirstPage,
-  } = useTableServerQuery<TableDataItem>({
+  const query = useTableServerQuery<WidgetTableRow>({
     rawData,
     sourceParams: dataSource?.params,
     savedParams: config?.dataSourceParams,
@@ -115,59 +89,11 @@ const ComTable: React.FC<ComTableProps> = ({
     additionalQuery,
     paginationResetKey,
   });
-  const usesScreenTheme = isScreenChartThemeMode(config?.chartThemeMode);
-  const screenTableTheme = getOpsChartThemeByMode(config?.chartThemeMode);
-  const widgetScale = getScreenWidgetScale(screenRenderContext);
-  const screenTableStyle = useMemo(() => {
-    if (!usesScreenTheme) return undefined;
-
-    return {
-      '--ops-screen-table-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-subtle-bg': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-border': screenTableTheme.panelBorderColor,
-      '--ops-screen-table-text': screenTableTheme.axisLabelColor,
-      '--ops-screen-table-heading': screenTableTheme.panelTitleColor,
-      '--ops-screen-table-muted': screenTableTheme.singleValueMetaColor,
-      '--ops-screen-table-accent': screenTableTheme.pieValueColor,
-      '--ops-screen-table-row-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-row-alt-bg': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-row-hover-bg': screenTableTheme.legendHoverBg,
-      '--ops-screen-table-control-bg': screenTableTheme.panelBg,
-      '--ops-screen-table-scrollbar-thumb': screenTableTheme.axisPointerColor,
-      '--ops-screen-table-scrollbar-track': screenTableTheme.panelSubtleBg,
-      '--ops-screen-table-header-font-size': `${Math.round(14 * widgetScale)}px`,
-      '--ops-screen-table-body-font-size': `${Math.round(13 * widgetScale)}px`,
-      '--ops-screen-table-line-height': `${Math.round(20 * widgetScale)}px`,
-      '--ops-screen-table-cell-padding-y': `${Math.round(7 * widgetScale)}px`,
-      '--ops-screen-table-cell-padding-x': `${Math.round(10 * widgetScale)}px`,
-      '--ops-screen-table-pagination-font-size': `${Math.round(12 * widgetScale)}px`,
-      '--ops-screen-table-pagination-gap': `${Math.round(6 * widgetScale)}px`,
-      '--ops-screen-table-scrollbar-size': `${Math.round(8 * widgetScale)}px`,
-    } as React.CSSProperties;
-  }, [screenTableTheme, usesScreenTheme, widgetScale]);
-  
-  // 槽位挂上之后才测量。数字 y 用表头和分页的真实高度，不再乘 widgetUiScale。
-  const tableSlotNodeRef = useRef<HTMLDivElement | null>(null);
-  const { slotRef: setTableSlot, tableScrollY } = useTableBodyScrollY({
-    hasPagination: isPaginated,
-  });
-  const tableSlotRef = useCallback((node: HTMLDivElement | null) => {
-    tableSlotNodeRef.current = node;
-    setTableSlot(node);
-  }, [setTableSlot]);
+  const { rows: tableData, resetToFirstPage } = query;
   const displayedTableData = useMemo(
     () => applyTableRowFilters(tableData, filters),
     [filters, tableData],
   );
-
-  // 槽位 ref 是回调，函数上没有 current。表体要等 scroll.y 量完才出现，所以按高度重绑。
-  // 暂停挂在整张表上，表头和分页也算在里面。
-  useEffect(() => {
-    return watchTableAutoScroll(
-      tableSlotNodeRef.current,
-      () => rowScrollRead(config, screenRenderContext?.enabled === true),
-    );
-  }, [config, displayedTableData, screenRenderContext?.enabled, tableScrollY]);
 
   const filterFields = useMemo<TableFilterFieldConfig[]>(() => {
     return config?.tableConfig?.filterFields || [];
@@ -212,7 +138,7 @@ const ComTable: React.FC<ComTableProps> = ({
     });
   }, [config?.tableConfig?.columns, dataLink, dataSource?.field_schema, rawData, surface, t, tableData]);
 
-  const antColumns = useMemo((): ColumnsType<TableDataItem> => {
+  const antColumns = useMemo((): ColumnsType<WidgetTableRow> => {
     return columnConfigs.map((col, columnIndex) => {
       const columnWidth = resolveOpsTableColumnWidth(col.width);
       const column: any = {
@@ -221,7 +147,7 @@ const ComTable: React.FC<ComTableProps> = ({
         key: col.key,
         ...(columnWidth !== undefined ? { width: columnWidth } : {}),
         ellipsis: { showTitle: false },
-        render: (text: any, record: TableDataItem) => {
+        render: (text: any, record: WidgetTableRow) => {
           if (col.columnType === 'actions') {
             return (
               <InteractionActionCell
@@ -464,62 +390,25 @@ const ComTable: React.FC<ComTableProps> = ({
   };
 
   return (
-    <div
-      // 标题和表格的间距必须在 h-full 内部。margin-top 会把同高的表格顶出卡片的 overflow:hidden，分页器底部被裁掉。
-      className={`flex h-full min-h-0 flex-col pt-2 ${usesScreenTheme ? styles.screenDarkRoot : ''}`}
-      style={screenTableStyle}
+    <WidgetTableFrame
+      config={config}
+      screenRenderContext={screenRenderContext}
+      query={query}
+      rows={displayedTableData}
+      columns={antColumns}
+      loading={loading}
+      rowKey={(row) => {
+        if (row.id != null && row.id !== '') return String(row.id);
+        if (row.key != null && row.key !== '') return String(row.key);
+        try {
+          return JSON.stringify(row);
+        } catch {
+          return 'row';
+        }
+      }}
     >
       {renderFilters()}
-
-      <div
-        ref={tableSlotRef}
-        className={`${styles.opsTableScroll} flex-1 min-h-0 ${
-          usesScreenTheme
-            ? `overflow-hidden ${styles.screenDarkTableWrap}`
-            : 'overflow-hidden'
-        }`}
-      >
-        <CustomTable
-          className={usesScreenTheme ? styles.screenDarkTable : undefined}
-          columns={antColumns}
-          dataSource={displayedTableData}
-          loading={loading}
-          rowKey={(record) => {
-            const row = record as Record<string, unknown>;
-            if (row.id != null && row.id !== '') return String(row.id);
-            if (row.key != null && row.key !== '') return String(row.key);
-            try {
-              return JSON.stringify(row);
-            } catch {
-              return 'row';
-            }
-          }}
-          size="small"
-          pagination={
-            isPaginated
-              ? {
-                current: pagination.current,
-                pageSize: pagination.pageSize,
-                total: pagination.total,
-                showSizeChanger: {
-                  getPopupContainer: fullscreenPopupContainer,
-                },
-                showQuickJumper: true,
-                showTotal: (total) =>
-                  `${t('common.total')} ${total} ${t('common.items')}`,
-              }
-              : false
-          }
-          onChange={isPaginated ? handleTableChange : undefined}
-          // y 是槽位减去当时表头和分页后的像素，未乘 widgetUiScale。
-          // 省略时无分页表格按内容撑高，会被卡片 overflow:hidden 裁掉且没有滚动条。
-          scroll={{
-            x: 'max-content',
-            y: tableScrollY,
-          }}
-        />
-      </div>
-    </div>
+    </WidgetTableFrame>
   );
 };
 

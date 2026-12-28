@@ -6,6 +6,7 @@ from django.db import transaction
 from django.db.models import QuerySet
 
 from apps.apm.models import ApmAlertOutbox, ApmNotificationDeliveryRetry
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 
 
@@ -26,18 +27,9 @@ class DjangoNotificationDeliveryService:
         return {
             "id": delivery.id,
             "event_id": delivery.event.event_id if delivery.event else None,
-            "channel_id": delivery.channel_id,
-            "channel_name": delivery.channel_name,
-            "channel_type": delivery.channel_type,
-            "delivery_mode": delivery.delivery_mode,
-            "recipients": delivery.recipients,
+            **pick_attrs(delivery, "channel_id", "channel_name", "channel_type", "delivery_mode", "recipients"),
             "status": delivery.delivery_status,
-            "attempts": delivery.attempts,
-            "next_retry_at": delivery.next_retry_at,
-            "last_error_code": delivery.last_error_code,
-            "last_error_message": delivery.last_error_message,
-            "delivered_at": delivery.delivered_at,
-            "failed_at": delivery.failed_at,
+            **pick_attrs(delivery, "attempts", "next_retry_at", "last_error_code", "last_error_message", "delivered_at", "failed_at"),
         }
 
     @staticmethod

@@ -1,5 +1,6 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useTranslation } from '@/utils/i18n';
-import { v4 as uuidv4 } from 'uuid';
+import { countMetric, logKpiRow, logPanel, logQuery, logTable, middlewareDashboard } from './logPanel';
 
 const PG_BASE =
   'collect_type:"postgresql" service.name:"bk-lite-analysis-sample" event.dataset:"postgresql.log"';
@@ -41,228 +42,126 @@ export const usePostgresqlDashboard = () => {
   const { t } = useTranslation();
 
   return {
-    name: 'PostgreSQL 日志分析',
-    desc: '',
-    id: 'mock-postgresql',
-    category: 'middleware',
-    categoryName: t('log.analysis.category.middleware'),
-    collectTypeName: 'postgresql',
-    filters: { group: true, instance: true },
-    other: {},
+    ...middlewareDashboard(t, 'PostgreSQL 日志分析', 'postgresql'),
     view_sets: [
-      {
-        h: 2,
-        w: 3,
-        x: 0,
-        y: 0,
-        i: uuidv4(),
-        name: '总日志数',
-        description: '当前时间范围内 PostgreSQL 日志总数',
-        valueConfig: {
-          chartType: 'postgresqlKpiCard',
-          dataSource: 1,
+      ...logKpiRow('postgresqlKpiCard', 3, [
+        {
+          caption: { name: '总日志数', description: '当前时间范围内 PostgreSQL 日志总数' },
           color: 'primary',
-          displayMaps: { type: 'single', key: '_time', value: 'total_count' },
-          dataSourceParams: {
-            searchQuery: PG_BASE,
-            query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() as total_count`
-          }
-        }
-      },
-      {
-        h: 2,
-        w: 3,
-        x: 3,
-        y: 0,
-        i: uuidv4(),
-        name: 'Error / Fatal 日志数',
-        description: '当前时间范围内异常日志总数',
-        valueConfig: {
-          chartType: 'postgresqlKpiCard',
-          dataSource: 1,
+          ...countMetric(PG_BASE, 'total_count')
+        },
+        {
+          caption: { name: 'Error / Fatal 日志数', description: '当前时间范围内异常日志总数' },
           color: 'danger',
-          displayMaps: { type: 'single', key: '_time', value: 'error_count' },
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL")`,
-            query: `${PG_BASE} | stats by (_time:${TIME_BUCKET}) count() if (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") as error_count`
-          }
-        }
-      },
-      {
-        h: 2,
-        w: 3,
-        x: 6,
-        y: 0,
-        i: uuidv4(),
-        name: '慢 SQL 数',
-        description: '当前时间范围内慢 SQL 总数',
-        valueConfig: {
-          chartType: 'postgresqlKpiCard',
-          dataSource: 1,
+          ...countMetric(PG_BASE, 'error_count', { group: `${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL"` })
+        },
+        {
+          caption: { name: '慢 SQL 数', description: '当前时间范围内慢 SQL 总数' },
           color: 'warning',
-          displayMaps: { type: 'single', key: '_time', value: 'slow_count' },
+          value: 'slow_count',
           dataSourceParams: {
             searchQuery: `${PG_BASE} ${PG_DURATION}:*`,
             query: `${PG_BASE} | math ${PG_DURATION} as duration_value | stats by (_time:${TIME_BUCKET}) count() if (duration_value:>=1) as slow_count`
           }
-        }
-      },
-      {
-        h: 2,
-        w: 3,
-        x: 9,
-        y: 0,
-        i: uuidv4(),
-        name: '客户端活跃数',
-        description: '当前时间范围内涉及客户端地址的日志计数',
-        valueConfig: {
-          chartType: 'postgresqlKpiCard',
-          dataSource: 1,
+        },
+        {
+          caption: { name: '客户端活跃数', description: '当前时间范围内涉及客户端地址的日志计数' },
           color: 'info',
           metricMode: 'latest',
-          displayMaps: { type: 'single', key: '_time', value: 'client_count' },
+          value: 'client_count',
           dataSourceParams: {
             searchQuery: `${PG_BASE} postgresql.log.client_addr:*`,
             query: `${PG_BASE} postgresql.log.client_addr:* | stats by (_time:${TIME_BUCKET},postgresql.log.client_addr) count() as client_logs | stats by (_time) count() as client_count`
           }
         }
-      },
-      {
-        h: 3,
-        w: 7,
-        x: 0,
-        y: 2,
-        i: uuidv4(),
-        name: '日志量与慢 SQL 趋势',
-        valueConfig: {
-          chartType: 'postgresqlTrend',
-          dataSource: 1,
-          dataSourceParams: {
-            searchQuery: PG_BASE,
-            query:
-              `${PG_BASE} | math ${PG_DURATION} as duration_value | stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") as error_count, count() if (duration_value:>=1) as slow_count, count() if (postgresql.log.client_addr:*) as client_count`
-          }
-        }
-      },
-      {
-        h: 3,
-        w: 5,
-        x: 7,
-        y: 2,
-        i: uuidv4(),
-        name: '异常级别分布',
-        valueConfig: {
-          chartType: 'postgresqlPie',
-          dataSource: 1,
-          displayMaps: { key: 'postgresql.log.level', value: 'count' },
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} ${PG_LEVEL}:*`,
-            query: `${PG_BASE} ${PG_LEVEL}:* | stats by (${PG_LEVEL}) count() as count | sort by (count desc)`
-          }
-        }
-      },
-      {
-        h: 3,
-        w: 4,
-        x: 0,
-        y: 5,
-        i: uuidv4(),
-        name: 'Top 出错数据库',
-        valueConfig: {
+      ]),
+      logPanel(
+        { h: 3, w: 7, x: 0, y: 2 },
+        { name: '日志量与慢 SQL 趋势' },
+        { chartType: 'postgresqlTrend' },
+        logQuery(
+          PG_BASE,
+          `math ${PG_DURATION} as duration_value | stats by (_time:${TIME_BUCKET}) count() as total_count, count() if (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") as error_count, count() if (duration_value:>=1) as slow_count, count() if (postgresql.log.client_addr:*) as client_count`
+        )
+      ),
+      logPanel(
+        { h: 3, w: 5, x: 7, y: 2 },
+        { name: '异常级别分布' },
+        { chartType: 'postgresqlPie', displayMaps: { key: 'postgresql.log.level', value: 'count' } },
+        logQuery(
+          `${PG_BASE} ${PG_LEVEL}:*`,
+          `stats by (${PG_LEVEL}) count() as count | sort by (count desc)`
+        )
+      ),
+      logPanel(
+        { h: 3, w: 4, x: 0, y: 5 },
+        { name: 'Top 出错数据库' },
+        {
           chartType: 'dockerBar',
-          dataSource: 1,
           barColor: '#1677ff',
-          displayMaps: { key: 'postgresql.log.database', value: 'count' },
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") ${PG_DB}:*`,
-            query: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") ${PG_DB}:* | stats by (${PG_DB}) count() as count | sort by (count desc) | limit 10`
-          }
-        }
-      },
-      {
-        h: 3,
-        w: 4,
-        x: 4,
-        y: 5,
-        i: uuidv4(),
-        name: 'Top 慢 SQL 用户',
-        valueConfig: {
+          displayMaps: { key: 'postgresql.log.database', value: 'count' }
+        },
+        logQuery(
+          `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") ${PG_DB}:*`,
+          `stats by (${PG_DB}) count() as count | sort by (count desc) | limit 10`
+        )
+      ),
+      logPanel(
+        { h: 3, w: 4, x: 4, y: 5 },
+        { name: 'Top 慢 SQL 用户' },
+        {
           chartType: 'dockerBar',
-          dataSource: 1,
           barColor: '#13c2c2',
-          displayMaps: { key: 'postgresql.log.user', value: 'count' },
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} ${PG_USER}:* ${PG_DURATION}:*`,
-            query: `${PG_BASE} ${PG_USER}:* | math ${PG_DURATION} as duration_value | stats by (${PG_USER}) count() if (duration_value:>=1) as count | sort by (count desc) | limit 10`
-          }
+          displayMaps: { key: 'postgresql.log.user', value: 'count' }
+        },
+        {
+          searchQuery: `${PG_BASE} ${PG_USER}:* ${PG_DURATION}:*`,
+          query: `${PG_BASE} ${PG_USER}:* | math ${PG_DURATION} as duration_value | stats by (${PG_USER}) count() if (duration_value:>=1) as count | sort by (count desc) | limit 10`
         }
-      },
-      {
-        h: 3,
-        w: 4,
-        x: 8,
-        y: 5,
-        i: uuidv4(),
-        name: '异常级别排行',
-        valueConfig: {
+      ),
+      logPanel(
+        { h: 3, w: 4, x: 8, y: 5 },
+        { name: '异常级别排行' },
+        {
           chartType: 'dockerBar',
-          dataSource: 1,
           barColor: '#722ed1',
-          displayMaps: { key: 'postgresql.log.level', value: 'count' },
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} ${PG_LEVEL}:*`,
-            query: `${PG_BASE} ${PG_LEVEL}:* | stats by (${PG_LEVEL}) count() as count | sort by (count desc)`
-          }
+          displayMaps: { key: 'postgresql.log.level', value: 'count' }
+        },
+        logQuery(
+          `${PG_BASE} ${PG_LEVEL}:*`,
+          `stats by (${PG_LEVEL}) count() as count | sort by (count desc)`
+        )
+      ),
+      logPanel(
+        { h: 4, w: 6, x: 0, y: 8 },
+        { name: '最近慢 SQL' },
+        logTable('postgresqlTable', [
+          tableColumn('_time', '时间', { width: 156 }),
+          tableColumn('postgresql.log.database', '数据库', { width: 110 }),
+          tableColumn('postgresql.log.user', '用户', { width: 110 }),
+          tableColumn('postgresql.log.duration', '耗时', { width: 90 }),
+          tableColumn('postgresql.log.query', 'SQL 摘要', { width: 320 })
+        ]),
+        {
+          searchQuery: `${PG_BASE} ${PG_DURATION}:*`,
+          query: `${PG_BASE} | math ${PG_DURATION} as duration_value | filter duration_value:>=1 | sort by (_time desc) | limit 20`
         }
-      },
-      {
-        h: 4,
-        w: 6,
-        x: 0,
-        y: 8,
-        i: uuidv4(),
-        name: '最近慢 SQL',
-        valueConfig: {
-          chartType: 'postgresqlTable',
-          dataSource: 1,
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 156 },
-            { title: '数据库', dataIndex: 'postgresql.log.database', key: 'postgresql.log.database', width: 110 },
-            { title: '用户', dataIndex: 'postgresql.log.user', key: 'postgresql.log.user', width: 110 },
-            { title: '耗时', dataIndex: 'postgresql.log.duration', key: 'postgresql.log.duration', width: 90 },
-            { title: 'SQL 摘要', dataIndex: 'postgresql.log.query', key: 'postgresql.log.query', width: 320 }
-          ],
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} ${PG_DURATION}:*`,
-            query: `${PG_BASE} | math ${PG_DURATION} as duration_value | filter duration_value:>=1 | sort by (_time desc) | limit 20`
-          }
-        }
-      },
-      {
-        h: 4,
-        w: 6,
-        x: 6,
-        y: 8,
-        i: uuidv4(),
-        name: '最近错误日志',
-        valueConfig: {
-          chartType: 'postgresqlTable',
-          dataSource: 1,
-          showIndex: false,
-          columns: [
-            { title: '时间', dataIndex: '_time', key: '_time', width: 156 },
-            { title: '数据库', dataIndex: 'postgresql.log.database', key: 'postgresql.log.database', width: 110 },
-            { title: '用户', dataIndex: 'postgresql.log.user', key: 'postgresql.log.user', width: 110 },
-            { title: '级别', dataIndex: 'postgresql.log.level', key: 'postgresql.log.level', width: 92, render: renderPgLevel },
-            { title: '摘要', dataIndex: 'postgresql.log.message', key: 'postgresql.log.message', width: 320 }
-          ],
-          dataSourceParams: {
-            searchQuery: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL")`,
-            query: `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL") | sort by (_time desc) | limit 20`
-          }
-        }
-      }
+      ),
+      logPanel(
+        { h: 4, w: 6, x: 6, y: 8 },
+        { name: '最近错误日志' },
+        logTable('postgresqlTable', [
+          tableColumn('_time', '时间', { width: 156 }),
+          tableColumn('postgresql.log.database', '数据库', { width: 110 }),
+          tableColumn('postgresql.log.user', '用户', { width: 110 }),
+          tableColumn('postgresql.log.level', '级别', { width: 92, render: renderPgLevel }),
+          tableColumn('postgresql.log.message', '摘要', { width: 320 })
+        ]),
+        logQuery(
+          `${PG_BASE} (${PG_LEVEL}:"ERROR" OR ${PG_LEVEL}:"FATAL")`,
+          'sort by (_time desc) | limit 20'
+        )
+      )
     ]
   };
 };

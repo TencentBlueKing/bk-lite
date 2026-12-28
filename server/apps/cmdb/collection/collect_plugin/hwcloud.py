@@ -4,14 +4,11 @@
 模板对照 collect_plugin/qcloud.py。平台对象 hwcloud 无 resource_id；
 子资源 hwcloud_ecs belong hwcloud。
 """
-from apps.cmdb.collection.collect_plugin.base import CollectBase
-from apps.cmdb.collection.collect_util import timestamp_gt_one_day_ago
-from apps.cmdb.collection.plugins import get_collection_plugin
-from apps.cmdb.constants.constants import CollectPluginTypes
+from apps.cmdb.collection.collect_plugin.registered import OrderedCloudCollector
 from apps.core.logger import cmdb_logger as logger
 
 
-class HwCloudCollectMetrics(CollectBase):
+class HwCloudCollectMetrics(OrderedCloudCollector):
     _MODEL_ID = "hwcloud"
     # 父在子前：ecs 先于 evs(install_on)、vpc 先于 subnet(belong)；其余顺序不敏感。
     MODEL_ORDER = [
@@ -34,16 +31,6 @@ class HwCloudCollectMetrics(CollectBase):
         # 累加器：父对象 resource_id → inst_name，供子对象建关联（隐藏字段命中时）
         self.ecs_by_id = {}
         self.vpc_by_id = {}
-
-    @property
-    def _metrics(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls._metrics.fget(self)
-
-    @property
-    def model_field_mapping(self):
-        plugin_cls = get_collection_plugin(CollectPluginTypes.CLOUD, self.model_id)
-        return plugin_cls.model_field_mapping.fget(self)
 
     @staticmethod
     def set_instance_inst_name(data, *args, **kwargs):
@@ -97,35 +84,9 @@ class HwCloudCollectMetrics(CollectBase):
             }
         ]
 
-    def format_data(self, data):
-        for index_data in data["result"]:
-            metric_name = index_data["metric"]["__name__"]
-            value = index_data["value"]
-            _time, value = value[0], value[1]
-            if not self.timestamp_gt:
-                if timestamp_gt_one_day_ago(_time):
-                    break
-                else:
-                    self.timestamp_gt = True
-            if index_data["metric"].get("collect_status", "failed") == "failed":
-                continue
-            index_dict = dict(
-                index_key=metric_name,
-                index_value=value,
-                **index_data["metric"],
-            )
-            self.collection_metrics_dict[metric_name].append(index_dict)
-
-    def _order_index(self, metric_key):
-        model_id = metric_key.split("_info_gauge")[0]
-        return self.MODEL_ORDER.index(model_id) if model_id in self.MODEL_ORDER else 99
-
     def format_metrics(self):
-        ordered = sorted(self.collection_metrics_dict.items(), key=lambda kv: self._order_index(kv[0]))
-        for metric_key, metrics in ordered:
+        for model_id, metrics, mapping in self._ordered_models():
             result = []
-            model_id = metric_key.split("_info_gauge")[0]
-            mapping = self.model_field_mapping.get(model_id, {})
             for index_data in metrics:
                 if index_data.get("cmdb_collect_error"):
                     self.snapshot_complete = False

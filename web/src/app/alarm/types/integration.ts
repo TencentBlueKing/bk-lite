@@ -1,3 +1,19 @@
+import type { EventCoreFields } from './alarms';
+import type { AlertSourceIntegrationGuide as BaseIntegrationGuide } from './integration-guide';
+
+export type {
+  K8sDownloadFile,
+  K8sMeta,
+  K8sRenderParams,
+  IntegrationGuideStepItem,
+  IntegrationGuideSetupStep,
+  IntegrationGuideParameterMappingItem,
+  IntegrationGuideVerificationCheck,
+  IntegrationGuideVerification,
+  IntegrationGuideFieldMappingItem,
+  IntegrationGuideTroubleshootingItem,
+} from './integration-guide';
+
 interface Config {
   url?: string;
   params?: Record<string, unknown>;
@@ -10,37 +26,9 @@ interface Config {
   event_fields_desc_mapping?: Record<string, string>;
 }
 
-export interface K8sDownloadFile {
-  key: string;
-  file_name: string;
-  display_name: string;
-}
-
-export interface K8sMeta {
-  source_id: string;
-  name: string;
-  description: string;
-  receiver_url: string;
-  method: string;
-  headers: Record<string, string>;
-  push_source_id_default: string;
-  push_source_id_configurable: boolean;
-  image_reference: string;
-  download_files: K8sDownloadFile[];
-  notes: string[];
-}
-
 export interface K8sCloudRegion {
   id: number;
   name: string;
-}
-
-export interface K8sRenderParams {
-  cloud_region_id?: number;
-  cluster_name: string;
-  push_source_id?: string;
-  team_id?: string;
-  insecure_skip_verify?: boolean;
 }
 
 export interface SnmpTrapNodeItem {
@@ -52,54 +40,6 @@ export interface SnmpTrapNodeItem {
 
 export interface SnmpTrapNodeListResponse {
   nodes?: SnmpTrapNodeItem[];
-}
-
-export interface IntegrationGuideStepItem {
-  title?: string;
-  description?: string;
-  content?: string;
-}
-
-export interface IntegrationGuideSetupStep {
-  title?: string;
-  items?: string[];
-}
-
-export interface IntegrationGuideParameterMappingItem {
-  parameter?: string;
-  name?: string;
-  target_field?: string;
-  field?: string;
-  value?: string;
-  description?: string;
-  required?: boolean;
-}
-
-export interface IntegrationGuideVerificationCheck {
-  title?: string;
-  summary?: string;
-  expected_results?: string[];
-  steps?: string[];
-}
-
-export interface IntegrationGuideVerification {
-  curl_check?: IntegrationGuideVerificationCheck;
-  problem_check?: IntegrationGuideVerificationCheck;
-  recovery_check?: IntegrationGuideVerificationCheck;
-}
-
-export interface IntegrationGuideFieldMappingItem {
-  bk_lite_field?: string;
-  zabbix_field?: string;
-  upstream_source?: string;
-}
-
-export interface IntegrationGuideTroubleshootingItem {
-  symptom?: string;
-  cause?: string;
-  action?: string;
-  possible_causes?: string[];
-  resolutions?: string[];
 }
 
 export interface CloudFieldLanding {
@@ -136,13 +76,8 @@ export interface CloudGuideBaseInfo {
   description?: string;
 }
 
-export interface AlertSourceIntegrationGuide {
-  source_type: string;
-  source_id: string;
-  webhook_url?: string;
+export interface AlertSourceIntegrationGuide extends BaseIntegrationGuide {
   webhook_url_with_secret?: string;
-  headers?: Record<string, string>;
-  description?: string;
   examples?: { CURL?: string; Python?: string };
   field_landing?: CloudFieldLanding[];
   field_mapping?: CloudFieldMappingRow[];
@@ -158,16 +93,6 @@ export interface AlertSourceIntegrationGuide {
     resource: string;
     stateless?: boolean;
   }>;
-  media_type_parameters?: string[];
-  setup_steps?: IntegrationGuideSetupStep[];
-  parameter_guidance?: IntegrationGuideParameterMappingItem[];
-  parameter_mapping?: IntegrationGuideParameterMappingItem[];
-  field_mappings?: IntegrationGuideFieldMappingItem[];
-  script_template?: string;
-  steps?: Array<string | IntegrationGuideStepItem>;
-  verification?: IntegrationGuideVerification | Array<string | IntegrationGuideStepItem>;
-  troubleshooting?: IntegrationGuideTroubleshootingItem[] | Array<string | IntegrationGuideStepItem>;
-  key_reminders?: string[];
 }
 
 export interface SourceItem {
@@ -213,32 +138,10 @@ export interface RawEventData {
     resource_type: string;
 }
 
-export interface EventTableItem {
-    id: number;
-    start_time: string;
-    end_time: string;
-    source_name: string;
+export interface EventTableItem extends EventCoreFields {
     push_source_id?: string;
     raw_data: RawEventData;
-    enrichment?: Record<string, unknown>;
-    received_at: string;
-    title: string;
-    description: string;
-    level: string;
-    action: string;
-    rule_id: number | null;
-    event_id: string;
-    external_id: string;
-    item: string;
-    resource_id: string;
-    resource_type: string;
-    resource_name: string;
-    monitor_id?: string | null;
-    cmdb_id?: string | null;
-    status: string;
     assignee: string[];
-    value: number;
-    source: number;
 }
 
 export interface TeamSecretItem {

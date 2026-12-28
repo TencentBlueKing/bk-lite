@@ -1,6 +1,8 @@
 'use client';
 
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useSearchParams } from 'next/navigation';
 import {
   Alert,
@@ -26,25 +28,11 @@ import { isConfigFileSupportedModel, isNetworkConfigFileModel } from '@/app/cmdb
 import { useTranslation } from '@/utils/i18n';
 import { StatusToneBadge, type StatusTone } from '@/app/cmdb/utils/statusTone';
 import ContentDrawer from './components/contentDrawer';
+import { formatDateTime } from './formatDateTime';
 import CompareDrawer from './components/compareDrawer';
 import ManualUploadDrawer from './components/manualUploadDrawer';
 
 const { Text } = Typography;
-
-const formatDateTime = (value: string) => {
-  if (!value) return '--';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return new Intl.DateTimeFormat('zh-CN', {
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  }).format(date);
-};
 
 const ConfigFilesPage = () => {
   const searchParams = useSearchParams();
@@ -176,14 +164,13 @@ const ConfigFilesPage = () => {
     }
   };
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!compareDrawerOpen || !leftCompareVersionId) {
       setLeftCompareContent('');
       setRightCompareContent('');
       return;
     }
 
-    let mounted = true;
     const fetchCompareContent = async () => {
       try {
         setCompareLoading(true);
@@ -191,20 +178,17 @@ const ConfigFilesPage = () => {
         const rightData = rightCompareVersionId
           ? await getConfigFileContent(rightCompareVersionId, 'utf-8')
           : null;
-        if (!mounted) return;
+        if (!isCurrent()) return;
         setLeftCompareContent(leftData?.content || '');
         setRightCompareContent(rightData?.content || '');
       } finally {
-        if (mounted) {
+        if (isCurrent()) {
           setCompareLoading(false);
         }
       }
     };
 
     void fetchCompareContent();
-    return () => {
-      mounted = false;
-    };
   }, [compareDrawerOpen, getConfigFileContent, leftCompareVersionId, rightCompareVersionId]);
 
   const handleDeleteVersion = async (version: ConfigFileVersion) => {
@@ -265,39 +249,27 @@ const ConfigFilesPage = () => {
     const loading = expandedVersionsLoading[record.file_path] || false;
 
     const versionColumns: ColumnsType<ConfigFileVersion> = [
-      {
-        title: t('ConfigFile.versionNumber'),
-        dataIndex: 'version',
-        key: 'version',
+      recordColumn('version', t('ConfigFile.versionNumber'), {
         render: (value: string) => (
           <Text className="font-mono text-[13px]">{value}</Text>
         ),
-      },
-      {
-        title: t('ConfigFile.status'),
-        dataIndex: 'status',
-        key: 'status',
+      }),
+      recordColumn('status', t('ConfigFile.status'), {
         width: '16%',
         render: (value: string) => versionStatusTag(value),
-      },
-      {
-        title: t('ConfigFile.fileSize'),
-        dataIndex: 'file_size',
-        key: 'file_size',
+      }),
+      recordColumn('file_size', t('ConfigFile.fileSize'), {
         render: (value: number) => {
           if (!value) return '--';
           if (value < 1024) return `${value} B`;
           if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
           return `${(value / 1024 / 1024).toFixed(1)} MB`;
         },
-      },
-      {
-        title: t('ConfigFile.collectTime'),
-        dataIndex: 'created_at',
-        key: 'created_at',
+      }),
+      recordColumn('created_at', t('ConfigFile.collectTime'), {
         width: '22%',
         render: (value: string) => formatDateTime(value),
-      },
+      }),
       {
         title: t('ConfigFile.actions'),
         key: 'actions',
@@ -373,32 +345,23 @@ const ConfigFilesPage = () => {
   };
 
   const columns: ColumnsType<ConfigFileItem> = [
-    {
-      title: t('ConfigFile.name'),
-      dataIndex: 'file_name',
-      key: 'file_name',
+    recordColumn('file_name', t('ConfigFile.name'), {
       width: 160,
       render: (_, record) => (
         <div className="font-medium text-[14px] text-[var(--color-text-primary)]">
           {record.file_name}
         </div>
       ),
-    },
-    {
-      title: t('ConfigFile.latestVersion'),
-      dataIndex: 'latest_version',
-      key: 'latest_version',
+    }),
+    recordColumn('latest_version', t('ConfigFile.latestVersion'), {
       width: 160,
       render: (value) => (
         <Text className="font-mono text-[13px] text-[var(--color-text-primary)]">
           {value}
         </Text>
       ),
-    },
-    {
-      title: t('ConfigFile.collectPath'),
-      dataIndex: 'file_path',
-      key: 'file_path',
+    }),
+    recordColumn('file_path', t('ConfigFile.collectPath'), {
       width: 200,
       ellipsis: { showTitle: false },
       render: (value) => (
@@ -406,7 +369,7 @@ const ConfigFilesPage = () => {
           {value}
         </Typography.Text>
       ),
-    },
+    }),
     {
       title: t('ConfigFile.source'),
       dataIndex: 'collect_task_id',
@@ -419,13 +382,10 @@ const ConfigFilesPage = () => {
           <StatusToneBadge tone="neutral" label={t('ConfigFile.sourceManual')} />
         ),
     },
-    {
-      title: t('ConfigFile.latestTime'),
-      dataIndex: 'latest_created_at',
-      key: 'latest_created_at',
+    recordColumn('latest_created_at', t('ConfigFile.latestTime'), {
       width: 180,
       render: (value) => formatDateTime(value),
-    },
+    }),
     {
       title: t('ConfigFile.actions'),
       key: 'actions',

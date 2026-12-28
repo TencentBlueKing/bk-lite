@@ -398,19 +398,17 @@ class TestChatServiceUnit:
 
         with patch("apps.opspilot.services.skill_channel_chat_service.stream_agui_chat") as mock_stream:
             mock_stream.return_value = StreamingHttpResponse(gen(), content_type="text/event-stream")
-            with patch(
-                "apps.opspilot.services.skill_channel_chat_service.capture_caller_identity",
-                return_value={"username": "stream_u"},
-            ):
-                resp = chat_svc.stream_skill_channel_chat(
-                    channel=ch,
-                    user_message="hi",
-                    request=request,
-                    external_user_id="u@domain.com",
-                    session_id="sess-stream",
-                )
-                assert resp["Content-Type"].startswith("text/event-stream")
-                mock_stream.assert_called_once()
+            request.COOKIES["current_team"] = "1"
+            resp = chat_svc.stream_skill_channel_chat(
+                channel=ch,
+                user_message="hi",
+                request=request,
+                external_user_id="u@domain.com",
+                session_id="sess-stream",
+            )
+            assert resp["Content-Type"].startswith("text/event-stream")
+            mock_stream.assert_called_once()
+            assert mock_stream.call_args.args[0]["caller_identity"]["team_id"] == 1
         assert SkillConversation.objects.filter(session_id="sess-stream").exists()
         assert SkillConversationMessage.objects.filter(role="user", content="hi").exists()
 
@@ -524,6 +522,22 @@ class TestChatServiceUnit:
         note_only = chat_svc.serialize_skill_session_messages(conversation, from_message_id=linked.id)
         assert [row["id"] for row in note_only] == [linked.id]
         assert "后台回写的新终态" in note_only[0]["conversation_content"]
+
+    def test_history_media_keeps_event_boundaries_with_empty_deltas(self, monkeypatch):
+        locator = "wiki/media/1/pages/" + "a" * 64 + ".png"
+        prefix = "/api/proxy/opspilot/wiki_mgmt/media/?locator="
+        monkeypatch.setattr(chat_svc, "history_media_proxy_url", lambda path: f"/fresh/{path}")
+
+        def chunk(value):
+            return {"type": "TEXT_MESSAGE_CONTENT", "delta": value}
+
+        tool = {"type": "TOOL_CALL_RESULT", "content": prefix + locator}
+        events = [chunk("开头 "), chunk(""), chunk(prefix), tool, chunk(locator), chunk(""), chunk(" "), chunk(prefix + locator), chunk("")]
+
+        result = chat_svc.refresh_history_message_media(json.dumps(events, ensure_ascii=False))
+
+        fresh = f"/fresh/{locator}"
+        assert json.loads(result) == [chunk("开头 "), chunk(""), chunk(fresh), tool, chunk(""), chunk(""), chunk(" "), chunk(fresh), chunk("")]
 
     def test_agui_persist_helpers_and_history_uses_visible_text(self):
         events = [
@@ -652,7 +666,7 @@ class TestViewsAndTask:
         req2.user = user
         assert opspilot_views.execute_skill_channel_chat(req2, ch.id)["Content-Type"].startswith("text/event-stream")
 
-        with patch("apps.opspilot.views.stream_skill_channel_chat") as mock_stream:
+        with patch("apps.opspilot.views.skill_channel.stream_skill_channel_chat") as mock_stream:
             mock_stream.return_value = StreamingHttpResponse(iter([b"data: ok\n\n"]), content_type="text/event-stream")
             req3 = factory.post("/", {"message": "hi", "session_id": "s"}, format="json")
             req3.user = user

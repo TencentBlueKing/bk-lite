@@ -1,3 +1,5 @@
+import { listNodeHostedCollectors } from '@/app/module-link/nodeCollectors';
+
 export interface CollectorConfigRef {
   collector_id?: string;
   configuration_id?: string | number | Array<string | number> | null;
@@ -58,12 +60,6 @@ export const EXECUTOR_TYPE_TAG = 'executor';
 
 const EXECUTOR_COLLECTOR_ID_PREFIXES = ['natsexecutor_', 'ansibleexecutor_'];
 const EXECUTOR_COLLECTOR_NAMES = ['NATS-Executor', 'Ansible-Executor'];
-
-export function asCollectorStatusList(
-  collectors: unknown
-): Array<Record<string, any>> {
-  return Array.isArray(collectors) ? collectors : [];
-}
 
 export function asCollectorCatalogList<T = Record<string, any>>(
   data: unknown
@@ -134,29 +130,6 @@ export function isExecutorCollector(collector: {
   }
   const name = String(collector.name || collector.collector_name || '');
   return EXECUTOR_COLLECTOR_NAMES.includes(name);
-}
-
-export function mergeNodeCollectorStatuses(
-  collectors: unknown,
-  collectorsInstall: unknown
-): Array<Record<string, any>> {
-  const running = asCollectorStatusList(collectors);
-  const installed = asCollectorStatusList(collectorsInstall);
-  const collectorIds = new Set(running.map((item) => item.collector_id));
-  return [
-    ...running,
-    ...installed.filter((item) => !collectorIds.has(item.collector_id))
-  ];
-}
-
-export function listNodeHostedCollectors(record?: {
-  status?: { collectors?: unknown; collectors_install?: unknown };
-  [key: string]: any;
-} | null): Array<Record<string, any>> {
-  return mergeNodeCollectorStatuses(
-    record?.status?.collectors,
-    record?.status?.collectors_install
-  );
 }
 
 export const HOSTED_COMPONENT_MENU = [

@@ -124,11 +124,12 @@ const formatCountRate = (value: number): { value: string; unit: string } => {
   return { value: `${scaled.value}${scaled.unit}`, unit: '/s' };
 };
 
-export const formatMetricValue = (value: number, unit: MetricUnit): { value: string; unit: string } => {
+export const formatMetricValue = (value: number, unit: MetricUnit | 'tpm'): { value: string; unit: string } => {
   if (!Number.isFinite(value)) {
     return { value: '--', unit: '' };
   }
 
+  if (unit === 'tpm') return { value: formatScaledValue(value), unit };
   if (unit === 'percent') return { value: value.toFixed(1), unit: '%' };
   if (unit === 'percentunit') {
     return { value: (value * 100).toFixed(1), unit: '%' };

@@ -10,7 +10,10 @@ CMDB/配置平台 这类同一对象被重复生成页面或图谱节点。
 
 import re
 import unicodedata
+from collections import defaultdict
 from contextlib import contextmanager
+from functools import cached_property
+from itertools import chain
 
 MAX_TITLE_LENGTH = 255
 _COMPACT_TITLE_SEPARATORS = frozenset("-_./" + chr(92) + "（）()【】[]《》<>:：")
@@ -116,29 +119,50 @@ def iter_generation_rule_aliases(rules):
 def title_alias_map(kb):
     aliases = dict(COMMON_TITLE_ALIASES)
 
-    def add_alias(alias, canonical):
+    for alias, canonical in iter_generation_rule_aliases(getattr(kb, "generation_rules", {}) or {}):
         alias = normalize_display_title(alias)
         canonical = normalize_display_title(canonical)
-        if not alias or not canonical:
-            return
-        aliases[compact_title_key(alias)] = canonical
-        aliases[compact_title_key(canonical)] = canonical
-
-    for alias, canonical in iter_generation_rule_aliases(getattr(kb, "generation_rules", {}) or {}):
-        add_alias(alias, canonical)
+        if alias and canonical:
+            aliases[compact_title_key(alias)] = canonical
+            aliases[compact_title_key(canonical)] = canonical
     return aliases
 
 
+class TitleResolver:
+    """仅在同一知识库的一次批量读取中复用正反向别名表。"""
+
+    def __init__(self, kb):
+        self.kb = kb
+
+    @cached_property
+    def _aliases(self):
+        return title_alias_map(self.kb)
+
+    @cached_property
+    def _terms(self):
+        terms = defaultdict(list)
+        rules = getattr(self.kb, "generation_rules", {}) or {}
+        for alias, canonical in chain(COMMON_TITLE_ALIASES.items(), iter_generation_rule_aliases(rules)):
+            terms[compact_title_key(canonical)].append(alias)
+        return terms
+
+    def canonical(self, title):
+        title = normalize_display_title(title)
+        for variant in title_variants(title):
+            canonical = self._aliases.get(compact_title_key(variant))
+            if canonical:
+                return canonical
+        return title
+
+    def terms(self, title):
+        key = compact_title_key(self.canonical(title))
+        terms = set(title_variants(title))
+        terms.update(self._terms.get(key, ()))
+        return [term for term in terms if term]
+
+
 def canonical_title(kb, title):
-    title = normalize_display_title(title)
-    if not title:
-        return ""
-    aliases = title_alias_map(kb)
-    for variant in title_variants(title):
-        canonical = aliases.get(compact_title_key(variant))
-        if canonical:
-            return canonical
-    return title
+    return TitleResolver(kb).canonical(title)
 
 
 def find_title_conflict(*, knowledge_base_id, title, exclude_page_id=None):
@@ -200,15 +224,7 @@ def locked_unique_title(*, knowledge_base, title, exclude_page_id=None):
 
 
 def title_alias_terms_for_enrichment(kb, title):
-    canonical_key = compact_title_key(canonical_title(kb, title))
-    terms = set(title_variants(title))
-    for alias, canonical in COMMON_TITLE_ALIASES.items():
-        if compact_title_key(canonical) == canonical_key:
-            terms.add(alias)
-    for alias, canonical in iter_generation_rule_aliases(getattr(kb, "generation_rules", {}) or {}):
-        if compact_title_key(canonical) == canonical_key:
-            terms.add(alias)
-    return [term for term in terms if term]
+    return TitleResolver(kb).terms(title)
 
 
 def heading_from_markdown(body):

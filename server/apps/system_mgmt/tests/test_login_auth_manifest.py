@@ -1,4 +1,5 @@
 from apps.system_mgmt.providers.builtin.ad import PROVIDER_MANIFEST as AD_PROVIDER_MANIFEST
+from apps.system_mgmt.providers.builtin.blueking import PROVIDER_MANIFEST as BLUEKING_PROVIDER_MANIFEST
 from apps.system_mgmt.providers.builtin.feishu import PROVIDER_MANIFEST as FEISHU_PROVIDER_MANIFEST
 from apps.system_mgmt.providers.builtin.wechat import PROVIDER_MANIFEST as WECHAT_PROVIDER_MANIFEST
 from apps.system_mgmt.providers.builtin.wecom import PROVIDER_MANIFEST as WECOM_PROVIDER_MANIFEST
@@ -194,3 +195,23 @@ def test_wecom_credential_fields_carry_placeholders_or_help_text():
     assert fields["corp_secret"].placeholder == "Leave blank if unchanged"
     assert fields["agent_id"].placeholder == "1000002"
     assert fields["agent_id"].help_text == "WeCom Admin → App Management → Self-built App → AgentId"
+
+
+def test_login_mapping_fields_are_independent_and_in_original_display_order():
+    expected = ["display_name", "icon", "description", "external_field", "platform_field", "unmatched_user_action"]
+    manifests = (AD_PROVIDER_MANIFEST, BLUEKING_PROVIDER_MANIFEST, FEISHU_PROVIDER_MANIFEST, WECHAT_PROVIDER_MANIFEST, WECOM_PROVIDER_MANIFEST)
+    mappings = []
+    for manifest in manifests:
+        (group,) = manifest.business_templates["login_auth_form"].groups
+        mappings.append(group)
+        extra = ["default_group_name"] if manifest.key in ("ad", "feishu", "wechat") else []
+        assert [field.key for field in group.fields] == expected + extra
+        assert [field.key for field in group.fields if field.required] == [
+            "display_name",
+            "external_field",
+            "platform_field",
+            "unmatched_user_action",
+        ]
+
+    for fields in zip(*(group.fields for group in mappings)):
+        assert len({id(field) for field in fields}) == len(manifests)

@@ -1,98 +1,164 @@
 [
   {
+    "component": "account-association-field",
+    "directApps": [
+      "opspilot",
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "opspilot",
+      "system-manager"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
     "component": "ai-page-context",
     "directApps": [
       "(core)",
+      "alarm",
+      "apm",
+      "log",
       "monitor",
       "ops-analysis"
     ],
     "transitiveApps": [
       "(core)",
+      "alarm",
+      "apm",
+      "log",
       "monitor",
       "ops-analysis"
     ],
-    "stories": [],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 6 apps"
+  },
+  {
+    "component": "ai-tool-results",
+    "directApps": [
+      "(core)",
+      "ops-analysis"
+    ],
+    "transitiveApps": [
+      "(core)",
+      "ops-analysis"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
+    "component": "alert-event-timeline",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
+    "component": "alert-handler-actions",
+    "directApps": [
+      "apm",
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "apm",
+      "log",
+      "monitor"
+    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
     "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "app-view-fullscreen",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "ops-analysis-view-toolbar-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用应用视图全屏容器",
-    "activeStories": [
-      "ops-analysis-view-toolbar-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "auth-secret-field",
     "directApps": [
-      "monitor",
-      "node-manager"
+      "(core)",
+      "alarm",
+      "ops-analysis"
     ],
     "transitiveApps": [
-      "monitor",
-      "node-manager"
-    ],
-    "stories": [
-      "integration-auth.fixtures.ts",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
+      "(core)",
+      "alarm",
+      "ops-analysis"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "auto-association-match-pair-group",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "cmdb-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用字段匹配对编辑控件",
-    "activeStories": [
-      "cmdb-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "auto-fit-metric-value",
     "directApps": [
       "log",
-      "monitor",
       "ops-analysis"
     ],
     "transitiveApps": [
       "alarm",
       "apm",
       "log",
-      "monitor",
       "ops-analysis",
       "opspilot",
       "patch-manager",
       "workflow"
     ],
-    "stories": [
-      "data-display-family.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 7 apps"
+  },
+  {
+    "component": "card-grid-skeleton",
+    "directApps": [
+      "alarm",
+      "apm",
+      "cmdb",
+      "log",
+      "mlops",
+      "monitor",
+      "node-manager",
+      "opspilot",
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "alarm",
+      "apm",
+      "cmdb",
+      "log",
+      "mlops",
+      "monitor",
+      "node-manager",
+      "opspilot",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 8 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 9 apps"
+  },
+  {
+    "component": "catalog-scope-segmented",
+    "directApps": [
+      "apm",
+      "log",
+      "monitor",
+      "node-manager"
+    ],
+    "transitiveApps": [
+      "apm",
+      "log",
+      "monitor",
+      "node-manager"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "chart-axis-tick-label",
@@ -102,15 +168,9 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表坐标轴刻度标签",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表坐标轴刻度标签"
   },
   {
     "component": "chart-dimension-filter",
@@ -118,15 +178,9 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表维度筛选交互",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表维度筛选交互"
   },
   {
     "component": "chart-dimension-table",
@@ -134,15 +188,9 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表维度数据表格",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表维度数据表格"
   },
   {
     "component": "chart-drag-selection",
@@ -150,15 +198,9 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表拖拽框选交互",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表拖拽框选交互"
   },
   {
     "component": "chart-empty-state",
@@ -177,22 +219,9 @@
       "monitor",
       "ops-analysis"
     ],
-    "stories": [
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "events-family.stories.tsx",
-      "knowledge-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 6 apps",
-    "activeStories": [
-      "apm-events-pages.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "events-family.stories.tsx",
-      "knowledge-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 6 apps"
   },
   {
     "component": "chart-legend",
@@ -204,29 +233,9 @@
       "log",
       "ops-analysis"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "chart-renderer-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表渲染容器与状态边界",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "chart-series-tooltip",
@@ -236,40 +245,33 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx",
-      "events-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表序列提示卡",
-    "activeStories": [
-      "apm-events-pages.stories.tsx",
-      "charts-family.stories.tsx",
-      "events-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表序列提示卡"
   },
   {
     "component": "chart-snapshot",
     "directApps": [
+      "apm",
       "monitor",
       "ops-analysis"
     ],
     "transitiveApps": [
       "(core)",
+      "alarm",
+      "apm",
+      "log",
       "monitor",
       "ops-analysis"
     ],
-    "stories": [],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps"
+    "reason": "consumed transitively by 6 apps"
   },
   {
     "component": "chart-surface",
     "directApps": [
       "log",
-      "monitor",
       "ops-analysis"
     ],
     "transitiveApps": [
@@ -278,15 +280,9 @@
       "monitor",
       "ops-analysis"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "chart-with-dimension-panel",
@@ -296,15 +292,9 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用图表与维度面板组合展示",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用图表与维度面板组合展示"
   },
   {
     "component": "chart-with-sidebar-legend",
@@ -316,75 +306,43 @@
       "log",
       "ops-analysis"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "code-editor",
     "directApps": [
       "log",
       "monitor",
-      "ops-analysis"
+      "ops-analysis",
+      "workflow"
     ],
     "transitiveApps": [
       "log",
       "monitor",
-      "ops-analysis"
-    ],
-    "stories": [
-      "code-editor.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx"
+      "ops-analysis",
+      "workflow"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "code-editor.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "code-snippet",
     "directApps": [
-      "alarm",
-      "cmdb",
-      "monitor",
       "node-manager",
-      "ops-analysis"
+      "ops-analysis",
+      "system-manager"
     ],
     "transitiveApps": [
-      "alarm",
-      "cmdb",
-      "monitor",
       "node-manager",
-      "ops-analysis"
-    ],
-    "stories": [
-      "content-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx"
+      "ops-analysis",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "collapse",
@@ -400,17 +358,51 @@
       "log",
       "monitor"
     ],
-    "stories": [
-      "collapse.stories.tsx",
-      "content-family.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 4 apps"
+  },
+  {
+    "component": "collection-batch-edit",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "design-compare/opspilot-page-effects.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
+    "component": "collection-excel",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
+    "component": "collection-rows",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "compact-empty-state",
@@ -442,25 +434,9 @@
       "patch-manager",
       "system-manager"
     ],
-    "stories": [
-      "cmdb-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "navigation-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 12 apps",
-    "activeStories": [
-      "cmdb-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "navigation-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 12 apps"
   },
   {
     "component": "content-drawer",
@@ -470,114 +446,51 @@
     "transitiveApps": [
       "(core)",
       "alarm",
-      "cmdb",
-      "job",
       "system-manager"
-    ],
-    "stories": [
-      "content-draw.stories.tsx",
-      "content-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "system-manager-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "content-form-drawer",
     "directApps": [
       "(core)",
-      "alarm",
-      "cmdb",
-      "job"
+      "alarm"
     ],
     "transitiveApps": [
       "(core)",
-      "alarm",
-      "cmdb",
-      "job"
-    ],
-    "stories": [
-      "feedback-family.stories.tsx"
+      "alarm"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "copyable-detail-list",
-    "directApps": [],
-    "transitiveApps": [
-      "alarm",
-      "cmdb",
-      "job"
-    ],
-    "stories": [
-      "alarm-integration-guides-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "alarm-integration-guides-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "credential-picker",
     "directApps": [
+      "cmdb",
+      "job",
+      "monitor",
+      "opspilot",
       "system-manager"
     ],
     "transitiveApps": [
+      "cmdb",
+      "job",
+      "monitor",
+      "opspilot",
       "system-manager"
     ],
-    "stories": [
-      "credential-picker.stories.tsx"
-    ],
     "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 跨模块凭据选用与快捷新建原语，业务页按 category/type 嵌入",
-    "activeStories": [
-      "credential-picker.stories.tsx"
-    ]
-  },
-  {
-    "component": "custom-cascader",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "collapse.stories.tsx",
-      "custom-cascader.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用级联选择输入控件",
-    "activeStories": [
-      "collapse.stories.tsx"
-    ]
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 5 apps"
   },
   {
     "component": "custom-table",
     "directApps": [
       "alarm",
+      "apm",
       "cmdb",
       "job",
       "log",
@@ -587,11 +500,13 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
     "transitiveApps": [
       "alarm",
+      "apm",
       "cmdb",
       "job",
       "log",
@@ -601,139 +516,13 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "charts-family.stories.tsx",
-      "custom-table.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 12 apps",
-    "activeStories": [
-      "charts-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "dashboard-workspace-header",
-    "directApps": [
-      "monitor"
-    ],
-    "transitiveApps": [
-      "monitor"
-    ],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用仪表盘工作区标题与操作区骨架",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "detail-intro",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "content-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用详情页说明区布局",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "detail-layout-shell",
-    "directApps": [
-      "monitor"
-    ],
-    "transitiveApps": [
-      "monitor"
-    ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用详情页主侧栏布局骨架",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "detail-list-drawer-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "content-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用列表详情抽屉骨架",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "detail-list-panel",
-    "directApps": [
-      "alarm",
-      "cmdb",
-      "job"
-    ],
-    "transitiveApps": [
-      "alarm",
-      "cmdb",
-      "job"
-    ],
-    "stories": [
-      "alarm-integration-guides-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "alarm-integration-guides-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "system-manager-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 14 apps"
   },
   {
     "component": "dual-selector",
@@ -745,15 +534,9 @@
       "patch-manager",
       "workflow"
     ],
-    "stories": [
-      "dual-selector.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "dual-selector.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "dynamic-form",
@@ -762,46 +545,26 @@
       "system-manager"
     ],
     "transitiveApps": [
-      "monitor",
-      "node-manager",
       "opspilot",
       "system-manager"
     ],
-    "stories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "integration-auth.fixtures.ts",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "echarts-tooltip-card",
     "directApps": [
       "log",
-      "monitor",
       "ops-analysis"
     ],
     "transitiveApps": [
       "log",
-      "monitor",
       "ops-analysis"
-    ],
-    "stories": [
-      "charts-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps"
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "ellipsis-with-tooltip",
@@ -832,45 +595,27 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "charts-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-table.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "ellipsis-with-tooltip.stories.tsx",
-      "integration-auth.fixtures.ts",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "navigation-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "security-family.stories.tsx",
-      "selection-family.stories.tsx",
-      "top-section.stories.tsx",
-      "user-avatar.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 14 apps"
+  },
+  {
+    "component": "empty-model-visibility-toggle",
+    "directApps": [
+      "cmdb",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "cmdb",
+      "monitor"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 13 apps",
-    "activeStories": [
-      "charts-family.stories.tsx",
-      "content-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "navigation-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "security-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "entity-list",
@@ -878,28 +623,17 @@
       "mlops",
       "node-manager",
       "opspilot",
-      "system-manager",
-      "workflow"
+      "system-manager"
     ],
     "transitiveApps": [
       "mlops",
       "node-manager",
       "opspilot",
-      "system-manager",
-      "workflow"
-    ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "entity-list.stories.tsx"
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "design-compare/opspilot-page-effects.tsx",
-      "entity-list.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "execution-status-badge",
@@ -913,17 +647,9 @@
       "job",
       "mlops"
     ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "field-guide-tip",
@@ -937,96 +663,82 @@
       "log",
       "monitor"
     ],
-    "stories": [
-      "integration-onboarding-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "integration-onboarding-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "filter-toolbar",
     "directApps": [
       "apm",
       "patch-manager",
-      "workflow"
+      "system-manager"
     ],
     "transitiveApps": [
       "apm",
       "patch-manager",
-      "workflow"
-    ],
-    "stories": [
-      "apm-design-contract.stories.tsx",
-      "events-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "toolbar-family.stories.tsx"
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "apm-design-contract.stories.tsx",
-      "events-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "form-feedback-footer",
     "directApps": [
+      "log",
+      "monitor",
+      "node-manager",
       "system-manager"
     ],
     "transitiveApps": [
       "(core)",
       "alarm",
-      "cmdb",
       "job",
-      "mlops",
+      "log",
       "monitor",
       "node-manager",
       "ops-analysis",
-      "opspilot",
+      "patch-manager",
       "system-manager"
-    ],
-    "stories": [
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "security-family.stories.tsx",
-      "security-password.fixtures.tsx",
-      "system-manager-user-org-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 10 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 9 apps"
   },
   {
     "component": "form-setting-row",
     "directApps": [
-      "log",
-      "monitor"
+      "log"
     ],
     "transitiveApps": [
-      "log",
-      "monitor"
+      "log"
     ],
-    "stories": [
-      "integration-onboarding-family.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-primitive",
+    "reason": "primitive allowlist: 将无业务语义的表单控件与说明文本并排编排"
+  },
+  {
+    "component": "grid-entity-card",
+    "directApps": [
+      "alarm",
+      "log",
+      "mlops",
+      "node-manager",
+      "opspilot",
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "alarm",
+      "log",
+      "mlops",
+      "node-manager",
+      "opspilot",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "integration-onboarding-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 6 apps"
   },
   {
     "component": "group-tree-select",
@@ -1042,7 +754,9 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
-      "system-manager"
+      "rum",
+      "system-manager",
+      "workflow"
     ],
     "transitiveApps": [
       "alarm",
@@ -1056,121 +770,44 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
-      "system-manager"
-    ],
-    "stories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "group-tree-select.stories.tsx",
-      "integration-auth.fixtures.ts",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
+      "rum",
+      "system-manager",
+      "workflow"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 12 apps",
-    "activeStories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "group-tree-select.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "guide-step-panel",
-    "directApps": [
-      "alarm"
-    ],
-    "transitiveApps": [
-      "alarm"
-    ],
-    "stories": [
-      "content-family.stories.tsx",
-      "log-family.stories.tsx",
-      "monitor-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用步骤引导面板骨架",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "log-family.stories.tsx",
-      "monitor-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "heat-map",
-    "directApps": [
-      "alarm",
-      "log"
-    ],
-    "transitiveApps": [
-      "alarm",
-      "log"
-    ],
-    "stories": [
-      "heat-map.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps"
-  },
-  {
-    "component": "horizontal-category-bar-chart",
-    "directApps": [
-      "log"
-    ],
-    "transitiveApps": [
-      "log"
-    ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用横向分类柱状图",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 14 apps"
   },
   {
     "component": "http-endpoint-display",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
+    "directApps": [
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用 HTTP 地址展示",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用 HTTP 地址展示"
   },
   {
     "component": "http-method-badge",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
+    "directApps": [
+      "system-manager"
+    ],
+    "transitiveApps": [
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用 HTTP 方法标签",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用 HTTP 方法标签"
   },
   {
     "component": "icon",
     "directApps": [
       "(core)",
       "alarm",
+      "apm",
       "cmdb",
       "log",
       "mlops",
@@ -1179,6 +816,7 @@
       "ops-analysis",
       "ops-console",
       "opspilot",
+      "rum",
       "system-manager",
       "workflow"
     ],
@@ -1188,6 +826,7 @@
       "alarm",
       "apm",
       "cmdb",
+      "job",
       "log",
       "mlops",
       "monitor",
@@ -1196,133 +835,28 @@
       "ops-console",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "design-compare/console-app-top-chrome-effect.tsx",
-      "design-compare/opspilot-after-system.tsx",
-      "design-compare/opspilot-card-variants.tsx",
-      "design-compare/opspilot-conversation.tsx",
-      "design-compare/opspilot-entity-shell.tsx",
-      "design-compare/opspilot-skill-settings-effect.tsx",
-      "entity-list.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "icon.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "notifications.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "selection-family.stories.tsx",
-      "sub-layout.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx",
-      "time-selector.stories.tsx",
-      "toolbar-family.stories.tsx",
-      "top-section.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 15 apps",
-    "activeStories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "apm-service-pages.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "content-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "design-compare/console-app-top-chrome-effect.tsx",
-      "design-compare/opspilot-after-system.tsx",
-      "design-compare/opspilot-card-variants.tsx",
-      "design-compare/opspilot-conversation.tsx",
-      "design-compare/opspilot-entity-shell.tsx",
-      "design-compare/opspilot-page-effects.tsx",
-      "design-compare/opspilot-skill-settings-effect.tsx",
-      "entity-list.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "notifications.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "selection-family.stories.tsx",
-      "sub-layout.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 17 apps"
   },
   {
     "component": "import-file-modal-shell",
     "directApps": [
       "job",
-      "monitor",
-      "opspilot"
+      "monitor"
     ],
     "transitiveApps": [
       "job",
       "monitor",
-      "opspilot"
-    ],
-    "stories": [
-      "forms-upload-family.stories.tsx"
+      "patch-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "forms-upload-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "integration-access-complete",
@@ -1334,21 +868,23 @@
       "log",
       "monitor"
     ],
-    "stories": [
-      "feedback-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "k8s-family.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
+  },
+  {
+    "component": "integration-instance-edit-modal",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "k8s-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "integration-k8s-configuration-shell",
@@ -1359,9 +895,6 @@
     "transitiveApps": [
       "log",
       "monitor"
-    ],
-    "stories": [
-      "k8s-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
@@ -1377,55 +910,25 @@
       "log",
       "monitor"
     ],
-    "stories": [
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "k8s-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
-    "component": "introduction",
+    "component": "k8s-tolerations",
     "directApps": [
-      "alarm",
-      "cmdb"
+      "cmdb",
+      "log",
+      "monitor"
     ],
     "transitiveApps": [
-      "alarm",
-      "cmdb"
-    ],
-    "stories": [
-      "content-family.stories.tsx",
-      "layout-family.stories.tsx"
+      "cmdb",
+      "log",
+      "monitor"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "content-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "system-manager-introduction-info.stories.tsx"
-    ]
-  },
-  {
-    "component": "introduction-table-workspace-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用介绍区与表格工作区组合布局",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "keyword-search",
@@ -1470,54 +973,41 @@
   {
     "component": "layout",
     "directApps": [
-      "cmdb",
       "patch-manager"
     ],
     "transitiveApps": [
+      "(root)",
       "cmdb",
+      "log",
+      "mlops",
       "monitor",
-      "patch-manager"
-    ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
+      "node-manager",
+      "ops-analysis",
+      "opspilot",
+      "patch-manager",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "apm-service-pages.stories.tsx",
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 10 apps"
   },
   {
-    "component": "management-table-shell",
+    "component": "list-page-header",
     "directApps": [
       "alarm",
-      "mlops",
-      "monitor",
+      "cmdb",
+      "opspilot",
       "system-manager"
     ],
     "transitiveApps": [
       "alarm",
-      "mlops",
-      "monitor",
+      "cmdb",
+      "opspilot",
       "system-manager"
-    ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "markdown",
@@ -1539,33 +1029,23 @@
       "ops-analysis",
       "opspilot"
     ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "markdown.stories.tsx",
-      "system-manager-user-profile.fixtures.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 7 apps"
+  },
+  {
+    "component": "model-icons",
+    "directApps": [
+      "cmdb",
+      "ops-analysis"
+    ],
+    "transitiveApps": [
+      "cmdb",
+      "ops-analysis"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 7 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "markdown.stories.tsx",
-      "system-manager-user-profile.fixtures.tsx"
-    ]
-  },
-  {
-    "component": "modal-action-footer",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "feedback-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用弹窗操作区布局",
-    "activeStories": [
-      "feedback-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "more-actions-dropdown",
@@ -1574,9 +1054,10 @@
       "apm",
       "cmdb",
       "log",
+      "mlops",
       "monitor",
+      "node-manager",
       "ops-analysis",
-      "opspilot",
       "system-manager"
     ],
     "transitiveApps": [
@@ -1584,20 +1065,16 @@
       "apm",
       "cmdb",
       "log",
+      "mlops",
       "monitor",
+      "node-manager",
       "ops-analysis",
       "opspilot",
       "system-manager"
     ],
-    "stories": [
-      "more-actions-dropdown.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 8 apps",
-    "activeStories": [
-      "more-actions-dropdown.stories.tsx"
-    ]
+    "reason": "consumed transitively by 10 apps"
   },
   {
     "component": "multi-cascade-panel",
@@ -1614,59 +1091,27 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
-      "system-manager"
-    ],
-    "stories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "group-tree-select.stories.tsx",
-      "integration-auth.fixtures.ts",
-      "multi-cascade-panel.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
+      "rum",
+      "system-manager",
+      "workflow"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 12 apps",
-    "activeStories": [
-      "data-entry-family.stories.tsx",
-      "dynamic-form.stories.tsx",
-      "group-tree-select.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 14 apps"
   },
   {
-    "component": "multi-file-upload-panel",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "forms-upload-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用多文件上传与队列展示控件",
-    "activeStories": [
-      "forms-upload-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "note-list-panel",
+    "component": "network-topology",
     "directApps": [
-      "alarm"
+      "cmdb",
+      "ops-analysis"
     ],
     "transitiveApps": [
-      "alarm"
-    ],
-    "stories": [
-      "content-family.stories.tsx"
+      "cmdb",
+      "ops-analysis"
     ],
     "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用说明项列表展示面板",
-    "activeStories": [
-      "content-family.stories.tsx"
-    ]
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "notifications",
@@ -1676,103 +1121,67 @@
     "transitiveApps": [
       "(core)"
     ],
-    "stories": [
-      "notifications.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用通知入口与消息反馈展示",
-    "activeStories": [
-      "notifications.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用通知入口与消息反馈展示"
   },
   {
     "component": "operate-drawer",
     "directApps": [
+      "job",
       "log",
       "monitor",
       "node-manager",
+      "ops-analysis",
       "patch-manager",
       "workflow"
     ],
     "transitiveApps": [
-      "alarm",
+      "job",
       "log",
       "monitor",
       "node-manager",
+      "ops-analysis",
       "patch-manager",
       "workflow"
     ],
-    "stories": [
-      "feedback-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 6 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 7 apps"
   },
   {
     "component": "operate-form-drawer",
     "directApps": [
-      "alarm",
-      "monitor"
+      "ops-analysis"
     ],
     "transitiveApps": [
-      "alarm",
-      "monitor"
-    ],
-    "stories": [
-      "feedback-family.stories.tsx"
+      "ops-analysis"
     ],
     "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx"
-    ]
+    "classification": "shared-primitive",
+    "reason": "primitive allowlist: 通用表单抽屉布局与操作区"
   },
   {
     "component": "operate-form-modal",
     "directApps": [
       "(core)",
       "alarm",
-      "cmdb",
       "job",
-      "mlops",
-      "monitor",
       "node-manager",
-      "ops-analysis",
       "system-manager"
     ],
     "transitiveApps": [
       "(core)",
       "alarm",
-      "cmdb",
       "job",
-      "mlops",
       "monitor",
       "node-manager",
-      "ops-analysis",
-      "opspilot",
+      "patch-manager",
       "system-manager"
-    ],
-    "stories": [
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "security-family.stories.tsx",
-      "security-password.fixtures.tsx",
-      "system-manager-user-org-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 10 apps",
-    "activeStories": [
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "security-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 7 apps"
   },
   {
     "component": "operate-modal",
@@ -1784,13 +1193,16 @@
       "mlops",
       "monitor",
       "node-manager",
+      "ops-analysis",
       "ops-console",
       "opspilot",
-      "system-manager"
+      "system-manager",
+      "workflow"
     ],
     "transitiveApps": [
       "(core)",
       "alarm",
+      "apm",
       "cmdb",
       "job",
       "log",
@@ -1801,178 +1213,25 @@
       "ops-console",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "charts-family.stories.tsx",
-      "credential-picker.stories.tsx",
-      "custom-table.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "operate-modal.stories.tsx",
-      "security-family.stories.tsx",
-      "security-password.fixtures.tsx",
-      "selection-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 14 apps",
-    "activeStories": [
-      "charts-family.stories.tsx",
-      "credential-picker.stories.tsx",
-      "data-display-family.stories.tsx",
-      "dual-selector.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "page-form-header-card",
-    "directApps": [
-      "job"
-    ],
-    "transitiveApps": [
-      "job"
-    ],
-    "stories": [
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用页面表单标题卡片",
-    "activeStories": [
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "page-form-workspace-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用页面表单工作区骨架",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 16 apps"
   },
   {
     "component": "page-header-shell",
-    "directApps": [
-      "ops-analysis"
-    ],
+    "directApps": [],
     "transitiveApps": [
-      "alarm",
-      "job",
       "log",
       "monitor",
-      "ops-analysis",
-      "opspilot",
       "system-manager"
-    ],
-    "stories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 7 apps",
-    "activeStories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "page-intro-header",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用页面介绍标题区",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "page-layout",
@@ -1982,17 +1241,9 @@
     "transitiveApps": [
       "system-manager"
     ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "page-layout.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用页面内容布局容器",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "page-layout.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用页面内容布局容器"
   },
   {
     "component": "page-status",
@@ -2004,39 +1255,21 @@
       "(root)",
       "no-permission"
     ],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "panel-shell",
     "directApps": [
-      "alarm",
-      "cmdb",
       "system-manager"
     ],
     "transitiveApps": [
-      "alarm",
-      "cmdb",
       "system-manager"
     ],
-    "stories": [
-      "custom-reporting-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ],
     "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "custom-reporting-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ]
+    "classification": "shared-primitive",
+    "reason": "primitive allowlist: 通用面板边框、标题与内容骨架"
   },
   {
     "component": "password",
@@ -2056,20 +1289,9 @@
       "opspilot",
       "patch-manager"
     ],
-    "stories": [
-      "password.stories.tsx",
-      "security-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 6 apps",
-    "activeStories": [
-      "security-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-password-modal.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 6 apps"
   },
   {
     "component": "permission",
@@ -2077,6 +1299,7 @@
       "alarm",
       "apm",
       "cmdb",
+      "job",
       "log",
       "mlops",
       "monitor",
@@ -2084,6 +1307,7 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
@@ -2091,6 +1315,7 @@
       "alarm",
       "apm",
       "cmdb",
+      "job",
       "log",
       "mlops",
       "monitor",
@@ -2098,131 +1323,119 @@
       "ops-analysis",
       "opspilot",
       "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "entity-list.stories.tsx",
-      "more-actions-dropdown.stories.tsx",
-      "permission.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 14 apps"
+  },
+  {
+    "component": "public-widget-state",
+    "directApps": [
+      "apm",
+      "cmdb",
+      "log",
+      "monitor",
+      "node-manager"
+    ],
+    "transitiveApps": [
+      "apm",
+      "cmdb",
+      "log",
+      "monitor",
+      "node-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 12 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "design-compare/opspilot-page-effects.tsx",
-      "entity-list.stories.tsx",
-      "more-actions-dropdown.stories.tsx",
-      "permission.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-modal.fixtures.ts",
-      "system-manager-user-permission-modal.stories.tsx"
-    ]
+    "reason": "consumed transitively by 5 apps"
   },
   {
-    "component": "ratio-progress-cell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "data-display-family.stories.tsx"
+    "component": "reassign-collector-modal",
+    "directApps": [
+      "log",
+      "monitor"
+    ],
+    "transitiveApps": [
+      "log",
+      "monitor"
     ],
     "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用比例与进度单元格",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "redirect-menu",
     "directApps": [
       "(root)",
       "alarm",
+      "apm",
       "cmdb",
       "job",
       "log",
+      "mlops",
       "monitor",
       "node-manager",
       "ops-analysis",
+      "ops-console",
       "opspilot",
+      "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
     "transitiveApps": [
       "(root)",
       "alarm",
+      "apm",
       "cmdb",
       "job",
       "log",
+      "mlops",
       "monitor",
       "node-manager",
       "ops-analysis",
+      "ops-console",
       "opspilot",
+      "patch-manager",
+      "rum",
       "system-manager",
       "workflow"
     ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "redirect-menu.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 11 apps"
+    "reason": "consumed transitively by 16 apps"
   },
   {
     "component": "refresh-icon-button",
     "directApps": [
       "alarm",
-      "cmdb"
+      "cmdb",
+      "node-manager"
     ],
     "transitiveApps": [
       "alarm",
-      "cmdb"
-    ],
-    "stories": [
-      "toolbar-family.stories.tsx"
+      "cmdb",
+      "node-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "resizable-sidebar",
     "directApps": [
+      "alarm",
       "log"
     ],
     "transitiveApps": [
-      "log",
-      "monitor"
-    ],
-    "stories": [
-      "layout-family.stories.tsx"
+      "alarm",
+      "log"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "routed-detail-layout-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用路由详情页布局骨架",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "script-editor",
@@ -2234,10 +1447,6 @@
       "job",
       "workflow"
     ],
-    "stories": [
-      "job-family.stories.tsx",
-      "script-editor.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
     "reason": "consumed transitively by 2 apps"
@@ -2245,9 +1454,11 @@
   {
     "component": "search-action-bar",
     "directApps": [
+      "alarm",
       "apm",
       "cmdb",
-      "mlops",
+      "job",
+      "log",
       "monitor",
       "node-manager",
       "ops-analysis",
@@ -2258,28 +1469,17 @@
       "alarm",
       "apm",
       "cmdb",
-      "mlops",
+      "job",
+      "log",
       "monitor",
       "node-manager",
       "ops-analysis",
       "patch-manager",
       "system-manager"
     ],
-    "stories": [
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 9 apps",
-    "activeStories": [
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 10 apps"
   },
   {
     "component": "search-combination",
@@ -2293,38 +1493,9 @@
       "node-manager",
       "patch-manager"
     ],
-    "stories": [
-      "job-family.stories.tsx",
-      "search-combination.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "job-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "search-combination-toolbar",
-    "directApps": [
-      "job"
-    ],
-    "transitiveApps": [
-      "job"
-    ],
-    "stories": [
-      "job-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用组合搜索工具栏",
-    "activeStories": [
-      "job-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "secret-value-display",
@@ -2336,158 +1507,35 @@
       "alarm",
       "system-manager"
     ],
-    "stories": [
-      "data-display-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "section-header",
     "directApps": [
-      "alarm",
-      "monitor",
-      "opspilot",
       "system-manager"
     ],
     "transitiveApps": [
-      "alarm",
       "log",
       "monitor",
-      "opspilot",
       "system-manager"
-    ],
-    "stories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "alarm-family.stories.tsx",
-      "alarm-integration-guides-family.stories.tsx",
-      "charts-family.stories.tsx",
-      "cmdb-family.stories.tsx",
-      "custom-reporting-family.stories.tsx",
-      "data-display-family.stories.tsx",
-      "data-entry-family.stories.tsx",
-      "events-family.stories.tsx",
-      "feedback-family.stories.tsx",
-      "forms-upload-family.stories.tsx",
-      "integration-onboarding-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "k8s-family.stories.tsx",
-      "knowledge-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "log-family.stories.tsx",
-      "mlops-dataset-family.stories.tsx",
-      "mlops-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "ops-analysis-data-source-family.stories.tsx",
-      "ops-analysis-unified-filter-family.stories.tsx",
-      "ops-analysis-view-toolbar-family.stories.tsx",
-      "opspilot-cards-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "opspilot-tool-editor-family.stories.tsx",
-      "security-family.stories.tsx",
-      "system-manager-application-menu-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "system-manager-role-transfer-family.stories.tsx",
-      "system-manager-user-org-family.stories.tsx",
-      "system-manager-user-profile-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 3 apps"
   },
   {
     "component": "security",
     "directApps": [
-      "(core)",
-      "system-manager"
+      "(core)"
     ],
     "transitiveApps": [
-      "(core)",
-      "system-manager"
-    ],
-    "stories": [
-      "security-family.stories.tsx",
-      "security-password.fixtures.tsx",
-      "system-manager-user-org-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "security-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "selectable-card-grid",
-    "directApps": [
-      "alarm"
-    ],
-    "transitiveApps": [
-      "alarm"
-    ],
-    "stories": [
-      "selection-family.stories.tsx"
+      "(core)"
     ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用可选择卡片网格",
-    "activeStories": [
-      "selection-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "selectable-tag-filter-group",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "toolbar-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用标签筛选组",
-    "activeStories": [
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 无具体业务字段语义的密码表单与策略控件集合"
   },
   {
     "component": "selection-preview-layout",
@@ -2497,107 +1545,92 @@
     "transitiveApps": [
       "job"
     ],
-    "stories": [
-      "feedback-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 不包含业务语义的主列表与已选项预览布局原语",
-    "activeStories": [
-      "feedback-family.stories.tsx",
-      "selection-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 不包含业务语义的主列表与已选项预览布局原语"
   },
   {
     "component": "semantic-badge",
     "directApps": [
-      "opspilot"
+      "rum"
     ],
     "transitiveApps": [
-      "alarm",
       "cmdb",
       "job",
       "mlops",
       "monitor",
-      "node-manager",
-      "ops-analysis",
-      "opspilot"
-    ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
+      "rum"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 8 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 5 apps"
   },
   {
     "component": "single-file-upload-panel",
     "directApps": [
-      "node-manager",
-      "ops-analysis"
+      "node-manager"
     ],
     "transitiveApps": [
       "job",
       "monitor",
       "node-manager",
-      "ops-analysis",
-      "opspilot"
-    ],
-    "stories": [
-      "forms-upload-family.stories.tsx"
+      "patch-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "forms-upload-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "sortable-item",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "data-display-family.stories.tsx"
+    "directApps": [
+      "cmdb"
+    ],
+    "transitiveApps": [
+      "cmdb"
     ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用拖拽排序项",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用拖拽排序项"
   },
   {
     "component": "source-origin-badge",
     "directApps": [
+      "cmdb",
+      "monitor",
+      "node-manager",
       "ops-analysis",
       "patch-manager",
       "system-manager"
     ],
     "transitiveApps": [
+      "alarm",
+      "cmdb",
+      "log",
+      "mlops",
+      "monitor",
+      "node-manager",
       "ops-analysis",
+      "opspilot",
       "patch-manager",
       "system-manager"
     ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 10 apps"
+  },
+  {
+    "component": "sparkline",
+    "directApps": [
+      "apm",
+      "rum"
+    ],
+    "transitiveApps": [
+      "apm",
+      "rum"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "integrations-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "spin",
@@ -2607,34 +1640,9 @@
     "transitiveApps": [
       "(root)"
     ],
-    "stories": [
-      "feedback-family.stories.tsx",
-      "spin.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 根壳全屏加载反馈原语，无业务域语义",
-    "activeStories": [
-      "feedback-family.stories.tsx",
-      "wiki-overview-full.stories.tsx"
-    ]
-  },
-  {
-    "component": "stacked-bar-chart",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "charts-family.stories.tsx",
-      "events-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用堆叠柱状图",
-    "activeStories": [
-      "apm-events-pages.stories.tsx",
-      "charts-family.stories.tsx",
-      "events-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 根壳全屏加载反馈原语，无业务域语义"
   },
   {
     "component": "standard-empty-state",
@@ -2659,36 +1667,19 @@
   {
     "component": "status-badge-shell",
     "directApps": [
-      "alarm",
       "cmdb",
       "job",
-      "mlops",
-      "monitor",
-      "node-manager",
-      "ops-analysis",
-      "opspilot"
+      "monitor"
     ],
     "transitiveApps": [
-      "alarm",
       "cmdb",
       "job",
       "mlops",
-      "monitor",
-      "node-manager",
-      "ops-analysis",
-      "opspilot"
-    ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
+      "monitor"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 8 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx",
-      "log-analysis-widgets-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "step-wizard-flow",
@@ -2699,40 +1690,23 @@
       "log",
       "monitor"
     ],
-    "stories": [
-      "k8s-family.stories.tsx",
-      "navigation-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "navigation-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "structured-data-preview",
     "directApps": [
       "alarm",
-      "ops-analysis",
-      "opspilot"
+      "ops-analysis"
     ],
     "transitiveApps": [
       "alarm",
-      "ops-analysis",
-      "opspilot"
-    ],
-    "stories": [
-      "cmdb-family.stories.tsx",
-      "data-display-family.stories.tsx"
+      "ops-analysis"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 3 apps",
-    "activeStories": [
-      "cmdb-family.stories.tsx",
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "sub-layout",
@@ -2758,30 +1732,9 @@
       "opspilot",
       "system-manager"
     ],
-    "stories": [
-      "sub-layout.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
     "reason": "consumed transitively by 9 apps"
-  },
-  {
-    "component": "summary-detail-layout-shell",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用摘要与详情组合布局",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ]
   },
   {
     "component": "summary-metric-card",
@@ -2799,15 +1752,9 @@
       "patch-manager",
       "workflow"
     ],
-    "stories": [
-      "data-display-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 5 apps"
   },
   {
     "component": "tag-capsule-group",
@@ -2817,15 +1764,23 @@
     "transitiveApps": [
       "cmdb"
     ],
-    "stories": [
-      "data-display-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用胶囊标签组展示",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用胶囊标签组展示"
+  },
+  {
+    "component": "target-import-modal",
+    "directApps": [
+      "job",
+      "patch-manager"
+    ],
+    "transitiveApps": [
+      "job",
+      "patch-manager"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "time-selector",
@@ -2849,24 +1804,9 @@
       "patch-manager",
       "system-manager"
     ],
-    "stories": [
-      "events-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "time-selector.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 8 apps",
-    "activeStories": [
-      "events-family.stories.tsx",
-      "integrations-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "system-manager-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 8 apps"
   },
   {
     "component": "time-series-area-chart-canvas",
@@ -2876,199 +1816,118 @@
     "transitiveApps": [
       "monitor"
     ],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用时序面积图画布",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "time-series-bar-chart",
-    "directApps": [],
-    "transitiveApps": [],
-    "stories": [
-      "charts-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用时序柱状图",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用时序面积图画布"
   },
   {
     "component": "time-series-composed-chart",
     "directApps": [
-      "apm",
-      "log"
+      "apm"
     ],
     "transitiveApps": [
-      "apm",
-      "log"
-    ],
-    "stories": [
-      "charts-family.stories.tsx"
+      "apm"
     ],
     "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "charts-family.stories.tsx"
-    ]
+    "classification": "shared-primitive",
+    "reason": "primitive allowlist: 通用时序组合图"
   },
   {
     "component": "toolbar-split-shell",
     "directApps": [
+      "alarm",
+      "cmdb",
+      "log",
       "mlops",
       "monitor",
-      "opspilot"
+      "opspilot",
+      "rum",
+      "workflow"
     ],
     "transitiveApps": [
       "alarm",
       "apm",
       "cmdb",
       "job",
+      "log",
       "mlops",
       "monitor",
       "node-manager",
       "ops-analysis",
       "opspilot",
       "patch-manager",
-      "system-manager"
-    ],
-    "stories": [
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "toolbar-family.stories.tsx"
+      "rum",
+      "system-manager",
+      "workflow"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 11 apps",
-    "activeStories": [
-      "integrations-family.stories.tsx",
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx",
-      "monitor-family.stories.tsx",
-      "toolbar-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 14 apps"
+  },
+  {
+    "component": "tooltip-icon-button",
+    "directApps": [
+      "cmdb",
+      "node-manager",
+      "ops-analysis",
+      "opspilot",
+      "rum",
+      "workflow"
+    ],
+    "transitiveApps": [
+      "cmdb",
+      "node-manager",
+      "ops-analysis",
+      "opspilot",
+      "rum",
+      "workflow"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 6 apps"
   },
   {
     "component": "top-section",
     "directApps": [
-      "mlops",
-      "monitor",
-      "ops-analysis",
-      "opspilot",
-      "system-manager"
-    ],
-    "transitiveApps": [
-      "mlops",
-      "monitor",
-      "ops-analysis",
-      "opspilot",
-      "system-manager"
-    ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx",
-      "top-section.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 5 apps",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "node-manager-family.stories.tsx",
-      "opspilot-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "tree-selector-panel",
-    "directApps": [
-      "monitor"
-    ],
-    "transitiveApps": [
-      "monitor"
-    ],
-    "stories": [
-      "layout-family.stories.tsx",
-      "navigation-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用树形选择表单面板",
-    "activeStories": [
-      "layout-family.stories.tsx",
-      "navigation-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "tree-workspace-shell",
-    "directApps": [
-      "monitor"
-    ],
-    "transitiveApps": [
-      "monitor"
-    ],
-    "stories": [
-      "layout-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用树与工作区组合布局",
-    "activeStories": [
-      "layout-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "troubleshooting-card",
-    "directApps": [
       "alarm",
-      "monitor"
-    ],
-    "transitiveApps": [
-      "alarm",
-      "monitor"
-    ],
-    "stories": [
-      "content-family.stories.tsx"
-    ],
-    "reverseAppImports": [],
-    "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "content-family.stories.tsx"
-    ]
-  },
-  {
-    "component": "upload-drop-panel",
-    "directApps": [
-      "mlops"
-    ],
-    "transitiveApps": [
+      "cmdb",
       "job",
+      "log",
       "mlops",
       "monitor",
       "node-manager",
       "ops-analysis",
-      "opspilot"
+      "opspilot",
+      "system-manager"
     ],
-    "stories": [
-      "forms-upload-family.stories.tsx"
+    "transitiveApps": [
+      "alarm",
+      "cmdb",
+      "job",
+      "log",
+      "mlops",
+      "monitor",
+      "node-manager",
+      "ops-analysis",
+      "opspilot",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 6 apps",
-    "activeStories": [
-      "forms-upload-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 10 apps"
+  },
+  {
+    "component": "upload-drop-panel",
+    "directApps": [],
+    "transitiveApps": [
+      "job",
+      "monitor",
+      "node-manager",
+      "patch-manager"
+    ],
+    "reverseAppImports": [],
+    "classification": "shared-cross-app",
+    "reason": "consumed transitively by 4 apps"
   },
   {
     "component": "user-avatar",
@@ -3076,24 +1935,19 @@
       "alarm",
       "cmdb",
       "log",
-      "monitor"
+      "monitor",
+      "system-manager"
     ],
     "transitiveApps": [
       "alarm",
       "cmdb",
       "log",
-      "monitor"
-    ],
-    "stories": [
-      "data-display-family.stories.tsx",
-      "user-avatar.stories.tsx"
+      "monitor",
+      "system-manager"
     ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 4 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 5 apps"
   },
   {
     "component": "version-badge",
@@ -3105,15 +1959,9 @@
       "job",
       "mlops"
     ],
-    "stories": [
-      "data-display-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-cross-app",
-    "reason": "consumed transitively by 2 apps",
-    "activeStories": [
-      "data-display-family.stories.tsx"
-    ]
+    "reason": "consumed transitively by 2 apps"
   },
   {
     "component": "workspace-panel",
@@ -3123,16 +1971,8 @@
     "transitiveApps": [
       "job"
     ],
-    "stories": [
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ],
     "reverseAppImports": [],
     "classification": "shared-primitive",
-    "reason": "primitive allowlist: 通用工作区面板容器",
-    "activeStories": [
-      "job-family.stories.tsx",
-      "layout-family.stories.tsx"
-    ]
+    "reason": "primitive allowlist: 通用工作区面板容器"
   }
 ]

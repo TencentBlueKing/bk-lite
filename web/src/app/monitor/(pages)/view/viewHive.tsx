@@ -58,7 +58,6 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
     useViewApi();
   const { t } = useTranslation();
   const { getEnumValueUnit } = useUnitTransform();
-  const timerRef = useRef<NodeJS.Timeout | null>(null);
   const modalRef = useRef<ModalRef>(null);
   const hexGridRef = useRef<HTMLDivElement>(null);
   const isFetchingRef = useRef<boolean>(false); // identity+回填全程在途，对齐 viewList listInFlight
@@ -142,11 +141,8 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
 
   // 更新与销毁定时器
   useEffect(() => {
-    if (!frequence) {
-      clearTimer();
-      return;
-    }
-    timerRef.current = setInterval(() => {
+    if (!frequence) return;
+    const timer = setInterval(() => {
       if (shouldSkipPeriodicRefresh(isFetchingRef.current)) {
         return;
       }
@@ -156,9 +152,7 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
         metricList
       });
     }, frequence);
-    return () => {
-      clearTimer();
-    };
+    return () => clearInterval(timer);
   }, [
     frequence,
     objectId,
@@ -410,11 +404,6 @@ const ViewHive: React.FC<ViewListProps> = ({ objects, objectId }) => {
   const handleHexColor = (value: any, colors: NodeThresholdColor[]) => {
     const item = colors.find((item) => value >= item.value);
     return item?.color || '#10e433';
-  };
-
-  const clearTimer = () => {
-    if (timerRef.current) clearInterval(timerRef.current);
-    timerRef.current = null;
   };
 
   const getAssetInsts = async (

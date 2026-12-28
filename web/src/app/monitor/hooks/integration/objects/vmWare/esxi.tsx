@@ -1,10 +1,5 @@
-export const useEsxiConfig = () => {
-  return {
-    instance_type: 'vmware',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      VMWare: 'http',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useEsxiConfig = basicObjectConfig('vmware', {
+  VMWare: 'http',
+});
