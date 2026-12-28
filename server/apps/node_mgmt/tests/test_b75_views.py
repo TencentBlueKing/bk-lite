@@ -3,8 +3,9 @@
 通过 DRF api_client 真实路由调用。仅 mock S3/PackageService 文件边界与权限校验。
 断言真实 HTTP 状态码与 DB 副作用。
 """
+from unittest.mock import patch
+
 import pytest
-from unittest.mock import MagicMock, patch
 
 from apps.node_mgmt.models import Collector, Controller, PackageVersion
 from apps.node_mgmt.models.cloud_region import CloudRegion, SidecarEnv
@@ -22,9 +23,7 @@ def _grant_node_permissions(user, *permissions):
 # --------------------------------------------------------------------------- #
 @pytest.mark.django_db
 def test_controller_list_returns_display_fields(api_client):
-    Controller.objects.create(
-        os="linux", cpu_architecture="x86_64", name="Controller", description="desc"
-    )
+    Controller.objects.create(os="linux", cpu_architecture="x86_64", name="Controller", description="desc")
     resp = api_client.get(f"{BASE}/api/controller/")
     assert resp.status_code == 200
     # list 视图为每条记录补充翻译 display 字段
@@ -39,9 +38,13 @@ def test_controller_list_returns_display_fields(api_client):
 @pytest.mark.django_db
 def test_collector_list(api_client):
     Collector.objects.create(
-        id="col-view", name="Telegraf", service_type="svc",
-        node_operating_system="linux", cpu_architecture="x86_64",
-        executable_path="/bin", execute_parameters="-c",
+        id="col-view",
+        name="Telegraf",
+        service_type="svc",
+        node_operating_system="linux",
+        cpu_architecture="x86_64",
+        executable_path="/bin",
+        execute_parameters="-c",
     )
     resp = api_client.get(f"{BASE}/api/collector/")
     assert resp.status_code == 200
@@ -98,8 +101,12 @@ def test_sidecar_env_list(api_client):
 @pytest.mark.django_db
 def test_package_list(api_client):
     PackageVersion.objects.create(
-        type="collector", os="linux", cpu_architecture="x86_64",
-        object="telegraf", version="1.0.0", name="telegraf.tar.gz",
+        type="collector",
+        os="linux",
+        cpu_architecture="x86_64",
+        object="telegraf",
+        version="1.0.0",
+        name="telegraf.tar.gz",
     )
     resp = api_client.get(f"{BASE}/api/package/")
     assert resp.status_code == 200
@@ -154,8 +161,7 @@ def test_package_create_success_uploads(api_client, authenticated_user):
     ("permission", "filename", "package_type", "object_name"),
     [
         ("controller_list-AddPacket", "fusion-collectors-1.0.0.tar.gz", "controller", "fusion-collectors"),
-        ("collector_list-AddPacket", "telegraf-1.0.0.tar.gz", "collector", "telegraf"),
-        ("collector_packet-AddPacket", "telegraf-1.0.0.tar.gz", "collector", "telegraf"),
+        ("controller_packet-AddPacket", "fusion-collectors-1.0.0.tar.gz", "controller", "fusion-collectors"),
     ],
 )
 def test_package_create_accepts_existing_write_permissions(
@@ -184,6 +190,35 @@ def test_package_create_accepts_existing_write_permissions(
         )
     assert resp.status_code == 200
     upload.assert_called_once()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    "permission",
+    ["collector_list-AddPacket", "collector_packet-AddPacket"],
+)
+def test_package_create_rejects_collector_old_upload(api_client, authenticated_user, permission):
+    from django.core.files.uploadedfile import SimpleUploadedFile
+
+    _grant_node_permissions(authenticated_user, permission)
+    file = SimpleUploadedFile("telegraf-1.0.0.tar.gz", b"content")
+    with patch("apps.node_mgmt.views.package.PackageService.upload_file") as upload:
+        resp = api_client.post(
+            f"{BASE}/api/package/",
+            {
+                "file": file,
+                "type": "collector",
+                "os": "linux",
+                "object": "telegraf",
+                "cpu_architecture": "x86_64",
+            },
+            format="multipart",
+        )
+    assert resp.status_code == 400
+    assert resp.json()["result"] is False
+    assert "导入包" in resp.json()["message"]
+    upload.assert_not_called()
+    assert not PackageVersion.objects.filter(object="telegraf", version="1.0.0").exists()
 
 
 @pytest.mark.django_db
@@ -349,8 +384,12 @@ def test_package_destroy_deletes_file_and_record(
 ):
     _grant_node_permissions(authenticated_user, permission)
     pkg = PackageVersion.objects.create(
-        type=package_type, os="linux", cpu_architecture="x86_64",
-        object=object_name, version="2.0.0", name=f"{object_name}.tar.gz",
+        type=package_type,
+        os="linux",
+        cpu_architecture="x86_64",
+        object=object_name,
+        version="2.0.0",
+        name=f"{object_name}.tar.gz",
     )
     with patch("apps.node_mgmt.views.package.PackageService.delete_file") as delete:
         resp = api_client.delete(f"{BASE}/api/package/{pkg.id}/")
@@ -363,8 +402,12 @@ def test_package_destroy_deletes_file_and_record(
 def test_package_destroy_allows_superuser_without_explicit_permission(api_client, authenticated_user):
     authenticated_user.is_superuser = True
     pkg = PackageVersion.objects.create(
-        type="controller", os="linux", cpu_architecture="x86_64",
-        object="fusion-collectors", version="2.0.0", name="fusion-collectors.tar.gz",
+        type="controller",
+        os="linux",
+        cpu_architecture="x86_64",
+        object="fusion-collectors",
+        version="2.0.0",
+        name="fusion-collectors.tar.gz",
     )
     with patch("apps.node_mgmt.views.package.PackageService.delete_file") as delete:
         resp = api_client.delete(f"{BASE}/api/package/{pkg.id}/")
@@ -377,8 +420,12 @@ def test_package_destroy_allows_superuser_without_explicit_permission(api_client
 def test_package_destroy_rejects_user_without_matching_permission(api_client, authenticated_user):
     _grant_node_permissions(authenticated_user, "controller_packet-Delete")
     pkg = PackageVersion.objects.create(
-        type="collector", os="linux", cpu_architecture="x86_64",
-        object="telegraf", version="2.0.0", name="telegraf.tar.gz",
+        type="collector",
+        os="linux",
+        cpu_architecture="x86_64",
+        object="telegraf",
+        version="2.0.0",
+        name="telegraf.tar.gz",
     )
     with patch("apps.node_mgmt.views.package.PackageService.delete_file") as delete:
         resp = api_client.delete(f"{BASE}/api/package/{pkg.id}/")
@@ -391,8 +438,12 @@ def test_package_destroy_rejects_user_without_matching_permission(api_client, au
 def test_package_destroy_rejects_unknown_type_for_superuser(api_client, authenticated_user):
     authenticated_user.is_superuser = True
     pkg = PackageVersion.objects.create(
-        type="unknown", os="linux", cpu_architecture="x86_64",
-        object="unknown", version="2.0.0", name="unknown.tar.gz",
+        type="unknown",
+        os="linux",
+        cpu_architecture="x86_64",
+        object="unknown",
+        version="2.0.0",
+        name="unknown.tar.gz",
     )
     with patch("apps.node_mgmt.views.package.PackageService.delete_file") as delete:
         resp = api_client.delete(f"{BASE}/api/package/{pkg.id}/")
@@ -429,8 +480,12 @@ def test_package_destroy_succeeds_after_delete_file_marks_deleting(api_client, a
 @pytest.mark.django_db
 def test_package_download(api_client):
     pkg = PackageVersion.objects.create(
-        type="collector", os="linux", cpu_architecture="x86_64",
-        object="telegraf", version="3.0.0", name="telegraf.tar.gz",
+        type="collector",
+        os="linux",
+        cpu_architecture="x86_64",
+        object="telegraf",
+        version="3.0.0",
+        name="telegraf.tar.gz",
     )
     with patch(
         "apps.node_mgmt.views.package.PackageService.download_file",
