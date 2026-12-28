@@ -6,6 +6,7 @@ from django.core.management import CommandError
 from apps.core.logger import monitor_logger as logger
 from apps.monitor.constants.plugin import PluginConstants
 from apps.monitor.management.utils import find_files_by_pattern
+from apps.monitor.models import MonitorPolicy
 from apps.monitor.services.policy import PolicyService
 
 
@@ -71,3 +72,13 @@ def migrate_policy():
         result["updated_count"],
         result["deleted_count"],
     )
+    repaired = 0
+    for policy in MonitorPolicy.objects.select_related("monitor_object").iterator():
+        completed = PolicyService._complete_identity_group_by(policy.group_by, policy.monitor_object)
+        if completed == list(policy.group_by or []):
+            continue
+        policy.group_by = completed
+        policy.save(update_fields=["group_by", "updated_at"])
+        repaired += 1
+    if repaired:
+        logger.info("event=policy_identity_group_by_repaired count=%s", repaired)

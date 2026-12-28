@@ -197,19 +197,49 @@ class MetricQueryService:
 
         batch_size = AlertConstants.SCAN_SCOPE_BATCH_SIZE
         batches = []
-        for start in range(0, len(ordered), batch_size):
-            chunk = ordered[start : start + batch_size]
-            filters = []
-            for index, key in enumerate(keys):
-                label_values = sorted({str(values_by_id[item][index]) for item in chunk})
+        if len(keys) == 1:
+            for start in range(0, len(ordered), batch_size):
+                chunk = ordered[start : start + batch_size]
+                label_values = sorted({str(values_by_id[item][0]) for item in chunk})
+                batches.append(
+                    [
+                        {
+                            "name": keys[0],
+                            "method": "=~",
+                            "value": "|".join(re.escape(value) for value in label_values),
+                        }
+                    ]
+                )
+            return batches
+
+        grouped = {}
+        for instance_id in ordered:
+            values = values_by_id[instance_id]
+            parent = tuple(str(values[index]) for index in range(len(keys) - 1))
+            grouped.setdefault(parent, [])
+            child = str(values[len(keys) - 1])
+            if child not in grouped[parent]:
+                grouped[parent].append(child)
+        for parent, children in grouped.items():
+            children = sorted(children)
+            for start in range(0, len(children), batch_size):
+                chunk = children[start : start + batch_size]
+                filters = [
+                    {
+                        "name": keys[index],
+                        "method": "=~",
+                        "value": re.escape(parent[index]),
+                    }
+                    for index in range(len(keys) - 1)
+                ]
                 filters.append(
                     {
-                        "name": key,
+                        "name": keys[-1],
                         "method": "=~",
-                        "value": "|".join(re.escape(value) for value in label_values),
+                        "value": "|".join(re.escape(value) for value in chunk),
                     }
                 )
-            batches.append(filters)
+                batches.append(filters)
         return batches
 
     def _compile_scoped_formula(self, base_filters):
@@ -676,13 +706,20 @@ class MetricQueryService:
     def get_result_group_by(self) -> list:
         query = self.policy.query_condition or {}
         if query.get("type") == "formula":
-            return list(self._ensure_formula_compiled().group_by)
-        if query.get("type") == "multi":
+            group_by = list(self._ensure_formula_compiled().group_by)
+        elif query.get("type") == "multi":
             conditions = self.multi_conditions()
             if not conditions:
                 return []
-            return list(conditions[0].get("group_by") or [])
-        return self.policy.group_by or []
+            group_by = list(conditions[0].get("group_by") or [])
+        else:
+            group_by = list(self.policy.group_by or [])
+        monitor_object = getattr(self.policy, "monitor_object", None)
+        for key in getattr(monitor_object, "instance_id_keys", None) or []:
+            name = str(key).strip()
+            if name and name not in group_by:
+                group_by.append(name)
+        return group_by
 
     def get_monitor_instance_id_key(self) -> str:
         result_group_by = self.get_result_group_by()
