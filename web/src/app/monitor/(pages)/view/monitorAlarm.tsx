@@ -280,6 +280,11 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   };
 
   const onTimeChange = (val: number[], originValue: number | null) => {
+    timeDefaultValue.selectValue = originValue ?? 0;
+    timeDefaultValue.rangePickerVaule =
+      originValue == null || originValue === 0
+        ? [dayjs(val[0]), dayjs(val[1])]
+        : null;
     setTimeValues({
       timeRange: val,
       originValue
@@ -322,7 +327,7 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
   return (
     <div className={fillContainer ? 'flex h-full min-h-0 w-full flex-col' : 'w-full'}>
       <Segmented
-        className="mb-[16px]"
+        className="mb-4"
         value={activeTab}
         options={[
           {
@@ -337,20 +342,28 @@ const Alert: React.FC<ViewModalProps & { processHostId?: string }> = ({
         onChange={changeTab}
       />
       <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3">
-        <KeywordSearch
-          allowClear
-          className="w-60"
-          placeholder={t('monitor.events.searchAlertContent')}
-          aria-label={t('monitor.events.searchAlertContent')}
-          value={searchText}
-          onChange={(e) => setSearchText(e.target.value)}
-          onSearch={submitSearch}
-        />
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t('monitor.events.searchAlertContent')}
+            aria-label={t('monitor.events.searchAlertContent')}
+            value={searchText}
+            onChange={(e) => setSearchText(e.target.value)}
+            onSearch={submitSearch}
+          />
+          {activeTab === 'historicalAlarms' ? (
+            <TimeSelector
+              onlyTimeSelect
+              defaultValue={timeDefaultValue}
+              onChange={onTimeChange}
+            />
+          ) : null}
+        </div>
         <TimeSelector
+          onlyRefresh
           defaultValue={timeDefaultValue}
-          onlyRefresh={activeTab === 'activeAlarms'}
           onFrequenceChange={onFrequenceChange}
-          onChange={onTimeChange}
           onRefresh={onRefresh}
         />
       </div>

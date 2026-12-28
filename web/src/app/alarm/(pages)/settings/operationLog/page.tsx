@@ -95,7 +95,7 @@ const OperationLog: React.FC = () => {
   return (
     <div className={`${styles.container} flex min-h-0 flex-1 flex-col`}>
       <TopSection
-        className="mb-4"
+        className="mb-3"
         title={t('OperationLog.title')}
         content={t('OperationLog.description')}
       />

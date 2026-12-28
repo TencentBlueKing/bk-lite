@@ -203,7 +203,7 @@ const IntegrationCenterPage: React.FC = () => {
   return (
     <div className="w-full">
       <TopSection
-        className="mb-4"
+        className="mb-3"
         title={t('system.integrationCenter.pageTitle')}
         content={t('system.integrationCenter.pageDesc')}
       />

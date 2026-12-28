@@ -1292,14 +1292,14 @@ const JobRecordPage = () => {
       <TopSection
         title={scopedTaskId ? (taskName || t('job.executionRecords')) : t('job.jobRecord')}
         content={scopedTaskId ? t('job.scheduledTaskRecordsDesc') : t('job.jobRecordDesc')}
-        className="mb-2 shrink-0"
+        className="mb-3 shrink-0"
       />
-      <p className="mb-4 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
+      <p className="mb-3 shrink-0 px-1 text-xs leading-snug text-[var(--color-text-3)]">
         {t('job.includeSubgroupsPageNote')}
       </p>
 
       {/* Table Section */}
-      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) px-6 py-6">
+      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-(--color-border-1) bg-(--color-bg-1) p-4">
         <SearchActionBar
           filters={(
             <>

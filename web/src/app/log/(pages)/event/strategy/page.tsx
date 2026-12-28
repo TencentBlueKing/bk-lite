@@ -272,6 +272,7 @@ const Strategy: React.FC = () => {
     <div className={assetStyle.assetNoTree}>
       <div className={assetStyle.table}>
         <SearchActionBar
+          layout="split"
           searchProps={{
             allowClear: true,
             placeholder: t('common.search'),

@@ -171,6 +171,7 @@ export default function RumSetupIndexPage() {
                 ]}
               />
             }
+            trailingClassName="gap-x-4"
             trailing={
               <>
                 <KeywordSearch

@@ -486,7 +486,7 @@ export default function ApmServicesPage() {
 
   const catalogFilters = (
     <FilterToolbar align="between" spacing="flush" className="w-full" contentClassName="w-full">
-      <div className="flex items-center gap-2 border-r border-[var(--color-border)] pr-3">
+      <div className="flex items-center gap-2">
         <Segmented<ServicePerspective>
           aria-label={t('apm.services.viewMode', '服务目录视角')}
           options={[
@@ -511,7 +511,7 @@ export default function ApmServicesPage() {
           <Select
             allowClear
             aria-label={t('apm.services.filterEnvironment', '按环境筛选')}
-            className="w-36"
+            className="w-32"
             placeholder={t('apm.common.allEnvironments', '全部环境')}
             value={environment}
             options={environmentOptions}
@@ -520,7 +520,7 @@ export default function ApmServicesPage() {
           <Select
             allowClear
             aria-label={t('apm.services.filterApplication', '按应用筛选')}
-            className="w-40"
+            className="w-36"
             placeholder={t('apm.common.allApplications', '全部应用')}
             value={namespace}
             options={namespaceOptions}
@@ -529,7 +529,7 @@ export default function ApmServicesPage() {
           <Select<AlertStatusFilter>
             allowClear
             aria-label={t('apm.services.filterAlert', '按最高活跃告警筛选')}
-            className="w-36"
+            className="w-32"
             placeholder={t('apm.common.allStatuses', '全部状态')}
             value={statusFilter}
             options={[
@@ -540,6 +540,13 @@ export default function ApmServicesPage() {
               { value: 'normal', label: t('apm.severity.normal', '正常') },
             ]}
             onChange={setStatusFilter}
+          />
+          <CatalogScopeSegmented
+            unassignedOnly={unassignedOnly}
+            onChange={(checked) => {
+              setUnassignedOnly(checked);
+              setSelectedRowKeys([]);
+            }}
           />
           <Typography.Text type="secondary" className="!text-xs">{t('apm.common.timeWindow', '时间窗')}</Typography.Text>
           <Segmented<TimeWindow>
@@ -559,13 +566,6 @@ export default function ApmServicesPage() {
               {t('apm.services.updatingMetrics', '更新 {window} 指标', { window: timeWindow })}
             </span>
           ) : null}
-          <CatalogScopeSegmented
-            unassignedOnly={unassignedOnly}
-            onChange={(checked) => {
-              setUnassignedOnly(checked);
-              setSelectedRowKeys([]);
-            }}
-          />
         </div>
         {perspective === 'service' ? (
           <div className="flex flex-wrap items-center gap-2">

@@ -374,28 +374,29 @@ export default function RumReleasesPage() {
                 ]}
               />
             }
+            trailingClassName="gap-x-4"
             trailing={
               <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Select
+                    value={application || undefined}
+                    allowClear
+                    placeholder={t('rum.filter.allApps', '全部应用')}
+                    options={apps.map((name) => ({ value: name, label: name }))}
+                    onChange={(value) => setApplication(value || '')}
+                    className="min-w-40 w-44"
+                  />
+                  {tab === 'releases' ? (
+                    <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
+                  ) : null}
+                  {tab === 'releases' ? <TrafficScopeControl /> : null}
+                </div>
                 {tab === 'releases' ? (
-                  <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
-                ) : null}
-                <Select
-                  value={application || undefined}
-                  allowClear
-                  placeholder={t('rum.filter.allApps', '全部应用')}
-                  options={apps.map((name) => ({ value: name, label: name }))}
-                  onChange={(value) => setApplication(value || '')}
-                  className="min-w-40 w-44"
-                />
-                {tab === 'releases' ? (
-                  <>
-                    <TrafficScopeControl />
-                    <ExportButton
-                      rows={rows as unknown as Record<string, unknown>[]}
-                      filename="rum-releases"
-                      truncated={rows.length > 500}
-                    />
-                  </>
+                  <ExportButton
+                    rows={rows as unknown as Record<string, unknown>[]}
+                    filename="rum-releases"
+                    truncated={rows.length > 500}
+                  />
                 ) : application ? (
                   <RumPermission resource="releases" action="Operate">
                     <Button

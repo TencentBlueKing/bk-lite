@@ -434,7 +434,7 @@ const K8sResourceList: React.FC<{ clusterId: string; kind: K8sResourceKind; api:
   return <div className={styles.resourceList}>
     <div className={styles.toolbar}>
       <h1 className={styles.pageTitle}>{t(`K8sResourceOverview.nav.${kind}`)}</h1>
-      <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+      <div className={`flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-3 ${kind === 'pod' ? 'justify-between' : 'justify-end'}`}>
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <KeywordSearch allowClear className="w-60" value={search} onChange={(e) => setSearch(e.target.value)} onSearch={(value) => { setSearch(value); setAppliedSearch(value); if (page !== 1) setPage(1); }} placeholder={t('K8sResourceOverview.list.search')} aria-label={t('K8sResourceOverview.list.search')} />
           {filterOptions.namespace && <Select allowClear showSearch optionFilterProp="label" placeholder={t('K8sResourceOverview.list.namespaceFilter')} value={namespaceFilter} options={filterOptions.namespace} style={{ width: 180 }} onChange={(value) => setFilter('namespace_id', value)} />}

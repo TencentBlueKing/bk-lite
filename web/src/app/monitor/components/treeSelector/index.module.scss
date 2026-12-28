@@ -8,6 +8,11 @@
   width: 100%;
 }
 
+.flatList :global(.ant-tree-switcher),
+.flatList :global(.ant-tree-indent) {
+  display: none;
+}
+
 .treeWrap :global(.ant-tree-node-content-wrapper:has(.treeMetaNode)) {
   flex: 1;
   min-width: 0;

@@ -37,7 +37,8 @@ describe('viewModal public widget host isolation', () => {
 
   it('gives the drawer body a flex column so public tabs can fill remaining height', () => {
     expect(source).toContain("body: 'flex min-h-0 flex-col overflow-hidden'");
-    expect(source).toContain("className=\"shrink-0\"");
+    expect(source).toContain('paddingTop: 0');
+    expect(source).toContain('[&_.ant-tabs-content-holder]:hidden');
     expect(source).toContain(
       'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden',
     );

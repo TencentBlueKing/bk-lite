@@ -113,7 +113,7 @@ const SideMenuLayout: React.FC<WithSideMenuLayoutProps> = ({
                   {topSection}
                 </div>
               )}
-              <div className={`pt-4 pb-4 pl-4 pr-5 flex-1 min-h-0 min-w-0 rounded-lg overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
+              <div className={`p-4 flex-1 min-h-0 min-w-0 rounded-lg overflow-auto ${sideMenuStyle.sectionContainer} ${sideMenuStyle.sectionContext}`}>
                 {children}
               </div>
             </section>

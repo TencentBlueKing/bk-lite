@@ -234,7 +234,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
             body: 'flex min-h-0 flex-col overflow-hidden',
           }}
           styles={{
-            body: { overflow: 'hidden' },
+            body: { overflow: 'hidden', paddingTop: 0 },
           }}
           footer={
             <div>
@@ -244,7 +244,7 @@ const ViewModal = forwardRef<ModalRef, ViewModalProps>(
           onClose={handleCancel}
         >
           <Tabs
-            className="shrink-0"
+            className="shrink-0 [&_.ant-tabs-content-holder]:hidden"
             activeKey={currentTab}
             items={tabs}
             onChange={changeTab}

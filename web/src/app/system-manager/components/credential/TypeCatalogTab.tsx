@@ -230,7 +230,7 @@ const TypeCatalogTab: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <SearchActionBar
-        layout="split"
+        layout="grouped"
         searchProps={{
           placeholder: t('system.credential.typeSearchPlaceholder'),
           onSearch: (value) => {

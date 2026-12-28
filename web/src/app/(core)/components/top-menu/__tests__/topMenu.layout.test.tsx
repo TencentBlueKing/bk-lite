@@ -117,7 +117,10 @@ afterEach(() => {
 
 describe('TopMenu chrome layouts', () => {
   it('keeps the app grid in classic layout and shows the current app menu', () => {
-    render(<TopMenu />);
+    const { container } = render(<TopMenu />);
+    const headerGrid = container.querySelector('.grid');
+    expect(headerGrid?.className).toContain('grid-cols-[1fr_auto_1fr]');
+    expect(headerGrid?.className).not.toContain('auto_minmax');
     expect(screen.getByTestId('classic-app-switcher').textContent).toContain('CMDB');
     expect(screen.getByTestId('icon-cmdb')).toBeTruthy();
     expect(screen.queryByTestId('icon-caidandaohang')).toBeNull();

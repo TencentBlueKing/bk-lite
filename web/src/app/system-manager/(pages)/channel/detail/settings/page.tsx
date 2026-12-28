@@ -234,15 +234,15 @@ const ChannelSettingsPage: React.FC = () => {
           >
           </Button>
         </div>
-        <div className="flex">
+        <div className="flex min-w-0 flex-1 items-center justify-between gap-x-4">
           <KeywordSearch
             allowClear
-            className="w-60 mr-2"
+            className="w-60"
             placeholder={t("system.channel.settings.searchPlaceholder")}
             aria-label={t("system.channel.settings.searchPlaceholder")}
             onSearch={handleSearchChange}
           />
-          <PermissionButton permission="Add" type="primary" className="mr-2" onClick={() => openChannelModal("add")}>
+          <PermissionButton permission="Add" type="primary" onClick={() => openChannelModal("add")}>
             + {t("common.add")}
           </PermissionButton>
         </div>

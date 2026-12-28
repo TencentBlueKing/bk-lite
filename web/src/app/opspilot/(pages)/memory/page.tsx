@@ -210,20 +210,20 @@ const MemoryPage = () => {
       <ListPageHeader
         title={t('memory.pageTitle')}
         description={t('memory.pageDescription')}
-        actions={
-          <>
-            <KeywordSearch
-              allowClear
-              placeholder={t('common.search')}
-              onSearch={(value) => setSearchTerm(value)}
-              onChange={(e) => !e.target.value && setSearchTerm('')}
-              className="w-60"
-            />
-            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-              {t('common.new')}
-            </PermissionButton>
-          </>
-        }
+        filters={(
+          <KeywordSearch
+            allowClear
+            placeholder={t('common.search')}
+            onSearch={(value) => setSearchTerm(value)}
+            onChange={(e) => !e.target.value && setSearchTerm('')}
+            className="w-60"
+          />
+        )}
+        actions={(
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+            {t('common.new')}
+          </PermissionButton>
+        )}
       />
 
       {loading ? (

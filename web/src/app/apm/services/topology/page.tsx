@@ -1,7 +1,7 @@
 'use client';
 
-import { ReloadOutlined, WarningOutlined } from '@ant-design/icons';
-import { Alert, Button, InputNumber, Segmented, Select } from 'antd';
+import { ReloadOutlined } from '@ant-design/icons';
+import { Alert, Button, Checkbox, InputNumber, Segmented, Select } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import useCurrentEffect from '@/hooks/useCurrentEffect';
@@ -201,8 +201,6 @@ export default function ApmTopologyPage() {
               <Segmented<TimeWindow> aria-label={t('apm.topology.window', '拓扑时间窗口')} options={['15m', '1h', '4h', '1d', '7d']} value={timeWindow} onChange={setTimeWindow} />
               <Select allowClear aria-label={t('apm.topology.filterEnvironment', '按环境筛选拓扑')} className="w-36" placeholder={t('apm.common.allEnvironments', '全部环境')} options={environmentOptions} value={environment} onChange={setEnvironment} />
 
-              <div className="h-4 w-px shrink-0 bg-[var(--color-border)]" aria-hidden="true" />
-
               <InputNumber
                 aria-label={t('apm.topology.minDuration', '耗时下限')}
                 className="w-36"
@@ -216,7 +214,7 @@ export default function ApmTopologyPage() {
                   {t('apm.topology.clearSlice', '清空切片')}
                 </Button>
               ) : null}
-              <Button danger={anomalyOnly} icon={<WarningOutlined aria-hidden="true" />} type={anomalyOnly ? 'primary' : 'default'} onClick={() => setAnomalyOnly((value) => !value)}>{t('apm.topology.anomalyOnly', '只看异常')}</Button>
+              <Checkbox checked={anomalyOnly} onChange={(event) => setAnomalyOnly(event.target.checked)}>{t('apm.topology.anomalyOnly', '只看异常')}</Checkbox>
 
               <div className="ml-auto flex items-center">
                 <Button aria-label={t('apm.topology.refresh', '刷新拓扑')} icon={<ReloadOutlined aria-hidden="true" />} loading={state === 'loading'} onClick={() => void load()} />

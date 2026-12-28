@@ -457,7 +457,7 @@ const Associations: React.FC = () => {
           <Alert className="mb-4" type="info" showIcon message={t('Model.ciContextHint')} />
         ) : null}
         <SearchActionBar
-          layout="split"
+          layout="grouped"
           className="mb-4"
           spacing="flush"
           searchClassName="!w-60"

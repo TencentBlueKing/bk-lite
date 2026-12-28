@@ -240,7 +240,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
             ? ''
             : showAppTopNav
               ? 'grid-cols-[minmax(0,1fr)_auto] px-4'
-              : 'grid-cols-[auto_minmax(0,1fr)_auto] px-4'
+              : 'grid-cols-[1fr_auto_1fr] px-4'
         }`}
         style={
           appTopBrandGrid
@@ -292,7 +292,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
                 {currentApp ? (
                   <>
                     <Icon type={currentApp.icon || currentApp.name} className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 truncate text-sm text-[var(--color-text-1)]">
+                    <span className="min-w-0 truncate text-sm text-[var(--color-text-2)]">
                       {currentAppName}
                     </span>
                   </>
@@ -305,7 +305,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
           )}
         </div>
         )}
-        <div className={showAppTopNav ? `z-10 min-w-0 w-full ${appTopBrandGrid ? 'pl-4' : ''}` : 'z-10 min-w-0'}>
+        <div className={showAppTopNav ? `z-10 min-w-0 w-full ${appTopBrandGrid ? 'pl-4' : ''}` : 'z-10 justify-self-center'}>
           {showAppTopNav ? (
             <AppTopNav apps={apps} pathname={pathname} menus={menuItems} />
           ) : !hideMainMenu ? (

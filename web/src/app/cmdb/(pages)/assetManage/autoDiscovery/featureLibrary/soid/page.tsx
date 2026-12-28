@@ -289,7 +289,7 @@ const OidLibrary: React.FC = () => {
 
   return (
     <div className="oid-library-container flex h-full min-h-0 flex-1 flex-col overflow-hidden">
-      <div className="shrink-0 px-4 pb-3 pt-4">
+      <div className="mb-3 shrink-0">
         <h2 className="m-0 text-base font-semibold text-[var(--color-text-1)]">
           {t('OidLibrary.soidTitle')}
         </h2>
@@ -298,7 +298,7 @@ const OidLibrary: React.FC = () => {
         </p>
       </div>
       <SearchActionBar
-        layout="split"
+        layout="grouped"
         scope={(
           <Select
             value={filterType}
@@ -310,6 +310,7 @@ const OidLibrary: React.FC = () => {
             <Option value="brand">{t('OidLibrary.brand')}</Option>
           </Select>
         )}
+        searchClassName="!w-80"
         searchProps={{
           allowClear: true,
           value: searchKey,

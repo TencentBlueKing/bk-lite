@@ -69,7 +69,7 @@ const RoleList: React.FC<RoleListProps> = ({
   );
 
   return (
-    <div className="flex h-full min-h-0 w-[200px] shrink-0 flex-col overflow-hidden border-r border-[var(--color-border-1)] p-4">
+    <div className="flex h-full min-h-0 w-[200px] shrink-0 flex-col overflow-hidden border-r border-[var(--color-border-1)] px-3 pb-3 pt-4">
       <div className="flex shrink-0 items-center justify-between">
         <h2 className="text-[14.5px] font-semibold leading-[22px]">{t('system.role.title')}</h2>
         <PermissionWrapper requiredPermissions={['Add']}>

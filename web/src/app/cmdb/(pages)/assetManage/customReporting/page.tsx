@@ -36,7 +36,7 @@ export default function CustomReportingPage() {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="shrink-0">
+      <div className="mb-3 shrink-0">
         <TopSection
           title={t('CustomReporting.title')}
           content={t('CustomReporting.message')}

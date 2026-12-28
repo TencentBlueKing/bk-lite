@@ -923,57 +923,63 @@ const MaterialTab: React.FC<{ kbId: number }> = ({ kbId }) => {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
-      <div className="mb-3 flex shrink-0 flex-wrap items-center justify-end gap-2">
-        <KeywordSearch
-          allowClear
-          className="w-60"
-          placeholder={t("wiki.filterNamePlaceholder")}
-          value={nameDraft}
-          onChange={(event) => setNameDraft(event.target.value)}
-          onSearch={(value) =>
-            applyMaterialFilters({
-              name: value,
-              status: statusDraft,
-            })
-          }
-        />
-        <Select
-          mode="multiple"
-          allowClear
-          className="min-w-[200px] max-w-full sm:min-w-[240px] sm:max-w-[360px]"
-          placeholder={t("wiki.filterStatusAll")}
-          value={statusDraft}
-          options={MATERIAL_DISPLAY_STATUS_OPTIONS.map((value) => ({
-            value,
-            label: t(MATERIAL_STATUS_META[value].key),
-          }))}
-          maxTagCount="responsive"
-          onChange={(values: MaterialDisplayStatus[] | undefined) => {
-            const next = values || [];
-            setStatusDraft(next);
-            applyMaterialFilters({
-              name: nameDraft,
-              status: next,
-            });
-          }}
-        />
-        <Button
-          disabled={!selectedRowKeys.length || deleteSubmitting}
-          loading={batchBuilding}
-          onClick={() => void handleBatchBuild()}
-        >
-          {t("wiki.batchBuild")}
-        </Button>
-        <Button
-          danger
-          disabled={!selectedRowKeys.length || batchBuilding}
-          onClick={() => void openBatchDeleteImpact()}
-        >
-          {t("wiki.batchDelete")}
-        </Button>
-        <Button type="primary" onClick={openCreate}>
-          {t("wiki.addMaterial")}
-        </Button>
+      <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-3">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <KeywordSearch
+            allowClear
+            className="w-60"
+            placeholder={t("wiki.filterNamePlaceholder")}
+            value={nameDraft}
+            onChange={(event) => setNameDraft(event.target.value)}
+            onSearch={(value) =>
+              applyMaterialFilters({
+                name: value,
+                status: statusDraft,
+              })
+            }
+          />
+          <Select
+            mode="multiple"
+            allowClear
+            className="min-w-[200px] max-w-full sm:min-w-[240px] sm:max-w-[360px]"
+            placeholder={t("wiki.filterStatusAll")}
+            value={statusDraft}
+            options={MATERIAL_DISPLAY_STATUS_OPTIONS.map((value) => ({
+              value,
+              label: t(MATERIAL_STATUS_META[value].key),
+            }))}
+            maxTagCount="responsive"
+            onChange={(values: MaterialDisplayStatus[] | undefined) => {
+              const next = values || [];
+              setStatusDraft(next);
+              applyMaterialFilters({
+                name: nameDraft,
+                status: next,
+              });
+            }}
+          />
+        </div>
+        <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-2">
+          <div className="flex items-center gap-2">
+            <Button
+              disabled={!selectedRowKeys.length || deleteSubmitting}
+              loading={batchBuilding}
+              onClick={() => void handleBatchBuild()}
+            >
+              {t("wiki.batchBuild")}
+            </Button>
+            <Button
+              danger
+              disabled={!selectedRowKeys.length || batchBuilding}
+              onClick={() => void openBatchDeleteImpact()}
+            >
+              {t("wiki.batchDelete")}
+            </Button>
+          </div>
+          <Button type="primary" onClick={openCreate}>
+            {t("wiki.addMaterial")}
+          </Button>
+        </div>
       </div>
       {/* flex-1 容器给表格确定高度,使分页时 CustomTable 自动算出的 scroll.y 稳定;
           autoScrollX 关闭后名称列吃剩余宽度，避免列最小宽加总撑出横向滚动 */}

@@ -134,22 +134,24 @@ const ProviderPage: React.FC = () => {
       <ListPageHeader
         title={t('provider.vendor.pageTitle')}
         description={t('provider.vendor.pageDescription')}
-        actions={
+        filters={(
+          <KeywordSearch
+            allowClear
+            value={searchValue}
+            placeholder={t('provider.vendor.searchPlaceholder')}
+            className="w-60"
+            onChange={(event) => setSearchValue(event.target.value)}
+            onSearch={handleSearch}
+          />
+        )}
+        actions={(
           <>
-            <KeywordSearch
-              allowClear
-              value={searchValue}
-              placeholder={t('provider.vendor.searchPlaceholder')}
-              className="w-60"
-              onChange={(event) => setSearchValue(event.target.value)}
-              onSearch={handleSearch}
-            />
             <Button icon={<ReloadOutlined />} onClick={handleRefresh} aria-label={t('common.refresh')} />
             <Button type="primary" icon={<PlusOutlined />} onClick={openAddModal}>
               {t('common.new')}
             </Button>
           </>
-        }
+        )}
       />
 
       <VendorCardGrid

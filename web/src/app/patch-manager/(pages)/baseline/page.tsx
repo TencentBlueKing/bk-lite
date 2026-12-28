@@ -554,15 +554,15 @@ export default function BaselineManagementPage() {
             }}
           />
         </Space>
-        <Space size={0}>
-          <PermissionWrapper requiredPermissions={['Add']}><Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); setDraftOs('win'); setRequirements([]); setOriginalRequirements([]); form.resetFields(); setEditOpen(true); }}>{t('patchManager.baseline.create')}</Button></PermissionWrapper>
+        <div className="flex items-center gap-x-4">
           <TimeSelector
             onlyRefresh
             customFrequencyList={pollFrequencyOptions}
             onFrequenceChange={setPollIntervalMs}
             onRefresh={() => loadData()}
           />
-        </Space>
+          <PermissionWrapper requiredPermissions={['Add']}><Button type="primary" icon={<PlusOutlined />} onClick={() => { setEditing(null); setDraftOs('win'); setRequirements([]); setOriginalRequirements([]); form.resetFields(); setEditOpen(true); }}>{t('patchManager.baseline.create')}</Button></PermissionWrapper>
+        </div>
       </FilterToolbar>
       <div className="min-h-0 flex-1">
         <CustomTable

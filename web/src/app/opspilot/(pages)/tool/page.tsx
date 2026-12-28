@@ -624,22 +624,6 @@ const ToolListPage: React.FC = () => {
     />
   );
 
-  const headerActions = (
-    <>
-      {headerSearch}
-      {assetView === 'mcp' ? (
-        <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
-          {t('common.new')}
-        </PermissionButton>
-      ) : null}
-      {assetView === 'skills' ? (
-        <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>
-          {t('tool.importPackage')}
-        </Button>
-      ) : null}
-    </>
-  );
-
   const renderSkillAssetView = () => (
     <div className="w-full" aria-label={t('tool.assetsLabel')}>
       <div className="mb-4 flex flex-col gap-3">
@@ -715,7 +699,21 @@ const ToolListPage: React.FC = () => {
       <ListPageHeader
         title={t('tool.pageTitle')}
         description={t('tool.pageDescription')}
-        actions={headerActions}
+        filters={headerSearch}
+        actions={
+          <>
+            {assetView === 'mcp' ? (
+              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => showModal(null)}>
+                {t('common.new')}
+              </PermissionButton>
+            ) : null}
+            {assetView === 'skills' ? (
+              <Button type="primary" onClick={() => setIsImportSkillModalVisible(true)}>
+                {t('tool.importPackage')}
+              </Button>
+            ) : null}
+          </>
+        }
       />
       {assetView === 'skills' ? renderSkillAssetView() : (
         <>

@@ -20,7 +20,7 @@ const CollectionPage: React.FC = () => {
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
       {/* <Tabs activeKey={activeTab} onChange={handleTabChange} items={tabItems} /> */}
-      <div className="shrink-0">
+      <div className="mb-3 shrink-0">
         <TopSection
           title={
             activeTab === 'professional'

@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from 'react';
 import { Skeleton } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import PermissionWrapper from '@/components/permission';
 import ListPageHeader from '@/components/list-page-header';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
@@ -55,7 +55,7 @@ const IntegrationPage: React.FC = () => {
   };
 
   return (
-    <div className="flex min-h-0 w-full flex-1 flex-col p-6">
+    <div className="flex min-h-0 w-full flex-1 flex-col">
       <ListPageHeader
         title={t('integration.overviewTitle')}
         description={t('integration.overviewDesc')}
@@ -78,8 +78,8 @@ const IntegrationPage: React.FC = () => {
         <>
           {sources.length > 0 && <SummaryStats sources={sources} dailyStats={dailyStats} />}
           {!sources.length ? (
-            <div className="mt-[24vh]">
-              <CompactEmptyState description={t('common.noData')} />
+            <div className="flex min-h-[240px] flex-1 items-center justify-center">
+              <StandardEmptyState description={t('common.noData')} />
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">

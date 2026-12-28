@@ -22,6 +22,7 @@ import { ALGORITHM_TYPE_I18N_KEYS } from "@/app/mlops/constants";
 import { useModuleGroupNameDirectory } from '@/hooks/useOperableGroupTree';
 import { formatGroupNames } from '@/app/mlops/utils/common';
 import KeywordSearch from '@/components/keyword-search';
+import ToolbarSplitShell from '@/components/toolbar-split-shell';
 
 const CONTAINER_STATE_MAP: Record<string, string> = {
   'running': 'green',
@@ -303,25 +304,30 @@ const ServingPage = () => {
 
   return (
     <>
-      <div className="flex justify-between items-center mb-4 gap-2">
-        <div className="flex items-center gap-2 min-w-0 flex-1">
-          <Tag color="blue" className="shrink-0">
-            {t(ALGORITHM_TYPE_I18N_KEYS[algorithmType] || algorithmType)}
-          </Tag>
-          <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('model-release.pageDescription')} />
-        </div>
-        <div className="flex items-center shrink-0">
-          <KeywordSearch
-            className="w-60 mr-1.5"
-            placeholder={t('model-release.searchText')}
-            onSearch={onSearch}
-          />
-          <PermissionButton permission="Add" type="primary" className="mr-2" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</PermissionButton>
-          <PermissionWrapper requiredPermissions={['View']}>
-            <ReloadOutlined onClick={onRefresh} />
-          </PermissionWrapper>
-        </div>
-      </div>
+      <ToolbarSplitShell
+        leading={(
+          <div className="flex min-w-0 items-center gap-2">
+            <Tag color="blue" className="shrink-0">
+              {t(ALGORITHM_TYPE_I18N_KEYS[algorithmType] || algorithmType)}
+            </Tag>
+            <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('model-release.pageDescription')} />
+          </div>
+        )}
+        trailingClassName="gap-x-4"
+        trailing={(
+          <>
+            <KeywordSearch
+              className="w-60"
+              placeholder={t('model-release.searchText')}
+              onSearch={onSearch}
+            />
+            <div className="flex shrink-0 flex-wrap items-center gap-x-4">
+              <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+              <PermissionButton permission="Add" type="primary" onClick={() => publish({})}>{t(`model-release.modelRelease`)}</PermissionButton>
+            </div>
+          </>
+        )}
+      />
       <div className="flex-1 relative">
         <div className="absolute w-full">
           <CustomTable

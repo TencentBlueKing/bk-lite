@@ -372,6 +372,7 @@ const TrainingPage = () => {
             <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('traintask.pageDescription')} />
           </div>
         )}
+        trailingClassName="gap-x-4"
         trailing={(
           <>
             <KeywordSearch
@@ -379,10 +380,12 @@ const TrainingPage = () => {
               placeholder={t('traintask.searchText')}
               onSearch={onSearch}
             />
-            <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
-              {t('common.new')}
-            </PermissionButton>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleAdd()}>
+                {t('common.new')}
+              </PermissionButton>
+            </div>
           </>
         )}
       />

@@ -203,6 +203,7 @@ export default function ApmPolicyListPage() {
       <ApmSurface>
         <div className="flex flex-col gap-4">
         <SearchActionBar
+          layout="split"
           spacing="flush"
           searchProps={{
             placeholder: t('apm.policies.searchPlaceholder', '搜索策略、服务、环境或端点'),
