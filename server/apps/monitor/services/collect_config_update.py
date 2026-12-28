@@ -433,6 +433,12 @@ class CollectConfigUpdateService:
                 parsed = {}
 
         context = _flatten_parsed_content(parsed)
+        if config_obj.file_type == "toml" and parsed:
+            from apps.monitor.utils.snmp_interface_filters import interface_filter_template_vars
+
+            for key, value in interface_filter_template_vars(parsed).items():
+                if not context.get(key):
+                    context[key] = value
         context.update(_unwrap_env_config(payload.get("env_config") or {}, config_obj.id))
         context["type"] = config_obj.config_type
         context["config_id"] = config_obj.id.upper()
