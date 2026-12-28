@@ -119,6 +119,7 @@ function emptyConfig(current?: PermissionConfig): PermissionConfig {
     allEnabled: false,
     allPermissions: { view: false, operate: false },
     specificData: [],
+    conditionData: [],
   };
 }
 
@@ -916,7 +917,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
       <GrantResourceDetail
         open={Boolean(grantDetail)}
         title={grantDetail
-          ? (grantDetail.grant.scope === 'all'
+          ? (grantDetail.grant.scope === 'all' || grantDetail.grant.scope === 'condition'
             ? formatGrantScopeCell(grantDetail.grant, grantDetail.module, t).label
             : t(
               grantDetail.module === 'model'
@@ -943,6 +944,7 @@ const PermissionRule: React.FC<PermissionRuleProps> = ({
         formGroupId={formGroupId}
         scope={grantDetail?.grant.scope || 'specific'}
         instances={grantDetail?.grant.instances || []}
+        queryList={grantDetail?.grant.query_list}
         permission={grantDetail?.grant.permission || 'view'}
         onClose={() => setGrantDetail(null)}
       />

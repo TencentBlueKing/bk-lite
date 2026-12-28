@@ -42,6 +42,61 @@ describe('grant editor', () => {
     expect(opened.specificData.every((item) => item.operate)).toBe(true);
   });
 
+  it('round trips a CMDB condition grant without treating it as a named instance', () => {
+    const saved = convertPermissionsForApi({
+      type: 'specific',
+      allEnabled: false,
+      allPermissions: { view: false, operate: false },
+      specificData: [
+        { id: 'uuid-1', name: 'web-1', view: true, operate: false },
+      ],
+      conditionData: [{
+        id: 'condition:linux',
+        name: '按条件',
+        view: true,
+        operate: true,
+        query_list: [{ field: 'os_type', type: 'str=', value: 'Linux' }],
+      }],
+    });
+    expect(saved).toEqual([
+      { id: 'uuid-1', name: 'web-1', permission: ['View'] },
+      {
+        id: 'condition:linux',
+        name: '按条件',
+        permission: ['View', 'Operate'],
+        scope: 'condition',
+        query_list: [{ field: 'os_type', type: 'str=', value: 'Linux' }],
+      },
+    ]);
+    const opened = convertApiDataToFormData(saved);
+    expect(opened.specificData.map((item) => item.id)).toEqual(['uuid-1']);
+    expect(opened.conditionData).toEqual([{
+      id: 'condition:linux',
+      name: '按条件',
+      view: true,
+      operate: true,
+      query_list: [{ field: 'os_type', type: 'str=', value: 'Linux' }],
+    }]);
+    expect(grantsFromConfig(opened).map((grant) => grant.scope)).toEqual(['specific', 'condition']);
+  });
+
+  it('drops empty condition rows on save', () => {
+    const saved = convertPermissionsForApi({
+      type: 'specific',
+      allEnabled: false,
+      allPermissions: { view: false, operate: false },
+      specificData: [],
+      conditionData: [{
+        id: 'condition:empty',
+        name: '按条件',
+        view: true,
+        operate: false,
+        query_list: [{ field: 'os_type', type: 'str=', value: '' }],
+      }],
+    });
+    expect(saved).toEqual([{ id: '-1', name: 'specific', permission: [] }]);
+  });
+
   it('shows the higher permission and does not lower an operate-all grant', () => {
     expect(effectiveFlags(
       { view: true, operate: false },

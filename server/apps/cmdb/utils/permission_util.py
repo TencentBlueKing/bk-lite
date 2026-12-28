@@ -2,6 +2,7 @@ import uuid
 
 from apps.cmdb.constants.constants import APP_NAME, OPERATE, PERMISSION_INSTANCES, VIEW
 from apps.cmdb.utils.base import get_current_team_from_request
+from apps.cmdb.utils.condition_match import instance_matches_query_list
 from apps.core.utils.permission_utils import get_permission_rules
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
@@ -65,6 +66,7 @@ class CmdbRulesFormatUtil:
 
         team_permissions = {org_id: permissions for org_id, permissions in iter_grant_teams(permission_rules.get("team", []))}
         instance = permission_rules.get("instance", [])
+        condition_grants = [row for row in permission_rules.get("condition") or [] if isinstance(row, dict)]
         permission_instances_map = CmdbRulesFormatUtil.format_permission_instances_list(instances=instance)
         inst_names = list(permission_instances_map.keys())
 
@@ -78,13 +80,15 @@ class CmdbRulesFormatUtil:
                     "permission_instances_map": permission_instances_map,
                     "inst_names": [],
                     "team_permission": list(team_permissions[team]),
+                    "condition_grants": condition_grants,
                 }
                 continue
 
-            if permission_instances_map:
+            if permission_instances_map or condition_grants:
                 permission_rule_map[team] = {
                     "permission_instances_map": permission_instances_map,
                     "inst_names": inst_names,
+                    "condition_grants": condition_grants,
                 }
                 continue
 
@@ -140,16 +144,21 @@ class CmdbRulesFormatUtil:
                     return True
 
             inst_uuid = instance.get("inst_uuid")
-            if inst_uuid in (None, ""):
-                return False
-            permission_data = organizations_instances_map.get(str(inst_uuid))
-            if not permission_data:
-                return False
+            if inst_uuid not in (None, ""):
+                permission_data = organizations_instances_map.get(str(inst_uuid))
+                if permission_data:
+                    organization_permission_map = permission_data.get("organization_permission_map", {})
+                    for organization in organizations:
+                        if operator in organization_permission_map.get(organization, set()):
+                            return True
 
-            organization_permission_map = permission_data.get("organization_permission_map", {})
             for organization in organizations:
-                if operator in organization_permission_map.get(organization, set()):
-                    return True
+                org_data = permission_instances_map.get(organization)
+                if org_data is None:
+                    continue
+                for row in org_data.get("condition_grants") or []:
+                    if instance_matches_query_list(instance, row.get("query_list")) and operator in set(row.get("permission") or []):
+                        return True
 
         return False
 
@@ -160,6 +169,8 @@ class CmdbRulesFormatUtil:
         """
         result = {}
         for instance in instances:
+            if instance.get("scope") == "condition" or str(instance.get("id") or "").startswith("condition:"):
+                continue
             inst_name = instance["id"]
             if inst_name == "-1":
                 continue
@@ -277,6 +288,7 @@ class CmdbRulesFormatUtil:
         organizations_instances_map = {}
         for organizations_id, _permission_data in permission_instances_map.items():
             instances_map = _permission_data.get("permission_instances_map", {})
+            condition_grants = _permission_data.get("condition_grants") or []
             if "__default_model" in _permission_data:
                 organizations_instances_map[organizations_id] = {
                     "permission": {VIEW},
@@ -285,7 +297,7 @@ class CmdbRulesFormatUtil:
                 }
                 continue
             team_permission = _permission_data.get("team_permission")
-            if not instances_map:
+            if not instances_map and not condition_grants:
                 # 全部实例授权。没有 team_permission 时保持历史全权限。
                 granted = set(team_permission or {VIEW, OPERATE})
                 organizations_instances_map[organizations_id] = {

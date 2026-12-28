@@ -207,6 +207,55 @@ def test_add_instance_permission_same_name_same_org_allowed():
     assert instances[0]["permission"] == ["View"]
 
 
+def test_add_instance_permission_condition_and_named_union():
+    instances = [
+        {"_creator": "bob", "inst_uuid": "uuid-named", "os_type": "Linux", "organization": [6]},
+        {"_creator": "bob", "inst_uuid": "uuid-miss", "os_type": "Windows", "organization": [6]},
+        {"_creator": "bob", "inst_uuid": "uuid-condition", "os_type": "Linux", "organization": [6]},
+    ]
+    pmap = {
+        6: {
+            "permission_instances_map": {"uuid-named": ["View"]},
+            "condition_grants": [
+                {
+                    "id": "condition:linux",
+                    "permission": ["View", "Operate"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    InstanceViewSet.add_instance_permission(instances, pmap, creator="alice")
+    assert set(instances[0]["permission"]) == {"View", "Operate"}
+    assert instances[1]["permission"] == []
+    assert set(instances[2]["permission"]) == {"View", "Operate"}
+
+
+def test_add_instance_permission_all_grant_plus_condition_union():
+    instances = [
+        {"_creator": "bob", "inst_uuid": "linux", "os_type": "Linux", "organization": [6]},
+        {"_creator": "bob", "inst_uuid": "win", "os_type": "Windows", "organization": [6]},
+        {"_creator": "alice", "inst_uuid": "own", "os_type": "Windows", "organization": [6]},
+    ]
+    pmap = {
+        6: {
+            "permission_instances_map": {},
+            "inst_names": [],
+            "team_permission": ["View"],
+            "condition_grants": [
+                {
+                    "permission": ["Operate"],
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                }
+            ],
+        }
+    }
+    InstanceViewSet.add_instance_permission(instances, pmap, creator="alice")
+    assert set(instances[0]["permission"]) == {"View", "Operate"}
+    assert instances[1]["permission"] == ["View"]
+    assert set(instances[2]["permission"]) == {"View", "Operate"}
+
+
 def test_add_instance_permission_same_name_ignores_other_org_permissions():
     instances = [{"_creator": "bob", "inst_name": "prod-vc", "inst_uuid": "prod-vc", "organization": [6]}]
     pmap = {

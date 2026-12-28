@@ -406,6 +406,94 @@ def test_flat_rule_keeps_all_and_specific_resources_for_auth():
     assert permissions["C"] == ["View", "Operate"]
 
 
+def test_condition_rows_are_not_instance_uuids_and_named_rows_stay():
+    group = Group.objects.create(name="grant-condition", parent_id=0)
+    user = _user("grant-condition-user", group.id)
+    condition = {
+        "id": "condition:linux",
+        "name": "按条件",
+        "permission": ["View"],
+        "scope": "condition",
+        "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+    }
+    rule = GroupDataRule.objects.create(
+        name="condition-rule",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={
+            "instances": {
+                "network": {
+                    "host": [
+                        {"id": "uuid-named", "name": "web-1", "permission": ["View", "Operate"]},
+                        condition,
+                    ]
+                }
+            }
+        },
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "cmdb", "instances", "host")
+
+    assert _ids(payload) == ["uuid-named"]
+    assert payload["instance"][0]["permission"] == ["View", "Operate"]
+    assert payload.get("condition") == [condition]
+
+
+def test_non_cmdb_app_ignores_condition_rows_in_instance_list():
+    group = Group.objects.create(name="grant-bot-condition", parent_id=0)
+    user = _user("grant-bot-condition-user", group.id)
+    rule = GroupDataRule.objects.create(
+        name="bot-condition",
+        app="opspilot",
+        group_id=group.id,
+        group_name=group.name,
+        rules={
+            "bot": [
+                {"id": "bot-1", "name": "bot-1", "permission": ["View"]},
+                {
+                    "id": "condition:leak",
+                    "name": "按条件",
+                    "permission": ["View"],
+                    "scope": "condition",
+                    "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+                },
+            ]
+        },
+    )
+    _bind(user.username, rule)
+
+    payload = _rules(group, user.username, "opspilot", "bot")
+
+    assert _ids(payload) == ["bot-1"]
+    assert "condition:leak" not in _ids(payload)
+
+
+def test_delete_rules_leaves_condition_rows():
+    group = Group.objects.create(name="grant-delete-condition", parent_id=0)
+    condition = {
+        "id": "condition:linux",
+        "name": "按条件",
+        "permission": ["View"],
+        "scope": "condition",
+        "query_list": [{"field": "os_type", "type": "str=", "value": "Linux"}],
+    }
+    rule = GroupDataRule.objects.create(
+        name="delete-condition",
+        app="cmdb",
+        group_id=group.id,
+        group_name=group.name,
+        rules={"instances": {"host": [{"id": "uuid-1", "name": "web-1", "permission": ["View"]}, condition]}},
+    )
+
+    result = nats_api.delete_rules([group.id], "uuid-1", "cmdb", "instances", "host")
+    rule.refresh_from_db()
+
+    assert result["result"] is True
+    assert rule.rules["instances"]["host"] == [condition]
+
+
 def test_metadata_update_preserves_missing_catalog_entries_and_instance_ids(monkeypatch):
     from apps.system_mgmt.serializers import GroupDataRuleSerializer
 
