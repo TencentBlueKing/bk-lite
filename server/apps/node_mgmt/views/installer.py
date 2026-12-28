@@ -444,6 +444,12 @@ class InstallerViewSet(ViewSet):
         organization_error = _validate_install_target_organizations(request, data["nodes"])
         if organization_error:
             return organization_error
+        # 手动安装记录会决定节点 IP，已存在的节点须先校验操作权限。
+        node_ids = [node["node_id"] for node in data["nodes"] if node.get("node_id")]
+        if node_ids:
+            error_response = _authorize_existing_install_nodes(request, node_ids)
+            if error_response:
+                return error_response
         cpu_architecture = data["cpu_architecture"]
         result = []
         for node in data["nodes"]:

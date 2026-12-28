@@ -2,7 +2,7 @@
 
 import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
-import { message, Spin, Modal, Select, Space } from 'antd';
+import { message, Spin, Modal, Select } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import useApiClient from '@/utils/request';
 import { useTranslation } from '@/utils/i18n';
@@ -270,81 +270,54 @@ const EntityList = <T,>({
     </PermissionButton>
   );
 
+  const queryControls = (
+    <>
+      <KeywordSearch
+        allowClear
+        placeholder={t('common.search')}
+        className="w-60"
+        onSearch={handleSearch}
+      />
+      {currentTypeOptions.length > 0 ? (
+        <Select
+          mode="multiple"
+          allowClear
+          placeholder={t('common.select')}
+          className="w-40"
+          onChange={handleTypeChange}
+          options={currentTypeOptions.map((option) => ({
+            value: option.key,
+            label: option.title,
+          }))}
+          maxTagCount="responsive"
+        />
+      ) : null}
+    </>
+  );
+
   return (
     <div className="w-full h-full">
       {pageTitle ? (
         <ListPageHeader
           title={pageTitle}
           description={pageDescription}
-          actions={
+          filters={queryControls}
+          actions={(
             <>
-              {currentTypeOptions.length > 0 ? (
-                <Space.Compact>
-                  <Select
-                    mode="multiple"
-                    allowClear
-                    placeholder={t('common.select')}
-                    className="w-40"
-                    onChange={handleTypeChange}
-                    options={currentTypeOptions.map((option) => ({
-                      value: option.key,
-                      label: option.title,
-                    }))}
-                    maxTagCount="responsive"
-                  />
-                  <KeywordSearch
-                    allowClear
-                    placeholder={t('common.search')}
-                    className="w-60"
-                    onSearch={handleSearch}
-                  />
-                </Space.Compact>
-              ) : (
-                <KeywordSearch
-                  allowClear
-                  placeholder={t('common.search')}
-                  className="w-60"
-                  onSearch={handleSearch}
-                />
-              )}
               {headerExtra}
               {createAction}
             </>
-          }
+          )}
         />
       ) : (
-        <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-          {currentTypeOptions.length > 0 ? (
-            <Space.Compact>
-              <Select
-                mode="multiple"
-                allowClear
-                placeholder={t('common.select')}
-                className="w-40"
-                onChange={handleTypeChange}
-                options={currentTypeOptions.map((option) => ({
-                  value: option.key,
-                  label: option.title,
-                }))}
-                maxTagCount="responsive"
-              />
-              <KeywordSearch
-                allowClear
-                placeholder={t('common.search')}
-                className="w-60"
-                onSearch={handleSearch}
-              />
-            </Space.Compact>
-          ) : (
-            <KeywordSearch
-              allowClear
-              placeholder={t('common.search')}
-              className="w-60"
-              onSearch={handleSearch}
-            />
-          )}
-          {headerExtra}
-          {createAction}
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {queryControls}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">
+            {headerExtra}
+            {createAction}
+          </div>
         </div>
       )}
       {afterHeader}

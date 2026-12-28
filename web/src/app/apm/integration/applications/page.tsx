@@ -196,6 +196,7 @@ export default function ApmApplicationsPage() {
       <ApmSurface>
         <div className="flex flex-col gap-4">
           <SearchActionBar
+            layout="split"
             spacing="flush"
             searchProps={{
               placeholder: t('apm.applications.searchPlaceholder', '搜索应用 ID / 名称'),

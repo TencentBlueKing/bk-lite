@@ -582,12 +582,12 @@ const ScriptLibrary = () => {
       <TopSection
         title={t('job.scriptLibraryTitle')}
         content={t('job.scriptLibraryDesc')}
-        className="mb-4 shrink-0"
+        className="mb-3 shrink-0"
       />
 
       {/* Table Section */}
       <div
-        className="rounded-lg px-6 py-6 flex-1 min-h-0 flex flex-col bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
+        className="rounded-lg p-4 flex-1 min-h-0 flex flex-col bg-[var(--color-bg-1)] border border-[var(--color-border-1)]"
       >
         <SearchActionBar
           searchProps={{

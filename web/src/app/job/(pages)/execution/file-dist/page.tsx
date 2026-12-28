@@ -449,7 +449,7 @@ const FileDistPage = () => {
   return (
     <div className="w-full h-full overflow-auto p-0">
       {/* Header */}
-      <div className="mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-4">
+      <div className="mb-4 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-4 py-4">
         <h2 className="m-0 mb-1 text-base font-medium text-[var(--color-text-1)]">
           {t('job.fileDistTitle')}
         </h2>
@@ -460,7 +460,7 @@ const FileDistPage = () => {
 
       {/* Form */}
       <div className="flex flex-col gap-4 xl:flex-row xl:items-stretch">
-      <div className="min-w-0 flex-1 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] px-6 py-6">
+      <div className="min-w-0 flex-1 rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg-1)] p-4">
         <Form
           form={form}
           layout="vertical"

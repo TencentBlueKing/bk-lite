@@ -737,7 +737,7 @@ const Asset = () => {
         style={{ width: 236, height: 'calc(100vh - 146px)' }}
       />
       )}
-      <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-[20px]">
+      <div className="min-w-0 flex-1 bg-[var(--color-bg-1)] p-4">
         <ToolbarSplitShell
           leading={(
             <>

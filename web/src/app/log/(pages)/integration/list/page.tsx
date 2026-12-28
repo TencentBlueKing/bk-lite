@@ -1,7 +1,7 @@
 'use client';
 import React, { useEffect, useState, useMemo } from 'react';
 import { Alert, Button } from 'antd';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import SearchActionBar from '@/components/search-action-bar';
 import CardGridSkeleton from '@/components/card-grid-skeleton';
 import GridEntityCard from '@/components/grid-entity-card';
@@ -175,8 +175,9 @@ const Integration = () => {
         searchPlaceholder={t('log.integration.searchCategory')}
         onNodeSelect={handleObjectChange}
       />
-      <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-5">
+      <div className="min-w-0 flex-1 bg-[var(--color-bg)] p-4">
         <SearchActionBar
+          layout="split"
           searchProps={{
             allowClear: true,
             placeholder: t('log.integration.searchCollectType'),
@@ -226,7 +227,6 @@ const Integration = () => {
                     >
                       <Button
                         icon={<PlusOutlined />}
-                        type="primary"
                         className="w-full"
                         onClick={(e) => {
                           e.stopPropagation();
@@ -242,7 +242,7 @@ const Integration = () => {
             })}
           </div>
         ) : (
-          <CompactEmptyState description={t('common.noData')} />
+          <StandardEmptyState description={t('common.noData')} />
         )}
       </div>
     </div>

@@ -200,6 +200,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   );
   // 仪表盘登录首页也锁定全幅视口：去掉 main 的 p-3 灰边，画布贴边铺满（与裸工作台一致）。
   const lockConsoleViewport = hidePathChrome || isDashboardShareRoute || isScreenDisplayRoute || isDashboardHomepage;
+  const lockPageStatusViewport = pathname === '/no-permission' || pathname === '/no-found';
   const lockPortalHomeScroll = (
     pathname === PORTAL_HOME_PATH
     && !isDashboardHomepage
@@ -344,7 +345,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
   }
 
   const layoutContent = (
-    <div className={`flex flex-col pr-[var(--bk-webchat-dock-width)] transition-[padding-right] duration-200 ease-out ${lockConsoleViewport || lockPortalHomeScroll ? 'h-screen overflow-hidden' : screenMode ? 'h-screen overflow-x-hidden' : showAppTopSide ? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'} ${!isAuthRoute && !isResponsiveAppRoute && !screenMode ? 'min-w-[1280px]' : ''}`}>
+    <div className={`flex flex-col pr-[var(--bk-webchat-dock-width)] transition-[padding-right] duration-200 ease-out ${lockConsoleViewport || lockPortalHomeScroll || lockPageStatusViewport ? 'h-screen overflow-hidden' : screenMode ? 'h-screen overflow-x-hidden' : showAppTopSide ? 'h-screen overflow-x-auto overflow-y-hidden' : 'min-h-screen'} ${!isAuthRoute && !isResponsiveAppRoute && !screenMode ? 'min-w-[1280px]' : ''}`}>
       {isAuthenticated && hasResolvedPathname && !isAuthRoute && !hideConsoleChrome && (
         <header className="sticky top-0 left-0 right-0 z-20 flex shrink-0 items-center justify-between border-b border-[var(--color-border-1)] bg-[var(--color-bg)]">
           <TopMenu />
@@ -360,7 +361,7 @@ const LayoutWithProviders = ({ children }: { children: React.ReactNode }) => {
               ? 'min-h-0 overflow-hidden p-0'
               : screenMode
                 ? 'min-h-0 min-w-0 h-full flex-1 flex-col p-0'
-                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-3 pr-3' : lockPortalHomeScroll ? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-0' : 'p-3'
+                : showAppTopSide ? 'min-h-0 min-w-0 flex-col py-3 pr-3' : lockPortalHomeScroll ? 'min-h-0 min-w-0 flex-1 flex-col overflow-y-auto p-0' : lockPageStatusViewport ? 'min-h-0 min-w-0 flex-1 flex-col overflow-hidden p-3' : 'p-3'
           } ${isDashboardShareRoute ? 'min-h-0 overflow-hidden' : ''} ${!isAuthenticated || isAuthRoute || lockConsoleViewport ? 'h-screen' : ''}`}
           style={
             screenMode

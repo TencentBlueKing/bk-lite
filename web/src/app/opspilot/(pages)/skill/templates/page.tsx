@@ -80,25 +80,25 @@ export default function SkillTemplatesPage() {
       <ListPageHeader
         title={t('skill.templatesTitle')}
         description={t('skill.templatesDescription')}
-        actions={
-          <>
-            <KeywordSearch
-              live
-              className="w-60"
-              aria-label={t('skill.searchTemplates')}
-              placeholder={t('skill.searchTemplates')}
-              allowClear
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <Button
-              icon={<ReloadOutlined />}
-              aria-label={t('common.refresh')}
-              loading={catalog.status === 'loading'}
-              onClick={() => setRefreshKey((value) => value + 1)}
-            />
-          </>
-        }
+        filters={(
+          <KeywordSearch
+            live
+            className="w-60"
+            aria-label={t('skill.searchTemplates')}
+            placeholder={t('skill.searchTemplates')}
+            allowClear
+            value={search}
+            onChange={(event) => setSearch(event.target.value)}
+          />
+        )}
+        actions={(
+          <Button
+            icon={<ReloadOutlined />}
+            aria-label={t('common.refresh')}
+            loading={catalog.status === 'loading'}
+            onClick={() => setRefreshKey((value) => value + 1)}
+          />
+        )}
       />
       <SkillViewSwitcher value="templates" />
       {catalog.status === 'loading' ? <CardGridSkeleton count={4} className={GRID_CLASS} /> : catalog.status === 'error' ? (

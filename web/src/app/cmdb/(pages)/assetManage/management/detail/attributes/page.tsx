@@ -395,7 +395,7 @@ const attrRef = useRef<AttrModalRef>(null);
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col">
       <SearchActionBar
-        layout="split"
+        layout="grouped"
         className="mb-4"
         spacing="flush"
         searchClassName="!w-60"

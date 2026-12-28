@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { ObjectItem } from '@/app/monitor/types';
-import { getAssetSearchPlaceholderKey } from '@/app/monitor/utils/assetSearchPlaceholder';
+import {
+  getAssetSearchPlaceholderKey,
+  getAssetSearchWidthClass
+} from '@/app/monitor/utils/assetSearchPlaceholder';
 
 const object = (overrides: Partial<ObjectItem> & Pick<ObjectItem, 'name'>): ObjectItem =>
   ({ id: 1, type: 'OS', ...overrides }) as ObjectItem;
@@ -44,5 +47,26 @@ describe('getAssetSearchPlaceholderKey', () => {
     expect(getAssetSearchPlaceholderKey(object({ name: 'Process' }))).toBe(
       'monitor.views.searchPlaceholderProcess'
     );
+  });
+});
+
+describe('getAssetSearchWidthClass', () => {
+  it('keeps ordinary name and IP search at w-60', () => {
+    expect(getAssetSearchWidthClass(object({ name: 'Host' }))).toBe('w-60');
+    expect(
+      getAssetSearchWidthClass(
+        object({
+          name: 'Mysql',
+          instance_summary_columns: [{ fact: 'asset.ip', title: 'monitor.views.assetIp' }]
+        })
+      )
+    ).toBe('w-60');
+  });
+
+  it('uses w-80 for process and probe multi-field search', () => {
+    expect(getAssetSearchWidthClass(object({ name: 'Process' }))).toBe('w-80');
+    expect(getAssetSearchWidthClass(object({ name: 'Ping' }))).toBe('w-80');
+    expect(getAssetSearchWidthClass(object({ name: 'Website' }))).toBe('w-80');
+    expect(getAssetSearchWidthClass(object({ name: 'TCPPort' }))).toBe('w-80');
   });
 });

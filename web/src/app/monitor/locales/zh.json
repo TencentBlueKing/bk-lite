@@ -580,6 +580,7 @@
       "docker_container_mem_usage_percent": "内存使用率",
       "ifHighSpeed": "带宽",
       "metrics": "全量指标",
+      "selectMetric": "选择指标",
       "favorite": "关注",
       "favorited": "已关注",
       "unfavorite": "取消关注",

@@ -414,7 +414,7 @@ const ConfigFilesPage = () => {
 
   return (
     <>
-      <div className="pt-2 px-2">
+      <div>
         <Flex justify="space-between" align="center" className="mb-4">
           <div>
             <div className="text-[14.5px] font-semibold text-[var(--color-text-primary)]">

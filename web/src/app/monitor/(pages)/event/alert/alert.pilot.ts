@@ -66,20 +66,30 @@ const readFilterFields = (): string[] => {
   if (!condition) return [];
   const lines: string[] = [];
   Array.from(condition.querySelectorAll('ul > li')).forEach((item) => {
-    const label = cleanLabel(item.querySelector('span')?.textContent || '').replace(/[:：]\s*$/, '');
+    if (item.querySelector('[class*="customSlect"]')) return;
+    const select = item.querySelector('.ant-select');
+    const label = cleanLabel(
+      select?.getAttribute('aria-label')
+      || select?.querySelector('[aria-label]')?.getAttribute('aria-label')
+      || item.querySelector('.ant-select-selection-placeholder')?.textContent
+      || item.querySelector('span')?.textContent
+      || '',
+    ).replace(/[:：]\s*$/, '');
     const value = readSelectValue(item);
     if (label) lines.push(value ? `${label}: ${value}` : `${label}:`);
   });
-  const rangeRoot = condition.querySelector('[class*="customSlect"]');
-  if (rangeRoot) {
-    const range = readSelectValue(rangeRoot)
-      || Array.from(rangeRoot.querySelectorAll<HTMLInputElement>('.ant-picker-input input'))
-        .map((node) => cleanLabel(node.value || ''))
-        .filter(Boolean)
-        .join(' ~ ');
-    lines.push(range ? `时间筛选: ${range}` : '时间筛选:');
-  } else if (activeHostTab() === 'activeAlarms') {
+  if (activeHostTab() === 'activeAlarms') {
     lines.push('活跃告警不按时间窗过滤');
+  } else {
+    const rangeRoot = condition.querySelector('[class*="customSlect"]');
+    if (rangeRoot) {
+      const range = readSelectValue(rangeRoot)
+        || Array.from(rangeRoot.querySelectorAll<HTMLInputElement>('.ant-picker-input input'))
+          .map((node) => cleanLabel(node.value || ''))
+          .filter(Boolean)
+          .join(' ~ ');
+      lines.push(range ? `时间筛选: ${range}` : '时间筛选:');
+    }
   }
   const search = listRoot()?.querySelector<HTMLInputElement>('[class*="table"] input.ant-input');
   if (search?.value) lines.push(`搜索: ${cleanLabel(search.value)}`);

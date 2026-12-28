@@ -7,6 +7,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import CustomTable from '@/components/custom-table';
+import StandardEmptyState from '@/components/standard-empty-state';
 import OperateDrawer from '@/components/operate-drawer';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import Icon from '@/components/icon';
@@ -274,7 +275,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
   ];
 
   return (
-    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-3">
+    <main className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[var(--color-bg-1)] p-4">
       <Tabs
         className="shrink-0 [&_.ant-tabs-nav]:mb-3"
         activeKey={filters.mine ? 'mine' : 'all'}
@@ -285,6 +286,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
         ]}
       />
       <WorkflowTablePanel
+        layout="grouped"
         filters={(
           <>
             <KeywordSearch
@@ -315,7 +317,7 @@ export function ExecutionListPage({ initialExecutionId, initialNodeReference, in
           columns={columns}
           dataSource={executions}
           className="[&_.ant-table-cell]:whitespace-nowrap"
-          locale={{ emptyText: <Empty description={t('workflowOrchestration.execution.empty', '暂无匹配的执行记录')} /> }}
+          locale={{ emptyText: <StandardEmptyState description={t('workflowOrchestration.execution.empty', '暂无匹配的执行记录')} /> }}
           onChange={(_, tableFilters, __, extra) => {
             if (extra.action !== 'filter') return;
             setFilters((current) => ({

@@ -32,4 +32,14 @@ describe('特征库工作面层级', () => {
     expect(layoutSource).toContain('/featureLibrary/process');
     expect(layoutSource).toContain("t('OidLibrary.processTab')");
   });
+
+  it('标题说明单独成行，查询不多时搜索和新建靠右', () => {
+    expect(soidSource).toContain('layout="grouped"');
+    expect(fingerprintSource).toContain('layout="grouped"');
+    expect(soidSource).not.toContain('layout="split"');
+    expect(fingerprintSource).not.toContain('layout="split"');
+    expect(soidSource.indexOf('soidTitle')).toBeLessThan(soidSource.indexOf('<SearchActionBar'));
+    expect(fingerprintSource.indexOf('portIntroTitle')).toBeLessThan(fingerprintSource.indexOf('<SearchActionBar'));
+    expect(fingerprintSource.indexOf('processIntroTitle')).toBeLessThan(fingerprintSource.indexOf('<SearchActionBar'));
+  });
 });

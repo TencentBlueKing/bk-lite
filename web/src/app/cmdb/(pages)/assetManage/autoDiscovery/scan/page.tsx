@@ -347,9 +347,9 @@ const ScanPage: React.FC = () => {
       <div className="shrink-0">
         <TopSection title={t('Scan.title')} content={t('Scan.message')} />
       </div>
-      <div className="min-h-0 flex-1 overflow-hidden px-4 pt-3 flex flex-col">
+      <div className="min-h-0 flex-1 overflow-hidden pt-3 flex flex-col">
         <SearchActionBar
-          layout="split"
+          layout="grouped"
           searchProps={{
             placeholder: t('Collection.inputTaskPlaceholder'),
             allowClear: true,

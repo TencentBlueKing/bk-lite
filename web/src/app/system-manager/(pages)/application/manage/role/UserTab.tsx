@@ -116,7 +116,7 @@ const UserTab: React.FC<UserTabProps> = ({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <SearchActionBar
-        layout="split"
+        layout="grouped"
         searchProps={{
           placeholder: t('system.role.searchUsers'),
           'aria-label': t('system.role.searchUsers'),

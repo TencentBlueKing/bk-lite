@@ -494,6 +494,11 @@ const Alert: React.FC = () => {
   };
 
   const onTimeChange = (val: number[], originValue: number | null) => {
+    timeDefaultValue.selectValue = originValue ?? 0;
+    timeDefaultValue.rangePickerVaule =
+      originValue == null || originValue === 0
+        ? [dayjs(val[0]), dayjs(val[1])]
+        : null;
     setTimeValues({
       timeRange: val,
       originValue
@@ -618,16 +623,12 @@ const Alert: React.FC = () => {
           <Tabs className="shrink-0" activeKey={activeTab} items={tabs} onChange={changeTab} />
           <div className={alertStyle.searchCondition}>
             <div className={alertStyle.condition}>
-              <ul className="flex min-w-0 flex-1 items-center">
-                <li className="mr-3 shrink-0 font-medium">
-                  {t('monitor.search.searchCriteria')}
-                </li>
-                <li className="mr-[8px] flex items-center">
-                  <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
-                    {t('monitor.events.level')}
-                  </span>
+              <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <li className="flex shrink-0 items-center">
                   <Select
-                    style={{ width: 200 }}
+                    aria-label={t('monitor.events.level')}
+                    placeholder={t('monitor.events.level')}
+                    style={{ width: 160 }}
                     dropdownStyle={{ width: 130 }}
                     showSearch
                     allowClear
@@ -654,12 +655,11 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
-                <li className="mr-[8px] flex items-center">
-                  <span className="mr-[8px] text-[12px] text-[var(--color-text-3)]">
-                    {t('monitor.events.state')}
-                  </span>
+                <li className="flex shrink-0 items-center">
                   <Select
-                    style={{ width: 200 }}
+                    aria-label={t('monitor.events.state')}
+                    placeholder={t('monitor.events.state')}
+                    style={{ width: 160 }}
                     showSearch
                     allowClear
                     mode="multiple"
@@ -670,7 +670,16 @@ const Alert: React.FC = () => {
                     options={activeStateList}
                   ></Select>
                 </li>
-                <li className="mr-[8px] flex items-center">
+                {!isActiveAlarm ? (
+                  <li className="flex shrink-0 items-center">
+                    <TimeSelector
+                      onlyTimeSelect
+                      defaultValue={timeDefaultValue}
+                      onChange={onTimeChange}
+                    />
+                  </li>
+                ) : null}
+                <li className="flex shrink-0 items-center whitespace-nowrap">
                   <Checkbox
                     checked={noticeFailedOnly}
                     onChange={(event) => {
@@ -684,7 +693,7 @@ const Alert: React.FC = () => {
                   </Checkbox>
                 </li>
                 {createdFromUrl ? (
-                  <li className="flex items-center">
+                  <li className="flex shrink-0 items-center">
                     <AlertCreatedRangeTag
                       window={createdFromUrl}
                       text={t('monitor.events.createdRangeTag', '时间范围：{start} 至 {end}', {
@@ -696,13 +705,13 @@ const Alert: React.FC = () => {
                   </li>
                 ) : null}
               </ul>
-              <TimeSelector
-                defaultValue={timeDefaultValue}
-                onlyRefresh={isActiveAlarm}
-                onChange={onTimeChange}
-                onFrequenceChange={setFrequence}
-                onRefresh={onRefresh}
-              />
+              <div className="shrink-0">
+                <TimeSelector
+                  onlyRefresh
+                  onFrequenceChange={setFrequence}
+                  onRefresh={onRefresh}
+                />
+              </div>
             </div>
           </div>
           </div>

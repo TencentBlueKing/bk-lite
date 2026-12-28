@@ -41,7 +41,6 @@ from apps.cmdb.utils.base import get_current_team_from_request
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ForbiddenException, ValidationAppException
 from apps.core.logger import cmdb_logger as logger
-from apps.core.utils.permission_utils import get_permission_rules
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.core.utils.web_utils import WebUtils
@@ -72,8 +71,12 @@ class CollectModelViewSet(AuthViewSet):
         "exec_task",
         "collect_now",
         "collect_run",
+        "access_check",
         "set_enabled",
         "task_overview",
+        "unknown_soid_mappings",
+        "write_unknown_devices",
+        "collect_task_names",
     }
 
     @staticmethod
@@ -281,13 +284,20 @@ class CollectModelViewSet(AuthViewSet):
         # Given 页面受组织与实例权限控制，When 查询任务名，Then 先应用对象权限过滤。
         queryset = self.get_queryset_by_permission(request, queryset)
         queryset = self.apply_visibility_filter(queryset).order_by("id")
-        task_list = queryset.values(
-            "id",
-            "name",
-            "model_id",
-            "driver_type",
-            "params__collection_protocol",
+        task_list = list(
+            queryset.values(
+                "id",
+                "name",
+                "model_id",
+                "driver_type",
+                "task_type",
+                "params",
+                "params__collection_protocol",
+            )
         )
+        from apps.cmdb.services.collect_task_permission import _custom_plugin_id_map, _plugin_pk, map_collect_object_id
+
+        plugin_ids = _custom_plugin_id_map(_plugin_pk(item.get("params")) for item in task_list)
         collect_obj_tree = apply_collect_tree_translations(
             get_collect_obj_tree(team_ids=self._request_team_ids(request)),
             request.user.locale,
@@ -303,16 +313,13 @@ class CollectModelViewSet(AuthViewSet):
             if child.get("id")
         }
 
-        def resolve_plugin_id(item):
-            return resolve_physical_server_plugin_id(
+        data = []
+        for item in task_list:
+            plugin_id = map_collect_object_id(item, plugin_ids=plugin_ids) or resolve_physical_server_plugin_id(
                 item["model_id"],
                 item.get("driver_type"),
                 item.get("params__collection_protocol"),
             )
-
-        data = []
-        for item in task_list:
-            plugin_id = resolve_plugin_id(item)
             plugin_meta = plugin_meta_map.get(plugin_id, {})
             data.append(
                 {
@@ -357,34 +364,57 @@ class CollectModelViewSet(AuthViewSet):
         if not permission_key:
             return base_queryset
 
-        # 实例级/团队级任务裁剪在 include_children 时同样必须执行：
-        # 否则勾选"包含子组织"会跳过裁剪、直接返回子树全部任务，造成子组织采集任务越权
-        # 查看/执行（issue #3037）。allowed_teams 已与 query_groups（子树）取交，天然按授权收口。
-        app_name = self._get_app_name()
-        current_team = get_current_team(request, "0")
-        permission_data = get_permission_rules(request.user, current_team, app_name, permission_key, include_children)
-        if not isinstance(permission_data, dict) or not permission_data:
-            return base_queryset
-        instance_ids = [i["id"] for i in permission_data.get("instance", []) if isinstance(i, dict) and "id" in i]
-        team_entries = permission_data.get("team", [])
-        from apps.core.utils.permission_utils import grant_team_ids
+        from apps.cmdb.services.collect_task_permission import filter_collect_queryset_by_grants
 
-        allowed_teams = set(grant_team_ids(team_entries, "View"))
-        allowed_teams &= set(query_groups)
-        allowed_team_query = Q()
-        for team_id in allowed_teams:
-            allowed_team_query = allowed_team_query | Q(team__contains=[team_id]) | Q(team__contains=[str(team_id)])
-        if instance_ids:
-            if allowed_teams:
-                return base_queryset.filter(Q(id__in=instance_ids) | allowed_team_query)
-            return base_queryset.filter(id__in=instance_ids)
-        if allowed_teams:
-            return base_queryset.filter(allowed_team_query)
-        return base_queryset
+        return filter_collect_queryset_by_grants(request, base_queryset)
+
+    def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
+        from apps.cmdb.services.collect_task_permission import OPERATE, VIEW, user_task_has_permission
+        from apps.core.utils.platform_scope import bypasses_write_guard, has_unrestricted_org_scope, is_readonly_scope
+
+        write = not is_check
+        try:
+            normalized_current_team = int(current_team)
+        except (TypeError, ValueError):
+            normalized_current_team = current_team
+        scoped_groups = {normalized_current_team}
+        if include_children:
+            scoped_groups = set(self._team_ids_for_include_children(user, current_team))
+        org_field = getattr(self, "ORGANIZATION_FIELD", "team")
+        if is_list:
+            for item in instance:
+                if hasattr(item, org_field):
+                    org_value = getattr(item, org_field)
+                    if scoped_groups.isdisjoint(value for value in org_value if isinstance(value, (int, str))):
+                        return False
+        else:
+            if hasattr(instance, org_field):
+                org_value = getattr(instance, org_field)
+                if scoped_groups.isdisjoint(value for value in org_value if isinstance(value, (int, str))):
+                    return False
+        app_name = self._get_app_name()
+        if write and is_readonly_scope(user, app_name):
+            return False
+        if (write and bypasses_write_guard(user, app_name)) or (not write and has_unrestricted_org_scope(user, app_name)):
+            return True
+        required = VIEW if is_check else OPERATE
+        if is_list:
+            return all(user_task_has_permission(user, item, current_team, include_children, required) for item in instance)
+        return user_task_has_permission(user, instance, current_team, include_children, required)
+
+    def delete_rules(self, instance_id, delete_team):
+        from apps.cmdb.services.collect_task_permission import remove_collect_task_from_rules
+
+        if not delete_team:
+            return
+        remove_collect_task_from_rules(delete_team, instance_id)
 
     @HasPermission("auto_collection-Add")
     def create(self, request, *args, **kwargs):
-        data = CollectModelService.create(request, self)
+        try:
+            data = CollectModelService.create(request, self)
+        except ForbiddenException as exc:
+            return WebUtils.response_403(exc.message)
         return WebUtils.response_success(data)
 
     @HasPermission("auto_collection-Edit")

@@ -498,7 +498,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
           ) : null}
 
           <SearchActionBar
-            layout="split"
+            layout="grouped"
             spacing="flush"
             searchClassName="!w-60"
             searchProps={{

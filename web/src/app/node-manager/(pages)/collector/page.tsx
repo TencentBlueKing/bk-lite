@@ -284,8 +284,7 @@ const Collector = () => {
     });
   };
 
-  const handleSubmit = (type?: string) => {
-    if (type === 'upload') return;
+  const handleSubmit = () => {
     fetchCollectorData({ searchValue: search });
   };
 

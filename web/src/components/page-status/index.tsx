@@ -28,41 +28,41 @@ const PageStatus: React.FC<PageStatusProps> = ({
   return (
     <div
       className={[
-        'mx-auto flex w-full max-w-[850px] items-center justify-center text-left',
+        'flex h-full min-h-0 w-full flex-1 items-center justify-center',
         className,
       ].filter(Boolean).join(' ')}
     >
-      <div className="flex w-1/2 flex-col items-start">
-        {code ? (
-          <div className="text-[22px] font-mono font-bold uppercase leading-none md:text-[calc(4rem+2vw)]">
-            {code}
+      <div className="flex max-w-full items-center gap-12">
+        <div className="flex min-w-0 flex-col items-start">
+          {code ? (
+            <div className="text-[72px] font-semibold tabular-nums leading-none text-[var(--color-text-1)]">
+              {code}
+            </div>
+          ) : null}
+          <div className={`${code ? 'mt-4' : ''} text-[18px] leading-7 text-[var(--color-text-2)]`}>
+            {title}
           </div>
-        ) : null}
-        <div className={`${code ? 'mt-6' : ''} text-base text-[var(--color-text-1)]`}>
-          {title}
+          {description ? (
+            <div className="mt-2 text-[18px] leading-7 text-[var(--color-text-3)]">
+              {description}
+            </div>
+          ) : null}
+          {actionHref && actionLabel ? (
+            <Link
+              href={actionHref}
+              className="mt-6 text-[18px] text-[var(--color-link)] hover:underline"
+            >
+              {actionLabel}
+            </Link>
+          ) : null}
         </div>
-        {description ? (
-          <div className="mt-3 text-sm leading-6 text-[var(--color-text-3)]">
-            {description}
-          </div>
-        ) : null}
-        {actionHref && actionLabel ? (
-          <Link
-            href={actionHref}
-            className="mt-8 text-base text-[var(--color-primary)] hover:underline"
-          >
-            {actionLabel}
-          </Link>
-        ) : null}
-      </div>
 
-      <div className="flex w-1/2 justify-center">
         <Image
           src={imageSrc}
           alt={imageAlt}
-          width={400}
-          height={400}
-          className="rounded"
+          width={313}
+          height={428}
+          className="h-[400px] w-auto shrink-0"
         />
       </div>
     </div>

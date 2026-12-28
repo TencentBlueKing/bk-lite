@@ -12,6 +12,7 @@ vi.mock('@/utils/i18n', () => ({
 vi.mock('../index.module.scss', () => ({
   default: {
     treeWrap: 'treeWrap',
+    flatList: 'flatList',
     node: 'node',
     icon: 'icon',
     label: 'label',
@@ -51,5 +52,21 @@ describe('监控对象树展开图标', () => {
 
     expect(document.querySelector('.ant-tree-switcher_close')).toBeTruthy();
     expect(document.querySelector('.ant-tree-switcher_open')).toBeNull();
+  });
+
+  it('一层列表不渲染展开箭头', async () => {
+    render(
+      <TreeSelector
+        flat
+        data={[
+          { title: '操作系统（3）', key: 'os', children: [] },
+          { title: '网络（3）', key: 'network', children: [] },
+        ]}
+      />,
+    );
+
+    expect(await screen.findByText('操作系统（3）')).toBeTruthy();
+    expect(document.querySelector('.flatList')).toBeTruthy();
+    expect(document.querySelector('[data-icon="caret-down"]')).toBeNull();
   });
 });

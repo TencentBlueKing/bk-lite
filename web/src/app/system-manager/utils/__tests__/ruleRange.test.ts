@@ -171,17 +171,21 @@ describe('describeRuleRange', () => {
       {
         name: 'task',
         display_name: 'Task',
-        children: [{ name: 'host_collect', display_name: '主机采集' }],
+        children: [{
+          name: 'host_manage',
+          display_name: '主机逻辑主机',
+          children: [{ name: 'host', display_name: '主机' }],
+        }],
       },
     ], { app: 'cmdb', t });
     expect(describeRuleRangeEntries({
       model: { host: [{ id: '1', permission: ['View'] }, { id: '2', permission: ['View'] }, { id: '3', permission: ['View'] }] },
       instance: { host: { linux: [{ id: '0', permission: ['View'] }] } },
-      task: { host_collect: [{ id: '9', permission: ['View', 'Operate'] }] },
+      task: { host_manage: { host: [{ id: '9', permission: ['View', 'Operate'] }] } },
     }, t, labels)).toEqual([
       { objectType: '资产模型', resourceName: '主机管理', scope: '仅查看·3', text: '资产模型 · 主机管理 · 仅查看·3' },
       { objectType: '资产实例', resourceName: 'Linux服务器', scope: '全部仅查看', text: '资产实例 · Linux服务器 · 全部仅查看' },
-      { objectType: '采集任务', resourceName: '主机采集', scope: '可操作·1', text: '采集任务 · 主机采集 · 可操作·1' },
+      { objectType: '采集任务', resourceName: '主机', scope: '可操作·1', text: '采集任务 · 主机 · 可操作·1' },
     ]);
   });
 

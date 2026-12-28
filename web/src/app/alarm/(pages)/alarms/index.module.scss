@@ -2,7 +2,7 @@
   display: flex;
   overflow: hidden;
   flex-direction: row;
-  gap: 12px;
+  gap: 0;
   width: 100%;
   min-width: 0;
   height: 100%;
@@ -11,7 +11,7 @@
   .chartWrapper {
     flex-shrink: 0;
     margin-bottom: 10px;
-    padding: 12px 20px 0 10px;
+    padding: 16px 16px 0;
     background-color: var(--color-bg-1);
 
     .chart {
@@ -40,7 +40,7 @@
       min-height: 0;
       display: flex;
       flex-direction: column;
-      padding: 0 20px 12px;
+      padding: 0 16px 16px;
       background-color: var(--color-bg-1);
     }
 
@@ -67,11 +67,6 @@
       }
     }
   }
-}
-
-.alert .chartWrapper .chart :global(.ant-empty-normal) {
-  margin: 0;
-  transform: translateY(20px);
 }
 
 .information {

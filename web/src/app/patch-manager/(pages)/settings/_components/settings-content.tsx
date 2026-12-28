@@ -365,7 +365,7 @@ export function PatchSourcesSettings() {
     <>
       <div className="flex h-full flex-col">
         <SearchActionBar
-          className='mb-[12px]'
+          layout="split"
           spacing="default"
           searchProps={{
             placeholder: t('patchManager.patchSourceName'),

@@ -5,7 +5,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import { Button, Popconfirm, Table, Tabs, Tag } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import { PlusOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
+import StandardEmptyState from '@/components/standard-empty-state';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import PermissionWrapper from '@/components/permission';
 import TopSection from '@/components/top-section';
@@ -295,7 +295,7 @@ const OpenApiTokensPageShell: React.FC<OpenApiTokensPageShellProps> = ({
 
   return (
     <div className="flex h-full min-h-0 flex-col overflow-hidden">
-      <div className="mb-4 shrink-0">
+      <div className="mb-3 shrink-0">
         <TopSection
           title={t('system.settings.secret.title')}
           content={t('system.settings.secret.content')}
@@ -333,8 +333,7 @@ const OpenApiTokensPageShell: React.FC<OpenApiTokensPageShellProps> = ({
               dataSource={systemRows}
               locale={{
                 emptyText: (
-                  <CompactEmptyState
-                    className="py-12"
+                  <StandardEmptyState
                     description={t('system.settings.secret.emptySystem')}
                   />
                 ),
@@ -350,8 +349,7 @@ const OpenApiTokensPageShell: React.FC<OpenApiTokensPageShellProps> = ({
               dataSource={personalRows}
               locale={{
                 emptyText: (
-                  <CompactEmptyState
-                    className="py-12"
+                  <StandardEmptyState
                     description={t('system.settings.secret.emptyPersonal')}
                   />
                 ),

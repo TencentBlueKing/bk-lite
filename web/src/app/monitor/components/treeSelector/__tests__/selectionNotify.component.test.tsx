@@ -12,6 +12,7 @@ vi.mock('@/utils/i18n', () => ({
 vi.mock('../index.module.scss', () => ({
   default: {
     treeWrap: 'treeWrap',
+    flatList: 'flatList',
     node: 'node',
     icon: 'icon',
     label: 'label',

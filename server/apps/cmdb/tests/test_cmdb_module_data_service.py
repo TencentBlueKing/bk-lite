@@ -12,7 +12,7 @@ def test_permission_task_enum_returns_total_count_across_pages():
             name=f"普通采集-{index}",
             task_type=CollectPluginTypes.HOST,
             model_id="host",
-            driver_type="ordinary",
+            driver_type="job",
             cycle_value_type="cycle",
             team=[1],
         )

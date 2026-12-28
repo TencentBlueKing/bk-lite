@@ -243,47 +243,52 @@ export default function RumAlertEventsPage() {
                 ]}
               />
             }
+            trailingClassName="gap-x-4"
             trailing={
               <>
-                <KeywordSearch
-                  live
-                  allowClear
-                  placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
-                  value={keyword}
-                  onChange={(event) => {
-                    setKeyword(event.target.value);
-                    setPage(1);
-                  }}
-                  className="w-60"
-                />
-                <Select
-                  allowClear
-                  placeholder={t('rum.filter.allApps', '全部应用')}
-                  value={application || undefined}
-                  onChange={(value) => {
-                    setApplication(value || '');
-                    setPage(1);
-                  }}
-                  className="min-w-40 w-44"
-                  options={apps.map((app) => ({ value: app, label: app }))}
-                />
-                <Checkbox
-                  checked={myAlert}
-                  onChange={(event) => {
-                    setMyAlert(event.target.checked);
-                    setPage(1);
-                  }}
-                >
-                  {t('rum.alertEvents.myAlert', '我的告警')}
-                </Checkbox>
-                <Link
-                  href="/alarm/alarms"
-                  className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-3)] hover:text-[var(--color-text-1)]"
-                >
-                  <ExportOutlined aria-hidden="true" />
-                  {t('rum.alertEvents.openInCenter', '告警中心')}
-                </Link>
-                <RumRefreshButton onClick={() => void load()} />
+                <div className="flex flex-wrap items-center gap-2">
+                  <KeywordSearch
+                    live
+                    allowClear
+                    placeholder={t('rum.alertEvents.searchPlaceholder', '搜索告警')}
+                    value={keyword}
+                    onChange={(event) => {
+                      setKeyword(event.target.value);
+                      setPage(1);
+                    }}
+                    className="w-60"
+                  />
+                  <Select
+                    allowClear
+                    placeholder={t('rum.filter.allApps', '全部应用')}
+                    value={application || undefined}
+                    onChange={(value) => {
+                      setApplication(value || '');
+                      setPage(1);
+                    }}
+                    className="min-w-40 w-44"
+                    options={apps.map((app) => ({ value: app, label: app }))}
+                  />
+                  <Checkbox
+                    checked={myAlert}
+                    onChange={(event) => {
+                      setMyAlert(event.target.checked);
+                      setPage(1);
+                    }}
+                  >
+                    {t('rum.alertEvents.myAlert', '我的告警')}
+                  </Checkbox>
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <Link
+                    href="/alarm/alarms"
+                    className="inline-flex shrink-0 items-center gap-1 text-[var(--color-text-3)] hover:text-[var(--color-text-1)]"
+                  >
+                    <ExportOutlined aria-hidden="true" />
+                    {t('rum.alertEvents.openInCenter', '告警中心')}
+                  </Link>
+                  <RumRefreshButton onClick={() => void load()} />
+                </div>
               </>
             }
           />

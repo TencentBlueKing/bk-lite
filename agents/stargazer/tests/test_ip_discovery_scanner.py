@@ -322,6 +322,91 @@ class TestScanner:
         assert "error_type=PermissionError" in rendered
         assert "sentinel-raw-socket-secret" not in rendered
 
+    def test_icmp特权套接字无权限但非特权可通时扫描成功(self):
+        from icmplib.exceptions import SocketPermissionError
+
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp", "targets": ["127.0.0.1"]})
+
+        class Host:
+            is_alive = True
+
+        async def fake_ping(address, count=4, interval=1, timeout=2, id=None, source=None, family=None, privileged=True, **kwargs):
+            if privileged:
+                raise SocketPermissionError(True)
+            return Host()
+
+        async def fake_mac(_ip):
+            return ""
+
+        with patch("icmplib.async_ping", side_effect=fake_ping), patch.object(scanner, "_read_mac", side_effect=fake_mac):
+            out = _run(scanner.list_all_resources())
+
+        assert out["result"]["ip_scan"][0]["scan_outcome"] == "ok"
+        assert out["result"]["ip_scan"][0]["alive_count"] == 1
+        assert out["result"]["ip"][0]["ip"] == "127.0.0.1"
+
+    def test_icmp非特权无权限但特权可通时扫描成功(self):
+        from icmplib.exceptions import SocketPermissionError
+
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp", "targets": ["127.0.0.1"]})
+
+        class Host:
+            is_alive = True
+
+        async def fake_ping(address, count=4, interval=1, timeout=2, id=None, source=None, family=None, privileged=True, **kwargs):
+            if not privileged:
+                raise SocketPermissionError(False)
+            return Host()
+
+        async def fake_mac(_ip):
+            return ""
+
+        with patch("icmplib.async_ping", side_effect=fake_ping), patch.object(scanner, "_read_mac", side_effect=fake_mac):
+            out = _run(scanner.list_all_resources())
+
+        assert out["result"]["ip_scan"][0]["scan_outcome"] == "ok"
+        assert out["result"]["ip"][0]["ip"] == "127.0.0.1"
+
+    def test_icmp非特权无应答时不改判为存活(self):
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp", "targets": ["127.0.0.1"]})
+
+        class DeadHost:
+            is_alive = False
+
+        class LiveHost:
+            is_alive = True
+
+        async def fake_ping(address, count=4, interval=1, timeout=2, id=None, source=None, family=None, privileged=True, **kwargs):
+            if privileged:
+                return LiveHost()
+            return DeadHost()
+
+        with patch("icmplib.async_ping", side_effect=fake_ping):
+            out = _run(scanner.list_all_resources())
+
+        summary = out["result"]["ip_scan"][0]
+        assert out["result"]["ip"] == []
+        assert summary["scan_outcome"] == "no_reply"
+        assert summary["alive_count"] == 0
+        assert summary["probe_error_count"] == 0
+
+    def test_icmp两种套接字都无权限时记为探活失败(self):
+        from icmplib.exceptions import SocketPermissionError
+
+        scanner = IPDiscoveryScanner({"model_id": "ip", "scan_method": "icmp", "targets": ["127.0.0.1"]})
+
+        async def fake_ping(address, count=4, interval=1, timeout=2, id=None, source=None, family=None, privileged=True, **kwargs):
+            raise SocketPermissionError(privileged)
+
+        with patch("icmplib.async_ping", side_effect=fake_ping):
+            out = _run(scanner.list_all_resources())
+
+        summary = out["result"]["ip_scan"][0]
+        assert out["result"]["ip"] == []
+        assert summary["scan_outcome"] == "probe_error"
+        assert summary["error_type"] == "SocketPermissionError"
+        assert summary["probe_error_count"] == 1
+
 
 def test_plugin_yml_loads_and_points_to_scanner():
     import os

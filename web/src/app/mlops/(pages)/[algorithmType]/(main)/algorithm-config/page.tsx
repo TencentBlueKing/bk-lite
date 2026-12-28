@@ -230,6 +230,7 @@ const AlgorithmConfigPage = () => {
             <EllipsisWithTooltip className="w-full overflow-hidden text-ellipsis whitespace-nowrap" text={t('algorithmConfig.pageDescription')} />
           </div>
         )}
+        trailingClassName="gap-x-4"
         trailing={(
           <>
             <KeywordSearch
@@ -237,10 +238,12 @@ const AlgorithmConfigPage = () => {
               placeholder={t('algorithmConfig.searchPlaceholder')}
               onSearch={onSearch}
             />
-            <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
-            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
-              {t('common.new')}
-            </PermissionButton>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <PermissionButton permission="View" aria-label={t('common.refresh', '刷新')} icon={<ReloadOutlined />} onClick={onRefresh} />
+              <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={handleAdd}>
+                {t('common.new')}
+              </PermissionButton>
+            </div>
           </>
         )}
       />

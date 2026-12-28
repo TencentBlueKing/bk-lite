@@ -6,7 +6,9 @@
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from apps.cmdb.constants.constants import VIEW
 from apps.cmdb.services.instance import InstanceManage as IM
+from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
 
 # --------------------------------------------------------------------------
 # _collect_topology_node_ids / _prune_topology_node
@@ -88,6 +90,16 @@ def test_build_format_permission_dict_empty():
     pmap = {4: {"inst_names": []}}
     out = IM._build_format_permission_dict(pmap)
     assert out[4] == []
+
+
+def test_module_auditor_instance_list_is_read_only_within_authorized_teams():
+    user = SimpleNamespace(roles=["cmdb--module_auditor"])
+    with patch.object(CmdbRulesFormatUtil, "get_authorized_team_ids", return_value=[2, "3"]):
+        rows = CmdbRulesFormatUtil.format_user_context_permissions(user, 2, True, "host")
+
+    assert IM._build_format_permission_dict(rows) == {2: [], 3: []}
+    permissions = CmdbRulesFormatUtil.format_organizations_instances_map(rows)
+    assert {team: row["permission"] for team, row in permissions.items()} == {2: {VIEW}, 3: {VIEW}}
 
 
 def test_build_format_permission_dict_keeps_condition_group():

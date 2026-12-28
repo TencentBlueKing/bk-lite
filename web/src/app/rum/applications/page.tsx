@@ -329,34 +329,39 @@ export default function RumApplicationsPage() {
         toolbar={
           <RumListToolbar
             spacing="flush"
+            trailingClassName="gap-x-4"
             trailing={
               <>
-                <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
-                <Select
-                  value={sort}
-                  aria-label={t('rum.common.sort', '排序')}
-                  onChange={(value) => setSort(value as SortKey)}
-                  className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
-                  options={[
-                    { value: 'health', label: t('rum.applications.sortHealth', '按健康') },
-                    { value: 'sessions', label: t('rum.applications.sortSessions', '按会话') },
-                    { value: 'errorRate', label: t('rum.applications.sortErrorRate', '按错误率') },
-                  ]}
-                />
-                <KeywordSearch
-                  live
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder={t('rum.applications.searchPlaceholder', '搜索应用')}
-                  allowClear
-                  className="w-60"
-                />
-                <RumRefreshButton loading={pending} onClick={() => void load()} />
-                <RumPermission resource="applications" action="Operate">
-                  <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setCreateOpen(true)}>
-                    {t('common.new', '新建')}
-                  </Button>
-                </RumPermission>
+                <div className="flex flex-wrap items-center gap-2">
+                  <KeywordSearch
+                    live
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={t('rum.applications.searchPlaceholder', '搜索应用')}
+                    allowClear
+                    className="w-60"
+                  />
+                  <Select
+                    value={sort}
+                    aria-label={t('rum.common.sort', '排序')}
+                    onChange={(value) => setSort(value as SortKey)}
+                    className="h-8 w-[120px] [&_.ant-select-selector]:!h-8 [&_.ant-select-selector]:!items-center"
+                    options={[
+                      { value: 'health', label: t('rum.applications.sortHealth', '按健康') },
+                      { value: 'sessions', label: t('rum.applications.sortSessions', '按会话') },
+                      { value: 'errorRate', label: t('rum.applications.sortErrorRate', '按错误率') },
+                    ]}
+                  />
+                  <RumRangeSegmented value={range} loading={pending} onChange={setRange} />
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                  <RumRefreshButton loading={pending} onClick={() => void load()} />
+                  <RumPermission resource="applications" action="Operate">
+                    <Button type="primary" icon={<PlusOutlined aria-hidden="true" />} onClick={() => setCreateOpen(true)}>
+                      {t('common.new', '新建')}
+                    </Button>
+                  </RumPermission>
+                </div>
               </>
             }
           />

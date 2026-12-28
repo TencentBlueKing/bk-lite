@@ -335,6 +335,11 @@ const Alert: React.FC = () => {
   };
 
   const onTimeChange = (val: number[], originValue: number | null) => {
+    timeDefaultValue.selectValue = originValue ?? 0;
+    timeDefaultValue.rangePickerVaule =
+      originValue == null || originValue === 0
+        ? [dayjs(val[0]), dayjs(val[1])]
+        : null;
     setTimeValues({
       timeRange: val,
       originValue
@@ -382,12 +387,11 @@ const Alert: React.FC = () => {
           <Tabs activeKey={activeTab} items={tabs} onChange={changeTab} />
           <div className={alertStyle.searchCondition}>
             <div className={alertStyle.condition}>
-              <ul className="flex">
-                <li className="mr-[8px]">
-                  <span className="mr-[8px] text-[14px] text-[var(--color-text-3)]">
-                    {t('log.event.level')}
-                  </span>
+              <ul className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                <li className="flex shrink-0 items-center">
                   <Select
+                    aria-label={t('log.event.level')}
+                    placeholder={t('log.event.level')}
                     style={{ width: 200 }}
                     dropdownStyle={{ width: 130 }}
                     showSearch
@@ -415,14 +419,23 @@ const Alert: React.FC = () => {
                     ))}
                   </Select>
                 </li>
+                {!isActiveAlarm ? (
+                  <li className="flex shrink-0 items-center">
+                    <TimeSelector
+                      onlyTimeSelect
+                      defaultValue={timeDefaultValue}
+                      onChange={onTimeChange}
+                    />
+                  </li>
+                ) : null}
               </ul>
-              <TimeSelector
-                defaultValue={timeDefaultValue}
-                onlyRefresh={isActiveAlarm}
-                onChange={onTimeChange}
-                onFrequenceChange={setFrequence}
-                onRefresh={onRefresh}
-              />
+              <div className="shrink-0">
+                <TimeSelector
+                  onlyRefresh
+                  onFrequenceChange={setFrequence}
+                  onRefresh={onRefresh}
+                />
+              </div>
             </div>
           </div>
           <Spin spinning={chartLoading}>
@@ -455,6 +468,14 @@ const Alert: React.FC = () => {
             <ToolbarSplitShell
               trailing={(
                 <>
+                  <KeywordSearch
+                    allowClear
+                    className="w-60"
+                    placeholder={t('common.search')}
+                    value={searchText}
+                    onChange={(e) => setSearchText(e.target.value)}
+                    onSearch={handleSearch}
+                  />
                   <Checkbox
                     checked={myAlert}
                     onChange={(event) => {
@@ -471,14 +492,6 @@ const Alert: React.FC = () => {
                   >
                     {t('log.event.myAlert')}
                   </Checkbox>
-                  <KeywordSearch
-                    allowClear
-                    className="w-60"
-                    placeholder={t('common.search')}
-                    value={searchText}
-                    onChange={(e) => setSearchText(e.target.value)}
-                    onSearch={handleSearch}
-                  />
                 </>
               )}
             />

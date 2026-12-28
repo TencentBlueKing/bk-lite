@@ -406,7 +406,20 @@ export default function RumSessionsPage() {
                     {t('rum.sessions.filterRoute', '路由')} {displayRoute(route)}
                   </Tag>
                 ) : null}
-                <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+                <div className="ml-auto flex flex-wrap items-center justify-end gap-x-4 gap-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                <KeywordSearch
+                  allowClear
+                  className="w-60"
+                  placeholder={t('rum.sessions.searchPlaceholder', '搜索会话 ID')}
+                  value={sessionId}
+                  onChange={(e) => setSessionId(e.target.value)}
+                  onSearch={(value) => {
+                    setSessionId(value);
+                    setParams({ sessionId: value.trim() || null, page: null });
+                    void load();
+                  }}
+                />
                 <Select
                   value={sort}
                   aria-label={t('rum.common.sort', '排序')}
@@ -422,18 +435,7 @@ export default function RumSessionsPage() {
                     { value: 'duration', label: t('rum.sessions.sortDuration', '时长') },
                   ]}
                 />
-                <KeywordSearch
-                  allowClear
-                  className="w-60"
-                  placeholder={t('rum.sessions.searchPlaceholder', '搜索会话 ID')}
-                  value={sessionId}
-                  onChange={(e) => setSessionId(e.target.value)}
-                  onSearch={(value) => {
-                    setSessionId(value);
-                    setParams({ sessionId: value.trim() || null, page: null });
-                    void load();
-                  }}
-                />
+                </div>
                 <ExportButton
                   rows={(page?.sessions || []) as unknown as Record<string, unknown>[]}
                   filename="rum-sessions"

@@ -1433,11 +1433,11 @@ const Configure = () => {
           onChange={onTabChange}
         />
       )}
-      <p className="mb-[10px] text-[var(--color-text-2)]">
+      <p className="mb-3 text-[var(--color-text-2)]">
         {t('monitor.integrations.metricTitle')}
       </p>
       <div
-        className={`mb-4 flex items-center justify-between gap-x-4 gap-y-3 ${
+        className={`mb-4 flex items-center justify-end gap-x-4 gap-y-3 ${
           batchEditing
             ? 'sticky top-0 z-20 bg-[var(--color-bg)] py-2 shadow-[0_1px_0_0_var(--color-border)]'
             : ''
@@ -1471,7 +1471,7 @@ const Configure = () => {
             onSearch={onTxtPressEnter}
           />
         </div>
-        <div className="flex flex-wrap items-center gap-4">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             disabled={batchEditing || !filteredMetricData.length}
             onClick={() => setAllGroupsOpen(!allGroupsExpanded)}
@@ -1495,6 +1495,20 @@ const Configure = () => {
           >
             {t('monitor.integrations.exportMetrics')}
           </Button>
+          {batchEditing ? (
+            <Button disabled={batchSaving} onClick={() => confirmIfDirtyThen(exitBatchEditing)}>
+              {t('common.cancel')}
+            </Button>
+          ) : (
+            <Permission requiredPermissions={['Edit Metric']}>
+              <Button onClick={enterBatchEditing}>
+                {t('common.batchEdit')}
+              </Button>
+            </Permission>
+          )}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <Permission requiredPermissions={['Add Group']}>
             <Button
               type={batchEditing ? 'default' : 'primary'}
@@ -1523,25 +1537,14 @@ const Configure = () => {
                   { count: dirtyFieldCount }
                 )}
               </Button>
-              <Button disabled={batchSaving} onClick={() => confirmIfDirtyThen(exitBatchEditing)}>
-                {t('common.cancel')}
-              </Button>
             </>
           ) : (
-            <>
-              <Permission requiredPermissions={['Edit Metric']}>
-                <Button onClick={enterBatchEditing}>
-                  {t('common.batchEdit')}
-                </Button>
-              </Permission>
-              <Permission requiredPermissions={['Add Metric']}>
-                <Button onClick={() => openMetricModal('add')}>
-                  {t('monitor.integrations.addMetric')}
-                </Button>
-              </Permission>
-            </>
+            <Permission requiredPermissions={['Add Metric']}>
+              <Button onClick={() => openMetricModal('add')}>
+                {t('monitor.integrations.addMetric')}
+              </Button>
+            </Permission>
           )}
-          </div>
         </div>
       </div>
       <Spin spinning={loading}>

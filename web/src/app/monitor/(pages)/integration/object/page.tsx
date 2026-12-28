@@ -559,75 +559,83 @@ const ObjectPage = () => {
     fetchObjectTypes();
   };
 
+  const typeToolbarActions = (
+    <>
+      {selectedType && !selectedType.is_builtin ? (
+        <>
+          <Permission requiredPermissions={['Edit']}>
+            <Button
+              size="small"
+              type="text"
+              icon={<EditOutlined />}
+              onClick={() => openTypeModal('edit', selectedType)}
+              title={t('monitor.object.editType')}
+              aria-label={t('monitor.object.editType')}
+            />
+          </Permission>
+          <Permission requiredPermissions={['Delete']}>
+            <Popconfirm
+              title={t('common.delConfirm')}
+              description={t('monitor.object.deleteTypeConfirm')}
+              okText={t('common.confirm')}
+              cancelText={t('common.cancel')}
+              onConfirm={handleDeleteType}
+            >
+              <Button
+                size="small"
+                type="text"
+                icon={<DeleteOutlined />}
+                title={t('monitor.object.deleteType')}
+                aria-label={t('monitor.object.deleteType')}
+              />
+            </Popconfirm>
+          </Permission>
+        </>
+      ) : null}
+      <Permission requiredPermissions={['Add']}>
+        <Button
+          size="small"
+          icon={<PlusOutlined />}
+          onClick={() => openTypeModal('add')}
+          title={t('monitor.object.addType')}
+          aria-label={t('monitor.object.addType')}
+        />
+      </Permission>
+    </>
+  );
+
   return (
     <div className="flex h-full min-h-0 w-full min-w-0 overflow-hidden rounded-lg bg-[var(--color-bg)]">
       {/* 左侧对象类型列表 */}
       <ResizableSidebar collapseStorageKey="monitor.integration.object.sidebarCollapsed">
         <div className="flex h-full min-h-0 w-full flex-col overflow-hidden border-r border-[var(--color-border)] bg-[var(--color-bg)] pt-4 pb-3 pl-3">
-          <div className="mb-4 flex shrink-0 items-center justify-between">
-            <span className="font-semibold">
-              {t('monitor.object.objectType')}
-            </span>
-            <div className="flex items-center gap-1">
-              {selectedType && !selectedType.is_builtin ? (
-                <>
-                  <Permission requiredPermissions={['Edit']}>
-                    <Button
-                      size="small"
-                      type="text"
-                      icon={<EditOutlined />}
-                      onClick={() => openTypeModal('edit', selectedType)}
-                      title={t('monitor.object.editType')}
-                    />
-                  </Permission>
-                  <Permission requiredPermissions={['Delete']}>
-                    <Popconfirm
-                      title={t('common.delConfirm')}
-                      description={t('monitor.object.deleteTypeConfirm')}
-                      okText={t('common.confirm')}
-                      cancelText={t('common.cancel')}
-                      onConfirm={handleDeleteType}
-                    >
-                      <Button
-                        size="small"
-                        type="text"
-                        icon={<DeleteOutlined />}
-                        title={t('monitor.object.deleteType')}
-                      />
-                    </Popconfirm>
-                  </Permission>
-                </>
-              ) : null}
-              <Permission requiredPermissions={['Add']}>
-                <Button
-                  size="small"
-                  icon={<PlusOutlined />}
-                  onClick={() => openTypeModal('add')}
-                  title={t('monitor.object.addType')}
-                />
-              </Permission>
-            </div>
-          </div>
           <div className="min-h-0 flex-1 overflow-hidden">
             {typeLoadError && typeList.length === 0 ? (
-              <Alert
-                type="error"
-                showIcon
-                message={t('common.loadFailed')}
-                action={(
-                  <Button size="small" onClick={() => void fetchObjectTypes()}>
-                    {t('common.retry')}
-                  </Button>
-                )}
-              />
+              <div className="flex h-full min-h-0 flex-col">
+                <div className="mb-3 flex shrink-0 items-center justify-end gap-1">
+                  {typeToolbarActions}
+                </div>
+                <Alert
+                  type="error"
+                  showIcon
+                  message={t('common.loadFailed')}
+                  action={(
+                    <Button size="small" onClick={() => void fetchObjectTypes()}>
+                      {t('common.retry')}
+                    </Button>
+                  )}
+                />
+              </div>
             ) : (
             <TreeSelector
               data={treeData}
               defaultSelectedKey={defaultSelectedKey}
               loading={typeLoading}
               draggable
+              flat
               allowParentSelect
               searchPlaceholder={t('monitor.object.searchType')}
+              toolbarActions={typeToolbarActions}
               onNodeSelect={handleNodeSelect}
               onNodeDrag={handleNodeDrag}
             />

@@ -580,6 +580,7 @@
       "docker_container_mem_usage_percent": "Memory Usage Percent",
       "ifHighSpeed": "Bandwidth",
       "metrics": "Full Metrics",
+      "selectMetric": "Select metric",
       "favorite": "Favorite",
       "favorited": "Favorited",
       "unfavorite": "Unfavorite",

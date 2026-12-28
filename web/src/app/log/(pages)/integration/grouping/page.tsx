@@ -229,8 +229,9 @@ const Grouping = () => {
   };
 
   return (
-    <div className="h-full min-w-0 w-full bg-[var(--color-bg)] p-5">
+    <div className="h-full min-w-0 w-full bg-[var(--color-bg)] p-4">
       <SearchActionBar
+        layout="split"
         searchProps={{
           allowClear: true,
           placeholder: t('common.search'),
