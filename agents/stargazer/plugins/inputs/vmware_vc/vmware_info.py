@@ -160,16 +160,9 @@ class VmwareManage(object):
             for host in cluster.host:
                 ip_addr = ""
                 try:
-                    if host.config and host.config.network:
-                        if host.config.network.vnic:
-                            for nic in host.config.network.vnic:
-                                ip_addr = nic.spec.ip.ipAddress
-                                break
-                    else:
-                        if host.summary and host.summary.managementServerIp:
-                            ip_addr = host.summary.managementServerIp
-                        else:
-                            logger.warning("Host config or network is None and no managementServerIp found")
+                    ip_addr = self._host_management_ip(host)
+                    if not ip_addr:
+                        logger.warning("Host management IP is missing or not unique")
                 except Exception as err:
                     logger.error(f"get_hosts host ip_add error! {err}")
 
@@ -211,6 +204,120 @@ class VmwareManage(object):
                 )
 
         return result
+
+    @staticmethod
+    def _as_list(value):
+        if isinstance(value, (list, tuple)):
+            return list(value)
+        return []
+
+    @staticmethod
+    def _valid_host_ip(value) -> str:
+        ip = str(value or "").strip()
+        if not ip or ip in {"0.0.0.0", "::", "::1"}:
+            return ""
+        if ip.startswith("127.") or ip.startswith("169.254.") or ip.lower().startswith("fe80:"):
+            return ""
+        return ip
+
+    @classmethod
+    def _vnic_ip(cls, nic) -> str:
+        spec = getattr(nic, "spec", None)
+        ip_spec = getattr(spec, "ip", None) if spec is not None else None
+        return cls._valid_host_ip(getattr(ip_spec, "ipAddress", None) if ip_spec is not None else None)
+
+    @staticmethod
+    def _vnic_text(nic, *names) -> str:
+        parts = []
+        for name in names:
+            value = getattr(nic, name, None)
+            if value not in (None, ""):
+                parts.append(str(value))
+        spec = getattr(nic, "spec", None)
+        if spec is not None:
+            for name in names:
+                value = getattr(spec, name, None)
+                if value not in (None, ""):
+                    parts.append(str(value))
+        return " ".join(parts).lower()
+
+    @classmethod
+    def _is_iscsi_vnic(cls, nic) -> bool:
+        haystack = cls._vnic_text(nic, "portgroup", "device")
+        return "iscsi" in haystack
+
+    @classmethod
+    def _is_management_network_vnic(cls, nic) -> bool:
+        haystack = cls._vnic_text(nic, "portgroup")
+        return "management network" in haystack
+
+    @classmethod
+    def _management_selected_vnics(cls, host) -> set[str]:
+        config = getattr(host, "config", None)
+        info = getattr(config, "virtualNicManagerInfo", None) if config is not None else None
+        selected = set()
+        for net_config in cls._as_list(getattr(info, "netConfig", None) if info is not None else None):
+            nic_type = str(getattr(net_config, "nicType", "") or "").strip().lower()
+            if nic_type != "management":
+                continue
+            for item in cls._as_list(getattr(net_config, "selectedVnic", None)):
+                text = str(item or "").strip()
+                if text:
+                    selected.add(text)
+                    selected.add(text.rsplit("-", 1)[-1])
+        return selected
+
+    @classmethod
+    def _vnic_matches_selection(cls, nic, selected: set[str]) -> bool:
+        if not selected:
+            return False
+        candidates = {
+            str(getattr(nic, "key", "") or "").strip(),
+            str(getattr(nic, "device", "") or "").strip(),
+        }
+        return any(item and item in selected for item in candidates)
+
+    @classmethod
+    def _unique_ip(cls, nics) -> str:
+        ips = []
+        seen = set()
+        for nic in nics:
+            ip = cls._vnic_ip(nic)
+            if ip and ip not in seen:
+                seen.add(ip)
+                ips.append(ip)
+        if len(ips) == 1:
+            return ips[0]
+        return ""
+
+    @classmethod
+    def _host_management_ip(cls, host) -> str:
+        config = getattr(host, "config", None)
+        network = getattr(config, "network", None) if config is not None else None
+        vnics = cls._as_list(getattr(network, "vnic", None) if network is not None else None)
+        usable = [nic for nic in vnics if cls._vnic_ip(nic) and not cls._is_iscsi_vnic(nic)]
+
+        selected = cls._management_selected_vnics(host)
+        bound = [nic for nic in usable if cls._vnic_matches_selection(nic, selected)]
+        bound_ip = cls._unique_ip(bound)
+        if bound_ip:
+            return bound_ip
+
+        management = [nic for nic in usable if cls._is_management_network_vnic(nic)]
+        management_ip = cls._unique_ip(management)
+        if management_ip:
+            return management_ip
+        if management:
+            return ""
+
+        unique_ip = cls._unique_ip(usable)
+        if unique_ip:
+            return unique_ip
+        if usable:
+            return ""
+
+        summary = getattr(host, "summary", None)
+        return cls._valid_host_ip(getattr(summary, "managementServerIp", None) if summary is not None else None)
 
     @staticmethod
     def _get_vm_prop(vm, attributes):
