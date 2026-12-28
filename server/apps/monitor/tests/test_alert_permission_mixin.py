@@ -6,7 +6,8 @@ import pytest
 
 from apps.core.utils.current_team_scope import CurrentTeamDataScope
 from apps.monitor.models.monitor_object import MonitorObject
-from apps.monitor.models.monitor_policy import MonitorPolicy, PolicyOrganization
+from apps.monitor.models.monitor_policy import MonitorAlert, MonitorPolicy, PolicyOrganization
+from apps.monitor.views.metrics_instance import _new_alert_dimensions
 from apps.monitor.views.monitor_alert import AlertPermissionMixin, MonitorAlertViewSet, MonitorEventViewSet
 
 pytestmark = pytest.mark.django_db
@@ -82,7 +83,7 @@ def test_normal_user_policy_queryset_intersects_object_permission_and_scope(mock
         return_value=_scope(1),
     )
     mocker.patch(
-        "apps.monitor.views.monitor_alert.get_permissions_rules",
+        "apps.monitor.services.alert_access.get_permissions_rules",
         return_value={
             "data": {
                 str(allowed.monitor_object_id): {
@@ -111,7 +112,7 @@ def test_operate_queryset_rejects_view_only_permission(mocker):
         return_value=_scope(1),
     )
     mocker.patch(
-        "apps.monitor.views.monitor_alert.get_permissions_rules",
+        "apps.monitor.services.alert_access.get_permissions_rules",
         return_value={
             "data": {
                 str(policy.monitor_object_id): {
@@ -129,3 +130,41 @@ def test_operate_queryset_rejects_view_only_permission(mocker):
     )
 
     assert not queryset.exists()
+
+
+def test_policy_current_organization_and_alert_snapshot_diverge(mocker):
+    policy = _policy("moved-policy", 1)
+    alert = MonitorAlert.objects.create(
+        policy_id=policy.id, monitor_instance_id="moved-host", status="new", organizations=[1], dimensions={"host": "moved"}
+    )
+    PolicyOrganization.objects.filter(policy=policy).update(organization=2)
+    mixin = AlertPermissionMixin()
+    mocker.patch("apps.monitor.views.monitor_alert.resolve_current_team_data_scope", return_value=_scope(1))
+    mocker.patch("apps.monitor.services.alert_access.resolve_current_team_data_scope", return_value=_scope(1))
+    mocker.patch(
+        "apps.monitor.services.alert_access.get_permissions_rules",
+        return_value={
+            "data": {str(policy.monitor_object_id): {"instance": [{"id": policy.id, "permission": ["View"]}]}},
+            "team": [1],
+        },
+    )
+
+    assert not mixin.get_accessible_policy_queryset(_request()).exists()
+    assert list(mixin.get_visible_alert_queryset(_request()).values_list("id", flat=True)) == [alert.id]
+    assert _new_alert_dimensions(_request(), "moved-host") == [{"host": "moved"}]
+
+
+def test_revoked_policy_permission_hides_alert_even_with_snapshot_scope(mocker):
+    policy = _policy("revoked-policy", 1)
+    MonitorAlert.objects.create(policy_id=policy.id, monitor_instance_id="revoked-host", status="new", organizations=[1])
+    mixin = AlertPermissionMixin()
+    mocker.patch("apps.monitor.views.monitor_alert.resolve_current_team_data_scope", return_value=_scope(1))
+    mocker.patch("apps.monitor.services.alert_access.resolve_current_team_data_scope", return_value=_scope(1))
+    mocker.patch(
+        "apps.monitor.services.alert_access.get_permissions_rules",
+        return_value={"data": {}, "team": [1]},
+    )
+
+    assert not mixin.get_accessible_policy_queryset(_request()).exists()
+    assert not mixin.get_visible_alert_queryset(_request()).exists()
+    assert _new_alert_dimensions(_request(), "revoked-host") == []

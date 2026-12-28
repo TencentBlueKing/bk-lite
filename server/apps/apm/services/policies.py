@@ -37,10 +37,12 @@ from apps.apm.services.contracts import (
     SloMetricQuery,
     top_endpoints_from_grouped,
 )
-from apps.apm.services.metric_snapshots import ApmAlertMetricSnapshotStore, resolve_result_unit
+from apps.apm.services.metric_snapshots import ApmAlertMetricSnapshotStore
 from apps.apm.services.policy_conditions import ConditionView, evaluate_policy_conditions, uses_legacy_evaluation
+from apps.apm.services.policy_metrics import RED_FIELDS, resolve_result_unit
 from apps.apm.services.snapshots import ApmEventSnapshotStore
 from apps.core.logger import apm_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 MAX_POLICY_TARGETS = 100
 MAX_DEPENDENCY_TARGETS = 40
@@ -199,30 +201,11 @@ class DjangoApmPolicyService:
     @classmethod
     def _raw_value(cls, policy: ApmPolicy, red, metric: str | None = None) -> Decimal | None:
         metric = metric or policy.metric_type
-        if metric == ApmPolicy.MetricType.ERROR_COUNT:
-            return None if red.error_count is None else Decimal(int(red.error_count))
-        if metric == ApmPolicy.MetricType.SLOW_REQUEST_COUNT:
-            return None if red.slow_count is None else Decimal(int(red.slow_count))
-        if metric == ApmPolicy.MetricType.SLOW_REQUEST_RATE:
-            return cls._slow_rate(red.slow_count, red.request_count)
-        if metric == ApmPolicy.MetricType.APDEX:
-            return cls._apdex(red.satisfied_count, red.tolerating_count, red.request_count)
-        values = {
-            ApmPolicy.MetricType.ERROR_RATE: red.error_rate,
-            ApmPolicy.MetricType.P50: red.p50_ms,
-            ApmPolicy.MetricType.P75: red.p75_ms,
-            ApmPolicy.MetricType.P90: red.p90_ms,
-            ApmPolicy.MetricType.P95: red.p95_ms,
-            ApmPolicy.MetricType.P99: red.p99_ms,
-            ApmPolicy.MetricType.LATENCY_AVG: red.avg_ms,
-            ApmPolicy.MetricType.LATENCY_MAX: red.max_ms,
-            ApmPolicy.MetricType.THROUGHPUT: red.request_rate,
-            ApmPolicy.MetricType.NO_TRAFFIC: red.request_rate,
-        }
-        value = values[metric]
+        value = cls._series_value(policy, red, metric)
+        # 仅汇总窗口把缺失流量视为 0。曲线上的缺点仍保留为 None。
         if metric == ApmPolicy.MetricType.NO_TRAFFIC and value is None:
-            value = 0
-        return Decimal(str(value)) if value is not None else None
+            return Decimal(0)
+        return value
 
     @staticmethod
     def _breached(comparator: str, threshold: Decimal, value: Decimal) -> bool:
@@ -276,27 +259,14 @@ class DjangoApmPolicyService:
     @classmethod
     def _series_value(cls, policy: ApmPolicy, point, metric: str | None = None) -> Decimal | None:
         metric = metric or policy.metric_type
-        if metric == ApmPolicy.MetricType.ERROR_COUNT:
-            return None if point.error_count is None else Decimal(int(point.error_count))
-        if metric == ApmPolicy.MetricType.SLOW_REQUEST_COUNT:
-            return None if point.slow_count is None else Decimal(int(point.slow_count))
         if metric == ApmPolicy.MetricType.SLOW_REQUEST_RATE:
             return cls._slow_rate(point.slow_count, point.request_count)
         if metric == ApmPolicy.MetricType.APDEX:
             return cls._apdex(point.satisfied_count, point.tolerating_count, point.request_count)
-        value = {
-            ApmPolicy.MetricType.ERROR_RATE: point.error_rate,
-            ApmPolicy.MetricType.P50: point.p50_ms,
-            ApmPolicy.MetricType.P75: point.p75_ms,
-            ApmPolicy.MetricType.P90: point.p90_ms,
-            ApmPolicy.MetricType.P95: point.p95_ms,
-            ApmPolicy.MetricType.P99: point.p99_ms,
-            ApmPolicy.MetricType.LATENCY_AVG: point.avg_ms,
-            ApmPolicy.MetricType.LATENCY_MAX: point.max_ms,
-            ApmPolicy.MetricType.THROUGHPUT: point.request_rate,
-            ApmPolicy.MetricType.NO_TRAFFIC: point.request_rate,
-        }[metric]
-        return Decimal(str(value)) if value is not None else None
+        value = getattr(point, RED_FIELDS[metric])
+        if value is None:
+            return None
+        return Decimal(int(value)) if metric in ApmPolicy.COUNT_METRIC_TYPES else Decimal(str(value))
 
     @staticmethod
     def _version_values(policy: ApmPolicy, service) -> list[str]:
@@ -970,20 +940,6 @@ class DjangoApmPolicyService:
     @staticmethod
     def _mean_point(metric: str, timestamp: datetime, mean: Decimal) -> ServiceRedPoint:
         value = float(mean)
-        fields = {
-            ApmPolicy.MetricType.ERROR_RATE: "error_rate",
-            ApmPolicy.MetricType.P50: "p50_ms",
-            ApmPolicy.MetricType.P75: "p75_ms",
-            ApmPolicy.MetricType.P90: "p90_ms",
-            ApmPolicy.MetricType.P95: "p95_ms",
-            ApmPolicy.MetricType.P99: "p99_ms",
-            ApmPolicy.MetricType.LATENCY_AVG: "avg_ms",
-            ApmPolicy.MetricType.LATENCY_MAX: "max_ms",
-            ApmPolicy.MetricType.ERROR_COUNT: "error_count",
-            ApmPolicy.MetricType.SLOW_REQUEST_COUNT: "slow_count",
-            ApmPolicy.MetricType.THROUGHPUT: "request_rate",
-            ApmPolicy.MetricType.NO_TRAFFIC: "request_rate",
-        }
         point = {
             "timestamp": timestamp,
             "request_rate": None,
@@ -991,7 +947,7 @@ class DjangoApmPolicyService:
             "p95_ms": None,
             "p99_ms": None,
         }
-        field = fields.get(metric)
+        field = RED_FIELDS.get(metric)
         if field:
             point[field] = value
         elif metric == ApmPolicy.MetricType.SLOW_REQUEST_RATE:
@@ -2217,9 +2173,7 @@ class DjangoApmPolicyService:
                     policy=policy,
                     target_key=target_key,
                     defaults={
-                        "endpoint": target.endpoint,
-                        "version": target.version,
-                        "instance_id": target.instance_id,
+                        **pick_attrs(target, "endpoint", "version", "instance_id"),
                         "dependency": dependency_record(target.dependency),
                         "service": target.service,
                     },
@@ -2263,9 +2217,7 @@ class DjangoApmPolicyService:
             policy=policy,
             target_key=target_key,
             defaults={
-                "endpoint": target.endpoint,
-                "version": target.version,
-                "instance_id": target.instance_id,
+                **pick_attrs(target, "endpoint", "version", "instance_id"),
                 "dependency": dependency_record(target.dependency),
                 "service": target.service,
             },
@@ -2300,9 +2252,7 @@ class DjangoApmPolicyService:
                 policy=locked_policy,
                 target_key=target_key,
                 defaults={
-                    "endpoint": target.endpoint,
-                    "version": target.version,
-                    "instance_id": target.instance_id,
+                    **pick_attrs(target, "endpoint", "version", "instance_id"),
                     "dependency": dependency_record(target.dependency),
                     "service": target.service,
                 },
@@ -2615,10 +2565,7 @@ class DjangoApmPolicyService:
                 event_key=f"{event_id}:channel:{target.channel_id}",
                 defaults={
                     "event": event,
-                    "channel_id": target.channel_id,
-                    "channel_name": target.channel_name,
-                    "channel_type": target.channel_type,
-                    "delivery_mode": target.delivery_mode,
+                    **pick_attrs(target, "channel_id", "channel_name", "channel_type", "delivery_mode"),
                     "receivers": recipients,
                     "recipients": recipients,
                     "title": title,

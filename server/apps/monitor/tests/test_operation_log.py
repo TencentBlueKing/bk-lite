@@ -33,6 +33,7 @@ from apps.monitor.views.monitor_condition import MonitorConditionViewSet
 from apps.monitor.views.monitor_instance import MonitorInstanceViewSet
 from apps.monitor.views.monitor_metrics import MetricGroupViewSet, MetricViewSet
 from apps.monitor.views.monitor_object import MonitorObjectTypeViewSet, MonitorObjectViewSet
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.views.monitor_policy import MonitorPolicyViewSet
 from apps.monitor.views.node_mgmt import NodeMgmtView
 from apps.monitor.views.organization_rule import MonitorObjectOrganizationRuleViewSet
@@ -142,19 +143,15 @@ def _builtin_template(obj, plugin, name="CPU"):
 
 def _patch_scope(monkeypatch, module_path):
     monkeypatch.setattr(f"{module_path}.resolve_current_team_data_scope", lambda request: _scope())
+    if module_path in {"apps.monitor.views.monitor_policy", "apps.monitor.views.monitor_instance"}:
+        monkeypatch.setattr("apps.monitor.utils.actor_context.resolve_current_team_data_scope", lambda request: _scope())
 
 
 def _quiet_policy(monkeypatch):
     _patch_scope(monkeypatch, "apps.monitor.views.monitor_policy")
     monkeypatch.setattr("apps.monitor.views.monitor_policy.validate_assignable_organizations", lambda *args, **kwargs: None)
-    for name in (
-        "update_or_create_task",
-        "update_policy_organizations",
-        "is_no_data_alert_enabled",
-        "should_update_policy_baselines",
-        "close_active_threshold_alerts_for_policy_config_change",
-    ):
-        monkeypatch.setattr(MonitorPolicyViewSet, name, lambda *args, **kwargs: None if name != "is_no_data_alert_enabled" else False)
+    for name in ("initialize_policy", "update_or_create_task", "update_policy_organizations", "reconcile_policy_alerts"):
+        monkeypatch.setattr(policy_lifecycle, name, lambda *args, **kwargs: None)
     monkeypatch.setattr(MonitorPolicyViewSet, "get_queryset", lambda self: MonitorPolicy.objects.all())
     monkeypatch.setattr(MonitorPolicyViewSet, "_ensure_template_operate_permission", lambda *args, **kwargs: None)
 
@@ -234,14 +231,14 @@ def _case_update_policy(monkeypatch):
 def _case_delete_policy(monkeypatch):
     _quiet_policy(monkeypatch)
     policy = _policy(_object("policy-delete"), "待删")
-    monkeypatch.setattr(MonitorPolicyViewSet, "_destroy_policy", lambda self, item, operator: item.delete())
+    monkeypatch.setattr(policy_lifecycle, "delete_policy", lambda item, operator: item.delete())
     _call(MonitorPolicyViewSet, {"delete": "destroy"}, method="delete", pk=policy.id)
 
 
 def _case_batch_delete_policy(monkeypatch):
     _quiet_policy(monkeypatch)
     policy = _policy(_object("policy-batch"), "批量")
-    monkeypatch.setattr(MonitorPolicyViewSet, "_destroy_policy", lambda self, item, operator: item.delete())
+    monkeypatch.setattr(policy_lifecycle, "delete_policy", lambda item, operator: item.delete())
     request = _request("post", "/monitor/test/", [policy.id])
     _ok(MonitorPolicyViewSet.as_view({"post": "batch_delete"})(request))
 
@@ -342,7 +339,7 @@ def _pop_onboarding_credential(data, actor_context=None):
 
 
 def _case_create_integration(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
         staticmethod(_pop_onboarding_credential),
@@ -373,7 +370,7 @@ def _case_create_integration(monkeypatch):
 
 
 def _case_update_collect_config(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr("apps.monitor.services.vault_credential.apply.update_instance_collect_config", lambda *args, **kwargs: None)
     _call(
         NodeMgmtView,
@@ -396,7 +393,7 @@ def _case_update_collect_config(monkeypatch):
 
 
 def test_inline_and_mixed_credentials_are_omitted(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.node_mgmt.InstanceConfigService.create_monitor_instance_by_node_mgmt",
         staticmethod(lambda data, actor_context=None: ["inst-inline"]),
@@ -448,7 +445,7 @@ def test_inline_and_mixed_credentials_are_omitted(monkeypatch):
 
 
 def _case_update_template_configs(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     monkeypatch.setattr(
         "apps.monitor.services.collect_config_update.CollectConfigUpdateService.update_instances",
         staticmethod(lambda *args, **kwargs: {"command": COMMAND_SENTINEL}),
@@ -826,7 +823,7 @@ def _case_import_plugin(monkeypatch):
 
 
 def _case_restore_plugin(monkeypatch):
-    _patch_scope(monkeypatch, "apps.monitor.views.node_mgmt")
+    _patch_scope(monkeypatch, "apps.monitor.utils.actor_context")
     plugin = _plugin(_object("plug-restore-obj"), "plug-restore")
     monkeypatch.setattr("apps.node_mgmt.utils.package_permission.require_collector_pack_write", lambda request: None)
     monkeypatch.setattr(

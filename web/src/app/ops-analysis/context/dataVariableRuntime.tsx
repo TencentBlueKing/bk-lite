@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
@@ -66,12 +67,9 @@ export const DataVariableRuntimeProvider: React.FC<{
 }) => {
   const parent = useDataVariableRuntime();
   const { getSourceDataByApiId } = useDataSourceApi();
-  const fetchRowsRef = useRef(getSourceDataByApiId);
-  fetchRowsRef.current = getSourceDataByApiId;
-  const prepareParamsRef = useRef(prepareParams);
-  prepareParamsRef.current = prepareParams;
-  const variablesRef = useRef(variables);
-  variablesRef.current = variables;
+  const fetchRowsRef = useLatestRef(getSourceDataByApiId);
+  const prepareParamsRef = useLatestRef(prepareParams);
+  const variablesRef = useLatestRef(variables);
   const contextKey = [
     filterSignature(filterValues),
     String(reloadKey),

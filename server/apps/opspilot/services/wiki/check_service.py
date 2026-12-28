@@ -8,13 +8,19 @@ phase 3: 决策中心 API `decide_check` 取代通用 accept/reject,
 """
 
 import hashlib
-from collections import Counter, defaultdict
+from collections import defaultdict
+from dataclasses import dataclass
+from functools import wraps
 from itertools import combinations
+from typing import Literal
 
-from django.db import transaction
+from django.db import OperationalError, connection, transaction
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
+from apps.core.utils.projection import pick_attrs
 from apps.opspilot.models import (
     BuildRecord,
     CheckItem,
@@ -22,10 +28,10 @@ from apps.opspilot.models import (
     Material,
     MaterialVersion,
     PageEvidence,
-    PageRelation,
     PageVersion,
     WikiKnowledgeBase,
 )
+from apps.opspilot.services.wiki.active_generation_query_service import relation_queryset
 from apps.opspilot.services.wiki.cascade_service import cascade
 from apps.opspilot.services.wiki.decision_service import (
     POLICY_VERSION,
@@ -37,10 +43,13 @@ from apps.opspilot.services.wiki.decision_service import (
     find_active_rule,
     is_participant_complete,
     mark_replayed,
+    material_participant,
     page_identity_context_stale_reason,
+    participant_counts,
     subject_key_for_page,
 )
 from apps.opspilot.services.wiki.directory_service import archive_pages
+from apps.opspilot.services.wiki.embedding_service import clear_page_vectors
 from apps.opspilot.services.wiki.graph_service import analyze_graph
 from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
 from apps.opspilot.services.wiki.page_service import PageServiceError, create_manual_page, edit_page
@@ -60,17 +69,6 @@ _CHECK_TYPES_BY_DECISION_TYPE = {
     decision_type: tuple(key for key, value in _DECISION_TYPE_BY_CHECK_TYPE.items() if value == decision_type)
     for decision_type in {"knowledge_conflict", "page_identity"}
 }
-
-
-def _participant_counter(participants):
-    return Counter(
-        (
-            item.get("material_id"),
-            (item.get("content_hash") or "").strip(),
-        )
-        for item in participants or []
-        if isinstance(item, dict)
-    )
 
 
 def _diagnostic_identity(check_type, related, *, source_page_id=None):
@@ -312,17 +310,21 @@ def _merge_related_material_ids(related, material_ids):
     return related
 
 
+def _alternative_snapshot(alt):
+    return {
+        "material_id": alt.get("material_id"),
+        "material_version_id": alt.get("material_version_id"),
+        "content_hash": (alt.get("content_hash") or "").strip(),
+    }
+
+
 def _participants_covering_alternatives(page, alternatives, *, incoming_snapshot=None):
     participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
     seen = {(item.get("material_id"), (item.get("content_hash") or "").strip()) for item in participants if isinstance(item, dict)}
     for alt in alternatives or []:
         if not isinstance(alt, dict):
             continue
-        snapshot = {
-            "material_id": alt.get("material_id"),
-            "material_version_id": alt.get("material_version_id"),
-            "content_hash": (alt.get("content_hash") or "").strip(),
-        }
+        snapshot = _alternative_snapshot(alt)
         key = (snapshot["material_id"], snapshot["content_hash"])
         if key[0] in (None, "") or not key[1] or key in seen:
             continue
@@ -472,14 +474,15 @@ def _append_knowledge_conflict_alternative(
     return check
 
 
-def _has_frozen_knowledge_conflict_context(check):
+def _validated_conflict_alternatives(check) -> list[dict] | None:
+    """一次校验冻结上下文并保留规范化结果。None 表示校验失败，旧格式仍按 incoming 验证。"""
     context = check.decision_context if isinstance(check.decision_context, dict) else {}
     participants = context.get("participants")
     page_identity = context.get("page_identity")
     if not isinstance(participants, list) or not is_participant_complete(participants):
-        return False
+        return None
     if not isinstance(page_identity, dict):
-        return False
+        return None
     participant_pairs = {
         (participant.get("material_id"), (participant.get("content_hash") or "").strip())
         for participant in participants
@@ -495,35 +498,37 @@ def _has_frozen_knowledge_conflict_context(check):
         and page_identity.get("page_id") not in (None, "")
     )
     if not base_ok:
-        return False
+        return None
 
     alternatives = _normalize_knowledge_alternatives(check, context)
     if _alternatives_complete(alternatives):
         alt_pairs = {(alt.get("material_id"), (alt.get("content_hash") or "").strip()) for alt in alternatives}
         candidate_ids = {alt.get("candidate_version_id") for alt in alternatives}
-        return bool(alt_pairs and alt_pairs.issubset(participant_pairs) and check.candidate_version_id in candidate_ids)
+        return alternatives if alt_pairs and alt_pairs.issubset(participant_pairs) and check.candidate_version_id in candidate_ids else None
 
     incoming = context.get("incoming")
     if not isinstance(incoming, dict):
-        return False
+        return None
     incoming_pair = (
         incoming.get("material_id"),
         (incoming.get("content_hash") or "").strip(),
     )
-    return bool(
+    if (
         check.decision_key
         and context.get("candidate_version_id") not in (None, "")
         and context.get("candidate_body_hash")
         and incoming_pair[0] not in (None, "")
         and incoming_pair[1]
         and incoming_pair in participant_pairs
-    )
+    ):
+        return alternatives
+    return None
 
 
 def _has_complete_frozen_decision_context(check):
     decision_type = _DECISION_TYPE_BY_CHECK_TYPE.get(check.check_type)
     if decision_type == "knowledge_conflict":
-        return _has_frozen_knowledge_conflict_context(check)
+        return _validated_conflict_alternatives(check) is not None
     if decision_type == "page_identity":
         return _has_frozen_page_identity_context(check)
     return False
@@ -593,13 +598,6 @@ def _recount_pending_review(check):
         build.save(update_fields=["counts", "updated_at"])
 
 
-def _log_maintenance_callback_exception(message, *args):
-    try:
-        logger.exception(message, *args)
-    except Exception:
-        pass
-
-
 def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     processed_at = timezone.now().isoformat()
     related = dict(check.related) if isinstance(check.related, dict) else {}
@@ -616,11 +614,7 @@ def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     else:
         result_snapshot = dict(rule.result_snapshot) if isinstance(rule.result_snapshot, dict) else {}
         related["rule_snapshot"] = {
-            "id": rule.id,
-            "decision_type": rule.decision_type,
-            "decision_key": rule.decision_key,
-            "status": rule.status,
-            "action": rule.action,
+            **pick_attrs(rule, "id", "decision_type", "decision_key", "status", "action"),
             "operator": operator or "",
             "processed_at": processed_at,
             "match_snapshot": (dict(rule.match_snapshot) if isinstance(rule.match_snapshot, dict) else {}),
@@ -635,292 +629,213 @@ def _freeze_decision_audit(check, *, decision_type, action, operator, rule):
     check.save(update_fields=["related", "updated_at"])
 
 
-def _schedule_check_maintenance(
-    check,
-    affected_page_ids,
-    event,
-    *,
-    operator="",
-    deleted_titles=None,
-    source_build_record_id=None,
-):
-    """Persist a retryable maintenance job and run external cascade only after commit."""
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    inputs = {
-        "decision_check_id": check.id,
-        "maintenance_event": event,
-    }
-    if source_build_record_id:
-        inputs["source_build_record_id"] = source_build_record_id
-    pending_maintenance = {
-        "status": "pending",
-        "event": event,
-        "affected_page_ids": affected_page_ids,
-        "stages": {},
-    }
-    record = BuildRecord.objects.create(
-        knowledge_base=check.knowledge_base,
+def _maintenance_state(status, event, affected_page_ids, deleted_titles, stages):
+    state = {"status": status, "event": event, "affected_page_ids": affected_page_ids}
+    if deleted_titles is not None:
+        state["deleted_titles"] = deleted_titles
+    state["stages"] = stages
+    return state
+
+
+@dataclass(frozen=True, kw_only=True)
+class _DecisionMaintenance:
+    """事务提交后只凭固定 ID 重查记录，不持有事务中的 ORM 对象。"""
+
+    owner: Literal["check", "rule"]
+    owner_id: int
+    record_id: int
+    knowledge_base_id: int
+    event: str
+    affected_page_ids: list[int]
+    deleted_titles: list[str]
+    source_record_id: int | None = None
+
+    def _log_failure(self, stage, error):
+        try:
+            logger.error(
+                "event=wiki_decision_maintenance_failed kb_id=%s record_id=%s owner=%s owner_id=%s source_record_id=%s failed_stage=%s error_type=%s",
+                self.knowledge_base_id,
+                self.record_id,
+                self.owner,
+                self.owner_id,
+                self.source_record_id or "-",
+                stage,
+                type(error).__name__,
+                exc_info=safe_exception_info(error),
+            )
+        except Exception:
+            # 日志后端错误不能阻止维护结果落库。
+            pass
+
+    def _cascade(self):
+        try:
+            record = BuildRecord.objects.select_related("knowledge_base").get(pk=self.record_id, knowledge_base_id=self.knowledge_base_id)
+            kwargs = {"deleted_titles": self.deleted_titles} if self.deleted_titles else {}
+            result = cascade(record.knowledge_base, self.affected_page_ids, self.event, **kwargs)
+            if not isinstance(result, dict):
+                raise TypeError("cascade must return a maintenance mapping")
+            result = dict(result)
+            if self.owner == "rule":
+                result.setdefault("deleted_titles", self.deleted_titles)
+            return result, ""
+        except Exception as exc:
+            message = humanize_maintenance_error(exc)
+            self._log_failure("cascade", exc)
+            stages = {"cascade": {"status": "failed", "error": message}}
+            deleted_titles = self.deleted_titles if self.owner == "rule" else None
+            return _maintenance_state("partial", self.event, self.affected_page_ids, deleted_titles, stages), message
+
+    def _save_result(self, result, final_status, error):
+        try:
+            record = BuildRecord.objects.get(pk=self.record_id)
+            record.maintenance = result
+            record.status = final_status
+            record.stage = "done"
+            record.progress = 100
+            record.errors = [error] if error else []
+            record.save(update_fields=["maintenance", "status", "stage", "progress", "errors", "updated_at"])
+            return record
+        except Exception as exc:
+            self._log_failure("persist_result", exc)
+            return None
+
+    def _save_check_summary(self, status):
+        try:
+            check = CheckItem.objects.get(pk=self.owner_id)
+            related = dict(check.related) if isinstance(check.related, dict) else {}
+            related["maintenance"] = {"build_record_id": self.record_id, "status": status}
+            check.related = related
+            check.save(update_fields=["related", "updated_at"])
+        except Exception as exc:
+            self._log_failure("check_summary", exc)
+
+    def _mirror_source(self, result, final_status):
+        try:
+            with transaction.atomic():
+                source = BuildRecord.objects.select_for_update().get(pk=self.source_record_id)
+                maintenance = dict(source.maintenance) if isinstance(source.maintenance, dict) else {}
+                children = dict(maintenance.get("decision_children") or {})
+                children[str(self.owner_id)] = {
+                    "check_id": self.owner_id,
+                    "build_record_id": self.record_id,
+                    "status": final_status,
+                    "event": self.event,
+                    "affected_page_ids": list(result.get("affected_page_ids") or self.affected_page_ids),
+                    "maintenance": result,
+                }
+                maintenance["decision_children"] = children
+                source.maintenance = maintenance
+                source.save(update_fields=["maintenance", "updated_at"])
+        except Exception as exc:
+            self._log_failure("source_mirror", exc)
+
+    def run(self):
+        try:
+            result, error = self._cascade()
+            status = result.get("status")
+            final_status = "failed" if error or status == "failed" else "partial" if status == "partial" else "success"
+            record = self._save_result(result, final_status, error)
+            if self.owner == "check" and record is not None:
+                self._save_check_summary(result.get("status") or record.status)
+            # 原始构建记录仍需看到子决策结果，即使决策记录或摘要未能保存。
+            if self.source_record_id:
+                self._mirror_source(result, final_status)
+        except Exception as exc:
+            self._log_failure("callback", exc)
+
+
+def _create_decision_record(knowledge_base, affected_page_ids, event, operator, inputs):
+    maintenance = _maintenance_state("pending", event, affected_page_ids, inputs.get("deleted_titles"), {})
+    return BuildRecord.objects.create(
+        knowledge_base=knowledge_base,
         trigger="decision",
         operator=operator or "",
         inputs=inputs,
         stage="maintenance_pending",
         progress=90,
         affected_pages=affected_page_ids,
-        maintenance=pending_maintenance,
+        maintenance=maintenance,
         status="running",
         created_by=operator or "",
         updated_by=operator or "",
     )
+
+
+def _schedule_check_maintenance(check, affected_page_ids, event, *, operator="", deleted_titles=None, source_build_record_id=None):
+    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
+    deleted_titles = list(dict.fromkeys(deleted_titles or []))
+    inputs = {"decision_check_id": check.id, "maintenance_event": event}
+    if source_build_record_id:
+        inputs["source_build_record_id"] = source_build_record_id
+    record = _create_decision_record(check.knowledge_base, affected_page_ids, event, operator, inputs)
     related = dict(check.related) if isinstance(check.related, dict) else {}
-    related["maintenance"] = {
-        "build_record_id": record.id,
-        "status": "pending",
-    }
+    related["maintenance"] = {"build_record_id": record.id, "status": "pending"}
     check.related = related
     check.save(update_fields=["related", "updated_at"])
 
-    record_id = record.id
-    check_id = check.id
-    knowledge_base_id = check.knowledge_base_id
-
-    def run_maintenance():
-        try:
-            callback_error = ""
-            try:
-                decision_record = BuildRecord.objects.select_related("knowledge_base").get(
-                    pk=record_id,
-                    knowledge_base_id=knowledge_base_id,
-                )
-                cascade_kwargs = {}
-                if deleted_titles:
-                    cascade_kwargs["deleted_titles"] = deleted_titles
-                result = cascade(
-                    decision_record.knowledge_base,
-                    affected_page_ids,
-                    event,
-                    **cascade_kwargs,
-                )
-                if not isinstance(result, dict):
-                    raise TypeError("cascade must return a maintenance mapping")
-                result = dict(result)
-            except Exception as exc:
-                callback_error = humanize_maintenance_error(exc)
-                result = {
-                    "status": "partial",
-                    "event": event,
-                    "affected_page_ids": affected_page_ids,
-                    "stages": {
-                        "cascade": {
-                            "status": "failed",
-                            "error": callback_error,
-                        }
-                    },
-                }
-                _log_maintenance_callback_exception(
-                    "wiki decision maintenance cascade failed check=%s record=%s",
-                    check_id,
-                    record_id,
-                )
-
-            final_status = (
-                "failed" if callback_error or result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-            )
-            persisted = False
-            try:
-                decision_record = BuildRecord.objects.get(pk=record_id)
-                decision_record.maintenance = result
-                decision_record.status = final_status
-                decision_record.stage = "done"
-                decision_record.progress = 100
-                decision_record.errors = [callback_error] if callback_error else []
-                decision_record.save(
-                    update_fields=[
-                        "maintenance",
-                        "status",
-                        "stage",
-                        "progress",
-                        "errors",
-                        "updated_at",
-                    ]
-                )
-                persisted = True
-            except Exception:
-                _log_maintenance_callback_exception(
-                    "wiki decision maintenance record persistence failed check=%s record=%s",
-                    check_id,
-                    record_id,
-                )
-
-            if persisted:
-                try:
-                    persisted_check = CheckItem.objects.get(pk=check_id)
-                    persisted_related = dict(persisted_check.related) if isinstance(persisted_check.related, dict) else {}
-                    persisted_related["maintenance"] = {
-                        "build_record_id": record_id,
-                        "status": result.get("status") or decision_record.status,
-                    }
-                    persisted_check.related = persisted_related
-                    persisted_check.save(update_fields=["related", "updated_at"])
-                except Exception:
-                    _log_maintenance_callback_exception(
-                        "wiki decision maintenance check summary persistence failed check=%s record=%s",
-                        check_id,
-                        record_id,
-                    )
-
-            if source_build_record_id:
-                try:
-                    with transaction.atomic():
-                        source_record = BuildRecord.objects.select_for_update().get(pk=source_build_record_id)
-                        source_maintenance = dict(source_record.maintenance) if isinstance(source_record.maintenance, dict) else {}
-                        decision_children = dict(source_maintenance.get("decision_children") or {})
-                        decision_children[str(check_id)] = {
-                            "check_id": check_id,
-                            "build_record_id": record_id,
-                            "status": final_status,
-                            "event": event,
-                            "affected_page_ids": list(result.get("affected_page_ids") or affected_page_ids),
-                            "maintenance": result,
-                        }
-                        source_maintenance["decision_children"] = decision_children
-                        source_record.maintenance = source_maintenance
-                        source_record.save(update_fields=["maintenance", "updated_at"])
-                except Exception:
-                    _log_maintenance_callback_exception(
-                        "wiki decision maintenance source mirror failed check=%s source_record=%s",
-                        check_id,
-                        source_build_record_id,
-                    )
-        except Exception:
-            _log_maintenance_callback_exception(
-                "wiki decision maintenance callback failed unexpectedly check=%s record=%s",
-                check_id,
-                record_id,
-            )
-
-    transaction.on_commit(run_maintenance)
+    job = _DecisionMaintenance(
+        owner="check",
+        owner_id=check.id,
+        record_id=record.id,
+        knowledge_base_id=check.knowledge_base_id,
+        event=event,
+        affected_page_ids=affected_page_ids,
+        deleted_titles=deleted_titles,
+        source_record_id=source_build_record_id,
+    )
+    transaction.on_commit(job.run)
     return record
 
 
-def _schedule_rule_replay_maintenance(
-    rule,
-    affected_page_ids,
-    event,
-    *,
-    operator="decision_replay",
-    deleted_titles=None,
-):
-    """Persist rule-first merge maintenance without creating a transient CheckItem."""
+def _schedule_rule_replay_maintenance(rule, affected_page_ids, event, *, operator="decision_replay", deleted_titles=None):
+    """规则回放不产生临时 CheckItem，删除标题保留在任务输入与维护结果中。"""
     affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
     deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    pending_maintenance = {
-        "status": "pending",
-        "event": event,
-        "affected_page_ids": affected_page_ids,
+    inputs = {
+        "decision_rule_id": rule.id,
+        "decision_reused": True,
+        "decision_action": rule.action,
+        "maintenance_event": event,
         "deleted_titles": deleted_titles,
-        "stages": {},
     }
-    record = BuildRecord.objects.create(
-        knowledge_base=rule.knowledge_base,
-        trigger="decision",
-        operator=operator or "",
-        inputs={
-            "decision_rule_id": rule.id,
-            "decision_reused": True,
-            "decision_action": rule.action,
-            "maintenance_event": event,
-            "deleted_titles": deleted_titles,
-        },
-        stage="maintenance_pending",
-        progress=90,
-        affected_pages=affected_page_ids,
-        maintenance=pending_maintenance,
-        status="running",
-        created_by=operator or "",
-        updated_by=operator or "",
+    record = _create_decision_record(rule.knowledge_base, affected_page_ids, event, operator, inputs)
+    job = _DecisionMaintenance(
+        owner="rule",
+        owner_id=rule.id,
+        record_id=record.id,
+        knowledge_base_id=rule.knowledge_base_id,
+        event=event,
+        affected_page_ids=affected_page_ids,
+        deleted_titles=deleted_titles,
     )
-    record_id = record.id
-    rule_id = rule.id
-    knowledge_base_id = rule.knowledge_base_id
-
-    def run_maintenance():
-        try:
-            callback_error = ""
-            try:
-                decision_record = BuildRecord.objects.select_related("knowledge_base").get(
-                    pk=record_id,
-                    knowledge_base_id=knowledge_base_id,
-                )
-                cascade_kwargs = {}
-                if deleted_titles:
-                    cascade_kwargs["deleted_titles"] = deleted_titles
-                result = cascade(
-                    decision_record.knowledge_base,
-                    affected_page_ids,
-                    event,
-                    **cascade_kwargs,
-                )
-                if not isinstance(result, dict):
-                    raise TypeError("cascade must return a maintenance mapping")
-                result = dict(result)
-                result.setdefault("deleted_titles", deleted_titles)
-            except Exception as exc:
-                callback_error = humanize_maintenance_error(exc)
-                result = {
-                    "status": "partial",
-                    "event": event,
-                    "affected_page_ids": affected_page_ids,
-                    "deleted_titles": deleted_titles,
-                    "stages": {
-                        "cascade": {
-                            "status": "failed",
-                            "error": callback_error,
-                        }
-                    },
-                }
-                _log_maintenance_callback_exception(
-                    "wiki rule replay maintenance cascade failed rule=%s record=%s",
-                    rule_id,
-                    record_id,
-                )
-
-            try:
-                decision_record = BuildRecord.objects.get(pk=record_id)
-                decision_record.maintenance = result
-                decision_record.status = (
-                    "failed" if callback_error or result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-                )
-                decision_record.stage = "done"
-                decision_record.progress = 100
-                decision_record.errors = [callback_error] if callback_error else []
-                decision_record.save(
-                    update_fields=[
-                        "maintenance",
-                        "status",
-                        "stage",
-                        "progress",
-                        "errors",
-                        "updated_at",
-                    ]
-                )
-            except Exception:
-                _log_maintenance_callback_exception(
-                    "wiki rule replay maintenance persistence failed rule=%s record=%s",
-                    rule_id,
-                    record_id,
-                )
-        except Exception:
-            _log_maintenance_callback_exception(
-                "wiki rule replay maintenance callback failed unexpectedly rule=%s record=%s",
-                rule_id,
-                record_id,
-            )
-
-    transaction.on_commit(run_maintenance)
+    transaction.on_commit(job.run)
     return record
 
 
+def _retry_sqlite_candidate_lock(create):
+    """SQLite 不提供行锁。只在独立候选事务完整回滚后重读决策，不重试外层事务。"""
+    @wraps(create)
+    def retry(*args, **kwargs):
+        if connection.vendor != "sqlite" or not connection.get_autocommit():
+            return create(*args, **kwargs)
+
+        import sqlite3
+        from time import sleep
+
+        for delay in (0.01, 0.03, 0.09):
+            try:
+                return create(*args, **kwargs)
+            except OperationalError as exc:
+                code = getattr(exc.__cause__, "sqlite_errorcode", 0)
+                if (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                    raise
+                sleep(delay)
+        return create(*args, **kwargs)
+
+    return retry
+
+
+@_retry_sqlite_candidate_lock
 @transaction.atomic
 def create_candidate(
     page,
@@ -935,6 +850,8 @@ def create_candidate(
     meta_snapshot=None,
     incoming_material=None,
     incoming_material_version=None,
+    *,
+    frozen_decision_key="",
 ):
     """为风险变更冻结决策上下文并创建候选版本，不改动当前版本。"""
     if check_type not in DECISION_CHECK_TYPES:
@@ -963,16 +880,10 @@ def create_candidate(
     if incoming_material is not None and incoming_material_version is None:
         incoming_material_version = getattr(incoming_material, "current_version", None)
 
-    incoming_snapshot = None
-    if incoming_material is not None:
-        incoming_snapshot = {
-            "material_id": incoming_material.id,
-            "material_version_id": getattr(incoming_material_version, "id", None),
-            "content_hash": (getattr(incoming_material_version, "content_hash", "") or incoming_material.content_hash or ""),
-        }
-
+    incoming_snapshot = material_participant(incoming_material, incoming_material_version) if incoming_material is not None else None
     participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot) if decision_type == "knowledge_conflict" else []
-    if decision_type == "knowledge_conflict":
+    # 发布适配器已按冻结冲突键去重，不再把不同来源追加到同页的上一条检查。
+    if decision_type == "knowledge_conflict" and not frozen_decision_key:
         existing = _find_open_knowledge_conflict_check(
             knowledge_base=page.knowledge_base,
             subject_key=subject_key,
@@ -997,8 +908,8 @@ def create_candidate(
                 schema_fingerprint=schema_fingerprint,
             )
 
-    decision_key = ""
-    if subject_key and is_participant_complete(participants):
+    decision_key = frozen_decision_key
+    if not decision_key and subject_key and is_participant_complete(participants):
         decision_key = compute_decision_signature(
             knowledge_base_id=page.knowledge_base_id,
             decision_type=decision_type,
@@ -1177,22 +1088,21 @@ def _spawn_pages_for_keep_all(
     context,
     alternatives,
     fallback_candidate,
+    versions,
     operator="",
 ):
     """保留当前页，并为每条候选新建独立页面。"""
     created = []
     for alt in _keep_all_candidate_entries(context, alternatives, fallback_candidate):
-        version = PageVersion.objects.select_for_update().filter(pk=alt.get("candidate_version_id")).first()
-        if version is None:
-            continue
+        version = versions[alt["candidate_version_id"]]
         material = None
         material_version = None
         mid = alt.get("material_id")
         mvid = alt.get("material_version_id")
         if mid not in (None, ""):
             material = Material.objects.filter(pk=mid, knowledge_base=knowledge_base).first()
-        if mvid not in (None, ""):
-            material_version = MaterialVersion.objects.filter(pk=mvid).first()
+        if material is not None and mvid not in (None, ""):
+            material_version = MaterialVersion.objects.filter(pk=mvid, material=material).first()
         if material is not None and material_version is None and getattr(material, "current_version_id", None):
             material_version = material.current_version
         title = _resolve_keep_all_title(
@@ -1227,8 +1137,103 @@ def _spawn_pages_for_keep_all(
     return created
 
 
+def _select_conflict_alternative(alternatives, material):
+    if material is None:
+        if len(alternatives) > 1:
+            raise ValueError("存在多个候选时必须指定 material_id")
+        return alternatives[0] if alternatives else None
+    selected = next((alt for alt in alternatives if alt.get("material_id") == material.id), None)
+    if alternatives and selected is None:
+        raise ValueError("提交资料不在候选列表中")
+    return selected
+
+
+def _conflict_stale_reason(context, page, current_version, candidate, selected, *, accepting):
+    locked_version_id = context[_LOCK_KEY]
+    if page.current_version_id != locked_version_id:
+        return f"当前版本已变化: {page.current_version_id} != {locked_version_id}"
+    if accepting:
+        frozen = selected if selected is not None else context
+        expected_id = frozen.get("candidate_version_id")
+        if (selected is not None or expected_id is not None) and candidate.id != expected_id:
+            return "候选版本已变化"
+        expected_hash = frozen.get("body_hash" if selected is not None else "candidate_body_hash")
+        if expected_hash and _body_hash(candidate.body) != expected_hash:
+            return "候选知识正文已变化"
+    if _body_hash(current_version.body if current_version else "") != context["current_body_hash"]:
+        return "当前知识正文已变化"
+    return ""
+
+
+def _lock_conflict_material(check, material_id):
+    return Material.objects.select_for_update().filter(pk=material_id, knowledge_base_id=check.knowledge_base_id).first()
+
+
+def _lock_current_material_version(material):
+    if not material.current_version_id:
+        return None
+    return MaterialVersion.objects.select_for_update().filter(pk=material.current_version_id, material_id=material.id).first()
+
+
+def _conflict_result_snapshot(action, operator, page, result_version, created_pages, participants, incoming_snapshot, alternative_material_ids):
+    result_body_hash = _body_hash(result_version.body) if result_version else ""
+    rejected_material_ids = alternative_material_ids or {mid for mid in [incoming_snapshot.get("material_id")] if mid not in (None, "")}
+    if action == "keep_current":
+        winner_participants = [dict(item) for item in participants if item.get("material_id") not in rejected_material_ids]
+    elif action == "use_new":
+        winner_participants = [dict(incoming_snapshot)] if incoming_snapshot.get("material_id") not in (None, "") else []
+    else:
+        winner_participants = [dict(item) for item in participants]
+    result_snapshot = {
+        "action": action,
+        "winner_action": action,
+        "operator": operator or "",
+        "body_hash": result_body_hash,
+        "result_page_id": page.id,
+        "result_version_id": getattr(result_version, "id", None),
+        "winner_participants": winner_participants,
+    }
+    if action == "keep_all":
+        result_snapshot["created_page_ids"] = [item.id for item in created_pages]
+        result_snapshot["created_pages"] = [
+            {"page_id": item.id, "title": item.title, "version_id": item.current_version_id} for item in created_pages
+        ]
+    if action == "edit_accept":
+        result_snapshot["adopted_participants"] = winner_participants
+        result_snapshot["edited_result"] = {
+            "result_version_id": getattr(result_version, "id", None),
+            "body_hash": result_body_hash,
+        }
+    return result_snapshot
+
+
+def _record_decision_rule(check, decision_type, action, operator, *, match_snapshot, result_snapshot, page, version):
+    rule = create_rule_if_eligible(
+        knowledge_base=check.knowledge_base,
+        decision_type=decision_type,
+        subject_key=match_snapshot["subject_key"],
+        schema_fingerprint=match_snapshot["schema_fingerprint"],
+        participants=match_snapshot.get("participants", []),
+        action=action,
+        match_snapshot=match_snapshot,
+        result_snapshot=result_snapshot,
+        source_check=check,
+        result_page=page,
+        result_version=version,
+    )
+    if rule is not None and operator:
+        update_fields = ["updated_by", "updated_at"]
+        rule.updated_by = operator
+        if not rule.created_by:
+            rule.created_by = operator
+            update_fields.append("created_by")
+        rule.save(update_fields=update_fields)
+    _freeze_decision_audit(check, decision_type=decision_type, action=action, operator=operator, rule=rule)
+    return rule
+
+
 @transaction.atomic
-def decide_check(  # noqa: C901
+def decide_check(
     check,
     action,
     operator="",
@@ -1269,113 +1274,38 @@ def decide_check(  # noqa: C901
                 "历史页面身份检查缺少冻结上下文",
             )
         return _decide_page_identity(check, action, operator, original_check)
-    if not _has_frozen_knowledge_conflict_context(check):
-        return _auto_resolve_incomplete_decision(
-            check,
-            original_check,
-            "知识冲突检查缺少完整冻结上下文",
-        )
-    if not check.candidate_version_id:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "知识冲突检查缺少候选版本",
-        )
+    return _decide_knowledge_conflict(check, action, operator, original_check, body=body, material=material)
 
-    context = dict(check.decision_context or {})
-    alternatives = _normalize_knowledge_alternatives(check, context)
-    selected_alternative = None
-    if action in {"use_new", "edit_accept"}:
-        if material is not None:
-            selected_alternative = next(
-                (alt for alt in alternatives if alt.get("material_id") == material.id),
-                None,
-            )
-            if alternatives and selected_alternative is None:
-                raise ValueError("提交资料不在候选列表中")
-        elif len(alternatives) > 1:
-            raise ValueError("存在多个候选时必须指定 material_id")
-        elif len(alternatives) == 1:
-            selected_alternative = alternatives[0]
 
+def _decide_knowledge_conflict(check, action, operator, original_check, *, body, material):
+    decision_type = "knowledge_conflict"
+    alternatives = _validated_conflict_alternatives(check)
+    if alternatives is None:
+        return _auto_resolve_incomplete_decision(check, original_check, "知识冲突检查缺少完整冻结上下文")
+
+    context = dict(check.decision_context)
+    accepting = action in {"use_new", "edit_accept"}
+    selected_alternative = _select_conflict_alternative(alternatives, material) if accepting else None
     selected_candidate_id = selected_alternative.get("candidate_version_id") if selected_alternative is not None else check.candidate_version_id
-    candidate = (
-        PageVersion.objects.select_for_update()
-        .filter(
-            pk=selected_candidate_id,
-        )
-        .first()
-    )
-    if candidate is None:
-        return _auto_resolve_stale_decision(check, original_check, "候选版本不存在")
-    page_identity = context.get("page_identity") if isinstance(context.get("page_identity"), dict) else {}
-    page_id = page_identity.get("page_id") or candidate.page_id
-    page = (
-        KnowledgePage.objects.select_for_update()
-        .filter(
-            pk=page_id,
-            knowledge_base_id=check.knowledge_base_id,
-        )
-        .first()
-    )
+    page_id = context["page_identity"]["page_id"]
+    page = KnowledgePage.objects.select_for_update().filter(pk=page_id, knowledge_base_id=check.knowledge_base_id).first()
     if page is None:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "候选版本页面不存在或不属于当前知识库",
-        )
+        return _auto_resolve_stale_decision(check, original_check, "候选版本页面不存在或不属于当前知识库")
+    # 全部保留会逐个使用备选正文，写入前必须确认每个版本都属于冻结页面。
+    version_ids = {alt.get("candidate_version_id") for alt in alternatives}
+    version_ids.add(check.candidate_version_id)
+    versions = PageVersion.objects.select_for_update().filter(page_id=page.pk).order_by("pk").in_bulk(version_ids)
+    if versions.keys() != version_ids:
+        return _auto_resolve_stale_decision(check, original_check, "候选版本不存在或不属于当前页面")
+    candidate = versions[selected_candidate_id]
     current_version = PageVersion.objects.select_for_update().filter(pk=page.current_version_id).first() if page.current_version_id else None
-    frozen_participants = context.get("participants")
-    frozen_rule_context_complete = _has_frozen_knowledge_conflict_context(check)
-    locked_version_id = context.get(_LOCK_KEY)
-    if locked_version_id is not None and page.current_version_id != locked_version_id:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            f"当前版本已变化: {page.current_version_id} != {locked_version_id}",
-        )
-    if action in {"use_new", "edit_accept"}:
-        if selected_alternative is not None:
-            if candidate.id != selected_alternative.get("candidate_version_id"):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "候选版本已变化",
-                )
-            frozen_candidate_hash = selected_alternative.get("body_hash") or ""
-        else:
-            frozen_candidate_id = context.get("candidate_version_id")
-            if frozen_candidate_id is not None and candidate.id != frozen_candidate_id:
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "候选版本已变化",
-                )
-            frozen_candidate_hash = context.get("candidate_body_hash") or ""
-        if frozen_candidate_hash and _body_hash(candidate.body) != frozen_candidate_hash:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "候选知识正文已变化",
-            )
-    frozen_current_hash = context.get("current_body_hash")
-    if frozen_current_hash and _body_hash(current_version.body if current_version else "") != frozen_current_hash:
-        return _auto_resolve_stale_decision(
-            check,
-            original_check,
-            "当前知识正文已变化",
-        )
+    stale = _conflict_stale_reason(context, page, current_version, candidate, selected_alternative, accepting=accepting)
+    if stale:
+        return _auto_resolve_stale_decision(check, original_check, stale)
 
-    if selected_alternative is not None:
-        incoming_snapshot = {
-            "material_id": selected_alternative.get("material_id"),
-            "material_version_id": selected_alternative.get("material_version_id"),
-            "content_hash": (selected_alternative.get("content_hash") or "").strip(),
-        }
-    else:
-        incoming_snapshot = context.get("incoming")
-        if not isinstance(incoming_snapshot, dict):
-            incoming_snapshot = {}
+    incoming_snapshot = _alternative_snapshot(selected_alternative) if selected_alternative is not None else context.get("incoming")
+    if not isinstance(incoming_snapshot, dict):
+        incoming_snapshot = {}
     frozen_incoming_id = incoming_snapshot.get("material_id")
     alternative_material_ids = {alt.get("material_id") for alt in alternatives if alt.get("material_id") not in (None, "")}
     if material is not None and alternative_material_ids and material.id not in alternative_material_ids:
@@ -1385,184 +1315,57 @@ def decide_check(  # noqa: C901
 
     evidence_material = None
     evidence_material_version = None
-    if action in {"use_new", "edit_accept"} and frozen_incoming_id:
-        evidence_material = (
-            Material.objects.select_for_update()
-            .filter(
-                pk=frozen_incoming_id,
-                knowledge_base_id=check.knowledge_base_id,
-            )
-            .first()
-        )
+    if accepting and frozen_incoming_id:
+        evidence_material = _lock_conflict_material(check, frozen_incoming_id)
         if evidence_material is None:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "冻结的新资料不存在或不属于当前知识库",
-            )
+            return _auto_resolve_stale_decision(check, original_check, "冻结的新资料不存在或不属于当前知识库")
         frozen_version_id = incoming_snapshot.get("material_version_id")
         if frozen_version_id:
-            evidence_material_version = MaterialVersion.objects.filter(
-                pk=frozen_version_id,
-                material_id=evidence_material.id,
-            ).first()
+            evidence_material_version = MaterialVersion.objects.filter(pk=frozen_version_id, material_id=evidence_material.id).first()
             if evidence_material_version is None:
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "冻结的资料版本不存在或不属于该资料",
-                )
-    elif action in {"use_new", "edit_accept"} and material is not None:
+                return _auto_resolve_stale_decision(check, original_check, "冻结的资料版本不存在或不属于该资料")
+    elif accepting and material is not None:
         evidence_material = material
         evidence_material_version = getattr(material, "current_version", None)
-        incoming_snapshot = {
-            "material_id": material.id,
-            "material_version_id": getattr(evidence_material_version, "id", None),
-            "content_hash": (getattr(evidence_material_version, "content_hash", "") or material.content_hash or ""),
-        }
+        incoming_snapshot = material_participant(material, evidence_material_version)
 
-    frozen_participants = context.get("participants")
-    current_schema_fingerprint = compute_schema_fingerprint(check.knowledge_base)
-    if frozen_rule_context_complete:
-        if current_schema_fingerprint != context["schema_fingerprint"]:
-            return _auto_resolve_stale_decision(
-                check,
-                original_check,
-                "Schema 已发生变化",
-            )
-        if alternatives:
-            live_alternative_snapshots = []
-            for alt in alternatives:
-                alt_material = (
-                    Material.objects.select_for_update()
-                    .filter(
-                        pk=alt.get("material_id"),
-                        knowledge_base_id=check.knowledge_base_id,
-                    )
-                    .first()
-                )
-                if alt_material is None:
-                    return _auto_resolve_stale_decision(
-                        check,
-                        original_check,
-                        "冻结的新资料不存在或不属于当前知识库",
-                    )
-                live_material_version = None
-                if alt_material.current_version_id:
-                    live_material_version = (
-                        MaterialVersion.objects.select_for_update()
-                        .filter(
-                            pk=alt_material.current_version_id,
-                            material_id=alt_material.id,
-                        )
-                        .first()
-                    )
-                live_hash = (getattr(live_material_version, "content_hash", "") or alt_material.content_hash or "").strip()
-                if live_hash != (alt.get("content_hash") or "").strip():
-                    return _auto_resolve_stale_decision(
-                        check,
-                        original_check,
-                        "参与资料或资料内容已发生变化",
-                    )
-                live_alternative_snapshots.append(
-                    {
-                        "material_id": alt_material.id,
-                        "material_version_id": getattr(live_material_version, "id", None),
-                        "content_hash": live_hash,
-                    }
-                )
-            selected_live = None
-            if evidence_material is not None:
-                selected_live = next(
-                    (item for item in live_alternative_snapshots if item["material_id"] == evidence_material.id),
-                    None,
-                )
-            live_participants = _participants_covering_alternatives(
-                page,
-                live_alternative_snapshots,
-                incoming_snapshot=selected_live,
-            )
-            if _participant_counter(live_participants) != _participant_counter(frozen_participants):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "参与资料或资料内容已发生变化",
-                )
-            participants = live_participants
-            if selected_live is not None:
-                incoming_snapshot = selected_live
-                evidence_material_version = (
-                    MaterialVersion.objects.filter(
-                        pk=selected_live.get("material_version_id"),
-                        material_id=evidence_material.id,
-                    ).first()
-                    if evidence_material is not None and selected_live.get("material_version_id")
-                    else evidence_material_version
-                )
-            schema_fingerprint = current_schema_fingerprint
-        else:
-            live_material_version = None
-            if evidence_material.current_version_id:
-                live_material_version = (
-                    MaterialVersion.objects.select_for_update()
-                    .filter(
-                        pk=evidence_material.current_version_id,
-                        material_id=evidence_material.id,
-                    )
-                    .first()
-                )
-            live_incoming_snapshot = {
-                "material_id": evidence_material.id,
-                "material_version_id": getattr(live_material_version, "id", None),
-                "content_hash": (getattr(live_material_version, "content_hash", "") or evidence_material.content_hash or ""),
-            }
-            live_participants = build_participants_from_page_evidence(
-                page,
-                incoming_snapshot=live_incoming_snapshot,
-            )
-            if _participant_counter(live_participants) != _participant_counter(frozen_participants):
-                return _auto_resolve_stale_decision(
-                    check,
-                    original_check,
-                    "参与资料或资料内容已发生变化",
-                )
-            participants = live_participants
-            incoming_snapshot = live_incoming_snapshot
-            evidence_material_version = live_material_version
-            schema_fingerprint = current_schema_fingerprint
+    schema_fingerprint = compute_schema_fingerprint(check.knowledge_base)
+    if schema_fingerprint != context["schema_fingerprint"]:
+        return _auto_resolve_stale_decision(check, original_check, "Schema 已发生变化")
+    selected_live = None
+    if alternatives:
+        live_snapshots = []
+        for alt in alternatives:
+            alt_material = _lock_conflict_material(check, alt.get("material_id"))
+            if alt_material is None:
+                return _auto_resolve_stale_decision(check, original_check, "冻结的新资料不存在或不属于当前知识库")
+            live_version = _lock_current_material_version(alt_material)
+            snapshot = material_participant(alt_material, live_version)
+            snapshot["content_hash"] = snapshot["content_hash"].strip()
+            if snapshot["content_hash"] != (alt.get("content_hash") or "").strip():
+                return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
+            live_snapshots.append(snapshot)
+            if evidence_material is not None and selected_live is None and alt_material.id == evidence_material.id:
+                selected_live = snapshot
+                if snapshot["material_version_id"]:
+                    evidence_material_version = live_version
+        participants = _participants_covering_alternatives(page, live_snapshots, incoming_snapshot=selected_live)
     else:
-        if isinstance(frozen_participants, list):
-            participants = [dict(item) for item in frozen_participants]
-        else:
-            participants = build_participants_from_page_evidence(page)
-        if evidence_material is not None and not frozen_incoming_id:
-            participant_key = (
-                incoming_snapshot.get("material_id"),
-                incoming_snapshot.get("content_hash"),
-            )
-            existing_keys = {(item.get("material_id"), item.get("content_hash")) for item in participants}
-            if participant_key not in existing_keys:
-                participants.append(dict(incoming_snapshot))
-        schema_fingerprint = context.get("schema_fingerprint") or current_schema_fingerprint
+        evidence_material_version = _lock_current_material_version(evidence_material)
+        incoming_snapshot = material_participant(evidence_material, evidence_material_version)
+        participants = build_participants_from_page_evidence(page, incoming_snapshot=incoming_snapshot)
 
-    subject_key = context.get("subject_key") or subject_key_for_page(
-        page_type=page.page_type or "concept",
-        canonical_title=canonical_title(check.knowledge_base, page.title),
-    )
-    original_body_hash = _body_hash(current_version.body) if current_version else ""
+    if participant_counts(participants) != participant_counts(context["participants"]):
+        return _auto_resolve_stale_decision(check, original_check, "参与资料或资料内容已发生变化")
+    if selected_live is not None:
+        incoming_snapshot = selected_live
+
+    subject_key = context["subject_key"]
     selected_candidate_hash = (
         (selected_alternative.get("body_hash") if selected_alternative is not None else "")
         or context.get("candidate_body_hash")
         or _body_hash(candidate.body)
     )
-
-    if action in {"use_new", "edit_accept"} and evidence_material is not None:
-        _add_evidence_for_decision(
-            page,
-            evidence_material,
-            evidence_material_version,
-            source="decide_check",
-        )
 
     created_pages = []
     if action in {"keep_current", "keep_all"}:
@@ -1574,30 +1377,26 @@ def decide_check(  # noqa: C901
                 context=context,
                 alternatives=alternatives,
                 fallback_candidate=candidate,
+                versions=versions,
                 operator=operator,
             )
     else:
-        accepted_body = candidate.body if action == "use_new" else body
-        contribution = "mixed"
+        # 编辑流程依赖原证据。页面刷新后再次幂等核对，保持原写入顺序。
+        if evidence_material is not None:
+            _add_evidence_for_decision(page, evidence_material, evidence_material_version, source="decide_check")
         result_version = edit_page(
             page,
-            body=accepted_body,
+            body=candidate.body if action == "use_new" else body,
             updated_by=operator,
-            contribution=contribution,
+            contribution="mixed",
             update_method=page.update_method,
             change_type=candidate.change_type if action == "use_new" else "human_edit",
             meta_snapshot=candidate.meta_snapshot,
             build_record=candidate.build_record,
         )
         page.refresh_from_db()
-
-    if action in {"use_new", "edit_accept"} and evidence_material is not None:
-        _add_evidence_for_decision(
-            page,
-            evidence_material,
-            evidence_material_version,
-            source="decide_check",
-        )
+        if evidence_material is not None:
+            _add_evidence_for_decision(page, evidence_material, evidence_material_version, source="decide_check")
 
     # resolve 时用最终 participants 回写 decision_key，open 期允许签名漂移
     if subject_key and is_participant_complete(participants):
@@ -1612,80 +1411,22 @@ def decide_check(  # noqa: C901
     check.status = "resolved"
     check.updated_by = operator or ""
     check.save(update_fields=["status", "decision_key", "updated_by", "updated_at"])
-    result_body_hash = _body_hash(result_version.body) if result_version else ""
     match_snapshot = {
         "participants": participants,
         "schema_fingerprint": schema_fingerprint,
         "policy_version": POLICY_VERSION,
         "subject_key": subject_key,
-        "current_body_hash": context.get("current_body_hash") or original_body_hash,
+        "current_body_hash": context["current_body_hash"],
         "candidate_body_hash": selected_candidate_hash,
         "incoming": incoming_snapshot,
         "alternatives": alternatives,
-        "page_identity": context.get("page_identity")
-        or {
-            "page_id": page.id,
-            "title": page.title,
-            "canonical_title": canonical_title(check.knowledge_base, page.title),
-            "page_type": page.page_type,
-        },
+        "page_identity": context["page_identity"],
     }
-    rejected_material_ids = alternative_material_ids or {mid for mid in [incoming_snapshot.get("material_id")] if mid not in (None, "")}
-    if action == "keep_current":
-        winner_participants = [dict(item) for item in participants if item.get("material_id") not in rejected_material_ids]
-    elif action == "keep_all":
-        winner_participants = [dict(item) for item in participants]
-    elif action == "use_new":
-        winner_participants = [dict(incoming_snapshot)] if incoming_snapshot.get("material_id") not in (None, "") else []
-    else:
-        winner_participants = [dict(item) for item in participants]
-    result_snapshot = {
-        "action": action,
-        "winner_action": action,
-        "operator": operator or "",
-        "body_hash": result_body_hash,
-        "result_page_id": page.id,
-        "result_version_id": getattr(result_version, "id", None),
-        "winner_participants": winner_participants,
-    }
-    if action == "keep_all":
-        result_snapshot["created_page_ids"] = [item.id for item in created_pages]
-        result_snapshot["created_pages"] = [
-            {"page_id": item.id, "title": item.title, "version_id": item.current_version_id} for item in created_pages
-        ]
-    if action == "edit_accept":
-        result_snapshot["adopted_participants"] = winner_participants
-        result_snapshot["edited_result"] = {
-            "result_version_id": getattr(result_version, "id", None),
-            "body_hash": result_body_hash,
-        }
-    rule = create_rule_if_eligible(
-        knowledge_base=check.knowledge_base,
-        decision_type=decision_type,
-        subject_key=subject_key if frozen_rule_context_complete else "",
-        schema_fingerprint=schema_fingerprint,
-        participants=participants,
-        action=action,
-        match_snapshot=match_snapshot,
-        result_snapshot=result_snapshot,
-        source_check=check,
-        result_page=page,
-        result_version=result_version,
+    result_snapshot = _conflict_result_snapshot(
+        action, operator, page, result_version, created_pages, participants, incoming_snapshot, alternative_material_ids
     )
-    if rule is not None and operator:
-        update_fields = ["updated_by", "updated_at"]
-        rule.updated_by = operator
-        if not rule.created_by:
-            rule.created_by = operator
-            update_fields.append("created_by")
-        rule.save(update_fields=update_fields)
-
-    _freeze_decision_audit(
-        check,
-        decision_type=decision_type,
-        action=action,
-        operator=operator,
-        rule=rule,
+    rule = _record_decision_rule(
+        check, decision_type, action, operator, match_snapshot=match_snapshot, result_snapshot=result_snapshot, page=page, version=result_version
     )
     _recount_pending_review(check)
     original_check.status = check.status
@@ -1699,22 +1440,6 @@ def _body_hash(body: str) -> str:
     if not body:
         return ""
     return hashlib.sha256(body.encode("utf-8")).hexdigest()[:32]
-
-
-def _create_edited_version(page, body, candidate):
-    """edit_accept:从候选继承 build_record / change_type,创建新当前版本。"""
-    last = page.page_versions.order_by("-no").first()
-    next_no = (last.no + 1) if last else 1
-    return PageVersion.objects.create(
-        page=page,
-        no=next_no,
-        body=body,
-        change_type="human_edit",  # 编辑后采用 = 人工编辑
-        is_current=False,  # 由 caller 置 True
-        build_record=candidate.build_record if candidate else None,
-        created_by="human_edit",
-        meta_snapshot=(candidate.meta_snapshot if candidate else {}),
-    )
 
 
 def _add_evidence_for_decision(page, material, material_version, source=""):
@@ -1736,32 +1461,6 @@ def _add_evidence_for_decision(page, material, material_version, source=""):
         material_version=material_version,
         locator=f"decision:{source}" if source else "",
     )
-
-
-def _participants_from_check(check, material=None) -> list:
-    """从 check.related + 可选 material 构造参与者集合。
-
-    优先取 related.materials(若已存),否则从 candidate_version 反推,再 fallback material。
-    """
-    related = check.related or {}
-    if isinstance(related, dict):
-        mats = related.get("materials") or []
-        participants = []
-        for m in mats:
-            if isinstance(m, dict):
-                mat_id = m.get("id")
-                content_hash = m.get("content_hash") or ""
-            else:
-                mat_id = getattr(m, "id", None)
-                content_hash = getattr(m, "content_hash", "")
-            if mat_id and content_hash:
-                participants.append({"material_id": mat_id, "content_hash": content_hash})
-        if participants:
-            return participants
-    # fallback: 用调用方传入的 material
-    if material is not None and material.id and material.content_hash:
-        return [{"material_id": material.id, "content_hash": material.content_hash}]
-    return []
 
 
 @transaction.atomic
@@ -1839,10 +1538,6 @@ def _related_pages_for_merge(check, *, for_update=False):
     )
 
 
-def _page_identity_snapshot(knowledge_base, page):
-    return build_page_identity_snapshot(knowledge_base, page)
-
-
 def _stable_identity_tuple(identity):
     return (
         identity.get("page_type") or "",
@@ -1852,7 +1547,7 @@ def _stable_identity_tuple(identity):
 
 
 def _freeze_page_identity_context(knowledge_base, pages, related):
-    identities = [_page_identity_snapshot(knowledge_base, page) for page in pages]
+    identities = [build_page_identity_snapshot(knowledge_base, page) for page in pages]
     related = related if isinstance(related, dict) else {}
     canonical = (related.get("canonical_title") or "").strip()
     canonical_key = compact_title_key(canonical)
@@ -1896,7 +1591,7 @@ def _identity_matches(left, right):
 
 def _target_page_from_context(knowledge_base, pages, context):
     target_identity = context.get("target_identity") or {}
-    live = [(page, _page_identity_snapshot(knowledge_base, page)) for page in pages]
+    live = [(page, build_page_identity_snapshot(knowledge_base, page)) for page in pages]
     frozen_page_id = target_identity.get("page_id")
     for page, identity in live:
         if page.id == frozen_page_id and _identity_matches(target_identity, identity):
@@ -1905,17 +1600,6 @@ def _target_page_from_context(knowledge_base, pages, context):
         if _identity_matches(target_identity, identity):
             return page
     raise ValueError("页面身份已过期: frozen target identity no longer exists")
-
-
-def _merge_target(check, pages):
-    related = check.related if isinstance(check.related, dict) else {}
-    canonical = (related.get("canonical_title") or "").strip()
-    if canonical:
-        canonical_key = compact_title_key(canonical)
-        for page in pages:
-            if compact_title_key(page.title) == canonical_key:
-                return page, canonical
-    return pages[0], canonical
 
 
 def _merged_duplicate_body(target, sources):
@@ -1982,6 +1666,7 @@ def _merge_page_identity_pages(pages, target, canonical, operator):
         structure_version=knowledge_base.active_structure_revision.revision_no,
         operator=operator,
     )
+    clear_page_vectors(source_ids)
     target.refresh_from_db()
     return {
         "target_page_id": target.id,
@@ -2054,7 +1739,7 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
 
     related = related if isinstance(related, dict) else {}
     canonical = (related.get("canonical_title") or target_identity.get("canonical_title") or target.title or "").strip()
-    replayed_source_identities = [_page_identity_snapshot(knowledge_base, page) for page in pages if page.id != target.id]
+    replayed_source_identities = [build_page_identity_snapshot(knowledge_base, page) for page in pages if page.id != target.id]
     if not mark_replayed(rule):
         return False
     merge_result = _merge_page_identity_pages(
@@ -2066,7 +1751,7 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
     source_titles = merge_result.pop("_archived_titles")
     generation_published = merge_result.pop("_generation_published", False)
     result_version = target.current_version if target.current_version_id else None
-    live_target_identity = _page_identity_snapshot(knowledge_base, target)
+    live_target_identity = build_page_identity_snapshot(knowledge_base, target)
     rule.result_page = target
     rule.result_version = result_version
     rule.result_snapshot = {
@@ -2082,7 +1767,18 @@ def _replay_page_identity_rule(knowledge_base, pages, related, rule):
     }
     rule.updated_by = "decision_replay"
     rule.save(update_fields=["result_page", "result_version", "result_snapshot", "updated_by", "updated_at"])
-    if not generation_published:
+    if generation_published:
+        # 代际归档已经创建治理记录，直接在原记录保留回放审计，避免重复调度维护。
+        record = BuildRecord.objects.get(pk=merge_result["governance_build_record_id"], knowledge_base=knowledge_base)
+        record.inputs = {
+            **record.inputs,
+            "decision_rule_id": rule.pk,
+            "decision_reused": True,
+            "decision_action": rule.action,
+            "target_page_id": target.pk,
+        }
+        record.save(update_fields=["inputs", "updated_at"])
+    else:
         _schedule_rule_replay_maintenance(
             rule,
             [target.id, *merge_result["archived_page_ids"]],
@@ -2114,11 +1810,10 @@ def _decide_page_identity(check, action, operator, original_check):
         context=context,
         schema_fingerprint=compute_schema_fingerprint(check.knowledge_base),
         related_page_ids=(check.related or {}).get("pages", []),
-        live_identities=[_page_identity_snapshot(check.knowledge_base, page) for page in pages],
+        live_identities=[build_page_identity_snapshot(check.knowledge_base, page) for page in pages],
     )
     if stale_reason:
         return _auto_resolve_stale_decision(check, original_check, stale_reason)
-    frozen_rule_context_complete = True
 
     try:
         target = _target_page_from_context(check.knowledge_base, pages, context)
@@ -2173,33 +1868,8 @@ def _decide_page_identity(check, action, operator, original_check):
         "result_page_id": target.id,
         "result_version_id": getattr(result_version, "id", None),
     }
-    rule = create_rule_if_eligible(
-        knowledge_base=check.knowledge_base,
-        decision_type="page_identity",
-        subject_key=context["subject_key"] if frozen_rule_context_complete else "",
-        schema_fingerprint=match_snapshot["schema_fingerprint"],
-        participants=[],
-        action=action,
-        match_snapshot=match_snapshot,
-        result_snapshot=result_snapshot,
-        source_check=check,
-        result_page=target,
-        result_version=result_version,
-    )
-    if rule is not None and operator:
-        update_fields = ["updated_by", "updated_at"]
-        rule.updated_by = operator
-        if not rule.created_by:
-            rule.created_by = operator
-            update_fields.append("created_by")
-        rule.save(update_fields=update_fields)
-
-    _freeze_decision_audit(
-        check,
-        decision_type="page_identity",
-        action=action,
-        operator=operator,
-        rule=rule,
+    rule = _record_decision_rule(
+        check, "page_identity", action, operator, match_snapshot=match_snapshot, result_snapshot=result_snapshot, page=target, version=result_version
     )
     original_check.status = check.status
     original_check.related = check.related
@@ -2228,6 +1898,35 @@ def merge_duplicate_check(check, operator=""):
     return result
 
 
+def _identity_groups(by_title, by_canonical_title, canonical_titles):
+    """优先处理同名页面，再补充原始标题不同的同义页面组。"""
+    for title, group in by_title.items():
+        if title and len(group) >= 2:
+            yield group, None
+    for key, group in by_canonical_title.items():
+        if not key or len(group) < 2:
+            continue
+        titles = {(page.title or "").strip().lower() for page in group if (page.title or "").strip()}
+        if len(titles) >= 2:
+            yield group, canonical_titles[key]
+
+
+def _health_pages(knowledge_base, relations):
+    """按页面取当前正文和诊断所需的存在性标记，避免为每页单独加载关系和资料。"""
+    page_id = OuterRef("pk")
+    evidence = PageEvidence.objects.filter(page_id=page_id)
+    return (
+        KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active")
+        .select_related("current_version")
+        .annotate(
+            has_relation=Exists(relations.filter(Q(from_page_id=page_id) | Q(to_page_id=page_id))),
+            has_evidence=Exists(evidence),
+            has_valid_source=Exists(evidence.exclude(material__status__in=("failed", "invalid"))),
+            has_update=Exists(evidence.filter(material__status="updated")),
+        )
+    )
+
+
 def scan_health(knowledge_base):
     """系统检查扫描(spec 4.5):孤立、缺有效来源、来源全部失效、过期、疑似重复、冲突、失效关系、低置信度。
 
@@ -2237,15 +1936,13 @@ def scan_health(knowledge_base):
     """
     created = []
     kb = knowledge_base
-    pages = list(KnowledgePage.objects.filter(knowledge_base=kb, status="active"))
+    relations = relation_queryset(kb)
+    pages = list(_health_pages(kb, relations))
     by_title = defaultdict(list)
     by_canonical_title = defaultdict(list)
     canonical_titles = {}
 
     for page in pages:
-        has_relation = page.relations_out.exists() or page.relations_in.exists()
-        evidences = list(PageEvidence.objects.filter(page=page).select_related("material"))
-        has_evidence = bool(evidences)
         by_title[(page.title or "").strip().lower()].append(page)
         canonical = canonical_title(kb, page.title)
         canonical_key = (canonical or "").strip().lower()
@@ -2254,17 +1951,17 @@ def scan_health(knowledge_base):
             canonical_titles[canonical_key] = canonical
 
         # 孤立:既无关系也无证据
-        if not has_relation and not has_evidence:
+        if not page.has_relation and not page.has_evidence:
             created += ensure_check(kb, "orphan", page)
         # 纯 AI 页面无证据 → 缺来源
-        elif page.contribution == "ai" and not has_evidence:
+        elif page.contribution == "ai" and not page.has_evidence:
             created += ensure_check(kb, "no_source", page)
 
         # 来源全部失效:有证据但所有证据资料均失效/解析失败
-        if has_evidence and all(e.material.status in ("failed", "invalid") for e in evidences):
+        if page.has_evidence and not page.has_valid_source:
             created += ensure_check(kb, "all_sources_invalid", page)
         # 过期:证据资料处于「已更新待重建」
-        if any(e.material.status == "updated" for e in evidences):
+        if page.has_update:
             created += ensure_check(kb, "stale", page)
         # 低置信:AI 页面正文过短
         cur = page.current_version
@@ -2273,53 +1970,47 @@ def scan_health(knowledge_base):
 
     # 页面身份决策始终按唯一二元组生成；诊断类检查仍按页面独立保留。
     seen_identity_pairs = set()
-    for title, group in by_title.items():
-        if not title or len(group) < 2:
-            continue
+    for group, canonical in _identity_groups(by_title, by_canonical_title, canonical_titles):
         for left, right in combinations(sorted(group, key=lambda item: item.id), 2):
             pair_key = (left.id, right.id)
             if pair_key in seen_identity_pairs:
                 continue
             seen_identity_pairs.add(pair_key)
             check_type = "conflict" if left.page_type != right.page_type else "duplicate"
-            created += ensure_check(
-                kb,
-                check_type,
-                left,
-                related={"pages": [left.id, right.id]},
-            )
-
-    # 规范标题成组:标题不同但归一到同一 canonical title → 疑似同义重复。
-    for canonical_key, group in by_canonical_title.items():
-        if not canonical_key or len(group) < 2:
-            continue
-        title_keys = {(p.title or "").strip().lower() for p in group if (p.title or "").strip()}
-        if len(title_keys) < 2:
-            continue
-        for left, right in combinations(sorted(group, key=lambda item: item.id), 2):
-            pair_key = (left.id, right.id)
-            if pair_key in seen_identity_pairs:
-                continue
-            seen_identity_pairs.add(pair_key)
-            check_type = "conflict" if left.page_type != right.page_type else "duplicate"
-            created += ensure_check(
-                kb,
-                check_type,
-                left,
-                related={
-                    "pages": [left.id, right.id],
-                    "canonical_title": canonical_titles[canonical_key],
-                },
-            )
+            related = {"pages": [left.id, right.id]}
+            if canonical is not None:
+                related["canonical_title"] = canonical
+            created += ensure_check(kb, check_type, left, related=related)
 
     # 失效关系:关系指向非 active 页面
-    broken = PageRelation.objects.filter(from_page__knowledge_base=kb).exclude(to_page__status="active").select_related("from_page")
+    broken = relations.exclude(to_page__status="active").select_related("from_page")
     for rel in broken:
         created += ensure_check(kb, "broken_relation", rel.from_page)
 
     created += _missing_wikilink_checks(kb, pages)
     created += _graph_insight_checks(kb)
     return created
+
+
+def _close_existing_graph_diagnostic(knowledge_base, check_type, *conditions, **lookup):
+    existing = CheckItem.objects.filter(*conditions, knowledge_base=knowledge_base, check_type=check_type, **lookup).order_by("id").first()
+    if existing is None:
+        return False
+    if existing.status == "open":
+        _close_diagnostic(existing)
+    return True
+
+
+def _create_diagnostic(knowledge_base, check_type, related):
+    return CheckItem.objects.create(
+        knowledge_base=knowledge_base,
+        check_type=check_type,
+        status="auto_resolved",
+        related=_automatic_diagnostic_related(related),
+        suggested_actions=[],
+        created_by="system",
+        updated_by="system",
+    )
 
 
 def _missing_wikilink_checks(knowledge_base, pages):
@@ -2336,13 +2027,10 @@ def _missing_wikilink_checks(knowledge_base, pages):
         for match in LINK_RE.finditer(body or ""):
             target = match.group(1).strip()
             canonical = canonical_title(knowledge_base, target)
-            target_keys = {normalize_wikilink_key(target)}
-            if canonical:
-                target_keys.add(normalize_wikilink_key(canonical))
-            target_keys = {key for key in target_keys if key}
+            target_keys = {normalize_wikilink_key(target), normalize_wikilink_key(canonical)} - {""}
             if not target_keys or active_keys & target_keys:
                 continue
-            target_key = sorted(target_keys)[0]
+            target_key = min(target_keys)
             item = missing.setdefault(target_key, {"target": canonical or target, "page_ids": set(), "source_titles": set()})
             item["page_ids"].add(page.id)
             item["source_titles"].add(page.title)
@@ -2350,20 +2038,7 @@ def _missing_wikilink_checks(knowledge_base, pages):
     created = []
     for target_key, item in sorted(missing.items()):
         page_ids = sorted(item["page_ids"])
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="missing",
-                related__target_key=target_key,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
-            continue
-        if not page_ids:
+        if _close_existing_graph_diagnostic(knowledge_base, "missing", related__target_key=target_key):
             continue
         related = {
             "pages": page_ids,
@@ -2372,88 +2047,72 @@ def _missing_wikilink_checks(knowledge_base, pages):
             "target_key": target_key,
             "suggested_queries": _missing_suggested_queries(item["target"], item["source_titles"]),
         }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="missing",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
+        created.append(_create_diagnostic(knowledge_base, "missing", related))
     return created
 
 
 def _missing_suggested_queries(target, source_titles):
-    queries = []
     target = (target or "").strip()
-    if target:
-        queries.append(target)
-    for title in sorted(source_titles or []):
-        title = (title or "").strip()
-        if not title or not target:
-            continue
-        queries.append(f"{title} {target}")
+    if not target:
+        return []
+    queries = [target]
+    queries.extend(f"{title.strip()} {target}" for title in sorted(source_titles or []) if title and title.strip())
     return list(dict.fromkeys(queries))
 
 
 def _graph_insight_checks(knowledge_base):
-    graph = analyze_graph(knowledge_base)
-    insights = graph.get("insights") or {}
-    sparse_page_ids = [page_id for community in insights.get("sparse_communities", []) for page_id in community.get("page_ids", []) if page_id]
-    cross_edge_page_ids = [page_id for edge in insights.get("cross_community_edges", []) for page_id in (edge.get("from"), edge.get("to")) if page_id]
-    pages = {
-        page.id: page
-        for page in KnowledgePage.objects.filter(
-            knowledge_base=knowledge_base,
-            status="active",
-            id__in=[
-                *[item.get("id") for item in insights.get("bridge_nodes", []) if item.get("id")],
-                *sparse_page_ids,
-                *cross_edge_page_ids,
-            ],
-        )
-    }
+    insights = analyze_graph(knowledge_base).get("insights") or {}
+    bridges = insights.get("bridge_nodes", [])
+    sparse = insights.get("sparse_communities", [])
+    cross_edges = insights.get("cross_community_edges", [])
+    # 维持桥接、稀疏社区与跨社区边的活跃页面范围。惊喜链接仅在这个范围内诊断。
+    ids = [item.get("id") for item in bridges if item.get("id")]
+    ids.extend(pid for item in sparse for pid in item.get("page_ids", []) if pid)
+    ids.extend(pid for edge in cross_edges for pid in (edge.get("from"), edge.get("to")) if pid)
+    pages = {page.id: page for page in KnowledgePage.objects.filter(knowledge_base=knowledge_base, status="active", id__in=ids)}
     created = []
-    for item in insights.get("bridge_nodes", []):
-        page = pages.get(item.get("id"))
-        if not page:
-            continue
-        related = {
-            "pages": [page.id],
-            "graph_insight": "bridge_node",
-            "degree": item.get("degree", 0),
-            "component_count_after_removal": item.get("component_count_after_removal", 0),
-        }
-        created += ensure_check(
-            knowledge_base,
-            "bridge_node",
-            page,
-            suggested_actions=["review_graph", "supplement_source", "restructure_page"],
-            related=related,
-        )
-    for item in insights.get("cross_community_edges", []):
-        page_ids = sorted(page_id for page_id in [item.get("from"), item.get("to")] if page_id in pages)
+    for item in bridges:
+        created += _node_diagnostic(knowledge_base, pages, item, "bridge_node")
+    created += _edge_diagnostics(knowledge_base, pages, cross_edges, "cross_community_edge")
+    for item in sparse:
+        created += _node_diagnostic(knowledge_base, pages, item, "sparse_community")
+    created += _edge_diagnostics(knowledge_base, pages, insights.get("surprise_links", []), "surprise_link")
+    return created
+
+
+def _node_diagnostic(knowledge_base, pages, item, check_type):
+    if check_type == "bridge_node":
+        candidate_ids = [item.get("id")]
+        metrics = ("degree", "component_count_after_removal")
+    else:
+        candidate_ids = item.get("page_ids", [])
+        metrics = ("density", "edge_count", "possible_edges")
+    page_ids = [page_id for page_id in candidate_ids if page_id in pages]
+    if not page_ids:
+        return []
+    related = {"pages": page_ids, "graph_insight": check_type, **{key: item.get(key, 0) for key in metrics}}
+    return ensure_check(
+        knowledge_base,
+        check_type,
+        pages[page_ids[0]],
+        suggested_actions=["review_graph", "supplement_source", "restructure_page"],
+        related=related,
+    )
+
+
+def _edge_diagnostics(knowledge_base, pages, edges, check_type):
+    created = []
+    for item in edges:
+        page_ids = sorted(page_id for page_id in (item.get("from"), item.get("to")) if page_id in pages)
         if len(page_ids) != 2:
             continue
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="cross_community_edge",
-                related__pages__contains=page_ids,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
+        left, right = page_ids
+        pair = Q(related__pages__0=left, related__pages__1=right) | Q(related__pages__0=right, related__pages__1=left)
+        if _close_existing_graph_diagnostic(knowledge_base, check_type, pair):
             continue
         related = {
             "pages": page_ids,
-            "graph_insight": "cross_community_edge",
+            "graph_insight": check_type,
             "from": item.get("from"),
             "to": item.get("to"),
             "from_title": item.get("from_title", ""),
@@ -2463,76 +2122,7 @@ def _graph_insight_checks(knowledge_base):
             "from_community": item.get("from_community", -1),
             "to_community": item.get("to_community", -1),
         }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="cross_community_edge",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
-    for item in insights.get("sparse_communities", []):
-        page_ids = [page_id for page_id in item.get("page_ids", []) if page_id in pages]
-        if not page_ids:
-            continue
-        related = {
-            "pages": page_ids,
-            "graph_insight": "sparse_community",
-            "density": item.get("density", 0),
-            "edge_count": item.get("edge_count", 0),
-            "possible_edges": item.get("possible_edges", 0),
-        }
-        created += ensure_check(
-            knowledge_base,
-            "sparse_community",
-            pages[page_ids[0]],
-            suggested_actions=["review_graph", "supplement_source", "restructure_page"],
-            related=related,
-        )
-    # 惊奇连接:跨社区强边且两侧标题不共享显著词
-    for item in insights.get("surprise_links", []):
-        page_ids = sorted(page_id for page_id in [item.get("from"), item.get("to")] if page_id in pages)
-        if len(page_ids) != 2:
-            continue
-        existing = (
-            CheckItem.objects.filter(
-                knowledge_base=knowledge_base,
-                check_type="surprise_link",
-                related__pages__contains=page_ids,
-            )
-            .order_by("id")
-            .first()
-        )
-        if existing is not None:
-            if existing.status == "open":
-                _close_diagnostic(existing)
-            continue
-        related = {
-            "pages": page_ids,
-            "graph_insight": "surprise_link",
-            "from": item.get("from"),
-            "to": item.get("to"),
-            "from_title": item.get("from_title", ""),
-            "to_title": item.get("to_title", ""),
-            "weight": item.get("weight", 0),
-            "signals": item.get("signals", {}),
-            "from_community": item.get("from_community", -1),
-            "to_community": item.get("to_community", -1),
-        }
-        created.append(
-            CheckItem.objects.create(
-                knowledge_base=knowledge_base,
-                check_type="surprise_link",
-                status="auto_resolved",
-                related=_automatic_diagnostic_related(related),
-                suggested_actions=[],
-                created_by="system",
-                updated_by="system",
-            )
-        )
+        created.append(_create_diagnostic(knowledge_base, check_type, related))
     return created
 
 
@@ -2606,14 +2196,4 @@ def ensure_check(knowledge_base, check_type, page, suggested_actions=None, relat
         _close_diagnostic(existing, related_value)
         return []
 
-    return [
-        CheckItem.objects.create(
-            knowledge_base=knowledge_base,
-            check_type=check_type,
-            status="auto_resolved",
-            related=_automatic_diagnostic_related(related_value),
-            suggested_actions=[],
-            created_by="system",
-            updated_by="system",
-        )
-    ]
+    return [_create_diagnostic(knowledge_base, check_type, related_value)]

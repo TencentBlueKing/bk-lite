@@ -1,15 +1,18 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmDelete } from '@/utils/confirmCentered';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef, useMemo, useCallback } from 'react';
 import OperateModal from './components/operateModal';
 import AlertListDrawer from './components/alertListDrawer';
 import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
 import TopSection from '@/components/top-section';
 import SearchActionBar from '@/components/search-action-bar';
 import { CorrelationRule } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Modal, message } from 'antd';
+import { Button, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -24,11 +27,7 @@ const CorrelationRulesPage: React.FC = () => {
   const [searchKey, setSearchKey] = useState<string>('');
   const [dataList, setDataList] = useState<CorrelationRule[]>([]);
   const [currentRow, setCurrentRow] = useState<CorrelationRule | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
   const [alertDrawerVisible, setAlertDrawerVisible] = useState<boolean>(false);
   const [currentRuleId, setCurrentRuleId] = useState<number | null>(null);
 
@@ -46,13 +45,7 @@ const CorrelationRulesPage: React.FC = () => {
   }, []);
 
   const handleDelete = useCallback((row: CorrelationRule) => {
-    Modal.confirm({
-      title: t('common.delConfirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
+    confirmDelete(t, {
       maskClosable: false,
       onOk: async () => {
         try {
@@ -129,16 +122,10 @@ const CorrelationRulesPage: React.FC = () => {
   };
 
   const columns = useMemo(() => [
-    {
-      title: t('settings.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('settings.name'), {
       width: 150,
-    },
-    {
-      title: t('settings.correlation.type'),
-      dataIndex: 'strategy_type',
-      key: 'strategy_type',
+    }),
+    tableColumn('strategy_type', t('settings.correlation.type'), {
       width: 150,
       render: (text: string) => {
         if (text === 'smart_denoise') return t('settings.correlation.noiseReduction');
@@ -146,7 +133,7 @@ const CorrelationRulesPage: React.FC = () => {
         if (text === 'instant') return t('settings.correlation.instantAlert');
         return text || '-';
       },
-    },
+    }),
     {
       title: t('settings.correlation.scope'),
       dataIndex: 'match_rules',
@@ -157,27 +144,18 @@ const CorrelationRulesPage: React.FC = () => {
         return hasRules ? t('settings.correlation.filter') : t('alarmCommon.all');
       },
     },
-    {
-      title: t('settings.assignCreateTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('settings.assignCreateTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
-    {
-      title: t('settings.correlation.executionTime'),
-      dataIndex: 'last_execute_time',
-      key: 'last_execute_time',
+    }),
+    tableColumn('last_execute_time', t('settings.correlation.executionTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
-    {
-      title: t('settings.correlation.lastUpdateTime'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('settings.correlation.lastUpdateTime'), {
       width: 180,
       render: (text: string) => text ? convertToLocalizedTime(text) : '-',
-    },
+    }),
     {
       title: t('settings.assignActions'),
       key: 'operation',
@@ -194,25 +172,21 @@ const CorrelationRulesPage: React.FC = () => {
           >
             {t('settings.correlation.effectiveAlerts')}
           </Button>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('settings.correlation.modify')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() => handleDelete(row)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            onClick={() => handleEdit('edit', row)}
+          >
+            {t('settings.correlation.modify')}
+          </PermissionButton>
+          <PermissionButton permission="Delete"
+            type="link"
+            size="small"
+            danger
+            onClick={() => handleDelete(row)}
+          >
+            {t('common.delete')}
+          </PermissionButton>
         </div>
       ),
     },
@@ -237,11 +211,9 @@ const CorrelationRulesPage: React.FC = () => {
             onClear: handleFilterClear,
           }}
           actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
         <div className="min-h-0 flex-1 overflow-hidden">

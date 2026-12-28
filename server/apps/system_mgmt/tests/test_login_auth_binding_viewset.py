@@ -95,7 +95,7 @@ def test_create_logs_operation(api_client, authenticated_user, ready_login_insta
     authenticated_user.permission = {"system-manager": {"login_auth-Add"}}
     authenticated_user.save(update_fields=["is_superuser"])
 
-    with patch("apps.system_mgmt.viewset.login_auth_binding_viewset.log_operation") as mock_log:
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation") as mock_log:
         response = api_client.post(
             "/api/v1/system_mgmt/login_auth_binding/",
             {
@@ -124,7 +124,7 @@ def test_update_logs_operation(api_client, authenticated_user, login_binding):
     authenticated_user.permission = {"system-manager": {"login_auth-Edit"}}
     authenticated_user.save(update_fields=["is_superuser"])
 
-    with patch("apps.system_mgmt.viewset.login_auth_binding_viewset.log_operation") as mock_log:
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation") as mock_log:
         response = api_client.put(
             f"/api/v1/system_mgmt/login_auth_binding/{login_binding.id}/",
             {

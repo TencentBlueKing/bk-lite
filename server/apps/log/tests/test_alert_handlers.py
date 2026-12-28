@@ -466,7 +466,7 @@ def test_assign_sends_notice_to_handlers_not_notice_users(
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
     inside = _org_user()
@@ -501,7 +501,7 @@ def test_assign_notice_skips_alert_center_channel(
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _alert_center_channel()
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
     inside = _org_user()
@@ -525,7 +525,7 @@ def test_assign_notice_off_does_not_send(
 ):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
     inside = _org_user()
@@ -591,7 +591,7 @@ def test_assign_notice_logs_without_handler_payload(grant_all, caplog, mocker):
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
     inside = _org_user()
@@ -647,7 +647,7 @@ def test_assign_notify_failed_omits_traceback_and_channel_payload(grant_all, cap
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         side_effect=RuntimeError("smtp-password=secret"),
     )
     inside = _org_user()
@@ -813,7 +813,7 @@ def test_reassign_sends_notice_to_new_handlers(
     Group.objects.get_or_create(id=1, defaults={"name": "Default Team", "parent_id": 0})
     channel = _person_channel()
     send = mocker.patch(
-        "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+        "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
         return_value={"result": True},
     )
     actor = _actor_user()

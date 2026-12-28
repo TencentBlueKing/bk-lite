@@ -33,24 +33,21 @@ class CMDB(object):
         :param page_size: 页条目数
         :param group_id: 组ID
         """
-        return_data = self.client.run("get_cmdb_module_data", **kwargs)
-        return return_data
+        return self.client.run("get_cmdb_module_data", **kwargs)
 
     def get_module_list(self, **kwargs):
         """
         :param module: 模块
         :return: 模块的枚举值列表
         """
-        return_data = self.client.run("get_cmdb_module_list", **kwargs)
-        return return_data
+        return self.client.run("get_cmdb_module_list", **kwargs)
 
     def search_instances(self, **kwargs):
         """
         告警丰富查询CMDB接口（UUID 定位）
         :param kwargs/params: {"protocol_version": "2", "model_id": .., "inst_uuid": .., "inst_name": .., "organization_ids": [..]}
         """
-        return_data = self._run_params_handler("search_instances", kwargs)
-        return return_data
+        return self._run_params_handler("search_instances", kwargs)
 
     def search_instances_batch(self, **kwargs):
         """告警丰富批量查询 CMDB 实例。
@@ -144,16 +141,14 @@ class CMDB(object):
         :param users: 用户变更数据列表 [{"id": 1, "username": "admin", "display_name": "新显示名"}]
         :return: 任务提交结果 {"task_id": "uuid", "status": "submitted"}
         """
-        return_data = self.client.run("sync_display_fields", **kwargs)
-        return return_data
+        return self.client.run("sync_display_fields", **kwargs)
 
     def model_inst_count(self, **kwargs):
         """
         获取模型实例数量
         :return: 模型实例数量
         """
-        return_data = self.client.run("model_inst_count", **kwargs)
-        return return_data
+        return self.client.run("model_inst_count", **kwargs)
 
     def license_instance_count(self, **kwargs):
         """许可管理专用：原生自动发现的收费模型实例数量。"""

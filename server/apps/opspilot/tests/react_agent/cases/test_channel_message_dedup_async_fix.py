@@ -15,22 +15,8 @@ Issue #3091: 微信公众号异步处理缺失修复
 """
 
 import inspect
-import sys
-import types
 
-# C-extension stubs
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-
-_falkordb_asyncio = types.ModuleType("falkordb.asyncio")
-_falkordb_asyncio.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_asyncio)
-
-from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils  # noqa: E402
+from apps.opspilot.utils.base_chat_flow_utils import BaseChatFlowUtils
 
 # ---------------------------------------------------------------------------
 # Test Group 1: DingTalk Inheritance and Atomic Dedup (Issue #3090)

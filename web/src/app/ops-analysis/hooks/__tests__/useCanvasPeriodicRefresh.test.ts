@@ -4,6 +4,14 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 
+const persistence = (hasEditPermission: boolean, updateItem = vi.fn()) => ({
+  kind: 'dashboard' as const,
+  shareMode: false,
+  isBuiltIn: false,
+  hasEditPermission,
+  updateItem,
+});
+
 const testState = vi.hoisted(() => ({
   messageError: vi.fn(),
 }));
@@ -48,8 +56,7 @@ describe('useCanvasPeriodicRefresh', () => {
       useCanvasPeriodicRefresh({
         canvasId: 1,
         savedInterval: 0,
-        canPersist: false,
-        patchRefreshInterval,
+        ...persistence(false, patchRefreshInterval),
         onPeriodicRefresh,
       }),
     );
@@ -68,14 +75,52 @@ describe('useCanvasPeriodicRefresh', () => {
     expect(onPeriodicRefresh).toHaveBeenCalledWith('periodic');
   });
 
+  it.each([
+    { shareMode: true, isBuiltIn: false, hasEditPermission: true },
+    { shareMode: false, isBuiltIn: true, hasEditPermission: true },
+    { shareMode: false, isBuiltIn: false, hasEditPermission: false },
+  ])('keeps the selected interval local when saving is forbidden: %o', (restriction) => {
+    const updateItem = vi.fn();
+    const { result } = renderHook(() =>
+      useCanvasPeriodicRefresh({
+        canvasId: 12,
+        savedInterval: 0,
+        ...persistence(true, updateItem),
+        ...restriction,
+        onPeriodicRefresh: vi.fn(),
+      }),
+    );
+
+    act(() => result.current.handleFrequencyChange(300000));
+    expect(result.current.effectiveRefreshInterval).toBe(300000);
+    expect(updateItem).not.toHaveBeenCalled();
+  });
+
+  it('keeps the local save callback without sending an update when no id is available', async () => {
+    const onSavedIntervalChange = vi.fn();
+    const updateItem = vi.fn();
+    const { result } = renderHook(() =>
+      useCanvasPeriodicRefresh({
+        savedInterval: 0,
+        onSavedIntervalChange,
+        ...persistence(true, updateItem),
+        onPeriodicRefresh: vi.fn(),
+      }),
+    );
+
+    await act(async () => result.current.handleFrequencyChange(60000));
+    expect(onSavedIntervalChange).toHaveBeenCalledWith(60000);
+    expect(result.current.effectiveRefreshInterval).toBe(60000);
+    expect(updateItem).not.toHaveBeenCalled();
+  });
+
   it('rolls the dropdown and timer back to the saved interval when persist fails', async () => {
     const patchRefreshInterval = vi.fn().mockRejectedValue(new Error('fail'));
     const { result } = renderHook(() =>
       useCanvasPeriodicRefresh({
         canvasId: 1,
         savedInterval: 0,
-        canPersist: true,
-        patchRefreshInterval,
+        ...persistence(true, patchRefreshInterval),
         onPeriodicRefresh: vi.fn(),
       }),
     );
@@ -98,7 +143,7 @@ describe('useCanvasPeriodicRefresh', () => {
       useCanvasPeriodicRefresh({
         canvasId: 1,
         savedInterval: 0,
-        canPersist: false,
+        ...persistence(false),
         onPeriodicRefresh,
       }),
     );
@@ -121,7 +166,7 @@ describe('useCanvasPeriodicRefresh', () => {
       useCanvasPeriodicRefresh({
         canvasId: 1,
         savedInterval: 60000,
-        canPersist: false,
+        ...persistence(false),
         onPeriodicRefresh,
       }),
     );
@@ -147,7 +192,7 @@ describe('useCanvasPeriodicRefresh', () => {
         useCanvasPeriodicRefresh({
           canvasId: 1,
           savedInterval,
-          canPersist: false,
+          ...persistence(false),
           onPeriodicRefresh: vi.fn(),
         }),
       { initialProps: { savedInterval: 0 } },
@@ -168,7 +213,7 @@ describe('useCanvasPeriodicRefresh', () => {
         useCanvasPeriodicRefresh({
           canvasId: 1,
           savedInterval,
-          canPersist: false,
+          ...persistence(false),
           onPeriodicRefresh: vi.fn(),
         }),
       { initialProps: { savedInterval: 0 } },
@@ -184,7 +229,7 @@ describe('useCanvasPeriodicRefresh', () => {
         useCanvasPeriodicRefresh({
           canvasId,
           savedInterval,
-          canPersist: false,
+          ...persistence(false),
           onPeriodicRefresh: vi.fn(),
         }),
       { initialProps: { canvasId: 1 as number | undefined, savedInterval: 0 } },
@@ -210,8 +255,7 @@ describe('useCanvasPeriodicRefresh', () => {
         useCanvasPeriodicRefresh({
           canvasId: 1,
           savedInterval,
-          canPersist: true,
-          patchRefreshInterval,
+          ...persistence(true, patchRefreshInterval),
           onPeriodicRefresh: vi.fn(),
           onSavedIntervalChange,
         }),
@@ -226,7 +270,7 @@ describe('useCanvasPeriodicRefresh', () => {
     await act(async () => {
       await Promise.resolve();
     });
-    expect(patchRefreshInterval).toHaveBeenCalledWith(60000);
+    expect(patchRefreshInterval).toHaveBeenCalledWith('dashboard', 1, { refresh_interval: 60000 });
     expect(onSavedIntervalChange).toHaveBeenCalledWith(60000);
     expect(result.current.effectiveRefreshInterval).toBe(60000);
 
@@ -240,7 +284,7 @@ describe('useCanvasPeriodicRefresh', () => {
       useCanvasPeriodicRefresh({
         canvasId: 1,
         savedInterval: 0,
-        canPersist: false,
+        ...persistence(false),
         onPeriodicRefresh,
       }),
     );

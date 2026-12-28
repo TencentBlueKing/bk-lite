@@ -227,3 +227,12 @@ def test_salvage_node_architecture_to_label_list():
 def test_salvage_skips_normal_tables():
     assert salvage_sparse_layout_table(_NORMAL_SIMPLE) is None
     assert salvage_sparse_layout_table(_NORMAL_ORG) is None
+
+
+def test_empty_grid_keeps_zero_size_and_counts_extra_separator_rows():
+    from apps.opspilot.services.wiki.parsing.fragmented_table import analyze_table_fragmentation
+
+    metrics = analyze_table_fragmentation("|  |  |\n|---|---|\n|:---:|:---:|")
+    assert metrics["leaked_sep_rows"] == 1
+    assert metrics["cell_count"] == metrics["nonempty_count"] == metrics["col_count"] == 0
+    assert metrics["empty_ratio"] == metrics["short_ratio"] == metrics["wrap_ratio"] == 0.0

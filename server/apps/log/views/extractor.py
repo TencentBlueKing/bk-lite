@@ -4,6 +4,7 @@ from rest_framework.exceptions import NotFound, PermissionDenied, ValidationErro
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
+from apps.core.utils.drf_response import drf_detail
 from apps.core.utils.permission_utils import get_instance_permissions, get_permissions_rules
 from apps.log.constants.permission import PermissionConstants
 from apps.log.models import CollectInstance, CollectType, LogExtractor
@@ -179,24 +180,14 @@ class LogExtractorViewSet(ViewSet):
         return Response(self._payload(rule, generation), status=status.HTTP_201_CREATED)
 
     def update(self, request, pk=None):
-        rule = self._get_rule(request, pk, "Operate")
-        serializer = LogExtractorSerializer(rule, data=request.data, context={"request": request})
-        serializer.is_valid(raise_exception=True)
-        data = dict(serializer.validated_data)
-        data.pop("_collect_type_name", None)
-        data.pop("collect_type", None)
-        rule, generation = update_rule(rule, data, request.user)
-        log_operation(
-            request,
-            "update",
-            "log",
-            f"编辑日志提取器: instance={rule.collect_instance_id}, collect_type={rule.collect_type_id}, rule={rule.pk}, name={rule.name}, generation={generation}",
-        )
-        return Response(self._payload(rule, generation))
+        return self._update(request, pk, partial=False)
 
     def partial_update(self, request, pk=None):
+        return self._update(request, pk, partial=True)
+
+    def _update(self, request, pk, partial):
         rule = self._get_rule(request, pk, "Operate")
-        serializer = LogExtractorSerializer(rule, data=request.data, partial=True, context={"request": request})
+        serializer = LogExtractorSerializer(rule, data=request.data, partial=partial, context={"request": request})
         serializer.is_valid(raise_exception=True)
         data = dict(serializer.validated_data)
         data.pop("_collect_type_name", None)
@@ -285,7 +276,7 @@ class LogExtractorViewSet(ViewSet):
         instance, collect_type = self._authorize_scope(request, request.data, "Operate")
         generation = retry_publication()
         if generation is None:
-            return Response({"detail": log_text(_request_locale(request), "error.generation_published")}, status=status.HTTP_409_CONFLICT)
+            return drf_detail(log_text(_request_locale(request), "error.generation_published"), status=status.HTTP_409_CONFLICT)
         log_operation(
             request,
             "execute",

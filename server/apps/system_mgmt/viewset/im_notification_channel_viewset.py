@@ -6,6 +6,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import MaintainerViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.system_mgmt.models import IMAccountAssociation, IMNotificationChannel
 from apps.system_mgmt.serializers.im_notification_channel_serializer import IMNotificationChannelSerializer
 from apps.system_mgmt.services.im_channel_access import can_access_im_channel, filter_accessible_im_channels, get_user_group_ids
@@ -38,7 +39,7 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
     def _validate_channel_permission(self, request, channel):
         if not can_access_im_channel(request.user, channel):
             message = self.loader.get("error.no_permission_access_team", "无权访问该团队数据") if self.loader else "无权访问该团队数据"
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _normalize_team_ids(self, team_values):
@@ -62,7 +63,7 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
 
     def _team_required_error(self):
         message = self.loader.get("error.channel_team_required", "请选择渠道所属组织") if self.loader else "请选择渠道所属组织"
-        return JsonResponse({"result": False, "message": message}, status=400)
+        return json_failure(message, status=400)
 
     def _validate_team_in_user_scope(self, request, team_values, require_team=False):
         normalized, has_invalid_team = self._normalize_team_ids(team_values)
@@ -75,12 +76,12 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
         user_group_ids = self._get_user_group_ids(request.user)
         if not user_group_ids:
             message = self.loader.get("error.no_permission_access_team", "无权访问该团队数据") if self.loader else "无权访问该团队数据"
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
 
         invalid = set(normalized) - user_group_ids
         if invalid:
             message = self.loader.get("error.no_permission_for_groups", "您没有以下组织的权限") if self.loader else "您没有以下组织的权限"
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     @HasPermission("channel_list-View")
@@ -195,7 +196,7 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
         try:
             instance_id = optional_instance_id(request.query_params.get("integration_instance_id"))
         except ValueError:
-            return JsonResponse({"result": False, "message": "Integration instance must be an integer"}, status=400)
+            return json_failure("Integration instance must be an integer", status=400)
         if instance_id is not None:
             queryset = queryset.filter(integration_instance_id=instance_id)
         data = [
@@ -208,7 +209,7 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
             }
             for item in queryset[:ACCOUNT_ASSOCIATION_OPTION_LIMIT]
         ]
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @action(methods=["POST"], detail=True)
     @HasPermission("channel_list-Edit")
@@ -238,11 +239,11 @@ class IMNotificationChannelViewSet(MaintainerViewSet):
             channel_id = int(channel_id)
             user_ids = [int(uid) for uid in user_ids]
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "Invalid channel_id or user_ids"}, status=400)
+            return json_failure("Invalid channel_id or user_ids", status=400)
 
         channel = IMNotificationChannel.objects.filter(id=channel_id).first()
         if not channel:
-            return JsonResponse({"result": False, "message": "IM notification channel not found"}, status=404)
+            return json_failure("IM notification channel not found", status=404)
 
         is_valid, error_response = self._validate_channel_permission(request, channel)
         if not is_valid:

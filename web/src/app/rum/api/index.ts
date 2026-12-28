@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback } from 'react';
+import { useMemo } from 'react';
 
 import { useRumApi, useRumAuthReady } from '@/app/rum/api/client';
 import {
@@ -539,86 +539,53 @@ function emptyHealth(name: string, enabled = false): RumApplicationHealthItem {
   };
 }
 
-/** Shared RUM BFF calls used by host pages (`/api/ops/rum` → BK-Lite `/rum`). */
-export function useRumQueries() {
-  const api = useRumApi();
-  const authReady = useRumAuthReady();
+type RumClient = ReturnType<typeof useRumApi>;
 
-  const getMeta = useCallback(async () => {
-    const data = await api.get<RumMeta>('/meta/');
-    return withDegradation(data || ({} as RumMeta));
-  }, [api]);
-
-  const getHealth = useCallback(async () => {
-    const data = await api.get<RumHealth>('/health/');
-    return withDegradation(data || ({} as RumHealth));
-  }, [api]);
-
-  const listApplications = useCallback(async (brief = false) => {
-    const data = await api.get<RumApplicationView[]>(
-      '/applications/',
-      brief ? { params: { brief: '1' } } : undefined,
-    );
-    return (Array.isArray(data) ? data : []).map(normalizeApplication);
-  }, [api]);
-
-  const getApplication = useCallback(
-    async (name: string) => {
+function applicationQueries(api: RumClient) {
+  return {
+    getMeta: async () => {
+      const data = await api.get<RumMeta>('/meta/');
+      return withDegradation(data || ({} as RumMeta));
+    },
+    getHealth: async () => {
+      const data = await api.get<RumHealth>('/health/');
+      return withDegradation(data || ({} as RumHealth));
+    },
+    listApplications: async (brief = false) => {
+      const data = await api.get<RumApplicationView[]>(
+        '/applications/',
+        brief ? { params: { brief: '1' } } : undefined,
+      );
+      return (Array.isArray(data) ? data : []).map(normalizeApplication);
+    },
+    getApplication: async (name: string) => {
       const data = await api.get<RumApplicationView>(`/applications/${encodeURIComponent(name)}/`);
       return normalizeApplication(data);
     },
-    [api],
-  );
-
-  const createApplication = useCallback(
-    async (body: { application: string; origins: string[]; budgets?: Record<string, number> }) => {
+    createApplication: async (body: { application: string; origins: string[]; budgets?: Record<string, number> }) => {
       const data = await api.post<RumApplicationView>('/applications/', body);
       return normalizeApplication(data);
     },
-    [api],
-  );
-
-  const updateApplication = useCallback(
-    async (name: string, body: { origins?: string[]; enabled?: boolean; budgets?: Record<string, number> }) => {
+    updateApplication: async (name: string, body: { origins?: string[]; enabled?: boolean; budgets?: Record<string, number> }) => {
       const data = await api.put<RumApplicationView>(`/applications/${encodeURIComponent(name)}/`, body);
       return normalizeApplication(data);
     },
-    [api],
-  );
-
-  const disableApplication = useCallback(
-    async (name: string) => {
+    disableApplication: async (name: string) => {
       const data = await api.post<RumApplicationView>(
         `/applications/${encodeURIComponent(name)}/disable/`,
       );
       return normalizeApplication(data);
     },
-    [api],
-  );
-
-  const reissueKey = useCallback(
-    async (name: string) => {
+    reissueKey: async (name: string) => {
       const data = await api.post<RumApplicationView>(
         `/applications/${encodeURIComponent(name)}/keys/`,
       );
       return normalizeApplication(data);
     },
-    [api],
-  );
-
-  const getApplicationStatus = useCallback(
-    async (name: string) =>
+    getApplicationStatus: async (name: string) =>
       api.get<RumApplicationStatus>(`/applications/${encodeURIComponent(name)}/status/`),
-    [api],
-  );
-
-  const buildSnippets = useCallback(
-    async (input: RumSnippetInput) => api.post<RumSnippetSet>('/snippets/', input),
-    [api],
-  );
-
-  const getAnalyticsCatalog = useCallback(
-    async (range: RumAnalyticsRange = '24h') => {
+    buildSnippets: async (input: RumSnippetInput) => api.post<RumSnippetSet>('/snippets/', input),
+    getAnalyticsCatalog: async (range: RumAnalyticsRange = '24h') => {
       const data = await api.get<RumApplicationsCatalog>('/analytics/applications/', {
         params: { range },
       });
@@ -653,11 +620,7 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const getApplicationOverview = useCallback(
-    async (name: string, range: RumAnalyticsRange = '24h') => {
+    getApplicationOverview: async (name: string, range: RumAnalyticsRange = '24h') => {
       const data = await api.get<RumApplicationOverview>(
         `/applications/${encodeURIComponent(name)}/overview/`,
         { params: { range } },
@@ -688,11 +651,12 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
+  };
+}
 
-  const listSessions = useCallback(
-    async (params: Record<string, string>) => {
+function sessionQueries(api: RumClient) {
+  return {
+    listSessions: async (params: Record<string, string>) => {
       const data = await api.get<RumSessionListPage>('/sessions/', {
         params,
       });
@@ -706,21 +670,13 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const listSessionsTrend = useCallback(
-    async (params: Record<string, string>) => {
+    listSessionsTrend: async (params: Record<string, string>) => {
       const data = await api.get<{ points?: RumSessionTrendPoint[] }>('/sessions/trend/', {
         params,
       });
       return Array.isArray(data?.points) ? data.points : [];
     },
-    [api],
-  );
-
-  const getSession = useCallback(
-    async (sessionId: string, application: string, range = '24h') => {
+    getSession: async (sessionId: string, application: string, range = '24h') => {
       const data = await api.get<RumSessionJourney>(
         `/sessions/${encodeURIComponent(sessionId)}/`,
         {
@@ -741,11 +697,7 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const getReplayManifest = useCallback(
-    async (application: string, session: string) => {
+    getReplayManifest: async (application: string, session: string) => {
       const data = await api.get<RumReplayManifest>('/replay/manifest/', {
         params: { application, session },
       });
@@ -757,17 +709,9 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const createReplayGrant = useCallback(
-    async (application: string, session: string, targetRef: string) =>
+    createReplayGrant: async (application: string, session: string, targetRef: string) =>
       api.post<RumReplayGrant>('/replay/grants/', { application, session, targetRef }),
-    [api],
-  );
-
-  const listViews = useCallback(
-    async (params: Record<string, string>) => {
+    listViews: async (params: Record<string, string>) => {
       const data = await api.get<RumViewListPage>('/views/', {
         params,
       });
@@ -805,11 +749,12 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
+  };
+}
 
-  const listErrors = useCallback(
-    async (params: Record<string, string>) => {
+function errorQueries(api: RumClient) {
+  return {
+    listErrors: async (params: Record<string, string>) => {
       const data = await api.get<RumErrorIssuePage>('/errors/', {
         params,
       });
@@ -819,11 +764,7 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const getErrorDetail = useCallback(
-    async (fingerprint: string, params: Record<string, string>) => {
+    getErrorDetail: async (fingerprint: string, params: Record<string, string>) => {
       const data = await api.get<RumErrorDetail>(`/errors/${encodeURIComponent(fingerprint)}/`, {
         params,
       });
@@ -849,51 +790,31 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const updateErrorIssue = useCallback(
-    async (fingerprint: string, body: { status?: string; note?: string; resolvedVersion?: string }) =>
+    updateErrorIssue: async (fingerprint: string, body: { status?: string; note?: string; resolvedVersion?: string }) =>
       api.patch(`/errors/issues/${encodeURIComponent(fingerprint)}/`, body),
-    [api],
-  );
-
-  const restoreSourceMap = useCallback(
-    async (application: string, release: string, frames: unknown[]) =>
+    restoreSourceMap: async (application: string, release: string, frames: unknown[]) =>
       api.post<RumSourceMapRestoreResult>('/sourcemaps/restore/', {
         application,
         release,
         frames,
       }),
-    [api],
-  );
+  };
+}
 
-  const listFunnels = useCallback(async () => {
-    const data = await api.get<RumFunnelItem[]>('/funnels/');
-    return Array.isArray(data) ? data : [];
-  }, [api]);
-
-  const createFunnel = useCallback(
-    async (body: { name: string; steps: string[]; application?: string }) =>
+function funnelQueries(api: RumClient) {
+  return {
+    listFunnels: async () => {
+      const data = await api.get<RumFunnelItem[]>('/funnels/');
+      return Array.isArray(data) ? data : [];
+    },
+    createFunnel: async (body: { name: string; steps: string[]; application?: string }) =>
       api.post<RumFunnelItem>('/funnels/', body),
-    [api],
-  );
-
-  const updateFunnel = useCallback(
-    async (id: string, body: { name: string; steps: string[]; application?: string }) =>
+    updateFunnel: async (id: string, body: { name: string; steps: string[]; application?: string }) =>
       api.put<RumFunnelItem>(`/funnels/${encodeURIComponent(id)}/`, body),
-    [api],
-  );
-
-  const deleteFunnel = useCallback(
-    async (id: string) => {
+    deleteFunnel: async (id: string) => {
       await api.del(`/funnels/${encodeURIComponent(id)}/`);
     },
-    [api],
-  );
-
-  const funnelReach = useCallback(
-    async (id: string, params: Record<string, string>) => {
+    funnelReach: async (id: string, params: Record<string, string>) => {
       const data = await api.get<RumFunnelReachResult>(`/funnels/${encodeURIComponent(id)}/reach/`, {
         params,
       });
@@ -905,11 +826,12 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
+  };
+}
 
-  const listReleases = useCallback(
-    async (params: Record<string, string>) => {
+function releaseQueries(api: RumClient) {
+  return {
+    listReleases: async (params: Record<string, string>) => {
       const data = await api.get<RumReleasePage>('/releases/', {
         params,
       });
@@ -940,27 +862,15 @@ export function useRumQueries() {
         analyticsUnavailable: data?.analyticsUnavailable,
       });
     },
-    [api],
-  );
-
-  const putBaseline = useCallback(
-    async (application: string, baselineRelease: string) =>
+    putBaseline: async (application: string, baselineRelease: string) =>
       api.put(`/releases/baselines/${encodeURIComponent(application)}/`, { baselineRelease }),
-    [api],
-  );
-
-  const listSourceMaps = useCallback(
-    async (application = '') => {
+    listSourceMaps: async (application = '') => {
       const data = await api.get<RumSourceMapItem[]>('/sourcemaps/', {
         params: application ? { application } : undefined,
       });
       return Array.isArray(data) ? data : [];
     },
-    [api],
-  );
-
-  const uploadSourceMap = useCallback(
-    async (input: { application: string; release: string; asset: string; file: File }) => {
+    uploadSourceMap: async (input: { application: string; release: string; asset: string; file: File }) => {
       const body = new FormData();
       body.set('application', input.application);
       body.set('release', input.release);
@@ -970,62 +880,45 @@ export function useRumQueries() {
         headers: { 'Content-Type': undefined },
       });
     },
-    [api],
-  );
-
-  const rotateSourceMapCredential = useCallback(
-    async (application: string) =>
+    rotateSourceMapCredential: async (application: string) =>
       api.post<{ token: string }>(
         `/sourcemaps/credentials/${encodeURIComponent(application)}/rotate/`,
       ),
-    [api],
-  );
+  };
+}
 
-  const listMonitors = useCallback(async () => {
-    const data = await api.get<RumMonitorItem[]>('/monitors/');
-    return Array.isArray(data) ? data : [];
-  }, [api]);
-
-  const createMonitor = useCallback(
-    async (body: Record<string, unknown>) => api.post<RumMonitorItem>('/monitors/', body),
-    [api],
-  );
-
-  const updateMonitor = useCallback(
-    async (id: string, body: Record<string, unknown>) =>
+function alertQueries(api: RumClient) {
+  return {
+    listMonitors: async () => {
+      const data = await api.get<RumMonitorItem[]>('/monitors/');
+      return Array.isArray(data) ? data : [];
+    },
+    createMonitor: async (body: Record<string, unknown>) => api.post<RumMonitorItem>('/monitors/', body),
+    updateMonitor: async (id: string, body: Record<string, unknown>) =>
       api.put<RumMonitorItem>(`/monitors/${encodeURIComponent(id)}/`, body),
-    [api],
-  );
-
-  const deleteMonitor = useCallback(
-    async (id: string) => api.del(`/monitors/${encodeURIComponent(id)}/`),
-    [api],
-  );
-
-  const listAlertEvents = useCallback(async (pageOrQuery: number | RumAlertQuery = 1, limit = 20) => {
-    const query: RumAlertQuery = typeof pageOrQuery === 'number' ? { page: pageOrQuery, limit } : pageOrQuery;
-    const page = query.page || 1;
-    const pageLimit = query.limit || limit;
-    const params: Record<string, string> = {
-      page: String(page),
-      limit: String(pageLimit),
-    };
-    if (query.status) params.status = query.status;
-    if (query.application) params.application = query.application;
-    if (query.keyword) params.keyword = query.keyword;
-    if (query.handler) params.handler = query.handler;
-    if (query.myAlert) params.my_alert = '1';
-    const data = await api.get<RumAlertEventPage>('/alert-events/', { params });
-    return {
-      items: Array.isArray(data?.items) ? data.items : [],
-      total: Number(data?.total) || 0,
-      page: Number(data?.page) || page,
-      limit: Number(data?.limit) || pageLimit,
-    };
-  }, [api]);
-
-  const getAlertEvent = useCallback(
-    async (id: string) => {
+    deleteMonitor: async (id: string) => api.del(`/monitors/${encodeURIComponent(id)}/`),
+    listAlertEvents: async (pageOrQuery: number | RumAlertQuery = 1, limit = 20) => {
+      const query: RumAlertQuery = typeof pageOrQuery === 'number' ? { page: pageOrQuery, limit } : pageOrQuery;
+      const page = query.page || 1;
+      const pageLimit = query.limit || limit;
+      const params: Record<string, string> = {
+        page: String(page),
+        limit: String(pageLimit),
+      };
+      if (query.status) params.status = query.status;
+      if (query.application) params.application = query.application;
+      if (query.keyword) params.keyword = query.keyword;
+      if (query.handler) params.handler = query.handler;
+      if (query.myAlert) params.my_alert = '1';
+      const data = await api.get<RumAlertEventPage>('/alert-events/', { params });
+      return {
+        items: Array.isArray(data?.items) ? data.items : [],
+        total: Number(data?.total) || 0,
+        page: Number(data?.page) || page,
+        limit: Number(data?.limit) || pageLimit,
+      };
+    },
+    getAlertEvent: async (id: string) => {
       const data = await api.get<RumAlertEventDetail>(`/alert-events/${encodeURIComponent(id)}/`);
       return {
         alert: data?.alert ?? ({} as RumAlertItem),
@@ -1034,144 +927,69 @@ export function useRumQueries() {
         trend: parseAlertTrend(data?.trend),
       };
     },
-    [api],
-  );
-
-  const claimAlert = useCallback(
-    async (id: string) => api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/claim/`, {}),
-    [api],
-  );
-
-  const assignAlert = useCallback(
-    async (id: string, handlers: Array<string | number>) =>
+    claimAlert: async (id: string) => api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/claim/`, {}),
+    assignAlert: async (id: string, handlers: Array<string | number>) =>
       api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/assign/`, { handlers }),
-    [api],
-  );
-
-  const reassignAlert = useCallback(
-    async (id: string, handlers: Array<string | number>) =>
+    reassignAlert: async (id: string, handlers: Array<string | number>) =>
       api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/reassign/`, { handlers }),
-    [api],
-  );
-
-  const closeAlert = useCallback(
-    async (id: string) => api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/close/`, {}),
-    [api],
-  );
-
-  const retryAlertDelivery = useCallback(
-    async (alertId: string, deliveryId: string) =>
+    closeAlert: async (id: string) => api.post<RumAlertItem>(`/alert-events/${encodeURIComponent(id)}/close/`, {}),
+    retryAlertDelivery: async (alertId: string, deliveryId: string) =>
       api.post(`/alert-events/${encodeURIComponent(alertId)}/deliveries/${encodeURIComponent(deliveryId)}/retry/`, {}),
-    [api],
-  );
-
-  const listNotificationChannels = useCallback(
-    async (organizationIds: number[]) => {
+    listNotificationChannels: async (organizationIds: number[]) => {
       const data = await api.get<RumNotificationChannel[]>('/notification-channels/', {
         params: { organization_ids: organizationIds.join(',') },
       });
       return Array.isArray(data) ? data : [];
     },
-    [api],
-  );
-
-  const searchNotificationRecipients = useCallback(
-    async (organizationIds: number[], search = '') => {
+    searchNotificationRecipients: async (organizationIds: number[], search = '') => {
       const data = await api.get<RumNotificationRecipient[]>('/notification-recipients/', {
         params: { organization_ids: organizationIds.join(','), search },
       });
       return Array.isArray(data) ? data : [];
     },
-    [api],
-  );
+  };
+}
 
-  const listEraseJobs = useCallback(
-    async (params: Record<string, string> = {}) => {
+function complianceQueries(api: RumClient) {
+  return {
+    listEraseJobs: async (params: Record<string, string> = {}) => {
       const data = await api.get<RumEraseJob[]>('/compliance/erase/', { params });
       return Array.isArray(data) ? data : [];
     },
-    [api],
-  );
-
-  const eraseCompliance = useCallback(
-    async (body: { application: string; endUserId: string }) =>
+    eraseCompliance: async (body: { application: string; endUserId: string }) =>
       api.post<RumEraseResult>('/compliance/erase/', body),
-    [api],
-  );
+  };
+}
 
-  const listSavedViews = useCallback(
-    async (screen: string) => {
+function savedViewQueries(api: RumClient) {
+  return {
+    listSavedViews: async (screen: string) => {
       const data = await api.get<RumSavedView[]>('/saved-views/', {
         params: { screen },
       });
       return Array.isArray(data) ? data : [];
     },
-    [api],
-  );
-
-  const createSavedView = useCallback(
-    async (body: { screen: string; name: string; contextJson: string; shared: boolean }) =>
+    createSavedView: async (body: { screen: string; name: string; contextJson: string; shared: boolean }) =>
       api.post<RumSavedView>('/saved-views/', body),
-    [api],
-  );
-
-  const deleteSavedView = useCallback(
-    async (id: string) => api.del(`/saved-views/${encodeURIComponent(id)}/`),
-    [api],
-  );
-
-  return {
-    ...api,
-    authReady,
-    getMeta,
-    getHealth,
-    listApplications,
-    getApplication,
-    createApplication,
-    updateApplication,
-    disableApplication,
-    reissueKey,
-    getApplicationStatus,
-    buildSnippets,
-    getAnalyticsCatalog,
-    getApplicationOverview,
-    listSessions,
-    listSessionsTrend,
-    getSession,
-    getReplayManifest,
-    createReplayGrant,
-    listViews,
-    listErrors,
-    getErrorDetail,
-    updateErrorIssue,
-    restoreSourceMap,
-    listFunnels,
-    createFunnel,
-    updateFunnel,
-    deleteFunnel,
-    funnelReach,
-    listReleases,
-    putBaseline,
-    listSourceMaps,
-    uploadSourceMap,
-    rotateSourceMapCredential,
-    listMonitors,
-    createMonitor,
-    updateMonitor,
-    deleteMonitor,
-    listAlertEvents,
-    getAlertEvent,
-    claimAlert,
-    assignAlert,
-    reassignAlert,
-    closeAlert,
-    retryAlertDelivery,
-    listNotificationChannels,
-    searchNotificationRecipients,
-    listEraseJobs,
-    eraseCompliance,
-    listSavedViews,
-    createSavedView,
-    deleteSavedView,
+    deleteSavedView: async (id: string) => api.del(`/saved-views/${encodeURIComponent(id)}/`),
   };
+}
+
+/** Shared RUM BFF calls used by host pages (`/api/ops/rum` → BK-Lite `/rum`). */
+export function useRumQueries() {
+  const api = useRumApi();
+  const authReady = useRumAuthReady();
+
+  const queries = useMemo(() => ({
+    ...applicationQueries(api),
+    ...sessionQueries(api),
+    ...errorQueries(api),
+    ...funnelQueries(api),
+    ...releaseQueries(api),
+    ...alertQueries(api),
+    ...complianceQueries(api),
+    ...savedViewQueries(api),
+  }), [api]);
+
+  return { ...api, authReady, ...queries };
 }

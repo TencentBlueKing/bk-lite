@@ -7,7 +7,7 @@ import { ProSection, ThinTimeSeries } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
 import { useDashboardText } from '../../../shared/utils/content-i18n';
 import { PG_PALETTE } from '../config';
-import { PostgresHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import {
   cacheHitChartPoints,
   formatEventCount,
@@ -219,7 +219,7 @@ function PerformanceChart({
     <div id={`pg-perf-${spec.key}`} className="min-w-0" data-postgres-chart={spec.key}>
       <ThinTimeSeries
         title={copy(spec.title)}
-        hintNode={<PostgresHint kind={`pg-chart-${spec.key}`} title={copy(spec.title)} body={copy(spec.body)} />}
+        hintNode={<DatabaseInfoHint kind={`pg-chart-${spec.key}`} title={copy(spec.title)} body={copy(spec.body)} />}
         unit={unit}
         valueBounds={spec.cacheHit ? { min: 0, max: 100 } : undefined}
         pinAxisZero={spec.countBuckets}

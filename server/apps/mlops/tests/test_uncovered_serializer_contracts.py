@@ -278,7 +278,7 @@ def test_legacy_dataset_release_metadata_without_algorithm_is_readable(serialize
         ("image_classification", "ImageClassification"),
     ],
 )
-def test_dataset_release_uniqueness_allows_update_and_failed_retry(suffix, basename):
+def test_dataset_release_uniqueness_allows_update_and_failed_retry(serializer_context, suffix, basename):
     model_module = _module("models", suffix)
     serializer_class = getattr(
         _module("serializers", suffix),
@@ -303,9 +303,9 @@ def test_dataset_release_uniqueness_allows_update_and_failed_retry(suffix, basen
     }
 
     with pytest.raises(serializers.ValidationError):
-        serializer_class.validate(SimpleNamespace(instance=None), attrs)
+        serializer_class(context=serializer_context).validate(attrs)
 
-    assert serializer_class.validate(SimpleNamespace(instance=release), attrs) is attrs
+    assert serializer_class(instance=release, context=serializer_context).validate(attrs) is attrs
 
     release.status = DatasetReleaseStatus.FAILED
     release.save(update_fields=["status"])
@@ -315,7 +315,7 @@ def test_dataset_release_uniqueness_allows_update_and_failed_retry(suffix, basen
         "val_file_id": 2,
         "test_file_id": 3,
     }
-    assert serializer_class.validate(SimpleNamespace(instance=None), retry) is retry
+    assert serializer_class(context=serializer_context).validate(retry) is retry
 
 
 @pytest.mark.parametrize("suffix,basename", ALGORITHMS)

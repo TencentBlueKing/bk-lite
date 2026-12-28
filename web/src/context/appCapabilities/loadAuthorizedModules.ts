@@ -22,14 +22,14 @@ export async function loadAuthorizedCapabilityModules(
     apps.map(async (appName) => {
       const loader = APP_CAPABILITY_LOADERS[appName as AppCapabilityName];
       if (!loader) return null;
-      const mod = await loadAuthorizedCapability(appName, {
+      const mod = await loadAuthorizedCapability<AppCapabilityModule>(appName, {
         authorized: true,
-        load: loader as () => Promise<AppCapabilityModule>,
+        load: loader,
       });
       if (!mod) return null;
       return {
         appName,
-        slots: (mod as AppCapabilityModule).slots,
+        slots: mod.slots,
       };
     })
   );

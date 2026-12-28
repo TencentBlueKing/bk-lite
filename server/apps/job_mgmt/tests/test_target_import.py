@@ -554,6 +554,8 @@ class TestTargetImport:
         cases = [
             (_upload(unknown), "未知列"),
             (_upload(missing), "表头不正确"),
+            (_upload(_sheet([_line()], headers=[*TARGET_HEADERS[:-1], "IP"])), "13 列"),
+            (_upload(b"not-excel"), "无法解析 Excel 文件"),
             (_upload(too_many), "1000 行"),
             (_upload(oversized), "5MB"),
             (_upload(b"not-excel", name="targets.xls"), ".xlsx"),
@@ -725,13 +727,20 @@ class TestLoadTargetImportRows:
         assert [number for number, _values in rows] == [3]
         assert rows[0][1][1] == "after-blank"
 
+    def test_legacy_first_sheet_preserves_zero_and_formula_text(self):
+        rows = load_target_import_rows(_sheet([[" "], [0, False, "=1+1"]], sheet_name="旧模板"))
+        assert rows == [(3, ["0", "False", "=1+1"] + [""] * 10)]
+
     def test_failure_workbook_has_no_guide_above_header(self):
         content = build_target_import_failures([{"values": _line(name="bad"), "reason": "云区域对不上"}])
         sheet = load_workbook(BytesIO(content))["目标"]
         assert [cell.value for cell in sheet[1][: len(TARGET_HEADERS)]] == list(TARGET_HEADERS)
         assert sheet.cell(1, 14).value == FAILURE_REASON_HEADER
         assert sheet["B2"].value == "bad"
+        assert sheet["N2"].value == "云区域对不上"
         assert sheet["A3"].value is None
+        with pytest.raises(TargetImportFileError, match="13 列"):
+            load_target_import_rows(content)
 
 
 @pytest.mark.integration

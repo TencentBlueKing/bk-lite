@@ -1,38 +1,22 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import { listCloudRegions } from '@/app/module-link/cloudRegions';
+import React, { useEffect, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import styles from '../index.module.scss';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
 import { Form, Spin, Select, Input, Alert } from 'antd';
-import {
-  getCleanupFormValues,
-  getCycleFormValues,
-  useTaskForm,
-} from '../hooks/useTaskForm';
+import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
 import { K8S_FORM_INITIAL_VALUES } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues } from '../hooks/formatTaskValues';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
 import useApiClient from '@/utils/request';
-import {
-  K8sDaemonSetTolerationsEditor,
-  createK8sTolerationsEditorCopy,
-  k8sTolerationRuleMessage,
-  toRequestTolerations,
-  validateK8sDaemonSetTolerations,
-  type K8sDaemonSetToleration,
-} from '@/app/monitor/components/k8s-collector-install-step';
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
+import { toRequestTolerations, type K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 
 const COLLECTOR_CLUSTER_ID_PATTERN = /^[A-Za-z0-9_-]+$/;
 
-interface K8sTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
+interface K8sTaskFormProps extends CollectionTaskProps {
   /**
    * 引导式向导回调：任务保存成功后，由外层接管后续步骤。
    * 返回 true 表示已接管，组件不再触发默认关闭。
@@ -45,51 +29,30 @@ interface K8sTaskFormProps {
   }) => boolean | void | Promise<boolean | void>;
 }
 
-const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-  onAfterSave,
-}) => {
+const K8sTaskForm: React.FC<K8sTaskFormProps> = (props) => {
+  const { modelItem, editId, onAfterSave } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const { model_id: modelId } = modelItem;
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
   const { get } = useApiClient();
   const [cloudRegions, setCloudRegions] = useState<any[]>([]);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ isCurrent }) => {
     (async () => {
       try {
         // 复用 node_mgmt 的云区域接口（CMDB 与 monitor 同一基础设施来源）
-        const data = await get('/node_mgmt/api/cloud_region/');
-        if (!cancelled) {
+        const data = await listCloudRegions(get);
+        if (isCurrent()) {
           setCloudRegions(Array.isArray(data) ? data : data?.results || []);
         }
       } catch (e) {
         console.error('Failed to load cloud regions:', e);
       }
     })();
-    return () => { cancelled = true; };
   }, []);
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: K8S_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
     afterSubmitSuccess: onAfterSave
       ? async ({ values }) => {
         const result = await onAfterSave({
@@ -101,7 +64,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
         return result === true;
       }
       : undefined,
-    formatValues: (values) => {
+    formatValues: (values, baseData) => {
       const instance = baseRef.current?.instOptions?.find(
         (item) => item.value === values.instUuid
       );
@@ -114,15 +77,6 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
           collector_cluster_id: values.collector_cluster_id,
         }
         : undefined;
-
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
 
       return {
         ...baseData,
@@ -138,6 +92,7 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, baseRef } = task;
 
   const buildFormValues = (values: any, isCopy: boolean) => ({
     ...getCycleFormValues(values),
@@ -175,98 +130,69 @@ const K8sTaskForm: React.FC<K8sTaskFormProps> = ({
   }, [modelId, copyTaskData, setCopyTaskData]);
 
   return (
-    <Spin spinning={loading} wrapperClassName={styles.k8sTaskSpin}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
-        onFinish={onFinish}
-        initialValues={K8S_FORM_INITIAL_VALUES}
+    <Spin spinning={task.loading} wrapperClassName={styles.k8sTaskSpin}>
+      <CollectionTaskForm
+        withLoading={false}
+        task={task}
+        instPlaceholder={`${t('common.select')} ${t('Collection.k8sTask.selectK8S')}`}
+        submitText={onAfterSave ? `${t('common.next')} →` : undefined}
+        showTimeout={false}
+        showIpPrecheck={false}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          instPlaceholder={`${t('common.select')} ${t('Collection.k8sTask.selectK8S')}`}
-          submitText={onAfterSave ? `${t('common.next')} →` : undefined}
-          showTimeout={false}
-          showIpPrecheck={false}
-        >
-          <Form.Item
-            label={t('Collection.k8sTask.collectorClusterId') || 'Cluster ID'}
-            name="collector_cluster_id"
-            rules={[
-              { required: true, message: t('common.required') },
-              {
-                validator: (_, value) => {
-                  if (!value) return Promise.resolve();
-                  return COLLECTOR_CLUSTER_ID_PATTERN.test(value)
-                    ? Promise.resolve()
-                    : Promise.reject(
-                      new Error(
-                        t('Collection.k8sTask.collectorClusterIdInvalid') ||
-                        'Only English letters, digits, underscores and hyphens are allowed'
-                      )
-                    );
-                },
-              },
-            ]}
-            extra={t('Collection.k8sTask.collectorClusterIdDesc') ||
-              'Important: Do not modify after creation, or deployed collectors will fail to match.'}
-          >
-            <Input placeholder="e.g. prod-cluster-1" />
-          </Form.Item>
-          <Form.Item
-            label={t('Collection.k8sTask.cloudRegion') || 'Cloud Region'}
-            name="cloud_region_id"
-            rules={[{ required: true, message: t('common.required') }]}
-          >
-            <Select
-              placeholder={t('common.selectTip')}
-              options={(cloudRegions || []).map((r: any) => ({
-                value: r.id,
-                label: r.display_name || r.name,
-              }))}
-            />
-          </Form.Item>
-          <Alert
-            type="info"
-            showIcon
-            className="mb-4"
-            message={
-              t('Collection.k8sTask.singleNodeTaintPrecondition') ||
-              'On a single-node cluster that keeps the control-plane taint, central Deployments stay Pending. Administrators should remove that taint. Collector Deployments never receive tolerations.'
-            }
-          />
-          <Form.Item
-            label={t('Collection.k8sTask.taintTolerations') || 'Taint Tolerations'}
-            name="tolerations"
-            extra={t('Collection.k8sTask.taintTolerationsDesc')}
-            rules={[
-              {
-                validator: (_, value) => {
-                  const code = validateK8sDaemonSetTolerations(value);
-                  if (!code) return Promise.resolve();
-                  return Promise.reject(
+        <Form.Item
+          label={t('Collection.k8sTask.collectorClusterId') || 'Cluster ID'}
+          name="collector_cluster_id"
+          rules={[
+            { required: true, message: t('common.required') },
+            {
+              validator: (_, value) => {
+                if (!value) return Promise.resolve();
+                return COLLECTOR_CLUSTER_ID_PATTERN.test(value)
+                  ? Promise.resolve()
+                  : Promise.reject(
                     new Error(
-                      k8sTolerationRuleMessage(
-                        t,
-                        'Collection.k8sTask',
-                        code
-                      ) || code
+                      t('Collection.k8sTask.collectorClusterIdInvalid') ||
+                      'Only English letters, digits, underscores and hyphens are allowed'
                     )
                   );
-                },
               },
-            ]}
-          >
-            <K8sDaemonSetTolerationsEditor
-              copy={createK8sTolerationsEditorCopy(t, 'Collection.k8sTask')}
-            />
-          </Form.Item>
-        </BaseTaskForm>
-      </Form>
+            },
+          ]}
+          extra={t('Collection.k8sTask.collectorClusterIdDesc') ||
+            'Important: Do not modify after creation, or deployed collectors will fail to match.'}
+        >
+          <Input placeholder="e.g. prod-cluster-1" />
+        </Form.Item>
+        <Form.Item
+          label={t('Collection.k8sTask.cloudRegion') || 'Cloud Region'}
+          name="cloud_region_id"
+          rules={[{ required: true, message: t('common.required') }]}
+        >
+          <Select
+            placeholder={t('common.selectTip')}
+            options={(cloudRegions || []).map((r: any) => ({
+              value: r.id,
+              label: r.display_name || r.name,
+            }))}
+          />
+        </Form.Item>
+        <Alert
+          type="info"
+          showIcon
+          className="mb-4"
+          message={
+            t('Collection.k8sTask.singleNodeTaintPrecondition') ||
+            'On a single-node cluster that keeps the control-plane taint, central Deployments stay Pending. Administrators should remove that taint. Collector Deployments never receive tolerations.'
+          }
+        />
+        <K8sTolerationsField
+          label={t('Collection.k8sTask.taintTolerations') || 'Taint Tolerations'}
+          extra={t('Collection.k8sTask.taintTolerationsDesc')}
+          fallbackToCode
+          t={t}
+          prefix="Collection.k8sTask"
+        />
+      </CollectionTaskForm>
     </Spin>
   );
 };

@@ -7,6 +7,7 @@ from collections import defaultdict
 from django.db import transaction
 from rest_framework.exceptions import ValidationError
 
+from apps.core.utils.projection import pick_attrs
 from apps.operation_analysis.models.carousel import CAROUSEL_MAX_ITEMS, CAROUSEL_RESOURCE_TYPES, CanvasCarousel, CanvasCarouselItem
 from apps.operation_analysis.models.models import Architecture, Dashboard, NetworkTopology, Report, Screen, Topology
 from apps.operation_analysis.services.user_messages import oa_message
@@ -296,11 +297,7 @@ def describe_carousel(carousel: CanvasCarousel, request) -> dict:
         exists = canvas is not None
         visible = (item.resource_type, item.canvas_id) in visible_keys
         payload = {
-            "id": item.id,
-            "resource_type": item.resource_type,
-            "canvas_id": item.canvas_id,
-            "position": item.position,
-            "dwell_seconds": item.dwell_seconds,
+            **pick_attrs(item, "id", "resource_type", "canvas_id", "position", "dwell_seconds"),
             "resolved_dwell_seconds": item.dwell_seconds if item.dwell_seconds is not None else carousel.default_dwell_seconds,
             "exists": exists,
             "visible": visible,
@@ -315,10 +312,6 @@ def describe_carousel(carousel: CanvasCarousel, request) -> dict:
         "name": carousel.name,
         "desc": carousel.desc or "",
         "groups": normalize_group_list(carousel.groups),
-        "default_dwell_seconds": carousel.default_dwell_seconds,
-        "created_by": carousel.created_by,
-        "updated_by": carousel.updated_by,
-        "created_at": carousel.created_at,
-        "updated_at": carousel.updated_at,
+        **pick_attrs(carousel, "default_dwell_seconds", "created_by", "updated_by", "created_at", "updated_at"),
         "items": items,
     }

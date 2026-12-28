@@ -1,4 +1,6 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Button, Popconfirm, message, TablePaginationConfig } from 'antd';
 import TopSection from '@/components/top-section';
@@ -122,30 +124,18 @@ const QuotaManagementPage: React.FC = () => {
   };
 
   const columns: ColumnsType<QuotaRecord> = [
-    {
-      title: t('settings.manageQuota.name'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('settings.manageQuota.skill'),
-      dataIndex: 'skill',
-      key: 'skill',
+    recordColumn('name', t('settings.manageQuota.name')),
+    recordColumn('skill', t('settings.manageQuota.skill'), {
       render: (text, record) => record.skill_count,
-    },
-    {
-      title: t('settings.manageQuota.bot'),
-      dataIndex: 'bot',
-      key: 'bot',
+    }),
+    recordColumn('bot', t('settings.manageQuota.bot'), {
       render: (text, record) => record.bot_count,
-    },
+    }),
     {
       title: t('common.actions'),
       render: (text, record) => (
         <>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button type="link" className="mr-[8px]" onClick={() => showModal('edit', record)}>{t('common.edit')}</Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit" type="link" className="mr-[8px]" onClick={() => showModal('edit', record)}>{t('common.edit')}</PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('common.delConfirm')}
@@ -177,9 +167,7 @@ const QuotaManagementPage: React.FC = () => {
               className="mr-2 w-60"
               onChange={(e) => setSearchKey(e.target.value)}
             />
-            <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button type="primary" onClick={() => showModal('add')}>+ {t('common.add')}</Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Edit" type="primary" onClick={() => showModal('add')}>+ {t('common.add')}</PermissionButton>
           </div>
           <CustomTable
             scroll={{ y: 'calc(100vh - 406px)' }}

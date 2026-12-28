@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import './application3DChrome.css';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Select, Spin } from 'antd';
@@ -114,8 +115,7 @@ export default function Application3D({
       }),
     });
   };
-  const translateRef = useRef(t);
-  translateRef.current = t;
+  const translateRef = useLatestRef(t);
   const shareMode = useShareMode();
   const params = useParams<{ sessionId?: string }>();
   const {
@@ -188,8 +188,7 @@ export default function Application3D({
         : wallPage;
     return planApplication3DWallPages(items, page, wallConfig);
   }, [editMode, wall, wallConfig, wallPage]);
-  const pagedWallRef = useRef(pagedWall);
-  pagedWallRef.current = pagedWall;
+  const pagedWallRef = useLatestRef(pagedWall);
   const wallPageRef = useRef(pagedWall.page);
   const totalPagesRef = useRef(pagedWall.totalPages);
   wallPageRef.current = pagedWall.page;
@@ -206,8 +205,7 @@ export default function Application3D({
     }
   }, [pagedWall, wallPage]);
 
-  const onRawDataRef = useRef(onRawData);
-  onRawDataRef.current = onRawData;
+  const onRawDataRef = useLatestRef(onRawData);
   useEffect(() => {
     onRawDataRef.current?.(wall);
   }, [wall]);

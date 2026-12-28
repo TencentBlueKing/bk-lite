@@ -1,24 +1,21 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo } from 'react';
 import dayjs from 'dayjs';
 import OperateModal from './components/operateModal';
-import CustomTable from '@/components/custom-table';
-import PermissionWrapper from '@/components/permission';
+import RuleList from '../components/ruleList';
 import UserAvatar from '@/components/user-avatar';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
-import TopSection from '@/components/top-section';
-import SearchActionBar from '@/components/search-action-bar';
 import { STATUS_TEXT } from '@/app/alarm/constants/colors';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { AlertAssignListItem } from '@/app/alarm/types/settings';
 import { useSettingApi } from '@/app/alarm/api/settings';
-import { Button, Switch, Tag, Tooltip } from 'antd';
-import { PlusOutlined, QuestionCircleOutlined } from '@ant-design/icons';
+import { Tag, Tooltip } from 'antd';
+import { QuestionCircleOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { weekMap } from '@/app/alarm/constants/settings';
 import { suppressionPeriodLabel, suppressionWeekdayLabel } from '@/app/alarm/utils/shieldDisplay';
-import { useSettingsTable } from '@/app/alarm/hooks/useSettingsTable';
 import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
 import {
   getNotificationTargetFormValue,
@@ -31,40 +28,11 @@ const AlertAssign: React.FC = () => {
   const { getAssignmentList, deleteAssignment, patchAssignment } = useSettingApi();
   const { convertToLocalizedTime } = useLocalizedTime();
 
-  const {
-    tableLoading,
-    loadingIds,
-    operateVisible,
-    setOperateVisible,
-    searchKey,
-    setSearchKey,
-    dataList,
-    currentRow,
-    pagination,
-    handleEdit,
-    handleDelete,
-    handleFilterChange,
-    handleFilterClear,
-    handleTableChange,
-    handleStatusToggle,
-    refreshList,
-  } = useSettingsTable<AlertAssignListItem>({
-    fetchList: getAssignmentList,
-    deleteItem: deleteAssignment,
-    patchItem: patchAssignment,
-  });
-
   const columns = useMemo(() => [
-    {
-      title: t('settings.assignName'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('settings.assignName'), {
       width: 150,
-    },
-    {
-      title: t('settings.assignPersonnel'),
-      dataIndex: 'personnel',
-      key: 'personnel',
+    }),
+    tableColumn('personnel', t('settings.assignPersonnel'), {
       width: 180,
       shouldCellUpdate: (
         prev: AlertAssignListItem,
@@ -109,7 +77,7 @@ const AlertAssign: React.FC = () => {
           </div>
         );
       },
-    },
+    }),
     {
       title: t('settings.assignTime'),
       key: 'assignTime',
@@ -137,10 +105,7 @@ const AlertAssign: React.FC = () => {
         return `${label} ${fmt(start_time)} - ${fmt(end_time)}`;
       },
     },
-    {
-      title: t('settings.assignStatus'),
-      dataIndex: 'assignStatus',
-      key: 'assignStatus',
+    tableColumn('assignStatus', t('settings.assignStatus'), {
       width: 100,
       render: (_: unknown, row: AlertAssignListItem) => {
         const { is_active } = row;
@@ -152,7 +117,7 @@ const AlertAssign: React.FC = () => {
           </span>
         );
       },
-    },
+    }),
     {
       title: (
         <span className="inline-flex items-center gap-1">
@@ -166,103 +131,24 @@ const AlertAssign: React.FC = () => {
       key: 'priority',
       width: 100,
     },
-    {
-      title: t('settings.assignCreateTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    tableColumn('created_at', t('settings.assignCreateTime'), {
       width: 180,
       render: (val: string) => {
         return convertToLocalizedTime(val, 'YYYY-MM-DD HH:mm:ss');
       },
-    },
-    {
-      title: t('settings.assignStartStop'),
-      dataIndex: 'is_active',
-      key: 'is_active',
-      width: 110,
-      render: (val: boolean, row: AlertAssignListItem) => (
-        <Switch
-          loading={!!loadingIds[row.id]}
-          checked={val}
-          onChange={(checked) => handleStatusToggle(row, checked)}
-        />
-      ),
-    },
-    {
-      title: t('settings.assignActions'),
-      key: 'operation',
-      width: 130,
-      render: (_: unknown, row: AlertAssignListItem) => (
-        <div className="flex gap-4">
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => handleEdit('edit', row)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
-          <PermissionWrapper requiredPermissions={['Delete']}>
-            <Button
-              type="link"
-              size="small"
-              danger
-              onClick={() => handleDelete(row)}
-            >
-              {t('common.delete')}
-            </Button>
-          </PermissionWrapper>
-        </div>
-      ),
-    },
-  ], [t, groupTree, loadingIds, handleStatusToggle, handleEdit, handleDelete, convertToLocalizedTime]);
+    }),
+  ], [t, groupTree, convertToLocalizedTime]);
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-1 flex-col">
-      <TopSection
-        className="mb-4"
-        title={t('settings.alertAssign')}
-        content={t('settings.assignStrategyMessage')}
-      />
-      <div className="flex min-h-0 flex-1 flex-col rounded-lg border border-[var(--color-border-1)] bg-[var(--color-bg)] p-4">
-        <SearchActionBar
-          searchProps={{
-            placeholder: t('common.search'),
-            allowClear: true,
-            value: searchKey,
-            onChange: (e) => setSearchKey(e.target.value),
-            onPressEnter: handleFilterChange,
-            onSearch: handleFilterChange,
-            onClear: handleFilterClear,
-          }}
-          actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" icon={<PlusOutlined />} onClick={() => handleEdit('add')}>
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
-          )}
-        />
-        <div className="min-h-0 flex-1 overflow-hidden">
-          <CustomTable
-            size="middle"
-            rowKey="id"
-            loading={tableLoading}
-            columns={columns}
-            dataSource={dataList}
-            pagination={pagination}
-            onChange={handleTableChange}
-          />
-        </div>
-        <OperateModal
-          open={operateVisible}
-          onClose={() => setOperateVisible(false)}
-          currentRow={currentRow}
-          onSuccess={() => refreshList({ current: 1 })}
-        />
-      </div>
-    </div>
+    <RuleList<AlertAssignListItem>
+      title={t('settings.alertAssign')}
+      content={t('settings.assignStrategyMessage')}
+      columns={columns}
+      editor={OperateModal}
+      fetchList={getAssignmentList}
+      deleteItem={deleteAssignment}
+      patchItem={patchAssignment}
+    />
   );
 };
 

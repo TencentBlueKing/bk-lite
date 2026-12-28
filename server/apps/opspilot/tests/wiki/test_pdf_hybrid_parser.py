@@ -319,3 +319,66 @@ def test_extract_file_markdown_non_pdf_keeps_parser(monkeypatch):
         name="notes.docx",
     )
     assert material_service._extract_file_markdown(mat) == "# docx body"
+
+
+def test_pdf_fallback_retains_text_and_cleans_up_without_logging_documents(monkeypatch, caplog, material):
+    import logging
+    from pathlib import Path
+
+    secret = "PDF_PRIVATE_SENTINEL"
+    temporary = []
+    storage_error = OSError(secret)
+
+    def convert(source, **kwargs):
+        temporary.append(Path(source))
+        assert temporary[-1].is_file()
+        if len(temporary) == 1:
+            raise ValueError(secret)
+        return secret
+
+    def save(*args):
+        raise storage_error
+
+    monkeypatch.setattr(pdf_hybrid_parser, "save_media_bytes", save)
+    with caplog.at_level(logging.DEBUG, logger="opspilot"):
+        text = convert_pdf_hybrid(material, _two_page_pdf_bytes(), parser=SimpleNamespace(_convert=convert))
+    assert text == f"<!-- Page number: 1 -->\n\n<!-- Page number: 2 -->\n{secret}"
+    assert len(temporary) == 2
+    assert all(path.suffix == ".pdf" and not path.exists() for path in temporary)
+    traces = [record for record in caplog.records if record.exc_info]
+    assert len(traces) == 1
+    assert traces[0].levelno == logging.ERROR
+    assert traces[0].msg == "wiki_pdf_page_failed material=%s page=%s failed_stage=rasterize fallback=salvage error_type=%s"
+    assert traces[0].args == (material.id, 1, "OSError")
+    assert traces[0].exc_info[2] is storage_error.__traceback__
+    assert str(storage_error) == secret
+    assert "wiki_pdf_page_failed material=5 page=1 failed_stage=rasterize fallback=salvage error_type=OSError" in caplog.text
+    assert "SafeLogException: OSError" in caplog.text
+    assert "wiki_pdf_page_fallback material=5 page=1 failed_stage=convert fallback=rasterize error_type=ValueError" in caplog.text
+    assert "wiki_pdf_page material=5 page=2 disposition=keep_text" in caplog.text
+    assert secret not in caplog.text
+    assert all(secret not in str(record.args) for record in caplog.records)
+
+
+def test_failed_pdf_alt_keeps_saved_image_and_default_label(monkeypatch, caplog, material):
+    secret = "PDF_VISION_PRIVATE_SENTINEL"
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError(secret)
+
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=unavailable)))
+    assert pdf_hybrid_parser.describe_page_with_vision(client, "demo", b"photo", 1) is None
+    monkeypatch.setattr(pdf_hybrid_parser, "save_media_bytes", lambda *args: "wiki/media/1.png")
+    responses = iter([_FRAGMENTED, _NORMAL])
+    parser = SimpleNamespace(_convert=lambda *args, **kwargs: next(responses))
+    text = convert_pdf_hybrid(material, _two_page_pdf_bytes(), parser=parser, describe_page=unavailable)
+    assert "![第 1 页](wiki/media/1.png)" in text
+    warnings = [item for item in caplog.records if str(item.msg).startswith("wiki_pdf_page_fallback")]
+    assert [(item.msg, item.args) for item in warnings] == [
+        ("wiki_pdf_page_fallback page=%s failed_stage=vision fallback=default_alt error_type=%s", (1, "RuntimeError")),
+        ("wiki_pdf_page_fallback material=%s page=%s failed_stage=alt_text fallback=default_alt error_type=%s", (5, 1, "RuntimeError")),
+    ]
+    assert "page=1 failed_stage=vision fallback=default_alt error_type=RuntimeError" in caplog.text
+    assert "material=5 page=1 failed_stage=alt_text fallback=default_alt error_type=RuntimeError" in caplog.text
+    assert secret not in caplog.text
+    assert not any(item.exc_info for item in warnings)

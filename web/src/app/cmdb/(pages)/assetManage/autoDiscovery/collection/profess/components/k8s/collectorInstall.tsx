@@ -4,7 +4,7 @@ import { Alert, Button, Input, message, Tooltip } from 'antd';
 import { CopyOutlined, QuestionCircleOutlined, SearchOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import { useK8sSetupApi } from '@/app/cmdb/api';
-import type { K8sDaemonSetToleration } from '@/app/monitor/components/k8s-collector-install-step';
+import type { K8sDaemonSetToleration } from '@/components/k8s-tolerations/tolerations';
 
 interface Props {
   collectorClusterId: string;

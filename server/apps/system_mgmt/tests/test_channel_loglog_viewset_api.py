@@ -51,7 +51,7 @@ def test_channel_list(super_client):
 
 
 def test_channel_create_and_retrieve(super_client):
-    with patch("apps.system_mgmt.viewset.channel_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         create = super_client.post(
             f"{V}/channel/",
             {"name": "newchan", "channel_type": ChannelChoices.EMAIL, "config": {}, "description": "d", "team": [1]},
@@ -80,7 +80,7 @@ def test_channel_create_writes_operation_log_as_system_manager(super_client):
 
 def test_channel_update_settings(super_client):
     ch = Channel.objects.create(name="ec", channel_type=ChannelChoices.EMAIL, config={"smtp_pwd": "old"}, description="d", team=[1])
-    with patch("apps.system_mgmt.viewset.channel_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.post(
             f"{V}/channel/{ch.id}/update_settings/",
             {"config": {"smtp_host": "smtp.x.com", "smtp_pwd": "newpwd"}},
@@ -93,7 +93,7 @@ def test_channel_update_settings(super_client):
 
 def test_channel_destroy(super_client):
     ch = Channel.objects.create(name="delc", channel_type=ChannelChoices.EMAIL, config={}, description="d", team=[1])
-    with patch("apps.system_mgmt.viewset.channel_viewset.log_operation"):
+    with patch("apps.system_mgmt.utils.operation_log_utils.log_operation"):
         resp = super_client.delete(f"{V}/channel/{ch.id}/")
     assert resp.status_code in (200, 204)
     assert not Channel.objects.filter(id=ch.id).exists()

@@ -12,14 +12,34 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.numeric import int_or_default
+from apps.module_link.dashboard_canvas import DashboardCanvas
+from apps.module_link.dashboard_canvas import canvas_entries as _canvas_entries
+from apps.module_link.dashboard_canvas import empty_param_value as _empty_param_value
+from apps.module_link.dashboard_intent import (
+    _CHART_ALIASES,
+    compact_text,
+    user_utterance,
+)
+from apps.module_link.dashboard_intent import _REMOVE_RE as _REMOVE_RE
+from apps.module_link.dashboard_intent import classify_dashboard_request as classify_dashboard_request
+from apps.module_link.dashboard_intent import is_datasource_catalog_question as is_datasource_catalog_question
+from apps.module_link.dashboard_intent import is_widget_removal as is_widget_removal
+from apps.operation_analysis.services.dashboard_origin import (
+    DATE_RANGE_ASK_CHOICES,
+    TIME_RANGE_ASK_CHOICES,
+    origin_decision,
+)
+from apps.operation_analysis.services.dashboard_origin import specified_origin_matches as specified_origin_matches
+from apps.operation_analysis.services.dashboard_origin import utterance_selects_source as utterance_selects_source
+from apps.operation_analysis.services.dashboard_origin import utterance_supplies_origin as utterance_supplies_origin
 from apps.operation_analysis.services.dashboard_editor_catalog import ICON_SIZES as _ICON_SIZES
 from apps.operation_analysis.services.dashboard_editor_catalog import REFRESH_MS as _REFRESH_MS
 from apps.operation_analysis.services.dashboard_editor_catalog import SCALAR_METHODS as _SCALAR_METHODS
-from apps.operation_analysis.services.dashboard_editor_catalog import SCENE_CHART_TYPES, grid_columns, load_widget_capabilities, widget_chart_types
-from apps.operation_analysis.services.dashboard_editor_catalog import widget_specs as catalog_widget_specs
-
-# 测试和大屏工具从本模块导入该函数，这里显式保留这个再导出。
-load_widget_capabilities = load_widget_capabilities
+from apps.operation_analysis.services.dashboard_editor_catalog import SCENE_CHART_TYPES, widget_chart_types
+from apps.operation_analysis.services.dashboard_editor_catalog import grid_columns as _proposal_grid_columns
+from apps.operation_analysis.services.dashboard_editor_catalog import load_widget_capabilities as load_widget_capabilities
+from apps.operation_analysis.services.dashboard_editor_catalog import widget_specs as widget_specs
 
 AI_CHART_TYPES = widget_chart_types()
 
@@ -692,55 +712,55 @@ def _add_field_name(names: set[str], value) -> None:
                 names.add(str(item["field"]).strip())
 
 
+_WIDGET_FIELD_PATHS = (
+    "selectedFields",
+    "descriptionField",
+    "dimensionField",
+    "valueField",
+    "valueFields",
+    "seriesField",
+    "topNLabelField",
+    "topNValueField",
+    "multiValueLabelField",
+    "multiValueValueField",
+    "nodeGraphSourceField",
+    "nodeGraphTargetField",
+    "nodeGraphValueField",
+    "nodeGraphTargetPortField",
+    "pieScalarFields",
+    "overlayFields",
+    "overlaySeriesField",
+    "scalarCalc.field",
+    "scalarCalc.timeField",
+    "eventTimeline.timeField",
+    "eventTimeline.titleField",
+    "eventTimeline.descriptionField",
+    "eventTimeline.categoryField",
+    "eventTimeline.statusField",
+    "eventTimeline.linkField",
+    "radar.arrayNameField",
+    "radar.arrayValueField",
+    "cardList.titleField",
+    "cardList.descriptionField",
+    "cardList.badgeField",
+    "cardList.trailingPrimaryField",
+    "cardList.trailingSecondaryField",
+)
+
+
 def _widget_fields(config: dict) -> set[str]:
     names: set[str] = set()
-    for key in (
-        "selectedFields",
-        "descriptionField",
-        "dimensionField",
-        "valueField",
-        "valueFields",
-        "seriesField",
-        "topNLabelField",
-        "topNValueField",
-        "multiValueLabelField",
-        "multiValueValueField",
-        "nodeGraphSourceField",
-        "nodeGraphTargetField",
-        "nodeGraphValueField",
-        "nodeGraphTargetPortField",
-        "pieScalarFields",
-        "overlayFields",
-        "overlaySeriesField",
-    ):
-        _add_field_name(names, config.get(key))
-    calc = config.get("scalarCalc")
-    if isinstance(calc, dict):
-        _add_field_name(names, calc.get("field"))
-        _add_field_name(names, calc.get("timeField"))
+    for path in _WIDGET_FIELD_PATHS:
+        _add_field_name(names, _role_value(config, path))
     for column in (config.get("tableConfig") or {}).get("columns") or []:
         if isinstance(column, dict) and column.get("key") and column.get("removed") is not True:
             names.add(str(column["key"]))
-    timeline = config.get("eventTimeline")
-    if isinstance(timeline, dict):
-        for key in ("timeField", "titleField", "descriptionField", "categoryField", "statusField", "linkField"):
-            _add_field_name(names, timeline.get(key))
-    radar = config.get("radar")
-    if isinstance(radar, dict):
-        _add_field_name(names, radar.get("arrayNameField"))
-        _add_field_name(names, radar.get("arrayValueField"))
     card = config.get("cardList")
     if isinstance(card, dict):
-        for key in ("titleField", "descriptionField", "badgeField", "trailingPrimaryField", "trailingSecondaryField"):
-            _add_field_name(names, card.get(key))
         leading = card.get("leading")
         if isinstance(leading, dict):
             _add_field_name(names, leading.get("field"))
     return names
-
-
-def _proposal_grid_columns() -> int:
-    return grid_columns()
 
 
 _OVERLAY_KEYS = (
@@ -801,32 +821,7 @@ _DEFAULT_ICON_KEY = "cc-default"
 _ICON_CATALOG: list[dict] | None = None
 _OPTION_CHOICE_LIMIT = 30
 
-# 页面时间下拉里的固定预设。value 是分钟。自定义的选项值是 0，真正存盘是起止时间，不能当成可写入的范围。
-# 来源：web/src/constants/shared.ts useTimeRangeList，且页面展示标签会丢掉 value 0。
-TIME_RANGE_ASK_CHOICES = [
-    {"label": "最近15分钟", "value": 15},
-    {"label": "最近30分钟", "value": 30},
-    {"label": "最近1小时", "value": 60},
-    {"label": "最近6小时", "value": 360},
-    {"label": "最近12小时", "value": 720},
-    {"label": "最近1天", "value": 1440},
-    {"label": "最近7天", "value": 10080},
-    {"label": "最近30天", "value": 43200},
-]
 
-# 页面日期范围预设。存盘是 {rangeType}。custom 还要 startDate 和 endDate，不列进可直接写入的选项。
-# 来源：web/src/app/ops-analysis/types/dateRange.ts 与 locales/zh.json dateRange。
-DATE_RANGE_ASK_CHOICES = [
-    {"label": "今天", "value": {"rangeType": "today"}},
-    {"label": "昨天", "value": {"rangeType": "yesterday"}},
-    {"label": "本周", "value": {"rangeType": "this_week"}},
-    {"label": "上周", "value": {"rangeType": "last_week"}},
-    {"label": "本月", "value": {"rangeType": "this_month"}},
-    {"label": "上月", "value": {"rangeType": "last_month"}},
-    {"label": "最近7天", "value": {"rangeType": "last_7_days"}},
-    {"label": "最近30天", "value": {"rangeType": "last_30_days"}},
-    {"label": "最近90天", "value": {"rangeType": "last_90_days"}},
-]
 _LOCAL_OPTION_MODULES = {
     "monitor": "apps.monitor.nats.monitor",
     "cmdb": "apps.cmdb.nats.nats",
@@ -1021,13 +1016,13 @@ def _table_gaps(config: dict) -> list[str]:
     return ["tableConfig.columns"] if not visible else []
 
 
+def _missing_text_fields(config: dict, keys: tuple[str, ...], prefix: str = "") -> list[str]:
+    return [f"{prefix}{key}" for key in keys if not _clean_text(config.get(key))]
+
+
 def _timeline_gaps(config: dict) -> list[str]:
     timeline = config.get("eventTimeline") if isinstance(config.get("eventTimeline"), dict) else {}
-    gaps = []
-    if not _clean_text(timeline.get("timeField")):
-        gaps.append("eventTimeline.timeField")
-    if not _clean_text(timeline.get("titleField")):
-        gaps.append("eventTimeline.titleField")
+    gaps = _missing_text_fields(timeline, ("timeField", "titleField"), "eventTimeline.")
     if timeline.get("sortOrder") not in (None, "", "asc", "desc"):
         gaps.append("eventTimeline.sortOrder")
     return gaps
@@ -1068,9 +1063,7 @@ def _node_graph_gaps(config: dict) -> list[str]:
     gaps = []
     if mode not in {"ip", "service"}:
         gaps.append("nodeGraphIdentityMode")
-    for key in ("nodeGraphSourceField", "nodeGraphTargetField", "nodeGraphValueField"):
-        if not _clean_text(config.get(key)):
-            gaps.append(key)
+    gaps.extend(_missing_text_fields(config, ("nodeGraphSourceField", "nodeGraphTargetField", "nodeGraphValueField")))
     if mode == "service" and not _clean_text(config.get("nodeGraphTargetPortField")):
         gaps.append("nodeGraphTargetPortField")
     return gaps
@@ -1092,9 +1085,7 @@ def _editor_gaps(config: dict, chart_type: str) -> list[str]:
         "pie": _pie_gaps,
         "table": _table_gaps,
         "eventTable": _table_gaps,
-        "multiValue": lambda item: (
-            ["multiValue"] if not _clean_text(item.get("multiValueLabelField")) or not _clean_text(item.get("multiValueValueField")) else []
-        ),
+        "multiValue": lambda item: ["multiValue"] if _missing_text_fields(item, ("multiValueLabelField", "multiValueValueField")) else [],
         "eventTimeline": _timeline_gaps,
         "radar": _radar_gaps,
         "cardList": _card_list_gaps,
@@ -1841,10 +1832,6 @@ def _upstream_refs(source: dict) -> dict[str, str]:
         if isinstance(key, str) and isinstance(spec, dict) and isinstance(spec.get("ref"), str) and spec["ref"].strip():
             refs[key] = spec["ref"].strip()
     return refs
-
-
-def _empty_param_value(value) -> bool:
-    return value in (None, "", [])
 
 
 def _match_option_value(token, choices: list[dict]):
@@ -2759,6 +2746,10 @@ def _copy_source_mapping(source: dict) -> dict:
     return copied
 
 
+def _composed_failure(reason: str, pending: dict) -> dict:
+    return {"status": "fail", "payload": {"ok": False, "reason": reason, "pending": [pending]}}
+
+
 def _prepare_composed_widget(
     item: dict,
     config: dict,
@@ -2783,47 +2774,19 @@ def _prepare_composed_widget(
         return {"status": "ok", "item": {**item, "valueConfig": written}, "skipped": []}
     sources = config.get("sources")
     if not isinstance(sources, list) or len(sources) != 2:
-        return {
-            "status": "fail",
-            "payload": {
-                "ok": False,
-                "reason": "incomplete_widget",
-                "pending": [{"index": index, "chartType": "composedLineBar", "missing": ["sources"]}],
-            },
-        }
+        return _composed_failure("incomplete_widget", {"index": index, "chartType": "composedLineBar", "missing": ["sources"]})
     prepared = []
     pending = []
     option_skips = []
     first_brief = None
     for slot, source in enumerate(sources):
         if not isinstance(source, dict):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["sources"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["sources"]})
         chart = source.get("chartType")
         if any(key in source for key in _OVERLAY_KEYS):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["overlay"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": "composedLineBar", "missing": ["overlay"]})
         if chart not in {"line", "bar"}:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": chart, "missing": ["chartType"]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": chart, "missing": ["chartType"]})
         brief = _brief_for_datasource(by_id, source.get("dataSource"))
         if brief is None:
             pending.append({"index": index, "slot": slot, "reason": "datasource_not_found", "dataSource": source.get("dataSource")})
@@ -2831,43 +2794,23 @@ def _prepare_composed_widget(
         if first_brief is None:
             first_brief = brief
         if chart not in (brief.get("chart_type") or []):
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "chart_type_mismatch",
-                    "pending": [
-                        {
-                            "index": index,
-                            "slot": slot,
-                            "chartType": chart,
-                            "allowedChartTypes": list(brief.get("chart_type") or []),
-                            "fields": _brief_field_names(brief),
-                        }
-                    ],
+            return _composed_failure(
+                "chart_type_mismatch",
+                {
+                    "index": index,
+                    "slot": slot,
+                    "chartType": chart,
+                    "allowedChartTypes": list(brief.get("chart_type") or []),
+                    "fields": _brief_field_names(brief),
                 },
-            }
+            )
         known = {field["name"] for field in brief.get("fields") or []}
         unknown = sorted(name for name in _source_field_names(source) if name not in known)
         if unknown:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "unknown_field",
-                    "pending": [{"index": index, "slot": slot, "fields": unknown, "allowedFields": sorted(known)}],
-                },
-            }
+            return _composed_failure("unknown_field", {"index": index, "slot": slot, "fields": unknown, "allowedFields": sorted(known)})
         issue = _line_bar_issue(source, require_complete=True)
         if issue:
-            return {
-                "status": "fail",
-                "payload": {
-                    "ok": False,
-                    "reason": "incomplete_widget",
-                    "pending": [{"index": index, "slot": slot, "chartType": chart, "missing": [issue]}],
-                },
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "chartType": chart, "missing": [issue]})
         copied = _copy_source_mapping(source)
         copied["dataSource"] = brief.get("id")
         copied["chartType"] = chart
@@ -2895,10 +2838,7 @@ def _prepare_composed_widget(
         _apply_display_format(copied, brief)
         geometry = _source_geometry(copied, item, slot)
         if geometry is None:
-            return {
-                "status": "fail",
-                "payload": {"ok": False, "reason": "incomplete_widget", "pending": [{"index": index, "slot": slot, "missing": ["geometry"]}]},
-            }
+            return _composed_failure("incomplete_widget", {"index": index, "slot": slot, "missing": ["geometry"]})
         copied.update(geometry)
         if not isinstance(copied.get("mergeTitle"), str):
             copied["mergeTitle"] = str(item.get("name") or ("柱状" if chart == "bar" else "折线"))
@@ -2907,14 +2847,7 @@ def _prepare_composed_widget(
         return {"status": "pending", "pending": pending}
     source_ids = [source.get("dataSource") for source in prepared]
     if len(source_ids) == 2 and source_ids[0] == source_ids[1]:
-        return {
-            "status": "fail",
-            "payload": {
-                "ok": False,
-                "reason": "same_source_composed",
-                "pending": [{"index": index, "chartType": "composedLineBar", "dataSource": source_ids[0]}],
-            },
-        }
+        return _composed_failure("same_source_composed", {"index": index, "chartType": "composedLineBar", "dataSource": source_ids[0]})
     widget_config = {"chartType": "composedLineBar", "sources": prepared}
     return {
         "status": "ok",
@@ -3616,208 +3549,16 @@ _ADD_WIDGET_RE = re.compile(r"加一张|再加|新建一张|新增一张|再建�
 _ADD_GROUP_RE = re.compile(r"新建分组|加一个分组|新增分组|再建一个分组")
 
 
-def _canvas_from_section(page_context, section_id: str) -> dict | None:
-    if not isinstance(page_context, dict):
-        return None
-    for section in page_context.get("sections") or []:
-        if not isinstance(section, dict) or section.get("id") != section_id:
-            continue
-        content = section.get("content")
-        if not isinstance(content, str) or not content.strip().startswith("{"):
-            return None
-        try:
-            parsed = json.loads(content)
-        except json.JSONDecodeError:
-            return None
-        if not isinstance(parsed, dict):
-            return None
-        return parsed
-    return None
-
-
-def _saved_param_entries(raw) -> list[dict]:
-    """只留参数名、别名和非空值。空 value 不带上，避免页面合并时盖掉画布原值。"""
-    entries = []
-    for item in raw or []:
-        if not isinstance(item, dict) or not isinstance(item.get("name"), str) or not item.get("name"):
-            continue
-        if "value" not in item or _empty_param_value(item.get("value")):
-            continue
-        entry = {"name": item["name"], "value": item.get("value")}
-        alias = item.get("alias_name")
-        if isinstance(alias, str) and alias.strip():
-            entry["alias_name"] = alias.strip()
-        entries.append(entry)
-    return entries
-
-
-def _saved_source_entries(raw) -> list[dict]:
-    sources = []
-    for item in raw or []:
-        if not isinstance(item, dict):
-            continue
-        data_source = item.get("dataSource")
-        raw_params = item.get("params") if "params" in item else item.get("dataSourceParams")
-        params = _saved_param_entries(raw_params)
-        if data_source in (None, "") and not params:
-            continue
-        entry = {"params": params}
-        if data_source not in (None, ""):
-            entry["dataSource"] = data_source
-        sources.append(entry)
-    return sources
-
-
-def _canvas_geometry(item: dict) -> dict:
-    geometry = {}
-    for key in ("x", "y", "w", "h"):
-        value = item.get(key)
-        if isinstance(value, bool) or not isinstance(value, (int, float)):
-            continue
-        geometry[key] = value
-    return geometry
-
-
-def _canvas_widget_entry(item: dict) -> dict:
-    """短名单和完整快照都收成同一份：编号、名称、几何基线、图表类型、数据源、已存参数。不带整份编辑配置。"""
-    name = item.get("name") if isinstance(item.get("name"), str) else ""
-    entry = {"i": item["i"], "name": name.strip(), **_canvas_geometry(item)}
-    config = item.get("valueConfig") if isinstance(item.get("valueConfig"), dict) else {}
-    chart = item.get("chartType") if isinstance(item.get("chartType"), str) else config.get("chartType")
-    if isinstance(chart, str) and chart:
-        entry["chartType"] = chart
-    data_source = item.get("dataSource")
-    if data_source in (None, ""):
-        data_source = config.get("dataSource")
-    if data_source not in (None, ""):
-        entry["dataSource"] = data_source
-    raw_params = item.get("params") if "params" in item else config.get("dataSourceParams")
-    params = _saved_param_entries(raw_params)
-    if params:
-        entry["params"] = params
-    raw_sources = item.get("sources") if "sources" in item else config.get("sources")
-    sources = _saved_source_entries(raw_sources)
-    if sources:
-        entry["sources"] = sources
-    for key in ("dimensionField", "valueField"):
-        value = item.get(key) if item.get(key) not in (None, "") else config.get(key)
-        if isinstance(value, str) and value:
-            entry[key] = value
-    return entry
-
-
-def _targets_from_layout(layout) -> dict:
-    widgets = []
-    groups = []
-    for item in layout or []:
-        if not isinstance(item, dict):
-            continue
-        ident = item.get("i") or item.get("id")
-        if not isinstance(ident, str) or not ident:
-            continue
-        name = item.get("name") if isinstance(item.get("name"), str) else ""
-        if item.get("itemType") == "group" or item.get("type") == "group":
-            groups.append({"i": ident, "name": name.strip()})
-            continue
-        copied = dict(item)
-        copied["i"] = ident
-        copied["name"] = name
-        widgets.append(_canvas_widget_entry(copied))
-    return {"widgets": widgets, "groups": groups}
-
-
-_EDIT_STATE_TOO_LARGE = "仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。"
-
-
 def edit_state_too_long_from_page_context(page_context) -> bool:
-    """快照被换成这条固定提示句时为真。缺编号、current 和短名单都不是过长。"""
-    if not isinstance(page_context, dict):
-        return False
-    for section in page_context.get("sections") or []:
-        if not isinstance(section, dict) or section.get("id") != "dashboard-edit-state":
-            continue
-        content = section.get("content")
-        return isinstance(content, str) and content.strip() == _EDIT_STATE_TOO_LARGE
-    return False
+    return DashboardCanvas(page_context).too_long
 
 
 def editing_dashboard_id_from_page_context(page_context) -> int | None:
-    """当前已保存盘的编号。只读 dashboard-edit-state。短名单和过长提示句没有这个编号。"""
-    snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
-    if not isinstance(snapshot, dict):
-        return None
-    value = snapshot.get("dashboardId")
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value > 0 else None
-    if isinstance(value, str) and value.strip().isdigit():
-        number = int(value.strip())
-        return number if number > 0 else None
-    return None
-
-
-def _published_locked_mode(page_context) -> str | None:
-    from apps.operation_analysis.services.analysis_ai_harness import DASHBOARD_LOCKED_MODES
-
-    for section_id in ("dashboard-edit-state", "dashboard-canvas-targets"):
-        payload = _canvas_from_section(page_context, section_id)
-        if isinstance(payload, dict) and payload.get("mode") in DASHBOARD_LOCKED_MODES:
-            return payload["mode"]
-    return None
-
-
-def _with_locked_mode(targets: dict, page_context) -> dict:
-    mode = _published_locked_mode(page_context)
-    if not mode:
-        return targets
-    return {**targets, "mode": mode}
-
-
-def _copy_canvas_identity(targets: dict, source: dict) -> None:
-    revision = source.get("canvasRevision")
-    if isinstance(revision, int) and not isinstance(revision, bool):
-        targets["canvasRevision"] = revision
-    epoch = source.get("sessionEpoch")
-    if isinstance(epoch, str) and epoch:
-        targets["sessionEpoch"] = epoch
-    request_turn = source.get("requestTurn")
-    if isinstance(request_turn, int) and not isinstance(request_turn, bool):
-        targets["requestTurn"] = request_turn
+    return DashboardCanvas(page_context).dashboard_id
 
 
 def dashboard_canvas_targets(page_context) -> dict | None:
-    """从本轮页面状态抽出组件编号、名称、几何基线、数据源和已存参数。
-
-    完整快照超过页面文字预算时会被换成提示句。短名单一直保留，优先用它。
-    只读面的 mode 一并带上，编辑和查看不带，避免两份快照只因模式不同就对不上。
-    """
-    compact = _canvas_from_section(page_context, "dashboard-canvas-targets")
-    if isinstance(compact, dict) and isinstance(compact.get("widgets"), list):
-        targets = {"widgets": _canvas_entries(compact.get("widgets")), "groups": _canvas_entries(compact.get("groups"))}
-        if compact.get("dashboardId") not in (None, "", "current"):
-            targets["dashboardId"] = compact["dashboardId"]
-            if isinstance(compact.get("lastWrite"), dict):
-                targets["lastWrite"] = compact["lastWrite"]
-        _copy_canvas_identity(targets, compact)
-        return _with_locked_mode(targets, page_context)
-    snapshot = _canvas_from_section(page_context, "dashboard-edit-state")
-    if not isinstance(snapshot, dict) or not isinstance(snapshot.get("layout"), list):
-        return None
-    targets = _targets_from_layout(snapshot.get("layout"))
-    _copy_canvas_identity(targets, snapshot)
-    compact = _canvas_from_section(page_context, "dashboard-canvas-targets")
-    if isinstance(compact, dict):
-        _copy_canvas_identity(targets, compact)
-    return _with_locked_mode(targets, page_context)
-
-
-def _canvas_entries(raw) -> list[dict]:
-    entries = []
-    for item in raw or []:
-        if isinstance(item, dict) and isinstance(item.get("i"), str) and item.get("i"):
-            entries.append(_canvas_widget_entry(item))
-    return entries
+    return DashboardCanvas(page_context).targets
 
 
 def _entry_id(entry: dict) -> str:
@@ -4188,194 +3929,7 @@ _CN_COUNT = {"一": 1, "二": 2, "两": 2, "三": 3, "四": 4, "五": 5, "六": 
 _WIDGET_COUNT_RE = re.compile(
     r"(?<!第)(?:(?P<add>加|再加|新增|增加|添加)\s*)?(?P<num>\d+|[一二两三四五六七八九十])\s*[个张幅]" r"(?:\s*(?P<widget>折线|柱状|饼|雷达|排行|表格|图表|组件|卡片|图|表))?"
 )
-_EXPLICIT_SOURCE_ID_RE = re.compile(r"(?:数据源|编号|(?<![A-Za-z])id(?![A-Za-z]))\s*[:：]?\s*(\d+)", re.I)
 _CANVAS_BASELINE_TTL = 12 * 60 * 60
-_SQL_MARK_RE = re.compile(r"select\s+.+?\sfrom\s", re.I)
-_ORIGIN_LOCATION_RE = re.compile(
-    r"https?://|\b\d{1,3}(?:\.\d{1,3}){3}\b|(?<![\w])[\w.-]+:\d{2,5}(?![\w])|[A-Za-z][\w.-]*/[A-Za-z0-9_][\w./-]*",
-    re.I,
-)
-_BARE_PICK_RE = re.compile(r"^(?:[1-9]\d?|第[1-9]\d?个|第[一二三四五六七八九十]个|第一个|第二个|第三个)$")
-_ORDINAL_INDEX = {"一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "七": 6, "八": 7, "九": 8, "十": 9}
-
-
-def _brief_labels(brief: dict) -> list[str]:
-    return [str(item).strip() for item in brief.get("namespaces") or [] if str(item).strip()]
-
-
-def _mentioned_brief_labels(text: str, briefs: list[dict]) -> set[str]:
-    found = set()
-    for brief in briefs:
-        for label in _brief_labels(brief):
-            if label and label in text:
-                found.add(label)
-    return {label for label in found if not any(label != other and label in other for other in found)}
-
-
-def _unique_briefs(rows: list[dict]) -> list[dict]:
-    seen = set()
-    unique = []
-    for row in rows:
-        source_id = row.get("id")
-        if source_id in seen:
-            continue
-        seen.add(source_id)
-        unique.append(row)
-    unique.sort(key=lambda item: item.get("id") or 0)
-    return unique
-
-
-def _explicit_source_ids(text: str) -> set[int]:
-    """「数据源 10」「编号 10」才是点名。原话里的日期和数量不算编号。"""
-    return {int(match.group(1)) for match in _EXPLICIT_SOURCE_ID_RE.finditer(str(text or ""))}
-
-
-def _names_in_text(rows: list[dict], utterance: str) -> list[dict]:
-    named = [row for row in rows if str(row.get("name") or "") and str(row["name"]) in utterance]
-    return [
-        row
-        for row in named
-        if not any(row is not other and str(row.get("name")) in str(other.get("name")) and str(other.get("name")) in utterance for other in named)
-    ]
-
-
-def utterance_supplies_origin(text: str) -> bool:
-    """原话里有网址、IP、主机端口或 SQL。单独的「字母/字母」不是地址，也不算接口。"""
-    raw = str(text or "")
-    if _SQL_MARK_RE.search(raw):
-        return True
-    for match in _ORIGIN_LOCATION_RE.finditer(raw):
-        token = match.group(0)
-        if "/" in token and token.count("/") == 1 and "_" not in token:
-            continue
-        return True
-    return False
-
-
-def specified_origin_matches(text: str, briefs: list[dict]) -> list[dict] | None:
-    """用户原话给出了能定位来源的内容时，返回对上的已有源。没有这种内容时返回 None，表示模糊场景。"""
-    utterance = str(text or "")
-    rows = [item for item in briefs if isinstance(item, dict) and item.get("id") is not None]
-    if not utterance.strip() or not rows:
-        return None
-    specified = False
-    found = []
-    apis = []
-    for row in rows:
-        api = str(row.get("rest_api") or "").strip()
-        if api and api in utterance:
-            apis.append(row)
-    labels = _mentioned_brief_labels(utterance, rows)
-    if apis and (labels or not any(_brief_labels(row) for row in apis)):
-        specified = True
-        if labels:
-            found.extend(row for row in apis if set(_brief_labels(row)) & labels)
-        else:
-            found.extend(apis)
-    elif apis:
-        specified = True
-        found.extend(apis)
-    paths = []
-    for row in rows:
-        query = str(row.get("query") or "").strip()
-        if query.startswith("/") and len(query) > 1 and query in utterance:
-            paths.append(row)
-    if paths:
-        specified = True
-        longest = max(len(str(row.get("query") or "").strip()) for row in paths)
-        found.extend(row for row in paths if len(str(row.get("query") or "").strip()) == longest)
-    sql_hits = []
-    if _SQL_MARK_RE.search(utterance):
-        specified = True
-        folded = " ".join(utterance.split())
-        for row in rows:
-            stored = " ".join(str(row.get("sql") or row.get("query") or "").split())
-            if stored.startswith("/"):
-                continue
-            if stored and stored in folded:
-                sql_hits.append(row)
-        found.extend(sql_hits)
-    if not sql_hits:
-        for row in rows:
-            address = str(row.get("address") or "").strip().rstrip("/")
-            if address and address in utterance:
-                specified = True
-                found.append(row)
-    index = str(utterance)
-    for row in rows:
-        stored_index = str(row.get("index") or "").strip()
-        if stored_index and stored_index in index and ("查询" in utterance or "{" in utterance):
-            specified = True
-            found.append(row)
-    if not specified:
-        names = _names_in_text(rows, utterance)
-        if not names:
-            return None
-        groups: dict[str, list[dict]] = {}
-        for row in names:
-            groups.setdefault(str(row["name"]), []).append(row)
-        if len(groups) > 1 and all(len(group) == 1 for group in groups.values()):
-            return None
-        found.extend(names)
-    return _unique_briefs(found)
-
-
-def _ordinal_index(text: str) -> int | None:
-    compact = "".join(str(text or "").split())
-    if not _BARE_PICK_RE.fullmatch(compact):
-        return None
-    if compact.isdigit():
-        return int(compact) - 1
-    digits = re.search(r"\d+", compact)
-    if digits:
-        return int(digits.group(0)) - 1
-    for name, index in _ORDINAL_INDEX.items():
-        if name in compact:
-            return index
-    return None
-
-
-def utterance_selects_source(text: str, candidates: list[dict]) -> dict | None:
-    """只有用户这一句对上编号、全名或「第一个」才算选定。"""
-    if not candidates:
-        return None
-    ordinal = _ordinal_index(text)
-    if ordinal is not None:
-        if 0 <= ordinal < len(candidates):
-            return candidates[ordinal]
-        return None
-    utterance = str(text or "")
-    by_name = _names_in_text(candidates, utterance)
-    explicit_ids = _explicit_source_ids(utterance)
-    by_id = []
-    for row in candidates:
-        try:
-            number = int(row.get("id"))
-        except (TypeError, ValueError):
-            continue
-        if number in explicit_ids:
-            by_id.append(row)
-    if len(by_name) == 1:
-        return by_name[0]
-    if len(by_id) == 1 and not by_name:
-        return by_id[0]
-    if len(by_name) == 1 and len(by_id) == 1 and by_name[0].get("id") == by_id[0].get("id"):
-        return by_name[0]
-    return None
-
-
-def origin_decision(context: str, current: str, briefs: list[dict]) -> dict:
-    matches = specified_origin_matches(context, briefs)
-    if matches is None:
-        return {"status": "vague", "matches": [], "selected": None}
-    if not matches:
-        return {"status": "open", "matches": [], "selected": None}
-    selected = utterance_selects_source(current, matches) or utterance_selects_source(context, matches)
-    if len(matches) == 1:
-        return {"status": "single", "matches": matches, "selected": matches[0]}
-    if selected is not None:
-        return {"status": "selected", "matches": matches, "selected": selected}
-    return {"status": "wait", "matches": matches, "selected": None}
 
 
 def requested_widget_count(text: str) -> int:
@@ -4396,10 +3950,7 @@ def _widget_source_id(item: dict):
     raw = item.get("dataSource")
     if raw in (None, ""):
         raw = config.get("dataSource")
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(raw)
 
 
 def align_selected_proposal(proposal: dict, canvas, selected: dict, matches: list[dict], count: int, prior_ids: set[str] | None = None) -> dict:
@@ -4866,9 +4417,7 @@ _PREFERRED_CHARTS = (
     "radar",
     "topologyMap",
 )
-_REMOVE_RE = re.compile(r"删除|去掉|移除")
 _REMOVE_NOISE = re.compile(r"去掉|删除|移除|不要了?|这个|那个|单值|组件|图表|卡片")
-_PAGE_MARKERS = ("以下是用户当前正在查看的页面快照", "<current_page>", "## 仪表盘编辑状态")
 _WIDGET_LINE_RE = re.compile(
     r"^- id=(?P<i>\S+)\s+name=(?P<name>.*?)\s+chart=(?P<chart>\S+)"
     r"(?:\s+nodeGraph=\S+)?"
@@ -4907,121 +4456,6 @@ _ROLE_KEYS = {
 }
 
 
-def widget_specs() -> dict[str, dict]:
-    return catalog_widget_specs()
-
-
-def compact_text(text: str) -> str:
-    return re.sub(r"[\s，。！？、,.!；;：:（）()]+", "", str(text or ""))
-
-
-def user_utterance(message: str) -> str:
-    text = str(message or "")
-    for marker in _PAGE_MARKERS:
-        index = text.find(marker)
-        if index >= 0:
-            text = text[:index]
-    text = text.strip()
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if not lines:
-        return ""
-    return text
-
-
-_DEFERRED_RE = re.compile(r"字段|筛选|单位|小数|阈值|精度|换算|值映射")
-_UNSUPPORTED_RE = re.compile(r"分组|刷新周期|刷新间隔|另存|导出|网络拓扑|关联拓扑|场景组件|仪表盘改名|盘名")
-_BUILD_RE = re.compile(r"搭盘|搭一个|搭建|搞一个|帮我.*仪表盘|加一张|加个|再加|新建.*仪表盘|创建.*仪表盘")
-_DASHBOARD_CREATE_ACTION_RE = re.compile(r"搭建|创建|新建|新增|增加|生成|制作|配置|搞一个|做一个")
-_DASHBOARD_NOUN_RE = re.compile(r"仪表盘|看板|大屏")
-_EXTEND_ACTION_RE = re.compile(r"新增|增加|添加|加上|再加|补充")
-_ADD_ONE_RE = re.compile(r"加一个")
-_WIDGET_NOUN_RE = re.compile(r"图表|组件|卡片")
-_IMPLICIT_WIDGET_GOAL_RE = re.compile(
-    r"top\s*\d*|趋势|变化|走势|时间序列|分布|占比|比例|构成|明细|列表|清单|详情|" r"排行|排名|榜单|统计|计数|总数|数量|总量|概览|总览|概况|关系|依赖|拓扑",
-    re.I,
-)
-_BUILD_NEGATION_RE = re.compile(r"(?:不想|不要|无需|别).{0,6}(?:搭建|创建|新建|新增|增加|生成|制作|配置)")
-_SPLIT_RE = re.compile(r"加一张|加个|再加|搭一个|(?:新建|新增|增加|创建).*仪表盘")
-_EDIT_RE = re.compile(r"改成|改为|换成|调成|调整|改名|标题|布局|每行|一行|宽度|高度|并排|挪到|移到|交换|删除|去掉|移除")
-_CHART_ALIASES = (
-    ("事件时间线", "eventTimeline"),
-    ("时间线", "eventTimeline"),
-    ("事件表格", "eventTable"),
-    ("卡片列表", "cardList"),
-    ("节点关系", "nodeGraph"),
-    ("关系拓扑", "topologyMap"),
-    ("柱状图", "bar"),
-    ("柱状", "bar"),
-    ("折线图", "line"),
-    ("折线", "line"),
-    ("饼图", "pie"),
-    ("雷达图", "radar"),
-    ("雷达", "radar"),
-    ("多值", "multiValue"),
-    ("单值", "single"),
-    ("排行", "topN"),
-    ("表格", "table"),
-    ("卡片", "cardList"),
-)
-
-
-def _chart_type_from_text(text: str) -> str:
-    folded = str(text or "")
-    for label, chart_type in _CHART_ALIASES:
-        if label.lower() in folded.lower():
-            return chart_type
-    return ""
-
-
-def _creates_new_dashboard(utterance: str) -> bool:
-    """「新增一个……仪表盘」是新建。盘名里的「概览」不算往当前盘追加组件。"""
-    if not (_DASHBOARD_CREATE_ACTION_RE.search(utterance) and _DASHBOARD_NOUN_RE.search(utterance)):
-        return False
-    if _WIDGET_NOUN_RE.search(utterance):
-        return False
-    if re.search(r"(?:当前|这个|现有|已有).{0,12}(?:仪表盘|看板|大屏)|(?:仪表盘|看板|大屏)(?:上|里|中)", utterance):
-        return False
-    return True
-
-
-_CATALOG_QUESTION_RE = re.compile(r"(?:有哪些|哪些|列出|罗列|都有什么|有什么|找一下|查一下).{0,40}数据源|" r"(?:能|可以|用于|用来).{0,24}数据源|" r"数据源(?:都)?有哪些(?!字段|参数|指标)")
-
-
-def is_datasource_catalog_question(message: str) -> bool:
-    """问有哪些数据源时只列目录。搭盘、改盘和问某个源的字段都不是目录咨询。"""
-    utterance = user_utterance(message)
-    if not utterance or classify_dashboard_request(utterance) != "none":
-        return False
-    if re.search(r"数据源的?(?:字段|参数|指标|返回)", utterance):
-        return False
-    return bool(_CATALOG_QUESTION_RE.search(utterance))
-
-
-def classify_dashboard_request(message: str) -> str:
-    """按用户这句话决定方案处理类型：revise、build、extend 或不支持的类型。"""
-    utterance = user_utterance(message)
-    compact = compact_text(utterance)
-    if not compact:
-        return "none"
-    if _creates_new_dashboard(utterance):
-        return "build"
-    implicit_widget = _WIDGET_NOUN_RE.search(utterance) or _IMPLICIT_WIDGET_GOAL_RE.search(utterance)
-    chart_request = bool(_chart_type_from_text(utterance))
-    if (_EXTEND_ACTION_RE.search(utterance) or _ADD_ONE_RE.search(utterance)) and (implicit_widget or chart_request):
-        return "extend"
-    editing = bool(_EDIT_RE.search(compact) or _REMOVE_RE.search(compact))
-    if _REMOVE_RE.search(compact) and _SPLIT_RE.search(utterance):
-        return "split"
-    if editing and _DEFERRED_RE.search(compact) and not _REMOVE_RE.search(compact):
-        return "deferred"
-    if editing and _UNSUPPORTED_RE.search(compact):
-        return "unsupported"
-    if editing:
-        return "revise"
-    semantic_build = _DASHBOARD_CREATE_ACTION_RE.search(utterance) and _DASHBOARD_NOUN_RE.search(utterance)
-    if _BUILD_RE.search(utterance) or (semantic_build and not _BUILD_NEGATION_RE.search(utterance)):
-        return "build"
-    return "none"
 
 
 def preserve_placed_widgets(layout: list[dict]) -> list[dict]:

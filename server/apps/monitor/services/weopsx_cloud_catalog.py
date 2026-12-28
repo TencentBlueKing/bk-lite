@@ -10,6 +10,7 @@ import httpx
 
 from apps.core.logger import monitor_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.numeric import int_or_default
 
 # 契约对齐 WeOpsX-Enterprise#231：GET /api/v1/cmp/cloud-nav/catalog
 DEFAULT_CATALOG_PATH = "/api/v1/cmp/cloud-nav/catalog"
@@ -216,10 +217,7 @@ def normalize_weopsx_catalog_items(payload, local_identities=None) -> list[dict]
         if _is_excluded_cloud(plugin_id, name, cn_name) or _overlaps_local_cloud(plugin_id, name, cn_name, identities):
             continue
         children_count = raw.get("children_count", 0)
-        try:
-            count = int(children_count)
-        except (TypeError, ValueError):
-            count = 0
+        count = int_or_default(children_count, 0)
         if count <= 0:
             continue
         seen.add(plugin_id)

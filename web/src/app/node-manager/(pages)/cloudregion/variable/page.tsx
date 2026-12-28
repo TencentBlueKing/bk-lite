@@ -1,6 +1,8 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, message } from 'antd';
+import { message } from 'antd';
 import CustomTable from '@/components/custom-table';
 import SearchActionBar from '@/components/search-action-bar';
 import { useTranslation } from '@/utils/i18n';
@@ -13,7 +15,6 @@ import useNodeManagerApi from '@/app/node-manager/api';
 import useApiClient from '@/utils/request';
 import useCloudId from '@/app/node-manager/hooks/useCloudRegionId';
 import variableStyle from './index.module.scss';
-import PermissionWrapper from '@/components/permission';
 
 const Variable = () => {
   const cloudId = useCloudId();
@@ -24,11 +25,7 @@ const Variable = () => {
   const [data, setData] = useState<TableDataItem[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchText, setSearchText] = useState<string>('');
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
 
   useEffect(() => {
     if (!isLoading) {
@@ -118,23 +115,21 @@ const Variable = () => {
               onSearch,
             }}
             actions={(
-              <PermissionWrapper requiredPermissions={['Add']}>
-                <Button
-                  type="primary"
-                  onClick={() => {
-                    openUerModal('add', {
-                      name: '',
-                      key: '',
-                      value: '',
-                      type: 'str',
-                      description: '',
-                    });
-                  }}
-                >
-                  <PlusOutlined />
-                  {t('common.new')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Add"
+                type="primary"
+                onClick={() => {
+                  openUerModal('add', {
+                    name: '',
+                    key: '',
+                    value: '',
+                    type: 'str',
+                    description: '',
+                  });
+                }}
+              >
+                <PlusOutlined />
+                {t('common.new')}
+              </PermissionButton>
             )}
           />
         </div>

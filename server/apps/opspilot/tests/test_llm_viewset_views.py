@@ -16,6 +16,7 @@
 """
 
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -195,6 +196,41 @@ def _execution_request(*, current_team=None, group_list=None, is_superuser=False
         COOKIES=cookies,
         META={"REMOTE_ADDR": "127.0.0.1"},
     )
+
+
+@pytest.mark.parametrize(("action", "stream", "protocol"), [("execute", "stream_chat", "chat"), ("execute_agui", "stream_agui_chat", "agui")])
+def test_dispatch_error_keeps_stream_contract_and_sanitizes_logs(action, stream, protocol, mocker, caplog):
+    view = LLMViewSet()
+    view.loader = None
+    request = _execution_request(current_team="7", group_list=[{"id": 7}])
+    request.META["HTTP_X_FORWARDED_FOR"] = "10.0.0.2, 10.0.0.3"
+    skill = _execution_skill()
+    skill.wiki_knowledge_bases.values_list = lambda *args, **kwargs: [4, 5]
+    permission = mocker.patch.object(view, "get_has_permission", return_value=True)
+    mocker.patch("apps.opspilot.viewsets.llm_view.LLMSkill.objects.get", return_value=skill)
+    marker = "skill-dispatch-sensitive-sentinel"
+    failure = RuntimeError(marker)
+    dispatch = mocker.patch(f"apps.opspilot.viewsets.llm_view.{stream}", side_effect=failure)
+    fallback = mocker.spy(view, "create_error_stream_response")
+    with caplog.at_level(logging.ERROR, logger="opspilot"):
+        response = getattr(LLMViewSet, action).__wrapped__(view, request)
+
+    assert response["Content-Type"] == "text/event-stream"
+    fallback.assert_called_once_with(marker)
+    permission.assert_called_once_with(request.user, skill, "7", is_check=True, include_children=True)
+    assert dispatch.call_args.args[3] == "10.0.0.2"
+    params = dispatch.call_args.args[0]
+    assert params["wiki_kb_ids"] == [4, 5]
+    assert ("browser_use_force_task" in params) == (protocol == "agui")
+    record, = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    assert record.msg == "event=skill_execution_failed skill_id=%s protocol=%s failed_stage=execute error_type=%s"
+    assert record.args == (7, protocol, "RuntimeError")
+    assert record.getMessage() == f"event=skill_execution_failed skill_id=7 protocol={protocol} failed_stage=execute error_type=RuntimeError"
+    assert record.exc_info[2] is failure.__traceback__
+    assert record.exc_info[1] is not failure
+    assert failure.args == (marker,)
+    assert marker not in repr(record.args)
+    assert marker not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -408,7 +444,9 @@ class _FakeSkill:
         self.domain = "domain.com"
         # 可更新字段
         self.name = "old-name"
+        self.instance_id = "existing-skill"
         self.skill_prompt = "old-prompt"
+        self.tools = []
         self.team = [1]
         self.usage_team = [1]
         self.skill_params = []
@@ -427,6 +465,7 @@ def test_update_ignores_protected_fields_via_mass_assignment(mocker):
     viewset = LLMViewSet()
     viewset.loader = None
     instance = _FakeSkill()
+    sync_teams = mocker.patch("apps.opspilot.viewsets.llm_view.sync_skill_channel_usage_teams")
 
     mocker.patch.object(LLMViewSet, "get_object", return_value=instance)
     mocker.patch.object(LLMViewSet, "_validate_name", return_value="")
@@ -463,6 +502,7 @@ def test_update_ignores_protected_fields_via_mass_assignment(mocker):
     # 未知键不应被 setattr 到模型
     assert not hasattr(instance, "totally_unknown_field")
     assert instance.saved is True
+    sync_teams.assert_called_once_with(instance)
 
 
 def test_create_passes_only_validated_payload_to_serializer(mocker):

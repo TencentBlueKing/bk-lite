@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Button, Popconfirm, Tag, Tooltip } from 'antd';
 import { CheckOutlined, CopyOutlined, ReloadOutlined } from '@ant-design/icons';
 
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
 import RumPermission from '@/app/rum/components/rum-permission';
 import { useTranslation } from '@/utils/i18n';
 
@@ -43,28 +44,20 @@ export default function KeyPanel({
         <code className="min-w-0 flex-1 truncate rounded-md border border-[var(--color-border-2)] bg-[var(--color-fill-2)] px-3 py-2 font-mono text-xs">
           {browserKey || t('rum.detail.keyEmpty', '尚未签发 Browser Key')}
         </code>
-        <Tooltip title={copyLabel}>
-          <Button
-            type="text"
-            size="small"
-            className={toolIconClass}
-            icon={copied ? <CheckOutlined aria-hidden="true" /> : <CopyOutlined aria-hidden="true" />}
-            disabled={!browserKey}
-            aria-label={copyLabel}
-            onClick={() => void copy()}
-          />
-        </Tooltip>
+        <TooltipIconButton
+          label={copyLabel}
+          className={toolIconClass}
+          icon={copied ? <CheckOutlined aria-hidden="true" /> : <CopyOutlined aria-hidden="true" />}
+          disabled={!browserKey}
+          onClick={() => void copy()}
+        />
         {reissuePending ? (
-          <Tooltip title={reissueLabel}>
-            <Button
-              type="text"
-              size="small"
-              className={toolIconClass}
-              icon={<ReloadOutlined aria-hidden="true" />}
-              disabled
-              aria-label={reissueLabel}
-            />
-          </Tooltip>
+          <TooltipIconButton
+            label={reissueLabel}
+            className={toolIconClass}
+            icon={<ReloadOutlined aria-hidden="true" />}
+            disabled
+          />
         ) : (
           <RumPermission resource="applications" action="Operate">
             <Popconfirm

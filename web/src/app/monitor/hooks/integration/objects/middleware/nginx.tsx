@@ -1,11 +1,6 @@
-export const useNginxConfig = () => {
-  return {
-    instance_type: 'nginx',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Nginx-Exporter': 'exporter',
-      Nginx: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useNginxConfig = basicObjectConfig('nginx', {
+  'Nginx-Exporter': 'exporter',
+  Nginx: 'middleware',
+});

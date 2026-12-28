@@ -1,12 +1,12 @@
 """Mixin for vendor-based model query in ViewSets."""
 
 from django.db.models import ProtectedError, Q
-from django.http import JsonResponse
 from rest_framework.decorators import action
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.module_scope import effective_module_privilege
+from apps.core.utils.web_utils import json_failure
 
 
 def protected_delete_response(
@@ -29,7 +29,7 @@ def protected_delete_response(
         message = message.format(count=count)
     except (KeyError, IndexError, ValueError):
         pass
-    return JsonResponse({"result": False, "message": message}, status=400)
+    return json_failure(message, status=400)
 
 
 class VendorModelMixin:
@@ -63,7 +63,7 @@ class VendorModelMixin:
         vendor_id = request.query_params.get("vendor")
         if not vendor_id:
             message = self.loader.get("error.vendor_required") if self.loader else "vendor parameter is required"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
 
         # 获取用户可见的 team 列表
         current_team = self._parse_current_team_cookie(request)

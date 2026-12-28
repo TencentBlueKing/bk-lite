@@ -4,6 +4,13 @@ LLM_CHUNK_CHARS = 8000
 LLM_CHUNK_OVERLAP = 400
 
 
+def _semantic_end(text, floor, end):
+    if end >= len(text):
+        return end
+    boundary = max(text.rfind(separator, floor, end) for separator in ("\n", "。", "."))
+    return boundary + 1 if boundary >= floor else end
+
+
 def split_text_for_llm(text, max_chars=LLM_CHUNK_CHARS, overlap_chars=LLM_CHUNK_OVERLAP):
     """Split long markdown/text into stable chunks without dropping the tail."""
     normalized = (text or "").strip()
@@ -17,17 +24,7 @@ def split_text_for_llm(text, max_chars=LLM_CHUNK_CHARS, overlap_chars=LLM_CHUNK_
     length = len(normalized)
     while start < length:
         hard_end = min(start + max_chars, length)
-        end = hard_end
-        if hard_end < length:
-            candidates = [
-                normalized.rfind("\n\n", start, hard_end),
-                normalized.rfind("\n", start, hard_end),
-                normalized.rfind("。", start, hard_end),
-                normalized.rfind(".", start, hard_end),
-            ]
-            boundary = max(candidates)
-            if boundary > start + max_chars // 2:
-                end = boundary + 1
+        end = _semantic_end(normalized, start + max_chars // 2 + 1, hard_end)
         chunk = normalized[start:end].strip()
         if chunk:
             chunks.append(chunk)
@@ -45,7 +42,7 @@ def split_text_by_estimated_tokens(
 ):
     """Split complete text into semantic chunks below an estimated token ceiling."""
 
-    from apps.opspilot.services.wiki.wiki_budget_service import estimate_tokens
+    from apps.opspilot.services.wiki.wiki_budget_service import estimate_tokens, token_prefix_end
 
     normalized = (text or "").strip()
     if not normalized:
@@ -59,32 +56,9 @@ def split_text_by_estimated_tokens(
     start = 0
     length = len(normalized)
     while start < length:
-        low = start + 1
-        high = length
-        best_end = low
-        while low <= high:
-            middle = (low + high) // 2
-            if estimate_tokens(normalized[start:middle]) <= max_tokens:
-                best_end = middle
-                low = middle + 1
-            else:
-                high = middle - 1
-
-        end = best_end
-        if end < length:
-            floor = start + max((end - start) // 2, 1)
-            candidates = [
-                normalized.rfind("\n\n", floor, end),
-                normalized.rfind("\n", floor, end),
-                normalized.rfind("。", floor, end),
-                normalized.rfind(".", floor, end),
-            ]
-            boundary = max(candidates)
-            if boundary >= floor:
-                candidate_end = boundary + 1
-                if estimate_tokens(normalized[start:candidate_end]) <= max_tokens:
-                    end = candidate_end
-
+        hard_end = token_prefix_end(normalized, start, max_tokens)
+        floor = start + max((hard_end - start) // 2, 1)
+        end = _semantic_end(normalized, floor, hard_end)
         chunk = normalized[start:end].strip()
         if chunk:
             chunks.append(chunk)

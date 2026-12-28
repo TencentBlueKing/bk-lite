@@ -5,7 +5,7 @@ import { Dayjs } from 'dayjs';
 import EChartsLineChart from './echarts-line-chart';
 import { ChartData, MetricItem } from '@/app/monitor/types';
 import { GuideItem, TrendLegendItem, MetricUnit } from '../types';
-import { TitleWithGuide, GuideTooltipStyles } from './guide-tooltip';
+import { PanelTitleContent, type GuideTooltipStyles } from '@/app/monitor/components/monitor-dashboard-widgets/guide-tooltip';
 import { tDashboardText, useDashboardText } from '../utils/content-i18n';
 
 export interface TrendChartPanelStyles extends GuideTooltipStyles {
@@ -15,7 +15,6 @@ export interface TrendChartPanelStyles extends GuideTooltipStyles {
   chartPanelHeader?: string;
   panelTitle?: string;
   chartHeaderTitle?: string;
-  panelTitleWithGuide?: string;
   panelSubTitle?: string;
   chartHeaderSubTitle?: string;
   chartLegend?: string;
@@ -88,11 +87,7 @@ export const TrendChartPanel = ({
       <div className={`${styles.panelHeader} ${styles.chartPanelHeader}`}>
         <div className={styles.panelHeading}>
           <h3 className={`${styles.panelTitle} ${styles.chartHeaderTitle}`}>
-            {guide ? (
-              <TitleWithGuide title={title} items={guide} className={styles.panelTitleWithGuide} styles={styles} />
-            ) : (
-              localizedTitle
-            )}
+            <PanelTitleContent title={title} plainTitle={localizedTitle} guide={guide} styles={styles} />
           </h3>
           {subtitle ? <div className={`${styles.panelSubTitle} ${styles.chartHeaderSubTitle}`}>{dt(subtitle)}</div> : null}
         </div>

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from typing import Any
 
 from django.core.cache import cache
@@ -10,11 +9,13 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.core.logger import node_logger as logger
+from apps.core.module_push_contract import EVENT_LIFECYCLE, build_ingest_payload, ingest_auth_kwargs
 from apps.core.utils.current_team_scope import build_request_push_actor_scope
+from apps.core.utils.projection import pick_attrs
 from apps.node_mgmt.constants.installer import InstallerConstants
 from apps.node_mgmt.models.installer import ControllerBulkAttempt, ControllerTaskNode
 from apps.node_mgmt.models.sidecar import Node, NodeOrganization
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, IngestEnvelope, PushTargetStatus, ingest_auth_kwargs
+from apps.node_mgmt.services.module_push_contract import PushTargetStatus
 from apps.rpc.cmdb import CMDB
 from apps.rpc.monitor import Monitor
 
@@ -295,11 +296,7 @@ class ModulePushService:
                 logger.warning("[ModulePush] unknown target=%s node_id=%s", target, node_id)
                 status = PushTargetStatus(state="skipped", error=f"unknown target: {target}", attempts=0)
 
-            push_status[target] = {
-                "state": status.state,
-                "error": status.error,
-                "attempts": status.attempts,
-            }
+            push_status[target] = pick_attrs(status, "state", "error", "attempts")
             results[target] = status
 
         node.push_status = push_status
@@ -371,36 +368,12 @@ class ModulePushService:
         org_ids = list(NodeOrganization.objects.filter(node=node).values_list("organization", flat=True))
         cloud_region = node.cloud_region
         raw: dict[str, Any] = {
-            "ip": node.ip,
-            "name": node.name,
-            "operating_system": node.operating_system,
+            **pick_attrs(node, "ip", "name", "operating_system"),
             "cloud_region_id": cloud_region.id if cloud_region else None,
             "cloud_region_name": cloud_region.name if cloud_region else "",
             "organization_ids": org_ids,
         }
-        link_ids: dict[str, Any] = {"node_id": str(node.id)}
-        cmdb_id = str(getattr(node, "cmdb_id", "") or "").strip()
-        monitor_id = str(getattr(node, "monitor_id", "") or "").strip()
-        if cmdb_id:
-            link_ids["cmdb_id"] = cmdb_id
-        if monitor_id:
-            link_ids["monitor_id"] = monitor_id
-        envelope = IngestEnvelope(
-            source_module="node_mgmt",
-            source_id=str(node.id),
-            event_type=EVENT_UPSERT,
-            occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            raw=raw,
-            link_ids=link_ids,
-        )
-        return {
-            "source_module": envelope.source_module,
-            "source_id": envelope.source_id,
-            "event_type": envelope.event_type,
-            "occurred_at": envelope.occurred_at,
-            "raw": envelope.raw,
-            "link_ids": envelope.link_ids,
-        }
+        return build_ingest_payload("node_mgmt", str(node.id), raw, cls._link_ids(node))
 
     @classmethod
     def _best_effort_sync_mutual_link_ids(
@@ -447,8 +420,8 @@ class ModulePushService:
                     status.error,
                 )
 
-    @classmethod
-    def _build_lifecycle_envelope(cls, node: Node) -> dict[str, Any]:
+    @staticmethod
+    def _link_ids(node: Node) -> dict[str, Any]:
         link_ids: dict[str, Any] = {"node_id": str(node.id)}
         cmdb_id = str(getattr(node, "cmdb_id", "") or "").strip()
         monitor_id = str(getattr(node, "monitor_id", "") or "").strip()
@@ -456,22 +429,11 @@ class ModulePushService:
             link_ids["cmdb_id"] = cmdb_id
         if monitor_id:
             link_ids["monitor_id"] = monitor_id
-        envelope = IngestEnvelope(
-            source_module="node_mgmt",
-            source_id=str(node.id),
-            event_type=EVENT_LIFECYCLE,
-            occurred_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-            raw={"action": "retire"},
-            link_ids=link_ids,
-        )
-        return {
-            "source_module": envelope.source_module,
-            "source_id": envelope.source_id,
-            "event_type": envelope.event_type,
-            "occurred_at": envelope.occurred_at,
-            "raw": envelope.raw,
-            "link_ids": envelope.link_ids,
-        }
+        return link_ids
+
+    @classmethod
+    def _build_lifecycle_envelope(cls, node: Node) -> dict[str, Any]:
+        return build_ingest_payload("node_mgmt", str(node.id), {"action": "retire"}, cls._link_ids(node), event_type=EVENT_LIFECYCLE)
 
     @classmethod
     def _push_with_retries(

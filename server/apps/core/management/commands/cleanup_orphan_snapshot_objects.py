@@ -1,33 +1,20 @@
-from django.core.management.base import BaseCommand
+from django.apps import apps
+from django.core.management.base import BaseCommand, CommandError
 from django.db import router
 from django.utils import timezone
-
-from apps.log.models.policy import AlertSnapshot
-from apps.monitor.models.monitor_policy import MonitorAlertMetricSnapshot
 
 
 class Command(BaseCommand):
     help = "清理 monitor/log 快照字段在 MinIO 中遗留的历史孤儿对象"
 
-    TARGETS = {
-        "monitor": {
-            "label": "monitor snapshot",
-            "model": MonitorAlertMetricSnapshot,
-            "field_name": "snapshots",
-        },
-        "log": {
-            "label": "log snapshot",
-            "model": AlertSnapshot,
-            "field_name": "snapshots",
-        },
-    }
+    TARGETS = {"monitor": "MonitorAlertMetricSnapshot", "log": "AlertSnapshot"}
 
     def add_arguments(self, parser):
         parser.add_argument(
             "--target",
-            choices=["monitor", "log", "all"],
+            choices=[*self.TARGETS, "all"],
             default="all",
-            help="选择要清理的快照类型，默认 all",
+            help="默认扫描所有已安装的快照模块，单模块删除须明确指定目标",
         )
         parser.add_argument(
             "--delete",
@@ -46,11 +33,20 @@ class Command(BaseCommand):
         should_delete = options["delete"]
         sample_limit = max(options["limit"], 0)
 
-        target_keys = list(self.TARGETS.keys()) if target == "all" else [target]
-        summaries = []
+        # 删除前先解析全部模型，避免缺少第二个模块时只执行了一半。
+        keys = self.TARGETS if target == "all" else [target]
+        targets = []
+        for key in keys:
+            if not apps.is_installed(f"apps.{key}"):
+                if should_delete or target != "all":
+                    raise CommandError(f"未安装 {key}，请用 --target 指定已安装的快照模块")
+                continue
+            targets.append({"label": f"{key} snapshot", "model": apps.get_model(key, self.TARGETS[key]), "field_name": "snapshots"})
+        if not targets:
+            raise CommandError("未安装监控或日志快照模块")
 
-        for target_key in target_keys:
-            config = self.TARGETS[target_key]
+        summaries = []
+        for config in targets:
             summary = self._scan_target(config, should_delete=should_delete, sample_limit=sample_limit)
             summaries.append(summary)
             self._print_summary(summary, should_delete=should_delete)

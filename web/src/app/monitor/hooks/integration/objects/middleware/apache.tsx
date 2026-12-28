@@ -1,11 +1,6 @@
-export const useApacheConfig = () => {
-  return {
-    instance_type: 'apache',
-    dashboardDisplay: [],
-    groupIds: {},
-    collectTypes: {
-      'Apache-Exporter': 'exporter',
-      Apache: 'middleware',
-    },
-  };
-};
+import { basicObjectConfig } from '../basicObjectConfig';
+
+export const useApacheConfig = basicObjectConfig('apache', {
+  'Apache-Exporter': 'exporter',
+  Apache: 'middleware',
+});

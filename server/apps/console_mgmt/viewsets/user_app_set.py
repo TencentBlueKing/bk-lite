@@ -8,6 +8,7 @@ from apps.console_mgmt.serializers.user_app_set import AppConfigItemSerializer
 from apps.core.utils.builtin_app_i18n import translate_builtin_app_display_name
 from apps.console_mgmt.i18n import console_message
 from apps.core.utils.loader import LanguageLoader
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.system_mgmt.models import App
 
 
@@ -20,50 +21,26 @@ class UserAppSetViewSet(viewsets.ModelViewSet):
 
     def list(self, request, *args, **kwargs):
         """禁用列表接口"""
-        return JsonResponse(
-            {
-                "result": False,
-                "message": console_message(request, "error.use_current_user_apps", "请使用 current_user_apps 接口获取用户应用配置"),
-            },
+        return json_failure(
+            console_message(request, "error.use_current_user_apps", "请使用 current_user_apps 接口获取用户应用配置"),
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
 
     def create(self, request, *args, **kwargs):
         """禁用创建接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用")},
+        return json_failure(
+            console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用"),
             status=status.HTTP_405_METHOD_NOT_ALLOWED,
         )
 
-    def retrieve(self, request, *args, **kwargs):
-        """禁用详情接口"""
-        return JsonResponse(
-            {
-                "result": False,
-                "message": console_message(request, "error.use_current_user_apps", "请使用 current_user_apps 接口获取用户应用配置"),
-            },
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
-
-    def update(self, request, *args, **kwargs):
-        """禁用完整更新接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
-
-    def partial_update(self, request, *args, **kwargs):
-        """禁用部分更新接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.use_configure_user_apps", "请使用 configure_user_apps 接口配置用户应用")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
-        )
+    # 保留标准路由及其 405，读写分别指向当前用户应用和配置入口。
+    retrieve = list
+    update = partial_update = create
 
     def destroy(self, request, *args, **kwargs):
         """禁用删除接口"""
-        return JsonResponse(
-            {"result": False, "message": console_message(request, "error.delete_user_apps_unsupported", "不支持删除用户应用配置")},
-            status=status.HTTP_405_METHOD_NOT_ALLOWED,
+        return json_failure(
+            console_message(request, "error.delete_user_apps_unsupported", "不支持删除用户应用配置"), status=status.HTTP_405_METHOD_NOT_ALLOWED
         )
 
     def get_queryset(self):
@@ -123,9 +100,9 @@ class UserAppSetViewSet(viewsets.ModelViewSet):
                                 translated_tag = loader.get(tag)
                                 translated_tags.append(translated_tag if translated_tag else tag)
                             app_config["tags"] = translated_tags
-            return JsonResponse({"result": True, "data": app_config_list})
+            return json_success(app_config_list)
 
-        return JsonResponse({"result": True, "data": []})
+        return json_success([])
 
     @action(methods=["post"], detail=False)
     def configure_user_apps(self, request):
@@ -135,18 +112,12 @@ class UserAppSetViewSet(viewsets.ModelViewSet):
         app_config_list = request.data.get("app_config_list")
 
         if app_config_list is None:
-            return JsonResponse(
-                {"result": False, "message": "app_config_list is required"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return json_failure("app_config_list is required", status=status.HTTP_400_BAD_REQUEST)
 
         # 结构校验：确保每个条目符合 AppConfigItem 契约
         item_serializer = AppConfigItemSerializer(data=app_config_list, many=True)
         if not item_serializer.is_valid():
-            return JsonResponse(
-                {"result": False, "message": item_serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return json_failure(item_serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
         # 使用 update_or_create 实现新增或更新（写入原始请求数据，序列化器仅用于校验）
         UserAppSet.objects.update_or_create(

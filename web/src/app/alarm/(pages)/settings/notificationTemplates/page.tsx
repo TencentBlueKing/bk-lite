@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, Modal, Space, Tag, Tooltip, message } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -69,10 +71,7 @@ export default function NotificationTemplatesPage() {
   };
 
   const columns = useMemo(() => [
-    {
-      title: t('settings.notificationTemplate.name'),
-      dataIndex: 'name',
-      key: 'name',
+    tableColumn('name', t('settings.notificationTemplate.name'), {
       width: 220,
       render: (name: string, row: NotificationTemplateItem) => (
         <Space size={6}>
@@ -80,7 +79,7 @@ export default function NotificationTemplatesPage() {
           {row.scope === 'alert_operation' && <Tag color="blue">{t('settings.notificationTemplate.builtin')}</Tag>}
         </Space>
       ),
-    },
+    }),
     {
       title: t('settings.notificationTemplate.channels'),
       key: 'channels',
@@ -95,60 +94,47 @@ export default function NotificationTemplatesPage() {
         </Space>
       ),
     },
-    {
-      title: t('settings.notificationTemplate.scope'),
-      dataIndex: 'scope',
-      key: 'scope',
+    tableColumn('scope', t('settings.notificationTemplate.scope'), {
       width: 140,
       render: (scope: string) => scope === 'alert_operation'
         ? t('settings.notificationTemplate.alertOperation')
         : scope === 'single_alert'
           ? t('settings.notificationTemplate.singleAlert')
           : t('settings.notificationTemplate.alertSummary'),
-    },
-    {
-      title: t('settings.notificationTemplate.usage'),
-      dataIndex: 'assignment_count',
-      key: 'assignment_count',
+    }),
+    tableColumn('assignment_count', t('settings.notificationTemplate.usage'), {
       width: 160,
       render: (count: number, row: NotificationTemplateItem) => row.scope === 'alert_operation'
         ? <Tag color="processing">{t('settings.notificationTemplate.systemEffective')}</Tag>
         : count > 0
           ? <Tag color="processing">{t('settings.notificationTemplate.boundAssignments', undefined, { count })}</Tag>
           : <Tag>{t('settings.notificationTemplate.unused')}</Tag>,
-    },
-    {
-      title: t('settings.notificationTemplate.updatedAt'),
-      dataIndex: 'updated_at',
-      key: 'updated_at',
+    }),
+    tableColumn('updated_at', t('settings.notificationTemplate.updatedAt'), {
       width: 180,
       render: (value: string) => convertToLocalizedTime(value, 'YYYY-MM-DD HH:mm:ss'),
-    },
+    }),
     {
       title: t('settings.assignActions'),
       key: 'actions',
       width: 240,
       render: (_: unknown, row: NotificationTemplateItem) => (
         <Space>
-          {row.scope !== 'alert_operation' && <PermissionWrapper requiredPermissions={['View']}>
-            <Button
-              type="link"
-              size="small"
-              onClick={() => router.push('/alarm/settings/alertAssign')}
-            >
-              {t('settings.notificationTemplate.goToAssignment')}
-            </Button>
-          </PermissionWrapper>}
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button
-              type="link"
-              size="small"
-              disabled={row.is_global || (row.is_builtin && row.scope !== 'alert_operation')}
-              onClick={() => router.push(`/alarm/settings/notificationTemplates/${row.id}`)}
-            >
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          {row.scope !== 'alert_operation' && <PermissionButton permission="View"
+            type="link"
+            size="small"
+            onClick={() => router.push('/alarm/settings/alertAssign')}
+          >
+            {t('settings.notificationTemplate.goToAssignment')}
+          </PermissionButton>}
+          <PermissionButton permission="Edit"
+            type="link"
+            size="small"
+            disabled={row.is_global || (row.is_builtin && row.scope !== 'alert_operation')}
+            onClick={() => router.push(`/alarm/settings/notificationTemplates/${row.id}`)}
+          >
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Tooltip title={row.is_builtin
               ? t('settings.notificationTemplate.builtinCannotDelete')
@@ -192,15 +178,13 @@ export default function NotificationTemplatesPage() {
             onSearch: (value) => void load(1, pagination.pageSize, value),
           }}
           actions={(
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button
-                type="primary"
-                icon={<PlusOutlined />}
-                onClick={() => router.push('/alarm/settings/notificationTemplates/new')}
-              >
-                {t('common.new')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Add"
+              type="primary"
+              icon={<PlusOutlined />}
+              onClick={() => router.push('/alarm/settings/notificationTemplates/new')}
+            >
+              {t('common.new')}
+            </PermissionButton>
           )}
         />
         <div className="min-h-0 flex-1 overflow-hidden">

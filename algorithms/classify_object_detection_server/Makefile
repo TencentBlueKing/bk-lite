@@ -18,4 +18,4 @@ serving:
 	uv run python -m bentoml serve classify_object_detection_server.serving.service:MLService --reload
 
 release:
-	docker build -t bklite/classify_object_detection_server:latest -f ./support-files/release/Dockerfile . --push
+	docker build --build-context training_runtime=../training_runtime -t bklite/classify_object_detection_server:latest -f ./support-files/release/Dockerfile . --push

@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useMemo } from 'react';
 import { useTranslation } from '@/utils/i18n';
 import { Button, Tag, Popconfirm } from 'antd';
@@ -271,16 +272,8 @@ const useSubConfigColumns = ({ nodeData, edit }: SubConfigHookParams) => {
 const useConfigModalColumns = () => {
   const { t } = useTranslation();
   return [
-    {
-      title: t('node-manager.cloudregion.Configuration.variable'),
-      dataIndex: 'name',
-      key: 'name',
-    },
-    {
-      title: t('node-manager.cloudregion.Configuration.description'),
-      dataIndex: 'description',
-      key: 'description',
-    },
+    tableColumn('name', t('node-manager.cloudregion.Configuration.variable')),
+    tableColumn('description', t('node-manager.cloudregion.Configuration.description')),
   ];
 };
 

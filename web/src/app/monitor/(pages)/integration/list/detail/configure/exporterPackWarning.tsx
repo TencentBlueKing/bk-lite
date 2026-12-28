@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useClientData } from '@/context/client';
@@ -39,36 +40,27 @@ const ExporterPackWarning: React.FC<ExporterPackWarningProps> = ({
   const [loading, setLoading] = useState(true);
   const [pack, setPack] = useState<CollectorPackStatus | null>(null);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!pluginId) {
       setPack(null);
       setLoading(false);
       return;
     }
 
-    let cancelled = false;
     setLoading(true);
     getCollectorPackStatus(pluginId)
-      .then((data) => {
-        if (!cancelled) {
-          setPack(data);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPack({
-            applicable: false,
-            status: 'unknown',
-            collector: '',
-          });
-          setLoading(false);
-        }
-      });
-
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((data) => {
+        setPack(data);
+        setLoading(false);
+      }))
+      .catch(guard(() => {
+        setPack({
+          applicable: false,
+          status: 'unknown',
+          collector: '',
+        });
+        setLoading(false);
+      }));
   }, [pluginId, getCollectorPackStatus]);
 
   if (

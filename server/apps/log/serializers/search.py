@@ -4,6 +4,24 @@ from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.utils.locale_text import serializer_text
 
 
+def _log_groups():
+    return serializers.ListField(
+        child=serializers.CharField(),
+        required=True,
+        allow_empty=False,
+        error_messages={"required": "缺少日志分组", "empty": "缺少日志分组"},
+    )
+
+
+def _log_field(name, **options):
+    return serializers.RegexField(
+        regex=r"^[A-Za-z_@][A-Za-z0-9_.@/-]*$",
+        max_length=200,
+        error_messages={"invalid": f"{name} 参数格式非法"},
+        **options,
+    )
+
+
 class QueryTimeWindowSerializer(serializers.Serializer):
     def validate(self, attrs):
         attrs = super().validate(attrs)
@@ -20,11 +38,7 @@ class QueryTimeWindowSerializer(serializers.Serializer):
 
 
 class LogFieldValuesSerializer(QueryTimeWindowSerializer):
-    filed = serializers.RegexField(
-        regex=r"^[A-Za-z_@][A-Za-z0-9_.@/-]*$",
-        max_length=200,
-        error_messages={"invalid": "filed 参数格式非法"},
-    )
+    filed = _log_field("filed")
     start_time = serializers.CharField(required=False, allow_blank=True, default="")
     end_time = serializers.CharField(required=False, allow_blank=True, default="")
     limit = serializers.IntegerField(
@@ -43,38 +57,21 @@ class LogSearchSerializer(QueryTimeWindowSerializer):
         max_value=VictoriaLogsConstants.QUERY_LIMIT_MAX,
         default=10,
     )
-    log_groups = serializers.ListField(
-        child=serializers.CharField(),
-        required=True,
-        allow_empty=False,
-        error_messages={"required": "缺少日志分组", "empty": "缺少日志分组"},
-    )
+    log_groups = _log_groups()
 
 
 class LogHitsSerializer(QueryTimeWindowSerializer):
     query = serializers.CharField(required=True, allow_blank=False)
     start_time = serializers.CharField(required=False, allow_blank=True, default="")
     end_time = serializers.CharField(required=False, allow_blank=True, default="")
-    field = serializers.RegexField(
-        regex=r"^[A-Za-z_@][A-Za-z0-9_.@/-]*$",
-        max_length=200,
-        required=False,
-        allow_blank=True,
-        default="",
-        error_messages={"invalid": "field 参数格式非法"},
-    )
+    field = _log_field("field", required=False, allow_blank=True, default="")
     fields_limit = serializers.IntegerField(
         min_value=1,
         max_value=VictoriaLogsConstants.HITS_FIELDS_LIMIT_MAX,
         default=5,
     )
     step = serializers.CharField(required=False, allow_blank=True, default="5m")
-    log_groups = serializers.ListField(
-        child=serializers.CharField(),
-        required=True,
-        allow_empty=False,
-        error_messages={"required": "缺少日志分组", "empty": "缺少日志分组"},
-    )
+    log_groups = _log_groups()
 
 
 class LogTopStatsSerializer(QueryTimeWindowSerializer):
@@ -83,18 +80,9 @@ class LogTopStatsSerializer(QueryTimeWindowSerializer):
     query = serializers.CharField(required=False, allow_blank=True, default="*")
     start_time = serializers.CharField(required=False, allow_blank=True, default="")
     end_time = serializers.CharField(required=False, allow_blank=True, default="")
-    attr = serializers.RegexField(
-        regex=r"^[A-Za-z_@][A-Za-z0-9_.@/-]*$",
-        max_length=200,
-        error_messages={"invalid": "attr 参数格式非法"},
-    )
+    attr = _log_field("attr")
     top_num = serializers.IntegerField(min_value=1, max_value=100, default=5)
-    log_groups = serializers.ListField(
-        child=serializers.CharField(),
-        required=True,
-        allow_empty=False,
-        error_messages={"required": "缺少日志分组", "empty": "缺少日志分组"},
-    )
+    log_groups = _log_groups()
 
     def validate(self, attrs):
         attrs = super().validate(attrs)

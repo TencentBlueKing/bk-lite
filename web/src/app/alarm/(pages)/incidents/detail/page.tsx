@@ -1,6 +1,9 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import AlarmStatusText from '@/app/alarm/components/alarm-status-text';
 import EventLevelTag from '@/app/alarm/components/event-level-tag';
 import Icon from '@/components/icon';
@@ -22,7 +25,7 @@ import { useTranslation } from '@/utils/i18n';
 import { useSearchParams } from 'next/navigation';
 import { useIncidentsApi } from '@/app/alarm/api/incidents';
 import { collectSelectedAlertIds } from '@/app/alarm/utils/incidentAlertRelations';
-import { message, Spin, Modal, Timeline, Empty, Skeleton } from 'antd';
+import { message, Spin, Timeline, Empty, Skeleton } from 'antd';
 import ToolbarSplitShell from '@/components/toolbar-split-shell';
 import { IncidentTableDataItem } from '@/app/alarm/types/incidents';
 import { useStateMap } from '@/app/alarm/constants/alarm';
@@ -169,15 +172,8 @@ const IncidentDetail: React.FC = () => {
     };
   }, [rowDetailId]);
 
-  const fetchIncidentDetail = async () => {
-    setLoadingDetail(true);
-    try {
-      const res = await getIncidentDetail(rowDetailId);
-      setIncidentDetail(res);
-    } finally {
-      setLoadingDetail(false);
-    }
-  };
+  const fetchIncidentDetail = () =>
+    runWithLoading(setLoadingDetail, () => getIncidentDetail(rowDetailId), (res) => setIncidentDetail(res));
 
   const fetchAlarmList = async (
     titleSearch?: string,
@@ -207,22 +203,19 @@ const IncidentDetail: React.FC = () => {
   const impactRequestKey = `${rowDetailId}|${tableData.length}|${impactSeedKey}|${topologyRefresh}`;
   const impactReady = viewType === 'topology' && impactResultKey === impactRequestKey;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (viewType !== 'topology' || !rowDetailId || tableData.length === 0) {
       setImpactLoading(false);
       return undefined;
     }
-    let cancelled = false;
     const requestKey = impactRequestKey;
     setImpactLoading(true);
     getImpactTopology(rowDetailId, impactSeedKey ? impactSeedKey.split('\n') : [])
-      .then((data: ImpactTopologyPayload) => {
-        if (cancelled) return;
+      .then(guard((data: ImpactTopologyPayload) => {
         setImpactPayload(data);
         setImpactResultKey(requestKey);
-      })
-      .catch(() => {
-        if (cancelled) return;
+      }))
+      .catch(guard(() => {
         setImpactPayload({
           relation_status: 'unavailable',
           message: t('incidents.impactUnavailable', '配置关系暂时查不到'),
@@ -231,13 +224,8 @@ const IncidentDetail: React.FC = () => {
           links: [],
         });
         setImpactResultKey(requestKey);
-      })
-      .finally(() => {
-        if (!cancelled) setImpactLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      }))
+      .finally(guard(() => { setImpactLoading(false); }));
   }, [viewType, impactRequestKey]);
 
   const userOptions = useMemo(() => userList.map((u: UserItem) => ({
@@ -380,13 +368,10 @@ const IncidentDetail: React.FC = () => {
   }, []);
 
   const handleUnlink = (keys?: React.Key[]) => {
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('alarmCommon.unlinkAlert'),
       content: `${t('common.confirm')}${t('alarmCommon.unlinkAlert')}`,
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: { danger: true },
-      centered: true,
       onOk: async () => {
         const isRow = !!keys;
         if (isRow) setRowUnlinkKey(keys![0]);

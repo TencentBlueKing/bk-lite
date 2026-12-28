@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Pagination, Spin } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
 import useViewApi from '@/app/monitor/api/view';
@@ -67,7 +68,7 @@ export function FlowConversationTable({
     [instanceType, protocol],
   );
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!dashboard.isDashboardMode || !instanceType || !dashboard.idValues.length) {
       setRows([]);
       setCount(0);
@@ -75,7 +76,6 @@ export function FlowConversationTable({
       return;
     }
 
-    let active = true;
     setLoading(true);
 
     const load = async () => {
@@ -96,7 +96,7 @@ export function FlowConversationTable({
         page_size: pageSize,
       }).catch(() => null) as FlowConversationPage | null;
 
-      if (!active) return;
+      if (!isCurrent()) return;
       const nextCount = Number(result?.count) || 0;
       setRows(mapConversationPageItems(result?.items));
       setCount(nextCount);
@@ -106,10 +106,6 @@ export function FlowConversationTable({
     };
 
     void load();
-
-    return () => {
-      active = false;
-    };
   }, [
     conversationQuery,
     dashboard.currentInstanceInterval,

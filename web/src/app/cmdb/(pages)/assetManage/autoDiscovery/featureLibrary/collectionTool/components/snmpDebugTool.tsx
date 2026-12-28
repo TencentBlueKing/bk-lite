@@ -1,9 +1,11 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { TargetFields, maskedFieldHandlers } from './debugToolCommon';
 import React, { useState, useEffect } from 'react';
-import { Form, Input, Select, InputNumber, Button, Space } from 'antd';
+import { Form, Input, Select, Space } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
-import PermissionWrapper from '@/components/permission';
 import type {
   SnmpCredential,
   CollectToolPrefillResponse,
@@ -12,10 +14,6 @@ import { SNMP_INTEGRITY_OPTIONS, SNMP_PRIVACY_OPTIONS } from '@/app/cmdb/constan
 import { useCollectTool } from '../hooks/useCollectTool';
 import ResultPanel from './resultPanel';
 import OidModal from './oidModal';
-
-const MASKED = '••••••';
-const IPV4_REG =
-  /^((2[0-4]\d|25[0-5]|[01]?\d\d?)\.){3}(2[0-4]\d|25[0-5]|[01]?\d\d?)$/;
 
 interface SnmpToolProps {
   accessPointOptions: Array<{ value: string; label: string }>;
@@ -122,20 +120,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
 
   const isRunning = execStatus === 'running' || execStatus === 'submitting';
 
-  const clearMaskedFieldOnFocus =
-    (fieldName: string) => (e: React.FocusEvent<HTMLInputElement>) => {
-      if (e.target.value === MASKED) {
-        form.setFieldValue(fieldName, '');
-      }
-    };
-
-  const restoreMaskedFieldOnBlur =
-    (fieldName: string) => (e: React.FocusEvent<HTMLInputElement>) => {
-      const value = e.target.value;
-      if (prefill && (!value || value.trim() === '')) {
-        form.setFieldValue(fieldName, MASKED);
-      }
-    };
+  const maskedField = maskedFieldHandlers(form, Boolean(prefill));
 
   return (
     <div className="flex h-full min-h-0 gap-4">
@@ -154,52 +139,13 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               privacy: 'aes',
             }}
           >
-            <Form.Item
-              label={t('CollectTool.targetIp')}
-              name="target"
-              rules={[
-                { required: true, message: t('CollectTool.required') },
-                {
-                  validator: (_, value: string) => {
-                    if (!value || IPV4_REG.test(value.trim())) {
-                      return Promise.resolve();
-                    }
-                    return Promise.reject(
-                      new Error(
-                        t('common.inputMsg') + t('CollectTool.targetIp'),
-                      ),
-                    );
-                  },
-                },
-              ]}
-            >
-              <Input placeholder="10.0.0.1" autoComplete="off-target" />
-            </Form.Item>
+            <TargetFields
+              accessPointOptions={accessPointOptions}
+              portName="snmp_port"
+              portLabel="CollectTool.snmpPort"
+            />
 
-            <Form.Item
-              label={t('CollectTool.snmpPort')}
-              name="snmp_port"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
-              <InputNumber min={1} max={65535} className="w-full" />
-            </Form.Item>
-
-            <Form.Item
-              label={t('CollectTool.accessPoint')}
-              name="access_point_id"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
-              <Select
-                placeholder={t('CollectTool.selectAccessPoint')}
-                options={accessPointOptions}
-              />
-            </Form.Item>
-
-            <Form.Item
-              label={t('Collection.SNMPTask.version')}
-              name="version"
-              rules={[{ required: true, message: t('CollectTool.required') }]}
-            >
+            <Form.Item label={t('Collection.SNMPTask.version')} name="version" rules={required(t('CollectTool.required'))}>
               <Select
                 options={[
                   { value: 'v2', label: 'V2' },
@@ -225,13 +171,12 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
               <Form.Item
                 label={t('Collection.SNMPTask.communityString')}
                 name="community"
-                rules={[{ required: true, message: t('CollectTool.required') }]}
+                rules={required(t('CollectTool.required'))}
               >
                 <Input.Password
                   visibilityToggle
                   autoComplete="off-community"
-                  onFocus={clearMaskedFieldOnFocus('community')}
-                  onBlur={restoreMaskedFieldOnBlur('community')}
+                  {...maskedField('community')}
                 />
               </Form.Item>
             )}
@@ -241,9 +186,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.userName')}
                   name="username"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Input autoComplete="off-username" />
                 </Form.Item>
@@ -251,9 +194,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.securityLevel')}
                   name="level"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Select
                     options={[
@@ -267,9 +208,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.hashAlgorithm')}
                   name="integrity"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Select options={[...SNMP_INTEGRITY_OPTIONS]} />
                 </Form.Item>
@@ -277,15 +216,12 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                 <Form.Item
                   label={t('Collection.SNMPTask.authPassword')}
                   name="authkey"
-                  rules={[
-                    { required: true, message: t('CollectTool.required') },
-                  ]}
+                  rules={required(t('CollectTool.required'))}
                 >
                   <Input.Password
                     visibilityToggle
                     autoComplete="off-authkey"
-                    onFocus={clearMaskedFieldOnFocus('authkey')}
-                    onBlur={restoreMaskedFieldOnBlur('authkey')}
+                    {...maskedField('authkey')}
                   />
                 </Form.Item>
 
@@ -294,9 +230,7 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                     <Form.Item
                       label={t('Collection.SNMPTask.encryptAlgorithm')}
                       name="privacy"
-                      rules={[
-                        { required: true, message: t('CollectTool.required') },
-                      ]}
+                      rules={required(t('CollectTool.required'))}
                     >
                       <Select options={[...SNMP_PRIVACY_OPTIONS]} />
                     </Form.Item>
@@ -304,15 +238,12 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
                     <Form.Item
                       label={t('Collection.SNMPTask.encryptKey')}
                       name="privkey"
-                      rules={[
-                        { required: true, message: t('CollectTool.required') },
-                      ]}
+                      rules={required(t('CollectTool.required'))}
                     >
                       <Input.Password
                         visibilityToggle
                         autoComplete="off-privkey"
-                        onFocus={clearMaskedFieldOnFocus('privkey')}
-                        onBlur={restoreMaskedFieldOnBlur('privkey')}
+                        {...maskedField('privkey')}
                       />
                     </Form.Item>
                   </>
@@ -324,34 +255,28 @@ const SnmpTool: React.FC<SnmpToolProps> = ({
 
         <div className="shrink-0 pt-3">
           <Space>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                type="primary"
-                loading={activeAction === 'test_connection' && isRunning}
-                disabled={isRunning && activeAction !== 'test_connection'}
-                onClick={() => handleAction('test_connection')}
-              >
-                {t('CollectTool.testConnection')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'get_oid' && isRunning}
-                disabled={isRunning && activeAction !== 'get_oid'}
-                onClick={handleOpenOidModal}
-              >
-                {t('CollectTool.getOidData')}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Execute']}>
-              <Button
-                loading={activeAction === 'raw_collect' && isRunning}
-                disabled={isRunning && activeAction !== 'raw_collect'}
-                onClick={() => handleAction('raw_collect')}
-              >
-                {t('CollectTool.getRawData')}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="Execute"
+              type="primary"
+              loading={activeAction === 'test_connection' && isRunning}
+              disabled={isRunning && activeAction !== 'test_connection'}
+              onClick={() => handleAction('test_connection')}
+            >
+              {t('CollectTool.testConnection')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'get_oid' && isRunning}
+              disabled={isRunning && activeAction !== 'get_oid'}
+              onClick={handleOpenOidModal}
+            >
+              {t('CollectTool.getOidData')}
+            </PermissionButton>
+            <PermissionButton permission="Execute"
+              loading={activeAction === 'raw_collect' && isRunning}
+              disabled={isRunning && activeAction !== 'raw_collect'}
+              onClick={() => handleAction('raw_collect')}
+            >
+              {t('CollectTool.getRawData')}
+            </PermissionButton>
           </Space>
         </div>
       </div>

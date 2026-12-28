@@ -5,6 +5,7 @@ from datetime import datetime
 
 from apps.apm.models import ApmEvent
 from apps.apm.services.deliveries import DjangoNotificationDeliveryService
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 
 
@@ -45,16 +46,9 @@ class DjangoApmEventReader:
             "id": event.id,
             "event_id": event.event_id,
             "external_id": event.alert.external_id,
-            "title": event.title,
-            "description": event.description,
-            "severity": event.severity,
-            "action": event.action,
+            **pick_attrs(event, "title", "description", "severity", "action"),
             "status": event.alert.status,
-            "service": event.service,
-            "item": event.item,
-            "value": event.value,
-            "resource_id": event.resource_id,
-            "resource_name": event.resource_name,
+            **pick_attrs(event, "service", "item", "value", "resource_id", "resource_name"),
             "start_time": event.alert.started_at,
             "end_time": event.ended_at,
             "received_at": event.occurred_at,

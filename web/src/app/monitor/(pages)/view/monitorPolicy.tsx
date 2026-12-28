@@ -1,4 +1,6 @@
 'use client';
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState, useRef } from 'react';
 import { Button, Select, Tag, message } from 'antd';
 import { useRouter } from 'next/navigation';
@@ -50,11 +52,7 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
   const [metricCatalog, setMetricCatalog] = useState<PolicyMetricCatalogItem[]>(
     []
   );
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   const [membership, setMembership] = useState<{
     state: string | null;
     group_id: number | null;
@@ -68,9 +66,7 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
 
   const columns: ColumnItem[] = [
     {
-      title: t('common.name'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('common.name')),
       ellipsis: true,
       render: (_, record) => {
         const name = String(record.name || '--');
@@ -92,9 +88,7 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
       }
     },
     {
-      title: t('monitor.events.enableStatus'),
-      dataIndex: 'enable',
-      key: 'enable',
+      ...tableColumn('enable', t('monitor.events.enableStatus')),
       width: 120,
       ellipsis: true,
       render: (_, { enable }) => {
@@ -109,23 +103,17 @@ const MonitorPolicy: React.FC<ViewModalProps> = ({
       }
     },
     {
-      title: t('monitor.events.policyMetric'),
-      dataIndex: 'query_condition',
-      key: 'query_condition',
+      ...tableColumn('query_condition', t('monitor.events.policyMetric')),
       render: (_, record) => (
         <>{resolvePolicyMetricDisplayName(record, metricCatalog) || '--'}</>
       )
     },
     {
-      title: t('monitor.events.alertName'),
-      dataIndex: 'alert_name',
-      key: 'alert_name',
+      ...tableColumn('alert_name', t('monitor.events.alertName')),
       render: (_, { alert_name }) => <>{alert_name || '--'}</>
     },
     {
-      title: t('monitor.events.executionTime'),
-      dataIndex: 'last_run_time',
-      key: 'last_run_time',
+      ...tableColumn('last_run_time', t('monitor.events.executionTime')),
       width: 170,
       render: (_, { last_run_time }) => (
         <>{last_run_time ? convertToLocalizedTime(last_run_time) : '--'}</>

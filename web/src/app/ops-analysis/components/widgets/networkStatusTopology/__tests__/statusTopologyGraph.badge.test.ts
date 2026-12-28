@@ -9,7 +9,7 @@ vi.mock('@antv/x6', () => ({
   },
 }));
 
-vi.mock('@/app/cmdb/utils/common', () => ({
+vi.mock('@/components/model-icons/catalog', () => ({
   getIconUrl: () => '',
 }));
 

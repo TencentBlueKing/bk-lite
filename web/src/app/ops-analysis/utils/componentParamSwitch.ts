@@ -137,6 +137,16 @@ export const reconcileComponentSwitchResult = (
 const isSwitchScalar = (value: unknown): value is string | number =>
   typeof value === 'string' || typeof value === 'number';
 
+export const readSavedSwitchValue = (
+  raw: unknown,
+  multiple: boolean,
+): ComponentSwitchRuntimeValue | undefined => {
+  if (isSwitchScalar(raw)) return multiple ? [raw] : raw;
+  if (!multiple || !Array.isArray(raw)) return undefined;
+  const items = raw.filter(isSwitchScalar);
+  return items.length > 0 && items.length === raw.length ? items : undefined;
+};
+
 /** 组件内切换的当前选择。多选必须整组都在选项里，否则整组清空。 */
 export const reconcileComponentSwitchSelection = (
   value: ParamItem['value'] | undefined,

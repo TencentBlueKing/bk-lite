@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { parseMonitorBindConflict } from '@/app/module-link/monitorBindConflict';
 import { HandledRequestError } from '@/utils/request';
 import {
   canSyncMonitor,
@@ -19,7 +20,6 @@ import {
   resolveBatchPushSummaryLevel,
   pickBatchPushCounts,
   isMonitorSold,
-  parseMonitorBindConflict,
   isSystemLinkAttr,
   resolveListDisplayFieldKeys,
   buildExternalIdLines,

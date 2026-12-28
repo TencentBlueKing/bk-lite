@@ -7,6 +7,7 @@ from rest_framework import status
 from rest_framework.exceptions import APIException, PermissionDenied, ValidationError
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.team_utils import get_current_team
 from apps.operation_analysis.models.models import Dashboard
 from apps.operation_analysis.models.subscription_models import DashboardReportExecution, DashboardReportSubscription
@@ -420,14 +421,10 @@ class DashboardSubscriptionService:
 
     @classmethod
     def _schedule_values_from_instance(cls, subscription: DashboardReportSubscription) -> dict:
-        return {
-            "schedule_type": subscription.schedule_type,
-            "schedule_hour": subscription.schedule_hour,
-            "schedule_minute": subscription.schedule_minute,
-            "schedule_weekday": subscription.schedule_weekday,
-            "schedule_day_of_month": subscription.schedule_day_of_month,
-            "timezone": subscription.timezone,
-        }
+        return pick_attrs(
+            subscription, "schedule_type", "schedule_hour", "schedule_minute", "schedule_weekday", "schedule_day_of_month",
+            "timezone",
+        )
 
     @classmethod
     def _merge_schedule_values(

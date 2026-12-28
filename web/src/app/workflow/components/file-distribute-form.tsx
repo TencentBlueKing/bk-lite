@@ -4,7 +4,8 @@ import { CloseOutlined, InboxOutlined } from '@ant-design/icons';
 import { Form, Input, InputNumber, Radio, Upload, message } from 'antd';
 import { useEffect, useMemo, type ReactNode } from 'react';
 
-import useJobApi from '@/app/job/api';
+import useApiClient from '@/utils/request';
+import { uploadJobFile } from '@/app/module-link/jobTemplates';
 import { useTranslation } from '@/utils/i18n';
 import type { DataReferenceOption } from '../lib/data-references';
 import type { JsonSchema, NodeTarget } from '../lib/types';
@@ -60,7 +61,7 @@ export function FileDistributeForm({
   onNodeTitleChange?: (value: string) => void;
 }) {
   const { t } = useTranslation();
-  const { uploadDistributionFile } = useJobApi();
+  const { post } = useApiClient();
   const targetIds = fixedTargetIds(value.targets);
   const { records, mergeRecords } = useResolvedTargets(targetIds);
   const files = useMemo(() => normalizeFiles(value.files), [value.files]);
@@ -134,7 +135,7 @@ export function FileDistributeForm({
                   return Upload.LIST_IGNORE;
                 }
                 try {
-                  const uploaded = await uploadDistributionFile(file);
+                  const uploaded = await uploadJobFile(post, file);
                   const fileKey = String(uploaded.file_key || '').trim();
                   const name = String(uploaded.original_name || file.name || '').trim();
                   if (!fileKey || !name) {

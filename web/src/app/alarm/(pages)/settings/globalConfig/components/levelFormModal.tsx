@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import {
   DEFAULT_LEVEL_COLORS,
@@ -163,12 +164,7 @@ export default function LevelFormModal({
           name="level_display_name"
           label={t('settings.globalConfig.levelName')}
           className="mb-6"
-          rules={[
-            {
-              required: true,
-              message: t('common.inputTip') + t('settings.globalConfig.levelName'),
-            },
-          ]}
+          rules={required(t('common.inputTip') + t('settings.globalConfig.levelName'))}
         >
           <Input maxLength={32} />
         </Form.Item>
@@ -192,16 +188,7 @@ export default function LevelFormModal({
             );
           }}
         </Form.Item>
-        <Form.Item
-          name="color"
-          rules={[
-            {
-              required: true,
-              message: t('common.selectTip') + t('settings.globalConfig.levelColor'),
-            },
-          ]}
-          hidden
-        >
+        <Form.Item name="color" rules={required(t('common.selectTip') + t('settings.globalConfig.levelColor'))} hidden>
           <Input />
         </Form.Item>
         <Form.Item
@@ -257,16 +244,7 @@ export default function LevelFormModal({
           required
           className="mb-0 align-top"
         >
-          <Form.Item
-            name="icon"
-            rules={[
-              {
-                required: true,
-                message: t('settings.globalConfig.iconRequired'),
-              },
-            ]}
-            noStyle
-          >
+          <Form.Item name="icon" rules={required(t('settings.globalConfig.iconRequired'))} noStyle>
             <input type="hidden" />
           </Form.Item>
           <div className="w-full">

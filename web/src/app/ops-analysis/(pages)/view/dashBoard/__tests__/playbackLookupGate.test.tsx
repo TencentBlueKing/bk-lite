@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DashboardRenderOpsAnalysisProvider, useOpsAnalysis } from '@/app/ops-analysis/context/common';
@@ -240,4 +240,37 @@ describe('仪表盘轮播缓存命中离开加载门', () => {
     expect(testState.dataSourceRequests.some((url) => url.includes('10'))).toBe(true);
     expect(testState.detailRequests.some((url) => url.includes('/dashboard/'))).toBe(false);
   });
+});
+
+it.each([false, true])('切换仪表盘后丢弃迟到的详情，不再为旧画布加载数据源 (playbackMode=%s)', async (playbackMode) => {
+  let resolveFirst!: (value: unknown) => void;
+  const first = new Promise((resolve) => { resolveFirst = resolve; });
+  const detail = vi.fn<(id: string | number, signal?: AbortSignal) => Promise<unknown>>(
+    async (id) => String(id) === '7' ? first : { view_sets: [widget('current', 10)] },
+  );
+  const page = (canvasId: number) => (
+    <DashboardRenderOpsAnalysisProvider selectedGroupId={1}>
+      <LookupProbe />
+      <Dashboard
+        selectedDashboard={dashboardItem(canvasId)}
+        getDashboardDetailOverride={detail}
+        playbackMode={playbackMode}
+      />
+    </DashboardRenderOpsAnalysisProvider>
+  );
+
+  const view = render(page(7));
+  await waitFor(() => expect(detail).toHaveBeenCalledTimes(1));
+  view.rerender(page(8));
+  await waitFor(() => expect(screen.getByTestId('canvas-lookup-status').textContent).toBe('success'));
+  expect(detail.mock.calls[0][1]?.aborted).toBe(true);
+  await waitFor(() => expect(view.container.querySelector('.grid-stack')).toBeTruthy());
+
+  await act(async () => {
+    resolveFirst({ view_sets: [widget('stale', 9)] });
+    await first;
+  });
+  expect(detail).toHaveBeenCalledTimes(2);
+  expect(testState.dataSourceRequests.some((url) => url.includes('10'))).toBe(true);
+  expect(testState.dataSourceRequests.some((url) => url.includes('ids=9'))).toBe(false);
 });

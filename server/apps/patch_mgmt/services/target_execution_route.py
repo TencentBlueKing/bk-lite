@@ -7,10 +7,8 @@
 from dataclasses import dataclass
 from typing import Any, Optional
 
-from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
-from apps.node_mgmt.models import CloudRegion
-from apps.node_mgmt.services.cloudregion import RegionService
-from apps.node_mgmt.services.windows_remote_bootstrap import AnsibleExecutorResolver
+from django.apps import apps
+
 from apps.patch_mgmt.constants import OSType, PatchTargetSource
 
 
@@ -32,6 +30,11 @@ class TargetExecutionRoute:
     port: Optional[int]
 
 
+def require_node_management() -> None:
+    if not apps.is_installed("apps.node_mgmt"):
+        raise TargetExecutorUnavailable("补丁目标执行需要安装节点管理模块")
+
+
 def _target_value(target: Any, field: str, default=None):
     if isinstance(target, dict):
         return target.get(field, default)
@@ -41,6 +44,8 @@ def _target_value(target: Any, field: str, default=None):
 def _cloud_region_name(cloud_region_id: Optional[int]) -> str:
     if not cloud_region_id:
         raise ValueError("目标未配置云区域")
+    from apps.node_mgmt.models import CloudRegion
+
     try:
         return CloudRegion.objects.get(pk=cloud_region_id).routing_name
     except CloudRegion.DoesNotExist as exc:
@@ -48,6 +53,9 @@ def _cloud_region_name(cloud_region_id: Optional[int]) -> str:
 
 
 def _regional_nats_executor_id(cloud_region_id: Optional[int]) -> str:
+    from apps.node_mgmt.constants.cloudregion_service import CloudRegionServiceConstants
+    from apps.node_mgmt.services.cloudregion import RegionService
+
     region_name = _cloud_region_name(cloud_region_id)
     instance_id = RegionService.get_region_service_instance_id(
         region_name,
@@ -61,6 +69,8 @@ def _regional_nats_executor_id(cloud_region_id: Optional[int]) -> str:
 def _regional_ansible_executor_id(cloud_region_id: Optional[int]) -> str:
     if not cloud_region_id:
         raise ValueError("Windows 手动目标必须配置云区域")
+    from apps.node_mgmt.services.windows_remote_bootstrap import AnsibleExecutorResolver
+
     try:
         return AnsibleExecutorResolver.resolve(int(cloud_region_id))
     except Exception as exc:  # noqa: BLE001
@@ -75,6 +85,7 @@ def resolve_target_execution_route(target: Any) -> TargetExecutionRoute:
     if os_type not in (OSType.LINUX, OSType.WINDOWS):
         raise ValueError(f"不支持的目标操作系统: {os_type!r}")
 
+    require_node_management()
     if source_type == PatchTargetSource.NODE_MGMT:
         node_id = _target_value(target, "node_id")
         if not node_id:

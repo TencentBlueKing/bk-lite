@@ -15,19 +15,19 @@ describe('tree and list search size', () => {
     expect(read('app/system-manager/components/user/GroupTree.tsx')).toMatch(
       /<KeywordSearch[\s\S]*size="small"/,
     );
-    expect(read('app/system-manager/components/system-manager-group-tree/index.tsx')).toMatch(
+    expect(read('app/system-manager/components/user/TransferRightTree.tsx')).toMatch(
       /<KeywordSearch[\s\S]*size="small"/,
     );
   });
 
-  it('uses compact search in CMDB and monitor tree sidebars', () => {
+  it('uses compact search in CMDB, log and monitor tree sidebars', () => {
     expect(read('app/cmdb/(pages)/assetData/page.tsx')).toMatch(
       /<KeywordSearch\s+size="small"[\s\S]*Model\.searchModelPlaceholder/,
     );
     expect(read('app/monitor/components/treeSelector/index.tsx')).toMatch(
       /<KeywordSearch\s+size="small"/,
     );
-    expect(read('components/tree-selector-panel/index.tsx')).toMatch(
+    expect(read('app/log/components/tree-selector/index.tsx')).toMatch(
       /<KeywordSearch\s+size="small"/,
     );
   });

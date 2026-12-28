@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
 import useMonitorApi from '@/app/monitor/api';
@@ -241,33 +242,27 @@ export default function NginxProLayout({
     setEventsPhase('loading');
   }, [eventsScope]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!instanceId || instanceLoading) {
       setAlertCount(null);
       setAlertEvents([]);
       setEventsPhase('ready');
       return undefined;
     }
-    let active = true;
     setEventsPhase('loading');
     getMonitorAlert(nginxOverviewAlertParams(instanceId, alertWindow))
-      .then((data) => {
-        if (!active) return;
+      .then(guard((data) => {
         setAlertEvents(hostAlertRailEvents(data?.results));
         setEventsPhase('ready');
         if (!alertDrawerOpenRef.current) {
           setAlertCount(typeof data?.count === 'number' ? data.count : null);
         }
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setAlertEvents([]);
         setEventsPhase('error');
         if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [alertRetry, alertWindow, chartWindowKey, getMonitorAlert, instanceId, instanceLoading]);
 
   const [anchor, setAnchor] = useState('');

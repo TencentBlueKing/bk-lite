@@ -1,24 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { useChartReady } from './useChartReady';
 import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 
-interface ComHeatmapProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
-
-const ComHeatmap: React.FC<ComHeatmapProps> = ({
+const ComHeatmap: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
-
   const heatmapData = useMemo(() => {
     if (!Array.isArray(rawData) || !rawData.length) {
       return {
@@ -74,24 +66,12 @@ const ComHeatmap: React.FC<ComHeatmapProps> = ({
     };
   }, [config, rawData]);
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData = !!heatmapData.values.length;
-      setIsDataReady(hasData);
-      onReady?.(hasData);
-    }
-  }, [heatmapData, loading, onReady]);
+  const isDataReady = useChartReady(heatmapData, loading, onReady, () =>
+    heatmapData.values.length > 0
+  );
 
-  if (loading) {
-    return (
-      <div className="flex h-full items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady) {
+    return renderChartStatus(loading, 'flex h-full items-center justify-center');
   }
 
   const option = {

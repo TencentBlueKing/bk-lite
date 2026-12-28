@@ -1,3 +1,5 @@
+import { TooltipIconButton } from '@/components/tooltip-icon-button';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import {
   AutoComplete,
@@ -15,22 +17,16 @@ import {
 } from '@ant-design/icons';
 import CustomTable from '@/components/custom-table';
 import type {
-  TableFilterFieldConfig,
-  TableColumnConfigItem,
-} from '@/app/ops-analysis/types/dashBoard';
+  FilterFieldOption,
+  FilterFieldRow,
+  TableSettingsSectionActions,
+} from '../hooks/useTableConfig';
 import type { DisplayColumnRow } from '../utils/columnProbing';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { ConfigSectionTitle } from '../configTitles';
 import { ColumnCellStyleModal } from './columnCellStyleModal';
 
-type FilterFieldRow = TableFilterFieldConfig & { id: string };
-
-interface FilterFieldOption {
-  label: string;
-  value: string;
-}
-
-interface TableSettingsSectionProps {
+interface TableSettingsSectionProps extends TableSettingsSectionActions {
   t: (
     key: string,
     defaultMessage?: string,
@@ -47,33 +43,6 @@ interface TableSettingsSectionProps {
   paramsChangedAfterProbe: boolean;
   displayColumnsError: string;
   columnHint?: string | null;
-  onAddFilterField: (index: number) => void;
-  onDeleteFilterField: (id: string) => void;
-  onFilterFieldChange: (
-    id: string,
-    fieldName: keyof TableFilterFieldConfig,
-    value: string,
-    options: FilterFieldOption[],
-  ) => void;
-  onAddDisplayColumn: (index: number) => void;
-  onDeleteDisplayColumn: (id: string) => void;
-  onDisplayColumnChange: (
-    id: string,
-    fieldName: keyof TableColumnConfigItem,
-    value: TableColumnConfigItem[keyof TableColumnConfigItem],
-  ) => void;
-  onDisplayColumnStyleChange: (
-    id: string,
-    style: Pick<
-      TableColumnConfigItem,
-      'cellType' | 'valueMappings' | 'cellThresholdColors'
-    >,
-  ) => void;
-  onDisplayColumnKeyBlur: (id: string) => void;
-  onDisplayColumnDragEnd: (targetTableData: DisplayColumnRow[]) => void;
-  onReProbeColumns: () => void;
-  onAddNewFilterField: () => void;
-  onAddNewDisplayColumn: (columnType: 'data') => void;
 }
 
 export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
@@ -118,10 +87,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   ];
 
   const filterFieldColumns = [
-    {
-      title: t('dashboard.filterFieldKey'),
-      dataIndex: 'key',
-      key: 'key',
+    tableColumn('key', t('dashboard.filterFieldKey'), {
       width: 160,
       render: (_: unknown, record: FilterFieldRow) => (
         <Select
@@ -136,11 +102,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           optionFilterProp="label"
         />
       ),
-    },
-    {
-      title: t('dashboard.filterFieldLabel'),
-      dataIndex: 'label',
-      key: 'label',
+    }),
+    tableColumn('label', t('dashboard.filterFieldLabel'), {
       width: 140,
       render: (_: unknown, record: FilterFieldRow) => (
         <Input
@@ -156,11 +119,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           }
         />
       ),
-    },
-    {
-      title: t('dashboard.filterInputType'),
-      dataIndex: 'inputType',
-      key: 'inputType',
+    }),
+    tableColumn('inputType', t('dashboard.filterInputType'), {
       width: 120,
       render: (_: unknown, record: FilterFieldRow) => (
         <Select
@@ -172,7 +132,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           }
         />
       ),
-    },
+    }),
     {
       title: t('dataSource.operation'),
       key: 'action',
@@ -199,10 +159,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
   ];
 
   const displayColumnTableColumns = [
-    {
-      title: t('dashboard.filterFieldKey'),
-      dataIndex: 'key',
-      key: 'key',
+    tableColumn('key', t('dashboard.filterFieldKey'), {
       width: 180,
       render: (_: unknown, record: DisplayColumnRow) => (
         <AutoComplete
@@ -221,11 +178,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           onBlur={() => onDisplayColumnKeyBlur(record.id)}
         />
       ),
-    },
-    {
-      title: t('dashboard.filterFieldLabel'),
-      dataIndex: 'title',
-      key: 'title',
+    }),
+    tableColumn('title', t('dashboard.filterFieldLabel'), {
       width: 180,
       render: (_: unknown, record: DisplayColumnRow) => (
         <Input
@@ -236,11 +190,8 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           }
         />
       ),
-    },
-    {
-      title: t('dashboard.columnVisible') || 'Visible',
-      dataIndex: 'visible',
-      key: 'visible',
+    }),
+    tableColumn('visible', t('dashboard.columnVisible') || 'Visible', {
       width: 90,
       render: (_: unknown, record: DisplayColumnRow) => (
         <Switch
@@ -249,7 +200,7 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
           onChange={(e) => onDisplayColumnChange(record.id, 'visible', e)}
         />
       ),
-    },
+    }),
     {
       title: t('dataSource.operation'),
       key: 'action',
@@ -276,20 +227,16 @@ export const TableSettingsSection: React.FC<TableSettingsSectionProps> = ({
             className="border-none p-1"
           />
           {showColumnCellStyle && (
-            <Tooltip title={t('dashboard.columnCellStyleConfig')}>
-              <Button
-                type="text"
-                size="small"
-                icon={<SettingOutlined aria-hidden />}
-                aria-label={t('dashboard.columnCellStyleConfig')}
-                onClick={() => setStyleColumnId(record.id)}
-                className={`border-none p-1 ${
-                  hasColumnCellStyle(record)
-                    ? 'text-[var(--color-primary)]'
-                    : 'text-[var(--color-text-2)]'
-                }`}
-              />
-            </Tooltip>
+            <TooltipIconButton
+              label={t('dashboard.columnCellStyleConfig')}
+              icon={<SettingOutlined aria-hidden />}
+              onClick={() => setStyleColumnId(record.id)}
+              className={`border-none p-1 ${
+                hasColumnCellStyle(record)
+                  ? 'text-[var(--color-primary)]'
+                  : 'text-[var(--color-text-2)]'
+              }`}
+            />
           )}
         </div>
       ),

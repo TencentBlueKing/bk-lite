@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Protocol
 
 from apps.core.logger import rum_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.rum.services.analytics import Analytics, get_analytics
 from apps.rum.services.control import ControlError, ControlPlane, get_control_plane
 from apps.rum.services.health import list_enabled_applications
@@ -107,10 +108,7 @@ def set_issue_store(store: IssueStore | None) -> None:
 
 def _serialize_issue(item) -> dict:
     return {
-        "id": item.id,
-        "fingerprint": item.fingerprint,
-        "status": item.status,
-        "note": item.note,
+        **pick_attrs(item, "id", "fingerprint", "status", "note"),
         "resolvedAt": item.resolved_at.isoformat().replace("+00:00", "Z") if item.resolved_at else None,
         "resolvedVersion": item.resolved_version,
         "ignoredUntil": item.ignored_until.isoformat().replace("+00:00", "Z") if item.ignored_until else None,
@@ -212,9 +210,7 @@ class DjangoSourcemapStore:
 
 def _serialize_sourcemap(item, *, with_content: bool) -> dict:
     row = {
-        "id": item.id,
-        "application": item.application,
-        "release": item.release,
+        **pick_attrs(item, "id", "application", "release"),
         "fileName": item.file_name,
         "createdBy": item.created_by,
         "createdAt": item.created_at.isoformat().replace("+00:00", "Z") if item.created_at else None,

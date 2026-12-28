@@ -1,5 +1,6 @@
 "use client";
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Button,
@@ -665,39 +666,27 @@ const BuildRecordTab: React.FC<{ kbId: number }> = ({ kbId }) => {
         </div>
       ),
     },
-    {
-      title: t("wiki.status"),
-      dataIndex: "status",
-      key: "status",
+    tableColumn("status", t("wiki.status"), {
       width: 110,
       render: (s: string) => (
         <Tag color={STATUS_COLOR[s] || "default"}>
           {labelOf(BUILD_STATUS_LABEL, s)}
         </Tag>
       ),
-    },
-    {
-      title: t("wiki.counts"),
-      dataIndex: "counts",
-      key: "counts",
+    }),
+    tableColumn("counts", t("wiki.counts"), {
       width: 220,
       render: (c: Record<string, number>) => renderCounts(c),
-    },
-    {
-      title: t("wiki.buildTimeStart"),
-      dataIndex: "created_at",
-      key: "created_at",
+    }),
+    tableColumn("created_at", t("wiki.buildTimeStart"), {
       width: 170,
       render: (v: string) => formatWikiTime(v),
-    },
-    {
-      title: t("wiki.buildTimeEnd"),
-      dataIndex: "updated_at",
-      key: "updated_at",
+    }),
+    tableColumn("updated_at", t("wiki.buildTimeEnd"), {
       width: 170,
       render: (v: string, record) =>
         record.status === "running" ? "--" : formatWikiTime(v),
-    },
+    }),
     {
       title: t("common.actions"),
       key: "action",

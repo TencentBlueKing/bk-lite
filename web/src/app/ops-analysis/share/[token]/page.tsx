@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Spin } from 'antd';
 import { signIn, useSession } from 'next-auth/react';
 import { useParams, useRouter } from 'next/navigation';
@@ -14,13 +15,11 @@ export default function DashboardShareTokenPage() {
   const { status } = useSession();
   const [invalid, setInvalid] = useState(false);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (status === 'loading' || !params.token) return;
-    let active = true;
 
     prepareShareToken(params.token)
-      .then((result) => {
-        if (!active) return;
+      .then(guard((result) => {
         const continuePath = `/ops-analysis/share/continue?state=${encodeURIComponent(result.state)}`;
         if (status === 'unauthenticated') {
           void signIn(undefined, {
@@ -29,14 +28,8 @@ export default function DashboardShareTokenPage() {
           return;
         }
         router.replace(continuePath);
-      })
-      .catch(() => {
-        if (active) setInvalid(true);
-      });
-
-    return () => {
-      active = false;
-    };
+      }))
+      .catch(guard(() => { setInvalid(true); }));
   }, [params.token, router, status]);
 
   if (invalid) {

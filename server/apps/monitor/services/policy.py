@@ -15,11 +15,16 @@ from django.utils import timezone
 
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.monitor.constants.database import DatabaseConstants
-from apps.monitor.models import MonitorAlert, MonitorEvent, MonitorObject, MonitorPlugin, MonitorPolicy, PolicyTemplate
+from apps.monitor.models import MonitorAlert, MonitorObject, MonitorPlugin, MonitorPolicy, PolicyTemplate
 from apps.monitor.models.monitor_metrics import Metric
-from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
+from apps.monitor.services import policy_lifecycle
 from apps.monitor.services.alert_lifecycle_notify import NOTIFY_SCOPE_ALERT_CENTER_ONLY, AlertLifecycleNotifier
-from apps.monitor.services.policy_bulk import normalize_default_calculation_unit, normalize_stored_metric_unit, normalize_template_algorithms
+from apps.monitor.services.policy_bulk import (
+    dimension_names,
+    normalize_default_calculation_unit,
+    normalize_stored_metric_unit,
+    normalize_template_algorithms,
+)
 from apps.monitor.services.policy_multi import query_metric_items
 
 _runtime_metric_cache = contextvars.ContextVar("monitor_runtime_metric_cache", default=None)
@@ -630,22 +635,6 @@ class PolicyService:
         return {"type": "min", "value": 5}
 
     @staticmethod
-    def _dimension_names(dimensions):
-        names = []
-        if not isinstance(dimensions, list):
-            return names
-        for item in dimensions:
-            if isinstance(item, str):
-                name = item.strip()
-            elif isinstance(item, dict):
-                name = str(item.get("name") or "").strip()
-            else:
-                name = ""
-            if name and name not in names:
-                names.append(name)
-        return names
-
-    @staticmethod
     def _metric_dimension_names(portable, monitor_object=None, plugin=None):
         if monitor_object is None:
             return []
@@ -676,7 +665,7 @@ class PolicyService:
             )
         except BaseAppException:
             return []
-        return PolicyService._dimension_names(metric.dimensions)
+        return dimension_names(metric.dimensions)
 
     @staticmethod
     def _ensure_group_by(portable, monitor_object=None, plugin=None):
@@ -793,41 +782,6 @@ class PolicyService:
         return ["threshold"]
 
     @staticmethod
-    def _mark_new_alerts_closed(alerts_to_close, operator, reason):
-        if not alerts_to_close:
-            return []
-        now = timezone.now()
-        locked_alerts = list(
-            MonitorAlert.objects.select_for_update().filter(id__in=[alert.id for alert in alerts_to_close], status="new").order_by("id")
-        )
-        if not locked_alerts:
-            return []
-        operation_log = {
-            "action": "closed",
-            "reason": reason,
-            "operator": operator,
-            "time": now.isoformat(),
-        }
-        for alert in locked_alerts:
-            alert.status = "closed"
-            alert.end_event_time = now
-            alert.operator = operator
-            alert.operation_logs = (alert.operation_logs or []) + [operation_log]
-            alert.alert_center_notified = False
-        MonitorAlert.objects.bulk_update(
-            locked_alerts,
-            fields=["status", "end_event_time", "operator", "operation_logs", "alert_center_notified"],
-        )
-        record_lifecycle_events(
-            locked_alerts,
-            MonitorEvent.Action.CLOSED,
-            event_time=now,
-            operator=operator,
-            reason=reason,
-        )
-        return locked_alerts
-
-    @staticmethod
     def close_active_threshold_alerts_for_recipe_change(policy, old_query_condition, old_group_by, operator):
         reason = ""
         if not PolicyService._json_equal(old_group_by, policy.group_by):
@@ -843,7 +797,7 @@ class PolicyService:
                 status="new",
             )
         )
-        locked_alerts = PolicyService._mark_new_alerts_closed(alerts_to_close, operator, reason)
+        locked_alerts = policy_lifecycle.mark_new_alerts_closed(alerts_to_close, operator, reason, now=timezone.now())
         if not locked_alerts:
             return
         notifier = AlertLifecycleNotifier(policy)

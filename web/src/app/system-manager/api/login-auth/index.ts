@@ -1,3 +1,4 @@
+import { bindDelete, bindQuery, bindUpdate } from '@/utils/bindRequest';
 import useApiClient from '@/utils/request';
 
 export interface LoginAuthBinding {
@@ -49,9 +50,7 @@ export interface LoginAuthBindingPayload {
 export const useLoginAuthApi = () => {
   const { get, post, patch, del } = useApiClient();
 
-  async function getLoginAuthBindings(params: any) {
-    return await get('/system_mgmt/login_auth_binding/', { params })
-  }
+  const getLoginAuthBindings = bindQuery<any>(get, '/system_mgmt/login_auth_binding/');
 
   async function createLoginAuthBinding(
     data: LoginAuthBindingPayload
@@ -59,16 +58,12 @@ export const useLoginAuthApi = () => {
     return await post('/system_mgmt/login_auth_binding/', data);
   }
 
-  async function updateLoginAuthBinding(
-    id: number,
-    data: Partial<LoginAuthBindingPayload>
-  ): Promise<LoginAuthBinding> {
-    return await patch(`/system_mgmt/login_auth_binding/${id}/`, data);
-  }
+  const updateLoginAuthBinding = bindUpdate<number, Partial<LoginAuthBindingPayload>, LoginAuthBinding>(
+    patch,
+    '/system_mgmt/login_auth_binding/',
+  );
 
-  async function deleteLoginAuthBinding(id: number): Promise<void> {
-    return await del(`/system_mgmt/login_auth_binding/${id}/`);
-  }
+  const deleteLoginAuthBinding = bindDelete<number, void>(del, '/system_mgmt/login_auth_binding/');
 
   async function getAvailableInstances(): Promise<AvailableInstance[]> {
     return await get('/system_mgmt/integration_instance/available_instances/', {

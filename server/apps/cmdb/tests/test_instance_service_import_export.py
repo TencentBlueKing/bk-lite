@@ -122,13 +122,53 @@ def test_check_asso_mapping_11_ok(monkeypatch, fake_graph, association_endpoints
 
 
 @pytest.mark.django_db
-def test_check_asso_mapping_invalid_mapping(monkeypatch, association_endpoints):
+@pytest.mark.parametrize("mapping", ["weird", [], {}])
+def test_check_asso_mapping_invalid_mapping(monkeypatch, association_endpoints, mapping):
     monkeypatch.setattr(
         "apps.cmdb.services.model.ModelManage.model_association_info_search",
-        lambda mid: {"mapping": "weird"},
+        lambda mid: {"mapping": mapping},
     )
-    with pytest.raises(BaseAppException):
+    with pytest.raises(BaseAppException, match="association mapping error"):
         InstanceManage.check_asso_mapping({"model_asst_id": "x", "src_inst_id": 1, "dst_inst_id": 2})
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize(
+    ("mapping", "occupied", "queried_fields", "error_message"),
+    [
+        ("1:n", None, ["dst_inst_uuid"], None),
+        ("1:n", "dst_inst_uuid", ["dst_inst_uuid"], "destination instance already exists association!"),
+        ("n:1", None, ["src_inst_uuid"], None),
+        ("n:1", "src_inst_uuid", ["src_inst_uuid"], "source instance already exists association!"),
+        ("1:1", None, ["src_inst_uuid", "dst_inst_uuid"], None),
+        ("1:1", "src_inst_uuid", ["src_inst_uuid"], "source instance already exists association!"),
+        ("1:1", "dst_inst_uuid", ["src_inst_uuid", "dst_inst_uuid"], "destination instance already exists association!"),
+    ],
+)
+def test_check_asso_mapping_endpoint_contract(monkeypatch, fake_graph, association_endpoints, mapping, occupied, queried_fields, error_message):
+    monkeypatch.setattr("apps.cmdb.services.model.ModelManage.model_association_info_search", lambda mid: {"mapping": mapping})
+    seen = []
+
+    def query_edge(label, params):
+        seen.append(params)
+        return [{"_id": 1}] if params[0]["field"] == occupied else []
+
+    fake_graph(MODULE, query_edge=query_edge)
+    data = {"model_asst_id": "x", "src_inst_id": 1, "dst_inst_id": 2}
+    if error_message:
+        with pytest.raises(BaseAppException, match=error_message):
+            InstanceManage.check_asso_mapping(data)
+    else:
+        assert InstanceManage.check_asso_mapping(data) is None
+
+    assert [params[0]["field"] for params in seen] == queried_fields
+    for params in seen:
+        field = params[0]["field"]
+        endpoint_id = 1 if field == "src_inst_uuid" else 2
+        assert params == [
+            {"field": field, "type": "str=", "value": f"123e4567-e89b-42d3-a456-{endpoint_id:012d}"},
+            {"field": "model_asst_id", "type": "str=", "value": "x"},
+        ]
 
 
 # --------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect, useRef, RefObject } from 'react';
 import { FormInstance, message, Form, Select, Input, InputNumber, Spin } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import type { Option } from '@/types';
 import GroupTreeSelect from '@/components/group-tree-select';
@@ -414,11 +415,11 @@ export const useGenericDatasetForm = ({
     return (
       <>
         {/* ========== 基础信息 - 始终显示 ========== */}
-        <Form.Item name='name' label={t('common.name')} rules={[{ required: true, message: t('common.inputMsg') }]}>
+        <Form.Item name='name' label={t('common.name')} rules={required(t('common.inputMsg'))}>
           <Input placeholder={t('common.inputMsg')} />
         </Form.Item>
 
-        <Form.Item name='algorithm' label={t('traintask.algorithms')} rules={[{ required: true, message: t('common.inputMsg') }]}>
+        <Form.Item name='algorithm' label={t('traintask.algorithms')} rules={required(t('common.inputMsg'))}>
           <Select
             placeholder={t('traintask.selectAlgorithmsMsg')}
             onChange={onAlgorithmChange}
@@ -432,7 +433,7 @@ export const useGenericDatasetForm = ({
           </div>
         )}
 
-        <Form.Item name='dataset' label={t('traintask.datasets')} rules={[{ required: true, message: t('traintask.selectDatasets') }]}>
+        <Form.Item name='dataset' label={t('traintask.datasets')} rules={required(t('traintask.selectDatasets'))}>
           <Select
             placeholder={t('traintask.selectDatasets')}
             loading={loadingState.select}
@@ -465,18 +466,14 @@ export const useGenericDatasetForm = ({
           />
         </Form.Item>
 
-        <Form.Item
-          name='team'
-          label={t('mlops-common.organizations')}
-          rules={[{ required: true, message: t('common.selectMsg') }]}
-        >
+        <Form.Item name='team' label={t('mlops-common.organizations')} rules={required(t('common.selectMsg'))}>
           <GroupTreeSelect multiple={true} mode='ownership' placeholder={t('common.selectMsg')} />
         </Form.Item>
 
         <Form.Item 
           name='max_evals' 
           label={t('traintask.maxEvals')}
-          rules={[{ required: true, message: t('traintask.inputMaxEvals') }]}
+          rules={required(t('traintask.inputMaxEvals'))}
           tooltip={t('traintask.maxEvalsTooltip')}
         >
           <InputNumber style={{ width: '100%' }} min={1} max={1000} placeholder={t('traintask.maxEvalsPlaceholder')} />

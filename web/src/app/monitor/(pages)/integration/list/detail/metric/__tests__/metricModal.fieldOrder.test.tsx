@@ -9,6 +9,10 @@ const apiMocks = vi.hoisted(() => ({
   getMetricsGroup: vi.fn()
 }));
 
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams()
+}));
+
 vi.mock('@/utils/request', () => ({
   default: () => ({ post: vi.fn(), put: vi.fn() })
 }));

@@ -1,14 +1,12 @@
+import { asCollectorStatusList, listNodeHostedCollectors, mergeNodeCollectorStatuses } from '@/app/module-link/nodeCollectors';
 import { describe, expect, it } from 'vitest';
 import { COLLECTOR_LABEL } from '../../constants/collector';
 import type { TableDataItem } from '../../types';
 import {
-  asCollectorStatusList,
   EXECUTOR_TYPE_TAG,
   filterCollectorsForOperationType,
   groupCollectorsForOperationSelect,
   isExecutorCollector,
-  listNodeHostedCollectors,
-  mergeNodeCollectorStatuses
 } from '../collectorConfig';
 
 describe('asCollectorStatusList', () => {

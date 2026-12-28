@@ -6,7 +6,7 @@ F026: 从 ChatFlowEngine 拆出与 SSE/AGUI 响应构建（HTTP 头、错误流�
 
 重要：这些方法不改变任何对外发出的 SSE/AGUI 事件形态——它们只负责构造
 StreamingHttpResponse 外壳，以及在流结束后从已累积内容中“读取”最终文本，
-不会修改或新增任何流式事件。AGUI_SKIP_TYPES 由宿主类（ChatFlowEngine）提供。
+不会修改或新增任何流式事件。
 """
 import json
 from typing import Any, List, Optional
@@ -72,8 +72,10 @@ def parse_sse_chunk_for_accumulation(chunk: str) -> Optional[dict]:
 class SSEResponderMixin:
     """SSE/AGUI 响应构建与流式内容提取协作器。
 
-    依赖宿主类提供：execution_id 属性、AGUI_SKIP_TYPES 类属性。
+    宿主提供 execution_id，可覆盖提取最终消息时忽略的事件类型。
     """
+
+    AGUI_SKIP_TYPES = _SSE_ACCUMULATE_SKIP_TYPES
 
     def _create_sse_stream_response(self, generate_stream) -> StreamingHttpResponse:
         """创建 SSE 响应"""
@@ -92,7 +94,7 @@ class SSEResponderMixin:
 
     def _create_error_response(self, error_message: str):
         """创建错误的 StreamingHttpResponse"""
-        logger.error(f"[SSE-Engine] {error_message}")
+        logger.warning("Workflow stream rejected execution_id=%s", self.execution_id)
 
         async def error_gen():
             yield f"data: {json.dumps({'result': False, 'error': error_message})}\n\n"

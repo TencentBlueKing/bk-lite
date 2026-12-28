@@ -8,6 +8,7 @@ import os
 import requests
 from typing import Optional, Any
 from apps.core.logger import mlops_logger as logger
+from apps.core.logger import safe_log_value
 from apps.mlops.utils.i18n import (
     WEBHOOK_CONNECTION_FAILED,
     WEBHOOK_REQUEST_FAILED,
@@ -15,34 +16,6 @@ from apps.mlops.utils.i18n import (
     WEBHOOK_TIMEOUT,
 )
 from apps.mlops.utils.serving_port import parse_serving_port
-
-# 敏感字段列表，日志输出时会被脱敏
-# _SENSITIVE_KEYS = frozenset(
-#     {
-#         "minio_access_key",
-#         "minio_secret_key",
-#         "access_key",
-#         "secret_key",
-#         "password",
-#         "token",
-#         "secret",
-#         "credential",
-#         "api_key",
-#     }
-# )
-
-
-# def _sanitize_payload(payload: dict) -> dict:
-#     """
-#     移除敏感信息用于日志输出
-
-#     Args:
-#         payload: 原始请求数据
-
-#     Returns:
-#         dict: 脱敏后的数据，敏感字段值替换为 "***"
-#     """
-#     return {k: "***" if k.lower() in _SENSITIVE_KEYS else v for k, v in payload.items()}
 
 
 class WebhookError(Exception):
@@ -243,10 +216,6 @@ class WebhookClient:
         if not url:
             raise WebhookError(WEBHOOK_SERVER_URL_NOT_CONFIGURED)
 
-        # logger.debug(
-        #     f"请求 webhookd - URL: {url}, Payload: {_sanitize_payload(payload)}"
-        # )
-
         try:
             startup_timeout = (
                 payload.get("startup_timeout_seconds")
@@ -266,10 +235,6 @@ class WebhookClient:
                     timeout=timeout,
                     headers={"X-Hook-Timeout": str(hook_timeout)},
                 )
-
-            # logger.info(
-            #     f"Webhookd 响应 - 状态码: {response.status_code}, 内容: {response.text[:500]}"
-            # )
 
             if response.status_code != 200:
                 error_msg = f"Webhookd 返回错误状态码: {response.status_code}"
@@ -291,14 +256,20 @@ class WebhookClient:
 
             return response.json()
 
-        except requests.exceptions.Timeout:
-            logger.error(f"请求 webhookd 超时({timeout}秒) - URL: {url}")
-            raise WebhookTimeoutError(WEBHOOK_TIMEOUT)
-        except requests.exceptions.ConnectionError as e:
-            logger.error(f"无法连接到 webhookd - URL: {url}, Error: {e}")
-            raise WebhookConnectionError(WEBHOOK_CONNECTION_FAILED)
-        except requests.exceptions.RequestException as e:
-            logger.error(f"请求 webhookd 失败 - URL: {url}, Error: {e}", exc_info=True)
+        except requests.exceptions.RequestException as error:
+            # 部分调用方只将失败映射成响应。传输层保留有界告警，业务边界持有 traceback。
+            ids = payload.get("ids")
+            resource_id = ids[0] if isinstance(ids, list) and ids else payload.get("id")
+            logger.warning(
+                "event=mlops_webhook_transport_failed failed_stage=%s resource_id=%s error_type=%s",
+                safe_log_value(endpoint),
+                safe_log_value(resource_id) or "-",
+                type(error).__name__,
+            )
+            if isinstance(error, requests.exceptions.Timeout):
+                raise WebhookTimeoutError(WEBHOOK_TIMEOUT)
+            if isinstance(error, requests.exceptions.ConnectionError):
+                raise WebhookConnectionError(WEBHOOK_CONNECTION_FAILED)
             raise WebhookError(WEBHOOK_REQUEST_FAILED)
 
     @staticmethod

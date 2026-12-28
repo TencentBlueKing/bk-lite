@@ -1,5 +1,7 @@
 'use client';
 
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useState } from 'react';
 import { Button, Form, Input, message, Popconfirm, Space, Tag, Tooltip } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -158,9 +160,7 @@ const TypeCatalogTab: React.FC = () => {
 
   const columns: ColumnItem[] = [
     {
-      title: t('system.credential.typeName'),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t('system.credential.typeName')),
       render: (_, record: CredentialTypeItem) => (
         <span className="inline-flex items-center gap-1.5">
           <span>{record.name}</span>
@@ -168,18 +168,12 @@ const TypeCatalogTab: React.FC = () => {
         </span>
       ),
     },
-    {
-      title: t('system.credential.typeKey'),
-      dataIndex: 'key',
-      key: 'key',
+    tableColumn('key', t('system.credential.typeKey'), {
       render: (key: string) => (
         <span className="text-[var(--color-text-3)]">{key}</span>
       ),
-    },
-    {
-      title: t('system.credential.category'),
-      dataIndex: 'categories',
-      key: 'categories',
+    }),
+    tableColumn('categories', t('system.credential.category'), {
       render: (categories: string[]) => (
         <div className="flex flex-wrap gap-1">
           {(categories || []).map((id) => (
@@ -197,13 +191,10 @@ const TypeCatalogTab: React.FC = () => {
           ))}
         </div>
       ),
-    },
-    {
-      title: t('system.credential.credentialCount'),
-      dataIndex: 'credential_count',
-      key: 'credential_count',
+    }),
+    tableColumn('credential_count', t('system.credential.credentialCount'), {
       render: (count: number) => count ?? 0,
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -217,11 +208,9 @@ const TypeCatalogTab: React.FC = () => {
             </Button>
           ) : (
             <>
-              <PermissionWrapper requiredPermissions={['Edit']}>
-                <Button type="link" size="small" onClick={() => openDesigner(record, false)}>
-                  {t('common.edit')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Edit" type="link" size="small" onClick={() => openDesigner(record, false)}>
+                {t('common.edit')}
+              </PermissionButton>
               {(record.credential_count || 0) === 0 ? (
                 <PermissionWrapper requiredPermissions={['Delete']}>
                   <Popconfirm title={t('common.delConfirm')} onConfirm={() => void deleteCredentialType(record.key).then(() => load())}>
@@ -250,11 +239,9 @@ const TypeCatalogTab: React.FC = () => {
           },
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
       <SystemManagerFillTable>

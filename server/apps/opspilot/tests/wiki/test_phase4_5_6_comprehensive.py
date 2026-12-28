@@ -190,33 +190,21 @@ def test_merge_duplicate_check_records_target_identity():
 @pytest.mark.django_db
 def test_scan_health_with_active_keep_separate_rule_skips_check():
     """5.3: 健康扫描遇到 keep_separate 规则 → 跳过重复检查。"""
-    from apps.opspilot.models import KnowledgePage, Material, PageVersion, WikiKnowledgeBase
-    from apps.opspilot.services.wiki.check_service import scan_health
-    from apps.opspilot.services.wiki.decision_service import build_participants_from_materials, create_rule_if_eligible
+    from apps.opspilot.models import CheckItem, WikiKnowledgeBase
+    from apps.opspilot.services.wiki.check_service import decide_check, scan_health
+    from apps.opspilot.services.wiki.page_service import create_manual_page
 
     kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    for i in range(2):
-        p = KnowledgePage.objects.create(knowledge_base=kb, title=f"p-{i}", page_type="concept")
-        p.current_version = PageVersion.objects.create(page=p, no=1, body="v", is_current=True, change_type="ai_create")
-        p.save()
-    mat = Material.objects.create(knowledge_base=kb, name="m", material_type="text", text_content="x", content_hash="h")
-
-    rule = create_rule_if_eligible(
-        knowledge_base=kb,
-        decision_type="page_identity",
-        subject_key="page::concept::p-0",
-        schema_fingerprint="sf",
-        participants=build_participants_from_materials([mat]),
-        action="keep_separate",
-    )
-    assert rule is not None
-
-    created = scan_health(kb)
-    # 当前实现 scan_health 直接调 ensure_check 创建 duplicate 检查(没有接 replay)
-    # 这是 phase 4.6 / 5.3 完整行为需要做的:命中 keep_separate → 跳过
-    # 当前测试只确认 scan_health 行为记录:
-    created_types = [c.check_type for c in created]
-    assert "duplicate" in created_types or "orphan" in created_types
+    for title in ("配置平台", "CMDB"):
+        create_manual_page(kb, "concept", title, body="v")
+    scan_health(kb)
+    checks = CheckItem.objects.filter(knowledge_base=kb, check_type="duplicate")
+    rule = decide_check(checks.get(status="open"), "keep_separate", operator="alice")
+    scan_health(kb)
+    assert checks.count() == 1
+    assert not checks.filter(status="open").exists()
+    rule.refresh_from_db()
+    assert rule.replay_count == 1
 
 
 # ============================================================================

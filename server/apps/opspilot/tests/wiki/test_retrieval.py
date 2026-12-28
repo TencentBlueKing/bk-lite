@@ -383,6 +383,69 @@ def test_stream_answer_llm_deltas(monkeypatch):
     assert done["mode"] == "llm"
 
 
+@pytest.mark.parametrize("stage, partial", [("answer", False), ("stream", False), ("stream", True)])
+def test_answer_model_failure_preserves_partial_or_fallback_and_logs_once(monkeypatch, caplog, stage, partial):
+    import logging
+    from types import SimpleNamespace
+
+    from apps.core.logger import SafeLogException
+    from apps.opspilot.services.wiki import retrieval_service as api
+
+    contexts = [{"title": "巡检", "snippet": "定期检查"}]
+    prepared = {"empty": False, "contexts": contexts, "citations": [{"n": 1}], "config": SimpleNamespace(qa_max_output_tokens=80)}
+    request = SimpleNamespace(extra_config={"_isolated_output_truncated": True, "_isolated_finish_reason": "length"})
+    failure = RuntimeError("synthetic-provider-detail")
+    monkeypatch.setattr(api, "_prepare_answer_context", lambda *args, **kwargs: prepared)
+    monkeypatch.setattr(api.LLMModel.objects, "select_related", lambda *_: SimpleNamespace(get=lambda **kw: object()))
+    monkeypatch.setattr(api, "_qa_basic_llm_request", lambda *args, **kwargs: request)
+
+    def invoke(*args):
+        raise failure
+
+    def stream(*args):
+        if partial:
+            yield " 已有回答[1] "
+        raise failure
+
+    monkeypatch.setattr(api.LLMClientFactory, "invoke_isolated", invoke)
+    monkeypatch.setattr(api.LLMClientFactory, "stream_isolated", stream)
+    if stage == "answer":
+        result = api.answer(None, "巡检", llm_model_id=81)
+        assert result["citations"] == [{"n": 1}]
+    else:
+        events = list(api.stream_answer(None, "巡检", llm_model_id=81))
+        assert [event["event"] for event in events] == ["status", "meta", "status", *(["delta", "error"] if partial else ["error", "delta"]), "done"]
+        error = next(event for event in events if event["event"] == "error")
+        assert error["message"] == str(failure)
+        assert error.get("fallback") is (None if partial else True)
+        result = events[-1]
+    if partial:
+        assert result["answer"] == "已有回答[1]"
+        assert result["mode"] == "llm"
+        assert result["finish_reason"] == "length"
+        assert result["output_truncated"] is True
+        assert result["warning_code"] == "wiki_answer_output_truncated"
+    else:
+        assert result["answer"] == api._fallback_answer(contexts)
+        assert result["mode"] == "fallback"
+        assert result["finish_reason"] == ""
+        assert result["output_truncated"] is False
+        assert result["warning_code"] == "wiki_answer_fallback"
+
+    records = [record for record in caplog.records if record.name == api.logger.name and record.exc_info]
+    assert len(records) == 1
+    record = records[0]
+    assert record.levelno == logging.ERROR
+    assert record.msg == "event=wiki_answer_failed llm_model_id=%s failed_stage=%s error_type=%s"
+    assert record.args == (81, stage, "RuntimeError")
+    assert record.exc_info[0] is SafeLogException
+    assert record.exc_info[2] is failure.__traceback__
+    rendered = logging.Formatter().format(record)
+    assert rendered.count("Traceback (most recent call last):") == 1
+    assert f"event=wiki_answer_failed llm_model_id=81 failed_stage={stage} error_type=RuntimeError" in rendered
+    assert str(failure) not in rendered
+
+
 @pytest.mark.django_db
 class TestRetrievalViews:
     def test_search_and_qa_endpoints(self, api_client):
@@ -447,10 +510,32 @@ class TestRetrievalViews:
         assert "未使用模型" in body
 
 
+def test_generation_ranking_keeps_alias_bonus_field_caps_and_body_coverage():
+    from types import SimpleNamespace
+
+    from apps.opspilot.services.wiki.retrieval_service import BODY_INDEX_SEP, _IndexScorer
+
+    entry = SimpleNamespace(
+        title="abc abc abc",
+        normalized_title="abc abc abc",
+        aliases=["AbC"],
+        tags=["abc"],
+        keywords=["abc"] * 3,
+        entities=["abc"] * 3,
+        headings=["abc"] * 3,
+        summary="abc",
+        page_type="abc abc",
+        search_text=f"navigation{BODY_INDEX_SEP}abc abc abc",
+    )
+    scorer = _IndexScorer(["abc"], "ABC", df={"abc": 1}, n_docs=1)
+    # title 24, alias 10, tags 5, keywords 10, entities 8, headings 6, summary 2, type 2, body 1
+    assert scorer.score(entry) == (168, True)
+
+
 def test_index_score_prefers_term_coverage_over_repeated_tokens():
     from types import SimpleNamespace
 
-    from apps.opspilot.services.wiki.retrieval_service import _index_score, _tokenize
+    from apps.opspilot.services.wiki.retrieval_service import _IndexScorer, _tokenize
 
     query = "服务器分区扩容"
     terms = _tokenize(query)
@@ -482,15 +567,16 @@ def test_index_score_prefers_term_coverage_over_repeated_tokens():
         normalized_title="腾讯云虚拟机手动扩容磁盘",
         search_text="",
     )
-    spam_score, _ = _index_score(spam, terms, query, idf=df, n_docs=n_docs)
-    target_score, _ = _index_score(target, terms, query, idf=df, n_docs=n_docs)
+    scorer = _IndexScorer(terms, query, df=df, n_docs=n_docs)
+    spam_score, _ = scorer.score(spam)
+    target_score, _ = scorer.score(target)
     assert target_score > spam_score
 
 
 def test_index_score_prefers_docs_covering_query_terms():
     from types import SimpleNamespace
 
-    from apps.opspilot.services.wiki.retrieval_service import _index_score, _tokenize
+    from apps.opspilot.services.wiki.retrieval_service import _IndexScorer, _tokenize
 
     query = "VPN使用有什么制度要求？"
     terms = _tokenize(query)
@@ -527,9 +613,10 @@ def test_index_score_prefers_docs_covering_query_terms():
         page_type="Policy",
         normalized_title="嘉为公司账号安全性使用规范",
     )
-    policy_score, _ = _index_score(policy, terms, query)
-    handbook_score, _ = _index_score(handbook, terms, query)
-    account_score, _ = _index_score(account, terms, query)
+    scorer = _IndexScorer(terms, query, df={}, n_docs=0)
+    policy_score, _ = scorer.score(policy)
+    handbook_score, _ = scorer.score(handbook)
+    account_score, _ = scorer.score(account)
     assert policy_score > handbook_score
     assert policy_score > account_score
 

@@ -4,12 +4,14 @@ from rest_framework.decorators import action
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import WikiDirectory
 from apps.opspilot.services.wiki.active_generation_query_service import ActiveGenerationReadError, directory_page_counts
 from apps.opspilot.services.wiki.directory_operation_service import execute_directory_operation, preview_directory_operation
 from apps.opspilot.services.wiki.directory_service import DirectoryServiceError, delete_nested_directory
 from apps.opspilot.services.wiki.frozen_structure_migration_service import ensure_frozen_structure_if_needed
 from apps.opspilot.services.wiki.structure_service import StructureServiceError, get_structure, save_structure
+from apps.opspilot.viewsets.wiki_errors import active_generation_conflict, service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 
 UNCLASSIFIED_DIRECTORY_KEY = "__unclassified__"
@@ -37,31 +39,6 @@ def _log_structure_conflict(knowledge_base, error):
             error.code,
             error.retryable,
         )
-
-
-def _active_generation_conflict(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "details": error.details,
-        },
-        status=409,
-    )
-
-
-def _directory_operation_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
-    )
 
 
 class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
@@ -105,18 +82,9 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             data = get_structure(knowledge_base)
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
+            return service_error_response(error)
 
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @structure.mapping.put
@@ -134,18 +102,9 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
+            return service_error_response(error)
 
-        return JsonResponse({"result": True, "data": data})
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -162,20 +121,11 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=(getattr(request.user, "username", "") or ""),
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
+            return service_error_response(error)
         except StructureServiceError as error:
             _log_structure_conflict(knowledge_base, error)
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": str(error),
-                    "code": error.code,
-                    "retryable": error.retryable,
-                    "details": error.details,
-                },
-                status=error.status_code,
-            )
-        return JsonResponse({"result": True, "data": data})
+            return service_error_response(error)
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -189,8 +139,8 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 request.data,
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
-        return JsonResponse({"result": True, "data": data})
+            return service_error_response(error)
+        return json_success(data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -205,18 +155,15 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
                 operator=(getattr(request.user, "username", "") or ""),
             )
         except DirectoryServiceError as error:
-            return _directory_operation_error(error)
-        return JsonResponse({"result": True, "data": data})
+            return service_error_response(error)
+        return json_success(data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=False)
     def tree(self, request):
         knowledge_base = self.accessible_knowledge_base_or_none(request.GET.get("knowledge_base"))
         if knowledge_base is None:
-            return JsonResponse(
-                {"result": False, "message": "knowledge_base 必填或知识库不存在"},
-                status=400,
-            )
+            return json_failure("knowledge_base 必填或知识库不存在", status=400)
         _ensure_stock_frozen_structure(knowledge_base, request)
         knowledge_base.refresh_from_db()
 
@@ -247,7 +194,7 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             direct_counts = directory_page_counts(knowledge_base, statuses=("active",))
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
+            return active_generation_conflict(error)
 
         nodes = {}
         unclassified_directory_id = None
@@ -280,20 +227,17 @@ class WikiDirectoryViewSet(WikiTeamScopeMixin, AuthViewSet):
         for root in roots:
             populate_total_page_count(root)
 
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "enabled": knowledge_base.directory_enabled,
-                    "migration_state": knowledge_base.directory_migration_state,
-                    "unclassified_directory_id": unclassified_directory_id,
-                    "structure_revision_id": (knowledge_base.active_structure_revision_id),
-                    "structure_version": (
-                        knowledge_base.active_structure_revision.revision_no if knowledge_base.active_structure_revision_id else None
-                    ),
-                    "active_generation_id": knowledge_base.active_generation_id,
-                    "directories": roots,
-                    "tombstones": tombstones,
-                },
+                "enabled": knowledge_base.directory_enabled,
+                "migration_state": knowledge_base.directory_migration_state,
+                "unclassified_directory_id": unclassified_directory_id,
+                "structure_revision_id": (knowledge_base.active_structure_revision_id),
+                "structure_version": (
+                    knowledge_base.active_structure_revision.revision_no if knowledge_base.active_structure_revision_id else None
+                ),
+                "active_generation_id": knowledge_base.active_generation_id,
+                "directories": roots,
+                "tombstones": tombstones,
             }
         )

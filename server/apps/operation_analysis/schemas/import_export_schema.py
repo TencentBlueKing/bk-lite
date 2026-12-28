@@ -271,17 +271,10 @@ class CanvasRefs(BaseModel):
     namespace_keys: list = Field(default_factory=list)
 
 
-class DashboardItem(BaseModel):
-    """仪表盘对象结构"""
-
+class CanvasItem(BaseModel):
     key: str
     name: str
     desc: str = Field(default="")
-    filters: list = Field(default_factory=list)
-    other: dict = Field(default_factory=dict)
-    view_sets: list = Field(default_factory=list)
-    refresh_interval: CanvasRefreshIntervalField = Field(default=0)
-    refs: CanvasRefs = Field(default_factory=CanvasRefs)
 
     @field_validator("key", "name")
     @classmethod
@@ -297,6 +290,16 @@ class DashboardItem(BaseModel):
         if v is None:
             return ""
         return str(v)
+
+
+class DashboardItem(CanvasItem):
+    """仪表盘对象结构"""
+
+    filters: list = Field(default_factory=list)
+    other: dict = Field(default_factory=dict)
+    view_sets: list = Field(default_factory=list)
+    refresh_interval: CanvasRefreshIntervalField = Field(default=0)
+    refs: CanvasRefs = Field(default_factory=CanvasRefs)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -305,31 +308,13 @@ class DashboardItem(BaseModel):
         return normalized if isinstance(normalized, list) else []
 
 
-class TopologyItem(BaseModel):
+class TopologyItem(CanvasItem):
     """拓扑图对象结构"""
 
-    key: str
-    name: str
-    desc: str = Field(default="")
     other: dict = Field(default_factory=dict)
     view_sets: dict = Field(default_factory=dict)
     refresh_interval: CanvasRefreshIntervalField = Field(default=0)
     refs: CanvasRefs = Field(default_factory=CanvasRefs)
-
-    @field_validator("key", "name")
-    @classmethod
-    def validate_required_non_empty_fields(cls, v: Any, info) -> str:
-        value = "" if v is None else str(v).strip()
-        if not value:
-            raise ValueError(_blank_field_message(info.field_name))
-        return value
-
-    @field_validator("desc", mode="before")
-    @classmethod
-    def normalize_desc(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -337,31 +322,13 @@ class TopologyItem(BaseModel):
         return _normalize_canvas_view_sets_for_storage(v, ObjectType.TOPOLOGY)
 
 
-class ArchitectureItem(BaseModel):
+class ArchitectureItem(CanvasItem):
     """架构图对象结构"""
 
-    key: str
-    name: str
-    desc: str = Field(default="")
     other: dict = Field(default_factory=dict)
     view_sets: dict = Field(default_factory=dict)
     refresh_interval: CanvasRefreshIntervalField = Field(default=0)
     refs: CanvasRefs = Field(default_factory=CanvasRefs)
-
-    @field_validator("key", "name")
-    @classmethod
-    def validate_required_non_empty_fields(cls, v: Any, info) -> str:
-        value = "" if v is None else str(v).strip()
-        if not value:
-            raise ValueError(_blank_field_message(info.field_name))
-        return value
-
-    @field_validator("desc", mode="before")
-    @classmethod
-    def normalize_desc(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -369,31 +336,13 @@ class ArchitectureItem(BaseModel):
         return _normalize_canvas_view_sets_for_storage(v, ObjectType.ARCHITECTURE)
 
 
-class ScreenItem(BaseModel):
+class ScreenItem(CanvasItem):
     """大屏对象结构"""
 
-    key: str
-    name: str
-    desc: str = Field(default="")
     other: dict = Field(default_factory=dict)
     view_sets: dict
     refresh_interval: CanvasRefreshIntervalField = Field(default=0)
     refs: CanvasRefs = Field(default_factory=CanvasRefs)
-
-    @field_validator("key", "name")
-    @classmethod
-    def validate_required_non_empty_fields(cls, v: Any, info) -> str:
-        value = "" if v is None else str(v).strip()
-        if not value:
-            raise ValueError(_blank_field_message(info.field_name))
-        return value
-
-    @field_validator("desc", mode="before")
-    @classmethod
-    def normalize_desc(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -401,31 +350,13 @@ class ScreenItem(BaseModel):
         return _normalize_canvas_view_sets_for_storage(v, ObjectType.SCREEN)
 
 
-class ReportItem(BaseModel):
+class ReportItem(CanvasItem):
     """报表对象结构"""
 
-    key: str
-    name: str
-    desc: str = Field(default="")
     other: dict = Field(default_factory=dict)
     view_sets: dict = Field(default_factory=dict)
     refresh_interval: CanvasRefreshIntervalField = Field(default=0)
     refs: CanvasRefs = Field(default_factory=CanvasRefs)
-
-    @field_validator("key", "name")
-    @classmethod
-    def validate_required_non_empty_fields(cls, v: Any, info) -> str:
-        value = "" if v is None else str(v).strip()
-        if not value:
-            raise ValueError(_blank_field_message(info.field_name))
-        return value
-
-    @field_validator("desc", mode="before")
-    @classmethod
-    def normalize_desc(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -436,32 +367,22 @@ class ReportItem(BaseModel):
         return normalize_report_view_sets(v or {}, allow_portable_datasource_ref=True)
 
 
-class NetworkTopologyItem(BaseModel):
+class NetworkTopologyItem(CanvasItem):
     """网络拓扑对象结构"""
 
-    key: str
-    name: str
-    desc: str = Field(default="")
     base_url: str
     token: str = Field(default="")
     view_sets: dict = Field(default_factory=dict)
     refresh_interval: CanvasRefreshIntervalField = Field(default=0)
     refs: CanvasRefs = Field(default_factory=CanvasRefs)
 
-    @field_validator("key", "name", "base_url")
+    @field_validator("base_url")
     @classmethod
-    def validate_required_non_empty_fields(cls, v: Any, info) -> str:
+    def validate_base_url(cls, v: Any, info) -> str:
         value = "" if v is None else str(v).strip()
         if not value:
             raise ValueError(_blank_field_message(info.field_name))
         return value
-
-    @field_validator("desc", mode="before")
-    @classmethod
-    def normalize_desc(cls, v: Any) -> str:
-        if v is None:
-            return ""
-        return str(v)
 
     @field_validator("view_sets", mode="before")
     @classmethod
@@ -497,6 +418,12 @@ class YAMLDocument(BaseModel):
         if "meta" not in values or values["meta"] is None:
             values["meta"] = {}
         return values
+
+
+def iter_canvas_sections(doc: YAMLDocument):
+    for object_type, section in OBJECT_TYPE_TO_SECTION.items():
+        if object_type in CANVAS_TYPES:
+            yield object_type, getattr(doc, section, [])
 
 
 def validate_date_range_params(doc: YAMLDocument) -> list[dict]:

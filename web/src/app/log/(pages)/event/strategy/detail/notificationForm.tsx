@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import { Form, Switch, Button, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { StrategyFields, ChannelItem, CardItem } from '@/app/log/types/event';
 import { UserItem } from '@/app/log/types';
@@ -156,12 +157,7 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
                   </span>
                 }
                 name="notice_type_id"
-                rules={[
-                  {
-                    required: true,
-                    message: t('common.required')
-                  }
-                ]}
+                rules={required(t('common.required'))}
               >
                 {channelList.length ? (
                   <SelectCard
@@ -212,12 +208,7 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
                           </span>
                         }
                         name="notice_users"
-                        rules={[
-                          {
-                            required: true,
-                            message: t('common.required')
-                          }
-                        ]}
+                        rules={required(t('common.required'))}
                       >
                         <Select
                           style={{
@@ -256,12 +247,7 @@ const NotificationForm: React.FC<NotificationFormProps> = ({
                         </span>
                       }
                       name="notice_users"
-                      rules={[
-                        {
-                          required: true,
-                          message: t('common.required')
-                        }
-                      ]}
+                      rules={required(t('common.required'))}
                     >
                       <Select
                         style={{

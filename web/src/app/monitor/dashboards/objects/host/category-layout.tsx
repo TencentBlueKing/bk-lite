@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Tabs } from 'antd';
 import useMonitorApi from '@/app/monitor/api';
 import {
@@ -304,7 +305,7 @@ export default function HostCategoryLayout({
     setEventsPhase('loading');
   }, [eventsScope]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (activeTab !== 'overview') return undefined;
     const instanceId = String(dashboard.instanceId || '');
     if (!instanceId) {
@@ -313,25 +314,19 @@ export default function HostCategoryLayout({
       setEventsPhase('ready');
       return undefined;
     }
-    let active = true;
     getMonitorAlert(overviewHostAlertParams(instanceId))
-      .then((data) => {
-        if (!active) return;
+      .then(guard((data) => {
         setAlertEvents(hostAlertRailEvents(data?.results));
         setEventsPhase('ready');
         if (!alertDrawerOpenRef.current) {
           setAlertCount(typeof data?.count === 'number' ? data.count : 0);
         }
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setAlertEvents([]);
         setEventsPhase('ready');
         if (!alertDrawerOpenRef.current) setAlertCount(null);
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [activeTab, chartWindowKey, dashboard.instanceId, dashboard.loadTick, getMonitorAlert]);
 
   const jump = (tab: 'disk' | 'net' | 'process', key: string) => {

@@ -3,12 +3,10 @@
  * 大图下避免全量流动动画、textWrap/阴影和全端口常亮。
  */
 
-export const NETWORK_NODE_PORT_IDS = [
-  'port-top',
-  'port-right',
-  'port-bottom',
-  'port-left',
-] as const;
+export const NETWORK_NODE_PORTS = ['top', 'right', 'bottom', 'left'].map((group) => ({
+  id: `port-${group}`,
+  group,
+}));
 
 export const NETWORK_EDGE_FLOW_CLASS = 'network-edge-flow';
 export const NETWORK_NODE_DETAIL_CLASS = 'nt-node-detail';

@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createLatestRequest } from '@/utils/latestRequest';
 import { InfiniteScroll, Switch } from 'antd-mobile';
 import MobilePageHeader from '@/components/mobile-page-header';
 import { MobileResult, MobileSkeleton } from '@/components/mobile-feedback';
@@ -33,10 +34,8 @@ function AssetSearchContent() {
   const [page, setPage] = useState(0);
   const [status, setStatus] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle');
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const searchRequestId = useRef(0);
-  const modelRequestId = useRef(0);
-  const searchController = useRef<AbortController | null>(null);
-  const modelController = useRef<AbortController | null>(null);
+  const [searchRequest] = useState(createLatestRequest);
+  const [modelRequest] = useState(createLatestRequest);
   const modelMap = useMemo(() => new Map(models.map((model) => [model.id, model])), [models]);
 
   useEffect(() => {
@@ -53,14 +52,11 @@ function AssetSearchContent() {
     nextPage = 1,
     append = false,
   ) => {
-    const requestId = ++modelRequestId.current;
-    modelController.current?.abort();
-    const controller = new AbortController();
-    modelController.current = controller;
+    const signal = modelRequest.start();
     if (!append) setStatus('loading');
     try {
-      const result = await searchAssetsByModel(nextCriteria.keyword, modelId, nextCriteria.exact, nextPage, controller.signal);
-      if (requestId !== modelRequestId.current) return;
+      const result = await searchAssetsByModel(nextCriteria.keyword, modelId, nextCriteria.exact, nextPage, signal);
+      if (signal.aborted) return;
       setItems((current) => append
         ? [...new Map([...current, ...result.items].map((item) => [`${item.modelId}:${String(item.id)}`, item])).values()]
         : result.items);
@@ -69,22 +65,18 @@ function AssetSearchContent() {
       setSelected(modelId);
       setStatus('ready');
     } catch (error) {
-      if (controller.signal.aborted || requestId !== modelRequestId.current) return;
+      if (signal.aborted) return;
       if (!append) setStatus('error');
       throw error;
     }
-  }, []);
+  }, [modelRequest]);
 
   const runSearch = useCallback(async (nextKeyword: string, nextExact: boolean) => {
     const normalized = nextKeyword.trim();
     if (!normalized) return;
     const nextCriteria = { keyword: normalized, exact: nextExact };
-    const requestId = ++searchRequestId.current;
-    searchController.current?.abort();
-    modelRequestId.current += 1;
-    modelController.current?.abort();
-    const controller = new AbortController();
-    searchController.current = controller;
+    const signal = searchRequest.start();
+    modelRequest.cancel();
     setCriteria(nextCriteria);
     setStats([]);
     setSelected('');
@@ -93,8 +85,8 @@ function AssetSearchContent() {
     setPage(0);
     setStatus('loading');
     try {
-      const result = await searchAssetStats(normalized, nextExact, controller.signal);
-      if (requestId !== searchRequestId.current) return;
+      const result = await searchAssetStats(normalized, nextExact, signal);
+      if (signal.aborted) return;
       setStats(result.models);
       const firstModelId = result.models[0]?.modelId || '';
       if (!firstModelId) {
@@ -103,25 +95,21 @@ function AssetSearchContent() {
       }
       await runModelSearch(firstModelId, nextCriteria);
     } catch (error) {
-      if (controller.signal.aborted || requestId !== searchRequestId.current) return;
+      if (signal.aborted) return;
       setStatus('error');
       throw error;
     }
-  }, [runModelSearch]);
+  }, [modelRequest, searchRequest, runModelSearch]);
 
   useEffect(() => () => {
-    searchRequestId.current += 1;
-    modelRequestId.current += 1;
-    searchController.current?.abort();
-    modelController.current?.abort();
-  }, []);
+    searchRequest.cancel();
+    modelRequest.cancel();
+  }, [modelRequest, searchRequest]);
 
   const submit = () => void runSearch(keyword, exact).catch(() => undefined);
   const clear = () => {
-    searchRequestId.current += 1;
-    modelRequestId.current += 1;
-    searchController.current?.abort();
-    modelController.current?.abort();
+    searchRequest.cancel();
+    modelRequest.cancel();
     setKeyword('');
     setCriteria(null);
     setStats([]);

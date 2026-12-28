@@ -233,11 +233,14 @@ assert.ok(
 );
 
 const pcTaskSource = readSrc('src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/pcTask.tsx');
-assert.equal(pcTaskSource.match(/<BaseTaskForm/g)?.length, 1, 'PCTask 应包含且只包含一个 BaseTaskForm');
-assert.ok(!pcTaskSource.includes('<Drawer'), 'PCTask 不得另造抽屉');
-assert.ok(pcTaskSource.includes('useCollectionFormLayout'), 'PC 表单应复用通用横向布局');
-assert.ok(!pcTaskSource.includes('layout="vertical"'), 'PC 表单不得使用纵向标签布局');
-assert.ok(!pcTaskSource.includes('afterTaskName='), 'PCTask 不应打断通用基础配置字段顺序');
+assert.equal(pcTaskSource.match(/<CollectionTaskForm/g)?.length, 1);
+const taskFormSource = readSrc('src/app/cmdb/(pages)/assetManage/autoDiscovery/collection/profess/components/collectionTaskForm.tsx');
+const pcForm = pcTaskSource + taskFormSource;
+assert.equal(pcForm.match(/<BaseTaskForm/g)?.length, 1, 'PCTask 应包含且只包含一个 BaseTaskForm');
+assert.ok(!pcForm.includes('<Drawer'), 'PCTask 不得另造抽屉');
+assert.ok(pcForm.includes('useCollectionFormLayout'), 'PC 表单应复用通用横向布局');
+assert.ok(!pcForm.includes('layout="vertical"'), 'PC 表单不得使用纵向标签布局');
+assert.ok(!pcForm.includes('afterTaskName='), 'PCTask 不应打断通用基础配置字段顺序');
 assert.ok(
   pcTaskSource.indexOf('name="osType"') < pcTaskSource.indexOf('name="credentialPool"'),
   '操作系统应位于基础配置之后、凭据配置之前'

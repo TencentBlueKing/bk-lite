@@ -6,7 +6,7 @@ import {
   getActiveSiteMetricSlotLimit,
   getSiteMetricRequestSlotStats,
   SITE_METRIC_REQUEST_SLOT_LIMIT,
-} from '@/app/monitor/utils/metricRequestSlot';
+} from '@/utils/metricRequestSlot';
 import {
   acquireRoundGate,
   buildFilteredRoundKey,

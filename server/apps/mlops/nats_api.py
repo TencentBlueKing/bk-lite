@@ -47,127 +47,71 @@ from apps.mlops.utils.i18n import mlops_message_for_locale
 from apps.system_mgmt.models.user import User as SystemUser
 from apps.system_mgmt.nats.auth import build_user_authorization_context
 
+MAX_PAGE_SIZE = int(os.getenv("MLOPS_NATS_MAX_PAGE_SIZE", "500"))
+MODULE_NAMES = ("dataset", "train_job", "serving")
+
+
+def _scoped_resources(team_lookup, **models):
+    """资源名显式声明。同一组资源使用相同的团队归属字段。"""
+    return {name: (model, team_lookup) for name, model in models.items()}
+
+
 ROOT_MODULE_MODEL_MAP = {
-    "dataset": {
-        "anomaly_detection_dataset": (AnomalyDetectionDataset, "team"),
-        "classification_dataset": (ClassificationDataset, "team"),
-        "image_classification_dataset": (ImageClassificationDataset, "team"),
-        "log_clustering_dataset": (LogClusteringDataset, "team"),
-        "object_detection_dataset": (ObjectDetectionDataset, "team"),
-        "timeseries_predict_dataset": (TimeSeriesPredictDataset, "team"),
-    },
-    "train_job": {
-        "anomaly_detection_train_job": (AnomalyDetectionTrainJob, "team"),
-        "classification_train_job": (ClassificationTrainJob, "team"),
-        "image_classification_train_job": (ImageClassificationTrainJob, "team"),
-        "log_clustering_train_job": (LogClusteringTrainJob, "team"),
-        "object_detection_train_job": (ObjectDetectionTrainJob, "team"),
-        "timeseries_predict_train_job": (TimeSeriesPredictTrainJob, "team"),
-    },
-    "serving": {
-        "anomaly_detection_serving": (AnomalyDetectionServing, "team"),
-        "classification_serving": (ClassificationServing, "team"),
-        "image_classification_serving": (ImageClassificationServing, "team"),
-        "log_clustering_serving": (LogClusteringServing, "team"),
-        "object_detection_serving": (ObjectDetectionServing, "team"),
-        "timeseries_predict_serving": (TimeSeriesPredictServing, "team"),
-    },
+    "dataset": _scoped_resources(
+        "team",
+        anomaly_detection_dataset=AnomalyDetectionDataset,
+        classification_dataset=ClassificationDataset,
+        image_classification_dataset=ImageClassificationDataset,
+        log_clustering_dataset=LogClusteringDataset,
+        object_detection_dataset=ObjectDetectionDataset,
+        timeseries_predict_dataset=TimeSeriesPredictDataset,
+    ),
+    "train_job": _scoped_resources(
+        "team",
+        anomaly_detection_train_job=AnomalyDetectionTrainJob,
+        classification_train_job=ClassificationTrainJob,
+        image_classification_train_job=ImageClassificationTrainJob,
+        log_clustering_train_job=LogClusteringTrainJob,
+        object_detection_train_job=ObjectDetectionTrainJob,
+        timeseries_predict_train_job=TimeSeriesPredictTrainJob,
+    ),
+    "serving": _scoped_resources(
+        "team",
+        anomaly_detection_serving=AnomalyDetectionServing,
+        classification_serving=ClassificationServing,
+        image_classification_serving=ImageClassificationServing,
+        log_clustering_serving=LogClusteringServing,
+        object_detection_serving=ObjectDetectionServing,
+        timeseries_predict_serving=TimeSeriesPredictServing,
+    ),
 }
 
 INHERITED_MODULE_MODEL_MAP = {
-    "dataset": {
-        "anomaly_detection_train_data": (AnomalyDetectionTrainData, "dataset__team"),
-        "anomaly_detection_dataset_release": (
-            AnomalyDetectionDatasetRelease,
-            "dataset__team",
-        ),
-        "classification_train_data": (ClassificationTrainData, "dataset__team"),
-        "classification_dataset_release": (
-            ClassificationDatasetRelease,
-            "dataset__team",
-        ),
-        "image_classification_train_data": (
-            ImageClassificationTrainData,
-            "dataset__team",
-        ),
-        "image_classification_dataset_release": (
-            ImageClassificationDatasetRelease,
-            "dataset__team",
-        ),
-        "log_clustering_train_data": (LogClusteringTrainData, "dataset__team"),
-        "log_clustering_dataset_release": (
-            LogClusteringDatasetRelease,
-            "dataset__team",
-        ),
-        "object_detection_train_data": (ObjectDetectionTrainData, "dataset__team"),
-        "object_detection_dataset_release": (
-            ObjectDetectionDatasetRelease,
-            "dataset__team",
-        ),
-        "timeseries_predict_train_data": (
-            TimeSeriesPredictTrainData,
-            "dataset__team",
-        ),
-        "timeseries_predict_dataset_release": (
-            TimeSeriesPredictDatasetRelease,
-            "dataset__team",
-        ),
-    },
+    "dataset": _scoped_resources(
+        "dataset__team",
+        anomaly_detection_train_data=AnomalyDetectionTrainData,
+        anomaly_detection_dataset_release=AnomalyDetectionDatasetRelease,
+        classification_train_data=ClassificationTrainData,
+        classification_dataset_release=ClassificationDatasetRelease,
+        image_classification_train_data=ImageClassificationTrainData,
+        image_classification_dataset_release=ImageClassificationDatasetRelease,
+        log_clustering_train_data=LogClusteringTrainData,
+        log_clustering_dataset_release=LogClusteringDatasetRelease,
+        object_detection_train_data=ObjectDetectionTrainData,
+        object_detection_dataset_release=ObjectDetectionDatasetRelease,
+        timeseries_predict_train_data=TimeSeriesPredictTrainData,
+        timeseries_predict_dataset_release=TimeSeriesPredictDatasetRelease,
+    ),
     "train_job": {},
-}
-
-MAX_PAGE_SIZE = int(os.getenv("MLOPS_NATS_MAX_PAGE_SIZE", "500"))
-
-MODULE_NAMES = ("dataset", "train_job", "serving")
-
-MODULE_DISPLAY_NAME_KEYS = {
-    "dataset": "module.dataset",
-    "train_job": "module.train_job",
-    "serving": "module.serving",
-}
-
-CHILD_DISPLAY_NAME_KEYS = {
-    "anomaly_detection_dataset": "module.anomaly_detection_dataset",
-    "anomaly_detection_train_data": "module.anomaly_detection_train_data",
-    "anomaly_detection_dataset_release": "module.anomaly_detection_dataset_release",
-    "anomaly_detection_train_job": "module.anomaly_detection_train_job",
-    "anomaly_detection_serving": "module.anomaly_detection_serving",
-    "classification_dataset": "module.classification_dataset",
-    "classification_train_data": "module.classification_train_data",
-    "classification_dataset_release": "module.classification_dataset_release",
-    "classification_train_job": "module.classification_train_job",
-    "classification_serving": "module.classification_serving",
-    "image_classification_dataset": "module.image_classification_dataset",
-    "image_classification_train_data": "module.image_classification_train_data",
-    "image_classification_dataset_release": "module.image_classification_dataset_release",
-    "image_classification_train_job": "module.image_classification_train_job",
-    "image_classification_serving": "module.image_classification_serving",
-    "log_clustering_dataset": "module.log_clustering_dataset",
-    "log_clustering_train_data": "module.log_clustering_train_data",
-    "log_clustering_dataset_release": "module.log_clustering_dataset_release",
-    "log_clustering_train_job": "module.log_clustering_train_job",
-    "log_clustering_serving": "module.log_clustering_serving",
-    "object_detection_dataset": "module.object_detection_dataset",
-    "object_detection_train_data": "module.object_detection_train_data",
-    "object_detection_dataset_release": "module.object_detection_dataset_release",
-    "object_detection_train_job": "module.object_detection_train_job",
-    "object_detection_serving": "module.object_detection_serving",
-    "timeseries_predict_dataset": "module.timeseries_predict_dataset",
-    "timeseries_predict_train_data": "module.timeseries_predict_train_data",
-    "timeseries_predict_dataset_release": "module.timeseries_predict_dataset_release",
-    "timeseries_predict_train_job": "module.timeseries_predict_train_job",
-    "timeseries_predict_serving": "module.timeseries_predict_serving",
 }
 
 
 def _get_module_registry():
-    registry = {}
-    for module_name in MODULE_NAMES:
-        merged = {}
-        merged.update(ROOT_MODULE_MODEL_MAP.get(module_name, {}))
-        merged.update(INHERITED_MODULE_MODEL_MAP.get(module_name, {}))
-        registry[module_name] = merged
-    return registry
+    return {name: {**ROOT_MODULE_MODEL_MAP.get(name, {}), **INHERITED_MODULE_MODEL_MAP.get(name, {})} for name in MODULE_NAMES}
+
+
+MODULE_DISPLAY_NAME_KEYS = {name: f"module.{name}" for name in MODULE_NAMES}
+CHILD_DISPLAY_NAME_KEYS = {name: f"module.{name}" for children in _get_module_registry().values() for name in children}
 
 
 def _resolve_nats_locale(locale=None, actor_context=None):

@@ -1,5 +1,7 @@
 'use client';
 
+import { triggerDetachedBlobDownload } from '@/utils/downloadBlob';
+
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Button,
@@ -301,12 +303,7 @@ const ServiceTree: React.FC<ServiceTreeProps> = ({ instUuid }) => {
 
   const exportTree = async () => {
     const blob = await api.exportServiceTree(instUuid);
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'service_tree.xlsx';
-    link.click();
-    URL.revokeObjectURL(url);
+    triggerDetachedBlobDownload(blob, 'service_tree.xlsx');
   };
 
   const openAssign = () => {

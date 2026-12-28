@@ -1,22 +1,22 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import type { CheckboxProps, MenuProps } from 'antd';
+import type { CheckboxProps, SelectProps } from 'antd';
 import searchFilterStyle from './searchFilter.module.scss';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
 import GroupTreeSelector from '@/components/group-tree-select';
-import { Select, InputNumber, Checkbox, DatePicker, Button, Dropdown, Modal, message, Tooltip } from 'antd';
-import { StarFilled, CloseOutlined, SearchOutlined } from '@ant-design/icons';
+import { Select, InputNumber, Checkbox, DatePicker, message, Tooltip } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
+import { SearchOutlined } from '@ant-design/icons';
 import { UserItem } from '@/app/cmdb/types/assetManage';
 import { useTranslation } from '@/utils/i18n';
 import { SearchFilterProps } from '@/app/cmdb/types/assetData';
-import { useAssetDataStore, type FilterItem, type SavedFilter } from '@/app/cmdb/store';
-import { useSavedFiltersApi, type SavedFiltersConfigValue } from '@/app/cmdb/api/userConfig';
+import { useAssetDataStore, type FilterItem } from '@/app/cmdb/store';
 import { getTagOptions } from '@/app/cmdb/utils/fieldUtils';
 import {
   buildCloudRegionQueryCondition,
   isCloudRegionAttr,
   toCloudSelectValue,
 } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import { visibleSearchableFilterAttrs } from '../searchFilterAttrs';
 import {
   applyMultiIpPaste,
@@ -42,11 +42,8 @@ export function toTagSearchCondition(
   };
 }
 
-const SAVED_FILTERS_CONFIG_KEY = 'cmdb_saved_filters';
-
 const TEXT_VALUE_FLEX = 'value w-60 min-w-[120px] max-w-60 shrink';
 const MULTI_IP_VALUE_FLEX = 'value w-[300px] min-w-[160px] max-w-[300px] shrink';
-const WIDE_VALUE_FLEX = 'value w-60 min-w-[120px] max-w-60 shrink';
 const TIME_VALUE_FLEX = 'value w-[360px] min-w-[320px] max-w-[360px] shrink';
 const TAG_VALUE_FLEX = 'value w-[260px] min-w-[160px] max-w-[260px] shrink';
 
@@ -208,28 +205,42 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case_sensitive: checked,
     }));
   };
+
   const selectedAttr = attrList.find((attr) => attr.attr_id === searchAttr);
   const multipleIps = isMultiIpSearchAttr(searchAttr) && parseMultiIpSearchInput(searchValue).ips.length > 1;
   const showToolbarExact = allowShrink && showExactSearch && selectedAttr?.attr_type === 'str' && !isCloudRegionAttr(searchAttr);
+
+  const multipleProps: SelectProps = {
+    mode: 'multiple',
+    allowClear: true,
+    showSearch: true,
+    className: valueClass(allowShrink, 'value min-w-[200px]', TEXT_VALUE_FLEX),
+    value: Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : [],
+    onChange: applySearchValue,
+    onClear: () => applySearchValue([]),
+    maxTagCount: allowShrink ? 'responsive' : 2,
+    maxTagPlaceholder: (omitted) => `+${omitted.length}`,
+  };
+
+  const singleProps: SelectProps = {
+    allowClear: true,
+    className: valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX),
+    value: searchValue,
+    onChange: applySearchValue,
+    onClear: () => applySearchValue(''),
+  };
 
   const renderSearchInput = () => {
     // 特殊处理-主机的云区域为下拉选项
     if (isCloudRegionAttr(selectedAttr?.attr_id) && proxyOptions.length) {
       return (
         <Select
+          {...singleProps}
           placeholder={t('common.selectTip')}
-          allowClear
           showSearch
-          className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
           value={toCloudSelectValue(searchValue)}
-          onChange={applySearchValue}
-          onClear={() => applySearchValue('')}
         >
-          {proxyOptions.map((opt) => (
-            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-              {opt.proxy_name}
-            </Select.Option>
-          ))}
+          {cloudRegionOptions(proxyOptions)}
         </Select>
       );
     }
@@ -238,15 +249,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
         return (
           // 筛选项搜索框中，用户字段为多选
           <Select
-            mode="multiple"
-            allowClear
-            showSearch
-            className={valueClass(allowShrink, 'value min-w-[200px]', WIDE_VALUE_FLEX)}
-            value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
-            onChange={applySearchValue}
-            onClear={() => applySearchValue([])}
-            maxTagCount={allowShrink ? 'responsive' : 2}
-            maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
+            {...multipleProps}
             filterOption={(input, opt: any) => {
               if (typeof opt?.children?.props?.text === 'string') {
                 return opt?.children?.props?.text
@@ -269,50 +272,13 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case 'enum':
         const enumOpts = Array.isArray(selectedAttr.option) ? selectedAttr.option : [];
         const isMultipleEnum = selectedAttr.enum_select_mode === 'multiple';
-        if (isMultipleEnum) {
-          return (
-            <Select
-              mode="multiple"
-              allowClear
-              showSearch
-              className={valueClass(allowShrink, 'value min-w-[200px]', WIDE_VALUE_FLEX)}
-              value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
-              onChange={applySearchValue}
-              onClear={() => applySearchValue([])}
-              maxTagCount={allowShrink ? 'responsive' : 2}
-              maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
-              filterOption={(input, opt: any) => {
-                if (typeof opt?.children === 'string') {
-                  return opt?.children
-                    ?.toLowerCase()
-                    .includes(input.toLowerCase());
-                }
-                return true;
-              }}
-            >
-              {enumOpts.map((opt) => (
-                <Select.Option key={opt.id} value={opt.id}>
-                  {opt.name}
-                </Select.Option>
-              ))}
-            </Select>
-          );
-        }
         return (
           <Select
-            allowClear
+            {...(isMultipleEnum ? multipleProps : singleProps)}
             showSearch
-            className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
-            value={searchValue}
-            onChange={applySearchValue}
-            onClear={() => applySearchValue('')}
-            filterOption={(input, opt: any) => {
-              if (typeof opt?.children === 'string') {
-                return opt?.children
-                  ?.toLowerCase()
-                  .includes(input.toLowerCase());
-              }
-              return true;
+            filterOption={(input, opt) => {
+              const label: unknown = opt?.children;
+              return typeof label !== 'string' || label.toLowerCase().includes(input.toLowerCase());
             }}
           >
             {enumOpts.map((opt) => (
@@ -325,27 +291,14 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
       case 'tag':
         return (
           <Select
-            mode="multiple"
-            allowClear
-            showSearch
+            {...multipleProps}
             className={valueClass(allowShrink, 'value min-w-[260px]', TAG_VALUE_FLEX)}
-            value={Array.isArray(searchValue) ? searchValue : searchValue ? [searchValue] : []}
-            onChange={applySearchValue}
-            onClear={() => applySearchValue([])}
-            maxTagCount={allowShrink ? 'responsive' : 2}
-            maxTagPlaceholder={(omittedValues) => `+${omittedValues.length}`}
             options={getTagOptions(selectedAttr)}
           />
         );
       case 'bool':
         return (
-          <Select
-            allowClear
-            className={valueClass(allowShrink, 'value w-60', TEXT_VALUE_FLEX)}
-            value={searchValue}
-            onChange={applySearchValue}
-            onClear={() => applySearchValue('')}
-          >
+          <Select {...singleProps}>
             {[
               { id: true, name: 'Yes' },
               { id: false, name: 'No' },
@@ -432,7 +385,7 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
             className={valueClass(
               allowShrink,
               multiIp ? 'value w-[300px]' : 'value w-60 shrink-0',
-              multiIp && showToolbarExact ? MULTI_IP_VALUE_FLEX : WIDE_VALUE_FLEX,
+              multiIp && showToolbarExact ? MULTI_IP_VALUE_FLEX : TEXT_VALUE_FLEX,
             )}
             value={searchValue}
             placeholder={multiIp ? t('FilterBar.multiIpPlaceholder') : t('common.searchKeywordPlaceholder')}
@@ -514,73 +467,5 @@ const SearchFilter: React.FC<SearchFilterProps> = ({
     </div>
   );
 };
-
-export function useSavedFilterItems(modelId: string) {
-  const { t } = useTranslation();
-  const userConfigs = useAssetDataStore((state) => state.user_configs);
-  const updateUserConfig = useAssetDataStore((state) => state.updateUserConfig);
-  const applySavedFilter = useAssetDataStore((state) => state.applySavedFilter);
-  const { saveFilters } = useSavedFiltersApi();
-  const savedFilters = useMemo(() => {
-    const allFilters = userConfigs.cmdb_saved_filters as SavedFiltersConfigValue | undefined;
-    return allFilters?.[modelId] || [];
-  }, [userConfigs.cmdb_saved_filters, modelId]);
-
-  const handleDeleteSavedFilter = (filter: SavedFilter, event: React.MouseEvent) => {
-    event.preventDefault();
-    event.stopPropagation();
-    Modal.confirm({
-      title: t('common.confirm'),
-      content: t('common.delConfirmCxt'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      okButtonProps: { danger: true },
-      centered: true,
-      onOk: async () => {
-        const allSavedFilters = (userConfigs.cmdb_saved_filters || {}) as SavedFiltersConfigValue;
-        const updatedAllFilters: SavedFiltersConfigValue = {
-          ...allSavedFilters,
-          [modelId]: (allSavedFilters[modelId] || []).filter((item) => item.id !== filter.id),
-        };
-        await saveFilters(SAVED_FILTERS_CONFIG_KEY, updatedAllFilters, false);
-        updateUserConfig(SAVED_FILTERS_CONFIG_KEY, updatedAllFilters);
-        message.success(t('FilterBar.deleteSuccess'));
-      },
-    });
-  };
-
-  const items: MenuProps['items'] = savedFilters.length
-    ? savedFilters.map((filter) => ({
-      key: filter.id,
-      label: (
-        <div className="flex min-w-[180px] items-center justify-between gap-3">
-          <span className="min-w-0 flex-1 truncate" onClick={() => applySavedFilter(filter)}>{filter.name}</span>
-          <CloseOutlined
-            className="shrink-0 text-[10px] text-[var(--color-text-3)]"
-            onClick={(event) => handleDeleteSavedFilter(filter, event)}
-          />
-        </div>
-      ),
-    }))
-    : [{ key: 'empty', disabled: true, label: t('FilterBar.noSavedFilters', '暂无已收藏条件') }];
-
-  return items;
-}
-
-export function SavedFiltersMenu({ items }: { items: MenuProps['items'] }) {
-  const { t } = useTranslation();
-  return (
-    <Dropdown menu={{ items }} trigger={['hover', 'click']}>
-      <Tooltip title={t('FilterBar.savedFilters')} trigger={['hover', 'focus']}>
-        <Button
-          type="text"
-          className="size-8! shrink-0 hover:bg-[var(--color-fill-1)]!"
-          aria-label={t('FilterBar.savedFilters')}
-          icon={<StarFilled className={searchFilterStyle.starIcon} />}
-        />
-      </Tooltip>
-    </Dropdown>
-  );
-}
 
 export default SearchFilter;

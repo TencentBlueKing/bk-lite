@@ -1,7 +1,7 @@
 'use client';
 
 import React from 'react';
-import DetailListPanel from '@/components/detail-list-panel';
+import DetailListPanel from '@/app/alarm/components/detail-list-panel';
 import MonitorObjectList from '@/app/alarm/components/monitor-object-list';
 import MonitorSourceList from '@/app/alarm/components/monitor-source-list';
 import type { MonitorObjectSnapshot } from '@/app/alarm/types/alarms';

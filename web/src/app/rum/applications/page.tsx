@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -34,7 +34,7 @@ import RumRefreshButton from '@/app/rum/components/rum-refresh-button';
 import KeywordSearch from '@/components/keyword-search';
 import { RumKpiSkeleton, RumTableSkeleton, rumSkeletonColumns } from '@/app/rum/components/rum-skeleton';
 import PipelineDegradedBanner from '@/app/rum/components/pipeline-degraded';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import {
   appExperienceTone,
   CWV_THRESHOLDS,
@@ -52,7 +52,7 @@ import SemanticBadge from '@/components/semantic-badge';
 import { degradationReason } from '@/app/rum/lib/degradation';
 import { resolveRumPageState } from '@/app/rum/lib/page-state';
 import { useRumSearchParams } from '@/app/rum/lib/search-params';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import CustomTable from '@/components/custom-table';
 import { useLocale } from '@/context/locale';
@@ -99,36 +99,12 @@ export default function RumApplicationsPage() {
   const [search, setSearch] = useState('');
   const [sort, setSort] = useState<SortKey>('health');
   const [page, setPage] = useState<RumApplicationsCatalog | null>(null);
-  const [pending, setPending] = useState(true);
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setPage(await getAnalyticsCatalog(range));
-    } catch {
-      setPage(null);
-    } finally {
-      setPending(false);
-    }
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => getAnalyticsCatalog(range),
+    onSuccess: setPage,
+    onFailure: () => setPage(null),
   }, [getAnalyticsCatalog, range]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void getAnalyticsCatalog(range)
-        .then((next) => {
-          if (!isCancelled()) setPage(next);
-        })
-        .catch(() => {
-          if (!isCancelled()) setPage(null);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
-    },
-    [getAnalyticsCatalog, range],
-  );
 
   const applications = page?.applications || [];
   const renderNow = Date.now();

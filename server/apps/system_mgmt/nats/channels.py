@@ -11,6 +11,7 @@ from apps.core.utils.internal_event_auth import (
     verify_internal_event,
 )
 from apps.system_mgmt.models.im_notification_channel import IMNotificationChannel
+from apps.system_mgmt.services import managed_nats_channels
 from apps.system_mgmt.services.cloud_notify.config import masked_config
 from apps.system_mgmt.services.cloud_notify.delivery import send_cloud_notification
 from apps.system_mgmt.services.group_channel_mention import mentions_for_group_channel
@@ -828,14 +829,7 @@ WORKFLOW_NATS_METHOD = "trigger_orchestration_workflow_by_nats"
 
 
 def _list_opspilot_nats_channels(bot_id):
-    """返回某个 bot 名下、由 OpsPilot 托管的 NATS 通道（DB 无关，Python 侧过滤 config）。"""
-    channels = Channel.objects.filter(channel_type=ChannelChoices.NATS)
-    result = []
-    for channel in channels:
-        config = channel.config or {}
-        if config.get("source") == OPSPILOT_CHANNEL_SOURCE and str(config.get("bot_id")) == str(bot_id):
-            result.append(channel)
-    return result
+    return managed_nats_channels.owned_channels(OPSPILOT_CHANNEL_SOURCE, "bot_id", bot_id)
 
 
 @nats_client.register
@@ -853,23 +847,24 @@ def sync_opspilot_nats_channels(bot_id, bot_name, team, nodes, timeout=60):
     except (TypeError, ValueError):
         return {"result": False, "message": "bot_id must be an integer"}
 
-    team = team or []
-    nodes = nodes or []
-    description = OPSPILOT_NATS_DESCRIPTION_MARKER
+    counts = managed_nats_channels.reconcile_channels(
+        _list_opspilot_nats_channels(bot_id),
+        node_field="node_id",
+        nodes=_opspilot_triggers(bot_id, nodes, timeout),
+        owner_name=bot_name,
+        team=team or [],
+        description=OPSPILOT_NATS_DESCRIPTION_MARKER,
+    )
+    return {"result": True, "data": counts}
 
-    existing_by_node = {(ch.config or {}).get("node_id"): ch for ch in _list_opspilot_nats_channels(bot_id)}
 
-    incoming_node_ids = set()
-    created = updated = 0
-    for node in nodes:
+def _opspilot_triggers(bot_id, nodes, timeout):
+    for node in nodes or []:
         node_id = str((node or {}).get("node_id") or "").strip()
         if not node_id:
             continue
-        incoming_node_ids.add(node_id)
         label = str((node or {}).get("name") or node_id).strip()
-        # 通道名：BOT名 - 节点名；Channel.name 上限 100
-        name = f"{bot_name} - {label}"[:100]
-        config = {
+        yield label, {
             "namespace": OPSPILOT_NATS_NAMESPACE,
             "method_name": OPSPILOT_NATS_METHOD,
             "bot_id": bot_id,
@@ -877,32 +872,6 @@ def sync_opspilot_nats_channels(bot_id, bot_name, team, nodes, timeout=60):
             "timeout": timeout,
             "source": OPSPILOT_CHANNEL_SOURCE,
         }
-        channel = existing_by_node.get(node_id)
-        if channel:
-            channel.name = name
-            channel.config = config
-            channel.team = team
-            channel.description = description
-            channel.save()
-            updated += 1
-        else:
-            Channel.objects.create(
-                name=name,
-                channel_type=ChannelChoices.NATS,
-                config=config,
-                team=team,
-                description=description,
-            )
-            created += 1
-
-    # 对账删除：flow_json 里已不存在的旧节点对应的通道
-    deleted = 0
-    for node_id, channel in existing_by_node.items():
-        if node_id not in incoming_node_ids:
-            channel.delete()
-            deleted += 1
-
-    return {"result": True, "data": {"created": created, "updated": updated, "deleted": deleted}}
 
 
 @nats_client.register
@@ -913,21 +882,12 @@ def delete_opspilot_nats_channels(bot_id):
     except (TypeError, ValueError):
         return {"result": False, "message": "bot_id must be an integer"}
 
-    deleted = 0
-    for channel in _list_opspilot_nats_channels(bot_id):
-        channel.delete()
-        deleted += 1
+    deleted = managed_nats_channels.delete_channels(_list_opspilot_nats_channels(bot_id))
     return {"result": True, "data": {"deleted": deleted}}
 
 
 def _list_workflow_nats_channels(workflow_id):
-    """返回单个编排流程名下的托管 NATS 通道。"""
-    result = []
-    for channel in Channel.objects.filter(channel_type=ChannelChoices.NATS):
-        config = channel.config or {}
-        if config.get("source") == WORKFLOW_CHANNEL_SOURCE and str(config.get("workflow_id")) == str(workflow_id):
-            result.append(channel)
-    return result
+    return managed_nats_channels.owned_channels(WORKFLOW_CHANNEL_SOURCE, "workflow_id", workflow_id)
 
 
 @nats_client.register
@@ -940,20 +900,27 @@ def sync_workflow_nats_channels(workflow_id, workflow_name, team, nodes, active,
     if not isinstance(active, bool):
         return {"result": False, "message": "active must be a boolean"}
 
-    team = team or []
-    nodes = nodes or []
-    existing_by_node = {(channel.config or {}).get("node_key"): channel for channel in _list_workflow_nats_channels(workflow_id)}
-    incoming_node_keys = set()
-    created = updated = 0
-    for node in nodes:
+
+    counts = managed_nats_channels.reconcile_channels(
+        _list_workflow_nats_channels(workflow_id),
+        node_field="node_key",
+        nodes=_workflow_triggers(workflow_id, nodes, active, timeout),
+        owner_name=workflow_name,
+        team=team or [],
+        description="编排中心流程自动创建的 NATS 触发通道",
+    )
+    return {"result": True, "data": counts}
+
+
+def _workflow_triggers(workflow_id, nodes, active, timeout):
+    for node in nodes or []:
         node_key = str((node or {}).get("node_key") or "").strip()
         trigger_id = str((node or {}).get("trigger_id") or "").strip()
         subject = str((node or {}).get("subject") or "").strip()
         if not node_key or not trigger_id or not subject:
             continue
-        incoming_node_keys.add(node_key)
         label = str((node or {}).get("name") or node_key).strip()
-        config = {
+        yield label, {
             "namespace": OPSPILOT_NATS_NAMESPACE or "bklite",
             "method_name": WORKFLOW_NATS_METHOD,
             "workflow_id": workflow_id,
@@ -964,28 +931,6 @@ def sync_workflow_nats_channels(workflow_id, workflow_name, team, nodes, active,
             "source": WORKFLOW_CHANNEL_SOURCE,
             "active": active,
         }
-        values = {
-            "name": f"{workflow_name} - {label}"[:100],
-            "config": config,
-            "team": team,
-            "description": "编排中心流程自动创建的 NATS 触发通道",
-        }
-        channel = existing_by_node.get(node_key)
-        if channel is None:
-            Channel.objects.create(channel_type=ChannelChoices.NATS, **values)
-            created += 1
-        else:
-            for field, value in values.items():
-                setattr(channel, field, value)
-            channel.save()
-            updated += 1
-
-    deleted = 0
-    for node_key, channel in existing_by_node.items():
-        if node_key not in incoming_node_keys:
-            channel.delete()
-            deleted += 1
-    return {"result": True, "data": {"created": created, "updated": updated, "deleted": deleted}}
 
 
 @nats_client.register
@@ -995,29 +940,16 @@ def delete_workflow_nats_channels(workflow_id):
         workflow_id = int(workflow_id)
     except (TypeError, ValueError):
         return {"result": False, "message": "workflow_id must be an integer"}
-    deleted = 0
-    for channel in _list_workflow_nats_channels(workflow_id):
-        channel.delete()
-        deleted += 1
+    deleted = managed_nats_channels.delete_channels(_list_workflow_nats_channels(workflow_id))
     return {"result": True, "data": {"deleted": deleted}}
 
 
 @nats_client.register
 def search_workflow_nats_channels(teams=None, workflow_id=None, include_children=False, active_only=True):
     """查询编排中心托管的 NATS 触发通道。"""
-    normalized_team_ids = None
-    if teams:
-        normalized_teams = []
-        for team_id in teams:
-            try:
-                normalized_teams.append(int(team_id))
-            except (TypeError, ValueError):
-                continue
-        if include_children and normalized_teams:
-            normalized_teams = GroupUtils.get_group_with_descendants(normalized_teams)
-        if not normalized_teams:
-            return {"result": True, "data": []}
-        normalized_team_ids = {str(team_id) for team_id in normalized_teams}
+    normalized_team_ids = managed_nats_channels.team_scope(teams, include_children)
+    if normalized_team_ids == set():
+        return {"result": True, "data": []}
 
     data = []
     for channel in Channel.objects.filter(channel_type=ChannelChoices.NATS):
@@ -1060,24 +992,9 @@ def search_opspilot_nats_channels(teams=None, bot_id=None, include_children=Fals
     """
     channels = Channel.objects.filter(channel_type=ChannelChoices.NATS)
 
-    # 传了 teams 才按组织过滤；为空表示全局
-    if teams:
-        normalized_teams = []
-        for team_id in teams:
-            try:
-                normalized_teams.append(int(team_id))
-            except (TypeError, ValueError):
-                continue
-
-        if include_children and normalized_teams:
-            normalized_teams = GroupUtils.get_group_with_descendants(normalized_teams)
-
-        if not normalized_teams:
-            return {"result": True, "data": []}
-
-        allowed_team_ids = {str(team_id) for team_id in normalized_teams}
-    else:
-        allowed_team_ids = None
+    allowed_team_ids = managed_nats_channels.team_scope(teams, include_children)
+    if allowed_team_ids == set():
+        return {"result": True, "data": []}
 
     # DB 无关：在 Python 侧按 config.source（及可选 bot_id）过滤
     data = []

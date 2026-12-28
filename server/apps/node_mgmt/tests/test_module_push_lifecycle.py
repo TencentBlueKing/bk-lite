@@ -7,11 +7,11 @@ import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.core.logger import SafeLogException, safe_log_value
+from apps.core.module_push_contract import EVENT_LIFECYCLE
 from apps.core.utils import current_team_scope
 from apps.node_mgmt.models.cloud_region import CloudRegion
 from apps.node_mgmt.models.sidecar import Node, NodeOrganization
 from apps.node_mgmt.services.module_push import ModulePushService
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE
 from apps.node_mgmt.services.node_collection_exit import EXIT_FAILED_LOG
 from apps.node_mgmt.views import node as node_view
 

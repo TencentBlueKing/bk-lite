@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin, Alert, message } from 'antd';
 import { useScreenAwareRouter } from '@/console-layout';
 import StandardEmptyState from '@/components/standard-empty-state';
@@ -49,15 +50,13 @@ const RackElevation: React.FC<Props> = ({ modelId, instUuid, embedded, compare, 
   const hasEdit = hasPermission(['Edit']);
   const canPlace = canPlaceOnEmpty({ hasAdd, hasEdit });
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (!modelId || !instUuid) return;
-    let cancelled = false;
     setLoading(true);
     getRackLayout(modelId, instUuid)
-      .then((res: RackLayoutData) => !cancelled && setData(res))
-      .catch(() => !cancelled && setData(null))
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+      .then((res: RackLayoutData) => isCurrent() && setData(res))
+      .catch(() => isCurrent() && setData(null))
+      .finally(() => isCurrent() && setLoading(false));
      
   }, [modelId, instUuid, reloadNonce]);
 

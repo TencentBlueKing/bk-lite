@@ -1,6 +1,7 @@
+import { confirmCentered } from '@/utils/confirmCentered';
 import React, { useState, useEffect } from 'react';
 import informationList from './list.module.scss';
-import { Form, Button, Collapse, Descriptions, message, Modal, Popover, Select } from 'antd';
+import { Form, Button, Collapse, Descriptions, message, Popover, Select } from 'antd';
 import {
   deepClone,
   getFieldItem,
@@ -32,7 +33,8 @@ import {
   SwapOutlined,
 } from '@ant-design/icons';
 import { useInstanceApi } from '@/app/cmdb/api';
-import { isCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { isCloudRegionAttr, isModelCloudRegionAttr, toCloudSelectValue } from '@/app/cmdb/utils/cloudRegion';
+import { cloudRegionOptions } from '@/app/cmdb/components/cloudRegionOptions';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import AttrFieldHint from '@/app/cmdb/components/attrFieldHint';
 import { useUserInfoContext } from '@/context/userInfo';
@@ -44,7 +46,7 @@ import {
   canOpenMonitorLink,
   resolveMonitorLinkMessage,
 } from '@/app/cmdb/utils/systemLinkage';
-import MonitorBindModal from './MonitorBindModal';
+import MonitorCmdbBindModal from '@/app/module-link/MonitorCmdbBindModal';
 import InstUuidCopy from '../../instUuidCopy';
 import { HandledRequestError } from '@/utils/request';
 import { DESCRIPTION_COLUMN, layoutDescriptionItems } from './descriptionLayout';
@@ -363,25 +365,18 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
                     className="mb-0 w-full"
                   >
                     <>
-                      {(
-                        (item.attr_id === 'cloud' && modelId === 'host') ||
-                        (item.attr_id === 'cloud_id' && modelId === 'subnet')
-                      ) ? (
+                      {isModelCloudRegionAttr(modelId, item.attr_id) ? (
                         <Select placeholder={t('common.selectTip')}>
-                          {cloudOptions.map((opt) => (
-                            <Select.Option key={String(opt.proxy_id)} value={Number(opt.proxy_id)}>
-                              {opt.proxy_name}
-                            </Select.Option>
-                          ))}
+                          {cloudRegionOptions(cloudOptions)}
                         </Select>
-                        ) : (
-                          getFieldItem({
-                            fieldItem: item,
-                            userList,
-                            isEdit: true,
-                            modelId,
-                          })
-                        )}
+                      ) : (
+                        getFieldItem({
+                          fieldItem: item,
+                          userList,
+                          isEdit: true,
+                          modelId,
+                        })
+                      )}
                     </>
                   </Form.Item>
                 ) : (
@@ -640,11 +635,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
   const showUnbind = canOperateMonitor && isMonitorLinked;
 
   const handleUnbindMonitor = () => {
-    Modal.confirm({
-      centered: true,
+    confirmCentered(t, {
       title: t('Model.systemLinkageUnbindConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       onOk: async () => {
         setIsUnbindingMonitor(true);
         try {
@@ -831,7 +823,8 @@ const InfoList: React.FC<AssetDataFieldProps> = ({
           <Descriptions bordered size="small" column={1} items={systemLinkageItems} />
         </section>
       )}
-      <MonitorBindModal
+      <MonitorCmdbBindModal
+        source="cmdb"
         open={bindModalOpen}
         instUuid={instUuid}
         alreadyLinked={isMonitorLinked}

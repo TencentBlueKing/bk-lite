@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -9,10 +10,5 @@ class SparkCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "inst_name": MiddlewareCollectMetrics.get_inst_name,
         "ip_addr": "ip_addr",
         "port": MiddlewareCollectMetrics.get_port,
-        "version": "version",
-        "install_path": "install_path",
-        "webui_port": "webui_port",
-        "java_path": "java_path",
-        "java_version": "java_version",
-        "log_path": "log_path",
+        **direct_fields("version", "install_path", "webui_port", "java_path", "java_version", "log_path"),
     }

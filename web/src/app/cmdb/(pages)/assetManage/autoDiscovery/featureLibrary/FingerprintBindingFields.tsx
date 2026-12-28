@@ -1,6 +1,7 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Form, Input, Select } from 'antd';
 import { useModelApi } from '@/app/cmdb/api/model';
 import { useTranslation } from '@/utils/i18n';
@@ -35,22 +36,16 @@ const FingerprintBindingFields: React.FC<{ modelId?: string }> = ({ modelId }) =
   const [attrs, setAttrs] = useState<{ value: string; label: string }[]>([]);
   const builtin = isBuiltinFingerprintModel(modelId);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!modelId || builtin) {
       setAttrs([]);
       return;
     }
-    let cancelled = false;
     loadAttrs.current(modelId)
-      .then((payload: unknown) => {
-        if (!cancelled) setAttrs(normalizeAttrs(payload));
-      })
-      .catch(() => {
-        if (!cancelled) setAttrs([]);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .then(guard((payload: unknown) => {
+        setAttrs(normalizeAttrs(payload));
+      }))
+      .catch(guard(() => { setAttrs([]); }));
   }, [builtin, modelId]);
 
   if (!modelId || builtin) {

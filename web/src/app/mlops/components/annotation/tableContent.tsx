@@ -1,3 +1,5 @@
+import { createPagination } from '@/utils/pagination';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import CustomTable from "@/components/custom-table";
 import { useSearchParams, useParams } from 'next/navigation';
 import { useEffect, useMemo, useState } from "react";
@@ -15,11 +17,7 @@ const TableContent = () => {
   const [tableData, setTableData] = useState<TableDataItem[]>([]);
   const [allData, setAllData] = useState<TableDataItem[]>([]); // 存储所有数据
   const [loading, setLoading] = useState<boolean>(false);
-  const [pagination, setPagination] = useState<Pagination>({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState<Pagination>(createPagination(20));
   
   const algorithmType = params.algorithmType as DatasetType;
   const fileId = useMemo(() => {
@@ -29,26 +27,18 @@ const TableContent = () => {
   const baseColumns: Record<string, ColumnItem[]> = {
     [DatasetType.LOG_CLUSTERING]: [
       {
-        title: t('datasets.logContent'),
-        dataIndex: 'log',
-        key: 'log',
+        ...tableColumn('log', t('datasets.logContent')),
         align: 'center',
         render: (_, record) => { return (<>{record.log}</>) }
       },
     ],
     [DatasetType.CLASSIFICATION]: [
-      {
-        title: t('datasets.textContent'),
-        dataIndex: 'text',
-        key: 'text',
+      tableColumn('text', t('datasets.textContent'), {
         align: 'center',
-      },
-      {
-        title: t('datasets.label'),
-        dataIndex: 'label',
-        key: 'label',
+      }),
+      tableColumn('label', t('datasets.label'), {
         align: 'center'
-      }
+      })
     ]
   };
 

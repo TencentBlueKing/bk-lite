@@ -16,7 +16,6 @@ ALLOWLIST = {
     "architecture_node_status.py",
     "architecture_display_metrics.py",
     "application3d/query_service.py",
-    "application3d/relations.py",
     "application3d/presenters.py",
     "application3d/metric_fields.py",
 }

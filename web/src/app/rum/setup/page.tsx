@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useMemo, useState } from 'react';
+import { tableColumn } from '@/components/custom-table/tableColumn';
+import { useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ApiOutlined } from '@ant-design/icons';
 import { Button, Empty, Segmented, type TableColumnsType } from 'antd';
@@ -22,7 +23,7 @@ import {
   type RumIngestFilter,
   type RumIngestStatus,
 } from '@/app/rum/lib/ingest';
-import { useRumAuthedEffect } from '@/app/rum/lib/use-authed-effect';
+import { useRumPageLoad } from '@/app/rum/lib/use-authed-effect';
 import { useRumClientPager } from '@/app/rum/lib/table-pagination';
 import SemanticBadge from '@/components/semantic-badge';
 import { toneSemanticPalette } from '@/app/rum/lib/cwv';
@@ -49,44 +50,20 @@ export default function RumSetupIndexPage() {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<RumIngestFilter>('all');
   const [apps, setApps] = useState<RumApplicationView[]>([]);
-  const [pending, setPending] = useState(true);
   const [controlUnavailable, setControlUnavailable] = useState(false);
   const renderNow = Date.now();
 
-  const load = useCallback(async () => {
-    setPending(true);
-    try {
-      setApps(await listApplications());
+  const { pending, load } = useRumPageLoad(authReady, {
+    request: () => listApplications(),
+    onSuccess: (items) => {
+      setApps(items);
       setControlUnavailable(false);
-    } catch {
+    },
+    onFailure: () => {
       setApps([]);
       setControlUnavailable(true);
-    } finally {
-      setPending(false);
-    }
-  }, [listApplications]);
-
-  useRumAuthedEffect(
-    authReady,
-    (isCancelled) => {
-      setPending(true);
-      void listApplications()
-        .then((items) => {
-          if (isCancelled()) return;
-          setApps(items);
-          setControlUnavailable(false);
-        })
-        .catch(() => {
-          if (isCancelled()) return;
-          setApps([]);
-          setControlUnavailable(true);
-        })
-        .finally(() => {
-          if (!isCancelled()) setPending(false);
-        });
     },
-    [listApplications],
-  );
+  }, [listApplications]);
 
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
@@ -119,13 +96,10 @@ export default function RumSetupIndexPage() {
   }
 
   const columns: TableColumnsType<RumApplicationView> = [
-    {
-      title: t('rum.applications.application', '应用'),
-      dataIndex: 'application',
-      key: 'application',
+    tableColumn('application', t('rum.applications.application', '应用'), {
       width: 220,
       render: (name: string) => <span>{name}</span>,
-    },
+    }),
     {
       title: t('rum.setup.status', '接入状态'),
       key: 'status',

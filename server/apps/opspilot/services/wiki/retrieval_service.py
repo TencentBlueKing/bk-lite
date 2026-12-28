@@ -13,6 +13,8 @@ import re
 from django.core.cache import cache
 
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
+from apps.core.utils.numeric import int_or_default
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
@@ -63,63 +65,37 @@ def _score(text, terms):
     return sum(min(text.count(t), _FIELD_TERM_CAP) for t in terms if t)
 
 
-def _distinct_term_hits(text, terms):
-    text = (text or "").lower()
-    return sum(1 for term in terms if term and term in text)
-
-
 def _idf_weight(term, df, n_docs):
     if n_docs <= 0:
         return 1.0
     return math.log((n_docs + 1) / ((df.get(term, 0) or 0) + 1)) + 1.0
 
 
-def _entry_document_blob(entry, excerpt=""):
-    return "\n".join(
-        [
-            entry.title or "",
-            " ".join(entry.aliases or []),
-            " ".join(entry.tags or []),
-            " ".join(entry.keywords or []),
-            " ".join(entry.headings or []),
-            " ".join(entry.entities or []),
-            entry.summary or "",
-            excerpt or "",
-        ]
-    ).lower()
+def _index_fields(entry):
+    # 字段顺序同时决定浮点加法顺序；page_type 参与评分，但不计入文档频率。
+    return (
+        (entry.title or "", 12),
+        (" ".join(entry.aliases or []), 10),
+        (" ".join(entry.tags or []), 5),
+        (" ".join(entry.keywords or []), 5),
+        (" ".join(entry.entities or []), 4),
+        (" ".join(entry.headings or []), 3),
+        (entry.summary or "", 2),
+    )
 
 
 def _term_document_frequency(entries, terms, loaded_bodies):
-    n_docs = len(entries)
     df = {term: 0 for term in terms if term}
-    if not df or n_docs <= 0:
-        return n_docs, df
+    if not df:
+        return df
     for entry in entries:
-        blob = _entry_document_blob(entry, _body_excerpt_for_entry(entry, loaded_bodies))
+        fields = [text for text, _ in _index_fields(entry)]
+        fields.append(_body_excerpt_for_entry(entry, loaded_bodies))
+        blob = "\n".join(fields).lower()
         for term in df:
             if term in blob:
                 df[term] += 1
-    return n_docs, df
-
-
-def _weighted_field_hits(text, terms, df, n_docs, *, cap=_FIELD_TERM_CAP):
-    text = (text or "").lower()
-    total = 0.0
-    for term in terms:
-        if not term:
-            continue
-        count = text.count(term)
-        if not count:
-            continue
-        total += min(count, cap) * _idf_weight(term, df, n_docs)
-    return total
-
-
-def _weighted_distinct_hits(text, terms, df, n_docs, *, cap=_MAX_BODY_TERM_HITS):
-    text = (text or "").lower()
-    weights = [_idf_weight(term, df, n_docs) for term in terms if term and term in text]
-    weights.sort(reverse=True)
-    return sum(weights[:cap])
+    return df
 
 
 def _matched_terms(terms, *texts):
@@ -279,35 +255,39 @@ def _load_missing_body_excerpts(entries):
     return loaded
 
 
-def _index_score(entry, terms, query, *, body_excerpt="", idf=None, n_docs=0):
-    df = idf or {}
-    title = entry.title or ""
-    aliases = " ".join(entry.aliases or [])
-    tags = " ".join(entry.tags or [])
-    headings = " ".join(entry.headings or [])
-    keywords = " ".join(entry.keywords or [])
-    entities = " ".join(entry.entities or [])
-    summary = entry.summary or ""
-    normalized_query = title_identity_key(query)
-    exact = bool(normalized_query) and normalized_query in {
-        entry.normalized_title,
-        *(title_identity_key(alias) for alias in (entry.aliases or [])),
-    }
-    excerpt = body_excerpt or _body_excerpt_for_entry(entry)
-    score = (
-        _weighted_field_hits(title, terms, df, n_docs) * 12
-        + _weighted_field_hits(aliases, terms, df, n_docs) * 10
-        + _weighted_field_hits(tags, terms, df, n_docs) * 5
-        + _weighted_field_hits(keywords, terms, df, n_docs) * 5
-        + _weighted_field_hits(entities, terms, df, n_docs) * 4
-        + _weighted_field_hits(headings, terms, df, n_docs) * 3
-        + _weighted_field_hits(summary, terms, df, n_docs) * 2
-        + _weighted_field_hits(entry.page_type, terms, df, n_docs)
-        + _weighted_distinct_hits(excerpt, terms, df, n_docs) * _BODY_TOKEN_WEIGHT
-    )
-    if exact:
-        score += 100
-    return score, exact
+class _IndexScorer:
+    """查询级权重只计算一次。元数据按字段计次，正文只取命中词中权重最高的若干项。"""
+
+    def __init__(self, terms, query, *, df, n_docs):
+        self.normalized_query = title_identity_key(query)
+        self.weights = [(term, _idf_weight(term, df, n_docs)) for term in terms if term]
+
+    def _field_hits(self, text):
+        if not text:
+            return 0.0
+        lowered = text.lower()
+        total = 0.0
+        for term, weight in self.weights:
+            count = lowered.count(term)
+            if count:
+                total += min(count, _FIELD_TERM_CAP) * weight
+        return total
+
+    def score(self, entry, loaded_bodies=None):
+        exact = bool(self.normalized_query) and self.normalized_query in {
+            entry.normalized_title,
+            *(title_identity_key(alias) for alias in (entry.aliases or [])),
+        }
+        score = 0.0
+        for text, boost in _index_fields(entry):
+            score += self._field_hits(text) * boost
+        score += self._field_hits(entry.page_type)
+        excerpt = _body_excerpt_for_entry(entry, loaded_bodies).lower()
+        weights = sorted((weight for term, weight in self.weights if term in excerpt), reverse=True)
+        score += sum(weights[:_MAX_BODY_TERM_HITS]) * _BODY_TOKEN_WEIGHT
+        if exact:
+            score += 100
+        return score, exact
 
 
 def _generation_search_cache_key(scope, query, directory_ids, top_k):
@@ -323,6 +303,25 @@ def _generation_search_cache_key(scope, query, directory_ids, top_k):
     ).encode("utf-8")
     digest = hashlib.sha256(payload).hexdigest()
     return f"wiki:generation-index-search:v4:{scope.generation_id}:{digest}"
+
+
+def _page_hit(page, score, *, snippet, confidence, explanation, heading_path=""):
+    """索引条目和活动页快照共用版本与目录字段，证据由各召回路径提供。"""
+    return {
+        "kind": "page",
+        "id": page.page_id,
+        "page_version_id": page.page_version_id,
+        "title": page.title,
+        "snippet": snippet,
+        "score": score,
+        "generation_id": page.generation_id,
+        "directory_id": page.directory_id,
+        "directory_key": page.directory_key,
+        "directory_breadcrumb": list(page.directory_breadcrumb or []),
+        "heading_path": heading_path,
+        "route_confidence": confidence,
+        "explanation": explanation,
+    }
 
 
 def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
@@ -342,17 +341,11 @@ def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
         queryset = queryset.filter(directory_id__in=directory_ids)
     entries = list(queryset.order_by("page_id"))
     loaded_bodies = _load_missing_body_excerpts(entries)
-    n_docs, df = _term_document_frequency(entries, terms, loaded_bodies)
+    df = _term_document_frequency(entries, terms, loaded_bodies)
+    scorer = _IndexScorer(terms, query, df=df, n_docs=len(entries))
     ranked = []
     for entry in entries:
-        score, exact = _index_score(
-            entry,
-            terms,
-            query,
-            body_excerpt=_body_excerpt_for_entry(entry, loaded_bodies),
-            idf=df,
-            n_docs=n_docs,
-        )
+        score, exact = scorer.score(entry, loaded_bodies)
         if score <= 0:
             continue
         ranked.append((score, exact, entry))
@@ -376,26 +369,19 @@ def _generation_index_search(scope, terms, *, query, directory_ids, top_k):
             )
             continue
         results.append(
-            {
-                "kind": "page",
-                "id": entry.page_id,
-                "page_version_id": entry.page_version_id,
-                "title": entry.title,
-                "snippet": _dynamic_snippet(page_version.body, terms),
-                "score": score,
-                "generation_id": scope.generation_id,
-                "directory_id": entry.directory_id,
-                "directory_key": entry.directory_key,
-                "directory_breadcrumb": list(entry.directory_breadcrumb or []),
-                "heading_path": _best_heading_path(entry.headings, terms),
-                "route_confidence": "high" if high_confidence else "low",
-                "explanation": {
+            _page_hit(
+                entry,
+                score,
+                snippet=_dynamic_snippet(page_version.body, terms),
+                heading_path=_best_heading_path(entry.headings, terms),
+                confidence="high" if high_confidence else "low",
+                explanation={
                     **_keyword_explanation(score, terms, entry.search_text),
                     "matched_by": ["generation_index"],
                     "exact_title_or_alias": exact,
                     "index_fingerprint": entry.content_fingerprint,
                 },
-            }
+            )
         )
     cache.set(cache_key, results, timeout=300)
     return results
@@ -421,71 +407,56 @@ def search(
     )
     terms = _tokenize(query)
     if scope.generation_id is not None:
-        results = _generation_index_search(
-            scope,
-            terms,
-            query=query,
-            directory_ids=directory_ids,
-            top_k=top_k,
-        )
-        assert_read_scope_current(scope)
-        return results
+        results = _generation_index_search(scope, terms, query=query, directory_ids=directory_ids, top_k=top_k)
+    else:
+        results = _fallback_search(knowledge_base, scope, terms, directory_ids, top_k)
+    assert_read_scope_current(scope)
+    return results
 
-    results = []
-    pages = page_queryset(
-        knowledge_base,
-        statuses=("active",),
-        directory_ids=directory_ids,
-        read_scope=scope,
-    ).order_by("id")
+
+def _fallback_search(knowledge_base, scope, terms, directory_ids, top_k):
+    # 先按标题和全文计分，只对入选候选截取正文。稳定排序保留同分时页面优先的原顺序。
+    ranked = []
+    pages = page_queryset(knowledge_base, statuses=("active",), directory_ids=directory_ids, read_scope=scope).order_by("id")
     for page in pages:
         snapshot = page_snapshot(page, knowledge_base=knowledge_base)
-        body = snapshot.body
-        title = snapshot.title
-        score = _score(title, terms) * 5 + _score(body, terms)
+        score = _score(snapshot.title, terms) * 5 + _score(snapshot.body, terms)
         if score > 0:
-            results.append(
-                {
-                    "kind": "page",
-                    "id": page.id,
-                    "page_version_id": snapshot.page_version_id,
-                    "title": title,
-                    "snippet": _dynamic_snippet(body, terms),
-                    "score": score,
-                    "generation_id": snapshot.generation_id,
-                    "directory_id": snapshot.directory_id,
-                    "directory_key": snapshot.directory_key,
-                    "directory_breadcrumb": list(snapshot.directory_breadcrumb),
-                    "heading_path": "",
-                    "route_confidence": "direct_fallback",
-                    "explanation": _keyword_explanation(score, terms, title, body),
-                }
-            )
+            ranked.append((score, snapshot, None))
 
     if directory_ids is None:
         for material in Material.objects.filter(knowledge_base=knowledge_base).exclude(ai_summary=""):
             score = _score(material.ai_summary, terms) + _score(material.name, terms) * 2
             if score > 0:
-                results.append(
-                    {
-                        "kind": "material_summary",
-                        "id": material.id,
-                        "title": material.name,
-                        "snippet": _dynamic_snippet(material.ai_summary, terms),
-                        "score": score,
-                        "generation_id": scope.generation_id,
-                        "directory_id": None,
-                        "directory_key": "",
-                        "directory_breadcrumb": [],
-                        "heading_path": "",
-                        "route_confidence": "direct_fallback",
-                        "explanation": _keyword_explanation(score, terms, material.name, material.ai_summary),
-                    }
-                )
+                ranked.append((score, None, material))
 
-    results.sort(key=lambda result: result["score"], reverse=True)
-    results = results[:top_k]
-    assert_read_scope_current(scope)
+    ranked.sort(key=lambda item: item[0], reverse=True)
+    results = []
+    for score, snapshot, material in ranked[:top_k]:
+        if snapshot is not None:
+            hit = _page_hit(
+                snapshot,
+                score,
+                snippet=_dynamic_snippet(snapshot.body, terms),
+                confidence="direct_fallback",
+                explanation=_keyword_explanation(score, terms, snapshot.title, snapshot.body),
+            )
+        else:
+            hit = {
+                "kind": "material_summary",
+                "id": material.id,
+                "title": material.name,
+                "snippet": _dynamic_snippet(material.ai_summary, terms),
+                "score": score,
+                "generation_id": scope.generation_id,
+                "directory_id": None,
+                "directory_key": "",
+                "directory_breadcrumb": [],
+                "heading_path": "",
+                "route_confidence": "direct_fallback",
+                "explanation": _keyword_explanation(score, terms, material.name, material.ai_summary),
+            }
+        results.append(hit)
     return results
 
 
@@ -524,7 +495,7 @@ def _stored_vector_hits(
         vec = getattr(version, "embedding", None) if version is not None else None
         if not vec:
             continue
-        indexed.append((page, snapshot, vec))
+        indexed.append((snapshot, vec))
     if not indexed:
         assert_read_scope_current(scope)
         return []
@@ -535,36 +506,22 @@ def _stored_vector_hits(
         return []
     qv = qvecs[0]
     ranked = []
-    for page, snapshot, vec in indexed:
+    for snapshot, vec in indexed:
         score = cosine(qv, vec)
         if score <= 0:
             continue
-        ranked.append((score, page, snapshot))
-    ranked.sort(key=lambda item: (-item[0], item[1].id))
-    results = []
-    for rank, (score, page, snapshot) in enumerate(ranked[:top_k], start=1):
-        body = snapshot.body or ""
-        results.append(
-            {
-                "kind": "page",
-                "id": page.id,
-                "page_version_id": snapshot.page_version_id,
-                "title": snapshot.title,
-                "snippet": body[:2000],
-                "score": score,
-                "generation_id": snapshot.generation_id,
-                "directory_id": snapshot.directory_id,
-                "directory_key": snapshot.directory_key,
-                "directory_breadcrumb": list(snapshot.directory_breadcrumb),
-                "heading_path": "",
-                "route_confidence": "vector",
-                "explanation": {
-                    "matched_by": ["vector"],
-                    "vector_score": score,
-                    "semantic_rank": rank,
-                },
-            }
+        ranked.append((score, snapshot))
+    ranked.sort(key=lambda item: (-item[0], item[1].page_id))
+    results = [
+        _page_hit(
+            snapshot,
+            score,
+            snippet=(snapshot.body or "")[:2000],
+            confidence="vector",
+            explanation={"matched_by": ["vector"], "vector_score": score, "semantic_rank": rank},
         )
+        for rank, (score, snapshot) in enumerate(ranked[:top_k], start=1)
+    ]
     assert_read_scope_current(scope)
     return results
 
@@ -584,57 +541,32 @@ def hybrid_search(
 
     embed_fn(texts)->List[vector] 只用于查询向量;默认走知识库的 EmbedProvider。
     """
-    kw_candidates = search(
-        knowledge_base,
-        query,
-        top_k=candidate_k,
-        directory_id=directory_id,
-        include_descendants=include_descendants,
-        read_scope=read_scope,
-    )
-    sem_candidates = _stored_vector_hits(
-        knowledge_base,
-        query,
-        candidate_k,
-        embed_fn=embed_fn,
-        directory_id=directory_id,
-        include_descendants=include_descendants,
-        read_scope=read_scope,
-    )
-    if not kw_candidates and not sem_candidates:
-        return []
+    scope_options = {"directory_id": directory_id, "include_descendants": include_descendants, "read_scope": read_scope}
+    kw_candidates = search(knowledge_base, query, top_k=candidate_k, **scope_options)
+    sem_candidates = _stored_vector_hits(knowledge_base, query, candidate_k, embed_fn=embed_fn, **scope_options)
     if not sem_candidates:
         return kw_candidates[:top_k]
 
-    by_key = {}
-    kw_rank = []
-    for candidate in kw_candidates:
-        key = _hit_key(candidate)
-        by_key[key] = dict(candidate)
-        kw_rank.append(key)
-    sem_rank = []
+    kw_rank = [_hit_key(hit) for hit in kw_candidates]
+    sem_rank = [_hit_key(hit) for hit in sem_candidates]
+    by_key = dict(zip(kw_rank, kw_candidates))
     vector_score_by_key = {}
-    for candidate in sem_candidates:
-        key = _hit_key(candidate)
-        sem_rank.append(key)
+    for key, candidate in zip(sem_rank, sem_candidates):
+        by_key.setdefault(key, candidate)
         vector_score_by_key[key] = candidate.get("score") or 0
-        if key not in by_key:
-            by_key[key] = dict(candidate)
-    rank_lists = [kw_rank, sem_rank] if kw_rank else [sem_rank]
-    fused = rrf_fuse(rank_lists, top_k=top_k)
+
+    fused = rrf_fuse([kw_rank, sem_rank] if kw_rank else [sem_rank], top_k=top_k)
     keyword_ranks = {key: rank for rank, key in enumerate(kw_rank, start=1)}
     semantic_ranks = {key: rank for rank, key in enumerate(sem_rank, start=1)}
-    kw_keys = set(kw_rank)
-    sem_keys = set(sem_rank)
 
     results = []
     for key in fused:
         item = dict(by_key[key])
         explanation = dict(item.get("explanation") or {})
         matched_by = [item_name for item_name in (explanation.get("matched_by") or []) if item_name]
-        if key in kw_keys and "keyword" not in matched_by and "generation_index" not in matched_by:
+        if key in keyword_ranks and "keyword" not in matched_by and "generation_index" not in matched_by:
             matched_by.append("keyword")
-        if key in sem_keys and "vector" not in matched_by:
+        if key in semantic_ranks and "vector" not in matched_by:
             matched_by.append("vector")
         explanation.update(
             {
@@ -674,6 +606,36 @@ def _qa_basic_llm_request(llm, prompt, *, max_output_tokens):
     )
 
 
+_EMPTY_ANSWER = "知识库中暂无相关资料,无法回答该问题。"
+
+
+def _qa_result(answer, request=None):
+    config = (request.extra_config or {}) if request is not None else {}
+    return {
+        "answer": answer,
+        "finish_reason": config.get("_isolated_finish_reason") or "",
+        "output_truncated": bool(config.get("_isolated_output_truncated")),
+    }
+
+
+def _qa_warning(mode, truncated=False):
+    if mode == "fallback":
+        return {"warning_code": "wiki_answer_fallback", "warning": "未使用模型生成回答，以下为检索到的页面摘录"}
+    if truncated:
+        return {"warning_code": "wiki_answer_output_truncated", "warning": "回答达到输出 token 上限，内容可能不完整"}
+    return {}
+
+
+def _log_qa_failure(model_id, stage, exc):
+    logger.exception(
+        "event=wiki_answer_failed llm_model_id=%s failed_stage=%s error_type=%s",
+        model_id if isinstance(model_id, int) else None,
+        stage,
+        type(exc).__name__,
+        exc_info=safe_exception_info(exc),
+    )
+
+
 def _answer_with_llm(query, contexts, llm_model_id, *, max_output_tokens):
     if not llm_model_id:
         return None
@@ -687,20 +649,10 @@ def _answer_with_llm(query, contexts, llm_model_id, *, max_output_tokens):
         input_working = int((request.extra_config or {}).get("input_working_tokens") or 0)
         if input_working and estimate_tokens(prompt) > input_working:
             return None
-        answer = (
-            LLMClientFactory.invoke_isolated(
-                request,
-                [{"role": "user", "content": prompt}],
-            )
-            or ""
-        ).strip()
-        return {
-            "answer": answer,
-            "finish_reason": (request.extra_config or {}).get("_isolated_finish_reason") or "",
-            "output_truncated": bool((request.extra_config or {}).get("_isolated_output_truncated")),
-        }
-    except Exception:
-        logger.exception("wiki 问答 LLM 调用失败")
+        answer = LLMClientFactory.invoke_isolated(request, [{"role": "user", "content": prompt}])
+        return _qa_result((answer or "").strip(), request)
+    except Exception as exc:
+        _log_qa_failure(llm_model_id, "answer", exc)
         return None
 
 
@@ -820,10 +772,7 @@ def _distinctive_terms_in_title(hit, terms):
 
 def _semantic_rank(hit):
     rank = (hit.get("explanation") or {}).get("semantic_rank")
-    try:
-        return int(rank)
-    except (TypeError, ValueError):
-        return None
+    return int_or_default(rank)
 
 
 def _is_vector_relevant(hit):
@@ -1033,6 +982,19 @@ def _prepare_answer_context(
     }
 
 
+def _static_answer_events(prepared, *, error=None):
+    """空库或模型不可用时直接返回摘录。已有模型 meta 帧时只补发错误与终态。"""
+    mode = "empty" if prepared["empty"] else "fallback"
+    answer = _EMPTY_ANSWER if prepared["empty"] else _fallback_answer(prepared["contexts"])
+    warning = _qa_warning(mode)
+    if error is not None:
+        yield {"event": "error", "message": str(error) or "wiki 问答 LLM 流式调用失败", "fallback": True}
+    else:
+        yield {"event": "meta", "mode": mode, "citations": prepared["citations"], "contexts": prepared["contexts"], **warning}
+    yield {"event": "delta", "text": answer}
+    yield {"event": "done", **_qa_result(answer), "mode": mode, **warning}
+
+
 def stream_answer(
     knowledge_base,
     query,
@@ -1061,74 +1023,18 @@ def stream_answer(
         retrieval_mode=retrieval_mode,
         embed_fn=embed_fn,
     )
-    if prepared["empty"]:
-        empty_answer = "知识库中暂无相关资料,无法回答该问题。"
-        yield {
-            "event": "meta",
-            "mode": "empty",
-            "citations": [],
-            "contexts": [],
-        }
-        yield {"event": "delta", "text": empty_answer}
-        yield {
-            "event": "done",
-            "answer": empty_answer,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "empty",
-        }
+    if prepared["empty"] or not llm_model_id:
+        yield from _static_answer_events(prepared)
+        return
+    try:
+        llm = LLMModel.objects.select_related("vendor").get(id=llm_model_id)
+    except LLMModel.DoesNotExist:
+        yield from _static_answer_events(prepared)
         return
 
     contexts = prepared["contexts"]
     citations = prepared["citations"]
     config = prepared["config"]
-
-    if not llm_model_id:
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "meta",
-            "mode": "fallback",
-            "citations": citations,
-            "contexts": contexts,
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
-
-    try:
-        llm = LLMModel.objects.select_related("vendor").get(id=llm_model_id)
-    except LLMModel.DoesNotExist:
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "meta",
-            "mode": "fallback",
-            "citations": citations,
-            "contexts": contexts,
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
-
     prompt = _build_qa_prompt(query, contexts)
     request = _qa_basic_llm_request(
         llm,
@@ -1153,59 +1059,15 @@ def stream_answer(
             parts.append(chunk)
             yield {"event": "delta", "text": chunk}
     except Exception as exc:
-        logger.exception("wiki 问答 LLM 流式调用失败")
-        if parts:
-            yield {
-                "event": "error",
-                "message": str(exc) or "wiki 问答 LLM 流式调用失败",
-            }
-            answer_text = "".join(parts).strip()
-            finish_reason = (request.extra_config or {}).get("_isolated_finish_reason") or ""
-            output_truncated = bool((request.extra_config or {}).get("_isolated_output_truncated"))
-            done = {
-                "event": "done",
-                "answer": answer_text,
-                "finish_reason": finish_reason,
-                "output_truncated": output_truncated,
-                "mode": "llm",
-            }
-            if output_truncated:
-                done["warning_code"] = "wiki_answer_output_truncated"
-                done["warning"] = "回答达到输出 token 上限，内容可能不完整"
-            yield done
+        _log_qa_failure(llm_model_id, "stream", exc)
+        if not parts:
+            yield from _static_answer_events(prepared, error=exc)
             return
-        answer_text = _fallback_answer(contexts)
-        yield {
-            "event": "error",
-            "message": str(exc) or "wiki 问答 LLM 流式调用失败",
-            "fallback": True,
-        }
-        yield {"event": "delta", "text": answer_text}
-        yield {
-            "event": "done",
-            "answer": answer_text,
-            "finish_reason": "",
-            "output_truncated": False,
-            "mode": "fallback",
-            "warning_code": "wiki_answer_fallback",
-            "warning": "未使用模型生成回答，以下为检索到的页面摘录",
-        }
-        return
+        # 已向客户端展示的片段不可再拼接检索摘要，仍需带上模型的结束原因。
+        yield {"event": "error", "message": str(exc) or "wiki 问答 LLM 流式调用失败"}
 
-    answer_text = "".join(parts).strip()
-    finish_reason = (request.extra_config or {}).get("_isolated_finish_reason") or ""
-    output_truncated = bool((request.extra_config or {}).get("_isolated_output_truncated"))
-    done = {
-        "event": "done",
-        "answer": answer_text,
-        "finish_reason": finish_reason,
-        "output_truncated": output_truncated,
-        "mode": "llm",
-    }
-    if output_truncated:
-        done["warning_code"] = "wiki_answer_output_truncated"
-        done["warning"] = "回答达到输出 token 上限，内容可能不完整"
-    yield done
+    result = _qa_result("".join(parts).strip(), request)
+    yield {"event": "done", **result, "mode": "llm", **_qa_warning("llm", result["output_truncated"])}
 
 
 def answer(
@@ -1231,7 +1093,7 @@ def answer(
         embed_fn=embed_fn,
     )
     if prepared["empty"]:
-        return {"answer": "知识库中暂无相关资料,无法回答该问题。", "citations": [], "contexts": [], "mode": "empty"}
+        return {"answer": _EMPTY_ANSWER, "citations": [], "contexts": [], "mode": "empty"}
 
     contexts = prepared["contexts"]
     citations = prepared["citations"]
@@ -1246,23 +1108,13 @@ def answer(
     if llm_result is None:
         # 无模型/失败时的兜底:回显最相关页面摘要,保证可追溯
         mode = "fallback"
-        llm_result = {
-            "answer": _fallback_answer(contexts),
-            "finish_reason": "",
-            "output_truncated": False,
-        }
-    result = {
+        llm_result = _qa_result(_fallback_answer(contexts))
+    return {
         "answer": llm_result["answer"],
         "citations": citations,
         "contexts": contexts,
         "mode": mode,
         "finish_reason": llm_result["finish_reason"],
         "output_truncated": llm_result["output_truncated"],
+        **_qa_warning(mode, llm_result["output_truncated"]),
     }
-    if mode == "fallback":
-        result["warning_code"] = "wiki_answer_fallback"
-        result["warning"] = "未使用模型生成回答，以下为检索到的页面摘录"
-    elif llm_result["output_truncated"]:
-        result["warning_code"] = "wiki_answer_output_truncated"
-        result["warning"] = "回答达到输出 token 上限，内容可能不完整"
-    return result

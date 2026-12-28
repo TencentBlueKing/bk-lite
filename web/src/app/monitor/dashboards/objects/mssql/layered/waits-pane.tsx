@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, type Key } from 'react';
+import { useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { ProDashLoading, ProSection, ThinTimeSeries } from '../../host/layered/pro-chrome';
@@ -9,8 +10,8 @@ import classic from '../../host/index.module.scss';
 import { MSSQL_SIDE_PLOT_PX } from './display-units';
 import { buildSearchParams } from '../../../shared/utils';
 import { mssqlCardFace, mssqlDeferEmpty } from './card-face';
-import { MssqlHint } from './hint';
-import { MSSQL_PRO_NAMES, MSSQL_PRO_PALETTE, MSSQL_PRO_WAIT_CATEGORY_QUERY } from './queries';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
+import { MSSQL_PRO_WAIT_CATEGORY_QUERY, mssqlTrendSeries } from './queries';
 import { joinMetric, waitCategoryChart, type MssqlMetricMap } from './series';
 import { MssqlSideReadout, MssqlTrend } from './trend';
 
@@ -48,13 +49,12 @@ export default function WaitsPane({
   );
   const identity = `${idValues.join('\u0001')}|${instanceIdKeys.join('\u0001')}|${reloadKey}`;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!idValues.length || !instanceId) {
       setCategories({ data: [], legends: [] });
       setPhase('ready');
       return undefined;
     }
-    let active = true;
     setPhase('loading');
     getInstanceQuery(buildSearchParams(
       MSSQL_PRO_WAIT_CATEGORY_QUERY,
@@ -66,18 +66,13 @@ export default function WaitsPane({
       false,
       minStepSeconds,
       { monitorObjectId: String(monitorObjectId || ''), instanceId: String(instanceId) }
-    )).then((result) => {
-      if (!active) return;
+    )).then(guard((result) => {
       setCategories(waitCategoryChart(result));
       setPhase('ready');
-    }).catch(() => {
-      if (!active) return;
+    })).catch(guard(() => {
       setCategories({ data: [], legends: [] });
       setPhase('ready');
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     getInstanceQuery,
     idValues,
@@ -97,24 +92,9 @@ export default function WaitsPane({
           title="等待时间构成"
           body={WAIT_BODY}
           series={[
-            {
-              name: MSSQL_PRO_NAMES.waitTime,
-              label: '总等待',
-              color: MSSQL_PRO_PALETTE.indigo,
-              unit: 'msps'
-            },
-            {
-              name: MSSQL_PRO_NAMES.signalWait,
-              label: '信号等待',
-              color: MSSQL_PRO_PALETTE.orange,
-              unit: 'msps'
-            },
-            {
-              name: MSSQL_PRO_NAMES.resourceWait,
-              label: '资源等待',
-              color: MSSQL_PRO_PALETTE.cyan,
-              unit: 'msps'
-            }
+            mssqlTrendSeries('waitTime'),
+            mssqlTrendSeries('signalWait'),
+            mssqlTrendSeries('resourceWait')
           ]}
           metricMap={metricMap}
           pending={pendingMetricNames}
@@ -124,7 +104,7 @@ export default function WaitsPane({
       <ProSection
         title="等待类别 Top"
         hint={(
-          <MssqlHint
+          <DatabaseInfoHint
             kind="mssql-wait-top"
             title="等待类别 Top"
             body="按等待类别汇总，查看哪一类等待占用时间最多。类别名按源端原文展示。"
@@ -166,12 +146,7 @@ export default function WaitsPane({
             anchor="locks"
             title="锁等待"
             body="锁等待发生的频繁程度。持续走高说明并发争用在加重。"
-            series={[{
-              name: MSSQL_PRO_NAMES.lockWaits,
-              label: '锁等待',
-              color: MSSQL_PRO_PALETTE.orange,
-              unit: 'cps'
-            }]}
+            series={[mssqlTrendSeries('lockWaits')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -181,12 +156,7 @@ export default function WaitsPane({
             title="阻塞进程数"
             body="当前被其他会话堵住、正在等待的进程个数。"
             counts
-            series={[{
-              name: MSSQL_PRO_NAMES.blocked,
-              label: '阻塞进程数',
-              color: MSSQL_PRO_PALETTE.rose,
-              unit: 'counts'
-            }]}
+            series={[mssqlTrendSeries('blocked')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -196,12 +166,7 @@ export default function WaitsPane({
             title="死锁次数"
             body="各时间点上发生的死锁次数，用于观察冲突是否在窗口内反复出现。"
             counts
-            series={[{
-              name: MSSQL_PRO_NAMES.deadlocks,
-              label: '死锁次数',
-              color: MSSQL_PRO_PALETTE.rose,
-              unit: 'counts'
-            }]}
+            series={[mssqlTrendSeries('deadlocks')]}
             metricMap={metricMap}
             pending={pendingMetricNames}
             batchLoading={batchLoading}
@@ -216,18 +181,8 @@ export default function WaitsPane({
             body="当前可运行但尚未获得 CPU 的任务数，以及调度器上的活动工作线程数。可运行任务持续堆积，说明 CPU 可能供不应求。"
             counts
             series={[
-              {
-                name: MSSQL_PRO_NAMES.runnable,
-                label: '可运行任务',
-                color: MSSQL_PRO_PALETTE.amber,
-                unit: 'counts'
-              },
-              {
-                name: MSSQL_PRO_NAMES.workers,
-                label: '活动工作线程',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'counts'
-              }
+              mssqlTrendSeries('runnable'),
+              mssqlTrendSeries('workers')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}
@@ -238,24 +193,9 @@ export default function WaitsPane({
             title="请求耗时画像"
             body="正在执行的请求在计算、等待等方面的耗时构成。"
             series={[
-              {
-                name: MSSQL_PRO_NAMES.requestElapsed,
-                label: '总耗时',
-                color: MSSQL_PRO_PALETTE.indigo,
-                unit: 'msps'
-              },
-              {
-                name: MSSQL_PRO_NAMES.requestCpu,
-                label: '计算',
-                color: MSSQL_PRO_PALETTE.blue,
-                unit: 'msps'
-              },
-              {
-                name: MSSQL_PRO_NAMES.requestWait,
-                label: '等待',
-                color: MSSQL_PRO_PALETTE.orange,
-                unit: 'msps'
-              }
+              mssqlTrendSeries('requestElapsed', '总耗时'),
+              mssqlTrendSeries('requestCpu', '计算'),
+              mssqlTrendSeries('requestWait', '等待')
             ]}
             metricMap={metricMap}
             pending={pendingMetricNames}

@@ -35,7 +35,6 @@ const normalizeTableRowForComparison = (
   Object.fromEntries(
     Object.entries(row)
       .filter(([, value]) => !isEmptyTableCell(value))
-      .map(([key, value]) => [key, normalizeTableCellForComparison(value)])
   );
 
 const tableCellValuesEqual = (left: unknown, right: unknown): boolean =>
@@ -45,142 +44,72 @@ const tableCellValuesEqual = (left: unknown, right: unknown): boolean =>
 const tableRowSignature = (row: Record<string, unknown>): string =>
   stableSerialize(normalizeTableRowForComparison(row));
 
-const parseTableRows = (value: unknown): unknown[] | null => {
-  let parsed = value;
-  if (typeof value === 'string') {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return null;
-    }
-  }
+type TableRow = Record<string, unknown>;
 
-  if (Array.isArray(parsed)) return parsed;
-  return isRecord(parsed) ? [parsed] : null;
+const decodeTableValue = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
 };
 
-export const getTableColumns = (attribute?: ChangeRecordAttribute): TableColumn[] => {
-  if (!Array.isArray(attribute?.option)) return [];
+const isTable = (value: unknown): value is TableRow[] =>
+  Array.isArray(value) && value.every(isRecord);
 
+const getTableColumns = (attribute: ChangeRecordAttribute): TableColumn[] => {
+  if (!Array.isArray(attribute.option)) return [];
   return attribute.option
-    .filter(
-      (column): column is TableColumn =>
-        isRecord(column) && typeof column.column_id === 'string'
+    .filter((column): column is TableColumn =>
+      isRecord(column) && typeof column.column_id === 'string'
     )
     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0));
 };
 
-const parseLegacyTableRows = (
-  value: unknown
-): Record<string, unknown>[] | null => {
-  let parsed = value;
-  if (typeof value === 'string') {
-    try {
-      parsed = JSON.parse(value);
-    } catch {
-      return null;
-    }
+// 字段已删除且没有历史定义时，仅从对象数组推断旧表格，单个对象仍按标量展示。
+const inferColumns = (values: unknown[]): TableColumn[] | undefined => {
+  const ids = new Set<string>();
+  for (const rows of values) {
+    if (!isTable(rows)) continue;
+    for (const row of rows) Object.keys(row).forEach((id) => ids.add(id));
   }
-  if (!Array.isArray(parsed) || parsed.some((row) => !isRecord(row))) {
-    return null;
-  }
-  return parsed as Record<string, unknown>[];
-};
-
-export const inferTableAttribute = (
-  ...values: unknown[]
-): ChangeRecordAttribute | undefined => {
-  const columns = new Map<string, TableColumn>();
-  let recognizedTable = false;
-
-  values.forEach((value) => {
-    const rows = parseLegacyTableRows(value);
-    if (!rows) return;
-    recognizedTable = true;
-    rows.forEach((row) => {
-      Object.keys(row).forEach((columnId) => {
-        if (!columns.has(columnId)) {
-          columns.set(columnId, {
-            column_id: columnId,
-            column_name: columnId,
-            order: columns.size + 1,
-          });
-        }
-      });
-    });
-  });
-
-  if (!recognizedTable || columns.size === 0) return undefined;
-  return { attr_type: 'table', option: Array.from(columns.values()) };
+  if (!ids.size) return undefined;
+  return Array.from(ids, (column_id) => ({ column_id }));
 };
 
 const formatNestedValue = (value: unknown): string => {
-  if (value === undefined || value === null || value === '') return '--';
-  if (typeof value === 'object') return stableSerialize(value);
-  return String(value);
+  if (isEmptyTableCell(value)) return '--';
+  return typeof value === 'object' ? stableSerialize(value) : String(value);
 };
 
-export const formatChangeRecordValue = (
-  value: unknown,
-  attribute?: ChangeRecordAttribute
-): string => {
-  if (value === undefined || value === null || value === '') return '--';
+const formatRow = (row: unknown, columns: TableColumn[]): string => {
+  if (!isRecord(row) || !columns.length) return formatNestedValue(row);
+  return columns.map(({ column_id, column_name }) =>
+    `${column_name || column_id}：${formatNestedValue(row[column_id])}`
+  ).join('；');
+};
 
-  if (attribute?.attr_type === 'table') {
-    const rows = parseTableRows(value);
-    if (rows) {
-      if (rows.length === 0) return '--';
-
-      const columns = getTableColumns(attribute);
-      return rows
-        .map((row) => {
-          if (!isRecord(row)) return formatNestedValue(row);
-          if (!columns.length) return stableSerialize(row);
-
-          return columns
-            .map((column) => {
-              const label = column.column_name || column.column_id;
-              return `${label}：${formatNestedValue(row[column.column_id])}`;
-            })
-            .join('；');
-        })
-        .join('\n');
-    }
+const describeValue = (raw: unknown, decoded: unknown, columns?: TableColumn[]) => {
+  if (!columns) {
+    return {
+      text: formatNestedValue(raw),
+      signature: stableSerialize(isEmptyTableCell(raw) ? null : raw),
+      rows: null,
+    };
   }
 
-  if (typeof value === 'object') return stableSerialize(value);
-  return String(value);
-};
-
-const normalizeForComparison = (
-  value: unknown,
-  attribute?: ChangeRecordAttribute
-): unknown => {
-  if (value === undefined || value === null || value === '') return null;
-  if (attribute?.attr_type !== 'table') return value;
-
-  const rows = parseTableRows(value);
-  if (!rows?.length) return null;
-  return rows.map((row) =>
-    isRecord(row)
-      ? normalizeTableRowForComparison(row)
-      : normalizeTableCellForComparison(row)
-  );
-};
-
-export const valuesEqual = (
-  left: unknown,
-  right: unknown,
-  attribute?: ChangeRecordAttribute
-): boolean =>
-  stableSerialize(normalizeForComparison(left, attribute)) ===
-  stableSerialize(normalizeForComparison(right, attribute));
-
-const tableRowsOrEmpty = (value: unknown): Record<string, unknown>[] | null => {
-  if (value === undefined || value === null || value === '') return [];
-  const rows = parseTableRows(value);
-  if (!rows || rows.some((row) => !isRecord(row))) return null;
-  return rows as Record<string, unknown>[];
+  const rows = Array.isArray(decoded) ? decoded : isRecord(decoded) ? [decoded] : null;
+  const normalized = rows?.length ? rows.map((row) =>
+    isRecord(row) ? normalizeTableRowForComparison(row) : normalizeTableCellForComparison(row)
+  ) : null;
+  return {
+    text: rows
+      ? rows.map((row) => formatRow(row, columns)).join('\n') || '--'
+      : formatNestedValue(raw),
+    signature: stableSerialize(normalized),
+    rows: isEmptyTableCell(raw) ? [] : isTable(rows) ? rows : null,
+  };
 };
 
 interface RowAlignment {
@@ -280,135 +209,51 @@ const alignRowsByPosition = (
   return alignments;
 };
 
-const buildPositionTableDiff = (
-  beforeValue: unknown,
-  afterValue: unknown,
-  currentValue: unknown,
-  columns: TableColumn[]
-): TableFieldDiff | undefined => {
-  const beforeRows = tableRowsOrEmpty(beforeValue);
-  const afterRows = tableRowsOrEmpty(afterValue);
-  const currentRows = tableRowsOrEmpty(currentValue);
-  if (!beforeRows || !afterRows || !currentRows || !columns.length) return undefined;
+interface RowMatch {
+  key: string;
+  beforeIndex?: number;
+  afterIndex?: number;
+  currentIndex?: number;
+  ambiguous?: boolean;
+  moved?: boolean;
+}
 
-  const beforeAfterAlignments = alignRowsByPosition(beforeRows, afterRows);
-  const afterCurrentIndexMap = new Map<number, number>();
-  const currentOnlyIndexes: number[] = [];
-  alignRowsByPosition(afterRows, currentRows).forEach((alignment) => {
-    if (
-      alignment.leftIndex !== undefined &&
-      alignment.rightIndex !== undefined
-    ) {
-      afterCurrentIndexMap.set(alignment.leftIndex, alignment.rightIndex);
-    } else if (
-      alignment.leftIndex === undefined &&
-      alignment.rightIndex !== undefined
-    ) {
-      currentOnlyIndexes.push(alignment.rightIndex);
-    }
-  });
-  const rows: TableRowDiff[] = [];
-  let addedRows = 0;
-  let removedRows = 0;
-  let modifiedRows = 0;
-  let changedCells = 0;
-
-  beforeAfterAlignments.forEach((alignment, index) => {
-    const beforeIndex = alignment.leftIndex;
-    const afterIndex = alignment.rightIndex;
-    const currentIndex =
-      afterIndex === undefined
-        ? undefined
-        : afterCurrentIndexMap.get(afterIndex);
-    const beforeRow =
-      beforeIndex === undefined ? undefined : beforeRows[beforeIndex];
-    const afterRow =
-      afterIndex === undefined ? undefined : afterRows[afterIndex];
-    const currentRow =
-      currentIndex === undefined ? undefined : currentRows[currentIndex];
-    const cells = columns.map((column): TableCellDiff => {
-      const beforeRaw = beforeRow?.[column.column_id];
-      const afterRaw = afterRow?.[column.column_id];
-      const currentRaw = currentRow?.[column.column_id];
-      const changed = !tableCellValuesEqual(beforeRaw, afterRaw);
-      const currentDiff = !tableCellValuesEqual(afterRaw, currentRaw);
-      if (changed) changedCells += 1;
-      return {
-        columnId: column.column_id,
-        columnName: column.column_name || column.column_id,
-        before: formatNestedValue(beforeRaw),
-        after: formatNestedValue(afterRaw),
-        current: formatNestedValue(currentRaw),
-        changed,
-        currentDiff,
-      };
-    });
-
-    let status: TableRowDiffStatus = alignment.ambiguous
-      ? 'ambiguous'
-      : 'unchanged';
-    if (!alignment.ambiguous && !beforeRow && afterRow) {
-      status = 'added';
-      addedRows += 1;
-    } else if (!alignment.ambiguous && beforeRow && !afterRow) {
-      status = 'removed';
-      removedRows += 1;
-    } else if (!alignment.ambiguous && cells.some((cell) => cell.changed)) {
-      status = 'modified';
-      modifiedRows += 1;
-    } else if (
-      !alignment.ambiguous &&
-      alignment.moved
-    ) {
-      status = 'moved';
-    }
-
-    rows.push({
-      key: `position:${index}`,
-      beforeIndex,
-      afterIndex,
-      currentIndex,
-      status,
-      cells,
-    });
-  });
-
-  currentOnlyIndexes.forEach((currentIndex) => {
-    const currentRow = currentRows[currentIndex];
-    rows.push({
-      key: `current-only:${currentIndex}`,
-      beforeIndex: undefined,
-      afterIndex: undefined,
-      currentIndex,
-      status: 'unchanged',
-      cells: columns.map((column) => ({
-        columnId: column.column_id,
-        columnName: column.column_name || column.column_id,
-        before: '--',
-        after: '--',
-        current: formatNestedValue(currentRow[column.column_id]),
-        changed: false,
-        currentDiff: true,
-      })),
-    });
-  });
-
-  return {
-    matchMode: rows.some((row) => row.status === 'ambiguous')
-      ? 'row-level'
-      : 'position',
-    fallbackReason: rows.some((row) => row.status === 'ambiguous')
-      ? 'ambiguous-rows'
-      : undefined,
-    rows,
-    summary: { addedRows, removedRows, modifiedRows, changedCells },
-  };
+type Alignment = Pick<TableFieldDiff, 'matchMode' | 'rowKeyColumnId' | 'fallbackReason'> & {
+  matches: RowMatch[];
 };
 
-interface IndexedTableRows {
-  rows: Map<string, { index: number; row: Record<string, unknown> }>;
-  reason?: 'missing-row-key' | 'duplicate-row-key';
-}
+const alignByPosition = (
+  before: TableRow[],
+  after: TableRow[],
+  current: TableRow[],
+  fallbackReason?: TableFieldDiff['fallbackReason']
+): Alignment => {
+  const currentByAfter = new Map<number, number>();
+  const currentOnly: RowMatch[] = [];
+  for (const { leftIndex, rightIndex } of alignRowsByPosition(after, current)) {
+    if (rightIndex === undefined) continue;
+    if (leftIndex === undefined) {
+      currentOnly.push({ key: `current-only:${rightIndex}`, currentIndex: rightIndex });
+    } else {
+      currentByAfter.set(leftIndex, rightIndex);
+    }
+  }
+
+  const matches = alignRowsByPosition(before, after).map((pair, index) => ({
+    key: `position:${index}`,
+    beforeIndex: pair.leftIndex,
+    afterIndex: pair.rightIndex,
+    currentIndex: pair.rightIndex === undefined ? undefined : currentByAfter.get(pair.rightIndex),
+    ambiguous: pair.ambiguous,
+    moved: pair.moved,
+  }));
+  const ambiguous = matches.some((pair) => pair.ambiguous);
+  return {
+    matchMode: ambiguous ? 'row-level' : 'position',
+    fallbackReason: fallbackReason ?? (ambiguous ? 'ambiguous-rows' : undefined),
+    matches: [...matches, ...currentOnly],
+  };
+};
 
 const normalizeRowKey = (
   value: unknown,
@@ -423,131 +268,121 @@ const normalizeRowKey = (
   return stringValue ? `string:${stringValue}` : null;
 };
 
-const indexTableRows = (
-  rows: Record<string, unknown>[],
-  rowKeyColumn: TableColumn
-): IndexedTableRows => {
-  const indexed = new Map<
-    string,
-    { index: number; row: Record<string, unknown> }
-  >();
-  for (let index = 0; index < rows.length; index += 1) {
-    const key = normalizeRowKey(rows[index][rowKeyColumn.column_id], rowKeyColumn);
-    if (key === null) return { rows: indexed, reason: 'missing-row-key' };
-    if (indexed.has(key)) {
-      return { rows: indexed, reason: 'duplicate-row-key' };
-    }
-    indexed.set(key, { index, row: rows[index] });
+const indexTableRows = (rows: TableRow[], column: TableColumn) => {
+  const indexed = new Map<string, number>();
+  for (let i = 0; i < rows.length; i += 1) {
+    const key = normalizeRowKey(rows[i][column.column_id], column);
+    if (key === null) return 'missing-row-key' as const;
+    if (indexed.has(key)) return 'duplicate-row-key' as const;
+    indexed.set(key, i);
   }
-  return { rows: indexed };
+  return indexed;
 };
 
-const buildRowKeyTableDiff = (
-  beforeValue: unknown,
-  afterValue: unknown,
-  currentValue: unknown,
-  columns: TableColumn[],
-  rowKeyColumn: TableColumn
-): TableFieldDiff | undefined => {
-  const beforeRows = tableRowsOrEmpty(beforeValue);
-  const afterRows = tableRowsOrEmpty(afterValue);
-  const currentRows = tableRowsOrEmpty(currentValue);
-  if (!beforeRows || !afterRows || !currentRows) return undefined;
+const alignByRowKey = (
+  before: TableRow[],
+  after: TableRow[],
+  current: TableRow[],
+  column: TableColumn
+): Alignment => {
+  const beforeIndex = indexTableRows(before, column);
+  const afterIndex = indexTableRows(after, column);
+  const currentIndex = indexTableRows(current, column);
+  if (typeof beforeIndex === 'string') return alignByPosition(before, after, current, beforeIndex);
+  if (typeof afterIndex === 'string') return alignByPosition(before, after, current, afterIndex);
+  if (typeof currentIndex === 'string') return alignByPosition(before, after, current, currentIndex);
 
-  const beforeIndex = indexTableRows(beforeRows, rowKeyColumn);
-  const afterIndex = indexTableRows(afterRows, rowKeyColumn);
-  const currentIndex = indexTableRows(currentRows, rowKeyColumn);
-  const fallbackReason =
-    beforeIndex.reason || afterIndex.reason || currentIndex.reason;
-  if (fallbackReason) {
-    const fallback = buildPositionTableDiff(
-      beforeValue,
-      afterValue,
-      currentValue,
-      columns
-    );
-    return fallback ? { ...fallback, fallbackReason } : undefined;
-  }
-
-  const orderedKeys = Array.from(
-    new Set([
-      ...afterIndex.rows.keys(),
-      ...beforeIndex.rows.keys(),
-      ...currentIndex.rows.keys(),
-    ])
-  );
-  let addedRows = 0;
-  let removedRows = 0;
-  let modifiedRows = 0;
-  let changedCells = 0;
-  const rows = orderedKeys.map((key): TableRowDiff => {
-    const beforeEntry = beforeIndex.rows.get(key);
-    const afterEntry = afterIndex.rows.get(key);
-    const currentEntry = currentIndex.rows.get(key);
-    const cells = columns.map((column): TableCellDiff => {
-      const beforeRaw = beforeEntry?.row[column.column_id];
-      const afterRaw = afterEntry?.row[column.column_id];
-      const currentRaw = currentEntry?.row[column.column_id];
-      const changed = !tableCellValuesEqual(beforeRaw, afterRaw);
-      const currentDiff = !tableCellValuesEqual(afterRaw, currentRaw);
-      if (changed) changedCells += 1;
-      return {
-        columnId: column.column_id,
-        columnName: column.column_name || column.column_id,
-        before: formatNestedValue(beforeRaw),
-        after: formatNestedValue(afterRaw),
-        current: formatNestedValue(currentRaw),
-        changed,
-        currentDiff,
-      };
-    });
-
-    let status: TableRowDiffStatus = 'unchanged';
-    if (!beforeEntry && afterEntry) {
-      status = 'added';
-      addedRows += 1;
-    } else if (beforeEntry && !afterEntry) {
-      status = 'removed';
-      removedRows += 1;
-    } else if (cells.some((cell) => cell.changed)) {
-      status = 'modified';
-      modifiedRows += 1;
-    } else if (beforeEntry?.index !== afterEntry?.index) {
-      status = 'moved';
-    }
-
-    return {
-      key: `row-key:${key}`,
-      beforeIndex: beforeEntry?.index,
-      afterIndex: afterEntry?.index,
-      currentIndex: currentEntry?.index,
-      status,
-      cells,
-    };
-  });
-
+  const keys = new Set([...afterIndex.keys(), ...beforeIndex.keys(), ...currentIndex.keys()]);
   return {
     matchMode: 'row-key',
-    rowKeyColumnId: rowKeyColumn.column_id,
-    rows,
-    summary: { addedRows, removedRows, modifiedRows, changedCells },
+    rowKeyColumnId: column.column_id,
+    matches: Array.from(keys, (key) => ({
+      key: `row-key:${key}`,
+      beforeIndex: beforeIndex.get(key),
+      afterIndex: afterIndex.get(key),
+      currentIndex: currentIndex.get(key),
+      moved: beforeIndex.get(key) !== afterIndex.get(key),
+    })),
   };
 };
 
-export const buildTableDiff = (
+const rowStatus = (match: RowMatch, cells: TableCellDiff[]): TableRowDiffStatus => {
+  if (match.ambiguous) return 'ambiguous';
+  if (match.beforeIndex === undefined && match.afterIndex !== undefined) return 'added';
+  if (match.beforeIndex !== undefined && match.afterIndex === undefined) return 'removed';
+  if (cells.some((cell) => cell.changed)) return 'modified';
+  return match.moved ? 'moved' : 'unchanged';
+};
+
+const buildTableDiff = (
+  before: TableRow[],
+  after: TableRow[],
+  current: TableRow[],
+  columns: TableColumn[]
+): TableFieldDiff => {
+  const rowKey = columns.find((column) => column.is_row_key === true);
+  const { matches, ...mode } = rowKey
+    ? alignByRowKey(before, after, current, rowKey)
+    : alignByPosition(before, after, current);
+
+  const summary = { addedRows: 0, removedRows: 0, modifiedRows: 0, changedCells: 0 };
+  const rows = matches.map((match): TableRowDiff => {
+    const { key, beforeIndex, afterIndex, currentIndex } = match;
+    const beforeRow = beforeIndex === undefined ? undefined : before[beforeIndex];
+    const afterRow = afterIndex === undefined ? undefined : after[afterIndex];
+    const currentRow = currentIndex === undefined ? undefined : current[currentIndex];
+    // 仅当前态存在的行在位置匹配模式下整行标为差异，含空单元格。
+    const currentOnly = mode.matchMode !== 'row-key' && !beforeRow && !afterRow;
+    const cells = columns.map(({ column_id, column_name }): TableCellDiff => {
+      const oldValue = beforeRow?.[column_id];
+      const newValue = afterRow?.[column_id];
+      const currentValue = currentRow?.[column_id];
+      const changed = !tableCellValuesEqual(oldValue, newValue);
+      if (changed) summary.changedCells += 1;
+      return {
+        columnId: column_id,
+        columnName: column_name || column_id,
+        before: formatNestedValue(oldValue),
+        after: formatNestedValue(newValue),
+        current: formatNestedValue(currentValue),
+        changed,
+        currentDiff: currentOnly || !tableCellValuesEqual(newValue, currentValue),
+      };
+    });
+    const status = rowStatus(match, cells);
+    if (status === 'added') summary.addedRows += 1;
+    if (status === 'removed') summary.removedRows += 1;
+    if (status === 'modified') summary.modifiedRows += 1;
+    return { key, beforeIndex, afterIndex, currentIndex, status, cells };
+  });
+
+  return { ...mode, rows, summary };
+};
+
+export const compareFieldValues = (
   beforeValue: unknown,
   afterValue: unknown,
   currentValue: unknown,
-  columns: TableColumn[]
-): TableFieldDiff | undefined => {
-  const rowKeyColumn = columns.find((column) => column.is_row_key === true);
-  return rowKeyColumn
-    ? buildRowKeyTableDiff(
-      beforeValue,
-      afterValue,
-      currentValue,
-      columns,
-      rowKeyColumn
-    )
-    : buildPositionTableDiff(beforeValue, afterValue, currentValue, columns);
+  attribute?: ChangeRecordAttribute
+) => {
+  const raw = [beforeValue, afterValue, currentValue];
+  const decoded = !attribute || attribute.attr_type === 'table' ? raw.map(decodeTableValue) : [];
+  const columns = !attribute
+    ? inferColumns(decoded)
+    : attribute.attr_type === 'table' ? getTableColumns(attribute) : undefined;
+  const [before, after, current] = raw.map((value, index) =>
+    describeValue(value, decoded[index], columns)
+  );
+  const table = columns?.length && before.rows && after.rows && current.rows
+    ? buildTableDiff(before.rows, after.rows, current.rows, columns)
+    : undefined;
+
+  return {
+    before: before.text,
+    after: after.text,
+    current: current.text,
+    changed: before.signature !== after.signature,
+    currentDiff: after.signature !== current.signature,
+    table,
+  };
 };

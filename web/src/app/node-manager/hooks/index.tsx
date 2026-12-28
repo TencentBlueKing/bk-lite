@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { message } from 'antd';
 import { ColumnItem } from '@/types';
 import { useTranslation } from '@/utils/i18n';
@@ -43,31 +44,14 @@ const useDetailColumns = ({
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
   const detailColumns: ColumnItem[] = [
-    {
-      title: t('node-manager.packetManage.packageName'),
-      dataIndex: 'name',
-      key: 'name'
-    },
-    {
-      title: t('node-manager.packetManage.version'),
-      dataIndex: 'version',
-      key: 'version'
-    },
-    {
-      title: t('node-manager.cloudregion.node.cpuArchitecture'),
-      dataIndex: 'cpu_architecture',
-      key: 'cpu_architecture',
+    tableColumn('name', t('node-manager.packetManage.packageName')),
+    tableColumn('version', t('node-manager.packetManage.version')),
+    tableColumn('cpu_architecture', t('node-manager.cloudregion.node.cpuArchitecture'), {
       render: (value: any) => (value === 'arm64' ? 'ARM64' : value || '--')
-    },
+    }),
+    tableColumn('created_by', t('common.createdBy')),
     {
-      title: t('common.createdBy'),
-      dataIndex: 'created_by',
-      key: 'created_by'
-    },
-    {
-      title: t('common.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t('common.createdAt')),
       ellipsis: true,
       render: (value, { created_at }) => (
         <>

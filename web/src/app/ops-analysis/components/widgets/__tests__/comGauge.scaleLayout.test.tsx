@@ -120,11 +120,12 @@ const renderGaugeAtSize = (
   height: number,
   config: Record<string, unknown> = {},
   baselineData?: unknown,
+  rawData: unknown = { score: 86 },
 ) => {
   mockContainerSize = { width, height };
   const result = render(
     <ComGauge
-      rawData={{ score: 86 }}
+      rawData={rawData}
       baselineData={baselineData}
       config={{
         chartType: 'gauge',
@@ -195,6 +196,19 @@ describe('Gauge responsive scale layout', () => {
     const compare = getByTestId('gauge-compare');
     expect(compare.textContent).toContain('dashboard.comparePreviousShortLabel');
     expect(compare.textContent).toContain('↑7.5%');
+  });
+
+  it('clamps only the gauge needle and keeps the aggregate for comparisons and links', () => {
+    const { getByTestId } = renderGaugeAtSize(180, 180, {
+      scalarCalc: { method: 'avg', field: 'score' },
+      compare: true,
+      compareMode: 'value',
+    }, [{ score: 10 }, { score: 30 }], [{ score: 80 }, { score: 160 }]);
+
+    expect(lastOption?.series?.[0]).toMatchObject({
+      data: [{ value: 100, __link: { numeric: 120, raw: 120 } }],
+    });
+    expect(getByTestId('gauge-compare').textContent).toContain('↑100');
   });
 
   it('preserves custom min/max contract', () => {

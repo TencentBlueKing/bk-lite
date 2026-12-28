@@ -36,7 +36,7 @@ def _make_page(kb, title="T", body="v1"):
 
 def _build_with_candidate(kb, body):
     """建页 + 创建候选 + check,返回 (build, check) — 用于 accept/reject 测试。"""
-    page = _make_page(kb, body=body)
+    page = _make_page(kb, title=f"候选-{body}", body=body)
     check = create_candidate(page, body="candidate body", reason="conflict", check_type="conflict", created_by="ai")
     return check
 

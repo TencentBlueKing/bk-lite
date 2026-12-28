@@ -12,6 +12,7 @@ from apps.cmdb.services.ci_context_policy import (
 )
 from apps.core.logger import cmdb_logger as logger
 from apps.core.logger import safe_exception_info, safe_log_value
+from apps.core.utils.projection import pick_attrs
 
 APPLICATION_PAGE_SIZE = 200
 
@@ -54,16 +55,10 @@ def _public_row(row: CmdbCiContext) -> dict:
     organization = row.organization if isinstance(row.organization, list) else []
     payload = row.payload if isinstance(row.payload, dict) else {}
     return {
-        "ci_uuid": row.ci_uuid,
-        "context": row.context,
-        "root_uuid": row.root_uuid,
-        "root_model": row.root_model,
-        "ci_model": row.ci_model,
+        **pick_attrs(row, "ci_uuid", "context", "root_uuid", "root_model", "ci_model"),
         "ip_addr": row.ip_addr or "",
         "organization": list(organization),
-        "system_uuid": row.system_uuid,
-        "layer": row.layer,
-        "via_uuid": row.via_uuid,
+        **pick_attrs(row, "system_uuid", "layer", "via_uuid"),
         "model_asst_id": row.model_asst_id or "",
         "payload": dict(payload),
     }

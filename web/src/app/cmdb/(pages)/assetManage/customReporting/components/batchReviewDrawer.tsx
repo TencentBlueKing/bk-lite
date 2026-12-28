@@ -1,7 +1,8 @@
 'use client';
 
+import { confirmCentered } from '@/utils/confirmCentered';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Descriptions, Drawer, Modal, Space, Spin, Tag, message } from 'antd';
+import { Alert, Button, Descriptions, Drawer, Space, Spin, Tag, message } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import dayjs from 'dayjs';
 import { useTranslation } from '@/utils/i18n';
@@ -84,17 +85,14 @@ export default function BatchReviewDrawer({
     }
     const isApprove = action === 'approve';
     const deleteCount = (review.review_payload?.delete_ids as unknown[])?.length ?? 0;
-    Modal.confirm({
+    confirmCentered(t, {
       title: isApprove
         ? t('CustomReporting.approveReviewTitle')
         : t('CustomReporting.rejectReviewTitle'),
       content: isApprove
         ? `${t('CustomReporting.approveReviewConfirm')}（${deleteCount}）`
         : t('CustomReporting.rejectReviewConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
       okButtonProps: isApprove ? { danger: true } : undefined,
-      centered: true,
       onOk: async () => {
         setActionId(review.id);
         try {

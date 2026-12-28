@@ -15,7 +15,7 @@ import {
   type CardListFormState,
 } from '../utils/cardListSettingsModel';
 import { ConfigSectionTitle } from '../configTitles';
-import { ChartRoleLabel, RefreshFieldsButton } from './chartRoleLabel';
+import { ChartRoleLabel, DataFieldsTitle } from './chartRoleLabel';
 import { OptionalGroup } from '@/app/ops-analysis/components/ops-analysis-config-sections/optional-config-group';
 
 interface CardListSettingsSectionProps {
@@ -369,17 +369,11 @@ export const CardListSettingsSection: React.FC<CardListSettingsSectionProps> = (
       <Form.Item name={['cardList', 'badgeStyle']} noStyle>
         <StoredAccentStyle />
       </Form.Item>
-      <ConfigSectionTitle
-        actions={(
-          <RefreshFieldsButton
-            label={t('dashboard.refreshFields')}
-            loading={loadingFields}
-            onClick={onRefreshFields}
-          />
-        )}
-      >
-        {t('dashboard.dataFields')}
-      </ConfigSectionTitle>
+      <DataFieldsTitle
+        t={t}
+        loading={loadingFields}
+        onRefresh={onRefreshFields}
+      />
 
       <div className="space-y-6">
       <div>

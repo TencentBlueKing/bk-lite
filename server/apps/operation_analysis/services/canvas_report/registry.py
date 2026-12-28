@@ -1,7 +1,5 @@
+from apps.operation_analysis.models.models import Dashboard, Report, Screen
 from apps.operation_analysis.services.canvas_report.base import CanvasReportAdapter
-from apps.operation_analysis.services.canvas_report.dashboard import DashboardCanvasReportAdapter
-from apps.operation_analysis.services.canvas_report.report import ReportCanvasReportAdapter
-from apps.operation_analysis.services.canvas_report.screen import ScreenCanvasReportAdapter
 from apps.operation_analysis.services.canvas_report.types import RESOURCE_TYPE_DASHBOARD, RESOURCE_TYPE_REPORT, RESOURCE_TYPE_SCREEN
 
 
@@ -10,9 +8,9 @@ class UnknownCanvasReportType(ValueError):
 
 
 _ADAPTERS: dict[str, CanvasReportAdapter] = {
-    RESOURCE_TYPE_DASHBOARD: DashboardCanvasReportAdapter(),
-    RESOURCE_TYPE_SCREEN: ScreenCanvasReportAdapter(),
-    RESOURCE_TYPE_REPORT: ReportCanvasReportAdapter(),
+    RESOURCE_TYPE_DASHBOARD: CanvasReportAdapter(RESOURCE_TYPE_DASHBOARD, Dashboard),
+    RESOURCE_TYPE_SCREEN: CanvasReportAdapter(RESOURCE_TYPE_SCREEN, Screen),
+    RESOURCE_TYPE_REPORT: CanvasReportAdapter(RESOURCE_TYPE_REPORT, Report),
 }
 
 

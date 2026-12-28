@@ -3,6 +3,16 @@ from apps.cmdb.collection.plugins.base import AutoRegisterCollectionPluginMixin,
 from apps.cmdb.constants.constants import CollectPluginTypes
 
 
+def _resource_fields(*fields, associations=HwCloudCollectMetrics.set_asso_instances):
+    return {
+        "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
+        "assos": associations,
+        "resource_name": "resource_name",
+        "resource_id": "resource_id",
+        **{field: field for field in fields},
+    }
+
+
 class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectMetrics):
     supported_task_type = CollectPluginTypes.CLOUD
     supported_model_id = "hwcloud"
@@ -24,22 +34,9 @@ class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectM
     ]
 
     field_mappings = {
-        "hwcloud": {
-            "endpoint": "endpoint",
-        },
+        "hwcloud": {"endpoint": "endpoint"},
         "hwcloud_ecs": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "ip_addr": "ip_addr",
-            "public_ip": "public_ip",
-            "region": "region",
-            "zone": "zone",
-            "vpc": "vpc",
-            "status": "status",
-            "instance_type": "instance_type",
-            "os_name": "os_name",
+            **_resource_fields("ip_addr", "public_ip", "region", "zone", "vpc", "status", "instance_type", "os_name"),
             "vcpus": (int, "vcpus"),
             "memory_mb": (int, "memory_mb"),
             "charge_type": "charge_type",
@@ -47,10 +44,7 @@ class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectM
             "expired_time": "expired_time",
         },
         "hwcloud_evs": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.asso_evs,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
+            **_resource_fields(associations=HwCloudCollectMetrics.asso_evs),
             "disk_size": (int, "disk_size"),
             "disk_type": "disk_type",
             "category": "category",
@@ -60,80 +54,20 @@ class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectM
             "region": "region",
             "create_time": "create_time",
         },
-        "hwcloud_obs": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "bucket_type": "bucket_type",
-            "region": "region",
-            "create_time": "create_time",
-        },
-        "hwcloud_vpc": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "status": "status",
-            "cidr": "cidr",
-            "is_default": "is_default",
-            "region": "region",
-        },
-        "hwcloud_subnet": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.asso_subnet,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "status": "status",
-            "cidr": "cidr",
-            "gateway": "gateway",
-            "zone": "zone",
-            "region": "region",
-        },
+        "hwcloud_obs": _resource_fields("bucket_type", "region", "create_time"),
+        "hwcloud_vpc": _resource_fields("status", "cidr", "is_default", "region"),
+        "hwcloud_subnet": _resource_fields("status", "cidr", "gateway", "zone", "region", associations=HwCloudCollectMetrics.asso_subnet),
         "hwcloud_eip": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "ip_addr": "ip_addr",
-            "status": "status",
+            **_resource_fields("ip_addr", "status"),
             "bandwidth": (int, "bandwidth"),
             "charge_type": "charge_type",
             "region": "region",
             "create_time": "create_time",
         },
-        "hwcloud_sg": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "is_default": "is_default",
-            "region": "region",
-        },
-        "hwcloud_elb": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "status": "status",
-            "ip_version": "ip_version",
-            "ipv6_addr": "ipv6_addr",
-            "charge_type": "charge_type",
-            "region": "region",
-            "create_time": "create_time",
-        },
+        "hwcloud_sg": _resource_fields("is_default", "region"),
+        "hwcloud_elb": _resource_fields("status", "ip_version", "ipv6_addr", "charge_type", "region", "create_time"),
         "hwcloud_rds": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "ip_addr": "ip_addr",
-            "public_ip": "public_ip",
-            "status": "status",
-            "db_type": "db_type",
-            "engine": "engine",
-            "engine_version": "engine_version",
-            "volume_type": "volume_type",
+            **_resource_fields("ip_addr", "public_ip", "status", "db_type", "engine", "engine_version", "volume_type"),
             "volume_size": (int, "volume_size"),
             "vcpus": (int, "vcpus"),
             "memory_gb": (int, "memory_gb"),
@@ -143,11 +77,7 @@ class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectM
             "create_time": "create_time",
         },
         "hwcloud_dcs": {
-            "inst_name": HwCloudCollectMetrics.set_instance_inst_name,
-            "assos": HwCloudCollectMetrics.set_asso_instances,
-            "resource_name": "resource_name",
-            "resource_id": "resource_id",
-            "ip_addr": "ip_addr",
+            **_resource_fields("ip_addr"),
             "port": (int, "port"),
             "status": "status",
             "engine": "engine",
@@ -166,7 +96,4 @@ class HwCloudCollectionPlugin(AutoRegisterCollectionPluginMixin, HwCloudCollectM
 
     @property
     def model_field_mapping(self):
-        return {
-            model_id: bind_collection_mapping(self, mapping)
-            for model_id, mapping in self.field_mappings.items()
-        }
+        return {model_id: bind_collection_mapping(self, mapping) for model_id, mapping in self.field_mappings.items()}

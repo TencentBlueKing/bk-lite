@@ -51,6 +51,7 @@ interface TranslateFn {
 
 interface RequestConfig {
   suppressErrorNotification?: boolean;
+  metricRequestSlot?: boolean;
 }
 
 export interface PersistScriptMetricsClient {
@@ -738,7 +739,8 @@ export const listPluginCatalogMetrics = async ({
         page,
         page_size: pageSize
       },
-      ...SILENT_REQ
+      ...SILENT_REQ,
+      metricRequestSlot: true
     });
     if (Array.isArray(existingRes) && page === 1) {
       return toCatalogMetricRefs(
@@ -1021,7 +1023,7 @@ export const persistScriptMetrics = async ({
         return post(
           '/monitor/api/metrics/',
           buildScriptMetricRegisterPayload(item, objectId, pluginId, fallbackGroupId),
-          SILENT_REQ
+          { ...SILENT_REQ, metricRequestSlot: true }
         );
       })
     );

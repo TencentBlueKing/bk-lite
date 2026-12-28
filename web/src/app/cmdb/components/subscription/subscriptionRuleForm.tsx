@@ -1,9 +1,11 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { Form, Input, Radio, Select } from 'antd';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import { useUserInfoContext } from '@/context/userInfo';
 import { useCommon } from '@/app/cmdb/context/common';
 import { useModelApi } from '@/app/cmdb/api';
+import { defaultWatchFields, modelAttributes, readRelatedModels, writeRelatedModels } from './triggerFields';
 import TriggerTypeConfig from './triggerTypeConfig';
 import InstanceSelector from './instanceSelector';
 import RecipientSelector from './recipientSelector';
@@ -14,7 +16,7 @@ import type {
   TriggerConfig,
   TriggerType,
 } from '@/app/cmdb/types/subscription';
-import { useChannelApi } from '@/app/system-manager/api/channel';
+import { useNotificationChannels } from '@/app/module-link/notificationChannels';
 import type { AttrFieldType } from '@/app/cmdb/types/assetManage';
 import { pruneRelationFieldsCache } from '@/app/cmdb/utils/relationFieldsCache';
 import { isInstanceFilterReady, lifecycleNeedsWatchFields } from '@/app/cmdb/utils/subscriptionLifecycle';
@@ -48,7 +50,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
   const { selectedGroup, userId } = useUserInfoContext();
   const common = useCommon();
   const { getModelAttrGroupsFullInfo, getModelAssociations } = useModelApi();
-  const { getChannelData } = useChannelApi();
+  const { getChannelData } = useNotificationChannels();
   const [form] = Form.useForm<SubscriptionRuleCreate>();
   const [triggerTypes, setTriggerTypes] = useState<TriggerType[]>(
     initialValues?.trigger_types || []
@@ -69,13 +71,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
   useEffect(() => {
     if (modelId) {
       getModelAttrGroupsFullInfo(modelId)
-        .then((data: any) => {
-          const groups = Array.isArray(data?.groups) ? data.groups : [];
-          const fields = groups.flatMap((group: any) => (
-            Array.isArray(group?.attrs) ? group.attrs : []
-          ));
-          setModelFields(fields);
-        })
+        .then((data) => setModelFields(modelAttributes(data)))
         .catch(() => {
           setModelFields([]);
         });
@@ -113,54 +109,10 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
      
   }, [modelId, common?.modelList]);
 
-  const RELATION_CHANGE_EXCLUDED_FIELD_IDS = useMemo(() => new Set([
-    'inst_name',
-    'organization',
-    'collect_task',
-    'update_time',
-    'updated_time',
-    'is_collect_task',
-  ]), []);
-
-  const relationChangeModels = useMemo(() => {
-    const relationChange = triggerConfig.relation_change;
-    const byNewShape = relationChange?.related_models;
-    if (Array.isArray(byNewShape) && byNewShape.length > 0) {
-      return byNewShape
-        .filter((item) => !!item?.related_model)
-        .map((item) => ({
-          related_model: item.related_model,
-          fields: Array.isArray(item.fields) ? item.fields : [],
-        }));
-    }
-    if (relationChange?.related_model) {
-      return [{
-        related_model: relationChange.related_model,
-        fields: Array.isArray(relationChange.fields) ? relationChange.fields : [],
-      }];
-    }
-    return [];
-  }, [triggerConfig.relation_change]);
-
-  const normalizeRelationChangeModels = useCallback((config: TriggerConfig) => {
-    const relationChange = config.relation_change;
-    const byNewShape = relationChange?.related_models;
-    if (Array.isArray(byNewShape) && byNewShape.length > 0) {
-      return byNewShape
-        .filter((item) => !!item?.related_model)
-        .map((item) => ({
-          related_model: item.related_model,
-          fields: Array.isArray(item.fields) ? item.fields : [],
-        }));
-    }
-    if (relationChange?.related_model) {
-      return [{
-        related_model: relationChange.related_model,
-        fields: Array.isArray(relationChange.fields) ? relationChange.fields : [],
-      }];
-    }
-    return [];
-  }, []);
+  const relationChangeModels = useMemo(
+    () => readRelatedModels(triggerConfig.relation_change),
+    [triggerConfig.relation_change]
+  );
 
   useEffect(() => {
     const selectedModelIds = relationChangeModels.map((item) => item.related_model);
@@ -174,20 +126,15 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         return;
       }
       getModelAttrGroupsFullInfo(relatedModelId)
-        .then((data: any) => {
-          const groups = Array.isArray(data?.groups) ? data.groups : [];
-          const fields = groups.flatMap((group: any) => (
-            Array.isArray(group?.attrs) ? group.attrs : []
-          ));
+        .then((data) => {
+          const fields = modelAttributes(data);
           setRelationFieldsByModel((prev) => ({
             ...prev,
             [relatedModelId]: fields,
           }));
-          const defaultFields = fields
-            .filter((f: AttrFieldType) => !RELATION_CHANGE_EXCLUDED_FIELD_IDS.has(f.attr_id))
-            .map((f: AttrFieldType) => f.attr_id);
+          const defaultFields = defaultWatchFields(fields.map((field) => field.attr_id));
           setTriggerConfig((prev) => {
-            const currentModels = normalizeRelationChangeModels(prev);
+            const currentModels = readRelatedModels(prev.relation_change);
             const normalized = currentModels.map((item) => (
               item.related_model === relatedModelId
                 ? {
@@ -200,9 +147,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
               ...prev,
               relation_change: {
                 ...prev.relation_change,
-                related_models: normalized,
-                related_model: normalized[0]?.related_model,
-                fields: normalized[0]?.fields || [],
+                ...writeRelatedModels(normalized),
               },
             };
           });
@@ -217,8 +162,6 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
   }, [
     relationChangeModels,
     getModelAttrGroupsFullInfo,
-    RELATION_CHANGE_EXCLUDED_FIELD_IDS,
-    normalizeRelationChangeModels,
     relationFieldsByModel,
   ]);
 
@@ -389,30 +332,18 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
 
   return (
     <Form form={form} layout="vertical">
-      <Form.Item
-        label={t('subscription.ruleName')}
-        name="name"
-        rules={[{ required: true, message: t('subscription.ruleName') }]}
-      >
+      <Form.Item label={t('subscription.ruleName')} name="name" rules={required(t('subscription.ruleName'))}>
         <Input maxLength={128} />
       </Form.Item>
 
-      <Form.Item 
-        label={t('subscription.organization')} 
-        name="organization" 
-        rules={[{ required: true }]}
-      > 
+      <Form.Item label={t('subscription.organization')} name="organization" rules={required()}>
         <Select
           disabled
           options={selectedGroup ? [{ label: selectedGroup.name, value: Number(selectedGroup.id) }] : []}
         />
       </Form.Item>
 
-      <Form.Item 
-        label={t('subscription.targetModel')} 
-        name="model_id" 
-        rules={[{ required: true }]}
-      > 
+      <Form.Item label={t('subscription.targetModel')} name="model_id" rules={required()}>
         <Select disabled options={[{ label: modelName, value: modelId }]} />
       </Form.Item>
 
@@ -422,7 +353,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         style={{ marginBottom: 24 }}
       >
         <div style={{ width: '100%', minWidth: 0 }}>
-          <Form.Item name="filter_type" rules={[{ required: true }]} style={{ marginBottom: 8 }}> 
+          <Form.Item name="filter_type" rules={required()} style={{ marginBottom: 8 }}>
             <Radio.Group
               options={[
                 { label: t('subscription.filterTypeInstances'), value: 'instances' },
@@ -491,11 +422,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
         </div>
       </Form.Item>
 
-      <Form.Item
-        label={t('subscription.recipients')}
-        name="recipients"
-        rules={[{ required: true }]}
-      >
+      <Form.Item label={t('subscription.recipients')} name="recipients" rules={required()}>
         <RecipientSelector
           value={form.getFieldValue('recipients') || { users: [] }}
           onChange={handleRecipientsChange}
@@ -505,7 +432,7 @@ const SubscriptionRuleForm = forwardRef<SubscriptionRuleFormRef, SubscriptionRul
       <Form.Item
         label={t('subscription.notificationChannel')}
         name="channel_ids"
-        rules={[{ required: true, message: t('subscription.notificationChannel') }]}
+        rules={required(t('subscription.notificationChannel'))}
       >
         <Select mode="multiple" options={channelOptions} maxTagCount="responsive" maxTagTextLength={12} />
       </Form.Item>

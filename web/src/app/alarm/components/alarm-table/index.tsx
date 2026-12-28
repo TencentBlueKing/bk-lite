@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useMemo, useRef } from 'react';
 import { Tag, Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -154,10 +155,7 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
   );
 
   const columns: ColumnsType<AlarmTableRow> = [
-    {
-      title: t('alarms.level'),
-      dataIndex: 'level',
-      key: 'level',
+    tableColumn('level', t('alarms.level'), {
       width: 90,
       fixed: 'left',
       render: (_: unknown, { level }: AlarmTableRow) => {
@@ -170,58 +168,37 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           />
         );
       },
-    },
-    {
-      title: t('alarms.firstEventTime'),
-      dataIndex: 'first_event_time',
-      key: 'first_event_time',
+    }),
+    tableColumn('first_event_time', t('alarms.firstEventTime'), {
       width: 180,
       render: (_: unknown, { first_event_time }: AlarmTableRow) =>
         first_event_time ? convertToLocalizedTime(first_event_time) : '--',
-    },
-    {
-      title: t('alarms.lastEventTime'),
-      dataIndex: 'last_event_time',
-      key: 'last_event_time',
+    }),
+    tableColumn('last_event_time', t('alarms.lastEventTime'), {
       width: 180,
       render: (_: unknown, { last_event_time }: AlarmTableRow) =>
         last_event_time ? convertToLocalizedTime(last_event_time) : '--',
-    },
-    {
-      title: t('alarms.closeTime'),
-      dataIndex: 'closed_at',
-      key: 'closed_at',
+    }),
+    tableColumn('closed_at', t('alarms.closeTime'), {
       width: 180,
       render: (_: unknown, { closed_at }: AlarmTableRow) =>
         closed_at ? convertToLocalizedTime(closed_at) : '--',
-    },
-    {
-      title: t('alarms.alertName'),
-      dataIndex: 'title',
-      key: 'title',
+    }),
+    tableColumn('title', t('alarms.alertName'), {
       width: 280,
-    },
-    {
-      title: t('alarms.incidentName'),
-      dataIndex: 'incident_name',
-      key: 'incident_name',
+    }),
+    tableColumn('incident_name', t('alarms.incidentName'), {
       width: 250,
-    },
-    {
-      title: t('alarms.eventCount'),
-      dataIndex: 'event_count',
-      key: 'event_count',
+    }),
+    tableColumn('event_count', t('alarms.eventCount'), {
       width: 100,
       render: (_: unknown, record: AlarmTableRow) => (
         <Button type="link" onClick={() => onOpenDetail(record, 'event')}>
           <span className="text-blue-500">{record.event_count}</span>
         </Button>
       ),
-    },
-    {
-      title: t('alarms.state'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('alarms.state'), {
       width: 100,
       render: (_: unknown, { status }: AlarmTableRow) => (
         <AlarmStatusText
@@ -230,17 +207,11 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
           label={(status && stateLabelMap[status as keyof typeof stateLabelMap]) || '--'}
         />
       ),
-    },
-    {
-      title: t('alarms.duration'),
-      dataIndex: 'duration',
-      key: 'duration',
+    }),
+    tableColumn('duration', t('alarms.duration'), {
       width: 170,
-    },
-    {
-      title: t('alarmCommon.operator'),
-      dataIndex: 'operator_user',
-      key: 'operator_user',
+    }),
+    tableColumn('operator_user', t('alarmCommon.operator'), {
       width: 240,
       shouldCellUpdate: (prev: AlarmTableRow, next: AlarmTableRow) =>
         prev?.operator_user !== next?.operator_user ||
@@ -248,21 +219,15 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
       render: (_: unknown, { operator_user, team }: AlarmTableRow) => (
         <OperatorWithOrgCell operatorUser={operator_user} team={team} />
       ),
-    },
-    {
-      title: t('alarms.owners'),
-      dataIndex: 'owners',
-      key: 'owners',
+    }),
+    tableColumn('owners', t('alarms.owners'), {
       width: 180,
       render: (_: unknown, record: AlarmTableRow) => {
         const owners = Array.isArray(record.owners) ? record.owners.map(String) : [];
         return owners.length ? owners.join('、') : '--';
       },
-    },
-    {
-      title: t('alarms.notificationStatus'),
-      dataIndex: 'notify_status',
-      key: 'notify_status',
+    }),
+    tableColumn('notify_status', t('alarms.notificationStatus'), {
       width: 150,
       render: (_: unknown, { notify_status }: AlarmTableRow) => {
         const COLOR_MAP: Record<string, string> = {
@@ -275,21 +240,15 @@ const AlarmTable: React.FC<AlarmTableProps> = ({
         const text = notifiedStateLabelMap[key as keyof typeof notifiedStateLabelMap] || '--';
         return <Tag color={color}>{text}</Tag>;
       },
-    },
-    {
-      title: t('alarms.alertContent'),
-      dataIndex: 'content',
-      key: 'content',
+    }),
+    tableColumn('content', t('alarms.alertContent'), {
       width: 250,
-    },
-    {
-      title: t('alarms.createTime'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('alarms.createTime'), {
       width: 180,
       render: (_: unknown, { created_at }: AlarmTableRow) =>
         created_at ? convertToLocalizedTime(created_at) : '--',
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',

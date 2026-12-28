@@ -1,3 +1,5 @@
+import { HISTORY_EXECUTION_FIELDS, HISTORY_REPORT_FIELDS } from './sessionMessages';
+import { copyFields } from '@/utils/copyFields';
 import { CustomChatMessage } from '@/app/opspilot/types/global';
 import { processHistoryMessageWithExtras } from '@/app/opspilot/components/custom-chat-sse/historyMessageProcessor';
 
@@ -93,56 +95,13 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
     const shouldProcessOpenAI = normalizedRole === 'bot' && entryType === 'OpenAI';
     const shouldProcessAGUI = normalizedRole === 'bot' && !shouldProcessOpenAI && (entryType === 'AG-UI' || (typeof rawContent === 'string' && rawContent.trim().startsWith('[')));
 
-    let processed: {
-      content: any;
-      thinking: any;
-      isThinking: boolean;
-      browserStepProgress: any;
-      browserStepsHistory: any;
-      agentStepProgress?: any;
-      configDiffReports?: any;
-      configAnalysisReports?: any;
-      userChoiceRequests?: any;
-      approvalRequests?: any;
-      repairCommands?: any;
-      reportFileDownloads?: any;
-      plannedExecutionSteps?: any;
-      jobOutputs?: CustomChatMessage['jobOutputs'];
-      jobFollowupFailures?: CustomChatMessage['jobFollowupFailures'];
-      jobTaskOutcome?: CustomChatMessage['jobTaskOutcome'];
-      toolCalls?: any;
-    } = {
-      content: rawContent,
-      thinking: '',
-      isThinking: false,
-      browserStepProgress: null,
-      browserStepsHistory: null
-    };
+    let processed: ReturnType<typeof processHistoryMessageWithExtras> = { content: rawContent };
     if (shouldProcessAGUI) {
-      const parsed = processHistoryMessageWithExtras(rawContent, 'bot');
-      processed = {
-        content: parsed.content,
-        thinking: parsed.thinking ?? '',
-        isThinking: parsed.isThinking ?? false,
-        browserStepProgress: parsed.browserStepProgress ?? null,
-        browserStepsHistory: parsed.browserStepsHistory ?? null,
-        agentStepProgress: parsed.agentStepProgress,
-        configDiffReports: parsed.configDiffReports,
-        configAnalysisReports: parsed.configAnalysisReports,
-        userChoiceRequests: parsed.userChoiceRequests,
-        approvalRequests: parsed.approvalRequests,
-        repairCommands: parsed.repairCommands,
-        reportFileDownloads: parsed.reportFileDownloads,
-        plannedExecutionSteps: parsed.plannedExecutionSteps,
-        jobOutputs: parsed.jobOutputs,
-        jobFollowupFailures: parsed.jobFollowupFailures,
-        jobTaskOutcome: parsed.jobTaskOutcome,
-        toolCalls: parsed.toolCalls
-      };
+      processed = processHistoryMessageWithExtras(rawContent, 'bot');
     } else if (shouldProcessOpenAI) {
       const parsed = typeof rawContent === 'string' ? parseJsonValue(rawContent) : rawContent;
       const extracted = extractOpenAIContent(parsed);
-      processed = { content: extracted || (typeof rawContent === 'string' ? rawContent : String(rawContent ?? '')), thinking: '', isThinking: false, browserStepProgress: null, browserStepsHistory: null };
+      processed = { content: extracted || (typeof rawContent === 'string' ? rawContent : String(rawContent ?? '')) };
     }
     return {
       id: item.id,
@@ -150,21 +109,13 @@ export const createConversation = async (data: any): Promise<CustomChatMessage[]
       content: processed.content,
       createAt: item.conversation_time ? new Date(item.conversation_time).toISOString() : undefined,
       updateAt: item.conversation_time ? new Date(item.conversation_time).toISOString() : undefined,
-      thinking: processed.thinking,
-      isThinking: processed.isThinking,
+      thinking: processed.thinking ?? '',
+      isThinking: processed.isThinking ?? false,
       browserStepProgress: processed.browserStepProgress ?? null,
       browserStepsHistory: processed.browserStepsHistory ?? null,
       agentStepProgress: processed.agentStepProgress,
-      configDiffReports: processed.configDiffReports,
-      configAnalysisReports: processed.configAnalysisReports,
-      userChoiceRequests: processed.userChoiceRequests,
-      approvalRequests: processed.approvalRequests,
-      repairCommands: processed.repairCommands,
-      reportFileDownloads: processed.reportFileDownloads,
-      plannedExecutionSteps: processed.plannedExecutionSteps,
-      jobOutputs: processed.jobOutputs,
-      jobFollowupFailures: processed.jobFollowupFailures,
-      jobTaskOutcome: processed.jobTaskOutcome,
+      ...copyFields(processed, HISTORY_REPORT_FIELDS),
+      ...copyFields(processed, HISTORY_EXECUTION_FIELDS),
       toolCalls: processed.toolCalls,
       isStreamingTools: false,
     } as CustomChatMessage;

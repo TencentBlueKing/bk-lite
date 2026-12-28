@@ -1,3 +1,4 @@
+import { copyFields } from '@/utils/copyFields';
 import { useCallback, useEffect, useLayoutEffect } from 'react';
 import type { MutableRefObject } from 'react';
 import type { Edge, Graph as X6Graph, Node } from '@antv/x6';
@@ -366,11 +367,7 @@ export const useGraphInitializer = ({
           cellType: 'node',
           cellId: node.id,
           data: {
-            before: {
-              size: originalState.size,
-              data: originalState.data,
-              attrs: originalState.attrs,
-            },
+            before: copyFields(originalState, ['size', 'data', 'attrs']),
             after: {
               size: { width: newSize.width, height: newSize.height },
               data: updatedConfig,

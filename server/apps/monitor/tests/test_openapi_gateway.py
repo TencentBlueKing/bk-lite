@@ -731,10 +731,16 @@ def test_integration_inline_credential_is_not_logged(tenants, monkeypatch):
     assert "gateway-cred-sentinel-9f3a" not in rendered
 
 
-def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch):
+@pytest.mark.parametrize("missing_provider", [False, True])
+def test_api_tenant_cannot_save_integration_for_other_org_node(tenants, monkeypatch, missing_provider):
     obj = _object("host")
     plugin = _plugin(obj)
-    node = _node(tenants.b.team.id)
+    node = _node(tenants.a.team.id if missing_provider else tenants.b.team.id)
+    if missing_provider:
+        from django.apps import apps
+
+        installed = apps.is_installed
+        monkeypatch.setattr(apps, "is_installed", lambda name: name != "apps.node_mgmt" and installed(name))
     called = {"value": False}
 
     def _create(data, actor_context=None):
@@ -1412,6 +1418,47 @@ def test_gateway_standalone_policy_created_only_in_current_organization(tenants)
     assert data["created"] is True
     assert data["instance_id"] == world.instance.id
     assert list(PolicyOrganization.objects.filter(policy_id=data["id"]).values_list("organization", flat=True)) == [tenants.a.team.id]
+
+
+@pytest.mark.parametrize("host", ["own-host", "10.0.0"])
+def test_gateway_standalone_policy_resolves_name_or_partial_ip_in_current_organization(tenants, host):
+    own = _policy_world(tenants.a)
+    own.instance.ip = "10.0.0.8"
+    own.instance.save(update_fields=["ip"])
+    foreign = _policy_world(tenants.b)
+    foreign.instance.ip = "10.0.0.8"
+    foreign.instance.save(update_fields=["ip"])
+
+    response = APIClient().post(
+        STANDALONE_LIST_URL,
+        {"name": f"host-cpu-{host}", "host": host, "threshold": 93},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_id"] == own.instance.id
+    assert list(PolicyOrganization.objects.filter(policy_id=response.json()["data"]["id"]).values_list("organization", flat=True)) == [
+        tenants.a.team.id
+    ]
+
+
+def test_gateway_standalone_policy_prefers_exact_ip_over_matching_name(tenants):
+    world = _policy_world(tenants.a)
+    world.instance.ip = "10.0.0.8"
+    world.instance.save(update_fields=["ip"])
+    other = MonitorInstance.objects.create(id=f"inst-{uuid.uuid4().hex[:8]}", name="10.0.0.8", monitor_object=world.obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=other, organization=tenants.a.team.id)
+
+    response = APIClient().post(
+        STANDALONE_LIST_URL,
+        {"name": "host-cpu-exact-ip", "host": "10.0.0.8", "threshold": 93},
+        format="json",
+        **_auth(tenants.a.token),
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["data"]["instance_id"] == world.instance.id
 
 
 @pytest.fixture

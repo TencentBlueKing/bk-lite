@@ -16,6 +16,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock('next/navigation', () => ({
+  usePathname: () => '/workflow/workflows/1',
   useRouter: () => ({ push: mocks.push, replace: mocks.replace }),
   useSearchParams: () => new URLSearchParams(),
 }));
@@ -1636,7 +1637,10 @@ describe('编排中心正式设计器', { timeout: 30000 }, () => {
     ));
     const notificationOutput = screen.getByRole('region', { name: '节点输出' });
     fireEvent.click(within(notificationOutput).getByText('JSON'));
-    await waitFor(() => expect(notificationOutput.querySelector('pre')?.textContent).toContain('message-1'));
+    await waitFor(() => {
+      const json = within(notificationOutput).getByRole('textbox', { name: 'code-editor-json' }) as HTMLTextAreaElement;
+      expect(json.value).toContain('message-1');
+    });
   });
 
   it('去掉编辑器切换 Tab，从右侧工具栏跳转当前流程的执行记录', async () => {
@@ -1983,7 +1987,7 @@ describe('编排中心正式设计器', { timeout: 30000 }, () => {
     const sourceNode = titles.find((item) => item.textContent === '发送巡检结果')?.closest<HTMLElement>('.react-flow__node');
     const addedNode = titles.find((item) => item.textContent === 'HTTP 请求')?.closest<HTMLElement>('.react-flow__node');
     expect(sourceNode?.style.transform).toBe('translate(260px,260px)');
-    expect(addedNode?.style.transform).toBe('translate(420px,260px)');
+    expect(addedNode?.style.transform).toBe('translate(500px,260px)');
   });
 
   it('内置流程双击原子和标题打开配置，空白画布仍可双击缩放', async () => {
@@ -2239,8 +2243,8 @@ describe('编排中心正式设计器', { timeout: 30000 }, () => {
     const outputPanel = screen.getByRole('region', { name: '节点输出' });
     fireEvent.click(within(outputPanel).getByText('JSON'));
     await waitFor(() => {
-      const schemaText = outputPanel.querySelector('pre')?.textContent;
-      expect(JSON.parse(schemaText || '{}')).toMatchObject({ properties: { os: { enum: ['Linux'] } } });
+      const schemaText = (within(outputPanel).getByRole('textbox', { name: 'code-editor-json' }) as HTMLTextAreaElement).value;
+      expect(JSON.parse(schemaText)).toMatchObject({ properties: { os: { enum: ['Linux'] } } });
     });
     const currentMultiSelectInput = optionLabels[1].closest('.ant-form-item')?.querySelector<HTMLInputElement>('input');
     expect(currentMultiSelectInput).not.toBeNull();
@@ -2249,8 +2253,8 @@ describe('编排中心正式设计器', { timeout: 30000 }, () => {
     fireEvent.keyDown(currentMultiSelectInput, { key: 'Enter', code: 'Enter', keyCode: 13, which: 13 });
 
     await waitFor(() => {
-      const schemaText = screen.getByRole('region', { name: '节点输出' }).querySelector('pre')?.textContent;
-      expect(JSON.parse(schemaText || '{}')).toMatchObject({
+      const schemaText = (within(outputPanel).getByRole('textbox', { name: 'code-editor-json' }) as HTMLTextAreaElement).value;
+      expect(JSON.parse(schemaText)).toMatchObject({
         properties: {
           os: { enum: ['Linux'] },
           regions: { items: { enum: ['Guangzhou'] } },

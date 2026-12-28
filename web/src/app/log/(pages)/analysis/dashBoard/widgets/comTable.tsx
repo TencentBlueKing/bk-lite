@@ -1,3 +1,4 @@
+import type { DashboardWidgetProps } from '@/app/log/types';
 import React, { useCallback, useEffect, useMemo, useState, useRef } from 'react';
 import CustomTable from '@/components/custom-table';
 import { TableDataItem } from '@/app/log/types';
@@ -31,13 +32,7 @@ const normalizeTimeColumn = (
   };
 };
 
-interface ComTableProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-}
-
-const ComTable: React.FC<ComTableProps> = ({
+const ComTable: React.FC<DashboardWidgetProps> = ({
   rawData,
   loading = false,
   config

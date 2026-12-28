@@ -11,9 +11,10 @@ export interface GuideTooltipStyles {
   metricGuideTooltipRow?: string;
   titleWithGuide?: string;
   metricGuideIcon?: string;
+  panelTitleWithGuide?: string;
 }
 
-const GuideTooltipContent = ({
+export const GuideTooltipContent = ({
   items,
   styles,
 }: {
@@ -23,14 +24,14 @@ const GuideTooltipContent = ({
   const { t } = useDashboardText();
   const localized = localizeGuideItems(t, items);
   return (
-  <div className={styles.metricGuideTooltip}>
-    {localized.map((item) => (
-      <div key={item.label} className={styles.metricGuideTooltipRow}>
-        <strong>{item.label}</strong>
-        <span>{item.detail}</span>
-      </div>
-    ))}
-  </div>
+    <div className={styles.metricGuideTooltip}>
+      {localized.map((item) => (
+        <div key={item.label} className={styles.metricGuideTooltipRow}>
+          <strong>{item.label}</strong>
+          <span>{item.detail}</span>
+        </div>
+      ))}
+    </div>
   );
 };
 
@@ -63,3 +64,19 @@ export const TitleWithGuide = ({
     </span>
   );
 };
+
+export const PanelTitleContent = ({
+  title,
+  plainTitle = title,
+  guide,
+  styles,
+}: {
+  title: React.ReactNode;
+  plainTitle?: React.ReactNode;
+  guide?: GuideItem[];
+  styles: GuideTooltipStyles;
+}) => guide ? (
+  <TitleWithGuide title={title} items={guide} className={styles.panelTitleWithGuide} styles={styles} />
+) : (
+  plainTitle
+);

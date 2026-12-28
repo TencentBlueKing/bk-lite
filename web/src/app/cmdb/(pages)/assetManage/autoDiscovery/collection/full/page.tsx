@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { Button, Table, Tag } from 'antd';
 import KeywordSearch from '@/components/keyword-search';
@@ -25,16 +26,10 @@ const FullCollection: React.FC = () => {
   const { t } = useTranslation();
   const fullColumns = [
     { title: t('Collection.taskName'), dataIndex: 'name', key: 'name' },
-    {
-      title: t('Collection.executeStatus'),
-      dataIndex: 'status',
-      key: 'status',
+    tableColumn('status', t('Collection.executeStatus'), {
       render: (text: string) => <Tag color="processing">{text}</Tag>,
-    },
-    {
-      title: t('Collection.collectSummary'),
-      dataIndex: 'summary',
-      key: 'summary',
+    }),
+    tableColumn('summary', t('Collection.collectSummary'), {
       render: (summaries: { count: number; type: string; color: string }[]) => (
         <div className="flex gap-2">
           {summaries.map((item, index) => (
@@ -44,7 +39,7 @@ const FullCollection: React.FC = () => {
           ))}
         </div>
       ),
-    },
+    }),
     { title: t('Collection.creator'), dataIndex: 'creator', key: 'creator' },
     { title: t('Collection.executeTime'), dataIndex: 'executeTime', key: 'executeTime' },
     {

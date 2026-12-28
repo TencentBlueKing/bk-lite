@@ -1,12 +1,13 @@
 'use client';
 
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import React, {
   forwardRef,
   useImperativeHandle,
   useRef,
   useState
 } from 'react';
-import { Alert, Button, Form, message } from 'antd';
+import { Alert, Form, message } from 'antd';
 import type { FormInstance } from 'antd';
 
 import GroupTreeSelector from '@/components/group-tree-select';
@@ -69,17 +70,7 @@ const BatchEditOrganizations = forwardRef<ModalRef, ModalSuccess>(
         open={visible}
         onCancel={handleCancel}
         footer={
-          <div>
-            <Button
-              className="mr-[10px]"
-              type="primary"
-              loading={confirmLoading}
-              onClick={handleSubmit}
-            >
-              {t('common.confirm')}
-            </Button>
-            <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-          </div>
+          renderConfirmCancel(t, handleSubmit, handleCancel, { loading: confirmLoading })
         }
       >
         <Alert

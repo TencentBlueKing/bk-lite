@@ -134,6 +134,7 @@ const maintenanceDiagnostic: CheckItem = {
 assert.equal(getDecisionKind(knowledgeConflict), 'knowledge_conflict');
 assert.deepEqual(getDecisionActions(knowledgeConflict), [
   'keep_current',
+  'keep_all',
   'edit_accept',
   'use_new',
 ]);

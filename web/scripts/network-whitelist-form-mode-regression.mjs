@@ -12,7 +12,7 @@ const zhLocalePath = path.join(process.cwd(), 'src/app/system-manager/locales/zh
 const enLocalePath = path.join(process.cwd(), 'src/app/system-manager/locales/en.json');
 const source = fs.readFileSync(pagePath, 'utf8');
 
-assert.ok(fs.existsSync(modalPath), '白名单表单应提取为可在 Storybook 独立预览的 app-local 组件');
+assert.ok(fs.existsSync(modalPath), '白名单表单应提取为 app-local 组件');
 const modalSource = fs.readFileSync(modalPath, 'utf8');
 const modalStyleSource = fs.readFileSync(modalStylePath, 'utf8');
 const zhContent = JSON.parse(fs.readFileSync(zhLocalePath, 'utf8')).system.settings.networkWhitelist.content;
@@ -58,7 +58,7 @@ assert.match(
   /ant-segmented-item-selected[\s\S]*?background:\s*var\(--color-primary-bg-active\)/,
   '类型切换选中项应使用清晰的主色浅底',
 );
-assert.match(source, /<NetworkWhitelistFormModal/, '页面应复用 Storybook 验证过的白名单表单组件');
+assert.match(source, /<NetworkWhitelistFormModal/, '页面应复用已有的白名单表单组件');
 assert.match(source, /<CustomTable<NetworkWhiteListItem>[\s\S]*?dataSource=\{dataSource\}/, '页面应使用表格展示白名单');
 assert.doesNotMatch(source, /dataSource=\{builtInEntries\}/, '内置条目不应在白名单管理页面展示');
 assert.match(zhContent, /匹配.*跳过.*拦截/, '说明应使用普通用户能理解的语言解释白名单用于跳过拦截');

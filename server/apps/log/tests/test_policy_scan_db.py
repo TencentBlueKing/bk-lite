@@ -2,7 +2,7 @@
 
 外部边界 mock：
 - VictoriaMetricsAPI 查询（vlogs_api.query）—— 返回真实形态假数据
-- SystemMgmtUtils.send_msg_with_channel —— 通知通道
+- SystemMgmt.send_msg_with_channel —— 通知通道
 - S3JSONField._upload_to_s3 —— MinIO 上传，返回假路径
 
 DB（Policy/Alert/Event/AlertSnapshot）走真实，断言落库副作用。
@@ -118,7 +118,7 @@ class TestKeywordAlertDetection:
         persisted = scan.create_events(events)[0]
         snapshot = AlertSnapshot.objects.get(alert=persisted.alert)
         event_snapshot = next(item for item in snapshot.snapshots if item.get("event_id") == persisted.id)
-        assert events[0]["jump_query"]["query"] == "error"
+        assert events[0]["jump_query"]["query"] == "(level:ERROR OR error)"
         assert events[0]["jump_query"]["window_start"] == 100
         assert events[0]["jump_query"]["window_end"] == 400
         assert event_snapshot["jump_query"] == events[0]["jump_query"]
@@ -1482,7 +1482,7 @@ class TestSendNotice:
         policy = _make_policy(notice_users=["u1"], notice_type_id=2)
         scan = LogPolicyScan(policy)
         send = mocker.patch(
-            "apps.log.tasks.services.policy_scan.SystemMgmtUtils.send_msg_with_channel",
+            "apps.log.tasks.services.policy_scan.SystemMgmt.send_msg_with_channel",
             return_value={"result": True},
         )
         event = Event(id="e1", policy=policy, source_id="s", event_time=timezone.now(), level="warning", content="c")
@@ -1495,7 +1495,7 @@ class TestSendNotice:
         policy = _make_policy(notice_users=["u1"], notice_type_id=2, handlers=[99])
         scan = LogPolicyScan(policy)
         send = mocker.patch(
-            "apps.log.tasks.services.policy_scan.SystemMgmtUtils.send_msg_with_channel",
+            "apps.log.tasks.services.policy_scan.SystemMgmt.send_msg_with_channel",
             return_value={"result": True},
         )
         event = Event(id="e1", policy=policy, source_id="s", event_time=timezone.now(), level="warning", content="c")
@@ -1511,7 +1511,7 @@ class TestSendNotice:
         policy = _make_policy(notice_users=["u1"])
         scan = LogPolicyScan(policy)
         mocker.patch(
-            "apps.log.tasks.services.policy_scan.SystemMgmtUtils.send_msg_with_channel",
+            "apps.log.tasks.services.policy_scan.SystemMgmt.send_msg_with_channel",
             return_value={"result": False, "message": "channel down"},
         )
         mocker.patch("apps.log.tasks.services.policy_scan.time.sleep")
@@ -1524,7 +1524,7 @@ class TestSendNotice:
         policy = _make_policy(notice_users=["u1"])
         scan = LogPolicyScan(policy)
         mocker.patch(
-            "apps.log.tasks.services.policy_scan.SystemMgmtUtils.send_msg_with_channel",
+            "apps.log.tasks.services.policy_scan.SystemMgmt.send_msg_with_channel",
             side_effect=RuntimeError("boom"),
         )
         event = Event(id="e1", policy=policy, source_id="s", event_time=timezone.now(), level="warning", content="c")
@@ -2069,7 +2069,7 @@ class TestAggregateRecovery:
         )
         policy = _aggregate_policy(notice=True, notice_type_id=channel.id, notice_type="nats")
         send = mocker.patch(
-            "apps.log.services.alert_lifecycle_notify.SystemMgmtUtils.send_msg_with_channel",
+            "apps.log.services.alert_lifecycle_notify.SystemMgmt.send_msg_with_channel",
             return_value={"result": True},
         )
         mocker.patch.object(LogPolicyScan, "notice", return_value=None)

@@ -1,69 +1,14 @@
+import { limitSparklinePoints } from '@/utils/chartSeries';
+import type { DashboardWidgetProps } from '@/app/log/types';
+import { formatKpiValue } from '@/app/log/utils/chartNumber';
+import { toChartNumber } from './chartData';
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
 import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors, { type ChartColors } from './docker/useChartColors';
+import useChartColors, { type ChartColors } from '@/hooks/useChartColors';
 import { useTranslation } from '@/utils/i18n';
 
-const trimTrailingZeros = (value: string) =>
-  value.replace(/\.0+$|(?<=\.\d*[1-9])0+$/g, '');
-
-const formatRawKpiValue = (value: number): string => {
-  if (Number.isInteger(value)) return String(value);
-  return trimTrailingZeros(value.toFixed(1));
-};
-
-const formatCompactKpiValue = (value: number, unit: 'k' | 'M'): string => {
-  const absValue = Math.abs(value);
-  const scaledValue = unit === 'M' ? value / 1_000_000 : value / 1_000;
-  const scaledIntegerDigits = Math.trunc(Math.abs(scaledValue)).toString()
-    .length;
-  const decimals = scaledIntegerDigits >= 5 ? 0 : 1;
-
-  if (absValue % (unit === 'M' ? 1_000_000 : 1_000) === 0) {
-    return `${scaledValue.toFixed(0)}${unit}`;
-  }
-
-  return `${trimTrailingZeros(scaledValue.toFixed(decimals))}${unit}`;
-};
-
-export const formatKpiValue = (value: number): string => {
-  if (!isFinite(value)) return '--';
-  const absValue = Math.abs(value);
-  const integerDigitCount = Math.trunc(absValue).toString().length;
-
-  if (absValue < 1_000 || integerDigitCount <= 5) {
-    return formatRawKpiValue(value);
-  }
-  if (absValue >= 1_000_000) {
-    return formatCompactKpiValue(value, 'M');
-  }
-  if (absValue >= 1_000) {
-    return formatCompactKpiValue(value, 'k');
-  }
-  return formatRawKpiValue(value);
-};
-
-const MAX_SPARKLINE_POINTS = 24;
-
-export const limitSparklinePoints = (
-  values: number[],
-  maxPoints = MAX_SPARKLINE_POINTS
-) => {
-  if (values.length <= maxPoints) return values;
-  if (maxPoints <= 2) return [values[0], values[values.length - 1]];
-
-  const lastIndex = values.length - 1;
-  const middleCount = maxPoints - 2;
-  const step = lastIndex / (middleCount + 1);
-  const sampled = [values[0]];
-
-  for (let i = 1; i <= middleCount; i += 1) {
-    sampled.push(values[Math.round(step * i)]);
-  }
-
-  sampled.push(values[lastIndex]);
-  return sampled;
-};
+export { formatKpiValue, limitSparklinePoints };
 
 const getBaseFontSizeByWidth = (width: number) => {
   const safeWidth = Math.max(width, 120);
@@ -85,11 +30,6 @@ const splitValueAndUnit = (value: string) => {
     main: match[1],
     unit: match[2].trim()
   };
-};
-
-const toNumber = (value: unknown) => {
-  const parsed = Number.parseFloat(String(value ?? 0));
-  return Number.isNaN(parsed) ? 0 : parsed;
 };
 
 const resolveAccentColor = (colorKey: unknown, colors: ChartColors) => {
@@ -119,11 +59,8 @@ interface MetricResult {
   trendData: number[];
 }
 
-interface SharedKpiCardProps {
-  rawData: any;
+interface SharedKpiCardProps extends DashboardWidgetProps {
   prevData?: any;
-  loading?: boolean;
-  config?: any;
   calculateMetric?: (rawData: any, prevData: any, config: any) => MetricResult;
 }
 
@@ -137,7 +74,7 @@ const defaultCalculateMetric = (
     return { currentValue: undefined, changePercent: null, trendData: [] };
   }
 
-  const values = rawData.map((item: any) => toNumber(item[field]));
+  const values = rawData.map((item: any) => toChartNumber(item[field]));
   const metricMode = config?.metricMode === 'latest' ? 'latest' : 'sum';
   const total = values.reduce((sum: number, value: number) => sum + value, 0);
   const currentValue =
@@ -145,7 +82,7 @@ const defaultCalculateMetric = (
   let pct: number | null = null;
 
   if (Array.isArray(prevData) && prevData.length > 0) {
-    const prevValues = prevData.map((item: any) => toNumber(item[field]));
+    const prevValues = prevData.map((item: any) => toChartNumber(item[field]));
     const prevTotal = prevValues.reduce(
       (sum: number, value: number) => sum + value,
       0

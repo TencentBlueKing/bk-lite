@@ -1,5 +1,6 @@
+import { renderConfirmCancel } from '@/components/form-feedback-footer';
 import { ModalRef, ModalProps, TableDataItem } from '@/app/monitor/types';
-import { Form, Button, message, Spin, Alert } from 'antd';
+import { Form, message, Spin, Alert } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
 import { cloneDeep } from 'lodash';
 import React, {
@@ -273,18 +274,12 @@ const UpdateConfig = forwardRef<ModalRef, ModalProps>(({ onSuccess }, ref) => {
       zIndex={2000}
       onCancel={handleCancel}
       footer={
-        <div>
-          <Button
-            className="mr-[10px]"
-            type="primary"
-            loading={confirmLoading}
-            disabled={configLoading || showEmpty}
-            onClick={handleSubmit}
-          >
-            {t('common.confirm')}
-          </Button>
-          <Button onClick={handleCancel}>{t('common.cancel')}</Button>
-        </div>
+        renderConfirmCancel(
+          t,
+          handleSubmit,
+          handleCancel,
+          { loading: confirmLoading, disabled: configLoading || showEmpty }
+        )
       }
     >
       <div className="px-[10px]">

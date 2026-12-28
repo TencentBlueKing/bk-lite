@@ -5,7 +5,7 @@ BL-NEW-003：本模块原先直接用 requests.* 且 allow_redirects=True，只�
 绕过。改为统一走 apps.core.utils.safe_requests，对每一跳重定向目标都做 SSRF 校验。
 """
 
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Literal, Optional, Union
 
 import requests
 from langchain_core.runnables import RunnableConfig
@@ -25,21 +25,19 @@ from apps.opspilot.metis.llm.tools.fetch.utils import (
 # ============================================================================
 
 
-def _http_get_impl(
+def _request(
+    method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"],
+    *,
     url: str,
-    headers: Optional[Dict[str, str]] = None,
+    headers: Optional[Dict[str, str]],
+    timeout: Optional[int],
+    verify_ssl: bool,
+    bearer_token: Optional[str],
+    config: RunnableConfig,
     params: Optional[Dict[str, Any]] = None,
-    timeout: Optional[int] = None,
-    verify_ssl: bool = True,
-    bearer_token: Optional[str] = None,
-    config: RunnableConfig = None,
+    data: Optional[Union[Dict[str, Any], str]] = None,
+    json_data: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """
-    HTTP GET 请求的内部实现。
-
-    此函数是实际的请求逻辑，供其他模块（如 fetch.py）直接调用。
-    @tool() 装饰的 http_get 函数会调用此函数。
-    """
     fetch_config = prepare_fetch_config(config)
 
     # URL 校验失败也遵循工具的结构化错误契约，避免中断 Agent 执行。
@@ -64,21 +62,16 @@ def _http_get_impl(
             pass  # 使用默认值
 
     try:
-        # 走安全客户端：禁用 requests 自动重定向，逐跳对 Location 做 SSRF 校验后再跟随
-        response = safe_get(
-            url,
-            headers=req_headers,
-            params=params,
-            timeout=request_timeout,
-            verify=verify_ssl,
-            allow_redirects=True,
-        )
-
-        # 检查响应状态
+        # 每一跳由 safe_requests 重新校验目标，调用方不能传入任意请求选项。
+        send = {"GET": safe_get, "POST": safe_post, "PUT": safe_put, "PATCH": safe_patch, "DELETE": safe_delete}[method]
+        payload = {"params": params} if method in ("GET", "DELETE") else {"data": data, "json": json_data}
+        response = send(url, headers=req_headers, timeout=request_timeout, verify=verify_ssl, allow_redirects=True, **payload)
         response.raise_for_status()
 
-        # 获取编码
-        encoding = response.encoding or parse_content_type_encoding(response.headers.get("Content-Type", "")) or "utf-8"
+        # 只有 GET 根据 Content-Type 推断编码并翻译 SSL 异常。
+        encoding = response.encoding
+        if not encoding and method == "GET":
+            encoding = parse_content_type_encoding(response.headers.get("Content-Type", ""))
 
         return {
             "success": True,
@@ -86,14 +79,16 @@ def _http_get_impl(
             "content": response.text,
             "headers": dict(response.headers),
             "url": response.url,
-            "encoding": encoding,
+            "encoding": encoding or "utf-8",
             "content_type": response.headers.get("Content-Type", "unknown"),
         }
 
     except requests.exceptions.Timeout:
         return format_error_response(Exception(f"请求超时（{request_timeout}秒）"), url)
     except requests.exceptions.SSLError as e:
-        return format_error_response(Exception(f"SSL证书验证失败: {str(e)}"), url)
+        if method == "GET":
+            return format_error_response(Exception(f"SSL证书验证失败: {str(e)}"), url)
+        return format_error_response(e, url)
     except requests.exceptions.HTTPError as e:
         return {
             "success": False,
@@ -105,138 +100,7 @@ def _http_get_impl(
         return format_error_response(e, url)
 
 
-def _http_post_impl(
-    url: str,
-    data: Optional[Union[Dict[str, Any], str]] = None,
-    json_data: Optional[Dict[str, Any]] = None,
-    headers: Optional[Dict[str, str]] = None,
-    timeout: Optional[int] = None,
-    verify_ssl: bool = True,
-    bearer_token: Optional[str] = None,
-    config: RunnableConfig = None,
-) -> Dict[str, Any]:
-    """HTTP POST 请求的内部实现。"""
-    fetch_config = prepare_fetch_config(config)
-    try:
-        url = validate_url(url)
-    except Exception as e:
-        return format_error_response(e, str(url))
-    req_headers = prepare_headers(headers, fetch_config.get("user_agent"))
-
-    if bearer_token:
-        req_headers["Authorization"] = f"Bearer {bearer_token}"
-
-    # 超时配置 - 确保是有效的数值类型
-    request_timeout = fetch_config.get("timeout", 30)
-    if timeout is not None and timeout != "":
-        try:
-            request_timeout = int(timeout) if isinstance(timeout, str) else timeout
-        except (ValueError, TypeError):
-            pass  # 使用默认值
-
-    try:
-        response = safe_post(
-            url,
-            data=data,
-            json=json_data,
-            headers=req_headers,
-            timeout=request_timeout,
-            verify=verify_ssl,
-            allow_redirects=True,
-        )
-
-        response.raise_for_status()
-        encoding = response.encoding or "utf-8"
-
-        return {
-            "success": True,
-            "status_code": response.status_code,
-            "content": response.text,
-            "headers": dict(response.headers),
-            "url": response.url,
-            "encoding": encoding,
-            "content_type": response.headers.get("Content-Type", "unknown"),
-        }
-
-    except requests.exceptions.Timeout:
-        return format_error_response(Exception(f"请求超时（{request_timeout}秒）"), url)
-    except requests.exceptions.HTTPError as e:
-        return {
-            "success": False,
-            "status_code": e.response.status_code if e.response is not None else 0,
-            "error": f"HTTP错误: {str(e)}",
-            "url": url,
-        }
-    except Exception as e:
-        return format_error_response(e, url)
-
-
-def _http_put_impl(
-    url: str,
-    data: Optional[Union[Dict[str, Any], str]] = None,
-    json_data: Optional[Dict[str, Any]] = None,
-    headers: Optional[Dict[str, str]] = None,
-    timeout: Optional[int] = None,
-    verify_ssl: bool = True,
-    bearer_token: Optional[str] = None,
-    config: RunnableConfig = None,
-) -> Dict[str, Any]:
-    """HTTP PUT 请求的内部实现。"""
-    fetch_config = prepare_fetch_config(config)
-    try:
-        url = validate_url(url)
-    except Exception as e:
-        return format_error_response(e, str(url))
-    req_headers = prepare_headers(headers, fetch_config.get("user_agent"))
-
-    if bearer_token:
-        req_headers["Authorization"] = f"Bearer {bearer_token}"
-
-    # 超时配置 - 确保是有效的数值类型
-    request_timeout = fetch_config.get("timeout", 30)
-    if timeout is not None and timeout != "":
-        try:
-            request_timeout = int(timeout) if isinstance(timeout, str) else timeout
-        except (ValueError, TypeError):
-            pass  # 使用默认值
-
-    try:
-        response = safe_put(
-            url,
-            data=data,
-            json=json_data,
-            headers=req_headers,
-            timeout=request_timeout,
-            verify=verify_ssl,
-            allow_redirects=True,
-        )
-
-        response.raise_for_status()
-
-        return {
-            "success": True,
-            "status_code": response.status_code,
-            "content": response.text,
-            "headers": dict(response.headers),
-            "url": response.url,
-            "encoding": response.encoding or "utf-8",
-            "content_type": response.headers.get("Content-Type", "unknown"),
-        }
-
-    except requests.exceptions.Timeout:
-        return format_error_response(Exception(f"请求超时（{request_timeout}秒）"), url)
-    except requests.exceptions.HTTPError as e:
-        return {
-            "success": False,
-            "status_code": e.response.status_code if e.response is not None else 0,
-            "error": f"HTTP错误: {str(e)}",
-            "url": url,
-        }
-    except Exception as e:
-        return format_error_response(e, url)
-
-
-def _http_delete_impl(
+def _http_get_impl(
     url: str,
     headers: Optional[Dict[str, str]] = None,
     params: Optional[Dict[str, Any]] = None,
@@ -245,123 +109,15 @@ def _http_delete_impl(
     bearer_token: Optional[str] = None,
     config: RunnableConfig = None,
 ) -> Dict[str, Any]:
-    """HTTP DELETE 请求的内部实现。"""
-    fetch_config = prepare_fetch_config(config)
-    try:
-        url = validate_url(url)
-    except Exception as e:
-        return format_error_response(e, str(url))
-    req_headers = prepare_headers(headers, fetch_config.get("user_agent"))
+    """
+    HTTP GET 请求的内部实现。
 
-    if bearer_token:
-        req_headers["Authorization"] = f"Bearer {bearer_token}"
-
-    # 超时配置 - 确保是有效的数值类型
-    request_timeout = fetch_config.get("timeout", 30)
-    if timeout is not None and timeout != "":
-        try:
-            request_timeout = int(timeout) if isinstance(timeout, str) else timeout
-        except (ValueError, TypeError):
-            pass  # 使用默认值
-
-    try:
-        response = safe_delete(
-            url,
-            headers=req_headers,
-            params=params,
-            timeout=request_timeout,
-            verify=verify_ssl,
-            allow_redirects=True,
-        )
-
-        response.raise_for_status()
-
-        return {
-            "success": True,
-            "status_code": response.status_code,
-            "content": response.text,
-            "headers": dict(response.headers),
-            "url": response.url,
-            "encoding": response.encoding or "utf-8",
-            "content_type": response.headers.get("Content-Type", "unknown"),
-        }
-
-    except requests.exceptions.Timeout:
-        return format_error_response(Exception(f"请求超时（{request_timeout}秒）"), url)
-    except requests.exceptions.HTTPError as e:
-        return {
-            "success": False,
-            "status_code": e.response.status_code if e.response is not None else 0,
-            "error": f"HTTP错误: {str(e)}",
-            "url": url,
-        }
-    except Exception as e:
-        return format_error_response(e, url)
-
-
-def _http_patch_impl(
-    url: str,
-    data: Optional[Union[Dict[str, Any], str]] = None,
-    json_data: Optional[Dict[str, Any]] = None,
-    headers: Optional[Dict[str, str]] = None,
-    timeout: Optional[int] = None,
-    verify_ssl: bool = True,
-    bearer_token: Optional[str] = None,
-    config: RunnableConfig = None,
-) -> Dict[str, Any]:
-    """HTTP PATCH 请求的内部实现。"""
-    fetch_config = prepare_fetch_config(config)
-    try:
-        url = validate_url(url)
-    except Exception as e:
-        return format_error_response(e, str(url))
-    req_headers = prepare_headers(headers, fetch_config.get("user_agent"))
-
-    if bearer_token:
-        req_headers["Authorization"] = f"Bearer {bearer_token}"
-
-    # 超时配置 - 确保是有效的数值类型
-    request_timeout = fetch_config.get("timeout", 30)
-    if timeout is not None and timeout != "":
-        try:
-            request_timeout = int(timeout) if isinstance(timeout, str) else timeout
-        except (ValueError, TypeError):
-            pass  # 使用默认值
-
-    try:
-        response = safe_patch(
-            url,
-            data=data,
-            json=json_data,
-            headers=req_headers,
-            timeout=request_timeout,
-            verify=verify_ssl,
-            allow_redirects=True,
-        )
-
-        response.raise_for_status()
-
-        return {
-            "success": True,
-            "status_code": response.status_code,
-            "content": response.text,
-            "headers": dict(response.headers),
-            "url": response.url,
-            "encoding": response.encoding or "utf-8",
-            "content_type": response.headers.get("Content-Type", "unknown"),
-        }
-
-    except requests.exceptions.Timeout:
-        return format_error_response(Exception(f"请求超时（{request_timeout}秒）"), url)
-    except requests.exceptions.HTTPError as e:
-        return {
-            "success": False,
-            "status_code": e.response.status_code if e.response is not None else 0,
-            "error": f"HTTP错误: {str(e)}",
-            "url": url,
-        }
-    except Exception as e:
-        return format_error_response(e, url)
+    此函数是实际的请求逻辑，供其他模块（如 fetch.py）直接调用。
+    @tool() 装饰的 http_get 函数会调用此函数。
+    """
+    return _request(
+        "GET", url=url, headers=headers, params=params, timeout=timeout, verify_ssl=verify_ssl, bearer_token=bearer_token, config=config
+    )
 
 
 # ============================================================================
@@ -525,7 +281,8 @@ def http_post(
     - data参数默认Content-Type为application/x-www-form-urlencoded
     - [凭据] Bearer Token 必须通过 bearer_token 参数传递
     """
-    return _http_post_impl(
+    return _request(
+        "POST",
         url=url,
         data=data,
         json_data=json_data,
@@ -575,7 +332,8 @@ def http_put(
     Returns:
         dict: 响应结果（格式同http_get）
     """
-    return _http_put_impl(
+    return _request(
+        "PUT",
         url=url,
         data=data,
         json_data=json_data,
@@ -622,7 +380,8 @@ def http_delete(
     Returns:
         dict: 响应结果（格式同http_get）
     """
-    return _http_delete_impl(
+    return _request(
+        "DELETE",
         url=url,
         headers=headers,
         params=params,
@@ -676,7 +435,8 @@ def http_patch(
     Returns:
         dict: 响应结果（格式同http_get）
     """
-    return _http_patch_impl(
+    return _request(
+        "PATCH",
         url=url,
         data=data,
         json_data=json_data,

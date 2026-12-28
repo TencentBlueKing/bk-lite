@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Form, Input, InputNumber, Radio, Select, message } from 'antd';
 import { InfoCircleOutlined } from '@ant-design/icons';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useIntegrationApi from '@/app/monitor/api/integration';
 import useMonitorApi from '@/app/monitor/api';
@@ -225,11 +226,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
 
         <Form.Item label={t('monitor.integrations.flow.accessAsset')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="accessType"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="accessType" noStyle rules={required(t('common.required'))}>
               <Radio.Group
                 style={{ width: FORM_CONTROL_WIDTH }}
                 onChange={(event) =>
@@ -252,11 +249,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
 
         <Form.Item label={t('monitor.integrations.flow.cloudRegion')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="cloud_region_id"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="cloud_region_id" noStyle rules={required(t('common.required'))}>
               <Select
                 style={{ width: FORM_CONTROL_WIDTH }}
                 loading={cloudRegionLoading}
@@ -281,11 +274,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
         {accessType === 'existing' && (
           <Form.Item label={t('monitor.integrations.flow.existingAsset')} required>
             <div className="flex items-start gap-4">
-              <Form.Item
-                name="instance_id"
-                noStyle
-                rules={[{ required: true, message: t('common.required') }]}
-              >
+              <Form.Item name="instance_id" noStyle rules={required(t('common.required'))}>
                 <Select
                   loading={assetLoading}
                   options={assetOptions}
@@ -313,11 +302,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
 
         <Form.Item label={t('monitor.integrations.flow.assetIp')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="ip"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="ip" noStyle rules={required(t('common.required'))}>
               <Input
                 placeholder={t('common.inputTip')}
                 style={{ width: FORM_CONTROL_WIDTH }}
@@ -335,11 +320,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
 
         <Form.Item label={t('monitor.integrations.flow.assetName')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="name"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="name" noStyle rules={required(t('common.required'))}>
               <Input
                 placeholder={t('common.inputTip')}
                 style={{ width: FORM_CONTROL_WIDTH }}
@@ -353,11 +334,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
 
         <Form.Item label={t('monitor.integrations.flow.organization')} required>
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="organizations"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="organizations" noStyle rules={required(t('common.required'))}>
               <GroupTreeSelector
                 style={{ width: FORM_CONTROL_WIDTH }}
                 placeholder={t('common.selectTip')}
@@ -378,11 +355,7 @@ const AccessAsset: React.FC<AccessAssetProps> = ({
           required
         >
           <div className="flex items-start gap-4">
-            <Form.Item
-              name="fallback_sampling_rate"
-              noStyle
-              rules={[{ required: true, message: t('common.required') }]}
-            >
+            <Form.Item name="fallback_sampling_rate" noStyle rules={required(t('common.required'))}>
               <InputNumber
                 min={0}
                 precision={0}

@@ -6,7 +6,7 @@
 import pytest
 
 from apps.cmdb.collect.extensions import CollectEnterpriseExtension
-from apps.cmdb.constants.constants import CollectDriverTypes, CollectPluginTypes
+from apps.cmdb.constants.constants import COLLECT_OBJ_TREE, CollectDriverTypes, CollectPluginTypes
 from apps.cmdb.services.collect_object_tree import (
     _get_enterprise_collect_obj_tree,
     _normalize_enterprise_children,
@@ -65,6 +65,18 @@ def test_get_enterprise_collect_obj_tree_present(monkeypatch):
 # --------------------------------------------------------------------------
 # get_collect_obj_tree
 # --------------------------------------------------------------------------
+
+
+def test_builtin_collect_entries_keep_independent_tags_and_encrypted_fields():
+    objects = {child["id"]: child for group in COLLECT_OBJ_TREE for child in group["children"]}
+
+    for key in ("tag", "encrypted_fields"):
+        assert len({id(child[key]) for child in objects.values()}) == len(objects)
+    assert objects["iis"]["tag"] == ["JOB", "Windows", "Beta"]
+    assert objects["nginx"]["tag"] == ["JOB", "Linux"]
+    assert objects["hyperv_host"]["credential_protocol"] == "winrm"
+    assert objects["mongodb"]["encrypted_fields"] == ["password", "service_password"]
+    assert objects["es"]["encrypted_fields"] == ["password"]
 
 
 def test_get_collect_obj_tree_no_enterprise(monkeypatch):

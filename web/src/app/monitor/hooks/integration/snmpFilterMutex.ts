@@ -1,19 +1,5 @@
 import type { FormInstance } from 'antd/es/form';
-
-export const FILTER_MUTEX_PEERS: Record<string, string> = {
-  iftype_exclude: 'iftype_include',
-  iftype_include: 'iftype_exclude',
-  ifdescr_exclude: 'ifdescr_include',
-  ifdescr_include: 'ifdescr_exclude',
-};
-
-/** 记录同一维度后填写的一侧，仅该侧展示冲突提示 */
-export const FILTER_MUTEX_LAST_KEYS: Record<string, string> = {
-  iftype_exclude: '_mutex_last_iftype',
-  iftype_include: '_mutex_last_iftype',
-  ifdescr_exclude: '_mutex_last_ifdescr',
-  ifdescr_include: '_mutex_last_ifdescr',
-};
+import { findSnmpInterfaceFilter, SNMP_INTERFACE_FILTERS } from './snmpInterfaceFilterMode';
 
 const previousValuesByForm = new WeakMap<FormInstance, Record<string, unknown>>();
 
@@ -77,50 +63,24 @@ export const trackSnmpFilterMutexLastChanged = (
   allValues: Record<string, unknown>,
   form: FormInstance
 ) => {
-  const touched = Object.keys(changedValues || {}).filter(
-    (field) => field in FILTER_MUTEX_PEERS
-  );
+  const touched = new Set(Object.keys(changedValues || {}).map(findSnmpInterfaceFilter));
   const prev = previousValuesByForm.get(form) || {};
   const patch: Record<string, unknown> = {};
 
-  const pairKeys = new Set<string>();
-  touched.forEach((field) => {
-    const lastKey = FILTER_MUTEX_LAST_KEYS[field];
-    if (lastKey) pairKeys.add(lastKey);
-  });
-
-  pairKeys.forEach((lastKey) => {
-    const fields = Object.entries(FILTER_MUTEX_LAST_KEYS)
-      .filter(([, key]) => key === lastKey)
-      .map(([field]) => field);
-    if (fields.length !== 2) return;
-    const [fieldA, fieldB] = fields;
-
-    const aOcc = normalizeMutexValues(allValues?.[fieldA]).length > 0;
-    const bOcc = normalizeMutexValues(allValues?.[fieldB]).length > 0;
-    const prevAOcc = normalizeMutexValues(prev[fieldA]).length > 0;
-    const prevBOcc = normalizeMutexValues(prev[fieldB]).length > 0;
-
-    if (aOcc && bOcc) {
-      const wasConflict = prevAOcc && prevBOcc;
-      if (!wasConflict) {
-        const newlyA = aOcc && !prevAOcc;
-        const newlyB = bOcc && !prevBOcc;
-        if (fieldA in (changedValues || {}) && newlyA) {
-          patch[lastKey] = fieldA;
-        } else if (fieldB in (changedValues || {}) && newlyB) {
-          patch[lastKey] = fieldB;
-        } else if (fieldA in (changedValues || {}) && aOcc) {
-          patch[lastKey] = fieldA;
-        } else if (fieldB in (changedValues || {}) && bOcc) {
-          patch[lastKey] = fieldB;
-        }
-      }
-      return;
+  for (const filter of touched) {
+    if (!filter) continue;
+    const { lastKey, exclude, include } = filter;
+    const fields = [exclude, include];
+    if (!fields.every((name) => normalizeMutexValues(allValues?.[name]).length)) {
+      patch[lastKey] = undefined;
+      continue;
     }
-
-    patch[lastKey] = undefined;
-  });
+    const wasOccupied = (name: string) => normalizeMutexValues(prev[name]).length > 0;
+    if (fields.every(wasOccupied)) continue;
+    // 同时修改两侧时，优先标注刚从空值变成非空的一侧，其次按排除、包含排序。
+    const changed = fields.filter((name) => name in changedValues);
+    patch[lastKey] = changed.find((name) => !wasOccupied(name)) || changed[0];
+  }
 
   if (Object.keys(patch).length) {
     form.setFieldsValue(patch);
@@ -129,39 +89,19 @@ export const trackSnmpFilterMutexLastChanged = (
   previousValuesByForm.set(form, { ...(allValues || {}) });
 };
 
-export const getSnmpFilterMutexLastKey = (field: string) =>
-  FILTER_MUTEX_LAST_KEYS[field];
-
-/** 保存拦截用：点名互斥的两个字段 */
-export const formatSnmpFilterMutexConflict = (
-  t: (id: string, defaultMessage?: string, values?: Record<string, string>) => string,
-  dimension: 'iftype' | 'ifdescr'
-) => {
-  const left = dimension === 'iftype' ? 'iftype_exclude' : 'ifdescr_exclude';
-  const right = dimension === 'iftype' ? 'iftype_include' : 'ifdescr_include';
-  return t('monitor.integrations.filterMutexConflict', '', {
-    left: t(`monitor.integrations.filterMutexFields.${left}`),
-    right: t(`monitor.integrations.filterMutexFields.${right}`),
-  });
-};
-
 /** 保存拦截用：返回所有同维黑白名单冲突 */
 export const getSnmpFilterMutexConflicts = (
   values: Record<string, unknown>,
   t: (id: string, defaultMessage?: string, values?: Record<string, string>) => string
 ): string[] => {
-  const conflicts: string[] = [];
-  if (
-    normalizeMutexValues(values.iftype_exclude).length &&
-    normalizeMutexValues(values.iftype_include).length
-  ) {
-    conflicts.push(formatSnmpFilterMutexConflict(t, 'iftype'));
-  }
-  if (
-    normalizeMutexValues(values.ifdescr_exclude).length &&
-    normalizeMutexValues(values.ifdescr_include).length
-  ) {
-    conflicts.push(formatSnmpFilterMutexConflict(t, 'ifdescr'));
-  }
-  return conflicts;
+  return SNMP_INTERFACE_FILTERS
+    .filter(({ exclude, include }) =>
+      normalizeMutexValues(values[exclude]).length && normalizeMutexValues(values[include]).length
+    )
+    .map(({ exclude, include }) =>
+      t('monitor.integrations.filterMutexConflict', '', {
+        left: t(`monitor.integrations.filterMutexFields.${exclude}`),
+        right: t(`monitor.integrations.filterMutexFields.${include}`)
+      })
+    );
 };

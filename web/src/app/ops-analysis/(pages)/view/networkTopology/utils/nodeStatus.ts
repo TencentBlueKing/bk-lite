@@ -67,7 +67,7 @@ export function resolveActiveThreshold(
   const numericValue = Number(raw);
   if (!Number.isFinite(numericValue)) return null;
 
-  return pickDeepestThresholdHit(metric.thresholds as SimpleThreshold[], numericValue);
+  return pickDeepestThresholdHit(metric.thresholds, numericValue);
 }
 
 /**
@@ -83,13 +83,7 @@ export function resolveNodeOuterColor(
 ): string | null {
   if (!Array.isArray(metrics) || metrics.length === 0) return null;
 
-  interface Candidate {
-    sortOrder: number;
-    level: number;
-    color: string;
-  }
-  const candidates: Candidate[] = [];
-
+  const candidates: { level: number; color: string; sortOrder: number }[] = [];
   for (let i = 0; i < metrics.length; i += 1) {
     const metric = metrics[i];
     const matchingRuntimeMetrics = runtimeMetrics.filter(
@@ -101,22 +95,9 @@ export function resolveNodeOuterColor(
       matchingRuntimeMetrics.find((item) => item.sort_order === metric.sort_order) ??
       (matchingRuntimeMetrics.length === 1 ? matchingRuntimeMetrics[0] : undefined);
     const hit = resolveActiveThreshold(metric, runtime);
-    if (hit === null) continue;
-    candidates.push({
-      sortOrder: metric.sort_order ?? i,
-      level: hit.level,
-      color: hit.color,
-    });
+    if (hit) candidates.push({ ...hit, sortOrder: metric.sort_order ?? i });
   }
 
-  if (candidates.length === 0) return null;
-
-  candidates.sort((a, b) => {
-    // 最深命中(level 越大)排前
-    if (b.level !== a.level) return b.level - a.level;
-    // 平局:sort_order 小的先排(用户先配的)
-    return a.sortOrder - b.sortOrder;
-  });
-
-  return candidates[0].color;
+  candidates.sort((a, b) => b.level - a.level || a.sortOrder - b.sortOrder);
+  return candidates[0]?.color ?? null;
 }

@@ -1,7 +1,8 @@
 'use client';
 
 import '../register-dashboard-pilot';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Spin } from 'antd';
 import StandardEmptyState from '@/components/standard-empty-state';
 import { useParams } from 'next/navigation';
@@ -19,13 +20,11 @@ export default function ProfessionalDashboardPage() {
 
   useResolveObjectId(params?.objectKey || '');
 
-  useEffect(() => {
-    let active = true;
+  useCurrentEffect(({ guard }) => {
     setLoadState('loading');
 
     loadDashboardComponent(objectKey)
-      .then((component) => {
-        if (!active) return;
+      .then(guard((component) => {
         if (component) {
           setDashboardComponent(() => component);
           setLoadedObjectKey(objectKey);
@@ -35,17 +34,12 @@ export default function ProfessionalDashboardPage() {
           setLoadedObjectKey('');
           setLoadState('missing');
         }
-      })
-      .catch(() => {
-        if (!active) return;
+      }))
+      .catch(guard(() => {
         setDashboardComponent(null);
         setLoadedObjectKey('');
         setLoadState('missing');
-      });
-
-    return () => {
-      active = false;
-    };
+      }));
   }, [objectKey]);
 
   if (DashboardComponent && loadedObjectKey === objectKey) {

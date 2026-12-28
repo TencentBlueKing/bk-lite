@@ -1568,8 +1568,8 @@ def uninstall_controller(task_id):
                 targets = list(Node.objects.filter(id=node_obj.node_id, cloud_region_id=task_obj.cloud_region_id))
             else:
                 targets = list(Node.objects.filter(cloud_region_id=task_obj.cloud_region_id, ip=node_obj.ip))
+            from apps.core.module_push_contract import actor_scope_with_instance_orgs
             from apps.node_mgmt.services.module_push import ModulePushService
-            from apps.node_mgmt.services.module_push_contract import actor_scope_with_instance_orgs
             from apps.node_mgmt.services.node_collection_exit import NodeCollectionExitService
 
             for target in targets:

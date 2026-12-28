@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { usePathname } from 'next/navigation';
 import { useUserInfoContext } from '@/context/userInfo';
-import { isModuleReadOnly, resolveModuleGroupNameDirectory, resolveOperableFlatGroups, resolveOperableGroupTree } from '@/app/system-manager/utils/moduleRoles';
+import { isModuleReadOnly, resolveModuleGroupNameDirectory, resolveOperableFlatGroups, resolveOperableGroupTree } from '@/utils/moduleAccess';
 import type { Group } from '@/types/index';
 
 export function useOperableGroupTree(): Group[] {

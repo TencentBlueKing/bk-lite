@@ -370,7 +370,7 @@ def test_object_detection_publish_dataset_release_marks_failed_on_class_conflict
         def url(self, saved_path):
             return f"https://example.com/{saved_path}"
 
-    monkeypatch.setattr("apps.mlops.tasks.object_detection.MinioBackend", FakeStorage)
+    monkeypatch.setattr("apps.mlops.tasks.image_publication.MinioBackend", FakeStorage)
 
     dataset, train, val, test = create_dataset_release_fixture(
         ObjectDetectionDataset,

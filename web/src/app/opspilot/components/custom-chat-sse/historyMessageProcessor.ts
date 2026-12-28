@@ -1,5 +1,6 @@
-import { appendTimelineText, appendTimelineTool, isInlineActivity, parseSteer, textMessageId, type TimelineChunk } from '@bk-lite/chat-content/timeline';
+import { escapeNewlinesInStrings, normalizePythonJson, removeTrailingCommas, splitTopLevelObjects } from '@bk-lite/chat-content/historyJson';
 import { replayChatContent, type ChatContentState } from '@bk-lite/chat-content/core';
+import { appendTimelineText, appendTimelineTool, isInlineActivity, parseSteer, textMessageId, type TimelineChunk } from '@bk-lite/chat-content/timeline';
 /**
  * 历史消息内容处理器
  * 用于将历史会话中的 AG-UI 协议消息解析并渲染为 HTML
@@ -34,234 +35,9 @@ import { isToolResultErrorContent } from './toolResultStatus';
 import type { PlannedExecutionStepValue } from '@/app/opspilot/types/chat';
 import { isRecord, looksLikePlannedExecutionPayload, unwrapCustomValue } from './plannedExecutionPayload';
 import { jobOutputTitle } from '@bk-lite/chat-content/jobOutput';
+import { parseJsonArray } from '@/utils/jsonArray';
 
-const escapeNewlinesInStrings = (raw: string) => {
-  let result = '';
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-
-    if (escaped) {
-      result += ch;
-      escaped = false;
-      continue;
-    }
-
-    if (ch === '\\') {
-      result += ch;
-      escaped = true;
-      continue;
-    }
-
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      result += ch;
-      continue;
-    }
-
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      result += ch;
-      continue;
-    }
-
-    if ((ch === '\n' || ch === '\r') && (inSingle || inDouble)) {
-      result += ch === '\n' ? '\\n' : '\\r';
-      continue;
-    }
-
-    result += ch;
-  }
-
-  return result;
-};
-
-const normalizePythonJson = (raw: string) => {
-  const escapedRaw = escapeNewlinesInStrings(raw);
-  let result = '';
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-  let token = '';
-
-  const flushToken = () => {
-    if (!token) return;
-    if (!inSingle && !inDouble) {
-      if (token === 'None') result += 'null';
-      else if (token === 'True') result += 'true';
-      else if (token === 'False') result += 'false';
-      else result += token;
-    } else {
-      result += token;
-    }
-    token = '';
-  };
-
-  for (let i = 0; i < escapedRaw.length; i += 1) {
-    const ch = escapedRaw[i];
-
-    if (inSingle || inDouble) {
-      if (escaped) {
-        result += ch;
-        escaped = false;
-        continue;
-      }
-      if (ch === '\\') {
-        result += ch;
-        escaped = true;
-        continue;
-      }
-      if (inSingle && ch === "'") {
-        result += '"';
-        inSingle = false;
-        continue;
-      }
-      if (inDouble && ch === '"') {
-        result += '"';
-        inDouble = false;
-        continue;
-      }
-      if (ch === '\n') {
-        result += '\\n';
-        continue;
-      }
-      if (ch === '\r') {
-        result += '\\r';
-        continue;
-      }
-      if (inSingle && ch === '"') {
-        result += '\\"';
-        continue;
-      }
-      result += ch;
-      continue;
-    }
-
-    if (ch === "'") {
-      flushToken();
-      inSingle = true;
-      result += '"';
-      continue;
-    }
-    if (ch === '"') {
-      flushToken();
-      inDouble = true;
-      result += '"';
-      continue;
-    }
-    if (/[A-Za-z_]/.test(ch)) {
-      token += ch;
-      continue;
-    }
-    flushToken();
-    result += ch;
-  }
-
-  flushToken();
-  return result;
-};
-
-const removeTrailingCommas = (raw: string) => {
-  let result = '';
-  let inSingle = false;
-  let inDouble = false;
-  let escaped = false;
-
-  for (let i = 0; i < raw.length; i += 1) {
-    const ch = raw[i];
-
-    if (escaped) {
-      result += ch;
-      escaped = false;
-      continue;
-    }
-
-    if (ch === '\\') {
-      result += ch;
-      escaped = true;
-      continue;
-    }
-
-    if (ch === "'" && !inDouble) {
-      inSingle = !inSingle;
-      result += ch;
-      continue;
-    }
-    if (ch === '"' && !inSingle) {
-      inDouble = !inDouble;
-      result += ch;
-      continue;
-    }
-
-    if (!inSingle && !inDouble && ch === ',') {
-      let j = i + 1;
-      while (j < raw.length && /\s/.test(raw[j])) j += 1;
-      if (raw[j] === ']' || raw[j] === '}') {
-        continue;
-      }
-    }
-
-    result += ch;
-  }
-
-  return result;
-};
-
-const parseJsonArray = (raw: string): any[] | null => {
-  const splitTopLevelObjects = (value: string) => {
-    const objects: string[] = [];
-    let inSingle = false;
-    let inDouble = false;
-    let escaped = false;
-    let depth = 0;
-    let startIndex = -1;
-
-    for (let i = 0; i < value.length; i += 1) {
-      const ch = value[i];
-
-      if (escaped) {
-        escaped = false;
-        continue;
-      }
-
-      if (ch === '\\') {
-        escaped = true;
-        continue;
-      }
-
-      if (ch === "'" && !inDouble) {
-        inSingle = !inSingle;
-        continue;
-      }
-
-      if (ch === '"' && !inSingle) {
-        inDouble = !inDouble;
-        continue;
-      }
-
-      if (inSingle || inDouble) continue;
-
-      if (ch === '{') {
-        if (depth === 0) startIndex = i;
-        depth += 1;
-        continue;
-      }
-
-      if (ch === '}') {
-        depth -= 1;
-        if (depth === 0 && startIndex >= 0) {
-          objects.push(value.slice(startIndex, i + 1));
-          startIndex = -1;
-        }
-      }
-    }
-
-    return objects;
-  };
-
+const parseHistoryArray = (raw: string): any[] | null => {
   const parseObjectsLenient = (value: string) => {
     const objectSlices = splitTopLevelObjects(value);
     if (!objectSlices.length) return null;
@@ -308,23 +84,14 @@ const parseJsonArray = (raw: string): any[] | null => {
     return value;
   };
 
-  const tryParseArray = (value: string) => {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  };
-
   const unwrapped = extractArraySlice(unwrapQuoted(raw));
   const cleanedRaw = removeTrailingCommas(escapeNewlinesInStrings(unwrapped));
-  const directParsed = tryParseArray(cleanedRaw);
+  const directParsed = parseJsonArray(cleanedRaw);
   if (directParsed) return directParsed;
 
   const normalized = normalizePythonJson(unwrapped);
   const cleanedNormalized = removeTrailingCommas(normalized);
-  const normalizedParsed = tryParseArray(cleanedNormalized);
+  const normalizedParsed = parseJsonArray(cleanedNormalized);
   if (normalizedParsed) return normalizedParsed;
 
   return parseObjectsLenient(unwrapped) || parseObjectsLenient(normalized) || null;
@@ -360,11 +127,9 @@ const buildFromEvents = (events: any[], finalize = true) => {
   let lastBlockType: string | null = null;
   const steps: BrowserStepProgressData[] = [];
   const agentSteps: any[] = [];
-  const skillViews: any[] = [];
   let isRunning = false;
   let lastStep: BrowserStepProgressData | null = null;
   let plannedExecutionState = createPlannedExecutionState();
-  const wikiCitations: WikiCitation[] = [];
 
   const upsertStep = (stepData: BrowserStepProgressData) => {
     const existingIndex = steps.findIndex(s => s.step_number === stepData.step_number);
@@ -597,19 +362,6 @@ const buildFromEvents = (events: any[], finalize = true) => {
             } else {
               agentSteps.push(newStep);
             }
-          } else if (customName === 'skill_view' && customValue && Array.isArray((customValue as any).items)) {
-            skillViews.splice(0, skillViews.length, ...(customValue as any).items.filter((item: any) => item?.name));
-          } else if (customName === 'wiki_citations' && customValue) {
-            const items = Array.isArray((customValue as { citations?: WikiCitation[] }).citations)
-              ? (customValue as { citations: WikiCitation[] }).citations
-              : Array.isArray(customValue)
-                ? customValue
-                : [];
-            for (const item of items) {
-              if (item && typeof item.n === 'number' && item.id) {
-                wikiCitations.push(item);
-              }
-            }
           } else if (customName === 'planned_execution_step' || plannedKind === 'step') {
             const stepValue = customValue as PlannedExecutionStepValue;
             plannedExecutionState = applyPlannedExecutionStep(plannedExecutionState, stepValue);
@@ -699,9 +451,9 @@ const buildFromEvents = (events: any[], finalize = true) => {
     browserStepProgress: lastStep,
     browserStepsHistory,
     agentStepProgress: agentSteps.length > 0 ? agentSteps : undefined,
-    skillViews: sharedContent.skillViews || (skillViews.length > 0 ? skillViews : undefined),
+    skillViews: sharedContent.skillViews,
     reportFileDownloads: sharedContent.reportFileDownloads || (reportFileDownloads.length > 0 ? reportFileDownloads : undefined),
-    wikiCitations: sharedContent.wikiCitations || (wikiCitations.length > 0 ? wikiCitations : undefined),
+    wikiCitations: sharedContent.wikiCitations,
     wikiMaterialWrites: sharedContent.wikiMaterialWrites,
     plannedExecutionSteps,
     isStreamingTools: finalize ? false : Boolean(plannedExecutionSteps?.some((s) => s.status === 'running')),
@@ -743,7 +495,7 @@ export const processHistoryMessageContent = (content: string, role: string): str
     return String(content);
   }
 
-  const parsedContent = parseJsonArray(content);
+  const parsedContent = parseHistoryArray(content);
   if (!parsedContent) return content;
 
   return buildFromEvents(parsedContent, true).content;
@@ -808,7 +560,7 @@ const buildHistoryMessageExtras = (
     };
   }
 
-  const parsedContent = parseJsonArray(content);
+  const parsedContent = parseHistoryArray(content);
   if (!parsedContent) {
     return {
       content,

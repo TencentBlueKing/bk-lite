@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Checkbox, Form, Radio, Select, Switch } from 'antd';
+import { required } from '@/utils/formRules';
 import GroupTreeSelect from '@/components/group-tree-select';
 import { useTranslation } from '@/utils/i18n';
 import type { NotificationTargetType } from './notificationTarget';
@@ -55,7 +56,7 @@ const NotificationTargetFields: React.FC<NotificationTargetFieldsProps> = ({
         name={fieldName('target_type')}
         label={typeLabel}
         initialValue="user"
-        rules={[{ required: true, message: t('common.selectTip') }]}
+        rules={required(t('common.selectTip'))}
       >
         <Radio.Group
           optionType="button"
@@ -92,12 +93,7 @@ const NotificationTargetFields: React.FC<NotificationTargetFieldsProps> = ({
           <Form.Item
             name={fieldName('organization_ids')}
             label={organizationLabel}
-            rules={[
-              {
-                required: true,
-                message: t('settings.assignStrategy.organizationRequired'),
-              },
-            ]}
+            rules={required(t('settings.assignStrategy.organizationRequired'))}
           >
             <GroupTreeSelect
               multiple
@@ -120,12 +116,7 @@ const NotificationTargetFields: React.FC<NotificationTargetFieldsProps> = ({
         <Form.Item
           name={fieldName('personnel')}
           label={userLabel}
-          rules={[
-            {
-              required: true,
-              message: t('settings.assignStrategy.userRequired'),
-            },
-          ]}
+          rules={required(t('settings.assignStrategy.userRequired'))}
         >
           <Select
             mode="multiple"

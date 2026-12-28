@@ -1,7 +1,7 @@
 'use client';
 
 import type { RumViewMom } from '@/app/rum/api';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 
 export default function MomCell({ mom }: { mom: RumViewMom }) {
   const spark = mom.spark || [];

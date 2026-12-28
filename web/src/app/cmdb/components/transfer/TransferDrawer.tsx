@@ -5,7 +5,7 @@ import { Alert, Button, Drawer, Empty, Modal, Popconfirm, Skeleton, Table } from
 import { useTranslation } from '@/utils/i18n';
 import { useTransferApi } from '@/app/cmdb/api/transfer';
 import type { TransferTask } from '@/app/cmdb/types/transfer';
-import { downloadBlobFile } from '@/app/cmdb/(pages)/assetData/components/exportDownload';
+import { downloadBlobFile } from '@/utils/downloadBlob';
 import { parseErrorReport, type ErrorReportTable } from './errorReport';
 import { createIdempotencyKey } from '@/app/cmdb/utils/idempotencyKey';
 import { StatusToneBadge } from '@/app/cmdb/utils/statusTone';

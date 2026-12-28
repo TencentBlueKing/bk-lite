@@ -1,21 +1,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import BaseTaskForm, { BaseTaskRef } from './baseTask';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
+import CollectionTaskForm, { type CollectionTaskProps, useCollectionTask } from './collectionTaskForm';
 import { useTranslation } from '@/utils/i18n';
-import { useCollectionFormLayout } from '../hooks/useCollectionFormLayout';
-import {
-  useTaskForm,
-  getCleanupFormValues,
-  getCycleFormValues,
-} from '../hooks/useTaskForm';
-import { TreeNode, ModelItem } from '@/app/cmdb/types/autoDiscovery';
+import { getCleanupFormValues, getCycleFormValues } from '../hooks/useTaskForm';
 import {
   IP_DISCOVERY_FORM_INITIAL_VALUES,
   IP_DISCOVERY_MIN_TIMEOUT_SECONDS,
   resolveIpDiscoveryFormTimeout,
 } from '@/app/cmdb/constants/professCollection';
-import { formatTaskValues } from '../hooks/formatTaskValues';
 import { useInstanceApi } from '@/app/cmdb/api';
 import { Form, Spin, Alert, Radio, Input, Modal, Select } from 'antd';
 import useAssetManageStore from '@/app/cmdb/store/useAssetManage';
@@ -30,14 +24,6 @@ const SUBNET_RANGE_WARN_THRESHOLD = 1024;
 
 // Model ID for subnet instances in CMDB
 const SUBNET_MODEL_ID = 'subnet';
-
-interface IpTaskFormProps {
-  onClose: () => void;
-  onSuccess?: () => void;
-  selectedNode: TreeNode;
-  modelItem: ModelItem;
-  editId?: number | null;
-}
 
 /**
  * Derive a prefix length (0-32) from a subnet mask value that may be:
@@ -97,16 +83,9 @@ function computeTotalAddressCount(
   }, 0);
 }
 
-const IpTask: React.FC<IpTaskFormProps> = ({
-  onClose,
-  onSuccess,
-  selectedNode,
-  modelItem,
-  editId,
-}) => {
+const IpTask: React.FC<CollectionTaskProps> = (props) => {
+  const { modelItem, editId } = props;
   const { t } = useTranslation();
-  const collectionFormLayout = useCollectionFormLayout();
-  const baseRef = useRef<BaseTaskRef>(null as any);
   const instanceApi = useInstanceApi();
   const instanceApiRef = useRef(instanceApi);
   const { copyTaskData, setCopyTaskData } = useAssetManageStore();
@@ -146,12 +125,8 @@ const IpTask: React.FC<IpTaskFormProps> = ({
     }
   }, []);
 
-  useEffect(() => {
-    let active = true;
-    fetchSubnets(() => active);
-    return () => {
-      active = false;
-    };
+  useCurrentEffect(({ isCurrent }) => {
+    fetchSubnets(() => isCurrent());
   }, [fetchSubnets]);
 
   // Keep selectedSubnetMeta in sync with selectedSubnetUuids for address counting
@@ -163,29 +138,9 @@ const IpTask: React.FC<IpTaskFormProps> = ({
     setSelectedSubnetMeta(meta);
   }, [selectedSubnetUuids, subnetOptions]);
 
-  const {
-    form,
-    loading,
-    submitLoading,
-    fetchTaskDetail,
-    formatCycleValue,
-    onFinish: baseOnFinish,
-  } = useTaskForm({
-    modelId,
-    editId,
+  const task = useCollectionTask(props, {
     initialValues: IP_DISCOVERY_FORM_INITIAL_VALUES,
-    onSuccess,
-    onClose,
-    formatValues: (values) => {
-      const baseData = formatTaskValues({
-        values,
-        baseRef,
-        selectedNode,
-        modelItem,
-        modelId,
-        formatCycleValue,
-      });
-
+    formatValues: (values, baseData) => {
       const scanMethod = values.scanMethod || 'icmp';
       const portsRaw: string = values.tcpPorts || '22,80,443,3389';
       const ports =
@@ -208,6 +163,7 @@ const IpTask: React.FC<IpTaskFormProps> = ({
       };
     },
   });
+  const { form, fetchTaskDetail, onFinish: baseOnFinish } = task;
 
   // Guard: confirm before submit if selected subnets exceed address threshold (D6)
   const handleFinish = (values: any) => {
@@ -263,47 +219,103 @@ const IpTask: React.FC<IpTaskFormProps> = ({
   const scanMethodValue = Form.useWatch('scanMethod', form);
 
   return (
-    <Spin spinning={loading}>
-      <Form
-        {...collectionFormLayout}
-        form={form}
+    <Spin spinning={task.loading}>
+      <CollectionTaskForm
+        withLoading={false}
+        task={task}
         onFinish={handleFinish}
-        initialValues={IP_DISCOVERY_FORM_INITIAL_VALUES}
+        showAdvanced={true}
+        timeoutProps={{
+          min: IP_DISCOVERY_MIN_TIMEOUT_SECONDS,
+          addonAfter: t('Collection.k8sTask.second'),
+          tooltip: t('Collection.IPTask.timeoutTooltip'),
+        }}
       >
-        <BaseTaskForm
-          ref={baseRef}
-          nodeId={selectedNode.id}
-          modelItem={modelItem}
-          onClose={onClose}
-          submitLoading={submitLoading}
-          showAdvanced={true}
-          timeoutProps={{
-            min: IP_DISCOVERY_MIN_TIMEOUT_SECONDS,
-            addonAfter: t('Collection.k8sTask.second'),
-            tooltip: t('Collection.IPTask.timeoutTooltip'),
-          }}
-        >
-          {/* Security warning — always visible */}
-          <Alert
-            className="mb-4"
-            type="warning"
-            showIcon
-            message={t('Collection.IPTask.securityWarning')}
-          />
+        {/* Security warning — always visible */}
+        <Alert
+          className="mb-4"
+          type="warning"
+          showIcon
+          message={t('Collection.IPTask.securityWarning')}
+        />
 
-          {/* Subnet multi-select */}
+        {/* Subnet multi-select */}
+        <Form.Item
+          label={t('Collection.IPTask.chooseSubnet')}
+          name="subnetUuids"
+          required
+          rules={[
+            {
+              validator: () => {
+                if (selectedSubnetUuids.length === 0) {
+                  return Promise.reject(
+                    new Error(
+                      t('common.inputMsg') + t('Collection.IPTask.chooseSubnet')
+                    )
+                  );
+                }
+                return Promise.resolve();
+              },
+            },
+          ]}
+        >
+          <Select
+            mode="multiple"
+            loading={subnetLoading}
+            options={subnetOptions}
+            value={selectedSubnetUuids}
+            onChange={(instUuids: string[]) => {
+              setSelectedSubnetUuids(instUuids);
+              form.setFieldValue('subnetUuids', instUuids);
+            }}
+            placeholder={t('common.selectTip')}
+            showSearch
+            filterOption={(input, option) =>
+              String(option?.label ?? '')
+                .toLowerCase()
+                .includes(input.toLowerCase())
+            }
+            style={{ width: '100%' }}
+          />
+        </Form.Item>
+
+        {/* Scan method */}
+        <Form.Item
+          label={t('Collection.IPTask.scanMethod')}
+          name="scanMethod"
+          required
+        >
+          <Radio.Group>
+            <Radio value="icmp">ICMP</Radio>
+            <Radio value="tcp">TCP</Radio>
+          </Radio.Group>
+        </Form.Item>
+
+        {/* TCP ports — only visible when TCP is selected */}
+        {scanMethodValue === 'tcp' && (
           <Form.Item
-            label={t('Collection.IPTask.chooseSubnet')}
-            name="subnetUuids"
+            label={t('Collection.IPTask.tcpPorts')}
+            name="tcpPorts"
             required
             rules={[
               {
-                validator: () => {
-                  if (selectedSubnetUuids.length === 0) {
+                required: true,
+                message:
+                  t('common.inputMsg') + t('Collection.IPTask.tcpPorts'),
+              },
+              {
+                validator: (_, value: string) => {
+                  if (!value) return Promise.resolve();
+                  const ports = value
+                    .split(',')
+                    .map((p) => Number(p.trim()))
+                    .filter(Boolean);
+                  if (
+                    ports.length === 0 ||
+                    ports.some((p) => Number.isNaN(p) || p < 1 || p > 65535)
+                  ) {
                     return Promise.reject(
-                      new Error(
-                        t('common.inputMsg') + t('Collection.IPTask.chooseSubnet')
-                      )
+                      new Error(t('Collection.IPTask.tcpPortsInvalid'))
                     );
                   }
                   return Promise.resolve();
@@ -311,78 +323,13 @@ const IpTask: React.FC<IpTaskFormProps> = ({
               },
             ]}
           >
-            <Select
-              mode="multiple"
-              loading={subnetLoading}
-              options={subnetOptions}
-              value={selectedSubnetUuids}
-              onChange={(instUuids: string[]) => {
-                setSelectedSubnetUuids(instUuids);
-                form.setFieldValue('subnetUuids', instUuids);
-              }}
-              placeholder={t('common.selectTip')}
-              showSearch
-              filterOption={(input, option) =>
-                String(option?.label ?? '')
-                  .toLowerCase()
-                  .includes(input.toLowerCase())
-              }
-              style={{ width: '100%' }}
+            <Input
+              style={{ width: 300 }}
+              placeholder="22,80,443,3389"
             />
           </Form.Item>
-
-          {/* Scan method */}
-          <Form.Item
-            label={t('Collection.IPTask.scanMethod')}
-            name="scanMethod"
-            required
-          >
-            <Radio.Group>
-              <Radio value="icmp">ICMP</Radio>
-              <Radio value="tcp">TCP</Radio>
-            </Radio.Group>
-          </Form.Item>
-
-          {/* TCP ports — only visible when TCP is selected */}
-          {scanMethodValue === 'tcp' && (
-            <Form.Item
-              label={t('Collection.IPTask.tcpPorts')}
-              name="tcpPorts"
-              required
-              rules={[
-                {
-                  required: true,
-                  message:
-                    t('common.inputMsg') + t('Collection.IPTask.tcpPorts'),
-                },
-                {
-                  validator: (_, value: string) => {
-                    if (!value) return Promise.resolve();
-                    const ports = value
-                      .split(',')
-                      .map((p) => Number(p.trim()))
-                      .filter(Boolean);
-                    if (
-                      ports.length === 0 ||
-                      ports.some((p) => Number.isNaN(p) || p < 1 || p > 65535)
-                    ) {
-                      return Promise.reject(
-                        new Error(t('Collection.IPTask.tcpPortsInvalid'))
-                      );
-                    }
-                    return Promise.resolve();
-                  },
-                },
-              ]}
-            >
-              <Input
-                style={{ width: 300 }}
-                placeholder="22,80,443,3389"
-              />
-            </Form.Item>
-          )}
-        </BaseTaskForm>
-      </Form>
+        )}
+      </CollectionTaskForm>
 
       {/* Range guard confirmation modal (D6) */}
       <Modal

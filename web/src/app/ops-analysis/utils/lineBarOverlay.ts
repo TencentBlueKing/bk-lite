@@ -1,3 +1,4 @@
+import { persistLineBarOverlay, type LineBarFormFields } from './lineBarFieldMapping';
 import type {
   ChartFieldMapping,
   LineBarChartData,
@@ -22,6 +23,16 @@ export const LINE_BAR_OVERLAY_KEYS = [
   'overlayConversionFactor',
   'overlayDecimalPlaces',
 ] as const;
+
+/** 在已合并的配置上写入整组叠加字段。未持久化的键必须从旧图清掉。 */
+export function applyLineBarOverlay(target: LineBarFormFields, values: LineBarFormFields) {
+  const overlay = persistLineBarOverlay(values);
+  const record = target as Record<string, unknown>;
+  for (const key of LINE_BAR_OVERLAY_KEYS) {
+    if (overlay[key] === undefined) delete record[key];
+    else record[key] = overlay[key];
+  }
+}
 
 const DUAL_AXIS_THRESHOLD = 20;
 

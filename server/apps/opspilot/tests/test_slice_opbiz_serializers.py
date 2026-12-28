@@ -14,8 +14,11 @@ from types import SimpleNamespace
 import pytest
 
 from apps.opspilot.models.model_provider_mgmt import ModelVendor
+from apps.opspilot.serializers.embed_serializer import EmbedProviderSerializer
 from apps.opspilot.serializers.llm_serializer import LLMSerializer
-from apps.opspilot.serializers.model_vendor_serializer import CustomProviderSerializer, ModelVendorSerializer, ModelVendorTestConnectionSerializer
+from apps.opspilot.serializers.model_vendor_serializer import ModelVendorSerializer, ModelVendorTestConnectionSerializer
+from apps.opspilot.serializers.ocr_serializer import OCRProviderSerializer
+from apps.opspilot.serializers.rerank_serializer import RerankProviderSerializer
 from apps.opspilot.viewsets.model_vendor_view import ModelVendorViewSet
 
 pytestmark = pytest.mark.django_db
@@ -150,27 +153,49 @@ class TestLLMSerializerMethods:
 
 
 class TestCustomProviderSerializer:
-    @staticmethod
-    def _ctx():
-        # TeamSerializer.__init__ 需要 request.user.group_list
-        request = SimpleNamespace(user=SimpleNamespace(group_list=[{"id": 1, "name": "Default"}]))
-        return {"request": request}
+    @pytest.fixture(autouse=True)
+    def setup_provider_context(self, mocker):
+        mocker.patch("apps.core.utils.serializers.get_permission_rules", return_value={})
+        request = SimpleNamespace(COOKIES={}, user=SimpleNamespace(group_list=[{"id": 1, "name": "Default"}]))
+        self.context = {"request": request}
 
     def test_vendor_name_type_来自map(self):
         ModelVendor.objects.create(id=7001, name="厂商A", vendor_type="anthropic", api_base="b", team=[1])
-        ser = CustomProviderSerializer(context=self._ctx())
+        ser = EmbedProviderSerializer(context=self.context)
         inst = SimpleNamespace(vendor_id=7001)
         assert ser.get_vendor_name(inst) == "厂商A"
         assert ser.get_vendor_type(inst) == "anthropic"
 
     def test_无vendor_id返回空(self):
-        ser = CustomProviderSerializer(context=self._ctx())
+        ser = EmbedProviderSerializer(context=self.context)
         inst = SimpleNamespace(vendor_id=None)
         assert ser.get_vendor_name(inst) == ""
         assert ser.get_vendor_type(inst) == ""
 
     def test_vendor_id不在map返回空(self):
-        ser = CustomProviderSerializer(context=self._ctx())
+        ser = EmbedProviderSerializer(context=self.context)
         inst = SimpleNamespace(vendor_id=8888888)
         assert ser.get_vendor_name(inst) == ""
         assert ser.get_vendor_type(inst) == ""
+
+    @pytest.mark.parametrize("serializer", [EmbedProviderSerializer, RerankProviderSerializer, OCRProviderSerializer])
+    @pytest.mark.parametrize("vendor_type", ["openai", "azure"])
+    def test_model_binding_and_partial_update(self, serializer, vendor_type):
+        vendor = ModelVendor.objects.create(name="vendor", vendor_type=vendor_type)
+        data = {"name": "model", "vendor": vendor.id, "team": [1], "is_build_in": True}
+        candidate = serializer(data=data, context=self.context)
+        if serializer is OCRProviderSerializer and vendor_type == "azure":
+            candidate.is_valid(raise_exception=True)
+            assert candidate.save().is_build_in is False
+        else:
+            assert not candidate.is_valid()
+            assert candidate.errors == {"model": ["非 Azure OCR 模型不能为空" if serializer is OCRProviderSerializer else "模型不能为空"]}
+        valid = serializer(data={**data, "model": "test"}, context=self.context)
+        valid.is_valid(raise_exception=True)
+        instance = valid.save()
+        update = serializer(instance, data={"enabled": False}, partial=True, context=self.context)
+        update.is_valid(raise_exception=True)
+        update.save()
+        assert update.data["vendor_type"] == vendor_type
+        assert update.data["model"] == "test"
+        assert update.data["enabled"] is False

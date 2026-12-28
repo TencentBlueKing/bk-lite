@@ -1,3 +1,5 @@
+import { probePalette, probeResultRates } from '../common/probe-metrics';
+import { dashboardMetrics, display, formulaMetric, higherIsBetter, metricGuide } from '../common/metric-config';
 import type { SimpleDashboardConfig } from '../common/simple-dashboard-core';
 
 // http_node_success_rate 不是 telegraf 上报的原始指标,而是 metrics.json 里按表达式实时计算的
@@ -18,18 +20,49 @@ const statusCodeBandCount = (lowerInclusive: number, upperExclusive?: number) =>
   return `${aboveLower} - ${statusCodeSamplesAbove(upperExclusive - 1)}`;
 };
 
-/** 网站拨测监控高对比鲜活色板 */
-const WEBSITE_PALETTE = {
-  emerald: '#10B981',   // 成功/健康 (探测成功率、2xx 节点)
-  blue: '#2563EB',      // 响应时间主色 (平均响应时间)
-  cyan: '#06B6D4',      // 3xx 节点
-  indigo: '#6366F1',    // 峰值响应时间
-  amber: '#F59E0B',     // 警告/不匹配 (4xx 节点、内容/状态码不匹配)
-  orange: '#F97316',    // 读体失败、失败占比
-  rose: '#EF4444',      // 严重失败 (5xx 节点、连接失败)
-  crimson: '#E11D48',   // 超时
-  ruby: '#991B1B'       // DNS 错误
-} as const;
+const resultRate = probeResultRates('http_response_result_code');
+
+const { metrics, field, series, chart } = dashboardMetrics([
+  formulaMetric('website_success_rate_avg', '探测成功率',
+    display('percent', probePalette.emerald, '网站探测节点平均成功率（Telegraf result_type=success，不等于 HTTP 2xx）。'),
+    SUCCESS_RATE_EXPR
+  ),
+  formulaMetric('website_failure_rate_avg', '失败占比',
+    display('percent', probePalette.orange, '网站探测节点平均失败占比。'),
+    `clamp_max(100 - ${SUCCESS_RATE_EXPR}, 100)`
+  ),
+  formulaMetric('website_response_time_avg', '平均响应时间',
+    display('s', probePalette.blue, '网站探测平均响应时间。'),
+    'avg by (instance_id) (http_response_response_time{__$labels__})'
+  ),
+  formulaMetric('website_response_time_max', '最大响应时间',
+    display('s', probePalette.indigo, '网站探测最大响应时间。'),
+    'max by (instance_id) (http_response_response_time{__$labels__})'
+  ),
+  resultRate(0, 'website_result_success_rate', '成功占比', probePalette.emerald),
+  resultRate(1, 'website_result_body_mismatch_rate', '响应内容不匹配占比', probePalette.amber),
+  resultRate(2, 'website_result_body_read_fail_rate', '响应体读取失败占比', probePalette.orange),
+  resultRate(3, 'website_result_conn_fail_rate', '连接失败占比', probePalette.rose),
+  resultRate(4, 'website_result_timeout_rate', '超时占比', probePalette.crimson),
+  resultRate(5, 'website_result_dns_fail_rate', 'DNS错误占比', probePalette.ruby),
+  resultRate(6, 'website_result_status_mismatch_rate', '响应状态码不匹配占比', probePalette.amber),
+  formulaMetric('website_status_code_2xx_count', '2xx 次数',
+    display('counts', probePalette.emerald, '所选时间范围内返回 2xx 的探测次数。'),
+    statusCodeBandCount(200, 300)
+  ),
+  formulaMetric('website_status_code_3xx_count', '3xx 次数',
+    display('counts', probePalette.cyan, '所选时间范围内返回 3xx 的探测次数。'),
+    statusCodeBandCount(300, 400)
+  ),
+  formulaMetric('website_status_code_4xx_count', '4xx 次数',
+    display('counts', probePalette.amber, '所选时间范围内返回 4xx 的探测次数。'),
+    statusCodeBandCount(400, 500)
+  ),
+  formulaMetric('website_status_code_5xx_count', '5xx 次数',
+    display('counts', probePalette.rose, '所选时间范围内返回 5xx 的探测次数。'),
+    statusCodeBandCount(500)
+  )
+]);
 
 export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   routeKey: 'website',
@@ -39,128 +72,7 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
   // Layer 0：任意 result_type 样本即表示采集在跑；不要求 success，避免失败时误报「无采集」。
   collectionStatusQuery: "count(http_response_result_type{instance_type='web', collect_type='web', __$labels__}) by (instance_id)",
   metaItems: ['Telegraf', 'web'],
-  metrics: [
-    {
-      name: 'website_success_rate_avg',
-      display_name: '探测成功率',
-      description: '网站探测节点平均成功率（Telegraf result_type=success，不等于 HTTP 2xx）。',
-      unit: 'percent',
-      query: SUCCESS_RATE_EXPR,
-      color: WEBSITE_PALETTE.emerald
-    },
-    {
-      name: 'website_failure_rate_avg',
-      display_name: '失败占比',
-      description: '网站探测节点平均失败占比。',
-      unit: 'percent',
-      query: `clamp_max(100 - ${SUCCESS_RATE_EXPR}, 100)`,
-      color: WEBSITE_PALETTE.orange
-    },
-    {
-      name: 'website_response_time_avg',
-      display_name: '平均响应时间',
-      description: '网站探测平均响应时间。',
-      unit: 's',
-      query: 'avg by (instance_id) (http_response_response_time{__$labels__})',
-      color: WEBSITE_PALETTE.blue
-    },
-    {
-      name: 'website_response_time_max',
-      display_name: '最大响应时间',
-      description: '网站探测最大响应时间。',
-      unit: 's',
-      query: 'max by (instance_id) (http_response_response_time{__$labels__})',
-      color: WEBSITE_PALETTE.indigo
-    },
-    {
-      name: 'website_result_success_rate',
-      display_name: '成功占比',
-      description: 'result_code=0 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 0) * 100',
-      color: WEBSITE_PALETTE.emerald
-    },
-    {
-      name: 'website_result_body_mismatch_rate',
-      display_name: '响应内容不匹配占比',
-      description: 'result_code=1 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 1) * 100',
-      color: WEBSITE_PALETTE.amber
-    },
-    {
-      name: 'website_result_body_read_fail_rate',
-      display_name: '响应体读取失败占比',
-      description: 'result_code=2 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 2) * 100',
-      color: WEBSITE_PALETTE.orange
-    },
-    {
-      name: 'website_result_conn_fail_rate',
-      display_name: '连接失败占比',
-      description: 'result_code=3 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 3) * 100',
-      color: WEBSITE_PALETTE.rose
-    },
-    {
-      name: 'website_result_timeout_rate',
-      display_name: '超时占比',
-      description: 'result_code=4 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 4) * 100',
-      color: WEBSITE_PALETTE.crimson
-    },
-    {
-      name: 'website_result_dns_fail_rate',
-      display_name: 'DNS错误占比',
-      description: 'result_code=5 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 5) * 100',
-      color: WEBSITE_PALETTE.ruby
-    },
-    {
-      name: 'website_result_status_mismatch_rate',
-      display_name: '响应状态码不匹配占比',
-      description: 'result_code=6 的探测占比。',
-      unit: 'percent',
-      query: 'avg(http_response_result_code{__$labels__} == bool 6) * 100',
-      color: WEBSITE_PALETTE.amber
-    },
-    {
-      name: 'website_status_code_2xx_count',
-      display_name: '2xx 次数',
-      description: '所选时间范围内返回 2xx 的探测次数。',
-      unit: 'counts',
-      query: statusCodeBandCount(200, 300),
-      color: WEBSITE_PALETTE.emerald
-    },
-    {
-      name: 'website_status_code_3xx_count',
-      display_name: '3xx 次数',
-      description: '所选时间范围内返回 3xx 的探测次数。',
-      unit: 'counts',
-      query: statusCodeBandCount(300, 400),
-      color: WEBSITE_PALETTE.cyan
-    },
-    {
-      name: 'website_status_code_4xx_count',
-      display_name: '4xx 次数',
-      description: '所选时间范围内返回 4xx 的探测次数。',
-      unit: 'counts',
-      query: statusCodeBandCount(400, 500),
-      color: WEBSITE_PALETTE.amber
-    },
-    {
-      name: 'website_status_code_5xx_count',
-      display_name: '5xx 次数',
-      description: '所选时间范围内返回 5xx 的探测次数。',
-      unit: 'counts',
-      query: statusCodeBandCount(500),
-      color: WEBSITE_PALETTE.rose
-    }
-  ],
+  metrics,
   // Layer0 + A 成功率 + B 响应时间；失败归因交给下方「探测结果分布 / 状态码分布」
   summaryCards: [
     {
@@ -176,43 +88,34 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
         }
       ],
       metric: 'website_success_rate_avg',
-      color: WEBSITE_PALETTE.emerald,
+      color: probePalette.emerald,
       icon: 'api',
-      compare: true,
-      compareFavorableDirection: 'up',
-      footer: [{ label: '失败占比', metric: 'website_failure_rate_avg', unit: 'percent' }]
+      ...higherIsBetter,
+      footer: [field('website_failure_rate_avg')]
     },
     {
       title: '平均响应时间',
-      guide: [{ label: '平均响应时间', detail: '优先观察平均响应是否持续升高，再对比峰值判断是整体变慢还是尖刺。' }],
+      guide: metricGuide('平均响应时间', '优先观察平均响应是否持续升高，再对比峰值判断是整体变慢还是尖刺。'),
       metric: 'website_response_time_avg',
-      color: WEBSITE_PALETTE.blue,
+      color: probePalette.blue,
       icon: 'clock',
       compare: true,
-      footer: [{ label: '峰值响应', metric: 'website_response_time_max', unit: 's' }]
+      footer: [field('website_response_time_max', '峰值响应')]
     }
   ],
   charts: [
-    {
-      title: '探测成功率趋势',
-      subtitle: '可用性变化',
-      metric: 'website_success_rate_avg',
-      guide: [
-        {
-          label: '成功率趋势',
-          detail: '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'
-        }
-      ],
-      series: [{ metric: 'website_success_rate_avg', label: '探测成功率', color: WEBSITE_PALETTE.emerald, unit: 'percent' }]
-    },
+    chart('探测成功率趋势', '可用性变化',
+      metricGuide('成功率趋势', '下跌时先看探测结果分布与响应时间；连接失败/超时/DNS 不会产生 HTTP 状态码。'),
+      series('website_success_rate_avg')
+    ),
     {
       title: '响应时间趋势',
       subtitle: '平均与峰值',
-      guide: [{ label: '响应时间趋势', detail: '对比平均值与峰值，优先识别整体变慢还是局部尖刺。' }],
+      guide: metricGuide('响应时间趋势', '对比平均值与峰值，优先识别整体变慢还是局部尖刺。'),
       metric: 'website_response_time_avg',
       series: [
-        { metric: 'website_response_time_avg', label: '平均响应', color: WEBSITE_PALETTE.blue, unit: 's' },
-        { metric: 'website_response_time_max', label: '峰值响应', color: WEBSITE_PALETTE.indigo, unit: 's' }
+        series('website_response_time_avg', '平均响应'),
+        series('website_response_time_max', '峰值响应')
       ]
     }
   ],
@@ -220,46 +123,36 @@ export const WEBSITE_DASHBOARD_CONFIG: SimpleDashboardConfig = {
     {
       title: '探测结果分布',
       subtitle: '按 result_code 失败归因',
-      guide: [
-        {
-          label: '探测结果分布',
-          detail: 'Telegraf http_response result_code 占比：成功、内容不匹配、读体失败、连接失败、超时、DNS错误、状态码不匹配。'
-        }
-      ],
+      guide: metricGuide('探测结果分布', 'Telegraf http_response result_code 占比：成功、内容不匹配、读体失败、连接失败、超时、DNS错误、状态码不匹配。'),
       centerMetric: 'website_result_success_rate',
       centerCaption: '成功占比',
       centerUnit: 'percent',
       emptyWhenAllZero: true,
       emptyDescription: '当前窗口无探测结果码样本',
       segments: [
-        { label: '成功', metric: 'website_result_success_rate', color: WEBSITE_PALETTE.emerald, unit: 'percent' },
-        { label: '内容不匹配', metric: 'website_result_body_mismatch_rate', color: WEBSITE_PALETTE.amber, unit: 'percent' },
-        { label: '读体失败', metric: 'website_result_body_read_fail_rate', color: WEBSITE_PALETTE.orange, unit: 'percent' },
-        { label: '连接失败', metric: 'website_result_conn_fail_rate', color: WEBSITE_PALETTE.rose, unit: 'percent' },
-        { label: '超时', metric: 'website_result_timeout_rate', color: WEBSITE_PALETTE.crimson, unit: 'percent' },
-        { label: 'DNS错误', metric: 'website_result_dns_fail_rate', color: WEBSITE_PALETTE.ruby, unit: 'percent' },
-        { label: '状态码不匹配', metric: 'website_result_status_mismatch_rate', color: WEBSITE_PALETTE.amber, unit: 'percent' }
+        { label: '成功', metric: 'website_result_success_rate', color: probePalette.emerald, unit: 'percent' },
+        { label: '内容不匹配', metric: 'website_result_body_mismatch_rate', color: probePalette.amber, unit: 'percent' },
+        { label: '读体失败', metric: 'website_result_body_read_fail_rate', color: probePalette.orange, unit: 'percent' },
+        { label: '连接失败', metric: 'website_result_conn_fail_rate', color: probePalette.rose, unit: 'percent' },
+        { label: '超时', metric: 'website_result_timeout_rate', color: probePalette.crimson, unit: 'percent' },
+        { label: 'DNS错误', metric: 'website_result_dns_fail_rate', color: probePalette.ruby, unit: 'percent' },
+        { label: '状态码不匹配', metric: 'website_result_status_mismatch_rate', color: probePalette.amber, unit: 'percent' }
       ]
     },
     {
       title: '状态码分布',
       subtitle: '所选时间范围内的探测次数',
-      guide: [
-        {
-          label: '状态码结构',
-          detail: '按所选时间范围统计拿到 HTTP 状态码的探测次数。优先看 4xx 与 5xx；全空表示这段时间没有 HTTP 状态码，失败可能发生在建连、TLS 或超时阶段。'
-        }
-      ],
+      guide: metricGuide('状态码结构', '按所选时间范围统计拿到 HTTP 状态码的探测次数。优先看 4xx 与 5xx；全空表示这段时间没有 HTTP 状态码，失败可能发生在建连、TLS 或超时阶段。'),
       centerMetric: 'website_status_code_2xx_count',
       centerCaption: '2xx 次数',
       centerUnit: 'counts',
       emptyWhenAllZero: true,
       emptyDescription: '当前窗口无 HTTP 状态码（失败可能发生在建连/TLS/超时阶段，或尚未采集到状态码）',
       segments: [
-        { label: '2xx', metric: 'website_status_code_2xx_count', color: WEBSITE_PALETTE.emerald, unit: 'counts' },
-        { label: '3xx', metric: 'website_status_code_3xx_count', color: WEBSITE_PALETTE.cyan, unit: 'counts' },
-        { label: '4xx', metric: 'website_status_code_4xx_count', color: WEBSITE_PALETTE.amber, unit: 'counts' },
-        { label: '5xx', metric: 'website_status_code_5xx_count', color: WEBSITE_PALETTE.rose, unit: 'counts' }
+        { label: '2xx', metric: 'website_status_code_2xx_count', color: probePalette.emerald, unit: 'counts' },
+        { label: '3xx', metric: 'website_status_code_3xx_count', color: probePalette.cyan, unit: 'counts' },
+        { label: '4xx', metric: 'website_status_code_4xx_count', color: probePalette.amber, unit: 'counts' },
+        { label: '5xx', metric: 'website_status_code_5xx_count', color: probePalette.rose, unit: 'counts' }
       ]
     }
   ],

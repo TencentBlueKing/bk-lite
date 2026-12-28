@@ -1,4 +1,5 @@
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -9,11 +10,5 @@ class SquidCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "inst_name": MiddlewareCollectMetrics.get_inst_name,
         "ip_addr": "ip_addr",
         "port": MiddlewareCollectMetrics.get_port,
-        "version": "version",
-        "install_path": "install_path",
-        "config_file_path": "config_file_path",
-        "cache_dir": "cache_dir",
-        "access_log": "access_log",
-        "error_log": "error_log",
-        "visible_hostname": "visible_hostname",
+        **direct_fields("version", "install_path", "config_file_path", "cache_dir", "access_log", "error_log", "visible_hostname"),
     }

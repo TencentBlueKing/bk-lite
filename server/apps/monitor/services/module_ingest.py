@@ -13,11 +13,13 @@ from typing import Any
 
 from django.db import transaction
 
-from apps.cmdb.constants.monitor_link import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.core.logger import monitor_logger as logger
+from apps.core.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
+from apps.core.utils.numeric import int_or_default
+from apps.module_link.instance_identity import expand_cmdb_id_lookup_candidates
+from apps.module_link.monitor_catalog import CMDB_MODEL_TO_MONITOR_OBJECT
 from apps.monitor.models import CollectConfig, MonitorInstance, MonitorInstanceOrganization, MonitorObject
 from apps.monitor.utils.dimension import normalize_instance_identity
-from apps.node_mgmt.services.module_push_contract import EVENT_LIFECYCLE, EVENT_UPSERT, LINK_CONFLICT, IngestResult
 from apps.rpc.node_mgmt import NodeMgmt
 
 HOST_OBJECT_NAME = "Host"
@@ -141,22 +143,12 @@ class MonitorModuleIngestService:
         source_module = str(params.get("source_module") or "")
         credential = cls._extract_credential(raw) if source_module == "cmdb" else None
         allow_cred = bool(params.get("allow_credential_create"))
-        create_enabled = CMDB_CREDENTIAL_CREATE_ENABLED or allow_cred
-        # 公开资产页的关联只落到启用中的实例。未启用实例上的 node_id / cmdb_id 不能抢先命中。
-        if source_module == "cmdb" and not (create_enabled and credential):
-            return cls._link_active_cmdb_instance(
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                cmdb_aliases=cmdb_aliases,
-                operator=operator,
-                allowed_org_ids=allowed,
-                allow_credential_create=allow_cred,
-                actor_context=actor_context,
-            )
-
-        by_node = cls._find_by_node_id(node_id) if node_id else None
-        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases) if cmdb_id else None
+        credential_create = source_module == "cmdb" and (CMDB_CREDENTIAL_CREATE_ENABLED or allow_cred) and bool(credential)
+        # 仅关联时三个查找步骤都要排除未启用实例，避免抢占有效的主机或资产匹配。
+        active_link = source_module == "cmdb" and not credential_create
+        lookup_scope = {"active_only": True} if active_link else {}
+        by_node = cls._find_by_node_id(node_id, **lookup_scope) if node_id else None
+        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases, **lookup_scope) if cmdb_id else None
 
         if by_node and by_cmdb and by_node.id != by_cmdb.id:
             logger.warning(
@@ -166,17 +158,11 @@ class MonitorModuleIngestService:
                 by_node.id,
                 by_cmdb.id,
             )
-            return IngestResult(
-                id=by_node.id,
-                conflict=LINK_CONFLICT,
-                created=False,
-                updated=False,
-                claimed=False,
-            ).as_dict()
+            return IngestResult(id=by_node.id, conflict=LINK_CONFLICT).as_dict()
 
         existing = by_node or by_cmdb
         if not existing:
-            by_identity = cls._find_by_type_identity(raw)
+            by_identity = cls._find_by_type_identity(raw, **lookup_scope)
             if by_identity:
                 bound_node_id = cls._normalize_optional_str(by_identity.node_id)
                 if node_id and bound_node_id and bound_node_id != node_id:
@@ -186,23 +172,19 @@ class MonitorModuleIngestService:
                         node_id,
                         by_identity.id,
                     )
-                    return IngestResult(
-                        id=by_identity.id,
-                        conflict=LINK_CONFLICT,
-                        created=False,
-                        updated=False,
-                        claimed=False,
-                    ).as_dict()
+                    return IngestResult(id=by_identity.id, conflict=LINK_CONFLICT).as_dict()
                 existing = by_identity
 
         if existing:
+            if active_link:
+                return cls._link_active_cmdb_instance(
+                    existing, node_id=node_id, cmdb_id=cmdb_id, cmdb_aliases=cmdb_aliases, operator=operator
+                )
             model_id = cls._resolve_cmdb_model_id(raw) if source_module == "cmdb" else ""
             has_collect = CollectConfig.objects.filter(monitor_instance_id=existing.id).exists()
             # 已按 cmdb_id/node_id 命中的空壳：扫描带凭据推送仍须补采集，不能只 update。
-            needs_cmdb_collect = (
-                source_module == "cmdb" and create_enabled and bool(credential) and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS and not has_collect
-            )
-            if needs_cmdb_collect:
+            adapted = credential_create and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS
+            if adapted and not has_collect:
                 instance = cls._create_adapted_instance(
                     raw=raw,
                     node_id=node_id,
@@ -216,15 +198,7 @@ class MonitorModuleIngestService:
                 return IngestResult(id=instance.id, updated=True).as_dict()
 
             # 仅扫描带凭据路径：cmdb_id 已关联且已有采集 → 幂等跳过（不影响 node_mgmt / 无凭据 push）。
-            if (
-                source_module == "cmdb"
-                and create_enabled
-                and bool(credential)
-                and model_id in CMDB_CREATE_ADAPTED_MODEL_IDS
-                and by_cmdb is not None
-                and existing.id == by_cmdb.id
-                and has_collect
-            ):
+            if adapted and by_cmdb is not None and existing.id == by_cmdb.id and has_collect:
                 return IngestResult(id=existing.id, skipped=True).as_dict()
 
             host_configs = list(
@@ -274,80 +248,27 @@ class MonitorModuleIngestService:
             return IngestResult(id=updated.id, updated=True).as_dict()
 
         return cls._create_for_source(
-            source_module=str(params.get("source_module") or ""),
+            source_module=source_module,
             raw=raw,
             node_id=node_id,
             cmdb_id=cmdb_id,
             operator=operator,
             allowed_org_ids=allowed,
-            allow_credential_create=bool(params.get("allow_credential_create")),
+            allow_credential_create=allow_cred,
             actor_context=actor_context,
         )
 
     @classmethod
     def _link_active_cmdb_instance(
         cls,
+        target: MonitorInstance,
         *,
-        raw: dict[str, Any],
         node_id: str | None,
         cmdb_id: str | None,
         cmdb_aliases: list[str],
         operator: str,
-        allowed_org_ids: list[int],
-        allow_credential_create: bool,
-        actor_context: dict[str, Any] | None,
     ) -> dict[str, Any]:
         """CMDB 无凭据关联只写入启用中的实例，并让出未启用实例上的同一 cmdb_id。"""
-        by_node = cls._find_by_node_id(node_id, active_only=True) if node_id else None
-        by_cmdb = cls._find_by_cmdb_id(cmdb_id, aliases=cmdb_aliases, active_only=True) if cmdb_id else None
-        if by_node and by_cmdb and by_node.id != by_cmdb.id:
-            logger.warning(
-                "[MonitorModuleIngest] link_conflict node_id=%s cmdb_id=%s by_node=%s by_cmdb=%s",
-                node_id,
-                cmdb_id,
-                by_node.id,
-                by_cmdb.id,
-            )
-            return IngestResult(
-                id=by_node.id,
-                conflict=LINK_CONFLICT,
-                created=False,
-                updated=False,
-                claimed=False,
-            ).as_dict()
-
-        target = by_node or by_cmdb
-        if target is None:
-            by_identity = cls._find_by_type_identity(raw, active_only=True)
-            if by_identity is not None:
-                bound_node_id = cls._normalize_optional_str(by_identity.node_id)
-                if node_id and bound_node_id and bound_node_id != node_id:
-                    logger.warning(
-                        "[MonitorModuleIngest] link_conflict identity existing_node_id=%s incoming_node_id=%s instance_id=%s",
-                        bound_node_id,
-                        node_id,
-                        by_identity.id,
-                    )
-                    return IngestResult(
-                        id=by_identity.id,
-                        conflict=LINK_CONFLICT,
-                        created=False,
-                        updated=False,
-                        claimed=False,
-                    ).as_dict()
-                target = by_identity
-        if target is None:
-            return cls._create_for_source(
-                source_module="cmdb",
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                operator=operator,
-                allowed_org_ids=allowed_org_ids,
-                allow_credential_create=allow_credential_create,
-                actor_context=actor_context,
-            )
-
         claim_node_id = node_id
         if node_id and MonitorInstance.objects.filter(node_id=node_id).exclude(pk=target.pk).exists():
             claim_node_id = None
@@ -364,8 +285,6 @@ class MonitorModuleIngestService:
 
     @classmethod
     def _release_inactive_cmdb_id(cls, cmdb_id: str | None, *, aliases: list[str] | None, keep_id: str) -> None:
-        from apps.cmdb.services.instance_identity import expand_cmdb_id_lookup_candidates
-
         candidates = expand_cmdb_id_lookup_candidates(cmdb_id, aliases)
         if not candidates:
             return
@@ -659,18 +578,7 @@ class MonitorModuleIngestService:
     ) -> MonitorInstance:
         """CMDB 带凭据创建：按插件名套用接入页同一条创建函数。失败禁止建空壳。"""
         plugin = cls._require_adapted_plugin(model_id)
-        if model_id == "host":
-            return cls._create_remote_host_instance(
-                raw=raw,
-                node_id=node_id,
-                cmdb_id=cmdb_id,
-                credential=credential,
-                operator=operator,
-                allowed_org_ids=allowed_org_ids,
-                plugin=plugin,
-                actor_context=actor_context,
-            )
-
+        is_host = model_id == "host"
         spec = cls._adapted_collect_spec(model_id)
         ip = cls._extract_ip(raw)
         if not ip:
@@ -695,24 +603,29 @@ class MonitorModuleIngestService:
         instance = cls._find_by_pk(storage_key)
         # 已有空壳（无采集配置）必须补走接入页；否则只会补链路字段，名称/采集都会缺。
         if instance is None or not CollectConfig.objects.filter(monitor_instance_id=instance.id).exists():
+            # 主机接入先校验远程配置，其他插件先解析实例和组织。保留两条路径的首个报错。
+            if is_host:
+                config = spec["build_config"](ip=ip, raw=raw, credential=credential)
             instance_row: dict[str, Any] = {
                 "instance_id": raw_instance_id,
                 "instance_name": cls._extract_name(raw, ip=ip),
                 "node_ids": [collector_node_id],
                 "group_ids": cls._normalize_org_ids(raw, allowed_org_ids),
                 "instance_type": spec["instance_type"],
+                **({"host": ip} if is_host else {}),
                 "ip": ip,
                 "cloud_region_id": cloud,
             }
-            # 与 Host Remote 同因：插件 fact 常绑 host/server，只传 ip 会报「必需实例事实缺失」。
-            cls._fill_instance_fact_ip_fields(instance_row, plugin=plugin, ip=ip)
+            if not is_host:
+                cls._fill_instance_fact_ip_fields(instance_row, plugin=plugin, ip=ip)
+                config = spec["build_config"](ip=ip, raw=raw, credential=credential)
             InstanceConfigService.create_monitor_instance_by_node_mgmt(
                 {
                     "monitor_object_id": monitor_object.id,
                     "collector": plugin.collector or HOST_AGENT_COLLECTOR,
                     "collect_type": plugin.collect_type or spec["collect_type"],
                     "monitor_plugin_id": plugin.id,
-                    "configs": [spec["build_config"](ip=ip, raw=raw, credential=credential)],
+                    "configs": [config],
                     "instances": [instance_row],
                 },
                 actor_context,
@@ -725,6 +638,11 @@ class MonitorModuleIngestService:
         if desired_name and instance.name != desired_name:
             instance.name = desired_name
             update_fields.append("name")
+        if is_host:
+            linked = node_id or cls._best_effort_auto_link_node(monitor_id=instance.id, ip=ip, cloud=cloud)
+            if linked and instance.node_id != linked:
+                instance.node_id = linked
+                update_fields.append("node_id")
         if cmdb_id and instance.cmdb_id != cmdb_id:
             instance.cmdb_id = cmdb_id
             update_fields.append("cmdb_id")
@@ -736,8 +654,9 @@ class MonitorModuleIngestService:
             update_fields.append("cloud_region_id")
         if update_fields:
             instance.save(update_fields=update_fields + ["updated_at"])
-        org_ids = cls._normalize_org_ids(raw, allowed_org_ids)
-        cls._bind_organizations(instance, org_ids, operator=operator)
+        if not is_host:
+            org_ids = cls._normalize_org_ids(raw, allowed_org_ids)
+            cls._bind_organizations(instance, org_ids, operator=operator)
         return instance
 
     @classmethod
@@ -770,6 +689,13 @@ class MonitorModuleIngestService:
 
     @classmethod
     def _adapted_collect_spec(cls, model_id: str) -> dict[str, Any]:
+        if model_id == "host":
+            return {
+                "collect_type": HOST_REMOTE_COLLECT_TYPE,
+                "instance_type": "os",
+                "build_config": cls._build_remote_host_config,
+                "instance_id": lambda *, cloud, ip, raw: f"{cloud}_os_{ip}",
+            }
         if model_id in {"switch", "router", "firewall", "loadbalance"}:
             return {
                 "collect_type": "snmp",
@@ -889,92 +815,6 @@ class MonitorModuleIngestService:
                 return int(default)
             except (TypeError, ValueError):
                 return 0
-
-    @classmethod
-    def _create_remote_host_instance(
-        cls,
-        *,
-        raw: dict[str, Any],
-        node_id: str | None,
-        cmdb_id: str | None,
-        credential: dict[str, Any],
-        operator: str,
-        allowed_org_ids: list[int],
-        plugin,
-        actor_context: dict[str, Any] | None = None,
-    ) -> MonitorInstance:
-        """CMDB 带凭据创建：走 Host Remote 远程采集模板。套用失败则整次失败。"""
-        ip = cls._extract_ip(raw)
-        if not ip:
-            raise ValueError("remote collect requires raw.ip")
-
-        collector_node_id, cloud = cls._pick_container_node(raw, allowed_org_ids)
-        if not collector_node_id:
-            raise ValueError("no container collector node available for remote collect")
-        if cloud is None:
-            cloud = 1
-
-        from apps.monitor.services.node_mgmt import InstanceConfigService
-
-        monitor_object = cls._resolve_monitor_object(raw)
-        raw_instance_id = f"{cloud}_os_{ip}"
-        storage_key = cls._storage_key_after_onboarding(
-            model_id="host",
-            raw_instance_id=raw_instance_id,
-            cloud=cloud,
-            ip=ip,
-        )
-        instance = cls._find_by_pk(storage_key)
-        if instance is None or not CollectConfig.objects.filter(monitor_instance_id=instance.id).exists():
-            InstanceConfigService.create_monitor_instance_by_node_mgmt(
-                {
-                    "monitor_object_id": monitor_object.id,
-                    "collector": plugin.collector or HOST_AGENT_COLLECTOR,
-                    "collect_type": plugin.collect_type or HOST_REMOTE_COLLECT_TYPE,
-                    "monitor_plugin_id": plugin.id,
-                    "configs": [cls._build_remote_host_config(ip=ip, raw=raw, credential=credential)],
-                    "instances": [
-                        {
-                            "instance_id": raw_instance_id,
-                            "instance_name": cls._extract_name(raw, ip=ip),
-                            "node_ids": [collector_node_id],
-                            "group_ids": cls._normalize_org_ids(raw, allowed_org_ids),
-                            "instance_type": "os",
-                            # Host Remote 插件 fact binding 读 host；接入页其它路径也认 ip。
-                            "host": ip,
-                            "ip": ip,
-                            "cloud_region_id": cloud,
-                        }
-                    ],
-                },
-                actor_context,
-            )
-            instance = cls._find_by_pk(storage_key)
-        if instance is None:
-            raise ValueError("remote onboarding did not create instance")
-        update_fields: list[str] = []
-        desired_name = cls._extract_name(raw, ip=ip)
-        if desired_name and instance.name != desired_name:
-            instance.name = desired_name
-            update_fields.append("name")
-        linked = node_id
-        if not linked:
-            linked = cls._best_effort_auto_link_node(monitor_id=instance.id, ip=ip, cloud=cloud)
-        if linked and instance.node_id != linked:
-            instance.node_id = linked
-            update_fields.append("node_id")
-        if cmdb_id and instance.cmdb_id != cmdb_id:
-            instance.cmdb_id = cmdb_id
-            update_fields.append("cmdb_id")
-        if ip and instance.ip != ip:
-            instance.ip = ip
-            update_fields.append("ip")
-        if cloud is not None and instance.cloud_region_id != cloud:
-            instance.cloud_region_id = cloud
-            update_fields.append("cloud_region_id")
-        if update_fields:
-            instance.save(update_fields=update_fields + ["updated_at"])
-        return instance
 
     @staticmethod
     def _fill_instance_fact_ip_fields(
@@ -1198,8 +1038,6 @@ class MonitorModuleIngestService:
         aliases: list[str] | None = None,
         active_only: bool = False,
     ) -> MonitorInstance | None:
-        from apps.cmdb.services.instance_identity import expand_cmdb_id_lookup_candidates
-
         candidates = expand_cmdb_id_lookup_candidates(cmdb_id, aliases)
         if not candidates:
             return None
@@ -1358,10 +1196,7 @@ class MonitorModuleIngestService:
             return None, None
         cloud_part, ip_part = decoded.split(":", 1)
         ip_part = ip_part.strip()
-        try:
-            encoded_cloud = int(cloud_part)
-        except (TypeError, ValueError):
-            encoded_cloud = None
+        encoded_cloud = int_or_default(cloud_part)
         return encoded_cloud, ip_part or None
 
     @classmethod
@@ -1397,10 +1232,7 @@ class MonitorModuleIngestService:
         value = raw.get("cloud_region_id") if "cloud_region_id" in raw else raw.get("cloud")
         if value in (None, ""):
             return None
-        try:
-            return int(value)
-        except (TypeError, ValueError):
-            return None
+        return int_or_default(value)
 
     @classmethod
     def _extract_name(cls, raw: dict[str, Any], *, ip: str | None) -> str:

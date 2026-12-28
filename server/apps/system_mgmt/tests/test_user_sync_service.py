@@ -90,6 +90,32 @@ def test_user_sync_source_model_keeps_provider_business_params_in_business_confi
 
 
 @pytest.mark.django_db
+def test_reconcile_deletes_stale_users_instead_of_disabling_them(password_init_source_factory):
+    source = password_init_source_factory()
+    current, stale, local = [
+        User.objects.create(
+            username=name,
+            display_name=name,
+            email=f"{name}@example.com",
+            domain="domain.com",
+            sync_source=bound_source,
+        )
+        for name, bound_source in (("current-user", source), ("missing-user", source), ("local-user", None))
+    ]
+
+    result = user_sync_service_module._reconcile_synced_directory(
+        source=source,
+        synced_usernames=[current.username],
+        active_group_ids=[],
+        root_group_id=10,
+    )
+
+    assert result["deleted_user_count"] == 1
+    assert not User.objects.filter(pk=stale.pk).exists()
+    assert User.objects.filter(pk__in=[current.pk, local.pk]).count() == 2
+
+
+@pytest.mark.django_db
 def test_execute_user_sync_persists_directory_summary_before_sync_stages(ready_integration_instance):
     source = UserSyncSource.objects.create(
         name="directory-summary-during-sync",

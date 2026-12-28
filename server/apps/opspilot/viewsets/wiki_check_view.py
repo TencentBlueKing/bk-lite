@@ -6,6 +6,7 @@ from rest_framework.exceptions import MethodNotAllowed
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import CheckItem, WikiDecisionRule
 from apps.opspilot.serializers.wiki_serializers import CheckItemSerializer
 from apps.opspilot.services.wiki.check_service import close_incomplete_open_decision, decide_check
@@ -26,10 +27,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
 
     @staticmethod
     def _semantic_action_error():
-        return JsonResponse(
-            {"result": False, "message": "通用审批接口已停用，请使用 decide 接口"},
-            status=410,
-        )
+        return json_failure("通用审批接口已停用，请使用 decide 接口", status=410)
 
     ordering = ("-id",)
 
@@ -82,14 +80,14 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             page, page_size = 1, 20
         total = queryset.count()
         page_items = queryset[(page - 1) * page_size : (page - 1) * page_size + page_size]
-        return JsonResponse({"result": True, "data": {"count": total, "items": self.get_serializer(page_items, many=True).data}})
+        return json_success({"count": total, "items": self.get_serializer(page_items, many=True).data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
         check = self.get_object()
         if close_incomplete_open_decision(check):
             check.refresh_from_db()
-        return JsonResponse({"result": True, "data": self.get_serializer(check).data})
+        return json_success(self.get_serializer(check).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -149,7 +147,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             else:
                 parsed = parse_datetime(value)
                 if parsed is None:
-                    return None, JsonResponse({"result": False, "message": "due_at 必须为 ISO 8601 时间字符串"}, status=400)
+                    return None, json_failure("due_at 必须为 ISO 8601 时间字符串", status=400)
                 fields["due_at"] = parsed
         if raw_action is not None:
             fields["action_type"] = str(raw_action).strip()
@@ -164,7 +162,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
         if error:
             return error
         if not fields:
-            return JsonResponse({"result": False, "message": "请至少提供 assignee / due_at / action_type 之一"}, status=400)
+            return json_failure("请至少提供 assignee / due_at / action_type 之一", status=400)
         for name, value in fields.items():
             setattr(check, name, value)
         check.save(update_fields=list(fields.keys()) + ["updated_at"])
@@ -174,7 +172,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"分配检查项(检查#{check.id}): {', '.join(f'{k}={v!r}' for k, v in fields.items())}",
         )
-        return JsonResponse({"result": True, "data": self.get_serializer(check).data})
+        return json_success(self.get_serializer(check).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True, url_path="decide")
@@ -183,19 +181,13 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
         check = self.get_object()
         action_value = (request.data.get("action") or "").strip()
         if not action_value:
-            return JsonResponse(
-                {"result": False, "message": "action 不能为空"},
-                status=400,
-            )
+            return json_failure("action 不能为空", status=400)
         body = request.data.get("body") or ""
         material = None
         material_id = request.data.get("material_id")
         if material_id not in (None, ""):
             if type(material_id) is not int or material_id <= 0:
-                return JsonResponse(
-                    {"result": False, "message": "material_id 必须为正整数"},
-                    status=400,
-                )
+                return json_failure("material_id 必须为正整数", status=400)
             from apps.opspilot.models import Material
 
             material = Material.objects.filter(
@@ -203,13 +195,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
                 knowledge_base=check.knowledge_base,
             ).first()
             if not material:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "message": f"material_id={material_id} 不存在或不属于同一知识库",
-                    },
-                    status=400,
-                )
+                return json_failure(f"material_id={material_id} 不存在或不属于同一知识库", status=400)
         try:
             rule = decide_check(
                 check,
@@ -230,7 +216,7 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
                 status=exc.status_code,
             )
         except ValueError as exc:
-            return JsonResponse({"result": False, "message": str(exc)}, status=400)
+            return json_failure(str(exc), status=400)
         check.refresh_from_db()
         if check.status == "auto_resolved":
             log_operation(
@@ -253,13 +239,10 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"决策检查项(检查#{check.id}): action={action_value}, 规则={getattr(rule, 'id', None)}",
         )
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "check": self.get_serializer(check).data,
-                    "rule_id": getattr(rule, "id", None),
-                },
+                "check": self.get_serializer(check).data,
+                "rule_id": getattr(rule, "id", None),
             }
         )
 
@@ -274,25 +257,16 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             try:
                 rule_id = int(raw_rule_id)
             except (TypeError, ValueError):
-                return JsonResponse(
-                    {"result": False, "message": "rule_id 必须为整数"},
-                    status=400,
-                )
+                return json_failure("rule_id 必须为整数", status=400)
             rule = rules.filter(id=rule_id).first()
         else:
             rule = rules.filter(source_check=check).first()
             if rule is None and check.decision_key:
                 rule = rules.filter(decision_key=check.decision_key).first()
         if rule is None:
-            return JsonResponse(
-                {"result": False, "message": "未找到该处理记录关联的决策规则"},
-                status=400,
-            )
+            return json_failure("未找到该处理记录关联的决策规则", status=400)
         if rule.source_check_id != check.id and (not check.decision_key or rule.decision_key != check.decision_key):
-            return JsonResponse(
-                {"result": False, "message": "规则不属于该处理记录"},
-                status=400,
-            )
+            return json_failure("规则不属于该处理记录", status=400)
         revoke_decision_rule(
             rule,
             reason=(request.data.get("reason") or "").strip(),
@@ -305,13 +279,10 @@ class WikiCheckItemViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"撤销 Wiki 决策规则(规则#{rule.id}, 检查#{check.id})",
         )
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "check": self.get_serializer(check).data,
-                    "rule_id": rule.id,
-                },
+                "check": self.get_serializer(check).data,
+                "rule_id": rule.id,
             }
         )
 

@@ -18,6 +18,7 @@ import {
   mergeDetectedFieldsWithSchema,
   createDefaultDisplayColumn as createDefaultColumn,
 } from '../utils/columnProbing';
+
 export type FilterFieldRow = TableFilterFieldConfig & { id: string };
 
 interface UseTableConfigProps {
@@ -38,11 +39,50 @@ interface UseTableConfigProps {
   filterDefinitions?: UnifiedFilterDefinition[];
   builtinNamespaceId?: number;
   t: (key: string) => string;
+  markConfigEdit?: MarkConfigEdit;
 }
 
-interface FilterFieldOption {
+export interface FilterFieldOption {
   label: string;
   value: string;
+}
+
+export interface TableSettingsSectionActions {
+  onAddFilterField: (index: number) => void;
+  onDeleteFilterField: (id: string) => void;
+  onFilterFieldChange: (
+    id: string,
+    fieldName: keyof TableFilterFieldConfig,
+    value: string,
+    options: FilterFieldOption[],
+  ) => void;
+  onAddDisplayColumn: (index: number) => void;
+  onDeleteDisplayColumn: (id: string) => void;
+  onDisplayColumnChange: (
+    id: string,
+    fieldName: keyof TableColumnConfigItem,
+    value: TableColumnConfigItem[keyof TableColumnConfigItem],
+  ) => void;
+  onDisplayColumnStyleChange: (
+    id: string,
+    style: Pick<
+      TableColumnConfigItem,
+      'cellType' | 'valueMappings' | 'cellThresholdColors'
+    >,
+  ) => void;
+  onDisplayColumnKeyBlur: (id: string) => void;
+  onDisplayColumnDragEnd: (targetTableData: DisplayColumnRow[]) => void;
+  onReProbeColumns: () => void;
+  onAddNewFilterField: () => void;
+  onAddNewDisplayColumn: (columnType: 'data') => void;
+}
+
+type MarkConfigEdit = <Args extends unknown[]>(
+  handler: (...args: Args) => void,
+) => (...args: Args) => void;
+
+function orderedColumns(rows: DisplayColumnRow[]) {
+  return rows.map((column, order) => ({ ...column, order }));
 }
 
 export function useTableConfig({
@@ -57,6 +97,7 @@ export function useTableConfig({
   filterDefinitions,
   builtinNamespaceId,
   t,
+  markConfigEdit = (handler) => handler,
 }: UseTableConfigProps) {
   const isTableLikeChartType =
     chartType === 'table' || chartType === 'eventTable';
@@ -69,195 +110,21 @@ export function useTableConfig({
   const [paramsChangedAfterProbe, setParamsChangedAfterProbe] = useState(false);
   const [displayColumnsError, setDisplayColumnsError] = useState('');
 
-  const createDefaultFilterField = useCallback(
-    (): FilterFieldRow => ({
-      id: `filter_${Date.now()}`,
-      key: '',
-      label: '',
-      inputType: 'keyword',
-    }),
-    [],
-  );
+  const createDefaultFilterField = (): FilterFieldRow => ({
+    id: `filter_${Date.now()}`,
+    key: '',
+    label: '',
+    inputType: 'keyword',
+  });
 
-  const createDefaultDisplayColumn = useCallback(
-    (): DisplayColumnRow => createDefaultColumn(displayColumns.length),
-    [displayColumns.length],
-  );
-
-  const handleAddFilterField = useCallback(
-    (index: number) => {
-      const newField = createDefaultFilterField();
-      const newFields = [...filterFields];
-      newFields.splice(index + 1, 0, newField);
-      setFilterFields(newFields);
-    },
-    [filterFields, createDefaultFilterField],
-  );
-
-  const handleDeleteFilterField = useCallback(
-    (id: string) => {
-      setFilterFields((prev) => prev.filter((f) => f.id !== id));
-    },
-    [],
-  );
-
-  const handleFilterFieldChange = useCallback(
-    (
-      id: string,
-      fieldName: keyof TableFilterFieldConfig,
-      value: string,
-      filterFieldOptions: FilterFieldOption[],
-    ) => {
-      setFilterFields((prev) =>
-        prev.map((f) => {
-          if (f.id !== id) return f;
-          if (fieldName === 'key') {
-            const selectedField = filterFieldOptions.find(
-              (option) => option.value === value,
-            );
-            return {
-              ...f,
-              key: value,
-              label: selectedField?.label || value,
-            };
-          }
-          return { ...f, [fieldName]: value };
-        }),
-      );
-    },
-    [],
-  );
-
-  const handleAddDisplayColumn = useCallback(
-    (index: number) => {
-      const newColumn = createDefaultDisplayColumn();
-      setDisplayColumns((prev) => {
-        const nextColumns = [...prev];
-        nextColumns.splice(index + 1, 0, newColumn);
-        return nextColumns.map((col, idx) => ({ ...col, order: idx }));
-      });
-    },
-    [createDefaultDisplayColumn],
-  );
-
-  const handleDeleteDisplayColumn = useCallback((id: string) => {
-    setDisplayColumns((prev) => {
-      const nextColumns = prev.filter((col) => col.id !== id);
-      return nextColumns.map((col, idx) => ({ ...col, order: idx }));
-    });
-  }, []);
-
-  const getDisplayColumnTitle = useCallback(
-    (key: string) => {
-      const normalizedKey = key.trim();
-      if (!normalizedKey) return '';
-
-      const matchedField =
-        availableFields.find((field) => field.key === normalizedKey) ||
-        detectedDisplayColumns.find((column) => column.key === normalizedKey);
-
-      const matchedTitle = (matchedField?.title || '').trim();
-      return matchedTitle || normalizedKey;
-    },
-    [availableFields, detectedDisplayColumns],
-  );
-
-  const handleDisplayColumnChange = useCallback(
-    (
-      id: string,
-      fieldName: keyof TableColumnConfigItem,
-      value: TableColumnConfigItem[keyof TableColumnConfigItem],
-    ) => {
-      setDisplayColumns((prev) =>
-        prev.map((col) => {
-          if (col.id !== id) return col;
-          if (fieldName === 'key' && typeof value === 'string') {
-            const nextKey = value;
-            const currentTitle = (col.title || '').trim();
-            const currentKey = (col.key || '').trim();
-            const shouldSyncTitle = !currentTitle || currentTitle === currentKey;
-            const keyChanged = nextKey.trim() !== currentKey;
-            const next: DisplayColumnRow = {
-              ...col,
-              key: nextKey,
-              title: shouldSyncTitle
-                ? getDisplayColumnTitle(nextKey)
-                : col.title,
-            };
-
-            if (keyChanged) {
-              delete next.cellType;
-              delete next.valueMappings;
-              delete next.cellThresholdColors;
-            }
-
-            return next;
-          }
-          if (value === undefined) {
-            const next = { ...col };
-            delete next[fieldName];
-            return next;
-          }
-          return { ...col, [fieldName]: value };
-        }),
-      );
-    },
-    [getDisplayColumnTitle],
-  );
-
-  const handleDisplayColumnStyleChange = useCallback(
-    (
-      id: string,
-      style: Pick<
-        TableColumnConfigItem,
-        'cellType' | 'valueMappings' | 'cellThresholdColors'
-      >,
-    ) => {
-      setDisplayColumns((prev) =>
-        prev.map((col) => {
-          if (col.id !== id) return col;
-          const next: DisplayColumnRow = { ...col };
-          delete next.cellType;
-          delete next.valueMappings;
-          delete next.cellThresholdColors;
-          if (style.cellType) {
-            next.cellType = style.cellType;
-          }
-          if (style.valueMappings?.length) {
-            next.valueMappings = style.valueMappings;
-          }
-          if (style.cellThresholdColors?.length) {
-            next.cellThresholdColors = style.cellThresholdColors;
-          }
-          return next;
-        }),
-      );
-    },
-    [],
-  );
-
-  const handleDisplayColumnKeyBlur = useCallback((id: string) => {
-    setDisplayColumns((prev) =>
-      prev.map((col) => {
-        if (col.id !== id) return col;
-        const keyValue = (col.key || '').trim();
-        const titleValue = (col.title || '').trim();
-        if (!keyValue || titleValue) return col;
-        return { ...col, title: getDisplayColumnTitle(keyValue) };
-      }),
-    );
-  }, [getDisplayColumnTitle]);
-
-  const handleDisplayColumnDragEnd = useCallback(
-    (targetTableData: DisplayColumnRow[]) => {
-      const nextColumns = (targetTableData || []).map((item, idx) => ({
-        ...item,
-        order: idx,
-      }));
-      setDisplayColumns(nextColumns);
-    },
-    [],
-  );
+  const getDisplayColumnTitle = (key: string) => {
+    const normalizedKey = key.trim();
+    if (!normalizedKey) return '';
+    const field =
+      availableFields.find((item) => item.key === normalizedKey) ||
+      detectedDisplayColumns.find((column) => column.key === normalizedKey);
+    return (field?.title || '').trim() || normalizedKey;
+  };
 
   const buildProbeParams = useCallback(
     (
@@ -406,7 +273,127 @@ export function useTableConfig({
     setDisplayColumnsError('');
   }, []);
 
+  const updateColumn = (
+    id: string,
+    edit: (column: DisplayColumnRow) => DisplayColumnRow,
+  ) => {
+    setDisplayColumns((rows) => rows.map((row) => row.id === id ? edit(row) : row));
+  };
+
+  const sectionActions: TableSettingsSectionActions = {
+    onAddFilterField: markConfigEdit((index) => {
+      const newField = createDefaultFilterField();
+      const newFields = [...filterFields];
+      newFields.splice(index + 1, 0, newField);
+      setFilterFields(newFields);
+    }),
+    onDeleteFilterField: markConfigEdit((id) => {
+      setFilterFields((prev) => prev.filter((f) => f.id !== id));
+    }),
+    onFilterFieldChange: markConfigEdit((id, fieldName, value, filterFieldOptions) => {
+      setFilterFields((prev) =>
+        prev.map((f) => {
+          if (f.id !== id) return f;
+          if (fieldName === 'key') {
+            const selectedField = filterFieldOptions.find(
+              (option) => option.value === value,
+            );
+            return {
+              ...f,
+              key: value,
+              label: selectedField?.label || value,
+            };
+          }
+          return { ...f, [fieldName]: value };
+        }),
+      );
+    }),
+    onAddDisplayColumn: markConfigEdit((index) => {
+      const newColumn = createDefaultColumn(displayColumns.length);
+      setDisplayColumns((prev) => {
+        const nextColumns = [...prev];
+        nextColumns.splice(index + 1, 0, newColumn);
+        return orderedColumns(nextColumns);
+      });
+    }),
+    onDeleteDisplayColumn: markConfigEdit((id) => {
+      setDisplayColumns((prev) => {
+        const nextColumns = prev.filter((col) => col.id !== id);
+        return orderedColumns(nextColumns);
+      });
+    }),
+    onDisplayColumnChange: markConfigEdit((id, fieldName, value) => {
+      updateColumn(id, (col) => {
+        if (fieldName === 'key' && typeof value === 'string') {
+          const nextKey = value;
+          const currentTitle = (col.title || '').trim();
+          const currentKey = (col.key || '').trim();
+          const shouldSyncTitle = !currentTitle || currentTitle === currentKey;
+          const keyChanged = nextKey.trim() !== currentKey;
+          const next: DisplayColumnRow = {
+            ...col,
+            key: nextKey,
+            title: shouldSyncTitle
+              ? getDisplayColumnTitle(nextKey)
+              : col.title,
+          };
+
+          if (keyChanged) {
+            delete next.cellType;
+            delete next.valueMappings;
+            delete next.cellThresholdColors;
+          }
+
+          return next;
+        }
+        if (value === undefined) {
+          const next = { ...col };
+          delete next[fieldName];
+          return next;
+        }
+        return { ...col, [fieldName]: value };
+      });
+    }),
+    onDisplayColumnStyleChange: markConfigEdit((id, style) => {
+      updateColumn(id, (col) => {
+        const next: DisplayColumnRow = { ...col };
+        delete next.cellType;
+        delete next.valueMappings;
+        delete next.cellThresholdColors;
+        if (style.cellType) {
+          next.cellType = style.cellType;
+        }
+        if (style.valueMappings?.length) {
+          next.valueMappings = style.valueMappings;
+        }
+        if (style.cellThresholdColors?.length) {
+          next.cellThresholdColors = style.cellThresholdColors;
+        }
+        return next;
+      });
+    }),
+    onDisplayColumnKeyBlur: markConfigEdit((id) => {
+      updateColumn(id, (col) => {
+        const keyValue = (col.key || '').trim();
+        const titleValue = (col.title || '').trim();
+        if (!keyValue || titleValue) return col;
+        return { ...col, title: getDisplayColumnTitle(keyValue) };
+      });
+    }),
+    onDisplayColumnDragEnd: markConfigEdit((targetTableData) => {
+      setDisplayColumns(orderedColumns(targetTableData || []));
+    }),
+    onReProbeColumns: markConfigEdit(handleReProbeColumns),
+    onAddNewFilterField: markConfigEdit(() =>
+      setFilterFields([...filterFields, createDefaultFilterField()])
+    ),
+    onAddNewDisplayColumn: markConfigEdit(() =>
+      setDisplayColumns([...displayColumns, createDefaultColumn(displayColumns.length)])
+    ),
+  };
+
   return {
+    sectionActions,
     filterFields,
     setFilterFields,
     displayColumns,
@@ -418,18 +405,6 @@ export function useTableConfig({
     setParamsChangedAfterProbe,
     displayColumnsError,
     setDisplayColumnsError,
-    createDefaultFilterField,
-    createDefaultDisplayColumn,
-    handleAddFilterField,
-    handleDeleteFilterField,
-    handleFilterFieldChange,
-    handleAddDisplayColumn,
-    handleDeleteDisplayColumn,
-    handleDisplayColumnChange,
-    handleDisplayColumnStyleChange,
-    handleDisplayColumnKeyBlur,
-    handleDisplayColumnDragEnd,
-    handleReProbeColumns,
     handleChartTypeChange,
     probeDefaultDisplayColumns,
     resetTableConfig,

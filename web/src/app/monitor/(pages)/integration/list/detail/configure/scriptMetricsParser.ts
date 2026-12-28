@@ -1,3 +1,5 @@
+import type { CollectDetectState } from './automaticCollectDetect';
+
 export interface BusinessMetricItem {
   /** 脚本 stdout 短名；勾选、分组、单位与落库均按名。 */
   key: string;
@@ -192,17 +194,15 @@ export const isSelfMetricName = (name: string, isolationPrefixes: string[] = [])
   });
 };
 
-export const isReservedScriptTagKey = (key: string): boolean => {
-  const tagKey = String(key || '').trim();
-  if (!tagKey) {
-    return false;
-  }
-  const lower = tagKey.toLowerCase();
-  if (RESERVED_SCRIPT_TAG_KEYS.has(tagKey) || RESERVED_SCRIPT_TAG_KEYS.has(lower)) {
-    return true;
-  }
-  return lower.startsWith('bklite_script_');
+const isReserved = (name: string, keys: Set<string>): boolean => {
+  const text = String(name || '').trim();
+  if (!text) return false;
+  const lower = text.toLowerCase();
+  return keys.has(text) || keys.has(lower) || lower.startsWith('bklite_script_');
 };
+
+export const isReservedScriptTagKey = (key: string): boolean =>
+  isReserved(key, RESERVED_SCRIPT_TAG_KEYS);
 
 /** 指标 ID 黑名单：保留标签 + config_id + bklite_script_ 前缀。 */
 export const RESERVED_SCRIPT_METRIC_NAMES = new Set<string>([
@@ -210,20 +210,8 @@ export const RESERVED_SCRIPT_METRIC_NAMES = new Set<string>([
   'config_id'
 ]);
 
-export const isReservedScriptMetricId = (name: string): boolean => {
-  const text = String(name || '').trim();
-  if (!text) {
-    return false;
-  }
-  const lower = text.toLowerCase();
-  if (
-    RESERVED_SCRIPT_METRIC_NAMES.has(text) ||
-    RESERVED_SCRIPT_METRIC_NAMES.has(lower)
-  ) {
-    return true;
-  }
-  return lower.startsWith('bklite_script_');
-};
+export const isReservedScriptMetricId = (name: string): boolean =>
+  isReserved(name, RESERVED_SCRIPT_METRIC_NAMES);
 
 export const collectReservedScriptTagKeys = (
   tags?: Record<string, string>
@@ -406,6 +394,12 @@ const parseInfluxLine = (
   return { measurement, tags, fields };
 };
 
+interface ScriptSample {
+  name: string;
+  value: number | string;
+  tags?: Record<string, string>;
+}
+
 /**
  * 解析 Prometheus 格式行
  * 格式：metric_name{tag1="val1"} 123
@@ -413,7 +407,7 @@ const parseInfluxLine = (
 const parsePrometheusLine = (
   line: string,
   isolationPrefixes: string[]
-): { name: string; value: number | string; tags: Record<string, string> } | null => {
+): ScriptSample | null => {
   const promMatch = line.match(/^([A-Za-z0-9_:][A-Za-z0-9_:]*)(?:\{([^}]*)\})?\s+([^\s]+)(?:\s+\d+)?$/);
   if (!promMatch) return null;
 
@@ -442,7 +436,7 @@ const parsePrometheusLine = (
 const parseKeyValueLine = (
   line: string,
   isolationPrefixes: string[]
-): { name: string; value: number | string } | null => {
+): ScriptSample | null => {
   const kvMatch = line.match(/^([A-Za-z0-9_:][A-Za-z0-9_:]*)\s*[:=]\s*([^\s]+)$/);
   if (!kvMatch) return null;
   const name = cleanMeasurementName(kvMatch[1], isolationPrefixes);
@@ -478,7 +472,11 @@ export const parseScriptMetrics = (
   }
 
   let up = exitCode === 0 ? 1 : 0;
-  const metricsByName = new Map<string, BusinessMetricItem>();
+  // 在当前解析过程内累积同名采样，避免每追加一条都复制已有采样。
+  const metricsByName = new Map<
+    string,
+    BusinessMetricItem & Required<Pick<BusinessMetricItem, 'samples'>>
+  >();
 
   const isTruncated = Boolean(result?.stdout_truncated || result?.stderr_truncated);
   const isTimeout = Boolean(
@@ -515,12 +513,22 @@ export const parseScriptMetrics = (
       });
       return;
     }
-    existing.samples = [...(existing.samples || []), sample];
+    existing.samples.push(sample);
     existing.tags = mergeStoredTags(existing.tags, storedTags);
     existing.reservedTagKeys = mergeReservedTagKeys(
       existing.reservedTagKeys,
       reservedTagKeys
     );
+  };
+
+  const updateSelfMetric = (name: string, value: number | string) => {
+    if (typeof value !== 'number') return;
+    const lower = name.toLowerCase();
+    if (lower.includes('up')) up = value;
+    if (lower.includes('exit_code')) exitCode = value;
+    if (lower.includes('duration')) {
+      durationMs = lower.includes('second') ? Math.round(value * 1000) : value;
+    }
   };
 
   if (stdout) {
@@ -533,55 +541,26 @@ export const parseScriptMetrics = (
       const influxData = parseInfluxLine(line, isolationPrefixes);
       if (influxData) {
         const { measurement, tags, fields } = influxData;
+        const self = isSelfMetricName(measurement, isolationPrefixes);
         for (const [fieldName, fieldValue] of Object.entries(fields)) {
-          const lowerName = fieldName.toLowerCase();
-          if (
-            isSelfMetricName(fieldName, isolationPrefixes) ||
-            isSelfMetricName(measurement, isolationPrefixes)
-          ) {
-            if (lowerName.includes('up') && typeof fieldValue === 'number') up = fieldValue;
-            if (lowerName.includes('exit_code') && typeof fieldValue === 'number') exitCode = fieldValue;
-            if (lowerName.includes('duration') && typeof fieldValue === 'number') {
-              durationMs = lowerName.includes('second') ? Math.round(fieldValue * 1000) : fieldValue;
-            }
-            continue;
+          if (self || isSelfMetricName(fieldName, isolationPrefixes)) {
+            updateSelfMetric(fieldName, fieldValue);
+          } else {
+            pushBusinessMetric(businessMetricName(measurement, fieldName), fieldValue, tags);
           }
-          pushBusinessMetric(businessMetricName(measurement, fieldName), fieldValue, tags);
         }
         continue;
       }
 
-      // 2. 尝试 Prometheus Line
-      const promData = parsePrometheusLine(line, isolationPrefixes);
-      if (promData) {
-        const { name, value, tags } = promData;
-        const lowerName = name.toLowerCase();
-        if (isSelfMetricName(name, isolationPrefixes)) {
-          if (lowerName.includes('up') && typeof value === 'number') up = value;
-          if (lowerName.includes('exit_code') && typeof value === 'number') exitCode = value;
-          if (lowerName.includes('duration') && typeof value === 'number') {
-            durationMs = lowerName.includes('second') ? Math.round(value * 1000) : value;
-          }
-          continue;
-        }
-        pushBusinessMetric(name, value, tags);
-        continue;
-      }
-
-      // 3. 尝试 Key-Value Line
-      const kvData = parseKeyValueLine(line, isolationPrefixes);
-      if (kvData) {
-        const { name, value } = kvData;
-        const lowerName = name.toLowerCase();
-        if (isSelfMetricName(name, isolationPrefixes)) {
-          if (lowerName.includes('up') && typeof value === 'number') up = value;
-          if (lowerName.includes('exit_code') && typeof value === 'number') exitCode = value;
-          if (lowerName.includes('duration') && typeof value === 'number') {
-            durationMs = lowerName.includes('second') ? Math.round(value * 1000) : value;
-          }
-          continue;
-        }
-        pushBusinessMetric(name, value);
+      // Prometheus 和键值行都只携带一条采样，先尝试带标签的格式。
+      const sample =
+        parsePrometheusLine(line, isolationPrefixes) ||
+        parseKeyValueLine(line, isolationPrefixes);
+      if (!sample) continue;
+      if (isSelfMetricName(sample.name, isolationPrefixes)) {
+        updateSelfMetric(sample.name, sample.value);
+      } else {
+        pushBusinessMetric(sample.name, sample.value, sample.tags);
       }
     }
   }
@@ -599,4 +578,26 @@ export const parseScriptMetrics = (
     isTimeout,
     isNodeUnavailable
   };
+};
+
+/** 结果面板与提交校验共用一次解析。停止等待不等于脚本失败。 */
+export const readScriptTrial = (task?: CollectDetectState | null) => {
+  const parsedOutput = task?.result || task?.error_message
+    ? parseScriptMetrics(task.result, task.started_at, task.finished_at, task.error_message)
+    : null;
+  const status = task?.status;
+  const isSpinning = status === 'pending' || status === 'running';
+  const isNonZeroExit = Boolean(task?.result && task.result.exit_code !== 0);
+  const completed = status && !isSpinning && status !== 'stopped';
+  const blocksMetricActions = Boolean(
+    completed && (
+      status === 'failed' ||
+      status === 'warning' ||
+      task.warning_type ||
+      isNonZeroExit ||
+      parsedOutput?.isTimeout ||
+      parsedOutput?.isNodeUnavailable
+    )
+  );
+  return { task, parsedOutput, isSpinning, isNonZeroExit, blocksMetricActions };
 };

@@ -8,6 +8,9 @@ import json
 from types import SimpleNamespace
 from urllib.parse import parse_qs, unquote, urlparse
 
+import pytest
+
+from apps.opspilot.models import LLMSkill, SkillConversation
 from apps.opspilot.services.skill_channel_chat_service import refresh_history_message_media, serialize_skill_session_messages
 from apps.opspilot.services.wiki import parsed_media_service
 
@@ -312,23 +315,20 @@ def test_resign_stored_media_urls_keeps_unsafe_and_plain_text(monkeypatch):
     assert parsed_media_service.resign_stored_media_urls("") == ""
 
 
+@pytest.mark.django_db
 def test_serialize_skill_session_messages_resigns_expired_media(monkeypatch):
     _patch_proxy_secret(monkeypatch)
     monkeypatch.setattr("django.conf.settings.WEB_BASE_URL", "https://chat.example", raising=False)
     locator = _page_locator()
     expired = parsed_media_service.build_media_proxy_url(locator, expires_in=-3600)
     stored = f"![堡垒机]({expired})"
-    message = SimpleNamespace(id=9, role="assistant", content=stored, created_at=None)
+    skill = LLMSkill.objects.create(name="media-test", team=[1], usage_team=[1])
+    conversation = SkillConversation.objects.create(session_id="sess-1", skill=skill)
+    conversation.messages.create(role="assistant", content=stored)
 
-    class _Messages:
-        def order_by(self, *_args):
-            return self
-
-        def __getitem__(self, _item):
-            return [message]
-
-    conversation = SimpleNamespace(session_id="sess-1", channel_id=None, messages=_Messages())
     rows = serialize_skill_session_messages(conversation)
+    assert rows[0]["feedback"] is None
+    assert rows[0]["attachments"] == []
     content = rows[0]["conversation_content"]
     url = parsed_media_service._STORED_MEDIA_PROXY_URL_RE.search(content).group(0)
     assert url.startswith("/api/proxy/opspilot/wiki_mgmt/media/?")

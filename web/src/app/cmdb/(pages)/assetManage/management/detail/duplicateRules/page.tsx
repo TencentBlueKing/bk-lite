@@ -9,12 +9,20 @@ import PermissionWrapper from '@/components/permission';
 import { useTranslation } from '@/utils/i18n';
 import { useModelApi } from '@/app/cmdb/api';
 import { useModelDetail } from '../context';
-import DuplicateRuleModal, { DuplicateRuleItem, DuplicateRuleModalRef } from './duplicateRuleModal';
+import RuleFieldsModal, { RuleFieldsModalRef } from '../ruleFieldsModal';
+
+interface DuplicateRuleItem {
+  rule_id: string;
+  field_ids: string[];
+  field_names: string[];
+  rule_type: 'single' | 'joint';
+  problem_group_count: number;
+}
 
 const DuplicateRulesPage: React.FC = () => {
   const { t } = useTranslation();
   const { confirm } = Modal;
-  const modalRef = useRef<DuplicateRuleModalRef>(null);
+  const modalRef = useRef<RuleFieldsModalRef>(null);
   const modelDetail = useModelDetail();
   const modelId = modelDetail?.model_id;
   const modelPermission = modelDetail?.permission || [];
@@ -162,7 +170,7 @@ const DuplicateRulesPage: React.FC = () => {
         pagination={false}
       />
       )}
-      <DuplicateRuleModal ref={modalRef} onSubmit={handleSubmit} />
+      <RuleFieldsModal ref={modalRef} onSubmit={handleSubmit} searchMode="default" />
     </div>
   );
 };

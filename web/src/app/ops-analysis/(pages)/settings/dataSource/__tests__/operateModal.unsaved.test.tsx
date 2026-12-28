@@ -208,6 +208,33 @@ describe('data source required parameters', () => {
   });
 });
 
+describe('saved data source authentication', () => {
+  it.each([
+    ['mysql', 'basic', 'password'],
+    ['elasticsearch', 'api_key', 'api_key'],
+    ['prometheus', 'bearer', 'token'],
+  ] as const)('restores the %s placeholder only when the edit is blank', async (sourceType, authType, field) => {
+    const user = userEvent.setup();
+    const source = {
+      ...row,
+      source_type: sourceType,
+      connection_config: { auth_type: authType, [field]: '******' },
+    };
+    vi.spyOn(dataSourceApi, 'getDataSourceDetail').mockResolvedValueOnce(source);
+    render(<OperateModal open mode="edit" currentRow={source} onClose={vi.fn()} />);
+
+    const input = await screen.findByDisplayValue('******') as HTMLInputElement;
+    expect(input.id).toBe(`connection_config_${field}`);
+    await user.click(input);
+    expect(input.value).toBe('');
+    await user.tab();
+    expect(input.value).toBe('******');
+    await user.type(input, 'edited');
+    await user.tab();
+    expect(input.value).toBe('edited');
+  });
+});
+
 describe('data source drawer unsaved guard', () => {
   it('closes an untouched edit drawer without the discard prompt', async () => {
     const user = userEvent.setup();

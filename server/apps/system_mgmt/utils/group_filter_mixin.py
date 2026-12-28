@@ -1,10 +1,10 @@
 from django.db import connection
 from django.db.models import Exists, OuterRef, Q
-from django.http import JsonResponse
 from rest_framework.exceptions import PermissionDenied
 
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.core.utils.web_utils import json_failure
 from apps.system_mgmt.models import User
 from apps.system_mgmt.utils.group_utils import GroupUtils
 from apps.system_mgmt.utils.i18n import system_mgmt_request_message
@@ -94,7 +94,7 @@ class GroupPermissionMixin:
         user_group_ids = self._get_user_group_ids(user)
         if group_id not in user_group_ids:
             message = loader.get("error.no_permission_access_group") if loader else "无权访问该组织"
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _validate_user_in_accessible_groups(self, current_user, target_user, loader=None):
@@ -119,7 +119,7 @@ class GroupPermissionMixin:
         # 检查目标用户的组是否与当前用户的组有交集
         if not user_group_ids.intersection(target_group_ids):
             message = loader.get("error.no_permission_access_user") if loader else "无权访问该用户"
-            return False, JsonResponse({"result": False, "message": message}, status=403)
+            return False, json_failure(message, status=403)
         return True, None
 
     def _filter_by_accessible_groups(self, queryset, user, group_field="group_list"):

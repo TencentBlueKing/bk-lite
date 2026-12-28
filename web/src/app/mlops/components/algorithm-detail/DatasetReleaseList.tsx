@@ -1,4 +1,8 @@
 'use client';
+
+import PermissionButton from '@/components/permission/PermissionButton';
+import { triggerBlobDownload } from '@/utils/downloadBlob';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import { useState, useEffect, useRef } from 'react';
 import { Button, Tag, message, Popconfirm, Space, Drawer } from 'antd';
 import { useSearchParams } from 'next/navigation';
@@ -196,14 +200,7 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
       }
 
       // 创建下载链接
-      const fileUrl = window.URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = fileUrl;
-      link.download = fileName;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      window.URL.revokeObjectURL(fileUrl);
+      triggerBlobDownload(blob, fileName);
     } catch (error: any) {
       console.error(t(`mlops-common.downloadFailed`), error);
       message.error(error.message || t('common.errorFetch'));
@@ -232,38 +229,28 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
 
   const columns: ColumnItem[] = [
     {
-      title: t(`common.version`),
-      dataIndex: 'version',
-      key: 'version',
+      ...tableColumn('version', t(`common.version`)),
       width: 120,
       render: (_, record: DatasetRelease) => (
         <VersionBadge value={record.version} fallback="--" />
       ),
     },
     {
-      title: t(`common.name`),
-      dataIndex: 'name',
-      key: 'name',
+      ...tableColumn('name', t(`common.name`)),
       ellipsis: true,
     },
     {
-      title: t(`datasets.fileSize`),
-      dataIndex: 'file_size',
-      key: 'file_size',
+      ...tableColumn('file_size', t(`datasets.fileSize`)),
       width: 120,
       render: (_, record: DatasetRelease) => <>{formatBytes(record.file_size)}</>,
     },
     {
-      title: t(`mlops-common.status`),
-      dataIndex: 'status',
-      key: 'status',
+      ...tableColumn('status', t(`mlops-common.status`)),
       width: 100,
       render: (_, record: DatasetRelease) => getStatusTag(record.status),
     },
     {
-      title: t(`mlops-common.createdAt`),
-      dataIndex: 'created_at',
-      key: 'created_at',
+      ...tableColumn('created_at', t(`mlops-common.createdAt`)),
       width: 180,
       render: (_, record: DatasetRelease) => <>{convertToLocalizedTime(record.created_at, 'YYYY-MM-DD HH:mm:ss')}</>,
     },
@@ -277,25 +264,21 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
       render: (_: any, record: DatasetRelease) => (
         <Space size="small">
           {(record.status === 'archived')
-            ? <PermissionWrapper requiredPermissions={['Edit']}>
-              <Button
-                type='link'
-                size='small'
-                onClick={() => handleUnarchive(record)}
-              >
-                {t(`common.publish`)}
-              </Button>
-            </PermissionWrapper>
-            : <PermissionWrapper requiredPermissions={['View']}>
-              <Button
-                type="link"
-                size="small"
-                disabled={['pending', 'processing', 'failed'].includes(record.status)}
-                onClick={() => downloadReleaseZip(record)}
-              >
-                {t(`common.download`)}
-              </Button>
-            </PermissionWrapper>
+            ? <PermissionButton permission="Edit"
+              type='link'
+              size='small'
+              onClick={() => handleUnarchive(record)}
+            >
+              {t(`common.publish`)}
+            </PermissionButton>
+            : <PermissionButton permission="View"
+              type="link"
+              size="small"
+              disabled={['pending', 'processing', 'failed'].includes(record.status)}
+              onClick={() => downloadReleaseZip(record)}
+            >
+              {t(`common.download`)}
+            </PermissionButton>
           }
           {record.status === 'published' && (
             <PermissionWrapper requiredPermissions={['Edit']}>
@@ -343,16 +326,12 @@ const DatasetReleaseList: React.FC<DatasetReleaseListProps> = ({ datasetType }) 
         title={t(`datasets.datasetsRelease`)}
         footer={
           <div className='flex justify-end'>
-            <PermissionWrapper requiredPermissions={['View']}>
-              <Button type="default" disabled={loading} className='mr-2' onClick={() => fetchReleases()}>
-                {t(`mlops-common.refreshList`)}
-              </Button>
-            </PermissionWrapper>
-            <PermissionWrapper requiredPermissions={['Add']}>
-              <Button type="primary" onClick={handleRelease}>
-                {t(`common.publish`)}
-              </Button>
-            </PermissionWrapper>
+            <PermissionButton permission="View" type="default" disabled={loading} className='mr-2' onClick={() => fetchReleases()}>
+              {t(`mlops-common.refreshList`)}
+            </PermissionButton>
+            <PermissionButton permission="Add" type="primary" onClick={handleRelease}>
+              {t(`common.publish`)}
+            </PermissionButton>
           </div>
         }
         placement="right"

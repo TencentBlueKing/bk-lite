@@ -1,5 +1,6 @@
 'use client';
 
+import { getChartAreaKeys } from '@/utils/chartSeries';
 import React, { useMemo, useCallback, useRef } from 'react';
 import dayjs, { Dayjs } from 'dayjs';
 import { Spin } from 'antd';
@@ -31,18 +32,6 @@ export interface EChartsLineChartProps {
   onXRangeChange?: (range: [Dayjs, Dayjs]) => void;
 }
 
-
-const getChartAreaKeys = (arr: ChartData[]): string[] => {
-  const keys = new Set<string>();
-  arr.forEach((obj) => {
-    Object.keys(obj).forEach((key) => {
-      if (key.includes('value')) {
-        keys.add(key);
-      }
-    });
-  });
-  return Array.from(keys).sort();
-};
 
 const formatAxisNumber = (value: number) => {
   if (!Number.isFinite(value)) return '';
@@ -95,7 +84,7 @@ const EChartsLineChart: React.FC<EChartsLineChartProps> = ({
 }) => {
   const dragStartRef = useRef<number | null>(null);
 
-  const areaKeys = useMemo(() => getChartAreaKeys(data), [data]);
+  const areaKeys = useMemo(() => getChartAreaKeys(data).sort(), [data]);
   const gapIntervals = useMemo(
     () => normalizeGapIntervals(data[0]?.gapIntervals || []),
     [data]

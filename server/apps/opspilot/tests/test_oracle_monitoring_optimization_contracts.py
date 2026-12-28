@@ -12,7 +12,7 @@ import pydantic.root_model  # noqa: F401
 import pytest
 
 from apps.opspilot.metis.llm.tools.oracle import monitoring, optimization
-
+from apps.opspilot.metis.llm.tools.oracle import utils as oracle_utils
 
 CONFIG = {
     "configurable": {
@@ -83,7 +83,7 @@ def test_configuration_tuning_treats_null_memory_parameters_as_disabled():
     )
 
     with patch.object(
-        optimization,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -124,7 +124,7 @@ def test_table_metrics_treats_null_segment_size_as_zero():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -163,7 +163,7 @@ def test_database_metrics_reports_cache_hit_ratio_from_oracle_counters():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -208,7 +208,7 @@ def test_sga_pga_stats_returns_component_sizes_and_cache_ratio():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -243,7 +243,7 @@ def test_io_stats_calculates_average_latency_without_dividing_by_zero():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -295,7 +295,7 @@ def test_redo_status_groups_member_files_and_archived_log_size():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -349,7 +349,7 @@ def test_processlist_returns_active_sessions_with_query_filter_enabled():
     )
 
     with patch.object(
-        monitoring,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -394,7 +394,7 @@ def test_tablespace_usage_reports_non_autoextensible_critical_space():
     )
 
     with patch.object(
-        optimization,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -425,7 +425,7 @@ def test_unused_indexes_falls_back_when_usage_view_is_unavailable():
     )
 
     with patch.object(
-        optimization,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):
@@ -462,7 +462,7 @@ def test_table_fragmentation_reports_space_and_row_chaining_risks():
     )
 
     with patch.object(
-        optimization,
+        oracle_utils,
         "get_oracle_connection_from_item",
         return_value=connection,
     ):

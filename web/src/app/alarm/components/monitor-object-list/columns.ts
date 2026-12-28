@@ -1,3 +1,4 @@
+import { recordColumn } from '@/components/custom-table/tableColumn';
 import type { ColumnsType } from 'antd/es/table';
 
 interface MonitorIdentityEvent {
@@ -8,18 +9,12 @@ interface MonitorIdentityEvent {
 export const getMonitorIdentityColumns = <T extends MonitorIdentityEvent>(
   t: (key: string) => string
 ): ColumnsType<T> => [
-    {
-      title: t('alarms.monitorId'),
-      dataIndex: 'monitor_id',
-      key: 'monitor_id',
+    recordColumn('monitor_id', t('alarms.monitorId'), {
       width: 160,
       render: (text?: string | null) => text || '--',
-    },
-    {
-      title: t('alarms.cmdbId'),
-      dataIndex: 'cmdb_id',
-      key: 'cmdb_id',
+    }),
+    recordColumn('cmdb_id', t('alarms.cmdbId'), {
       width: 160,
       render: (text?: string | null) => text || '--',
-    },
+    }),
   ];

@@ -3,7 +3,7 @@ import {
   isAppNavActive,
   shouldStayOnCurrentAppPage,
 } from '@/console-layout';
-import { isDashboardHomepagePath } from '@/app/ops-analysis/utils/homepageLanding';
+import { isDashboardHomepagePath } from '@/app/module-link/homepage/landing';
 
 type SearchLike = string | { get: (name: string) => string | null } | null | undefined;
 

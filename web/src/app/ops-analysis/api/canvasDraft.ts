@@ -40,47 +40,41 @@ const draftPath = (resourceType: CanvasType, resourceId: number) =>
 export const useCanvasDraftApi = () => {
   const { get, post, patch } = useApiClient();
 
-  const saveCheckpoint = (
-    resourceType: CanvasType,
-    resourceId: number,
-    payload: CanvasDraftPayload,
-  ) =>
-    post<{ id: number; payload: CanvasDraftPayload }>(
-      `${draftPath(resourceType, resourceId)}checkpoints/`,
-      { payload },
-      { suppressErrorNotification: true },
-    );
-
-  const listHistory = (resourceType: CanvasType, resourceId: number) =>
-    get<CanvasDraftHistoryItem[]>(`${draftPath(resourceType, resourceId)}history/`);
-
-  const restoreCheckpoint = (
-    resourceType: CanvasType,
-    resourceId: number,
-    checkpointId: number,
-  ) =>
-    post<{ id: number; payload: CanvasDraftPayload }>(
-      `${draftPath(resourceType, resourceId)}restore/`,
-      { checkpoint_id: checkpointId },
-      { suppressErrorNotification: true },
-    );
-
-  const updateCheckpointLabel = (
-    resourceType: CanvasType,
-    resourceId: number,
-    checkpointId: number,
-    label: string,
-  ) =>
-    patch<{ id: number; label: string }>(
-      `${draftPath(resourceType, resourceId)}checkpoints/${checkpointId}/`,
-      { label },
-      { suppressErrorNotification: true },
-    );
-
   return {
-    saveCheckpoint,
-    listHistory,
-    restoreCheckpoint,
-    updateCheckpointLabel,
+    saveCheckpoint: (
+      resourceType: CanvasType,
+      resourceId: number,
+      payload: CanvasDraftPayload,
+    ) =>
+      post<{ id: number; payload: CanvasDraftPayload }>(
+        `${draftPath(resourceType, resourceId)}checkpoints/`,
+        { payload },
+        { suppressErrorNotification: true },
+      ),
+
+    listHistory: (resourceType: CanvasType, resourceId: number) =>
+      get<CanvasDraftHistoryItem[]>(`${draftPath(resourceType, resourceId)}history/`),
+    restoreCheckpoint: (
+      resourceType: CanvasType,
+      resourceId: number,
+      checkpointId: number,
+    ) =>
+      post<{ id: number; payload: CanvasDraftPayload }>(
+        `${draftPath(resourceType, resourceId)}restore/`,
+        { checkpoint_id: checkpointId },
+        { suppressErrorNotification: true },
+      ),
+
+    updateCheckpointLabel: (
+      resourceType: CanvasType,
+      resourceId: number,
+      checkpointId: number,
+      label: string,
+    ) =>
+      patch<{ id: number; label: string }>(
+        `${draftPath(resourceType, resourceId)}checkpoints/${checkpointId}/`,
+        { label },
+        { suppressErrorNotification: true },
+      ),
   };
 };

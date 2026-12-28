@@ -40,6 +40,7 @@ from apps.workflow.services.agent_knowledge_inputs import (
     MAX_AGENT_KNOWLEDGE_TOTAL_BYTES,
     store_uploaded_agent_knowledge,
 )
+from apps.workflow.services.definition_tasks import iter_document_tasks
 from apps.workflow.services.object_store import ArtifactTooLarge, WorkflowObjectStore
 from apps.workflow.services.report_template_inputs import REPORT_TEMPLATE_TOKEN_SALT, store_uploaded_report_template
 from apps.workflow.services.reports import MAX_TEMPLATE_BYTES, ReportTemplateError, parse_report_template
@@ -191,7 +192,7 @@ def _export_one(workflow, store, sequence: int) -> tuple[dict[str, Any], list[tu
     canvas = _portable_canvas(canvas)
     files: list[tuple[str, bytes]] = []
     records: list[dict[str, str]] = []
-    for task in _walk_tasks(definition.get("tasks")):
+    for task in iter_document_tasks(definition):
         packed, sequence = _export_task_files(task, store, sequence, workflow_id=workflow.pk)
         for path, content, record in packed:
             files.append((path, content))
@@ -652,7 +653,7 @@ def _write_archive(packaged: list[dict[str, Any]]) -> bytes:
 
 def _reject_unpacked_files(definition: dict[str, Any], files: list[dict[str, Any]]) -> None:
     packed = {(item["field"], item["task_reference"]) for item in files}
-    for task in _walk_tasks(definition.get("tasks")):
+    for task in iter_document_tasks(definition):
         if not isinstance(task, dict):
             continue
         inputs = task.get("inputParameters")
@@ -668,7 +669,7 @@ def _reject_unpacked_files(definition: dict[str, Any], files: list[dict[str, Any
 
 
 def _strip_packed_inputs(definition: dict[str, Any]) -> None:
-    for task in _walk_tasks(definition.get("tasks")):
+    for task in iter_document_tasks(definition):
         if not isinstance(task, dict):
             continue
         inputs = task.get("inputParameters")
@@ -682,7 +683,7 @@ def _strip_packed_inputs(definition: dict[str, Any]) -> None:
 
 
 def _task_for_field(definition: dict[str, Any], reference: str, atom: str) -> dict[str, Any] | None:
-    for task in _walk_tasks(definition.get("tasks")):
+    for task in iter_document_tasks(definition):
         if isinstance(task, dict) and task.get("name") == atom and task.get("taskReferenceName") == reference:
             return task
     return None
@@ -694,21 +695,6 @@ def _input_parameters(task: dict[str, Any]) -> dict[str, Any]:
         inputs = {}
         task["inputParameters"] = inputs
     return inputs
-
-
-def _walk_tasks(tasks: Any):
-    if not isinstance(tasks, list):
-        return
-    for task in tasks:
-        if not isinstance(task, dict):
-            continue
-        yield task
-        for key in ("loopOver", "defaultCase"):
-            yield from _walk_tasks(task.get(key))
-        for branch in (task.get("decisionCases") or {}).values():
-            yield from _walk_tasks(branch)
-        for branch in task.get("forkTasks") or []:
-            yield from _walk_tasks(branch)
 
 
 def _is_macos_junk(name: str) -> bool:

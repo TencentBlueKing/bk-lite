@@ -73,58 +73,52 @@ export interface HandoverFailure {
 
 export const useOwnerHandoverApi = () => {
   const { get, post } = useApiClient();
-  const getModels = () => get('/cmdb/api/owner_handover/models/') as Promise<HandoverModel[]>;
-  const searchUsers = (role: 'from' | 'to', search: string) =>
-    get('/cmdb/api/owner_handover/users/', { params: { role, search } }) as Promise<HandoverUser[]>;
-  const preview = (body: {
-    from_user_id: number;
-    to_user_id: number;
-    attr_id: string;
-    attr_name: string;
-    model_ids?: string[];
-    page?: number;
-    page_size?: number;
-  }) => post('/cmdb/api/owner_handover/preview/', body) as Promise<HandoverPreview>;
-  const createTask = (previewToken: string, idempotencyKey: string) =>
-    post('/cmdb/api/owner_handover/tasks/', { preview_token: previewToken }, {
-      headers: { 'Idempotency-Key': idempotencyKey },
-    }) as Promise<HandoverTask>;
-  const getTask = (taskId: string) =>
-    get(`/cmdb/api/owner_handover/tasks/${taskId}/`) as Promise<HandoverTask>;
-  const listTasks = (userId?: number, page = 1, pageSize = 20) =>
-    get('/cmdb/api/owner_handover/tasks/', {
-      params: { user_id: userId || undefined, page, page_size: pageSize },
-    }) as Promise<{ count: number; page: number; page_size: number; items: HandoverTask[] }>;
-  const deleteTasks = (ids: string[]) =>
-    post('/cmdb/api/owner_handover/tasks/delete/', { ids }) as Promise<{ deleted: number; kept: number }>;
-  const getOutcomes = (taskId: string, instUuids: string[]) =>
-    get(`/cmdb/api/owner_handover/tasks/${taskId}/outcomes/`, {
-      params: { inst_uuid: instUuids.join(',') },
-    }) as Promise<HandoverOutcomeStatus[]>;
-  const getFailures = (taskId: string) =>
-    get(`/cmdb/api/owner_handover/tasks/${taskId}/failures/`) as Promise<{
-      count: number;
-      items: HandoverFailure[];
-    }>;
-  const cancelTask = (taskId: string) =>
-    post(`/cmdb/api/owner_handover/tasks/${taskId}/cancel/`) as Promise<HandoverTask>;
-  const cleanupHistory = (userIds: number[], days: number) =>
-    post('/cmdb/api/owner_handover/cleanup/', { user_id: userIds, days }) as Promise<{
-      tasks: number;
-      records: number;
-      days: number;
-    }>;
   return {
-    getModels,
-    searchUsers,
-    preview,
-    createTask,
-    getTask,
-    listTasks,
-    deleteTasks,
-    getOutcomes,
-    getFailures,
-    cancelTask,
-    cleanupHistory,
+    getModels: () => get('/cmdb/api/owner_handover/models/') as Promise<HandoverModel[]>,
+    searchUsers: (role: 'from' | 'to', search: string) =>
+      get('/cmdb/api/owner_handover/users/', { params: { role, search } }) as Promise<HandoverUser[]>,
+    preview: (body: {
+      from_user_id: number;
+      to_user_id: number;
+      attr_id: string;
+      attr_name: string;
+      model_ids?: string[];
+      page?: number;
+      page_size?: number;
+    }) => post('/cmdb/api/owner_handover/preview/', body) as Promise<HandoverPreview>,
+
+    createTask: (previewToken: string, idempotencyKey: string) =>
+      post('/cmdb/api/owner_handover/tasks/', { preview_token: previewToken }, {
+        headers: { 'Idempotency-Key': idempotencyKey },
+      }) as Promise<HandoverTask>,
+
+    getTask: (taskId: string) =>
+      get(`/cmdb/api/owner_handover/tasks/${taskId}/`) as Promise<HandoverTask>,
+    listTasks: (userId?: number, page = 1, pageSize = 20) =>
+      get('/cmdb/api/owner_handover/tasks/', {
+        params: { user_id: userId || undefined, page, page_size: pageSize },
+      }) as Promise<{ count: number; page: number; page_size: number; items: HandoverTask[] }>,
+
+    deleteTasks: (ids: string[]) =>
+      post('/cmdb/api/owner_handover/tasks/delete/', { ids }) as Promise<{ deleted: number; kept: number }>,
+    getOutcomes: (taskId: string, instUuids: string[]) =>
+      get(`/cmdb/api/owner_handover/tasks/${taskId}/outcomes/`, {
+        params: { inst_uuid: instUuids.join(',') },
+      }) as Promise<HandoverOutcomeStatus[]>,
+
+    getFailures: (taskId: string) =>
+      get(`/cmdb/api/owner_handover/tasks/${taskId}/failures/`) as Promise<{
+        count: number;
+        items: HandoverFailure[];
+      }>,
+
+    cancelTask: (taskId: string) =>
+      post(`/cmdb/api/owner_handover/tasks/${taskId}/cancel/`) as Promise<HandoverTask>,
+    cleanupHistory: (userIds: number[], days: number) =>
+      post('/cmdb/api/owner_handover/cleanup/', { user_id: userIds, days }) as Promise<{
+        tasks: number;
+        records: number;
+        days: number;
+      }>,
   };
 };

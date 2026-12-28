@@ -2,6 +2,7 @@
 
 import './register-service-pilot';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { useParams, usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -167,78 +168,56 @@ export default function ApmServiceDetailPage() {
     router.replace(next ? `${pathname}?${next}` : pathname, { scroll: false });
   }, [currentQuery, environment, pathname, router, timeRange]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (authLoading || !params.serviceId) return;
-    let active = true;
     setCatalogState('loading');
     getService(params.serviceId)
-      .then((item) => {
-        if (!active) return;
+      .then(guard((item) => {
         setService(item);
         const available = item.environment_views.map((view) => view.environment);
         setEnvironment((current) =>
           current !== undefined && available.includes(current) ? current : available[0]
         );
         setCatalogState('ready');
-      })
-      .catch((error) => {
-        if (active) setCatalogState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      }))
+      .catch(guard((error) => { setCatalogState(catalogErrorKind(error)); }));
   }, [authLoading, getService, params.serviceId, refreshKey]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!service || environment === undefined) {
       setMetricState('empty');
       return;
     }
-    let active = true;
     setMetricState('loading');
     setMetricError(undefined);
     const { startedAt, endedAt } = queryWindow;
     getServiceRed(service.id, environment, startedAt, endedAt)
-      .then((value) => {
-        if (!active) return;
+      .then(guard((value) => {
         setRed(value);
         setMetricState('ready');
-      })
-      .catch((error) => {
-        if (!active) return;
+      }))
+      .catch(guard((error) => {
         setMetricError(error);
         setMetricState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      }));
   }, [environment, getServiceRed, queryWindow, service]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!service || environment === undefined) {
       setRollups([]);
       return;
     }
-    let active = true;
     getServiceClientRollups(service.id, {
       environment,
       started_at: queryWindow.startedAt,
       ended_at: queryWindow.endedAt,
     })
-      .then((value) => {
-        if (active) setRollups(value.rows);
-      })
-      .catch(() => {
-        if (active) setRollups([]);
-      });
-    return () => {
-      active = false;
-    };
+      .then(guard((value) => { setRollups(value.rows); }))
+      .catch(guard(() => { setRollups([]); }));
   }, [environment, getServiceClientRollups, queryWindow, service]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard, isCurrent }) => {
     if (!service || environment === undefined || authLoading) return;
-    let active = true;
     setTracesState('loading');
     setTracesError(undefined);
     const endedAt = new Date().toISOString();
@@ -251,19 +230,16 @@ export default function ApmServiceDetailPage() {
       ended_at: endedAt,
       limit: 20,
     })
-      .then((page) => {
-        if (!active) return;
+      .then(guard((page) => {
         setTraces(page.items);
         setTracesState(page.items.length ? 'ready' : 'empty');
-      })
-      .catch((error) => {
-        if (!active) return;
+      }))
+      .catch(guard((error) => {
         setTracesError(error);
         setTracesState(catalogErrorKind(error));
-      });
+      }));
     getTopology({ started_at: startedAt, ended_at: endedAt, environment })
-      .then((topology) => {
-        if (!active) return;
+      .then(guard((topology) => {
         const self = topology.nodes.find(
           (node) => node.service_namespace === service.namespace && node.service_name === service.name
         );
@@ -289,30 +265,23 @@ export default function ApmServiceDetailPage() {
           setUpstream([]);
           setDownstream([]);
         }
-      })
+      }))
       .catch(() => {
-        if (!active) {
+        if (!isCurrent()) {
           return;
         }
         setUpstream([]);
         setDownstream([]);
       });
     getSlos()
-      .then((slos) => {
-        if (!active) return;
+      .then(guard((slos) => {
         setServiceSlos(slos.filter((slo) => slo.service_id === service.id && slo.environment === environment));
-      })
-      .catch(() => {
-        if (active) setServiceSlos([]);
-      });
-    return () => {
-      active = false;
-    };
+      }))
+      .catch(guard(() => { setServiceSlos([]); }));
   }, [authLoading, environment, getSlos, getTopology, getTraces, refreshKey, service, timeRange]);
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (authLoading || !params.serviceId || activeTab !== 'deployments') return;
-    let active = true;
     setDeploymentsState('loading');
     const endedAt = new Date();
     const startedAt = new Date(endedAt.getTime() - DEPLOYMENT_LOOKBACK_MS);
@@ -323,17 +292,13 @@ export default function ApmServiceDetailPage() {
       started_at: startedAt.toISOString(),
       ended_at: endedAt.toISOString(),
     })
-      .then((result) => {
-        if (!active) return;
+      .then(guard((result) => {
         setDeployments(result.items);
         setDeploymentsState(result.items.length ? 'ready' : 'empty');
-      })
-      .catch((error) => {
-        if (active) setDeploymentsState(catalogErrorKind(error));
-      });
-    return () => {
-      active = false;
-    };
+      }))
+      .catch(guard((error) => {
+        setDeploymentsState(catalogErrorKind(error));
+      }));
   }, [activeTab, authLoading, getDeployments, params.serviceId, refreshKey]);
 
   const loadErrorBreakdown = useCallback(() => {

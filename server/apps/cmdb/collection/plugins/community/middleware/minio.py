@@ -1,6 +1,7 @@
 from functools import partial
 
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
+from apps.cmdb.collection.plugins.base import direct_fields
 from apps.cmdb.collection.plugins.community.middleware.base import BaseMiddlewareCollectionPlugin
 
 
@@ -17,8 +18,5 @@ class MinioCollectionPlugin(BaseMiddlewareCollectionPlugin):
         "bin_path": partial(MiddlewareCollectMetrics.pick_value, keys=("bin_path", "minio_path")),
         "data_path": partial(MiddlewareCollectMetrics.pick_value, keys=("data_path", "volumes")),
         "conf_path": partial(MiddlewareCollectMetrics.pick_value, keys=("conf_path", "config_path")),
-        "console_port": "console_port",
-        "deploy_mode": "deploy_mode",
-        "region": "region",
-        "start_args": "start_args",
+        **direct_fields("console_port", "deploy_mode", "region", "start_args"),
     }

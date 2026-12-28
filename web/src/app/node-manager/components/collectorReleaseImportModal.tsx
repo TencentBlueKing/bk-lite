@@ -19,8 +19,7 @@ import useNodeManagerApi from '@/app/node-manager/api';
 import { HandledRequestError } from '@/utils/request';
 import PermissionWrapper from '@/components/permission';
 import { useScreenAwareRouter } from '@/console-layout';
-import { MODULE_OBJECT_QUERY_PARAM } from '@/app/monitor/utils/monitorObjectQuery';
-import { buildCollectNeedUpdateAssetUrl } from '@/app/monitor/utils/collectNeedUpdate';
+import { MODULE_OBJECT_QUERY_PARAM, buildCollectNeedUpdateAssetUrl } from '@/app/module-link/monitorAssetLink';
 import {
   IMPORT_STALE_LIST_PATH,
   IMPORT_STALE_NAMED_HINT_LIMIT,

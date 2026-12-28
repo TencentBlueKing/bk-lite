@@ -478,6 +478,70 @@ class TestCreateDefaultRule:
         assert rule.rule["filter"][0]["value"] == "h1"
 
 
+class TestDefaultRuleSources:
+    @pytest.mark.parametrize("single", [True, False])
+    def test_rule_order_organizations_fallback_and_logs(self, single, mocker):
+        from apps.monitor.models import MonitorObjectOrganizationRule
+
+        logger = mocker.patch("apps.monitor.services.node_mgmt.logger")
+        parent = MonitorObject.objects.create(name="Cluster", level="base")
+        children = [MonitorObject.objects.create(name=name, level="derivative", parent=parent) for name in ("Pod", "Node", "Empty")]
+        group_ids = [9, 4]
+        plugin = MonitorPlugin.objects.create(name="source")
+        selected = {}
+        for child in children[:2]:
+            group = MetricGroup.objects.create(monitor_object=child, monitor_plugin=plugin, name="group")
+            first = Metric.objects.create(monitor_object=child, metric_group=group, name="fallback")
+            second = Metric.objects.create(monitor_object=child, metric_group=group, name="pod_status_phase")
+            selected[child.id] = second.pk if child.name == "Pod" else first.pk
+
+        first_id = "('LOG_SENTINEL', 'part')"
+        instances = [{"instance_id": first_id, "group_ids": group_ids}]
+        if single:
+            ids = SVC.create_default_rule(parent.pk, first_id, group_ids)
+        else:
+            instances.append({"instance_id": "('second',)", "group_ids": [1]})
+            ids = SVC._batch_create_default_rules(instances, parent.pk)
+
+        rules = MonitorObjectOrganizationRule.objects.in_bulk(ids)
+        assert len(ids) == len(rules) == len(instances) * 2
+        for n, instance in enumerate(instances):
+            rows = [rules[key] for key in ids[n * 2 : n * 2 + 2]]
+            assert {row.monitor_object_id for row in rows} == set(selected)
+            for row in rows:
+                assert row.monitor_instance_id == instance["instance_id"]
+                assert row.organizations == instance["group_ids"]
+                assert row.rule == {
+                    "type": "metric",
+                    "metric_id": selected[row.monitor_object_id],
+                    "filter": [{"name": "instance_id", "method": "=", "value": "second" if n else "LOG_SENTINEL"}],
+                }
+        expected = [
+            f"子对象 {children[1].id} 默认分组指标 node_status_condition 不存在，回退到首个指标",
+            f"子对象 {children[2].id} 没有关联指标，跳过规则创建",
+        ]
+        if not single:
+            expected.append("批量创建默认规则数量: 4")
+        assert sorted(call.args[0] % call.args[1:] for call in logger.method_calls) == sorted(expected)
+        assert {call.args for call in logger.warning.call_args_list} == {
+            ("子对象 %s 默认分组指标 %s 不存在，回退到首个指标", children[1].id, "node_status_condition"),
+            ("子对象 %s 没有关联指标，跳过规则创建", children[2].id),
+        }
+        if single:
+            logger.info.assert_not_called()
+        else:
+            logger.info.assert_called_once_with("批量创建默认规则数量: %s", 4)
+        assert "LOG_SENTINEL" not in str(logger.method_calls)
+        logger.exception.assert_not_called()
+
+    def test_empty_logical_key_keeps_single_and_batch_validation_order(self):
+        parent = MonitorObject.objects.create(name="parent", level="base")
+        MonitorObject.objects.create(name="Empty", level="derivative", parent=parent)
+        with pytest.raises(IndexError):
+            SVC.create_default_rule(parent.pk, "()", [1])
+        assert SVC._batch_create_default_rules([{"instance_id": "()", "group_ids": [1]}], parent.pk) == []
+
+
 class TestGetAuthorizedMonitorInstancesSuperuser:
     def test_superuser_stays_in_current_team(self, mocker):
         obj = MonitorObject.objects.create(name="AuthObj", level="base")

@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useLatestRef from '@/hooks/useLatestRef';
+import { recordColumn } from '@/components/custom-table/tableColumn';
+import React, { useMemo, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Button, Select, Spin, Table, Tag } from 'antd';
 import { ExportOutlined } from '@ant-design/icons';
-import CompactEmptyState from '@/components/compact-empty-state';
 import { useTranslation } from '@/utils/i18n';
 import useApmApi from '@/app/apm/api';
 import HealthDot from '@/app/apm/components/health-dot';
@@ -17,7 +19,7 @@ import {
   isErrorRateDanger,
 } from '@/app/apm/components/metric-format';
 import type { ApmService, ApmServiceEndpointRed, ApmServiceRed } from '@/app/apm/types';
-import { publicWidgetErrorMessage } from './publicWidgetError';
+import { usePublicWidgetState } from '@/components/public-widget-state';
 import { resolvePublicWidgetQueryWindow } from './resolvePublicWidgetQueryWindow';
 
 export interface ServiceOverviewWidgetProps {
@@ -32,48 +34,41 @@ const ServiceOverviewWidget = ({
   endedAt,
 }: ServiceOverviewWidgetProps) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
 
   const { getService, getServiceRed } = useApmApi();
-  const apisRef = useRef({ getService, getServiceRed });
-  apisRef.current = { getService, getServiceRed };
+  const apisRef = useLatestRef({ getService, getServiceRed });
 
   const [service, setService] = useState<ApmService | null>(null);
   const [environment, setEnvironment] = useState<string>('');
-  const environmentRef = useRef(environment);
-  environmentRef.current = environment;
+  const environmentRef = useLatestRef(environment);
 
   const [red, setRed] = useState<ApmServiceRed | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const [redLoading, setRedLoading] = useState(false);
-  const [reloadKey, setReloadKey] = useState(0);
+  const widget = usePublicWidgetState(t, 'apm.common.publicWidgetNotFound');
+  const { loading, error, reloadKey } = widget;
 
   const queryWindow = useMemo(
     () => resolvePublicWidgetQueryWindow(startedAt, endedAt),
     [startedAt, endedAt],
   );
-  const queryWindowRef = useRef(queryWindow);
-  queryWindowRef.current = queryWindow;
+  const queryWindowRef = useLatestRef(queryWindow);
 
-  useEffect(() => {
-    let cancelled = false;
+  useCurrentEffect(({ guard, isCurrent }) => {
     const id = String(serviceId || '').trim();
     if (!id) {
-      setLoading(false);
-      setError(tRef.current('common.loadFailed'));
+      widget.finish();
+      widget.setError(tRef.current('common.loadFailed'));
       setService(null);
       setRed(null);
       return;
     }
-    setLoading(true);
-    setError(null);
+    widget.begin();
     const windowSnapshot = queryWindowRef.current;
     apisRef.current
       .getService(id)
       .then(async (next) => {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setService(next);
 
         const defaultEnv = next.environment_views?.[0]?.environment || '';
@@ -93,26 +88,11 @@ const ServiceOverviewWidget = ({
             windowSnapshot.endedAt,
           )
           : null;
-        if (cancelled) return;
+        if (!isCurrent()) return;
         setRed(metrics);
       })
-      .catch((requestError) => {
-        if (!cancelled) {
-          setError(
-            publicWidgetErrorMessage(
-              requestError,
-              tRef.current,
-              'apm.common.publicWidgetNotFound',
-            ),
-          );
-        }
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
+      .catch(guard((reason) => widget.fail(reason, tRef.current)))
+      .finally(guard(widget.finish));
   }, [queryWindow.endedAt, queryWindow.startedAt, reloadKey, serviceId]);
 
   const handleEnvironmentChange = (val: string) => {
@@ -152,23 +132,8 @@ const ServiceOverviewWidget = ({
     [red?.top_endpoints],
   );
 
-  if (loading) {
-    return (
-      <div className="flex min-h-[280px] items-center justify-center">
-        <Spin />
-      </div>
-    );
-  }
-
-  if (error || !service) {
-    return (
-      <div className="flex min-h-[280px] flex-col items-center justify-center gap-3">
-        <CompactEmptyState description={error || t('common.loadFailed')} />
-        <Button onClick={() => setReloadKey((current) => current + 1)}>
-          {t('common.retry')}
-        </Button>
-      </div>
-    );
+  if (loading || error || !service) {
+    return widget.renderStatus();
   }
 
   const health = deriveHealth(service.status, red?.error_rate ?? null);
@@ -340,10 +305,7 @@ const ServiceOverviewWidget = ({
                 pagination={false}
                 dataSource={topEndpoints}
                 columns={[
-                  {
-                    title: t('apm.common.endpoint'),
-                    dataIndex: 'endpoint',
-                    key: 'endpoint',
+                  recordColumn('endpoint', t('apm.common.endpoint'), {
                     ellipsis: true,
                     render: (endpoint: string) => (
                       <span
@@ -353,22 +315,16 @@ const ServiceOverviewWidget = ({
                         {endpoint || '--'}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.throughput'),
-                    dataIndex: 'request_rate',
-                    key: 'request_rate',
+                  }),
+                  recordColumn('request_rate', t('apm.common.throughput'), {
                     width: 110,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatThroughput(val, false, t)} {t('apm.common.requestsPerSecondUnit')}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.errorRate'),
-                    dataIndex: 'error_rate',
-                    key: 'error_rate',
+                  }),
+                  recordColumn('error_rate', t('apm.common.errorRate'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span
@@ -381,29 +337,23 @@ const ServiceOverviewWidget = ({
                         {formatErrorRate(val, false, t)}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.p95'),
-                    dataIndex: 'p95_ms',
-                    key: 'p95_ms',
+                  }),
+                  recordColumn('p95_ms', t('apm.common.p95'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
                     ),
-                  },
-                  {
-                    title: t('apm.common.p99'),
-                    dataIndex: 'p99_ms',
-                    key: 'p99_ms',
+                  }),
+                  recordColumn('p99_ms', t('apm.common.p99'), {
                     width: 90,
                     render: (val: number | null) => (
                       <span className="font-mono text-xs tabular-nums text-[var(--color-text-2)]">
                         {formatLatency(val, false, t)}
                       </span>
                     ),
-                  },
+                  }),
                 ]}
                 className="overflow-hidden rounded-md border border-[var(--color-border)]"
               />

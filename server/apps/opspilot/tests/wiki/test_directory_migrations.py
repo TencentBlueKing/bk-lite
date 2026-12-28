@@ -302,3 +302,50 @@ def test_audit_compact_includes_entity_ids_for_missing_current_version(wiki_fact
 
     text = output.getvalue()
     assert f"page_current_version_missing#{page.id}" in text
+
+
+def test_readiness_keeps_separate_page_and_knowledge_base_findings(wiki_factory):
+    from apps.opspilot.services.wiki.directory_readiness_service import (
+        WikiDirectoryNotReady,
+        audit_knowledge_base_readiness,
+        require_directory_enable_readiness,
+    )
+
+    kb = wiki_factory.knowledge_base()
+    pages = [create_unsafe_legacy_page_without_version(knowledge_base=kb, title=title) for title in ("A", "B")]
+    report = audit_knowledge_base_readiness(kb)
+    by_code = {(issue.entity_type, issue.entity_id, issue.code) for issue in report.issues}
+    for page in pages:
+        assert ("page", page.id, "page_current_version_missing") in by_code
+        assert ("page", page.id, "page_directory_missing") in by_code
+    assert ("knowledge_base", kb.id, "active_generation_missing") in by_code
+    assert ("knowledge_base", kb.id, "active_structure_revision_missing") in by_code
+    assert all(issue.blocking for issue in report.issues)
+
+    with pytest.raises(WikiDirectoryNotReady) as exc:
+        require_directory_enable_readiness(kb)
+    assert exc.value.result.to_dict() == report.to_dict()
+
+
+def test_readiness_reports_display_and_compatibility_mirrors_independently(wiki_factory):
+    from apps.opspilot.services.wiki.directory_readiness_service import audit_knowledge_base_readiness
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="Original")
+    kb.refresh_from_db()
+    member = WikiGenerationPage.objects.get(generation_id=kb.active_generation_id, page=page)
+    snapshot = dict(member.page_display_snapshot)
+    del snapshot["title"]
+    WikiGenerationPage.objects.filter(pk=member.pk).update(page_display_snapshot=snapshot)
+    KnowledgePage.objects.filter(pk=page.pk).update(title="<missing>", status="archived")
+
+    report = audit_knowledge_base_readiness(kb)
+    findings = {issue.code: issue.details for issue in report.issues if issue.entity_type == "generation_member" and issue.entity_id == member.pk}
+    assert findings["generation_member_display_mirror_mismatch"] == {
+        "mismatches": {"title": {"generation": "<missing>", "mirror": "<missing>"}},
+        "page_id": page.pk,
+    }
+    assert findings["generation_member_compatibility_mirror_mismatch"] == {
+        "mismatches": {"status": {"generation": "active", "mirror": "archived"}},
+        "page_id": page.pk,
+    }

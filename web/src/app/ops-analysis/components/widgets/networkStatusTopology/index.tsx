@@ -1,15 +1,18 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
+import { confirmCentered } from '@/utils/confirmCentered';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Empty, Alert, Button, Modal, Spin, Table } from 'antd';
 import type { Graph } from '@antv/x6';
 import {
   NetworkTopologyX6Canvas,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import type {
   NetworkTopologyLayoutMode,
   NetworkTopologyNode,
-} from '@/app/cmdb/components/networkTopology';
+} from '@/components/network-topology';
 import { useTranslation } from '@/utils/i18n';
 import { fullscreenPopupContainer } from '@/utils/fullscreenPopupContainer';
 import { applySameOriginNavigation } from '@/console-layout';
@@ -364,25 +367,19 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
   onRawData,
 }) => {
   const { t } = useTranslation();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const shareMode = useShareMode();
-  const shareModeRef = useRef(shareMode);
-  shareModeRef.current = shareMode;
+  const shareModeRef = useLatestRef(shareMode);
   const dataSources = useOpsAnalysisOptional()?.dataSources ?? [];
   const { getSourceDataByApiId, getDataSourceBriefList } = useDataSourceApi();
   const { scale: viewportScale } = useWidgetViewport();
   const { getNetworkStatusTopology } = useNetworkStatusTopologyApi();
   // API hooks may expose a fresh function on every render. Keep the latest
   // implementation without turning it into a fetch trigger.
-  const getNetworkStatusTopologyRef = useRef(getNetworkStatusTopology);
-  getNetworkStatusTopologyRef.current = getNetworkStatusTopology;
-  const getSourceDataByApiIdRef = useRef(getSourceDataByApiId);
-  getSourceDataByApiIdRef.current = getSourceDataByApiId;
-  const getDataSourceBriefListRef = useRef(getDataSourceBriefList);
-  getDataSourceBriefListRef.current = getDataSourceBriefList;
-  const dataSourcesRef = useRef(dataSources);
-  dataSourcesRef.current = dataSources;
+  const getNetworkStatusTopologyRef = useLatestRef(getNetworkStatusTopology);
+  const getSourceDataByApiIdRef = useLatestRef(getSourceDataByApiId);
+  const getDataSourceBriefListRef = useLatestRef(getDataSourceBriefList);
+  const dataSourcesRef = useLatestRef(dataSources);
   const runtimeScheduler = useDashboardRuntimeScheduler();
   const [data, setData] = useState<NetworkStatusTopologyResponse | null>(null);
   const [loading, setLoading] = useState(false);
@@ -403,10 +400,8 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
   const fulfilledRequestKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
   const lifecycleRef = useRef(0);
-  const runtimeActiveRef = useRef(runtimeActive);
-  runtimeActiveRef.current = runtimeActive;
-  const runtimePriorityRef = useRef(runtimePriority);
-  runtimePriorityRef.current = runtimePriority;
+  const runtimeActiveRef = useLatestRef(runtimeActive);
+  const runtimePriorityRef = useLatestRef(runtimePriority);
   const [graphScale, setGraphScale] = useState(1);
   const [hoverNodeId, setHoverNodeId] = useState('');
   const [hoverPort, setHoverPort] = useState<{
@@ -455,14 +450,10 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
     ? savedLayoutMode
     : (viewLayoutMode ?? savedLayoutMode);
   // 父级 onReady 常随 layout 草稿更新换新引用；不得进入 fetch 依赖，否则拖点会重取数出 loading
-  const onReadyRef = useRef(onReady);
-  onReadyRef.current = onReady;
-  const onRawDataRef = useRef(onRawData);
-  onRawDataRef.current = onRawData;
-  const refreshCauseRef = useRef(refreshCause);
-  refreshCauseRef.current = refreshCause;
-  const dataRef = useRef(data);
-  dataRef.current = data;
+  const onReadyRef = useLatestRef(onReady);
+  const onRawDataRef = useLatestRef(onRawData);
+  const refreshCauseRef = useLatestRef(refreshCause);
+  const dataRef = useLatestRef(data);
 
   useEffect(() => {
     onRawDataRef.current?.(data);
@@ -507,8 +498,7 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
     }
     return ids;
   }, []);
-  const resolveOverlaySourceIdsRef = useRef(resolveOverlaySourceIds);
-  resolveOverlaySourceIdsRef.current = resolveOverlaySourceIds;
+  const resolveOverlaySourceIdsRef = useLatestRef(resolveOverlaySourceIds);
 
   const fetchOverlay = useCallback(async (
     structure: NetworkStatusTopologyResponse,
@@ -604,8 +594,7 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
       setInterfaceError('');
     }
   }, [t]);
-  const fetchOverlayRef = useRef(fetchOverlay);
-  fetchOverlayRef.current = fetchOverlay;
+  const fetchOverlayRef = useLatestRef(fetchOverlay);
 
   const fetchData = useCallback(async (options?: { force?: boolean }) => {
     if (!runtimeActiveRef.current) return;
@@ -1143,12 +1132,9 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
 
   const handleResetLayout = useCallback(() => {
     if (!canPersistLayout || !topoConfig) return;
-    Modal.confirm({
+    confirmCentered(t, {
       title: t('dashboard.networkTopoResetLayout'),
       content: t('dashboard.networkTopoResetLayoutConfirm'),
-      okText: t('common.confirm'),
-      cancelText: t('common.cancel'),
-      centered: true,
       onOk: () => {
         setEphemeralPositions({});
         emitLayoutChange(resetNetworkStatusTopologyLayout(topoConfig, layoutMode));
@@ -1400,26 +1386,10 @@ const NetworkStatusTopology: React.FC<NetworkStatusTopologyProps> = ({
     ? `${alertModalNode.name || alertModalNode.id} · ${t('dashboard.networkTopoPopoverAlerts')} ${alertModalCount}（${t('dashboard.networkTopoLatestItems', undefined, { n: alertItems.length })}）`
     : '';
   const alertModalColumns = [
-    {
-      title: t('dashboard.networkTopoAlertLevel', '级别'),
-      dataIndex: 'level',
-      key: 'level',
-    },
-    {
-      title: t('dashboard.networkTopoAlertType', '类型'),
-      dataIndex: 'alert_type',
-      key: 'alert_type',
-    },
-    {
-      title: t('dashboard.networkTopoAlertContent', '内容'),
-      dataIndex: 'content',
-      key: 'content',
-    },
-    {
-      title: t('dashboard.networkTopoAlertStartTime', '开始时间'),
-      dataIndex: 'start_event_time',
-      key: 'start_event_time',
-    },
+    tableColumn('level', t('dashboard.networkTopoAlertLevel', '级别')),
+    tableColumn('alert_type', t('dashboard.networkTopoAlertType', '类型')),
+    tableColumn('content', t('dashboard.networkTopoAlertContent', '内容')),
+    tableColumn('start_event_time', t('dashboard.networkTopoAlertStartTime', '开始时间')),
   ];
   
   return (

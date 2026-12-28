@@ -10,7 +10,7 @@ import {
 } from '@/app/apm/components/metric-format';
 import MetricValue from '@/app/apm/components/metric-value';
 import ServiceTagOverflow, { type ServiceTagItem } from '@/app/apm/components/service-tag-overflow';
-import Sparkline from '@/app/apm/components/home/sparkline';
+import Sparkline from '@/components/sparkline';
 import { useTranslation } from '@/utils/i18n';
 export type ActiveAlertStatus = 'normal' | 'info' | 'warning' | 'error' | 'critical';
 

@@ -51,6 +51,28 @@ class CwAmazonAws(object):
         )
 
 
+def _query_list(driver, service, action, response_field, next_token, params, **options):
+    return request_get_list(
+        service,
+        action,
+        response_field,
+        next_token,
+        region_id=driver.region_id,
+        access_key=driver.access_key,
+        secret_key=driver.secret_key,
+        action_dict=params,
+        **options,
+    )
+
+
+def _ec2_list(driver, action, response_field, next_token, params, *, id_key, ids, **options):
+    """先合并调用方的过滤条件，显式 ID 按 EC2 的 1 起始序号覆盖同名条件。"""
+    query = {"Version": driver.version, **params}
+    if ids:
+        query[id_key] = dict(enumerate(ids, start=1))
+    return success(_query_list(driver, "ec2", action, response_field, next_token, query, **options))
+
+
 class AmazonAws(PublicCloudManage):
     """
     AmazonAws接口类
@@ -116,97 +138,20 @@ class AmazonAws(PublicCloudManage):
         return {"result": connection_result["result"]}
 
     def list_regions(self, regions_name=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "RegionName"
-        response_field = "regionInfo"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeRegions"
-        resource_id_list.update(kwargs)
-        if regions_name:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(regions_name):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeRegions", "regionInfo", next_token, kwargs, id_key="RegionName", ids=regions_name)
 
     def list_zones(self, zones_name=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "ZoneId"
-        response_field = "availabilityZoneInfo"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeAvailabilityZones"
-        resource_id_list.update(kwargs)
-        if zones_name:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(zones_name):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeAvailabilityZones", "availabilityZoneInfo", next_token, kwargs, id_key="ZoneId", ids=zones_name)
 
     # *********************** Vm *****************************************
     def list_vms(self, vms_id=None, next_token=None, _format=True, **kwargs):
-        service = "ec2"
-        request_field = "InstanceId"
-        response_field = "reservationSet"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeInstances"
-        resource_id_list.update(kwargs)
-        if vms_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(vms_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-                _format=_format,
-            )
-        )
+        return _ec2_list(self, "DescribeInstances", "reservationSet", next_token, kwargs, id_key="InstanceId", ids=vms_id, _format=_format)
 
     def list_rds(self, next_token=None, _format=True, **kwargs):
 
-        service = "rds"
-        response_field = "DBInstances"
-        resource_id_list = {"Version": "2014-10-31"}
-        action = "DescribeDBInstances"
-
-        rds_data = request_get_list(
-            service,
-            action,
-            response_field,
-            next_token,
-            region_id=self.region_id,
-            access_key=self.access_key,
-            secret_key=self.secret_key,
-            action_dict=resource_id_list,
-            item_field="DBInstance",
-            _format=_format,
+        rds_data = _query_list(
+            self, "rds", "DescribeDBInstances", "DBInstances", next_token,
+            {"Version": "2014-10-31"}, item_field="DBInstance", _format=_format,
         )
         if isinstance(rds_data, dict):
             return rds_data
@@ -237,67 +182,25 @@ class AmazonAws(PublicCloudManage):
             return fail("list msk clusters failed")
 
     def list_elasticaches(self, next_token=None, _format=True, **kwargs):
-        service = "elasticache"
-        response_field = "ReplicationGroups"
-        resource_id_list = {"Version": "2015-02-02"}
-        action = "DescribeReplicationGroups"
-
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-                item_field="ReplicationGroup",
-                _format=_format,
-            )
+        data = _query_list(
+            self, "elasticache", "DescribeReplicationGroups", "ReplicationGroups", next_token,
+            {"Version": "2015-02-02"}, item_field="ReplicationGroup", _format=_format,
         )
+        return success(data)
 
     def list_elasticaches_nodes(self, next_token=None, _format=True, **kwargs):
-        service = "elasticache"
-        response_field = "CacheClusters"
-        resource_id_list = {"Version": "2015-02-02"}
-        action = "DescribeCacheClusters"
-
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-                item_field="CacheCluster",
-                _format=_format,
-            )
+        data = _query_list(
+            self, "elasticache", "DescribeCacheClusters", "CacheClusters", next_token,
+            {"Version": "2015-02-02"}, item_field="CacheCluster", _format=_format,
         )
+        return success(data)
 
     def list_certificates(self, next_token=None, _format=True, **kwargs):
-        service = "rds"
-        response_field = "Certificates"
-        resource_id_list = {"Version": "2014-10-31"}
-        action = "DescribeCertificates"
-
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-                item_field="Certificate",
-                _format=_format,
-            )
+        data = _query_list(
+            self, "rds", "DescribeCertificates", "Certificates", next_token,
+            {"Version": "2014-10-31"}, item_field="Certificate", _format=_format,
         )
+        return success(data)
 
     def list_eks_clusters(self, next_token=None, _format=True, **kwargs):
         eks_clusters = []
@@ -354,25 +257,11 @@ class AmazonAws(PublicCloudManage):
             return fail("list cf distributions failed")
 
     def list_elbs(self, next_token=None, _format=True, **kwargs):
-        service = "elasticloadbalancing"
-        response_field = "DescribeLoadBalancersResponse"
-        resource_id_list = {"Version": "2015-12-01", "PageSize": 300}
-        action = "DescribeLoadBalancers"
-
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-                item_field="DescribeLoadBalancersResult.LoadBalancers.member",
-                _format=_format,
-            )
+        data = _query_list(
+            self, "elasticloadbalancing", "DescribeLoadBalancers", "DescribeLoadBalancersResponse", next_token,
+            {"Version": "2015-12-01", "PageSize": 300}, item_field="DescribeLoadBalancersResult.LoadBalancers.member", _format=_format,
         )
+        return success(data)
 
     def list_s3_buckets(self, next_token=None, _format=True, timeout=5, **kwargs):
         """
@@ -989,28 +878,7 @@ class AmazonAws(PublicCloudManage):
 
     # ***********************Disk*****************************************
     def list_disks(self, disks_id=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "VolumeId"
-        response_field = "volumeSet"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeVolumes"
-        resource_id_list.update(kwargs)
-        if disks_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(disks_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeVolumes", "volumeSet", next_token, kwargs, id_key="VolumeId", ids=disks_id)
 
     def create_disk(self, *args, **kwargs):
         """
@@ -1128,28 +996,7 @@ class AmazonAws(PublicCloudManage):
 
     # ***********************Vpc*****************************************
     def list_vpcs(self, vpcs_id=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "VpcId"
-        response_field = "vpcSet"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeVpcs"
-        resource_id_list.update(kwargs)
-        if vpcs_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(vpcs_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeVpcs", "vpcSet", next_token, kwargs, id_key="VpcId", ids=vpcs_id)
 
     def create_vpc(self, *args, **kwargs):
         """
@@ -1219,28 +1066,7 @@ class AmazonAws(PublicCloudManage):
 
     # ***********************Subnet****************************************
     def list_subnets(self, subnets_id=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "SubnetId"
-        response_field = "subnetSet"
-        resource_id_list = {"Version": self.version}
-        action = "DescribeSubnets"
-        resource_id_list.update(kwargs)
-        if subnets_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(subnets_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeSubnets", "subnetSet", next_token, kwargs, id_key="SubnetId", ids=subnets_id)
 
     def create_subnet(self, *args, **kwargs):
         """
@@ -1303,28 +1129,7 @@ class AmazonAws(PublicCloudManage):
 
     # ***********************Security_group****************************************
     def list_security_groups(self, security_groups_id=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "GroupId"
-        response_field = "securityGroupInfo"
-        action = "DescribeSecurityGroups"
-        resource_id_list = {"Version": self.version}
-        resource_id_list.update(kwargs)
-        if security_groups_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(security_groups_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        return _ec2_list(self, "DescribeSecurityGroups", "securityGroupInfo", next_token, kwargs, id_key="GroupId", ids=security_groups_id)
 
     def create_security_group(self, **kwargs):
         """
@@ -1375,29 +1180,9 @@ class AmazonAws(PublicCloudManage):
             logger.error("DeleteSecurityGroup response Failure")
 
     def list_security_group_rules(self, security_group_id=None, next_token=None, **kwargs):
-        service = "ec2"
-        request_field = "SecurityGroupRuleId"
-        response_field = "securityGroupRuleSet"
-        action = "DescribeSecurityGroupRules"
-        resource_id_list = {"Version": self.version}
-        resource_id_list.update(kwargs)
-        if isinstance(security_group_id, list):
-            security_group_id = [security_group_id]
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(security_group_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        # 旧接口仅接受列表，整个列表作为第一个规则过滤值。
+        ids = [security_group_id] if isinstance(security_group_id, list) else None
+        return _ec2_list(self, "DescribeSecurityGroupRules", "securityGroupRuleSet", next_token, kwargs, id_key="SecurityGroupRuleId", ids=ids)
 
     # ***********************Snap_shots****************************************
     def list_snapshots(self, snapshots_id=None, next_token=None, **kwargs):
@@ -1407,28 +1192,8 @@ class AmazonAws(PublicCloudManage):
         RestorableBy.N      Type: Array of strings
         SnapshotId.N        Type: Array of strings
         """
-        service = "ec2"
-        request_field = "SnapshotId"
-        response_field = "snapshotSet"
-        action = "DescribeSnapshots"
-        resource_id_list = {"Version": self.version, "Owner.1": "self"}
-        resource_id_list.update(kwargs)
-        if snapshots_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(snapshots_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        params = {"Owner.1": "self", **kwargs}
+        return _ec2_list(self, "DescribeSnapshots", "snapshotSet", next_token, params, id_key="SnapshotId", ids=snapshots_id)
 
     def create_snapshot(self, **kwargs):
         """
@@ -1480,28 +1245,8 @@ class AmazonAws(PublicCloudManage):
         RestorableBy.N      Type: Array of strings
         SnapshotId.N        Type: Array of strings
         """
-        service = "ec2"
-        request_field = "ImageId"
-        response_field = "imagesSet"
-        action = "DescribeImages"
-        resource_id_list = {"Version": self.version, "Owner.1": "self"}
-        resource_id_list.update(kwargs)
-        if images_id:
-            resource_id_list[request_field] = {}
-            for index, resource_id in enumerate(images_id):
-                resource_id_list[request_field].update({index + 1: resource_id})
-        return success(
-            request_get_list(
-                service,
-                action,
-                response_field,
-                next_token,
-                region_id=self.region_id,
-                access_key=self.access_key,
-                secret_key=self.secret_key,
-                action_dict=resource_id_list,
-            )
-        )
+        params = {"Owner.1": "self", **kwargs}
+        return _ec2_list(self, "DescribeImages", "imagesSet", next_token, params, id_key="ImageId", ids=images_id)
 
     def delete_image(self, image_id, **kwargs):
 

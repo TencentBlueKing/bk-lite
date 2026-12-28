@@ -9,6 +9,17 @@ export const METRIC_CATALOG_PAGE_SIZE = 100;
 /** 选择器累计上限：避免异常大目录拖垮页面。 */
 export const METRIC_CATALOG_MAX_ITEMS = 5000;
 
+// 指标与分组目录共用分页协议，保留有效响应中的附加字段。
+export function readMetricCatalogPage<T>(response: unknown): MetricCatalogPage<T> {
+  if (
+    typeof response === 'object' && response !== null &&
+    'count' in response && 'items' in response && Array.isArray(response.items)
+  ) {
+    return response as MetricCatalogPage<T>;
+  }
+  return { count: 0, items: [] };
+}
+
 type GetCatalogPage<T> = (
   params?: MetricsParam,
   config?: unknown

@@ -1,6 +1,6 @@
-import type { NetworkTopologyLayoutMode } from '@/app/cmdb/components/networkTopology';
-import { applyNodePositionOverrides } from '@/app/cmdb/components/networkTopology/graphModel';
-import type { NetworkTopologyLayoutResult } from '@/app/cmdb/components/networkTopology/types';
+import type { NetworkTopologyLayoutMode } from '@/components/network-topology';
+import { applyNodePositionOverrides } from '@/components/network-topology/graphModel';
+import type { NetworkTopologyLayoutResult } from '@/components/network-topology/types';
 import type {
   NetworkStatusTopologyConfig,
   NetworkStatusTopologyLayoutMode,
@@ -12,8 +12,8 @@ export {
   MANUAL_EDGE_VERTEX_COLLINEAR_TOLERANCE,
   MANUAL_EDGE_VERTEX_MIN_SEGMENT,
   normalizeManualEdgeVertices,
-} from '@/app/cmdb/components/networkTopology/edgeGeometry';
-export type { EdgeGeometryPoint } from '@/app/cmdb/components/networkTopology/edgeGeometry';
+} from '@/components/network-topology/edgeGeometry';
+export type { EdgeGeometryPoint } from '@/components/network-topology/edgeGeometry';
 
 export const DEFAULT_NETWORK_STATUS_TOPOLOGY_LAYOUT_MODE: NetworkTopologyLayoutMode =
   'hierarchical';

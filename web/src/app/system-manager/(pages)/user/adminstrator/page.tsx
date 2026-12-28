@@ -1,5 +1,6 @@
 "use client";
 
+import PermissionButton from '@/components/permission/PermissionButton';
 import React, { useMemo } from 'react';
 import { Button, Popconfirm, Space, Select } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -99,15 +100,13 @@ const AdminUsers: React.FC = () => {
         right={(
           <SystemManagerWorkbenchPanel bodyClassName="flex min-h-0 flex-col p-4">
             <div className="mb-4 flex justify-end">
-              <PermissionWrapper requiredPermissions={['Add']}>
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={openAddAdminModal}
-                >
-                  {t('common.new')}
-                </Button>
-              </PermissionWrapper>
+              <PermissionButton permission="Add"
+                type="primary"
+                icon={<PlusOutlined />}
+                onClick={openAddAdminModal}
+              >
+                {t('common.new')}
+              </PermissionButton>
             </div>
             <SystemManagerFillTable>
               <CustomTable

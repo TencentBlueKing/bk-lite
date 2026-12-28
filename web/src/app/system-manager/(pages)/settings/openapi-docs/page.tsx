@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Spin, Tag, message } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -226,10 +227,7 @@ const OpenApiDocsPage: React.FC = () => {
     Boolean(appliedQuery) || serviceFilter !== 'all' || methodFilter !== 'ALL' || kindFilter !== 'all';
 
   const columns: ColumnsType<OpenAPIDocRow> = [
-    {
-      title: t('system.settings.openapiDocs.method'),
-      dataIndex: 'method',
-      key: 'method',
+    tableColumn('method', t('system.settings.openapiDocs.method'), {
       width: 80,
       render: (method: string, row) => (
         <div className="relative flex items-center pl-1">
@@ -239,11 +237,8 @@ const OpenApiDocsPage: React.FC = () => {
           {renderMethodBadge(method, row.kind)}
         </div>
       ),
-    },
-    {
-      title: t('system.settings.openapiDocs.path'),
-      dataIndex: 'path',
-      key: 'path',
+    }),
+    tableColumn('path', t('system.settings.openapiDocs.path'), {
       width: 220,
       ellipsis: { showTitle: false },
       render: (path: string) => {
@@ -266,11 +261,8 @@ const OpenApiDocsPage: React.FC = () => {
           </div>
         );
       },
-    },
-    {
-      title: t('system.settings.openapiDocs.service'),
-      dataIndex: 'service',
-      key: 'service',
+    }),
+    tableColumn('service', t('system.settings.openapiDocs.service'), {
       width: 112,
       ellipsis: { showTitle: false },
       render: (service: string) => (
@@ -280,11 +272,8 @@ const OpenApiDocsPage: React.FC = () => {
           getPopupContainer={() => document.body}
         />
       ),
-    },
-    {
-      title: t('system.settings.openapiDocs.summary'),
-      dataIndex: 'summary',
-      key: 'summary',
+    }),
+    tableColumn('summary', t('system.settings.openapiDocs.summary'), {
       width: 400,
       ellipsis: { showTitle: false },
       render: (summary: string, row) => {
@@ -312,7 +301,7 @@ const OpenApiDocsPage: React.FC = () => {
           />
         );
       },
-    },
+    }),
   ];
 
   return (

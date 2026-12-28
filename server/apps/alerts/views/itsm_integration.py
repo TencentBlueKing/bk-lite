@@ -8,6 +8,7 @@ from apps.alerts.itsm.integration import public_config, save_configuration, test
 from apps.alerts.models.itsm import AlertItsmIntegration
 from apps.alerts.utils.permission_scope import get_authorized_group_ids, get_current_team_from_request
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_detail
 
 
 def current_team(request):
@@ -33,7 +34,7 @@ class ItsmIntegrationViewSet(viewsets.ViewSet):
         try:
             test_configuration(current_team(request), request.data)
         except ItsmError as exc:
-            return Response({"detail": str(exc)}, status=400)
+            return drf_detail(str(exc), status=400)
         return Response({"connected": True, "message": "连接和认证成功；未创建工单，流程可用性需单独验证"})
 
     @action(detail=False, methods=["get"])
@@ -41,13 +42,13 @@ class ItsmIntegrationViewSet(viewsets.ViewSet):
     def services(self, request):
         instance = AlertItsmIntegration.objects.filter(team_id=current_team(request), enabled=True).first()
         if instance is None:
-            return Response({"detail": "请先启用 ITSM 连接"}, status=400)
+            return drf_detail("请先启用 ITSM 连接", status=400)
         from apps.alerts.itsm.client import ItsmClient
 
         try:
             services = ItsmClient(instance.connection_config()).services()
         except ItsmError as exc:
-            return Response({"detail": str(exc)}, status=400)
+            return drf_detail(str(exc), status=400)
         return Response([{"value": item["workflow_key"], "label": item["label"]} for item in services])
 
     @action(detail=False, methods=["get"])
@@ -55,14 +56,14 @@ class ItsmIntegrationViewSet(viewsets.ViewSet):
     def form_fields(self, request):
         workflow_key = str(request.query_params.get("workflow_key") or "").strip()
         if not workflow_key:
-            return Response({"detail": "请填写流程标识"}, status=400)
+            return drf_detail("请填写流程标识", status=400)
         instance = AlertItsmIntegration.objects.filter(team_id=current_team(request), enabled=True).first()
         if instance is None:
-            return Response({"detail": "请先启用 ITSM 连接"}, status=400)
+            return drf_detail("请先启用 ITSM 连接", status=400)
         from apps.alerts.itsm.client import ItsmClient
 
         try:
             fields = ItsmClient(instance.connection_config()).form_fields(workflow_key)
         except ItsmError as exc:
-            return Response({"detail": str(exc)}, status=400)
+            return drf_detail(str(exc), status=400)
         return Response(fields)

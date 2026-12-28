@@ -4,6 +4,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import F
 from rest_framework.exceptions import ValidationError
 
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.time_util import format_rfc3339_utc
 from apps.log.constants.victoriametrics import VictoriaLogsConstants
 from apps.log.models import CollectInstance, CollectType, LogExtractor
@@ -203,14 +204,7 @@ def _preview(saved, event: dict, draft: dict, before_rule_id: int | None, identi
         queryset = queryset.filter(sort_order__lt=target.sort_order)
     rules = [
         normalize_rule(
-            {
-                "extractor_type": item.extractor_type,
-                "source_field": item.source_field,
-                "target_field": item.target_field,
-                "condition": item.condition,
-                "config": item.config,
-                "delete_source": item.delete_source,
-            }
+            pick_attrs(item, "extractor_type", "source_field", "target_field", "condition", "config", "delete_source")
         )
         for item in queryset
     ]

@@ -355,8 +355,11 @@ describe('ChartNode title link', () => {
 
     expect(link.querySelector('.anticon-export')).toBeTruthy();
     expect(link.querySelector('.anticon-share-alt')).toBeNull();
-    expect(link.className).toContain('w-0');
-    expect(link.className).toContain('group-hover:w-5');
+    expect(Array.from(link.classList)).toEqual(expect.arrayContaining([
+      'w-5', 'pointer-events-none', 'opacity-0',
+      'group-hover:pointer-events-auto', 'group-hover:opacity-100',
+      'group-focus-within:pointer-events-auto', 'group-focus-within:opacity-100',
+    ]));
     expect(link.className).not.toContain('absolute');
     expect(link.className).not.toContain('text-(--color-text-3)');
     expect(title.textContent).toBe('CPU');

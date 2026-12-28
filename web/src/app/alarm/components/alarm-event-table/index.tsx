@@ -1,3 +1,5 @@
+import { copyFields } from '@/utils/copyFields';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState } from 'react';
 import { Button } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
@@ -148,12 +150,9 @@ const AlarmEventTable: React.FC<AlarmEventTableProps> = ({
         </div>
       ),
     },
-    {
-      title: t('alarms.object'),
-      dataIndex: 'resource_type',
-      key: 'resource_type',
+    tableColumn('resource_type', t('alarms.object'), {
       width: 120,
-    },
+    }),
     ...getMonitorIdentityColumns<AlarmEventTableItem>(t),
     {
       title: t('alarms.state'),
@@ -168,24 +167,15 @@ const AlarmEventTable: React.FC<AlarmEventTableProps> = ({
         />
       ),
     },
-    {
-      title: t('alarms.metricName'),
-      dataIndex: 'item',
-      key: 'item',
+    tableColumn('item', t('alarms.metricName'), {
       width: 120,
-    },
-    {
-      title: t('alarms.metricValue'),
-      dataIndex: 'value',
-      key: 'value',
+    }),
+    tableColumn('value', t('alarms.metricValue'), {
       width: 120,
-    },
-    {
-      title: t('alarms.source'),
-      dataIndex: 'source_name',
-      key: 'source_name',
+    }),
+    tableColumn('source_name', t('alarms.source'), {
       width: 120,
-    },
+    }),
     {
       title: t('alarmCommon.action'),
       key: 'action',
@@ -207,11 +197,7 @@ const AlarmEventTable: React.FC<AlarmEventTableProps> = ({
         columns={columns}
         dataSource={dataSource}
         scroll={{ x: 'max-content', y: tableScrollY }}
-        pagination={{
-          current: pagination.current,
-          pageSize: pagination.pageSize,
-          total: pagination.total,
-        }}
+        pagination={copyFields(pagination, ['current', 'pageSize', 'total'])}
         onChange={(pag) =>
           onChange({
             current: pag.current ?? pagination.current,

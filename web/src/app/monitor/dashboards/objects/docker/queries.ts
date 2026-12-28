@@ -1,22 +1,8 @@
+import type { RankingQuery } from '../common/dashboard-rankings';
 /** Docker 容器资源 TopN */
 export const DOCKER_TOP_N = 8;
 
-interface GuideItem {
-  label: string;
-  detail: string;
-}
-
-export interface DockerTopQuery {
-  key: string;
-  title: string;
-  unit: string;
-  color: string;
-  query: string;
-  labelKeys: string[];
-  guide: GuideItem[];
-}
-
-export const DOCKER_TOP_QUERIES: DockerTopQuery[] = [
+export const DOCKER_TOP_QUERIES: RankingQuery[] = [
   {
     key: 'cpu',
     title: '容器 CPU Top',

@@ -1,3 +1,4 @@
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React from 'react';
 import { ReloadOutlined } from '@ant-design/icons';
 import { Button, Drawer, Tag, Tooltip } from 'antd';
@@ -44,44 +45,25 @@ const UserSyncRecordsDrawer: React.FC<UserSyncRecordsDrawerProps> = ({
   const { convertToLocalizedTime } = useLocalizedTime();
 
   const columns = [
-    {
-      title: t('common.name'),
-      dataIndex: 'source_name',
-      key: 'source_name',
-    },
-    {
-      title: t('system.user.userSyncPage.recordColumns.startedAt'),
-      dataIndex: 'started_at',
-      key: 'started_at',
+    tableColumn('source_name', t('common.name')),
+    tableColumn('started_at', t('system.user.userSyncPage.recordColumns.startedAt'), {
       render: (_, record) => {
         return (<p>{convertToLocalizedTime(record.started_at, 'YYYY-MM-DD HH:mm:ss')}</p>)
       }
-    },
-    {
-      title: t('system.user.userSyncPage.recordColumns.status'),
-      dataIndex: 'status',
-      key: 'status',
+    }),
+    tableColumn('status', t('system.user.userSyncPage.recordColumns.status'), {
       render: (status: RunStatus) => (
         <Tag color={RUN_STATUS_TEXT_STYLE[status]}>{t(`system.user.userSyncPage.runStatus.${status}`)}</Tag>
       ),
       width: 80
-    },
-    {
-      title: t('system.user.userSyncPage.recordColumns.syncedUsers'),
-      dataIndex: 'synced_user_count',
-      key: 'synced_user_count',
+    }),
+    tableColumn('synced_user_count', t('system.user.userSyncPage.recordColumns.syncedUsers'), {
       width: 80
-    },
-    {
-      title: t('system.user.userSyncPage.recordColumns.syncedGroups'),
-      dataIndex: 'synced_group_count',
-      key: 'synced_group_count',
+    }),
+    tableColumn('synced_group_count', t('system.user.userSyncPage.recordColumns.syncedGroups'), {
       width: 80
-    },
-    {
-      title: t('system.user.userSyncPage.recordColumns.summary'),
-      dataIndex: 'summary',
-      key: 'summary',
+    }),
+    tableColumn('summary', t('system.user.userSyncPage.recordColumns.summary'), {
       ellipsis: true,
       render: (_: string, record: RecordRow) => {
         const summary = getUserSyncRunSummary(record, t);
@@ -91,7 +73,7 @@ const UserSyncRecordsDrawer: React.FC<UserSyncRecordsDrawerProps> = ({
           </Tooltip>
         );
       },
-    },
+    }),
     {
       title: t('system.user.userSyncPage.recordColumns.actions', '操作'),
       key: 'actions',

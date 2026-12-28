@@ -1,5 +1,10 @@
 'use client';
 
+import { createPagination } from '@/utils/pagination';
+import { copyFields } from '@/utils/copyFields';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { confirmDelete } from '@/utils/confirmCentered';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import OperateOid from './components/operateOid';
 import CustomTable from '@/components/custom-table';
@@ -7,7 +12,7 @@ import SearchActionBar from '@/components/search-action-bar';
 import PermissionWrapper from '@/components/permission';
 import { PlusOutlined } from '@ant-design/icons';
 import { getNetworkDeviceOptions } from '@/app/cmdb/constants/professCollection';
-import { Alert, Button, Select, Modal, message } from 'antd';
+import { Alert, Button, Select, message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useOidApi } from '@/app/cmdb/api';
 import { useSearchParams } from 'next/navigation';
@@ -34,11 +39,7 @@ const OidLibrary: React.FC = () => {
   const listCount = useRef<number>(0);
   const searchKeyRef = useRef<string>(oidFromUrl);
   const deviceTypeRef = useRef<string[]>([]);
-  const paginationRef = useRef({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const paginationRef = useRef(createPagination(20));
 
   const deviceTypeList = useMemo(() => getNetworkDeviceOptions(t), [t]);
   const [deviceType, setDeviceType] = useState<string[]>([]);
@@ -50,11 +51,7 @@ const OidLibrary: React.FC = () => {
   const [dataList, setDataList] = useState<ListItem[]>([]);
   const [columns, setColumns] = useState<any[]>([]);
   const [currentRow, setCurrentRow] = useState<ListItem | null>(null);
-  const [pagination, setPagination] = useState({
-    current: 1,
-    total: 0,
-    pageSize: 20,
-  });
+  const [pagination, setPagination] = useState(createPagination(20));
 
   useEffect(() => {
     deviceTypeRef.current = deviceType;
@@ -70,14 +67,7 @@ const OidLibrary: React.FC = () => {
 
   const operateMap = (type: 'add' | 'edit', row?: ListItem) => {
     if (type === 'edit' && row) {
-      setCurrentRow({
-        id: row.id,
-        model: row.model,
-        brand: row.brand,
-        device_type: row.device_type,
-        oid: row.oid,
-        built_in: row.built_in,
-      });
+      setCurrentRow(copyFields(row, ['id', 'model', 'brand', 'device_type', 'oid', 'built_in']));
     } else {
       setCurrentRow(null);
     }
@@ -86,13 +76,7 @@ const OidLibrary: React.FC = () => {
 
   const delMap = useCallback(
     async (row: ListItem) => {
-      Modal.confirm({
-        title: t('common.delConfirm'),
-        content: t('common.delConfirmCxt'),
-        okText: t('common.confirm'),
-        cancelText: t('common.cancel'),
-        okButtonProps: { danger: true },
-        centered: true,
+      confirmDelete(t, {
         onOk: async () => {
           try {
             await deleteOid(row.id);
@@ -228,29 +212,14 @@ const OidLibrary: React.FC = () => {
     }));
 
     return [
-      {
-        title: t('OidLibrary.model'),
-        dataIndex: 'model',
-        key: 'model',
-      },
-      {
-        title: t('OidLibrary.brand'),
-        dataIndex: 'brand',
-        key: 'brand',
-      },
-      {
-        title: 'OID',
-        dataIndex: 'oid',
-        key: 'oid',
-      },
-      {
-        title: t('OidLibrary.deviceType'),
-        dataIndex: 'device_type',
-        key: 'device_type',
+      tableColumn('model', t('OidLibrary.model')),
+      tableColumn('brand', t('OidLibrary.brand')),
+      tableColumn('oid', 'OID'),
+      tableColumn('device_type', t('OidLibrary.deviceType'), {
         filters: deviceTypeFilters,
         filterMultiple: false,
         render: (type: string) => getDeviceType(type),
-      },
+      }),
       {
         title: t('common.actions'),
         key: 'operation',
@@ -351,11 +320,9 @@ const OidLibrary: React.FC = () => {
           onClear: handleFilterClear,
         }}
         actions={(
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={() => operateMap('add')}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={() => operateMap('add')}>
+            {t('common.new')}
+          </PermissionButton>
         )}
       />
       <div className="min-h-0 h-full flex-1 overflow-hidden">

@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import {
   ApartmentOutlined,
   CheckCircleOutlined,
@@ -192,10 +193,7 @@ export function WorkflowDashboardPage() {
   const hasTrend = (data?.trend || []).some((item) => item.total > 0);
 
   const recentColumns: ColumnsType<ExecutionRecord> = [
-    {
-      title: t('workflowOrchestration.workflow.shortName', '流程'),
-      dataIndex: 'workflow_name',
-      key: 'workflow_name',
+    tableColumn('workflow_name', t('workflowOrchestration.workflow.shortName', '流程'), {
       width: 210,
       ellipsis: true,
       render: (value: string, record) => (
@@ -204,20 +202,17 @@ export function WorkflowDashboardPage() {
           {record.workflow_deleted ? <Tag className="shrink-0">{t('workflowOrchestration.workflow.deleted', '流程已删除')}</Tag> : null}
         </div>
       ),
-    },
+    }),
     { title: t('common.version', '版本'), dataIndex: 'workflow_version', key: 'workflow_version', width: 72, render: (value: number) => value ? `v${value}` : '--' },
     { title: t('workflowOrchestration.trigger.method', '触发方式'), dataIndex: 'trigger_type', key: 'trigger_type', width: 100, render: (value: WorkflowTriggerType) => triggerLabels[value] || '--' },
     { title: t('workflowOrchestration.execution.startedBy', '发起人'), dataIndex: 'started_by', key: 'started_by', width: 100, render: (value: string) => value || '--' },
-    {
-      title: t('common.status', '状态'),
-      dataIndex: 'status',
-      key: 'status',
+    tableColumn('status', t('common.status', '状态'), {
       width: 125,
       render: (value: ExecutionStatus) => {
         const status = executionStatusPresentation[value];
         return status ? <Tag color={status.color}>{t(`workflowOrchestration.execution.status.${value}`, status.label)}</Tag> : '--';
       },
-    },
+    }),
     { title: t('workflowOrchestration.execution.startedAt', '启动时间'), dataIndex: 'created_at', key: 'created_at', width: 145, render: (value: string) => <span className="text-[var(--color-text-3)]">{value ? convertToLocalizedTime(value, 'MM-DD HH:mm:ss') : '--'}</span> },
     { title: t('workflowOrchestration.execution.duration', '耗时'), dataIndex: 'duration_ms', key: 'duration_ms', width: 90, render: (value: number | null) => <span className="tabular-nums">{formatDuration(value)}</span> },
     { title: t('common.actions', '操作'), key: 'actions', width: 72, fixed: 'right', render: (_, record) => <WorkflowPermission operation="View" area="executions" instancePermissions={record.permission}><Button type="link" size="small" onClick={() => router.push(executionsByWorkflowHref(record.workflow_name))}>{t('common.details', '详情')}</Button></WorkflowPermission> },

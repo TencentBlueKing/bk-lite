@@ -503,3 +503,37 @@ def test_get_status_missing_results_returns_empty(monkeypatch):
         WebhookClient, "_request", staticmethod(lambda *a, **k: {"status": "success"})
     )
     assert WebhookClient.get_status(["a"]) == []
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "payload", "resource_id"),
+    [
+        ("train", {"id": "AnomalyDetection_Train_7"}, "AnomalyDetection_Train_7"),
+        ("status", {"ids": ["Classification_Serving_2", "Classification_Serving_3"]}, "Classification_Serving_2"),
+        ("serve", {"id": "TimeseriesPredict_Serving_1"}, "TimeseriesPredict_Serving_1"),
+        ("remove", {"id": "LogClustering_Serving_3"}, "LogClustering_Serving_3"),
+    ],
+)
+def test_transport_warning_preserves_operation_and_omits_body(monkeypatch, caplog, endpoint, payload, resource_id):
+    sentinel = "transport-test-secret"
+    monkeypatch.setenv("WEBHOOK_SERVER_URL", f"http://example.invalid/{sentinel}/")
+    error = requests.ConnectionError(sentinel)
+    body = {**payload, "token": sentinel}
+
+    def fail(url, json, timeout):
+        assert json is body
+        raise error
+
+    monkeypatch.setattr(requests, "post", fail)
+    with caplog.at_level("WARNING", logger="mlops"), pytest.raises(WebhookConnectionError) as caught:
+        WebhookClient._request(endpoint, body)
+    assert caught.value.__context__ is error
+    assert str(caught.value) == WEBHOOK_CONNECTION_FAILED
+    record, = [item for item in caplog.records if item.name == "mlops"]
+    assert record.levelname == "WARNING"
+    assert record.msg == "event=mlops_webhook_transport_failed failed_stage=%s resource_id=%s error_type=%s"
+    assert record.args == (endpoint, resource_id, "ConnectionError")
+    assert record.getMessage() == f"event=mlops_webhook_transport_failed failed_stage={endpoint} resource_id={resource_id} error_type=ConnectionError"
+    assert record.exc_info is None
+    assert sentinel not in repr(record.args)
+    assert sentinel not in caplog.text

@@ -1,5 +1,6 @@
 'use client';
 
+import { copyFields } from '@/utils/copyFields';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -69,11 +70,7 @@ export default function ApmApplicationsPage() {
   const openEdit = (application: ApmApplication) => {
     setEditing(application);
     form.resetFields();
-    form.setFieldsValue({
-      name: application.name,
-      description: application.description,
-      organization_ids: application.organization_ids,
-    });
+    form.setFieldsValue(copyFields(application, ['name', 'description', 'organization_ids']));
     setDrawerOpen(true);
   };
 

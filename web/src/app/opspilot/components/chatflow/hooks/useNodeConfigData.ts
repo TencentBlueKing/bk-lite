@@ -2,7 +2,7 @@ import { useState, useCallback } from 'react';
 import { message } from 'antd';
 import { useTranslation } from '@/utils/i18n';
 import { useSkillApi } from '@/app/opspilot/api/skill';
-import { useChannelApi } from '@/app/system-manager/api/channel';
+import { useNotificationChannels } from '@/app/module-link/notificationChannels';
 import { useStudioApi } from '@/app/opspilot/api/studio';
 import { useMemoryApi, type WorkflowMemorySpaceOption } from '@/app/opspilot/api/memory';
 import type { LlmModel } from '@/app/opspilot/types/skill';
@@ -10,7 +10,7 @@ import type { LlmModel } from '@/app/opspilot/types/skill';
 export const useNodeConfigData = () => {
   const { t } = useTranslation();
   const { fetchSkill, fetchLlmModels } = useSkillApi();
-  const { getChannelData } = useChannelApi();
+  const { getChannelData } = useNotificationChannels();
   const { getAllUsers } = useStudioApi();
   const { fetchWorkflowMemorySpaces } = useMemoryApi();
 

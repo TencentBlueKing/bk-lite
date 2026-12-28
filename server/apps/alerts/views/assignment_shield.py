@@ -6,23 +6,23 @@ from django.db import transaction
 from rest_framework import status
 from rest_framework.response import Response
 
-from apps.alerts.constants.constants import LogAction, LogTargetType
+from apps.alerts.constants.constants import LogAction
 from apps.alerts.filters import AlertAssignmentModelFilter, AlertShieldModelFilter
 from apps.alerts.models.alert_operator import AlertAssignment, AlertReminderTask, AlertShield
 from apps.alerts.models.notification_template import NotificationTemplateReference
 from apps.alerts.serializers import AlertAssignmentModelSerializer, AlertShieldModelSerializer
-from apps.alerts.utils.operator_log import record_operator_log
+from apps.alerts.views.rule_audit import AuditedRuleViewSet
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import alert_logger as logger
 from config.drf.pagination import CustomPageNumberPagination
-from config.drf.viewsets import ModelViewSet
 
 
-class AlertAssignmentModelViewSet(ModelViewSet):
+class AlertAssignmentModelViewSet(AuditedRuleViewSet):
     """
     告警分派策略视图集
     """
 
+    rule_label = "告警分派策略"
     queryset = AlertAssignment.objects.all()
     serializer_class = AlertAssignmentModelSerializer
     ordering_fields = ["priority", "created_at", "id"]
@@ -37,49 +37,20 @@ class AlertAssignmentModelViewSet(ModelViewSet):
     @HasPermission("alert_assign-Add")
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        log_data = {
-            "action": LogAction.ADD,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警分派策略-创建",
-            "target_id": serializer.data["id"],
-            "overview": f"创建告警分派策略[{serializer.data['name']}]",
-        }
-        record_operator_log(**log_data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+        return self._create_rule(request, request.data)
 
     @HasPermission("alert_assign-Edit")
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.MODIFY,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警分派策略-修改",
-            "target_id": instance.id,
-            "overview": f"修改告警分派策略[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.MODIFY, instance.id, instance.name)
         return super().update(request, *args, **kwargs)
 
     @HasPermission("alert_assign-Delete")
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.DELETE,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警分派策略-删除",
-            "target_id": instance.id,
-            "overview": f"删除告警分派策略[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.DELETE, instance.id, instance.name)
         NotificationTemplateReference.objects.filter(source_type="assignment", source_id=str(instance.id)).delete()
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
@@ -131,11 +102,12 @@ class AlertAssignmentModelViewSet(ModelViewSet):
             raise
 
 
-class AlertShieldModelViewSet(ModelViewSet):
+class AlertShieldModelViewSet(AuditedRuleViewSet):
     """
     告警屏蔽策略视图集
     """
 
+    rule_label = "告警屏蔽策略"
     queryset = AlertShield.objects.all()
     serializer_class = AlertShieldModelSerializer
     ordering_fields = ["created_at"]
@@ -150,48 +122,19 @@ class AlertShieldModelViewSet(ModelViewSet):
     @HasPermission("shield_strategy-Add")
     @transaction.atomic
     def create(self, request, *args, **kwargs):
-        serializer = self.get_serializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        self.perform_create(serializer)
-        headers = self.get_success_headers(serializer.data)
-        log_data = {
-            "action": LogAction.ADD,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警屏蔽策略-创建",
-            "target_id": serializer.data["id"],
-            "overview": f"创建告警屏蔽策略[{serializer.data['name']}]",
-        }
-        record_operator_log(**log_data)
-        return Response(serializer.data, status=status.HTTP_201_CREATED, headers=headers)
+        return self._create_rule(request, request.data)
 
     @HasPermission("shield_strategy-Edit")
     @transaction.atomic
     def update(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.MODIFY,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警屏蔽策略-修改",
-            "target_id": instance.id,
-            "overview": f"修改告警屏蔽策略[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.MODIFY, instance.id, instance.name)
         return super().update(request, *args, **kwargs)
 
     @HasPermission("shield_strategy-Delete")
     @transaction.atomic
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
-        log_data = {
-            "action": LogAction.DELETE,
-            "target_type": LogTargetType.SYSTEM,
-            "operator": request.user.username,
-            "operator_object": "告警屏蔽策略-删除",
-            "target_id": instance.id,
-            "overview": f"删除告警屏蔽策略[{instance.name}]",
-        }
-        record_operator_log(**log_data)
+        self._record_rule_change(request, LogAction.DELETE, instance.id, instance.name)
         instance.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)

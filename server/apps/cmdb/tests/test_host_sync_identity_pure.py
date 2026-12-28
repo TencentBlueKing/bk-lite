@@ -17,7 +17,7 @@ from apps.cmdb.services.host_sync_identity import (
     resolve_host_identity,
     should_refresh_host_inst_name,
 )
-from apps.node_mgmt.services.module_push_contract import LINK_CONFLICT
+from apps.core.module_push_contract import LINK_CONFLICT
 
 
 def test_host_lookup_key_normalizes_numeric_string():

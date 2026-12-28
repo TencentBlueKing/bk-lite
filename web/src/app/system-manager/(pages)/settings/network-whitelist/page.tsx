@@ -1,4 +1,6 @@
 'use client';
+import PermissionButton from '@/components/permission/PermissionButton';
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect } from 'react';
 import { Button, Space, Popconfirm, message, Form } from 'antd';
 import { PlusOutlined } from '@ant-design/icons';
@@ -110,36 +112,24 @@ const NetworkWhitelistPage: React.FC = () => {
   };
 
   const columns = [
-    {
-      title: t('system.settings.networkWhitelist.entryType'),
-      dataIndex: 'entry_type',
-      key: 'entry_type',
+    tableColumn('entry_type', t('system.settings.networkWhitelist.entryType'), {
       width: 100,
       render: (_: unknown, record: NetworkWhiteListItem) =>
         record.domain_name ? t('system.settings.networkWhitelist.typeDomain') : t('system.settings.networkWhitelist.typeCidr'),
-    },
-    {
-      title: t('system.settings.networkWhitelist.entry'),
-      dataIndex: 'entry',
-      key: 'entry',
+    }),
+    tableColumn('entry', t('system.settings.networkWhitelist.entry'), {
       width: 260,
       render: (_: unknown, record: NetworkWhiteListItem) => record.domain_name || record.network || '-',
-    },
+    }),
     { title: t('system.settings.networkWhitelist.remark'), dataIndex: 'remark', key: 'remark', ellipsis: true },
-    {
-      title: t('system.settings.networkWhitelist.enabled'),
-      dataIndex: 'enabled',
-      key: 'enabled',
+    tableColumn('enabled', t('system.settings.networkWhitelist.enabled'), {
       width: 100,
       render: (v: boolean) => (v ? t('common.yes') : t('common.no')),
-    },
-    {
-      title: t('system.settings.networkWhitelist.createdAt'),
-      dataIndex: 'created_at',
-      key: 'created_at',
+    }),
+    tableColumn('created_at', t('system.settings.networkWhitelist.createdAt'), {
       width: 170,
       render: (text: string) => (text ? convertToLocalizedTime(text) : '-'),
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',
@@ -147,11 +137,9 @@ const NetworkWhitelistPage: React.FC = () => {
       fixed: 'right' as const,
       render: (_: unknown, record: NetworkWhiteListItem) => record.is_build_in ? null : (
         <Space>
-          <PermissionWrapper requiredPermissions={['Edit']}>
-            <Button type="link" size="small" onClick={() => openEdit(record)}>
-              {t('common.edit')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Edit" type="link" size="small" onClick={() => openEdit(record)}>
+            {t('common.edit')}
+          </PermissionButton>
           <PermissionWrapper requiredPermissions={['Delete']}>
             <Popconfirm
               title={t('system.settings.networkWhitelist.deleteConfirm')}
@@ -179,11 +167,9 @@ const NetworkWhitelistPage: React.FC = () => {
       </div>
       <section className="flex min-h-0 flex-1 flex-col rounded-md bg-(--color-bg) p-4">
         <div className="mb-4 flex shrink-0 justify-end">
-          <PermissionWrapper requiredPermissions={['Add']}>
-            <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-              {t('common.new')}
-            </Button>
-          </PermissionWrapper>
+          <PermissionButton permission="Add" type="primary" icon={<PlusOutlined />} onClick={openCreate}>
+            {t('common.new')}
+          </PermissionButton>
         </div>
         <SystemManagerFillTable>
           <CustomTable<NetworkWhiteListItem>

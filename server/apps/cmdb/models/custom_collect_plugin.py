@@ -7,6 +7,7 @@ from django.db.models import JSONField
 
 from apps.core.models.maintainer_info import MaintainerInfo
 from apps.core.models.time_info import TimeInfo
+from apps.core.utils.projection import pick_attrs
 
 PLUGIN_ID_PATTERN = re.compile(r"^custom_[a-z0-9_]{2,40}$")
 MAX_SCRIPT_BYTES = 64 * 1024
@@ -43,8 +44,4 @@ class CustomCollectPlugin(MaintainerInfo, TimeInfo):
 
     def audit_snapshot(self):
         """变更记录只保留版本与校验和，不包含脚本正文。"""
-        return {
-            "plugin_id": self.plugin_id,
-            "version": self.version,
-            "content_checksum": self.content_checksum,
-        }
+        return pick_attrs(self, "plugin_id", "version", "content_checksum")

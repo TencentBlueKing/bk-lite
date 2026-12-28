@@ -3,7 +3,7 @@ import type {
   ApplicationResourceNode,
   ApplicationResourceTopologyData,
 } from '../src/app/cmdb/types/applicationResourceOverview';
-import { resolveLayer } from '../src/app/cmdb/utils/applicationResourceLayer';
+import { resolveLayer } from '../src/components/network-topology/applicationResourceLayer';
 
 function node(partial: Partial<ApplicationResourceNode> & Pick<ApplicationResourceNode, 'id'>): ApplicationResourceNode {
   return {

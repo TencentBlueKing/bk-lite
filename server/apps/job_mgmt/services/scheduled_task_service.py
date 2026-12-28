@@ -58,6 +58,22 @@ class ScheduledTaskService:
             return None
 
     @classmethod
+    def _save_schedule(cls, scheduled_task, task_name, schedule, *, one_off: bool):
+        return PeriodicTask.objects.update_or_create(
+            name=task_name,
+            defaults={
+                "task": cls.TASK_PATH,
+                "crontab": None if one_off else schedule,
+                "clocked": schedule if one_off else None,
+                "args": json.dumps([scheduled_task.id]),
+                "kwargs": json.dumps({}),
+                "enabled": scheduled_task.is_enabled,
+                "one_off": one_off,
+                "queue": JOB_CELERY_QUEUE,
+            },
+        )
+
+    @classmethod
     def _create_cron_task(cls, scheduled_task, task_name: str) -> Optional[PeriodicTask]:
         """创建 Cron 周期任务"""
         cron_expression = scheduled_task.cron_expression
@@ -85,20 +101,7 @@ class ScheduledTaskService:
                 timezone=_job_crontab_timezone(),
             )
 
-            # 创建或更新 PeriodicTask
-            periodic_task, created = PeriodicTask.objects.update_or_create(
-                name=task_name,
-                defaults={
-                    "task": cls.TASK_PATH,
-                    "crontab": schedule,
-                    "clocked": None,
-                    "args": json.dumps([scheduled_task.id]),
-                    "kwargs": json.dumps({}),
-                    "enabled": scheduled_task.is_enabled,
-                    "one_off": False,
-                    "queue": JOB_CELERY_QUEUE,
-                },
-            )
+            periodic_task, created = cls._save_schedule(scheduled_task, task_name, schedule, one_off=False)
 
             action = "创建" if created else "更新"
             logger.info(f"{action} Cron 周期任务: {task_name}")
@@ -123,20 +126,7 @@ class ScheduledTaskService:
                 clocked_time=scheduled_time,
             )
 
-            # 创建或更新 PeriodicTask
-            periodic_task, created = PeriodicTask.objects.update_or_create(
-                name=task_name,
-                defaults={
-                    "task": cls.TASK_PATH,
-                    "clocked": schedule,
-                    "crontab": None,
-                    "args": json.dumps([scheduled_task.id]),
-                    "kwargs": json.dumps({}),
-                    "enabled": scheduled_task.is_enabled,
-                    "one_off": True,  # 单次执行
-                    "queue": JOB_CELERY_QUEUE,
-                },
-            )
+            periodic_task, created = cls._save_schedule(scheduled_task, task_name, schedule, one_off=True)
 
             action = "创建" if created else "更新"
             logger.info(f"{action}单次执行任务: {task_name}")

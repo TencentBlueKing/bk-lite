@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { ChartDataTransformer } from '@/app/log/components/log-analysis-widgets/runtime';
+import { ChartDataTransformer } from '@/app/log/utils/chartDataTransform';
 import ChartLegend from '@/components/chart-legend';
 import { dispatchChartLegendSelection } from '@/components/chart-legend/selection';
 import ChartWithSidebarLegend from '@/components/chart-with-sidebar-legend';

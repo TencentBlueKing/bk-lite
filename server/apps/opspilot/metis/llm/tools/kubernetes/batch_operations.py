@@ -11,7 +11,7 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.metis.llm.tools.kubernetes.instance_scope import prepare_point_instance
-from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, prepare_context
+from apps.opspilot.metis.llm.tools.kubernetes.utils import coerce_bool, pod_containers_ready, prepare_context
 
 
 def _log_operation(operation: str, namespace: str, resource_type: str, count: int):
@@ -185,14 +185,10 @@ def batch_restart_pods(  # noqa: C901
                         new_pod = core_v1.read_namespaced_pod(pod_name, namespace)
 
                         # 确保是新Pod
-                        if new_pod.metadata.uid != restart_info["old_uid"]:
-                            if new_pod.status.phase == "Running":
-                                if new_pod.status.container_statuses:
-                                    all_ready = all(c.ready for c in new_pod.status.container_statuses)
-                                    if all_ready:
-                                        ready_count += 1
-                                        restart_info["status"] = "ready"
-                                        restart_info["new_uid"] = new_pod.metadata.uid
+                        if new_pod.metadata.uid != restart_info["old_uid"] and pod_containers_ready(new_pod):
+                            ready_count += 1
+                            restart_info["status"] = "ready"
+                            restart_info["new_uid"] = new_pod.metadata.uid
                     except ApiException:
                         pass
 

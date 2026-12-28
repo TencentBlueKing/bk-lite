@@ -9,23 +9,11 @@ Bug: `_execute_single_node` 只要执行器不抛异常就返回 `NodeResult(ok=
 捕获到失败 + 失败节点记为 FAILED + 不把错误写成全局 last_message;成功路径不受影响。
 """
 
-import sys
-import types
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-# node_runner 间接依赖的可选 C 扩展用空 stub 顶替(与同目录其它用例一致)
-for _mod_name in ("oracledb", "pyodbc"):
-    sys.modules.setdefault(_mod_name, types.ModuleType(_mod_name))
-_falkordb = types.ModuleType("falkordb")
-_falkordb.Graph = type("Graph", (), {})
-sys.modules.setdefault("falkordb", _falkordb)
-_falkordb_async = types.ModuleType("falkordb.asyncio")
-_falkordb_async.FalkorDB = type("FalkorDB", (), {})
-sys.modules.setdefault("falkordb.asyncio", _falkordb_async)
-
-from apps.opspilot.utils.chat_flow_utils.engine.core.enums import NodeStatus  # noqa: E402
-from apps.opspilot.utils.chat_flow_utils.engine.node_runner import NodeRunnerMixin  # noqa: E402
+from apps.opspilot.utils.chat_flow_utils.engine.core.enums import NodeStatus
+from apps.opspilot.utils.chat_flow_utils.engine.node_runner import NodeRunnerMixin
 
 
 def _make_runner(executor_result, node_type="agent"):

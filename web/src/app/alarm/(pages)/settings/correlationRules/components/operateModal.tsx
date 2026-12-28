@@ -1,5 +1,6 @@
 'use client';
 
+import { required } from '@/utils/formRules';
 import { invalidMatchRules } from '@/app/alarm/utils/multivalueRules';
 
 import React, { useEffect, useMemo, useState } from 'react';
@@ -632,17 +633,13 @@ const OperateModal: React.FC<OperateModalProps> = ({
 
         <SectionTitle title={t('settings.correlation.basicConfig')} />
         <div className="mb-4 pl-3">
-          <Form.Item
-            name="name"
-            label={t('settings.correlation.policyName')}
-            rules={[{ required: true, message: t('common.inputTip') }]}
-          >
+          <Form.Item name="name" label={t('settings.correlation.policyName')} rules={required(t('common.inputTip'))}>
             <Input placeholder={t('common.inputTip')} />
           </Form.Item>
           <Form.Item
             name="organization"
             label={t('settings.correlation.organization')}
-            rules={[{ required: true, message: t('common.selectTip') }]}
+            rules={required(t('common.selectTip'))}
           >
             <GroupTreeSelect multiple placeholder={t('common.selectTip')} />
           </Form.Item>
@@ -656,7 +653,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
                 </Tooltip>
               </span>
             }
-            rules={[{ required: true, message: t('common.selectTip') }]}
+            rules={required(t('common.selectTip'))}
           >
             <GroupTreeSelect multiple={false} placeholder={t('common.selectTip')} />
           </Form.Item>
@@ -726,14 +723,14 @@ const OperateModal: React.FC<OperateModalProps> = ({
               <Form.Item
                 name="it_alert_title"
                 label={t('settings.correlation.alertTitle')}
-                rules={[{ required: true, message: t('common.inputTip') }]}
+                rules={required(t('common.inputTip'))}
               >
                 <Input placeholder={t('settings.correlation.instantTemplatePlaceholder')} />
               </Form.Item>
               <Form.Item
                 name="it_alert_description"
                 label={t('settings.correlation.alertDescription')}
-                rules={[{ required: true, message: t('common.inputTip') }]}
+                rules={required(t('common.inputTip'))}
               >
                 <Input.TextArea
                   rows={3}
@@ -914,11 +911,7 @@ const OperateModal: React.FC<OperateModalProps> = ({
             <SectionTitle title={t('settings.correlation.activationRules')} />
             <div className="pl-3">
               <div className="space-y-2">
-                <Form.Item
-                  name="md_activation_mode"
-                  rules={[{ required: true, message: t('common.selectTip') }]}
-                  className="mb-0"
-                >
+                <Form.Item name="md_activation_mode" rules={required(t('common.selectTip'))} className="mb-0">
                   <Radio.Group>
                     <Radio value="first_heartbeat">
                       {t('settings.correlation.firstHeartbeatActivation')}

@@ -75,6 +75,41 @@ def test_build_context_expands_one_hop_graph_neighbors():
     assert out["citations"][1]["explanation"]["graph_source_title"] == "蓝鲸平台"
 
 
+@pytest.mark.django_db
+def test_overview_route_reuses_read_scope_and_limits_graph_expansion(monkeypatch):
+    from apps.opspilot.services.wiki import wiki_context_service as svc
+
+    kb = _kb()
+    seed = _page(kb, "统一入口", "独立查询标记")
+    first = _page(kb, "认证", "身份")
+    second = _page(kb, "授权", "角色")
+    other = _page(kb, "运维", "控制台")
+    _relate(first, seed, weight=4)
+    _relate(seed, other, weight=1)
+    _relate(first, second, weight=2)
+    search = svc.wiki_search
+    scopes = []
+
+    def scoped_search(knowledge_base, query, **options):
+        scopes.append(options)
+        if options["directory_id"] is None:
+            return []
+        return search(knowledge_base, query, **options)
+
+    def route(*args, **kwargs):
+        return svc.OverviewRouteResult(((kb.pk + 1, seed.directory_id), (kb.pk, seed.directory_id)), 2, True, "routed")
+
+    monkeypatch.setattr(svc, "wiki_search", scoped_search)
+    monkeypatch.setattr(svc, "route_overview_scopes", route)
+    result = svc.build_context([kb.pk], "独立查询标记", graph_hops=3, graph_limit_per_seed=1)
+
+    assert [(s["directory_id"], s["include_descendants"]) for s in scopes] == [(None, False), (seed.directory_id, True)]
+    assert scopes[0]["read_scope"] is scopes[1]["read_scope"]
+    assert [hit["id"] for hit in result["citations"]] == [seed.pk, first.pk, second.pk]
+    assert result["citations"][2]["explanation"]["graph_hop"] == 2
+    assert result["budget"]["overview_tokens"] == 2
+
+
 def test_select_hits_direct_first_keeps_graph_from_displacing_direct_hits():
     from apps.opspilot.services.wiki.wiki_context_service import _select_hits_direct_first
 
@@ -373,6 +408,41 @@ def test_build_context_page_body_images_use_nearby_caption_as_alt():
     assert "ffffffffffffffff" in out["context"]
     assert "禁止改写为「无法展示」" in out["context"]
     assert "/api/proxy/opspilot/wiki_mgmt/media/" in out["context"]
+
+
+@pytest.mark.django_db
+def test_context_images_prefer_page_then_evidence_and_keep_first_caption():
+    from apps.opspilot.models import Material, PageEvidence
+    from apps.opspilot.services.wiki.wiki_context_service import attach_hit_images
+
+    kb = _kb()
+    gap = "\n" + "x" * 500 + "\n"
+    page = _page(
+        kb,
+        "服务流程",
+        "![旧标题](https://example.org/1) ![图例](https://example.org/2)" + gap + "## 服务申请：\n![](https://example.org/1)",
+    )
+    material = Material.objects.create(
+        knowledge_base=kb,
+        name="手册",
+        material_type="text",
+        text_content=(
+            "服务申请\n![流程](https://example.org/4) ![额外](https://example.org/5)"
+            + gap
+            + "操作摘录\n![重复](https://example.org/2) ![操作](https://example.org/3)"
+        ),
+    )
+    PageEvidence.objects.create(page=page, material=material, locator="")
+    hit = {"kind": "page", "id": page.id, "snippet": "操作摘录"}
+
+    attach_hit_images([hit], query="服务申请")
+
+    assert hit["images"] == [
+        "![服务申请](https://example.org/1)",
+        "![图例](https://example.org/2)",
+        "![操作](https://example.org/3)",
+        "![流程](https://example.org/4)",
+    ]
 
 
 def test_wiki_rules_require_emitting_markdown_images():

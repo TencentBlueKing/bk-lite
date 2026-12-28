@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import type {
   ConditionFieldOption,
   ConditionFieldSource,
@@ -84,7 +85,7 @@ const ConditionFilterControl: React.FC<ConditionFilterControlProps> = ({
     : (fieldsReady ? loadedFields.fields : []);
   const fields = baseFields.map(presentConditionField);
 
-  useEffect(() => {
+  useCurrentEffect(({ isCurrent }) => {
     if (source?.kind !== 'dynamic') return undefined;
     const scope = fieldScope;
     const resolution = dynamicResolution;
@@ -94,11 +95,10 @@ const ConditionFilterControl: React.FC<ConditionFilterControlProps> = ({
     }
     const valueField = source.valueField || '';
     const labelField = source.labelField || '';
-    let cancelled = false;
     void (async () => {
       try {
         const resolved = await resolveConditionSource(apiRef.current, source);
-        if (cancelled) return;
+        if (!isCurrent()) return;
         if (resolved.status !== 'resolved') {
           setLoadedFields({ scope, fields: [], unresolved: resolved.status });
           return;
@@ -107,13 +107,13 @@ const ConditionFilterControl: React.FC<ConditionFilterControlProps> = ({
         const { data } = await apiRef.current.getSourceDataByApiId(sourceId, resolution.params, {
           suppressErrorNotification: true,
         });
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const loaded = extractDataSourceItems(data)
           .map((item) => conditionFieldFromSourceRow(item, valueField, labelField))
           .filter((item): item is ConditionFieldOption => Boolean(item));
         setLoadedFields({ scope, fields: loaded });
       } catch (error) {
-        if (cancelled) return;
+        if (!isCurrent()) return;
         const status = readHttpStatus(error);
         setLoadedFields({
           scope,
@@ -122,9 +122,6 @@ const ConditionFilterControl: React.FC<ConditionFilterControlProps> = ({
         });
       }
     })();
-    return () => {
-      cancelled = true;
-    };
     // 范围字符串已经带上查询结果、数据源和取值列。source 和解析对象每次渲染都可能是新的。
   }, [fieldScope]);
 

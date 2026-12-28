@@ -14,6 +14,7 @@ from typing import Any
 from uuid import uuid4
 
 from apps.core.logger import operation_analysis_logger as logger
+from apps.module_link.dashboard_canvas import DASHBOARD_LOCKED_MODES as DASHBOARD_LOCKED_MODES
 
 TOOL_SAMPLING_TEMPERATURE = 0.2
 TURN_CACHE_TTL = 12 * 60 * 60
@@ -98,7 +99,6 @@ FORBIDDEN_TOP_LEVEL = frozenset(
         "row",
     }
 )
-DASHBOARD_LOCKED_MODES = frozenset({"share", "homepage", "playback", "render"})
 SCREEN_LOCKED_MODES = frozenset({"share", "playback"})
 
 # 失败、跳过、待处理。对照未跑成和采样未改温度另记在 review / temperature，不挡写入。
@@ -1406,7 +1406,7 @@ def _bind_open_item_params(rows, utterance: str, extra: dict | None) -> list[dic
 
 def bind_open_item_decisions(open_items, utterance: str, extra: dict | None = None) -> list[dict]:
     """把用户点名的数据源绑到对应未完成组件。数据源编号只从用户原话读取，提问卡标题只用于定位组件。"""
-    from apps.operation_analysis.services.dashboard_proposal_service import _explicit_source_ids
+    from apps.operation_analysis.services.dashboard_origin import explicit_source_ids
 
     rows = [dict(item) for item in open_items or [] if isinstance(item, dict)]
     text = analysis_instruction(utterance)
@@ -1414,7 +1414,7 @@ def bind_open_item_decisions(open_items, utterance: str, extra: dict | None = No
     pending = extra.get("pending_question") if isinstance(extra, dict) else None
     if isinstance(pending, dict):
         title = str(pending.get("title") or "")
-    source_ids = _explicit_source_ids(text)
+    source_ids = explicit_source_ids(text)
     if len(source_ids) == 1:
         source_id = next(iter(source_ids))
         locate = f"{text}\n{title}".strip()

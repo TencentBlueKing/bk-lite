@@ -38,7 +38,7 @@ def normalize_stored_metric_unit(metric_unit: str, data_type: str = "") -> str:
     return unit
 
 
-def _dimension_names(dimensions) -> list[str]:
+def dimension_names(dimensions) -> list[str]:
     names = []
     if not isinstance(dimensions, list):
         return names
@@ -62,8 +62,8 @@ def resolve_bulk_group_by(template: dict[str, Any], config: dict[str, Any], moni
             return cleaned
     names = ["instance_id"]
     dimensions = template.get("dimensions") or []
-    dimension_names = _dimension_names(dimensions)
-    if not dimension_names:
+    names_from_template = dimension_names(dimensions)
+    if not names_from_template:
         metric_name = str(template.get("metric_name") or "").strip()
         query = template.get("query_condition") or {}
         if isinstance(query, dict):
@@ -77,8 +77,8 @@ def resolve_bulk_group_by(template: dict[str, Any], config: dict[str, Any], moni
                 .first()
             )
             if metric:
-                dimension_names = _dimension_names(metric.dimensions)
-    for name in dimension_names:
+                names_from_template = dimension_names(metric.dimensions)
+    for name in names_from_template:
         if name not in names:
             names.append(name)
     return names

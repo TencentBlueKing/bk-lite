@@ -1,25 +1,17 @@
+import { layeredPoints, layeredLatest, layeredMerged } from '../../common/layered-series';
 import type { ChartData } from '@/app/monitor/types';
 import { formatDuration } from '../../common/simple-dashboard-core';
 import { formatMetricValue } from '../../../shared/utils/format';
 import type { MetricUnit } from '../../../shared/types';
-import { mergeChartSeries } from '../../../shared/utils/chart-data';
-import { deriveRatioPercent, latestNumber, primaryChartSeries } from '../../host/layered/readings';
+import { deriveRatioPercent } from '../../host/layered/readings';
 
 export type MongoMetricMap = Record<string, {
   loadState: 'success' | 'error';
   viewData: ChartData[];
 } | undefined>;
 
-const timeSeconds = (time: number) => (time > 1e11 ? time / 1000 : time);
-
-export const mongoPoints = (metricMap: MongoMetricMap, name: string): ChartData[] => (
-  primaryChartSeries(metricMap[name]?.loadState === 'success' ? metricMap[name]?.viewData : [])
-    .map((point) => ({ time: timeSeconds(Number(point.time)), value1: point.value1 }))
-);
-
-export const mongoLatest = (metricMap: MongoMetricMap, name: string) => (
-  latestNumber(metricMap[name])
-);
+export const mongoPoints = layeredPoints;
+export const mongoLatest = layeredLatest;
 
 /** 已是百分数。分母为 0 或对不齐的时刻不留点，也不补 0%。 */
 export const mongoRatioPoints = (
@@ -117,22 +109,8 @@ export const formatMongoReading = (value: number | null, unit: MetricUnit) => {
 /** 次数。整数，带「次」。 */
 export const formatEventCount = (value: number) => `${Math.round(Math.max(0, value))} 次`;
 
-export const mongoMerged = (
-  metricMap: MongoMetricMap,
-  items: ReadonlyArray<{ name: string; label: string }>
-) => mergeChartSeries(items.flatMap((item) => {
-  const data = mongoPoints(metricMap, item.name);
-  return data.length ? [{ key: item.name, label: item.label, data }] : [];
-}));
+export const mongoMerged = layeredMerged;
 
 /** 次数桶。负的外推按 0。没有点不造线。 */
-export const mongoCountMerged = (
-  metricMap: MongoMetricMap,
-  items: ReadonlyArray<{ name: string; label: string }>
-) => mergeChartSeries(items.flatMap((item) => {
-  const data = mongoPoints(metricMap, item.name).map((point) => ({
-    ...point,
-    value1: typeof point.value1 === 'number' ? Math.max(0, point.value1) : 0
-  }));
-  return data.length ? [{ key: item.name, label: item.label, data }] : [];
-}));
+export const mongoCountMerged = (metricMap: MongoMetricMap, items: ReadonlyArray<{ name: string; label: string }>) =>
+  layeredMerged(metricMap, items, true);

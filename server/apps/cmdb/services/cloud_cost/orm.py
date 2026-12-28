@@ -12,9 +12,9 @@ TRANSACTION_LOG_MODEL = "transaction_log"
 def _perm(user_info: dict, model_id: str):
     """生成报表图查询使用的实例权限；身份不完整时 fail-closed。"""
     from apps.cmdb.constants.constants import PERMISSION_INSTANCES
-    from apps.cmdb.nats.nats import _build_nats_permission_map
+    from apps.cmdb.services.context_permission import build_permission_map
 
-    return _build_nats_permission_map(
+    return build_permission_map(
         user_info or {},
         model_id=model_id,
         permission_type=PERMISSION_INSTANCES,

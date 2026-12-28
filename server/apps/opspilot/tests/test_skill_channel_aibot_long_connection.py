@@ -1201,7 +1201,8 @@ class TestLongConnectionConversation:
         assert frame["headers"]["req_id"] == "req-2"
         assert _stream_body(frame)["content"] == "第二句的结论"
 
-    def test_timeout_without_body_ends_with_timeout_copy(self):
+    def test_timeout_without_body_ends_with_timeout_copy(self, caplog):
+        caplog.set_level(logging.INFO, logger="opspilot")
         channel = self._saved_channel(self._skill())
         agent = RecordingAgent()
         clock = ManualClock()
@@ -1209,7 +1210,7 @@ class TestLongConnectionConversation:
         session.handle_frame(_text_frame("req-1", "慢问题"))
         clock.advance(10 * 60)
         session.tick()
-        agent.requests[0].publish("迟到的正文")
+        agent.requests[0].publish("迟到的正文 SENTINEL_LATE_REPLY")
         session.tick()
 
         finished = _stream_body(_streams(transport)[-1])
@@ -1217,6 +1218,12 @@ class TestLongConnectionConversation:
         assert finished["content"] == TIMEOUT_TEXT
         assert len(_streams(transport)) == 1
         assert self._history(channel) == [("user", "慢问题"), ("assistant", TIMEOUT_TEXT)]
+        template = "event=wecom_aibot_long_connection_reply_finished channel_id=%s outcome=%s"
+        [record] = [item for item in caplog.records if item.msg == template]
+        assert record.args == (channel.id, "timeout")
+        assert record.getMessage() == f"event=wecom_aibot_long_connection_reply_finished channel_id={channel.id} outcome=timeout"
+        assert record.exc_info is None
+        assert "SENTINEL_LATE_REPLY" not in caplog.text
 
     def test_timeout_finishes_before_the_ten_minute_mark(self):
         channel = self._saved_channel(self._skill())

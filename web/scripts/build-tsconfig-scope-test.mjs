@@ -33,7 +33,6 @@ const relativeFiles = new Set(
 );
 
 assert.ok(relativeFiles.has('src/context/locale.tsx'));
-assert.ok(!relativeFiles.has('src/stories/ai-editor.stories.tsx'));
 assert.ok(
   !relativeFiles.has(
     'src/app/monitor/dashboards/shared/utils/__tests__/format.test.ts'
@@ -44,4 +43,4 @@ assert.ok(!relativeFiles.has('e2e/app-shell.spec.ts'));
 assert.ok(loadedConfig.config.include.includes('.next/types/**/*.ts'));
 assert.ok(!loadedConfig.config.include.includes('.next/dev/types/**/*.ts'));
 
-console.log('production type-check scope excludes stories and tests');
+console.log('production type-check scope excludes tests');

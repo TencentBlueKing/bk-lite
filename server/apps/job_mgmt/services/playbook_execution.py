@@ -9,8 +9,8 @@ from apps.job_mgmt.constants import CredentialSource, ExecutionStatus
 from apps.job_mgmt.services.execution_base_service import ExecutionTaskBaseService, call_target_executor
 from apps.job_mgmt.services.template_revision import resolve_playbook_archive
 from apps.job_mgmt.utils.playbook_archive import enforce_archive_limits
-from apps.node_mgmt.utils.s3 import delete_s3_file, upload_file_to_s3
 from apps.rpc.ansible import AnsibleExecutor
+from apps.rpc.object_store import delete_s3_file, upload_file_to_s3
 from config.components.nats import NATS_NAMESPACE
 
 

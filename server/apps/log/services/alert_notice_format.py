@@ -3,6 +3,8 @@
 from datetime import datetime, timezone
 from urllib.parse import urlencode
 
+from apps.core.utils.numeric import int_or_default
+
 
 def flatten_sample_text(value, limit=200):
     """样本单行，超长截断并加省略号。"""
@@ -282,10 +284,7 @@ def _previous_window_count(aggregate_result):
     baseline = aggregate_result.get("baseline") if isinstance(aggregate_result.get("baseline"), dict) else {}
     values = baseline.get("values") if isinstance(baseline.get("values"), dict) else {}
     raw = values.get("count__msg", values.get("count", 0))
-    try:
-        return int(raw)
-    except (TypeError, ValueError):
-        return 0
+    return int_or_default(raw, 0)
 
 
 def format_aggregate_notice(event_obj, policy, raw_data, jump_query, *, base_url, sample_limit=10, text_limit=200):

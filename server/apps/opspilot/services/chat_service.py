@@ -735,7 +735,7 @@ class ChatService:
                 "llm_budget": {"used_calls": 0},
             }
             extra_config["wiki_budget"] = wiki_budget_trace
-            logger.info("Wiki 问答跳过(寒暄/闲聊): query=%r", str(user_message)[:32])
+            logger.debug("wiki_chat_retrieval_skipped reason=chitchat")
         if wiki_active:
             resolved_prompt, wiki_citations, wiki_budget_trace = augment_prompt_with_trace(
                 resolved_prompt,
@@ -832,14 +832,8 @@ class ChatService:
                 }
             )
 
-        import logging as _dbg_log
-
         if kwargs.get("matched_skill_packages") is not None:
-            _dbg_log.warning(
-                "DEBUG_CHAT: matched_skill_packages count=%s, capabilities=%s",
-                len(kwargs.get("matched_skill_packages") or []),
-                kwargs.get("skill_package_capabilities"),
-            )
+            logger.debug("chat_skill_packages matched_count=%s", len(kwargs["matched_skill_packages"] or []))
             extra_config.update(
                 {
                     "matched_skill_packages": kwargs.get("matched_skill_packages") or [],

@@ -424,8 +424,7 @@ def _level_rows(placed, summaries, *, language: str) -> list[dict] | None:
     return rows
 
 
-def _alarm_rack_top(placed, summaries, *, limit: int) -> list[dict]:
-    totals: dict[str, int] = defaultdict(int)
+def _alarming_devices(placed, summaries):
     for parent, device in placed:
         monitor_id = _monitor_id_of(device)
         summary = summaries.get(monitor_id) if monitor_id else None
@@ -439,6 +438,12 @@ def _alarm_rack_top(placed, summaries, *, limit: int) -> list[dict]:
             continue
         if count <= 0:
             continue
+        yield parent, device, summary, count
+
+
+def _alarm_rack_top(placed, summaries, *, limit: int) -> list[dict]:
+    totals: dict[str, int] = defaultdict(int)
+    for parent, _device, _summary, count in _alarming_devices(placed, summaries):
         name = (parent or {}).get("inst_name") or (parent or {}).get("inst_uuid") or ""
         totals[str(name)] += count
     rows = [{"name": name, "value": value} for name, value in totals.items() if value > 0]
@@ -458,19 +463,7 @@ def _alarm_device_list(placed, summaries, *, language: str, limit: int) -> list[
     model_names = _model_display_names("en" if language == "en" else "zh-Hans")
     severity_labels = _SEVERITY_LABELS[language]
     rows = []
-    for parent, device in placed:
-        monitor_id = _monitor_id_of(device)
-        summary = summaries.get(monitor_id) if monitor_id else None
-        if not isinstance(summary, dict):
-            continue
-        if classify_device_alarm_coverage(monitor_id, summary, monitor_failed=False) != COVERAGE_MONITORED_ALARMING:
-            continue
-        try:
-            count = int(summary.get("active_alarm_count") or 0)
-        except (TypeError, ValueError):
-            continue
-        if count <= 0:
-            continue
+    for parent, device, summary, count in _alarming_devices(placed, summaries):
         severity = summary.get("highest_severity")
         if severity not in _SEVERITY_RANK:
             severity = None

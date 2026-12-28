@@ -1,3 +1,4 @@
+import { cleanLabel, normalizedPathname } from '@/components/ai-page-context/domSnapshot';
 import type {
   AiContextSection,
   AiPageContext,
@@ -11,8 +12,6 @@ const TRACE_VIEW_VALUES = ['waterfall', 'flame', 'list'] as const;
 const ERROR_SPAN_LIMIT = 8;
 const ATTRIBUTE_LIMIT = 20;
 
-const cleanLabel = (value: string) => value.replace(/\s+/g, ' ').trim();
-
 const activeTraceView = (): string => {
   const root = document.querySelector('[aria-label*="视图模式"], [aria-label*="view mode" i]');
   return selectedSegmentedValue(TRACE_VIEW_VALUES, root);
@@ -25,9 +24,6 @@ const selectedSegmentedValue = (values: readonly string[], root?: Element | Docu
   if (index < 0) return '';
   return values[index] || '';
 };
-
-const normalizedPathname = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) =>
-  pathname.endsWith('/') ? pathname : `${pathname}/`;
 
 const traceIdFromPath = (pathname = typeof window === 'undefined' ? '' : window.location.pathname) => {
   const match = normalizedPathname(pathname).match(/\/apm\/explore\/traces\/([^/]+)\//);

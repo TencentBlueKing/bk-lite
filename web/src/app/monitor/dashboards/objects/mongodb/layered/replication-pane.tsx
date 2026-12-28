@@ -8,7 +8,7 @@ import {
   proChromeClass
 } from '../../host/layered/pro-chrome';
 import host from '../../host/layered/layered.module.scss';
-import { MongoHint } from './hint';
+import { DatabaseInfoHint } from '../../common/database-info-hint';
 import { MONGODB_PALETTE } from './metrics';
 import {
   mongoDurationText,
@@ -102,7 +102,7 @@ function StatusCard({
         <>
           <div className={`${proChromeClass.kpiLabel} inline-flex max-w-full items-center gap-1 !overflow-visible`}>
             <span className="min-w-0 truncate">{title}</span>
-            <MongoHint kind={`mongo-repl-${cardKey}`} title={title} body={body} />
+            <DatabaseInfoHint kind={`mongo-repl-${cardKey}`} title={title} body={body} />
           </div>
           {sample == null ? <QuietReading /> : (
             <div className={proChromeClass.kpiValue} style={tone ? { color: tone } : undefined}>
@@ -180,7 +180,7 @@ export default function ReplicationPane({
                 data={mongoMerged(metricMap, [{ name: card.metric, label: card.title }])}
                 legends={[{ label: card.title, color: card.color }]}
                 emptyText="本窗口暂无这条读数。"
-                hintNode={<MongoHint kind={`mongo-repl-trend-${card.key}`} title={card.title} body={card.body} />}
+                hintNode={<DatabaseInfoHint kind={`mongo-repl-trend-${card.key}`} title={card.title} body={card.body} />}
               />
             ))}
           </div>

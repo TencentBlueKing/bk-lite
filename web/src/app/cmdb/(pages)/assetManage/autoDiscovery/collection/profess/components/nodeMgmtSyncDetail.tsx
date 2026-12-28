@@ -1,6 +1,8 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import { Alert, Badge, Button, Card, Space, Spin, Switch, Tabs, message } from 'antd';
 import CustomTable from '@/components/custom-table';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -180,7 +182,7 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
   const todoItems = detail?.todo || [];
   const collectDiagnoses = detail?.collect_diagnoses || [];
   const rawCounts = getNodeMgmtSyncRawCounts(displayMessage);
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     const runId = displayPayload?.run?.id;
     const useServerRows = activeTab === 'raw_data'
       && displayPayload?.display_schema === 'host_collect_v2'
@@ -192,7 +194,6 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
       setRawMatchedCount(detail?.raw_data?.count || 0);
       return;
     }
-    let cancelled = false;
     setRawLoading(true);
     setRawLoadFailed(false);
     void api.getNodeMgmtSyncRows({
@@ -201,23 +202,15 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
       page: rawPage,
       page_size: rawPageSize,
       search: searchText,
-    }).then((response) => {
-      if (cancelled) return;
+    }).then(guard((response) => {
       setRawRows(response.data);
       setRawMatchedCount(response.matched_retained_count);
-    }).catch((error) => {
-      if (!cancelled) {
-        console.error('Failed to fetch node management snapshot rows:', error);
-        setRawRows([]);
-        setRawMatchedCount(0);
-        setRawLoadFailed(true);
-      }
-    }).finally(() => {
-      if (!cancelled) setRawLoading(false);
-    });
-    return () => {
-      cancelled = true;
-    };
+    })).catch(guard((error) => {
+      console.error('Failed to fetch node management snapshot rows:', error);
+      setRawRows([]);
+      setRawMatchedCount(0);
+      setRawLoadFailed(true);
+    })).finally(guard(() => { setRawLoading(false); }));
   }, [
     activeTab,
     displayPayload?.can_view_raw_detail,
@@ -319,13 +312,10 @@ const NodeMgmtSyncDetail: React.FC<NodeMgmtSyncDetailProps> = ({ open }) => {
           dataIndex: 'ip_addr',
           render: (_: string, record: NodeMgmtSyncItem) => record.ip_addr || record.ip || '--',
         },
-        {
-          title: t('Collection.nodeMgmtSync.table.reportedAt'),
-          dataIndex: '__time__',
-          key: '__time__',
+        tableColumn('__time__', t('Collection.nodeMgmtSync.table.reportedAt'), {
           width: 188,
           render: (value: string) => (value ? convertToLocalizedTime(value) : '--'),
-        },
+        }),
         {
           title: t('Collection.nodeMgmtSync.table.status'),
           dataIndex: '_status',

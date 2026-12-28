@@ -60,141 +60,61 @@ const removeCellIfPresent = (graph: X6Graph, cellId: string) => {
   }
 };
 
-const applyCellUndo = (graph: X6Graph, operation: CellOperation) => {
-  switch (operation.action) {
-    case 'add':
-      removeCellIfPresent(graph, operation.cellId);
-      return;
-    case 'delete':
-      addCellFromSnapshot(graph, operation, operation.data.before);
-      return;
-    case 'move': {
-      const movedCell = graph.getCellById(operation.cellId);
-      if (!movedCell || !operation.data.before) return;
-      if (operation.cellType === 'node' && movedCell.isNode()) {
-        (movedCell as Node).setPosition(
-          operation.data.before.position as { x: number; y: number },
-        );
-      } else if (
-        operation.cellType === 'edge' &&
-        movedCell.isEdge() &&
-        operation.data.before.vertices
-      ) {
-        (movedCell as Edge).setVertices(
-          operation.data.before.vertices as { x: number; y: number }[],
-        );
-      }
-      return;
-    }
-    case 'update': {
-      const updatedCell = graph.getCellById(operation.cellId);
-      if (!updatedCell || !operation.data.before) return;
-      if (operation.data.before.attrs) {
-        updatedCell.setAttrs(operation.data.before.attrs);
-      }
-      if (operation.data.before.data) {
-        updatedCell.setData(operation.data.before.data);
-      }
-      if (
-        operation.data.before.size &&
-        operation.cellType === 'node' &&
-        updatedCell.isNode()
-      ) {
-        (updatedCell as Node).setSize(
-          operation.data.before.size as { width: number; height: number },
-        );
-      }
-    }
-  }
-};
+export type HistoryDirection = 'undo' | 'redo';
 
-const applyCellRedo = (graph: X6Graph, operation: CellOperation) => {
-  switch (operation.action) {
-    case 'add':
-      addCellFromSnapshot(graph, operation, operation.data.after);
-      return;
-    case 'delete':
-      removeCellIfPresent(graph, operation.cellId);
-      return;
-    case 'move': {
-      const cellToMove = graph.getCellById(operation.cellId);
-      if (!cellToMove || !operation.data.after) return;
-      if (operation.cellType === 'node' && cellToMove.isNode()) {
-        (cellToMove as Node).setPosition(
-          operation.data.after.position as { x: number; y: number },
-        );
-      } else if (
-        operation.cellType === 'edge' &&
-        cellToMove.isEdge() &&
-        operation.data.after.vertices
-      ) {
-        (cellToMove as Edge).setVertices(
-          operation.data.after.vertices as { x: number; y: number }[],
-        );
-      }
-      return;
-    }
-    case 'update': {
-      const cellToUpdate = graph.getCellById(operation.cellId);
-      if (!cellToUpdate || !operation.data.after) return;
-      if (operation.data.after.attrs) {
-        cellToUpdate.setAttrs(operation.data.after.attrs);
-      }
-      if (operation.data.after.data) {
-        cellToUpdate.setData(operation.data.after.data);
-      }
-      if (
-        operation.data.after.size &&
-        operation.cellType === 'node' &&
-        cellToUpdate.isNode()
-      ) {
-        (cellToUpdate as Node).setSize(
-          operation.data.after.size as { width: number; height: number },
-        );
-      }
-    }
-  }
-};
-
-const partitionOperations = (operations: CellOperation[]) => {
-  const deletes: CellOperation[] = [];
-  const others: CellOperation[] = [];
-  operations.forEach((operation) => {
-    if (operation.action === 'delete') {
-      deletes.push(operation);
-    } else {
-      others.push(operation);
-    }
-  });
-  return { deletes, others };
-};
-
-const applyDeleteOperations = (
-  operations: CellOperation[],
-  apply: (operation: CellOperation) => void,
+const applyCellOperation = (
+  graph: X6Graph,
+  operation: CellOperation,
+  direction: HistoryDirection,
 ) => {
-  // 节点必须先于边恢复，否则悬空边无法挂上端点；重做删除时先删节点，
-  // 连边会作为副作用消失，再删剩余的显式选中边。
-  operations
-    .filter((operation) => operation.cellType === 'node')
-    .forEach(apply);
-  operations
-    .filter((operation) => operation.cellType === 'edge')
-    .forEach(apply);
-};
-
-export const undoHistoryEntry = (graph: X6Graph, entry: HistoryEntry) => {
-  const { deletes, others } = partitionOperations(entry.operations);
-  for (let index = others.length - 1; index >= 0; index -= 1) {
-    applyCellUndo(graph, others[index]);
+  const { action, cellId, cellType, data } = operation;
+  const snapshot = direction === 'undo' ? data.before : data.after;
+  if (action === 'add' || action === 'delete') {
+    const restore = direction === 'undo' ? action === 'delete' : action === 'add';
+    if (restore) addCellFromSnapshot(graph, operation, snapshot);
+    else removeCellIfPresent(graph, cellId);
+    return;
   }
-  applyDeleteOperations(deletes, (operation) => applyCellUndo(graph, operation));
+
+  const cell = graph.getCellById(cellId);
+  if (!cell || !snapshot) return;
+  if (action === 'move') {
+    if (cellType === 'node' && cell.isNode()) {
+      cell.setPosition(snapshot.position as NodePositionSnapshot);
+    } else if (cellType === 'edge' && cell.isEdge() && snapshot.vertices) {
+      cell.setVertices(snapshot.vertices);
+    }
+    return;
+  }
+
+  if (snapshot.attrs) cell.setAttrs(snapshot.attrs);
+  if (snapshot.data) cell.setData(snapshot.data);
+  if (snapshot.size && cellType === 'node' && cell.isNode()) {
+    cell.setSize(snapshot.size);
+  }
 };
 
-export const redoHistoryEntry = (graph: X6Graph, entry: HistoryEntry) => {
-  const { deletes, others } = partitionOperations(entry.operations);
-  others.forEach((operation) => applyCellRedo(graph, operation));
-  applyDeleteOperations(deletes, (operation) => applyCellRedo(graph, operation));
+export const applyHistoryEntry = (
+  graph: X6Graph,
+  entry: HistoryEntry,
+  direction: HistoryDirection,
+) => {
+  const changes: CellOperation[] = [];
+  const deletedNodes: CellOperation[] = [];
+  const deletedEdges: CellOperation[] = [];
+  for (const operation of entry.operations) {
+    if (operation.action !== 'delete') changes.push(operation);
+    else if (operation.cellType === 'node') deletedNodes.push(operation);
+    else deletedEdges.push(operation);
+  }
+
+  // 撤销时倒序回放修改。删除批次始终先处理节点，保证恢复边时端点已存在，
+  // 重做时让 X6 先随节点删除关联边，再清理独立选中的边。
+  const apply = (operation: CellOperation) => applyCellOperation(graph, operation, direction);
+  if (direction === 'undo') changes.reverse();
+  changes.forEach(apply);
+  deletedNodes.forEach(apply);
+  deletedEdges.forEach(apply);
 };
 
 export const bindGraphOperationHistory = (
@@ -218,50 +138,22 @@ export const bindGraphOperationHistory = (
     }
   };
 
-  const handleNodeAdded = ({ node }: { node: Node }) => {
+  const recordCell = (cell: Node | Edge, action: 'add' | 'delete') => {
     recordOperation({
-      action: 'add',
-      cellType: 'node',
-      cellId: node.id,
-      data: {
-        after: node.toJSON(),
-      },
+      action,
+      cellType: cell.isNode() ? 'node' : 'edge',
+      cellId: cell.id,
+      data: action === 'add' ? { after: cell.toJSON() } : { before: cell.toJSON() },
     });
   };
 
+  const handleNodeAdded = ({ node }: { node: Node }) => recordCell(node, 'add');
   const handleNodeRemoved = ({ node }: { node: Node }) => {
-    recordOperation({
-      action: 'delete',
-      cellType: 'node',
-      cellId: node.id,
-      data: {
-        before: node.toJSON(),
-      },
-    });
+    recordCell(node, 'delete');
     onNodeRemoved?.();
   };
-
-  const handleEdgeAdded = ({ edge }: { edge: Edge }) => {
-    recordOperation({
-      action: 'add',
-      cellType: 'edge',
-      cellId: edge.id,
-      data: {
-        after: edge.toJSON(),
-      },
-    });
-  };
-
-  const handleEdgeRemoved = ({ edge }: { edge: Edge }) => {
-    recordOperation({
-      action: 'delete',
-      cellType: 'edge',
-      cellId: edge.id,
-      data: {
-        before: edge.toJSON(),
-      },
-    });
-  };
+  const handleEdgeAdded = ({ edge }: { edge: Edge }) => recordCell(edge, 'add');
+  const handleEdgeRemoved = ({ edge }: { edge: Edge }) => recordCell(edge, 'delete');
 
   const nodePositions = new Map<string, NodePositionSnapshot>();
   const edgeVertices = new Map<string, EdgeVerticesSnapshot>();

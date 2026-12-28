@@ -1,5 +1,6 @@
 'use client';
 
+import { tableColumn } from '@/components/custom-table/tableColumn';
 import React, { useState, useEffect, useCallback } from 'react';
 import { Table, Button, message, Popconfirm, Spin } from 'antd';
 import CompactEmptyState from '@/components/compact-empty-state';
@@ -121,16 +122,10 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
     .map(g => Number(g.id));
 
   const columns = [
-    {
-      title: t('incidents.team'),
-      dataIndex: 'team_name',
-      key: 'team_name',
+    tableColumn('team_name', t('incidents.team'), {
       width: 200,
-    },
-    {
-      title: t('integration.secret'),
-      dataIndex: 'secret',
-      key: 'secret',
+    }),
+    tableColumn('secret', t('integration.secret'), {
       render: (_: unknown, record: TeamSecretItem) => {
         const secret = revealedSecrets[record.team_id];
         if (secret) return <SecretValueDisplay value={secret} />;
@@ -145,7 +140,7 @@ const TeamSecretsManager: React.FC<TeamSecretsManagerProps> = ({ sourceId }) => 
           </Button>
         );
       },
-    },
+    }),
     {
       title: t('common.actions'),
       key: 'actions',

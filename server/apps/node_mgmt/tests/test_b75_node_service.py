@@ -310,6 +310,24 @@ def test_collect_task_organization_scope_comes_from_trusted_task_record(driver_t
 
 
 @pytest.mark.django_db
+def test_job_scope_prefers_collection_over_same_id_scan_and_never_falls_back_for_empty_team():
+    from apps.cmdb.models import CollectModels
+    from apps.cmdb.models.scan_model import ScanExecution, ScanTask
+    from apps.node_mgmt.nats.node import _collect_task_organization_ids
+
+    task = CollectModels.objects.create(name="job-scope", task_type="host", driver_type="job", model_id="host", cycle_value_type="", team=[42])
+    scan = ScanTask.objects.create(name="scan-scope", team=[99])
+    ScanExecution.objects.create(pk=task.pk, task=scan)
+
+    assert _collect_task_organization_ids(str(task.pk)) == [42]
+    CollectModels.objects.filter(pk=task.pk).update(team=[])
+    with pytest.raises(BaseAppException, match="Job 采集任务缺少组织范围"):
+        _collect_task_organization_ids(task.pk)
+    CollectModels.objects.filter(pk=task.pk).update(driver_type="protocol")
+    assert _collect_task_organization_ids(task.pk) == [99]
+
+
+@pytest.mark.django_db
 def test_get_nodes_by_ips_rejects_raw_oversized_input_before_deduplication(monkeypatch):
     monkeypatch.setattr(NodeService, "NODE_LIST_PAGE_SIZE_MAX", 2)
 
@@ -743,6 +761,26 @@ def test_get_authorized_nodes_no_permission_fails_closed(setup):
     NodeOrganization.objects.create(node=node, organization=7)
     result = NodeService.get_authorized_nodes_by_ids([node.id])
     assert result == []
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("authorized_teams,expected_count", [([1], 0), ([2], 0), ([1, 2], 1)])
+def test_node_lookups_enforce_team_scope_even_with_instance_grant_and_skip_permission(setup, mocker, authorized_teams, expected_count):
+    _, _, node = setup
+    NodeOrganization.objects.create(node=node, organization=2)
+    mocker.patch(
+        "apps.node_mgmt.services.node.SystemMgmt.get_authorized_groups_scoped",
+        return_value={"result": True, "data": authorized_teams},
+    )
+    mocker.patch("apps.node_mgmt.services.node.get_node_data_permission", return_value={"instance": [{"id": node.id}]})
+    permission = {"username": "alice", "domain": "example.com", "current_team": 1, "include_children": True}
+    options = {"organization_ids": [2], "permission_data": permission, "skip_permission": True}
+    listed = NodeService.get_node_list(
+        cloud_region_id=None, name=None, ip=None, os=None, page=1, page_size=10, is_active=None, is_manual=None, is_container=None, **options
+    )
+    assert listed["count"] == expected_count
+    assert len(NodeService.get_nodes_by_ips([node.ip], **options)["nodes"]) == expected_count
+    assert len(NodeService.get_authorized_nodes_by_ids([node.id], permission)) == expected_count
 
 
 @pytest.mark.django_db

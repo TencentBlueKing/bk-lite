@@ -262,7 +262,7 @@ def test_plan_okf_images_rewrites_and_dedupes_then_reports_missing():
     rewritten, stats, uploads, missing = plan_okf_images(docs, knowledge_base_id=7, read_member=read_member)
     assert not missing
     assert stats == {"count": 1, "bytes": len(PNG_BYTES), "pages": 2, "html_unchecked": 1}
-    assert uploads == [{"locator": locator, "relative": "assets/x.png", "content_type": "image/png"}]
+    assert uploads == [{"locator": locator, "relative": "assets/x.png", "content_type": "image/png", "bytes": len(PNG_BYTES)}]
     assert f"![a]({locator})" in rewritten[0]["body"]
     assert f"![same]({locator})" in rewritten[1]["body"]
 
@@ -1390,3 +1390,80 @@ def test_okf_import_triggers_overview_enhance_and_swallows_failure(monkeypatch, 
     assert calls
     assert result["generation_id"]
     assert KnowledgePage.objects.filter(knowledge_base=knowledge_base, title="远程协助").exists()
+
+
+@pytest.mark.django_db
+def test_okf_explicit_target_includes_parent_directories_and_reuses_normalized_paths(wiki_factory):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import preflight_markdown_import
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = kb.directories.get(name="概念", status="active")
+    archive = _okf_zip(
+        **{
+            "实体/ＦＯＯ/first.md": _okf_page("First", "one"),
+            "实体/foo/second.md": _okf_page("Second", "two"),
+            "来源/bar/third.md": _okf_page("Third", "three"),
+        }
+    )
+    result = preflight_markdown_import(
+        kb, archive, filename="docs.zip", actor="admin", options={"import_format": "okf", "target_directory_id": target.pk}
+    )
+    preview = result["preview"]
+    directories = preview["structure_preview"]["directories"]
+    assert preview["okf"]["alignment_mode"] == ""
+    assert {node["name"] for node in directories} == {"实体", "foo", "来源", "bar"}
+    bindings = {page["title"]: page["directory"]["pending_client_ref"] for page in preview["pages"]}
+    assert bindings["First"] == bindings["Second"] != bindings["Third"]
+
+
+@pytest.mark.django_db
+def test_okf_explicit_target_counts_existing_levels_toward_depth_limit(wiki_factory):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import MarkdownImportGovernanceError, preflight_markdown_import
+
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    target = kb.directories.get(name="概念", status="active")
+    folder = "a/b/c/d/e/f/g/h"
+    archive = _okf_zip(**{f"{folder}/deep.md": _okf_page("Deep", "text")})
+    before = kb.directories.count()
+    with pytest.raises(MarkdownImportGovernanceError) as error:
+        preflight_markdown_import(kb, archive, filename="docs.zip", actor="admin", options={"import_format": "okf", "target_directory_id": target.pk})
+    assert error.value.code == "directory_depth_exceeded"
+    assert error.value.details == {"folder": folder, "depth": 9}
+    assert kb.directories.count() == before
+
+
+@pytest.mark.django_db(transaction=True)
+def test_import_keeps_only_shared_images_and_valid_pages_after_missing_image(wiki_factory, monkeypatch):
+    from apps.opspilot.services.wiki.markdown_import_governance_service import execute_markdown_import, preflight_markdown_import
+
+    saved = _patch_page_media(monkeypatch)
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    archive = _okf_zip(
+        **{
+            "guides/a.md": _okf_page("Good", "![A](../assets/a.png)"),
+            "guides/b.md": _okf_page("Missing", "![A](../assets/a.png) ![B](../assets/b.png) ![X](../assets/gone.png)"),
+            "guides/c.md": _okf_page("Another", "![A](../assets/A.PNG)"),
+            "assets/a.png": PNG_BYTES,
+            "assets/b.png": PNG_BYTES + b"unused",
+        }
+    )
+    preflight = preflight_markdown_import(kb, archive, filename="okf.zip", actor="admin", options={"import_format": "okf"})
+    images = preflight["preview"]["okf"]["images"]
+    assert images == {"count": 1, "bytes": len(PNG_BYTES), "pages": 2, "html_unchecked": 0}
+    assert not saved
+
+    result = execute_markdown_import(kb, preflight["token"], archive, filename="okf.zip", actor="admin")
+    assert result["counts"]["created"] == 2
+    assert list(saved.values()) == [PNG_BYTES]
+
+
+def test_alias_order_uses_longest_available_alias_then_first_declared_type():
+    assert map_okf_page_type("user GUIDE query", ["Query", "Concept"]) == ("Concept", False, ["okf:user GUIDE query"])
+    assert map_okf_page_type("guide query", ["Concept", "Query"]) == ("Query", False, ["okf:guide query"])
+    assert map_okf_page_type("user GUIDE query", ["Query"]) == ("Query", False, ["okf:user GUIDE query"])
+
+
+def test_bundle_depth_limit_and_assets_hold_unrecognized_wrappers():
+    assert detect_bundle_root(["repo/assets/a.png", "repo/notes/topic.md"]) == "repo"
+    assert detect_bundle_root(["repo/assets/a.png", "repo/wiki/topic.md"]) == "repo/wiki"
+    assert detect_bundle_root(["p/" * 30 + "topic.md"]) == "/".join(["p"] * 17)

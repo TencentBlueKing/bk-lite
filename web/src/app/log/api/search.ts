@@ -11,44 +11,18 @@ import { AxiosRequestConfig } from 'axios';
 const useSearchApi = () => {
   const { post, get, del } = useApiClient();
 
-  const getLogs = async (data: SearchParams, config?: AxiosRequestConfig) => {
-    return await post(`/log/search/search/`, data, config);
-  };
-
-  const getHits = async (data: SearchParams, config?: AxiosRequestConfig) => {
-    return await post(`/log/search/hits/`, data, config);
-  };
-
-  const getLogTail = async (params = {}) => {
-    return await get(`/log/search/tail/`, { params });
-  };
-
-  const getFieldTopStats = async (
-    data: FieldTopStatsParams
-  ): Promise<FieldTopStatsResponse> => {
-    return await post(`/log/search/top_stats/`, data);
-  };
-
-  const saveLogCondition = async (data: StoreConditions) => {
-    return await post(`/log/search_conditions/`, data);
-  };
-
-  const getLogCondition = async (params = {}) => {
-    return await get(`/log/search_conditions/`, { params });
-  };
-
-  const delLogCondition = async (id: React.Key) => {
-    return await del(`/log/search_conditions/${String(id)}/`);
-  };
-
   return {
-    getLogs,
-    getHits,
-    getLogTail,
-    getFieldTopStats,
-    saveLogCondition,
-    getLogCondition,
-    delLogCondition
+    getLogs: async (data: SearchParams, config?: AxiosRequestConfig) =>
+      await post(`/log/search/search/`, data, config),
+    getHits: async (data: SearchParams, config?: AxiosRequestConfig) =>
+      await post(`/log/search/hits/`, data, config),
+    getLogTail: async (params = {}) => await get(`/log/search/tail/`, { params }),
+    getFieldTopStats: async (
+      data: FieldTopStatsParams
+    ): Promise<FieldTopStatsResponse> => await post(`/log/search/top_stats/`, data),
+    saveLogCondition: async (data: StoreConditions) => await post(`/log/search_conditions/`, data),
+    getLogCondition: async (params = {}) => await get(`/log/search_conditions/`, { params }),
+    delLogCondition: async (id: React.Key) => await del(`/log/search_conditions/${String(id)}/`)
   };
 };
 

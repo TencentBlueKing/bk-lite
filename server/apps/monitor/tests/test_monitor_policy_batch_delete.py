@@ -68,8 +68,8 @@ def operator_client(authorized_groups):
 
 @pytest.fixture
 def stub_side_effects(mocker):
-    mocker.patch("apps.monitor.views.monitor_policy.AlertLifecycleNotifier")
-    mocker.patch("apps.monitor.views.monitor_policy.PolicyBaselineService")
+    mocker.patch("apps.monitor.services.policy_lifecycle.AlertLifecycleNotifier")
+    mocker.patch("apps.monitor.services.policy_lifecycle.PolicyBaselineService")
 
 
 def _make_policy(name, organization):
@@ -111,7 +111,7 @@ def _post(client, payload):
 
 class TestBatchDeleteSuccess:
     def test_two_policies_deleted_and_new_alerts_closed(self, superuser_client, stub_side_effects, django_capture_on_commit_callbacks):
-        from apps.monitor.views import monitor_policy as policy_view_mod
+        from apps.monitor.services import policy_lifecycle
 
         first = _make_policy("batch-a", 1)
         second = _make_policy("batch-b", 1)
@@ -135,8 +135,8 @@ class TestBatchDeleteSuccess:
         assert first_new.status == "closed"
         assert second_new.status == "closed"
         assert recovered.status == "recovered"
-        assert policy_view_mod.PolicyBaselineService.call_count == 2
-        assert policy_view_mod.AlertLifecycleNotifier.return_value.notify_alerts.call_count == 2
+        assert policy_lifecycle.PolicyBaselineService.call_count == 2
+        assert policy_lifecycle.AlertLifecycleNotifier.return_value.notify_alerts.call_count == 2
 
 
 class TestBatchDeleteRejectedBeforeDelete:

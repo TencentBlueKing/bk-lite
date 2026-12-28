@@ -13,6 +13,7 @@ from apps.alerts.constants import AlertOperate, AlertStatus, EventAction, LogAct
 from apps.alerts.models import AlarmStrategy, Alert, OperatorLog
 from apps.alerts.utils.operator_log import record_operator_logs_bulk
 from apps.core.logger import alert_logger as logger
+from apps.core.utils.numeric import int_or_default
 
 REOPEN_OBJECT = "告警处理-Lite Monitor未恢复重新打开"
 REOPEN_LOOKBACK = timedelta(hours=24)
@@ -345,10 +346,7 @@ class AlertAutoClose:
 
 def _reopen_cursor():
     cursor = cache.get(REOPEN_CURSOR_KEY) or 0
-    try:
-        return int(cursor)
-    except (TypeError, ValueError):
-        return 0
+    return int_or_default(cursor, 0)
 
 
 def _reopen_candidate_ids(candidates, cursor):

@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useState, type Key } from 'react';
+import { useCallback, useMemo, useState, type Key } from 'react';
+import useCurrentEffect from '@/hooks/useCurrentEffect';
 import useViewApi from '@/app/monitor/api/view';
 import type { TimeValuesProps } from '@/app/monitor/types';
 import { buildSearchParams, runWithConcurrency } from '../../../shared/utils';
@@ -55,7 +56,7 @@ export function useElasticsearchProData({
   const keyList = instanceIdKeys.join('\u0001');
   const timeKey = `${timeValues.originValue ?? ''}|${timeValues.timeRange.join(',')}`;
 
-  useEffect(() => {
+  useCurrentEffect(({ guard }) => {
     if (!enabled) return undefined;
     if (!instanceReady) {
       setPending(true);
@@ -69,7 +70,6 @@ export function useElasticsearchProData({
       setRange({});
       return undefined;
     }
-    let active = true;
     setPending(true);
     setInstant({});
     setRange({});
@@ -133,16 +133,12 @@ export function useElasticsearchProData({
       } catch {
         nextRange[task.key] = { kind: 'error' };
       }
-    }).then(() => {
-      if (!active) return;
+    }).then(guard(() => {
       setInstant(nextInstant);
       setRange(nextRange);
       setNowSeconds(newest > 0 ? newest : Date.now() / 1000);
       setPending(false);
-    });
-    return () => {
-      active = false;
-    };
+    }));
   }, [
     enabled,
     getInstanceInstantQuery,

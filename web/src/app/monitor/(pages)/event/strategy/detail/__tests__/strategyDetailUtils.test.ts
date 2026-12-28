@@ -12,10 +12,12 @@ import {
   stripPolicyGroupFocus,
 } from '../groupRuleLinks';
 import {
+  type CompareInput,
   buildMetricSelectGroups,
   buildMetricSelectOption,
   policyPeriodToSeconds,
   pruneNoticeUsers,
+  resolveCompareFieldsForSave,
   scheduleNumberForUnit,
   seedNoticeUsersFromHandlers,
 } from '../strategyDetailUtils';
@@ -213,5 +215,67 @@ describe('指标选中名和预览请求', () => {
         groupBy: ['instance_id', 'agent_id'],
       })
     ).toThrow('指标不存在或尚未加载');
+  });
+});
+
+describe('策略预览与保存的对照字段', () => {
+  const preview = (input: CompareInput) =>
+    buildMetricExpressionPreviewPayload({
+      monitorObjId: 'website',
+      source: { type: 'instance', values: ['web-1'] },
+      metrics: [successRate],
+      mode: 'metric',
+      resultName: '',
+      expression: '',
+      rows: [createMetricRow(0, { metricId: 7, groupBy: ['instance_id'] })],
+      selectedInstance: { instance_id: 'web-1', instance_id_values: ['web-1'] },
+      period: 5,
+      periodUnit: 'min',
+      groupAlgorithm: 'avg',
+      groupBy: ['instance_id'],
+      algorithm: 'avg_over_time',
+      ...input,
+    });
+
+  it('预览保留编辑中跨度、计次数条件和未选的结果类型，保存纠正三者', () => {
+    const input = {
+      compareMode: 'baseline_weeks',
+      compareOffsetHours: 53.9,
+      algorithm: 'count_if_over_time',
+      countPredicate: { method: '>', value: 0 },
+    };
+    expect(preview(input)).toMatchObject({
+      compare_baseline_weeks: 53,
+      compare_value_kind: '',
+      count_predicate: input.countPredicate,
+    });
+    expect(resolveCompareFieldsForSave({ ...input, isTrap: false })).toMatchObject({
+      compare_baseline_weeks: 52,
+      compare_value_kind: 'delta',
+      count_predicate: {},
+    });
+  });
+
+  it('预测保留零目标和默认回看窗口，Trap 保存清空残留的预测配置', () => {
+    const input = {
+      compareMode: 'timeleft',
+      forecastTarget: 0,
+      forecastTargetUnit: 'percent',
+    };
+    const target = {
+      forecast_target: 0,
+      forecast_target_unit: 'percent',
+      forecast_lookback: { type: 'hour', value: 1 },
+    };
+    expect(preview(input)).toMatchObject(target);
+    expect(resolveCompareFieldsForSave({ ...input, isTrap: false })).toMatchObject(
+      target
+    );
+    expect(resolveCompareFieldsForSave({ ...input, isTrap: true })).toMatchObject({
+      compare_mode: 'absolute',
+      forecast_target: null,
+      forecast_target_unit: '',
+      forecast_lookback: {},
+    });
   });
 });

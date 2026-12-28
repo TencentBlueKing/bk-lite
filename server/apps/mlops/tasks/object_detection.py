@@ -2,33 +2,14 @@
 目标检测相关的 Celery 任务
 """
 
-import json
-import shutil
-import tempfile
-import zipfile
 from pathlib import Path
 
 import yaml
 from celery import shared_task
-from celery.exceptions import SoftTimeLimitExceeded
-from django_minio_backend import MinioBackend, iso_date_prefix
 
 from apps.core.logger import mlops_logger as logger
-from apps.mlops.tasks.base import (
-    DatasetReleaseAttempt,
-    DatasetReleaseBusy,
-    build_publish_object_name,
-    claim_dataset_release,
-    finalize_uploaded_dataset_release,
-    get_storage_display_url,
-    mark_release_as_failed,
-    prepare_claim_storage,
-    save_dataset_release_object,
-)
+from apps.mlops.tasks.image_publication import IMAGE_PUBLISH_OPTIONS, extract_splits, publish_image_dataset
 from apps.mlops.utils.i18n import mlops_message_for_active_language
-from apps.mlops.utils.zip_extract_budget import ZipExtractBudget, extract_zip_with_budget
-
-ZIP_COPY_CHUNK_SIZE = 64 * 1024
 
 
 def prepare_class_mappings(train_meta: dict, val_meta: dict, test_meta: dict | None = None):
@@ -184,286 +165,68 @@ def prepare_class_mappings(train_meta: dict, val_meta: dict, test_meta: dict | N
     return global_classes, train_mapping, val_mapping, test_mapping, warnings
 
 
-@shared_task(
-    bind=True,
-    max_retries=None,
-    soft_time_limit=7200,  # 120 分钟（图片处理较慢）
-    time_limit=7260,
-    acks_late=True,
-    reject_on_worker_lost=True,
-)
+def _load_models():
+    from apps.mlops.models.object_detection import ObjectDetectionDatasetRelease, ObjectDetectionTrainData
+
+    return ObjectDetectionDatasetRelease, ObjectDetectionTrainData
+
+
+@shared_task(**IMAGE_PUBLISH_OPTIONS)
 def publish_dataset_release_async(self, release_id, train_file_id, val_file_id, test_file_id):
-    """
-    异步发布目标检测数据集版本（YOLO 格式）
+    return publish_image_dataset(
+        self,
+        release_id,
+        train_file_id,
+        val_file_id,
+        test_file_id,
+        kind="object_detection",
+        load_models=_load_models,
+        build_layout=_build_yolo,
+    )
 
-    Args:
-        release_id: ObjectDetectionDatasetRelease 的主键
-        train_file_id: 训练数据文件 ID
-        val_file_id: 验证数据文件 ID
-        test_file_id: 测试数据文件 ID
 
-    Returns:
-        dict: 执行结果
-    """
-    release = None
-    attempt = DatasetReleaseAttempt()
+def _build_yolo(root: Path, inputs):
+    for name in inputs:
+        (root / "images" / name).mkdir(parents=True)
+        (root / "labels" / name).mkdir(parents=True)
 
     try:
-        from apps.mlops.models.object_detection import ObjectDetectionDatasetRelease, ObjectDetectionTrainData
-
-        claim = claim_dataset_release(
-            ObjectDetectionDatasetRelease,
-            release_id,
-            attempt=attempt,
+        classes, train_mapping, val_mapping, test_mapping, _ = prepare_class_mappings(
+            inputs["train"].metadata,
+            inputs["val"].metadata,
+            inputs["test"].metadata if inputs["test"] else None,
         )
-        storage = prepare_claim_storage(claim)
-        if not claim.acquired:
-            return {"result": False, "reason": claim.reason}
-        release = claim.release
-        execution_token = claim.owner_token
-        cleanup_owner_token = execution_token or attempt.candidate_token
-        if storage is None:
-            storage = MinioBackend(
-                bucket_name="munchkin-public",
-                replace_existing=execution_token is not None,
+    except ValueError as error:
+        raise ValueError(f"准备class映射表失败: {error}") from error
+
+    mappings = {"train": train_mapping, "val": val_mapping, "test": test_mapping}
+    splits = {}
+    for name, extracted, data in extract_splits(root, inputs):
+        try:
+            stats = _reorganize_yolo_data(
+                extracted,
+                root / "images" / name,
+                root / "labels" / name,
+                data.metadata,
+                mappings[name],
+                classes,
             )
+        except ValueError as error:
+            raise ValueError(f"{name} 数据处理失败: {error}") from error
+        except Exception as error:
+            raise ValueError(f"{name} 数据处理时发生未预期的错误: {error}") from error
+        splits[name] = {"total": stats["total"], "classes": sorted(stats["classes"])}
 
-        dataset = release.dataset
-        version = release.version
-
-        # 获取训练数据对象
-        train_obj = ObjectDetectionTrainData.objects.get(id=train_file_id, dataset=dataset)
-        val_obj = ObjectDetectionTrainData.objects.get(id=val_file_id, dataset=dataset)
-        test_obj = ObjectDetectionTrainData.objects.get(id=test_file_id, dataset=dataset)
-
-        logger.info(f"开始发布目标检测数据集 - Dataset: {dataset.id}, Version: {version}, Release ID: {release_id}")
-
-        # 创建临时目录
-        with tempfile.TemporaryDirectory() as temp_dir:
-            temp_path = Path(temp_dir)
-            logger.info(f"创建临时目录: {temp_path}")
-
-            # 创建 YOLO 数据集结构
-            yolo_root = temp_path / "dataset"
-            yolo_root.mkdir()
-
-            # 创建 images 和 labels 目录结构
-            for split_name in ["train", "val", "test"]:
-                (yolo_root / "images" / split_name).mkdir(parents=True)
-                (yolo_root / "labels" / split_name).mkdir(parents=True)
-
-            # 准备全局classes和映射表
-            logger.info("准备全局classes和class_id映射表")
-            try:
-                (
-                    global_classes,
-                    train_mapping,
-                    val_mapping,
-                    test_mapping,
-                    mapping_warnings,
-                ) = prepare_class_mappings(
-                    train_obj.metadata,
-                    val_obj.metadata,
-                    test_obj.metadata if test_obj else None,
-                )
-                logger.info(f"全局classes准备完成: {len(global_classes)} 个类别 - {global_classes}")
-            except ValueError as e:
-                error_msg = f"准备class映射表失败: {e}"
-                logger.error(error_msg)
-                raise ValueError(error_msg) from e
-
-            # 初始化统计信息
-            statistics = {"total_images": 0, "classes": set(), "splits": {}}
-
-            # 处理 train/val/test 三个数据集
-            split_mappings = {
-                "train": train_mapping,
-                "val": val_mapping,
-                "test": test_mapping,
-            }
-
-            extract_budget = ZipExtractBudget.from_env()
-            for data_obj, split_name in [
-                (train_obj, "train"),
-                (val_obj, "val"),
-                (test_obj, "test"),
-            ]:
-                # 下载并解压 ZIP 文件
-                if data_obj.train_data and data_obj.train_data.name:
-                    logger.info(f"处理 {split_name} 数据: {data_obj.name}")
-
-                    # 解压到临时目录
-                    temp_extract = temp_path / f"{split_name}_extract"
-                    temp_extract.mkdir()
-                    temp_zip = temp_path / f"{split_name}_temp.zip"
-                    with data_obj.train_data.open("rb") as source, open(temp_zip, "wb") as target:
-                        shutil.copyfileobj(source, target, length=ZIP_COPY_CHUNK_SIZE)
-
-                    extract_zip_with_budget(temp_zip, temp_extract, extract_budget)
-
-                    # 重组为 YOLO 格式（images/split/ + labels/split/）
-                    try:
-                        split_stats = _reorganize_yolo_data(
-                            temp_extract,
-                            yolo_root / "images" / split_name,
-                            yolo_root / "labels" / split_name,
-                            data_obj.metadata,
-                            split_mappings[split_name],  # 传入映射表
-                            global_classes,  # 传入全局classes
-                        )
-                    except ValueError as e:
-                        error_msg = f"{split_name} 数据处理失败: {e}"
-                        logger.error(error_msg)
-                        raise ValueError(error_msg) from e
-                    except Exception as e:
-                        error_msg = f"{split_name} 数据处理时发生未预期的错误: {e}"
-                        logger.error(error_msg, exc_info=True)
-                        raise ValueError(error_msg) from e
-
-                    # 转换 split_stats 中的 set 为 list，以便后续 JSON 序列化
-                    split_stats_serializable = {
-                        "total": split_stats["total"],
-                        "classes": sorted(list(split_stats["classes"])),
-                    }
-                    statistics["splits"][split_name] = split_stats_serializable
-                    statistics["total_images"] += split_stats["total"]
-                    statistics["classes"].update(split_stats["classes"])
-
-                    logger.info(f"{split_name} 处理完成: {split_stats['total']} 张图片, {len(split_stats['classes'])} 个类别")
-
-            # 使用全局classes（已经在prepare_class_mappings中处理好顺序）
-            statistics["classes"] = global_classes
-
-            # 生成 data.yaml
-            data_yaml_content = {
-                "path": ".",
-                "train": "images/train",
-                "val": "images/val",
-                "test": "images/test",
-                "names": {idx: class_name for idx, class_name in enumerate(global_classes)},
-            }
-
-            with open(yolo_root / "data.yaml", "w", encoding="utf-8") as f:
-                yaml.dump(data_yaml_content, f, allow_unicode=True, default_flow_style=False)
-
-            # 生成完整的 metadata
-            dataset_metadata = {
-                "total_images": statistics["total_images"],
-                "classes": global_classes,
-                "num_classes": len(global_classes),
-                "format": "YOLO",
-                "splits": statistics["splits"],
-                "source": {
-                    "type": "manual_selection",
-                    "train_file_id": train_file_id,
-                    "val_file_id": val_file_id,
-                    "test_file_id": test_file_id,
-                    "train_file_name": train_obj.name,
-                    "val_file_name": val_obj.name,
-                    "test_file_name": test_obj.name,
-                },
-            }
-
-            # 保存 metadata.json
-            metadata_file = yolo_root / "dataset_metadata.json"
-            with open(metadata_file, "w", encoding="utf-8") as f:
-                json.dump(dataset_metadata, f, ensure_ascii=False, indent=2)
-
-            # 创建 ZIP 压缩包
-            zip_filename = f"object_detection_dataset_{dataset.name}_{version}.zip"
-            zip_path = temp_path / zip_filename
-
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zipf:
-                for root, dirs, files in yolo_root.walk():
-                    for file in files:
-                        file_path = root / file
-                        arcname = file_path.relative_to(yolo_root)
-                        zipf.write(file_path, arcname)
-
-            zip_size = zip_path.stat().st_size
-            zip_size_mb = zip_size / 1024 / 1024
-
-            logger.info(f"数据集打包完成: {zip_filename}, 大小: {zip_size_mb:.2f} MB")
-
-            # 上传 ZIP 文件到 MinIO
-            with open(zip_path, "rb") as f:
-                object_name = build_publish_object_name(zip_filename, execution_token)
-                date_prefixed_path = iso_date_prefix(dataset, object_name)
-                zip_object_path = f"object_detection_datasets/{dataset.id}/{date_prefixed_path}"
-
-                saved_path = save_dataset_release_object(
-                    storage,
-                    f,
-                    zip_object_path,
-                    ObjectDetectionDatasetRelease,
-                    release_id,
-                    execution_token,
-                    cleanup_owner_token,
-                )
-                if saved_path is None:
-                    logger.warning(
-                        "目标检测发布上传前 owner 已失效 - Release ID: %s",
-                        release_id,
-                    )
-                    return {"result": False, "reason": "Stale execution"}
-
-            finalized = finalize_uploaded_dataset_release(
-                storage,
-                saved_path,
-                ObjectDetectionDatasetRelease,
-                release_id,
-                execution_token,
-                file_size=zip_size,
-                metadata=dataset_metadata,
-                cleanup_owner_token=cleanup_owner_token,
-            )
-            if not finalized:
-                logger.warning("陈旧目标检测发布结果已丢弃 - Release ID: %s", release_id)
-                return {"result": False, "reason": "Stale execution"}
-
-            zip_url = get_storage_display_url(storage, saved_path)
-            logger.info(f"数据集上传成功: {zip_url}")
-
-            logger.info(f"目标检测数据集发布成功 - Release ID: {release_id}, Version: {version}")
-
-            return {
-                "result": True,
-                "release_id": release_id,
-                "version": version,
-                "file_size_mb": zip_size_mb,
-                "metadata": dataset_metadata,
-            }
-
-    except DatasetReleaseBusy as exc:
-        raise self.retry(exc=exc, countdown=exc.retry_after, max_retries=None)
-
-    except SoftTimeLimitExceeded:
-        logger.error(f"任务超时 - Release ID: {release_id}")
-        if attempt.can_mark_failure():
-            from apps.mlops.models.object_detection import ObjectDetectionDatasetRelease
-
-            mark_release_as_failed(
-                ObjectDetectionDatasetRelease,
-                release_id,
-                "任务超时",
-                owner_token=attempt.owner_token,
-                cleanup_owner_token=attempt.candidate_token,
-            )
-        return {"result": False, "reason": "Task timeout"}
-
-    except Exception as e:
-        logger.error(f"数据集发布失败: {str(e)}", exc_info=True)
-        if attempt.can_mark_failure():
-            from apps.mlops.models.object_detection import ObjectDetectionDatasetRelease
-
-            mark_release_as_failed(
-                ObjectDetectionDatasetRelease,
-                release_id,
-                str(e),
-                owner_token=attempt.owner_token,
-                cleanup_owner_token=attempt.candidate_token,
-            )
-        return {"result": False, "error": str(e)}
+    data_yaml = {
+        "path": ".",
+        "train": "images/train",
+        "val": "images/val",
+        "test": "images/test",
+        "names": dict(enumerate(classes)),
+    }
+    with (root / "data.yaml").open("w", encoding="utf-8") as target:
+        yaml.dump(data_yaml, target, allow_unicode=True, default_flow_style=False)
+    return "YOLO", classes, splits
 
 
 def _reorganize_yolo_data(

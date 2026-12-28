@@ -1,3 +1,4 @@
+import { triggerBlobDownload } from '@/utils/downloadBlob';
 const INVALID_FILE_CHARS = /[\\/:*?"<>|\u0000-\u001f]+/g;
 
 const filePart = (value: string) => value.trim().replace(INVALID_FILE_CHARS, '').replace(/\s+/g, '');
@@ -25,12 +26,5 @@ export const downloadProTableCsv = (
   if (typeof document === 'undefined') return;
   const csv = `\uFEFF${buildProTableCsv(headers, rows)}`;
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = fileName;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  triggerBlobDownload(blob, fileName);
 };

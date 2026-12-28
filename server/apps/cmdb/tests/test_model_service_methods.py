@@ -792,3 +792,19 @@ def test_rebuild_file_instances_display_backend_failure_is_non_blocking(
     )
 
     assert ModelManage.rebuild_file_instances_display("host", "doc") == 0
+
+
+def test_file_backfill_counts_only_committed_values_after_a_later_write_fails(fake_graph, monkeypatch):
+    monkeypatch.setattr(f"{MODULE}.MAX_BATCH_UPDATE_PROPERTY_VALUES", 2)
+    instances = [{"_id": i, "doc": [{"name": f"{i}.pdf"}] if i != 2 else []} for i in range(1, 5)]
+    batches = []
+
+    def write(label, field, values):
+        batches.append([row["id"] for row in values])
+        if len(batches) == 2:
+            raise RuntimeError("graph unavailable")
+
+    fake_graph(MODULE, query_entity=_paged_query_entity(instances), batch_update_node_property_values=write)
+
+    assert ModelManage.rebuild_file_instances_display("host", "doc") == 2
+    assert batches == [[1, 3], [4]]

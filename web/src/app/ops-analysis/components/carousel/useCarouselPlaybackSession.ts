@@ -1,5 +1,6 @@
 'use client';
 
+import useLatestRef from '@/hooks/useLatestRef';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { CanvasType } from '@/app/ops-analysis/constants/canvasTypes';
 import { createCarouselRemainingClock } from '@/app/ops-analysis/utils/carouselRemainingClock';
@@ -132,10 +133,8 @@ export const useCarouselPlaybackSession = ({
   /** 刷新列表时，当前项即使失效也留在原位。 */
   retainUnavailable?: boolean;
 }) => {
-  const slidesRef = useRef(slides);
-  slidesRef.current = slides;
-  const loadRef = useRef(loadDetail);
-  loadRef.current = loadDetail;
+  const slidesRef = useLatestRef(slides);
+  const loadRef = useLatestRef(loadDetail);
   const playlistSignature = `${resetKey}|${slides.map((slide) => `${slide.key}:${Number(slide.available)}:${slide.dwellSeconds}`).join('|')}`;
   const signatureRef = useRef<string | null>(null);
   const resetKeyRef = useRef<string | null>(null);
@@ -201,8 +200,7 @@ export const useCarouselPlaybackSession = ({
     syncPrefetchLead();
   };
 
-  const runtimeRef = useRef({ readLive, commit, syncPrefetchLead });
-  runtimeRef.current = { readLive, commit, syncPrefetchLead };
+  const runtimeRef = useLatestRef({ readLive, commit, syncPrefetchLead });
 
   const disarm = () => {
     armedVisitRef.current = null;

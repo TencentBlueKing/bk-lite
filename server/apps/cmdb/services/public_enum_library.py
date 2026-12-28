@@ -15,6 +15,7 @@ from apps.cmdb.models.public_enum_library import PublicEnumLibrary
 from apps.cmdb.services.model import ModelManage
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.logger import cmdb_logger as logger
+from apps.core.utils.projection import pick_attrs
 
 PUBLIC_ENUM_LIBRARY_MANAGER: Any = getattr(PublicEnumLibrary, "objects")
 LibraryAuthorizer = Callable[[PublicEnumLibrary], None]
@@ -68,10 +69,7 @@ def create_library(payload: dict, operator: str) -> dict:
     logger.info(f"[PublicEnumLibrary] created library_id={library_id}, name={name}, operator={operator}")
 
     return {
-        "library_id": library.library_id,
-        "name": library.name,
-        "team": library.team,
-        "options": library.options,
+        **pick_attrs(library, "library_id", "name", "team", "options"),
         "created_at": library.created_at.isoformat() if library.created_at else None,
         "updated_at": library.updated_at.isoformat() if library.updated_at else None,
         "created_by": library.created_by,
@@ -130,10 +128,7 @@ def update_library(
         )
 
     return {
-        "library_id": library.library_id,
-        "name": library.name,
-        "team": library.team,
-        "options": library.options,
+        **pick_attrs(library, "library_id", "name", "team", "options"),
         "created_at": library.created_at.isoformat() if library.created_at else None,
         "updated_at": library.updated_at.isoformat() if library.updated_at else None,
         "created_by": library.created_by,
@@ -241,10 +236,7 @@ def list_libraries(team: list | None = None) -> list[dict]:
 
         libraries.append(
             {
-                "library_id": lib.library_id,
-                "name": lib.name,
-                "team": lib.team,
-                "options": lib.options,
+                **pick_attrs(lib, "library_id", "name", "team", "options"),
                 "editable": editable,
                 "created_at": lib.created_at.isoformat() if lib.created_at else None,
                 "updated_at": lib.updated_at.isoformat() if lib.updated_at else None,

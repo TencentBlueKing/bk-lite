@@ -16,6 +16,7 @@ from apps.apm.services.access import visible_organization_ids, filter_current_or
 from apps.apm.services.contracts import TopologyTarget
 from apps.apm.services.topology import MAX_TOPOLOGY_TARGETS
 from apps.core.decorators.api_permission import HasPermission
+from apps.core.utils.drf_response import drf_coded_detail
 
 
 def _unique_target_instance_ids(instances, limit: int) -> list[int]:
@@ -87,10 +88,7 @@ class ApmTopologyViewSet(viewsets.ViewSet):
             return Response({"nodes": [], "edges": [], "sampled_traces": 0, "truncated": False, "data_state": "no_data"})
         serializer = TopologyQuerySerializer(data=request.query_params, context={"request": request})
         if not serializer.is_valid():
-            return Response(
-                {"code": "invalid_query", "detail": serializer.errors},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+            return drf_coded_detail("invalid_query", serializer.errors, status=status.HTTP_400_BAD_REQUEST)
         data = serializer.validated_data
         services = filter_current_organization(
             ApmService.objects.filter(archived_at__isnull=True),
@@ -154,7 +152,7 @@ class ApmTopologyViewSet(viewsets.ViewSet):
                 sample_service_names=sample_service_names,
             )
         except ValueError as exc:
-            return Response({"code": "invalid_query", "detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+            return drf_coded_detail("invalid_query", str(exc), status=status.HTTP_400_BAD_REQUEST)
         except TelemetryStoreUnavailable as exc:
             return Response(telemetry_error_payload(exc), status=status.HTTP_503_SERVICE_UNAVAILABLE)
         return Response(asdict(graph))

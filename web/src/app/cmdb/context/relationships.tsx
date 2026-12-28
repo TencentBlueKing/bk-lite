@@ -1,4 +1,5 @@
 'use client';
+import { runWithLoading } from '@/utils/runWithLoading';
 import { useModelApi, useInstanceApi } from '@/app/cmdb/api';
 import React, {
   createContext,
@@ -61,15 +62,8 @@ export const RelationshipsProvider: React.FC<{ children: React.ReactNode }> = ({
     fetchModelData();
   }, [modelId, instUuid]);
 
-  const fetchModelData = useCallback(async () => {
-    setLoading(true);
-    try {
-      const types = await getModelAssociationTypes();
-      setAssoTypes(types || []);
-    } finally {
-      setLoading(false);
-    }
-  }, [getModelAssociationTypes]);
+  const fetchModelData = useCallback(() =>
+    runWithLoading(setLoading, () => getModelAssociationTypes(), (types) => setAssoTypes(types || [])), [getModelAssociationTypes]);
 
   const fetchAssoInstances = useCallback(
     async (

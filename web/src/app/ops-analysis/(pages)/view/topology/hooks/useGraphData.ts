@@ -4,7 +4,7 @@
  * 拓扑图数据管理核心 Hook，负责数据持久化、序列化和加载功能
  */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Graph as X6Graph, Node, Edge } from '@antv/x6';
 import { message } from 'antd';
 import { deliverWidgetCsvExport } from '@/app/ops-analysis/context/widgetCsvExportRegistry';
@@ -16,11 +16,7 @@ import { getRequestErrorMessage } from '@/app/ops-analysis/utils/requestError';
 import { isTransportCanceled } from '@/utils/requestCancellation';
 import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
 import { normalizeStoredFilterDefinitions } from '@/app/ops-analysis/utils/unifiedFilterState';
-import {
-  beginMappedOwnerRequest,
-  finishMappedOwnerRequest,
-  isStartedOwnerRequest,
-} from '@/app/ops-analysis/utils/canvasRefreshTimer';
+import { useNodeRequests } from './useNodeRequests';
 import { useTranslation } from '@/utils/i18n';
 import { useTopologyApi } from '@/app/ops-analysis/api/topology';
 import { readPlaybackInitialDetail, usePlaybackInitialDetail } from '@/app/ops-analysis/context/playbackInitialDetail';
@@ -38,6 +34,19 @@ import type { DatasourceItem } from '@/app/ops-analysis/types/dataSource';
 import { DirItem } from '@/app/ops-analysis/types';
 import { getEdgeStyleWithLabel } from '../utils/topologyUtils';
 import { createNodeByType } from '../utils/registerNode';
+
+export interface TopologyNodeQuery {
+  definitions: UnifiedFilterDefinition[];
+  appliedValues: Record<string, FilterValue>;
+  dataSources: DatasourceItem[];
+  namespaceId: number | undefined;
+}
+
+export interface TopologyNodeRefresh extends TopologyNodeQuery {
+  phase: 'initial' | 'refresh';
+  shouldRefreshNode?: (nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean;
+  options?: { silent?: boolean };
+}
 
 type TableQueryParams = Record<string, unknown>;
 
@@ -107,29 +116,10 @@ export const useGraphData = (
   );
   
   const tableQueryParamsRef = useRef<Map<string, TableQueryParams>>(new Map());
-  const chartFetchGenerationRef = useRef<Map<string, number>>(new Map());
-  const chartInflightCountRef = useRef<Map<string, number>>(new Map());
-  const chartAbortRef = useRef<Map<string, AbortController>>(new Map());
-  const chartAbortLifecycleRef = useRef(0);
-
-  const abortInflightChartRequests = useCallback(() => {
-    chartAbortRef.current.forEach((controller) => controller.abort());
-    chartAbortRef.current.clear();
-    chartFetchGenerationRef.current.forEach((generation, nodeId) => {
-      chartFetchGenerationRef.current.set(nodeId, generation + 1);
-    });
-  }, []);
-
-  useEffect(() => {
-    const lifecycle = ++chartAbortLifecycleRef.current;
-    return () => {
-      const controllers = Array.from(chartAbortRef.current.values());
-      queueMicrotask(() => {
-        if (chartAbortLifecycleRef.current !== lifecycle) return;
-        controllers.forEach((controller) => controller.abort());
-      });
-    };
-  }, []);
+  const {
+    beginNodeRequest,
+    abortInflightRequests: abortInflightChartRequests,
+  } = useNodeRequests();
 
   const getEffectiveTableQueryParams = useCallback((
     valueConfig: ValueConfig,
@@ -283,21 +273,8 @@ export const useGraphData = (
     const node = graphInstance.getCellById(nodeId);
     if (!node) return;
     const silent = options?.silent === true;
-    const gate = beginMappedOwnerRequest(
-      chartFetchGenerationRef.current,
-      chartInflightCountRef.current,
-      nodeId,
-      silent,
-    );
-    if (!isStartedOwnerRequest(gate)) {
-      return;
-    }
-    const generation = gate.generation;
-    const isCurrent = () =>
-      chartFetchGenerationRef.current.get(nodeId) === generation;
-    chartAbortRef.current.get(nodeId)?.abort();
-    const controller = new AbortController();
-    chartAbortRef.current.set(nodeId, controller);
+    const pending = beginNodeRequest(nodeId, silent);
+    if (!pending) return;
     const previousData = node.getData();
     if (!silent && !options?.pageOnly) {
       const nextGeneration = (Number(previousData?.csvRequestGeneration) || 0) + 1;
@@ -349,11 +326,11 @@ export const useGraphData = (
       const chartData = await fetchWidgetData({
         ...request,
         getSourceDataByApiId: (sourceId, params) =>
-          getRuntimeSourceDataByApiId(sourceId, params, controller.signal),
+          getRuntimeSourceDataByApiId(sourceId, params, pending.signal),
         throwError: true,
       });
 
-      if (!isCurrent()) return;
+      if (!pending.isCurrent()) return;
       const currentNodeData = node.getData();
       node.setData({
         ...currentNodeData,
@@ -367,7 +344,7 @@ export const useGraphData = (
         onExportCsv: exportChartCsv,
       }, { overwrite: true });
     } catch (error) {
-      if (isTransportCanceled(error) || !isCurrent()) return;
+      if (isTransportCanceled(error) || !pending.isCurrent()) return;
       const currentNodeData = node.getData();
       if (silent && currentNodeData?.rawData) {
         node.setData({
@@ -384,17 +361,9 @@ export const useGraphData = (
         errorMessage: getRequestErrorMessage(error, t('dashboard.dataFetchFailed')),
       }, { overwrite: true });
     } finally {
-      if (chartAbortRef.current.get(nodeId) === controller) {
-        chartAbortRef.current.delete(nodeId);
-      }
-      finishMappedOwnerRequest(
-        chartFetchGenerationRef.current,
-        chartInflightCountRef.current,
-        nodeId,
-        generation,
-      );
+      pending.finish();
     }
-  }, [exportChartCsv, graphInstance, getRuntimeSourceDataByApiId, t]);
+  }, [beginNodeRequest, exportChartCsv, graphInstance, getRuntimeSourceDataByApiId, t]);
 
   const handleTableQueryChange = useCallback((
     nodeId: string,
@@ -582,14 +551,14 @@ export const useGraphData = (
     }
   }, [graphInstance, getTopologyDetail, loadTopologyData, playbackDetail]);
 
-  const refreshAllChartNodes = useCallback((
-    unifiedFilterValues?: Record<string, FilterValue>,
-    filterDefinitions?: UnifiedFilterDefinition[],
-    dataSources?: DatasourceItem[],
-    namespaceId?: number,
-    shouldRefreshNode?: (nodeData: TopologyNodeData, dataSource?: DatasourceItem) => boolean,
-    options?: { silent?: boolean },
-  ) => {
+  const refreshAllChartNodes = useCallback(({
+    appliedValues: unifiedFilterValues,
+    definitions: filterDefinitions,
+    dataSources,
+    namespaceId,
+    shouldRefreshNode,
+    options,
+  }: TopologyNodeRefresh) => {
     if (!graphInstance) return;
 
     const tableQueryHandler = createTableQueryHandler(
@@ -644,10 +613,9 @@ export const useGraphData = (
 
   return {
     loading,
-    setLoading,
     handleSaveTopology,
     handleLoadTopology,
-    loadTopologyData: loadTopologyData as (data: TopologyViewSets) => void,
+    loadTopologyData,
     serializeTopologyData,
     loadChartNodeData,
     refreshAllChartNodes,

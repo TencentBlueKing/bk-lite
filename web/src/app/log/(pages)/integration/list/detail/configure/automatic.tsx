@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from 'react';
-import { Form, Button, message, Dropdown, Modal } from 'antd';
-import type { MenuProps } from 'antd';
+import { Form, Button, message, Dropdown } from 'antd';
 import { DownOutlined, UploadOutlined } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
 import CustomTable from '@/components/custom-table';
@@ -21,8 +20,8 @@ import { cloneDeep } from 'lodash';
 import BatchEditModal from './batchEditModal';
 import ExcelImportModal from './excelImportModal';
 import { normalizePasswordWhitespace } from '@/components/password/normalizePasswordWhitespace';
-import { countAccessAssets } from './automaticAccessObjectCount';
-const { confirm } = Modal;
+import { countAccessAssets } from '@/utils/assetRows';
+import { useCollectionRows } from '@/components/collection-rows/useCollectionRows';
 
 const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
   const [form] = Form.useForm();
@@ -47,9 +46,6 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
   const [initTableItems, setInitTableItems] = useState<IntegrationLogInstance>(
     {}
   );
-  const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([]);
-  const batchEditModalRef = useRef<any>(null);
-  const excelImportModalRef = useRef<any>(null);
 
   const onTableDataChange = (data: IntegrationLogInstance[]) => {
     setDataSource(data);
@@ -183,97 +179,16 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
     }));
   }, [nodeList]);
 
-  const handleBatchDelete = () => {
-    confirm({
-      title: t('common.prompt'),
-      content: t('monitor.integrations.batchDeleteConfirm'),
-      centered: true,
-      onOk() {
-        const updatedData = dataSource.filter(
-          (item) => !selectedRowKeys.includes(item.instance_id as string)
-        );
-        if (updatedData.length === 0) {
-          const newData = {
-            ...initTableItems,
-            instance_id: uuidv4()
-          };
-          setDataSource([newData]);
-        } else {
-          setDataSource(updatedData);
-        }
-        setSelectedRowKeys([]);
-      }
-    });
-  };
-
-  const handleBatchEdit = () => {
-    const selectedRows = dataSource.filter((item) =>
-      selectedRowKeys.includes(item.instance_id as string)
-    );
-    batchEditModalRef.current?.showModal({
-      columns: modalColumns,
-      selectedRows,
-      nodeList: formattedNodeList
-    });
-  };
-
-  const handleBatchEditSuccess = (editedFields: any) => {
-    const updatedData = dataSource.map((item) => {
-      if (selectedRowKeys.includes(item.instance_id as string)) {
-        return {
-          ...item,
-          ...editedFields
-        };
-      }
-      return item;
-    });
-    setDataSource(updatedData);
-  };
-
-  const handleImport = () => {
-    excelImportModalRef.current?.showModal({
-      title: t('monitor.integrations.importData'),
-      columns: modalColumns,
-      nodeList: formattedNodeList,
-      pluginName: pluginDisplayName
-    });
-  };
-
-  const handleImportSuccess = (importedData: any[]) => {
-    const newRows = importedData.map((row) => ({
-      ...row,
-      instance_id: uuidv4(),
-      group_ids: row.group_ids || groupId
-    }));
-    setDataSource([...dataSource, ...newRows]);
-  };
-
-  const batchMenuItems: MenuProps['items'] = [
-    {
-      key: 'batchEdit',
-      label: t('common.batchEdit')
-    },
-    {
-      key: 'batchDelete',
-      label: t('common.batchDelete'),
-      disabled: dataSource.length === 1
-    }
-  ];
-
-  const handleBatchMenuClick: MenuProps['onClick'] = (e) => {
-    if (e.key === 'batchEdit') {
-      handleBatchEdit();
-    } else if (e.key === 'batchDelete') {
-      handleBatchDelete();
-    }
-  };
-
-  const rowSelection = {
-    selectedRowKeys,
-    onChange: (newSelectedRowKeys: React.Key[]) => {
-      setSelectedRowKeys(newSelectedRowKeys);
-    }
-  };
+  const batch = useCollectionRows({
+    rows: dataSource,
+    setRows: setDataSource,
+    rowKey: 'instance_id',
+    initialRow: initTableItems,
+    columns: modalColumns,
+    nodeList: formattedNodeList,
+    pluginName: pluginDisplayName,
+    groupIds: groupId
+  });
 
   const validateTableData = (): boolean => {
     let hasError = false;
@@ -403,16 +318,13 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
               <Button
                 icon={<UploadOutlined />}
                 type="primary"
-                onClick={handleImport}
+                onClick={batch.openImport}
               >
                 {t('common.import')}
               </Button>
               <Dropdown
-                menu={{
-                  items: batchMenuItems,
-                  onClick: handleBatchMenuClick
-                }}
-                disabled={!selectedRowKeys.length}
+                menu={batch.menu}
+                disabled={!batch.selectedRowKeys.length}
               >
                 <Button>
                   {t('monitor.integrations.batchOperation')}
@@ -462,7 +374,7 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
               rowKey="instance_id"
               loading={loading}
               pagination={false}
-              rowSelection={rowSelection}
+              rowSelection={batch.rowSelection}
             />
           </Form.Item>
         </div>
@@ -478,14 +390,8 @@ const AutomaticConfiguration: React.FC<IntegrationAccessProps> = () => {
           </Permission>
         </Form.Item>
       </Form>
-      <BatchEditModal
-        ref={batchEditModalRef}
-        onSuccess={handleBatchEditSuccess}
-      />
-      <ExcelImportModal
-        ref={excelImportModalRef}
-        onSuccess={handleImportSuccess}
-      />
+      <BatchEditModal {...batch.editModalProps} />
+      <ExcelImportModal {...batch.importModalProps} />
     </div>
   );
 };

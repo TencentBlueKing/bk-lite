@@ -1,7 +1,7 @@
 from rest_framework import serializers
 
-from apps.cmdb.constants.constants import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 from apps.operation_analysis.services.user_messages import oa_message
+from apps.rpc.topology_limits import NETWORK_STATUS_TOPOLOGY_DEFAULT_NODES, NETWORK_STATUS_TOPOLOGY_MAX_NODES
 
 
 class NetworkStatusTopologyRequestSerializer(serializers.Serializer):

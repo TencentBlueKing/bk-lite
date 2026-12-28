@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Group } from '@/types/index';
-import { containsAuthorizedGroup, isModuleReadOnly, resolveOperableFlatGroups } from '@/app/system-manager/utils/moduleRoles';
+import { containsAuthorizedGroup, isModuleReadOnly, resolveOperableFlatGroups } from '@/utils/moduleAccess';
 
 const own = [{ id: '2', name: 'Own organization' }] as Group[];
 const moduleTree = [{

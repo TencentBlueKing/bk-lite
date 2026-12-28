@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 
 const toolbar = fs.readFileSync(
-  'src/app/ops-analysis/(pages)/view/dashBoard/components/dashboardToolbar.tsx',
+  'src/app/ops-analysis/(pages)/view/components/canvasToolbar.tsx',
   'utf8',
 );
 const dashboard = fs.readFileSync(
@@ -127,15 +127,13 @@ assert.match(networkToolbar, /onOpenShare/);
 assert.match(networkToolbar, /!shareMode && !editMode && onOpenShare/);
 assert.match(networkPage, /useCanvasShareAction\(['"]networkTopology['"]\)/);
 assert.match(networkPage, /onOpenShare=/);
-const reportToolbar = fs.readFileSync(
-  'src/app/ops-analysis/(pages)/view/report/components/reportToolbar.tsx',
-  'utf8',
-);
+assert.match(dashboard, /<CanvasToolbar\s+kind="dashboard"/);
+assert.match(reportPage, /<CanvasToolbar\s+kind="report"/);
 assert.match(reportPage, /useCanvasShareAction\(['"]report['"]\)/);
 assert.match(reportPage, /onOpenShare/);
-assert.match(reportToolbar, /ShareAltOutlined/);
-assert.match(reportToolbar, /if \(!shareMode && editing\)/);
-assert.match(reportToolbar, /\{onOpenShare && \(/);
+assert.match(toolbar, /ShareAltOutlined/);
+assert.match(toolbar, /if \(!shareMode && editing\)/);
+assert.match(toolbar, /\{onOpenShare && \(/);
 
 assert.match(tokenPage, /prepareShareToken/);
 assert.match(tokenPage, /share\/continue\?state=/);

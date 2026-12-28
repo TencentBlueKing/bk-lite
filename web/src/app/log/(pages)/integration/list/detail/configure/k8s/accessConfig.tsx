@@ -1,8 +1,10 @@
 'use client';
 
+import { runWithLoading } from '@/utils/runWithLoading';
 import React, { useEffect, useState } from 'react';
 import { Form, Input, Select, Button, Radio } from 'antd';
 import { useSearchParams } from 'next/navigation';
+import { required } from '@/utils/formRules';
 import { useTranslation } from '@/utils/i18n';
 import useApiClient from '@/utils/request';
 import useIntegrationApi from '@/app/log/api/integration';
@@ -22,13 +24,8 @@ import {
   DEFAULT_K8S_IMAGE_REGISTRY_PREFIX,
   isValidK8sImageRegistryPrefix
 } from '@/utils/k8sImageRegistry';
-import {
-  K8sDaemonSetTolerationsEditor,
-  createK8sTolerationsEditorCopy,
-  k8sTolerationRuleMessage,
-  toRequestTolerations,
-  validateK8sDaemonSetTolerations
-} from '@/app/monitor/components/k8s-collector-install-step';
+import { K8sTolerationsField } from '@/components/k8s-tolerations';
+import { toRequestTolerations } from '@/components/k8s-tolerations/tolerations';
 
 interface AccessConfigProps {
   onNext: (data?: K8sCommandData) => void;
@@ -107,15 +104,8 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
     }
   }, [commandData, form]);
 
-  const getCloudRegions = async () => {
-    setCloudRegionLoading(true);
-    try {
-      const data = await getCloudRegionList();
-      setCloudRegionList(data || []);
-    } finally {
-      setCloudRegionLoading(false);
-    }
-  };
+  const getCloudRegions = () =>
+    runWithLoading(setCloudRegionLoading, () => getCloudRegionList(), (data) => setCloudRegionList(data || []));
 
   const getK8sClusters = async () => {
     if (!collectTypeId) {
@@ -249,11 +239,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         >
           <FormSettingRow
             control={
-              <Form.Item
-                name="accessType"
-                noStyle
-                rules={[{ required: true, message: t('common.required') }]}
-              >
+              <Form.Item name="accessType" noStyle rules={required(t('common.required'))}>
                 <Radio.Group
                   className="w-[300px]"
                   onChange={(event) => {
@@ -295,13 +281,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                 >
                   <FormSettingRow
                     control={
-                      <Form.Item
-                        name="name"
-                        noStyle
-                        rules={[
-                          { required: true, message: t('common.required') }
-                        ]}
-                      >
+                      <Form.Item name="name" noStyle rules={required(t('common.required'))}>
                         <Input
                           placeholder={t(
                             'log.integration.k8s.clusterNamePlaceholder'
@@ -325,13 +305,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
                 >
                   <FormSettingRow
                     control={
-                      <Form.Item
-                        name="organizations"
-                        noStyle
-                        rules={[
-                          { required: true, message: t('common.required') }
-                        ]}
-                      >
+                      <Form.Item name="organizations" noStyle rules={required(t('common.required'))}>
                         <GroupTreeSelector
                           style={{ width: K8S_SETTING_FORM_WIDTH }}
                           placeholder={t('common.selectTip')}
@@ -354,11 +328,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
               >
                 <FormSettingRow
                   control={
-                    <Form.Item
-                      name="k8sCluster"
-                      noStyle
-                      rules={[{ required: true, message: t('common.required') }]}
-                    >
+                    <Form.Item name="k8sCluster" noStyle rules={required(t('common.required'))}>
                       <Select
                         showSearch
                         loading={k8sClusterLoading}
@@ -395,11 +365,7 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
         >
           <FormSettingRow
             control={
-              <Form.Item
-                name="cloud_region_id"
-                noStyle
-                rules={[{ required: true, message: t('common.required') }]}
-              >
+              <Form.Item name="cloud_region_id" noStyle rules={required(t('common.required'))}>
                 <Select
                   loading={cloudRegionLoading}
                   placeholder={t('log.integration.k8s.selectCloudRegion')}
@@ -454,32 +420,16 @@ const AccessConfig: React.FC<AccessConfigProps> = ({ onNext, commandData }) => {
           />
         </Form.Item>
 
-        <Form.Item
+        <K8sTolerationsField
           label={
             <FieldLabel
               label={t('log.integration.k8s.taintTolerations')}
               detail={t('log.integration.k8s.taintTolerationsDesc')}
             />
           }
-          name="tolerations"
-          rules={[
-            {
-              validator: (_, value) => {
-                const code = validateK8sDaemonSetTolerations(value);
-                if (!code) return Promise.resolve();
-                return Promise.reject(
-                  new Error(
-                    k8sTolerationRuleMessage(t, 'log.integration.k8s', code)
-                  )
-                );
-              }
-            }
-          ]}
-        >
-          <K8sDaemonSetTolerationsEditor
-            copy={createK8sTolerationsEditorCopy(t, 'log.integration.k8s')}
-          />
-        </Form.Item>
+          t={t}
+          prefix="log.integration.k8s"
+        />
 
         <CollectSettingFields
           unknown={settingUnknown}

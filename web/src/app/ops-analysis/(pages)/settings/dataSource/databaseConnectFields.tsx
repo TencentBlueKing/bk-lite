@@ -1,63 +1,33 @@
 "use client";
 
 import React from "react";
-import { Form, Input, InputNumber, Select } from "antd";
+import { Form, Input, InputNumber } from "antd";
 import { useTranslation } from "@/utils/i18n";
-import { DataConnectionItem } from "@/app/ops-analysis/types/dataConnection";
+import { ConnectCard } from "./operateModalFormLayout";
 import {
-  ConnectCard,
   ConnectionModeFields,
-  connectionSelectOptions,
-} from "./operateModalFormLayout";
+  CredentialFields,
+  type LibraryConnectionProps,
+} from "./connectionFields";
 
-interface DatabaseConnectFieldsProps {
-  definitionReadOnly: boolean;
-  useSharedConnection: boolean;
-  connectionList: DataConnectionItem[];
-  extractButton: React.ReactNode;
-  onPasswordFocus: (event: React.FocusEvent<HTMLInputElement>) => void;
-  onPasswordBlur: (event: React.FocusEvent<HTMLInputElement>) => void;
-}
-
-export const DatabaseConnectFields: React.FC<DatabaseConnectFieldsProps> = ({
+export const DatabaseConnectFields: React.FC<LibraryConnectionProps & { hasSavedSource: boolean }> = ({
   definitionReadOnly,
   useSharedConnection,
   connectionList,
   extractButton,
-  onPasswordFocus,
-  onPasswordBlur,
+  hasSavedSource,
 }) => {
   const { t } = useTranslation();
 
   return (
     <Form.Item>
       <ConnectCard>
-        <ConnectionModeFields disabled={definitionReadOnly} />
-        {useSharedConnection ? (
-          <>
-            <Form.Item
-              name="connection"
-              label={t("dataConnection.selectConnection")}
-              className="!mb-2"
-              rules={[{ required: true, message: t("common.selectMsg") }]}
-            >
-              <Select
-                disabled={definitionReadOnly}
-                placeholder={t("common.selectMsg")}
-                options={connectionSelectOptions(connectionList)}
-                showSearch
-                optionFilterProp="label"
-              />
-            </Form.Item>
-            <Form.Item
-              name={["connection_overrides", "database"]}
-              label={t("dataConnection.overrideDatabase")}
-              className="!mb-2"
-            >
-              <Input disabled={definitionReadOnly} placeholder={t("dataSource.database")} />
-            </Form.Item>
-          </>
-        ) : (
+        <ConnectionModeFields
+          definitionReadOnly={definitionReadOnly}
+          useSharedConnection={useSharedConnection}
+          connectionList={connectionList}
+          override="database"
+        >
           <div className="grid grid-cols-2 gap-x-3">
             <Form.Item
               name={["connection_config", "host"]}
@@ -83,29 +53,13 @@ export const DatabaseConnectFields: React.FC<DatabaseConnectFieldsProps> = ({
             >
               <Input disabled={definitionReadOnly} />
             </Form.Item>
-            <Form.Item
-              name={["connection_config", "username"]}
-              label={t("dataSource.username")}
-              className="!mb-2"
-              rules={[{ required: true, message: t("common.inputMsg") }]}
-            >
-              <Input disabled={definitionReadOnly} />
-            </Form.Item>
-            <Form.Item
-              name={["connection_config", "password"]}
-              label={t("dataSource.password")}
-              className="!mb-2"
-              rules={[{ required: true, message: t("common.inputMsg") }]}
-            >
-              <Input.Password
-                autoComplete="new-password"
-                onFocus={onPasswordFocus}
-                onBlur={onPasswordBlur}
-                disabled={definitionReadOnly}
-              />
-            </Form.Item>
+            <CredentialFields
+              field="password"
+              disabled={definitionReadOnly}
+              hasSavedSource={hasSavedSource}
+            />
           </div>
-        )}
+        </ConnectionModeFields>
         <div className="grid grid-cols-2 gap-x-3">
           <Form.Item
             name={["query_config", "table"]}

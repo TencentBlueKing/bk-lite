@@ -1,3 +1,4 @@
+import { toChartNumber } from '../chartData';
 import React, { useMemo } from 'react';
 import DockerDonutChart from '../docker/dockerDonutChart';
 
@@ -10,11 +11,6 @@ const BUCKETS = [
   { field: 'cnt_gt10', label: '严重 >10s' }
 ];
 
-const toNumber = (value: unknown) => {
-  const num = parseFloat(String(value ?? 0));
-  return Number.isNaN(num) ? 0 : num;
-};
-
 const MysqlDonut: React.FC<any> = (props) => {
   const normalizedRawData = useMemo(() => {
     if (!Array.isArray(props.rawData) || props.rawData.length === 0) {
@@ -24,7 +20,7 @@ const MysqlDonut: React.FC<any> = (props) => {
     const summary = props.rawData[0] || {};
     const buckets = BUCKETS.map(({ field, label }) => ({
       bucket: label,
-      cnt: Math.max(toNumber(summary[field]), 0)
+      cnt: Math.max(toChartNumber(summary[field]), 0)
     }));
 
     return buckets.filter((item) => item.cnt > 0);

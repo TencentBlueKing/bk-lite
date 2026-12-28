@@ -1,28 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import ReactEcharts from 'echarts-for-react';
-import { Spin } from 'antd';
-import ChartEmptyState from '@/components/chart-empty-state';
-import useChartColors from './docker/useChartColors';
-
-interface ComScatterProps {
-  rawData: any;
-  loading?: boolean;
-  config?: any;
-  onReady?: (ready: boolean) => void;
-}
+import type { DashboardChartProps } from '@/app/log/types';
+import { renderChartStatus } from './chartBody';
+import { useChartReady } from './useChartReady';
+import useChartColors from '@/hooks/useChartColors';
 
 const COLORS = {
   above: '#e45454',   // 对角线上方（Y > X）：红色
   below: '#3b82f6'    // 对角线下方（Y <= X）：蓝色
 };
 
-const ComScatter: React.FC<ComScatterProps> = ({
+const ComScatter: React.FC<DashboardChartProps> = ({
   rawData,
   loading = false,
   config,
   onReady
 }) => {
-  const [isDataReady, setIsDataReady] = useState(false);
   const colors = useChartColors();
 
   const chartConfig = config?.displayMaps || config;
@@ -54,13 +47,9 @@ const ComScatter: React.FC<ComScatterProps> = ({
     });
   }
 
-  useEffect(() => {
-    if (!loading) {
-      const hasData = aboveData.length + belowData.length > 0;
-      setIsDataReady(hasData);
-      if (onReady) onReady(hasData);
-    }
-  }, [rawData, loading, onReady]);
+  const isDataReady = useChartReady(rawData, loading, onReady, () =>
+    aboveData.length + belowData.length > 0
+  );
 
   const tooltipFormatter = (params: any) => {
     const d = params.data;
@@ -144,16 +133,8 @@ const ComScatter: React.FC<ComScatterProps> = ({
     ]
   };
 
-  if (loading) {
-    return (
-      <div className="h-full flex items-center justify-center">
-        <Spin size="small" />
-      </div>
-    );
-  }
-
-  if (!isDataReady) {
-    return <ChartEmptyState compact />;
+  if (loading || !isDataReady) {
+    return renderChartStatus(loading, 'h-full flex items-center justify-center');
   }
 
   return (

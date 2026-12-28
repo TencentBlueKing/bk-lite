@@ -12,6 +12,7 @@ from rest_framework.response import Response
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.enum import BotTypeChoice, WorkFlowExecuteType, WorkFlowTaskStatus
 from apps.opspilot.models import Bot, BotChannel, BotWorkFlow, LLMSkill, UserPin, WorkFlowConversationHistory, WorkFlowTaskResult
 from apps.opspilot.serializers import BotSerializer
@@ -93,7 +94,7 @@ class BotViewSet(PinMixin, AuthViewSet):
         知识库功能移除后迁移到此处。前端 useGroups hook 调用它获取用户团队。
         """
         groups = request.user.group_list
-        return JsonResponse({"result": True, "data": groups})
+        return json_success(groups)
 
     @HasPermission("bot_list-View")
     def list(self, request, *args, **kwargs):
@@ -162,7 +163,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, obj, current_team, include_children=include_children)
             if not has_permission:
                 msg = self.loader.get("error.no_bot_update_permission") if self.loader else "You do not have permission to update this bot."
-                return JsonResponse({"result": False, "message": msg})
+                return json_failure(msg)
         data = request.data
         is_publish = data.pop("is_publish", False)
         channels = data.pop("channels", [])
@@ -249,7 +250,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, obj, current_team, include_children=include_children)
             if not has_permission:
                 msg = self.loader.get("error.no_bot_update_permission") if self.loader else "You do not have permission to update this bot."
-                return JsonResponse({"result": False, "message": msg})
+                return json_failure(msg)
         requested = request.data.get("usage_team", []) or []
         # 仅校验“新增的非管理组织”——管理组织是授权人本就管理的、且恒不可删
         extra_orgs = [org for org in requested if org not in obj.team]
@@ -257,7 +258,7 @@ class BotViewSet(PinMixin, AuthViewSet):
         obj.usage_team = _merge_usage_team(obj.team, requested)
         obj.updated_by = request.user.username
         obj.save()
-        response = JsonResponse({"result": True, "data": {"usage_team": obj.usage_team}})
+        response = json_success({"usage_team": obj.usage_team})
         if response.status_code >= 200 and response.status_code < 300:
             log_operation(request, "update", "opspilot", f"授权使用组织: {obj.name}")
         return response
@@ -267,25 +268,25 @@ class BotViewSet(PinMixin, AuthViewSet):
     def get_bot_channels(self, request):
         bot_id = request.GET.get("bot_id")
         if not bot_id:
-            return JsonResponse({"result": False, "message": "bot_id is required"}, status=400)
+            return json_failure("bot_id is required", status=400)
         # 验证用户有权限访问该 bot
         bot = Bot.objects.filter(id=bot_id).first()
         if not bot:
-            return JsonResponse({"result": False, "message": "Bot not found"}, status=404)
+            return json_failure("Bot not found", status=404)
         if not request.user.is_superuser:
             current_team = self._validate_current_team_permission(request)
             include_children = request.COOKIES.get("include_children", "0") == "1"
             has_permission = self.get_has_permission(request.user, bot, current_team, include_children=include_children)
             if not has_permission:
                 message = self.loader.get("error.no_bot_view_permission") if self.loader else "You do not have permission to view this bot."
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
         channels = BotChannel.objects.filter(bot_id=bot_id)
         return_data = []
         for i in channels:
             return_data.append(
                 {"id": i.id, "name": i.name, "channel_type": i.channel_type, "channel_config": i.format_channel_config(), "enabled": i.enabled}
             )
-        return JsonResponse({"result": True, "data": return_data})
+        return json_success(return_data)
 
     @HasPermission("bot_channel-Setting")
     @action(methods=["POST"], detail=False)
@@ -300,7 +301,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, channel.bot, current_team, include_children=include_children)
             if not has_permission:
                 message = self.loader.get("error.no_bot_update_permission") if self.loader else "You do not have permission to update this bot."
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
 
         channel.enabled = enabled
         if channel_config is not None:
@@ -333,7 +334,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, bots, current_team, is_list=True, include_children=include_children)
             if not has_permission:
                 message = self.loader.get("error.no_bot_start_permission") if self.loader else "You do not have permission to start this bot."
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
         # 只有 CHAT_FLOW 类型
         for bot in bots:
             if not bot.api_token:
@@ -363,7 +364,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             has_permission = self.get_has_permission(request.user, bots, current_team, is_list=True, include_children=include_children)
             if not has_permission:
                 message = self.loader.get("error.no_bot_stop_permission") if self.loader else "You do not have permission to stop this bot"
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
 
         # 只有 CHAT_FLOW 类型
         for bot in bots:
@@ -396,17 +397,17 @@ class BotViewSet(PinMixin, AuthViewSet):
 
         # 验证用户有权限访问该 bot
         if not bot_id:
-            return JsonResponse({"result": False, "message": "bot_id is required"}, status=400)
+            return json_failure("bot_id is required", status=400)
         bot = Bot.objects.filter(id=bot_id).first()
         if not bot:
-            return JsonResponse({"result": False, "message": "Bot not found"}, status=404)
+            return json_failure("Bot not found", status=404)
         if not request.user.is_superuser:
             current_team = self._validate_current_team_permission(request)
             include_children = request.COOKIES.get("include_children", "0") == "1"
             has_permission = self.get_has_permission(request.user, bot, current_team, include_children=include_children)
             if not has_permission:
                 message = self.loader.get("error.no_bot_view_permission") if self.loader else "You do not have permission to view this bot."
-                return JsonResponse({"result": False, "message": message})
+                return json_failure(message)
 
         # 聚合查询：按天、bot_id、user_id、entry_type 分组
         # 注意：title 字段在 _get_workflow_log_by_page 中单独查询，避免 GROUP BY 子查询问题（达梦不支持）
@@ -440,7 +441,7 @@ class BotViewSet(PinMixin, AuthViewSet):
             ).order_by("-earliest_created_at")
 
         paginator, result = self._get_workflow_log_by_page(aggregated_data, page, page_size)
-        return JsonResponse({"result": True, "data": {"items": result, "count": paginator.count}})
+        return json_success({"items": result, "count": paginator.count})
 
     @action(methods=["POST"], detail=False)
     @HasPermission("bot_conversation_log-View")
@@ -463,7 +464,7 @@ class BotViewSet(PinMixin, AuthViewSet):
                 has_permission = self.get_has_permission(request.user, bot, current_team, include_children=include_children)
                 if not has_permission:
                     message = self.loader.get("error.no_bot_view_permission") if self.loader else "You do not have permission to view this bot."
-                    return JsonResponse({"result": False, "message": message})
+                    return json_failure(message)
         else:
             # 如果没有提供 bot_id，从 ids 中获取第一条记录的 bot_id 进行验证
             if ids:
@@ -478,7 +479,7 @@ class BotViewSet(PinMixin, AuthViewSet):
                             message = (
                                 self.loader.get("error.no_bot_view_permission") if self.loader else "You do not have permission to view this bot."
                             )
-                            return JsonResponse({"result": False, "message": message})
+                            return json_failure(message)
 
         history_list = (
             WorkFlowConversationHistory.objects.filter(id__in=ids)
@@ -506,7 +507,7 @@ class BotViewSet(PinMixin, AuthViewSet):
                     ),
                 }
             )
-        return JsonResponse({"result": True, "data": return_data})
+        return json_success(return_data)
 
     @staticmethod
     def _set_workflow_log_params(request):
@@ -640,11 +641,11 @@ class BotViewSet(PinMixin, AuthViewSet):
 
         if not crontab_expression:
             message = self.loader.get("error.crontab_expression_required") if self.loader else "crontab_expression is required"
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)
         try:
             next_runs = get_crontab_next_runs(crontab_expression, count=count, tz=user_timezone)
-            return JsonResponse({"result": True, "data": next_runs})
+            return json_success(next_runs)
         except ValueError:
             template = self.loader.get("error.invalid_crontab_expression") if self.loader else "Invalid crontab expression: {expression}"
             message = template.format(expression=crontab_expression)
-            return JsonResponse({"result": False, "message": message})
+            return json_failure(message)

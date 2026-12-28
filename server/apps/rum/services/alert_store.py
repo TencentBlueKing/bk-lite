@@ -7,6 +7,7 @@ from typing import Any, Iterator
 from django.db import transaction
 from django.db.models import Q
 
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import build_json_membership_query
 from apps.rum.services.control import ControlError
 
@@ -299,13 +300,9 @@ def _serialize_policy(item) -> dict:
     organizations = list(item.organization_links.order_by("organization").values_list("organization", flat=True))
     targets = [_serialize_target(target) for target in item.notification_targets.order_by("channel_id", "id")]
     return {
-        "id": item.id,
-        "name": item.name,
-        "application": item.application,
+        **pick_attrs(item, "id", "name", "application"),
         "organizations": organizations,
-        "metric": item.metric,
-        "severity": item.severity,
-        "comparator": item.comparator,
+        **pick_attrs(item, "metric", "severity", "comparator"),
         "warnThreshold": item.warn_threshold,
         "criticalThreshold": item.critical_threshold,
         "evaluationWindowMinutes": item.evaluation_window_minutes,
@@ -332,9 +329,7 @@ def _serialize_alert(item) -> dict:
         "id": item.id,
         "policyId": item.policy_id_snapshot,
         "policyName": item.policy_name,
-        "application": item.application,
-        "metric": item.metric,
-        "comparator": item.comparator,
+        **pick_attrs(item, "application", "metric", "comparator"),
         "warnThreshold": item.warn_threshold,
         "criticalThreshold": item.critical_threshold,
         "severity": item.severity,

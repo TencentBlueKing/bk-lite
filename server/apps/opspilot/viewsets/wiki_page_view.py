@@ -13,7 +13,9 @@ from rest_framework.decorators import action
 
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.logger import opspilot_logger as logger
+from apps.core.utils.projection import pick_attrs
 from apps.core.utils.viewset_utils import AuthViewSet
+from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot import tasks as _opspilot_tasks
 from apps.opspilot.models import BuildRecord, CheckItem, KnowledgePage, Material, PageEvidence, WikiDirectory, WikiKnowledgeBase
 from apps.opspilot.serializers.wiki_serializers import BuildRecordSerializer, KnowledgePageSerializer, PageVersionSerializer
@@ -24,12 +26,14 @@ from apps.opspilot.services.wiki.directory_service import DirectoryServiceError,
 from apps.opspilot.services.wiki.embedding_service import index_version, reindex_page_chunks
 from apps.opspilot.services.wiki.index_rebuild_service import rebuild_page_indexes
 from apps.opspilot.services.wiki.index_status_service import failed_index_stages_for_pages
-from apps.opspilot.services.wiki.maintenance_errors import humanize_maintenance_error
+from apps.opspilot.services.wiki.maintenance_retry_service import (
+    combine_retry_partitions,
+    merge_retry_with_latest,
+    merge_selected_maintenance_retry,
+)
 from apps.opspilot.services.wiki.material_build_queue_service import (
     QUEUE_ITEM_TRIGGER,
     RUNNER_TRIGGER,
-    MaterialBuildQueueError,
-    enqueue_material_builds,
     kb_has_user_build_in_progress,
     reconcile_orphaned_material_builds,
     release_idle_runner_lease,
@@ -37,7 +41,15 @@ from apps.opspilot.services.wiki.material_build_queue_service import (
     unstick_material_for_cancelled_build,
 )
 from apps.opspilot.services.wiki.page_service import PageServiceError, create_manual_page, diff_versions, edit_page, restore_version, save_answer_page
-from apps.opspilot.utils.user_message import BUILD_CONFLICT_CODE, BUILD_CONFLICT_RETRY, build_conflict_message, queue_error_message, user_message
+from apps.opspilot.utils.user_message import BUILD_CONFLICT_CODE, BUILD_CONFLICT_RETRY, build_conflict_message, user_message
+from apps.opspilot.viewsets.wiki_build_dispatch import (
+    compensate_rebuild_failure,
+    material_build_in_progress,
+    prepare_rebuild,
+    queue_materials,
+    retry_dispatch_failed,
+)
+from apps.opspilot.viewsets.wiki_errors import active_generation_conflict, service_error_response
 from apps.opspilot.viewsets.wiki_team_scope import WikiTeamScopeMixin
 from apps.system_mgmt.utils.operation_log_utils import log_operation
 
@@ -100,18 +112,6 @@ def _page_list_metadata(page_items, knowledge_base):
     }
 
 
-def _active_generation_conflict(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "details": error.details,
-        },
-        status=409,
-    )
-
-
 def _directory_service_error(error, request=None, loader=None):
     message = str(error)
     if getattr(error, "code", None) == BUILD_CONFLICT_CODE:
@@ -122,29 +122,7 @@ def _directory_service_error(error, request=None, loader=None):
             code=error.code,
             variant=getattr(error, "conflict_variant", None),
         )
-    return JsonResponse(
-        {
-            "result": False,
-            "message": message,
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=error.status_code,
-    )
-
-
-def _build_generation_error(error):
-    return JsonResponse(
-        {
-            "result": False,
-            "message": str(error),
-            "code": error.code,
-            "retryable": error.retryable,
-            "details": error.details,
-        },
-        status=409 if error.retryable else 422,
-    )
+    return service_error_response(error, message=message)
 
 
 @transaction.atomic
@@ -208,37 +186,19 @@ def _evidence_source_payload(evidence):
     version = evidence.material_version
     payload = {
         "id": evidence.id,
-        "material": {
-            "id": material.id,
-            "name": material.name,
-            "material_type": material.material_type,
-            "status": material.status,
-        },
+        "material": pick_attrs(material, "id", "name", "material_type", "status"),
         "material_version": None,
         "locator": locator,
         "locator_raw": locator_raw,
         "snippet": locator.get("snippet", ""),
     }
     if version:
-        payload["material_version"] = {
-            "id": version.id,
-            "content_hash": version.content_hash,
-            "content_locator": version.content_locator,
-            "created_at": version.created_at,
-        }
+        payload["material_version"] = pick_attrs(version, "id", "content_hash", "content_locator", "created_at")
     return payload
 
 
-_MAINTENANCE_STAGE_COUNT_KEYS = {
-    "relations": ("relations",),
-    "page_embedding": ("indexed_pages", "cleared_pages"),
-    "chunk_embedding": ("indexed_chunks", "cleared_pages"),
-    "check_sweep": ("auto_resolved",),
-    "deleted_page_prune": ("pruned_checks", "pruned_build_records"),
-}
 _MAINTENANCE_RETRY_CLAIM_KEY = "_maintenance_retry_claim"
 _MAINTENANCE_RETRY_CLAIM_TTL = timedelta(minutes=15)
-_PARTITIONED_MAINTENANCE_KEYS = ("archive", "generated", "invalidated", "shared")
 
 
 class MaintenanceRetryConflict(Exception):
@@ -306,42 +266,12 @@ def _maintenance_errors(maintenance):
     return list(dict.fromkeys(errors))
 
 
-def _maintenance_status_from_stages(stages):
-    stage_values = [stage for stage in (stages or {}).values() if isinstance(stage, dict)]
-    return "partial" if any(stage.get("status") == "failed" for stage in stage_values) else "success"
-
-
-def _merge_selected_maintenance_retry(previous, retry_result, selected_stages):
-    if not selected_stages:
-        return retry_result
-
-    merged = dict(previous or {})
-    merged["event"] = retry_result.get("event", "maintenance_retry")
-    merged["affected_page_ids"] = retry_result.get("affected_page_ids") or merged.get("affected_page_ids") or []
-    merged_stages = dict(merged.get("stages") if isinstance(merged.get("stages"), dict) else {})
-    retry_stages = retry_result.get("stages") if isinstance(retry_result.get("stages"), dict) else {}
-    for stage in selected_stages:
-        if stage in retry_stages:
-            merged_stages[stage] = retry_stages[stage]
-    merged["stages"] = merged_stages
-    for stage in selected_stages:
-        for count_key in _MAINTENANCE_STAGE_COUNT_KEYS.get(stage, ()):
-            if count_key in retry_result:
-                merged[count_key] = retry_result[count_key]
-    merged["last_retry"] = {
-        "stages": selected_stages,
-        "status": retry_result.get("status", "success"),
-    }
-    merged["status"] = _maintenance_status_from_stages(merged_stages)
-    return merged
-
-
 def _parse_maintenance_retry_stages(request):
     raw = request.data.get("stages")
     if raw in (None, ""):
         return None, None
     if not isinstance(raw, list) or not raw:
-        return None, JsonResponse({"result": False, "message": "stages 必须为非空数组"}, status=400)
+        return None, json_failure("stages 必须为非空数组", status=400)
 
     valid_stages = set(MAINTENANCE_STAGE_KEYS)
     parsed = []
@@ -349,7 +279,7 @@ def _parse_maintenance_retry_stages(request):
     for item in raw:
         stage = str(item or "").strip()
         if stage not in valid_stages:
-            return None, JsonResponse({"result": False, "message": f"不支持的维护阶段: {stage}"}, status=400)
+            return None, json_failure(f"不支持的维护阶段: {stage}", status=400)
         if stage in seen:
             continue
         parsed.append(stage)
@@ -395,258 +325,60 @@ def _filter_build_records_by_maintenance(records, maintenance_status, maintenanc
     return filtered
 
 
-def _create_page_lifecycle_record(
-    knowledge_base,
-    affected_page_ids,
-    event,
-    *,
-    operator="",
-    deleted_titles=None,
-    prune_deleted_pages=False,
-):
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    return BuildRecord.objects.create(
-        knowledge_base=knowledge_base,
-        trigger=event,
-        operator=operator or "",
-        inputs={
-            "maintenance_event": event,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-        },
-        stage="maintenance_pending",
-        progress=90,
-        affected_pages=affected_page_ids,
-        maintenance={
-            "status": "pending",
-            "event": event,
-            "affected_page_ids": affected_page_ids,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-            "stages": {},
-        },
-        status="running",
-        created_by=operator or "",
-        updated_by=operator or "",
-    )
-
-
-def _run_page_lifecycle_maintenance(
-    record,
-    affected_page_ids,
-    event,
-    *,
-    deleted_titles=None,
-    prune_deleted_pages=False,
-):
-    affected_page_ids = list(dict.fromkeys(affected_page_ids or []))
-    deleted_titles = list(dict.fromkeys(deleted_titles or []))
-    error = ""
-    try:
-        result = cascade(
-            record.knowledge_base,
-            affected_page_ids,
-            event,
-            deleted_titles=deleted_titles,
-            prune_deleted_pages=prune_deleted_pages,
-        )
-        if not isinstance(result, dict):
-            raise TypeError("cascade must return a maintenance mapping")
-        result = dict(result)
-        result.setdefault("status", "success")
-        result.setdefault("event", event)
-        result.setdefault("affected_page_ids", affected_page_ids)
-        result.setdefault("deleted_titles", deleted_titles)
-        result.setdefault("prune_deleted_pages", prune_deleted_pages)
-        result.setdefault("stages", {})
-    except Exception as exc:
-        error = humanize_maintenance_error(exc)
-        result = {
-            "status": "partial",
-            "event": event,
-            "affected_page_ids": affected_page_ids,
-            "deleted_titles": deleted_titles,
-            "prune_deleted_pages": prune_deleted_pages,
-            "stages": {
-                "cascade": {
-                    "status": "failed",
-                    "error": error,
-                }
-            },
-        }
-    record.maintenance = result
-    record.status = "failed" if result.get("status") == "failed" else "partial" if result.get("status") == "partial" else "success"
-    record.stage = "done"
-    record.progress = 100
-    record.errors = [error] if error else []
-    record.save(
-        update_fields=[
-            "maintenance",
-            "status",
-            "stage",
-            "progress",
-            "errors",
-            "updated_at",
-        ]
-    )
-    return record
+def _retry_partition(record, previous, page_ids, event, selected_stages, **kwargs):
+    if not page_ids:
+        return {}
+    if selected_stages:
+        kwargs = {"stages": selected_stages, **kwargs}
+    retry = cascade(record.knowledge_base, page_ids, event, **kwargs)
+    return merge_selected_maintenance_retry(previous, retry, selected_stages)
 
 
 def _retry_rebuild_maintenance(record, maintenance, affected_page_ids, selected_stages):
-    from apps.opspilot.services.wiki.rebuild_service import _combine_rebuild_maintenance
-
-    archive_previous = maintenance.get("archive")
-    if not isinstance(archive_previous, dict):
+    archive = maintenance.get("archive")
+    if not isinstance(archive, dict):
         return None
-    archive_page_ids = list(archive_previous.get("affected_page_ids") or [])
-    if not archive_page_ids:
+    archive_ids = list(archive.get("affected_page_ids") or [])
+    if not archive_ids:
         return None
 
-    generated_previous = maintenance.get("generated")
-    generated_previous = generated_previous if isinstance(generated_previous, dict) else {}
-    generated_page_ids = list(generated_previous.get("affected_page_ids") or [])
-    if not generated_page_ids:
-        archive_set = set(archive_page_ids)
-        generated_page_ids = [page_id for page_id in affected_page_ids if page_id not in archive_set]
+    generated = maintenance.get("generated")
+    generated = generated if isinstance(generated, dict) else {}
+    generated_ids = list(generated.get("affected_page_ids") or [])
+    if not generated_ids:
+        archive_set = set(archive_ids)
+        generated_ids = [page_id for page_id in affected_page_ids if page_id not in archive_set]
 
-    cascade_kwargs = {"stages": selected_stages} if selected_stages else {}
-    archive_kwargs = dict(cascade_kwargs)
-    deleted_titles = list(archive_previous.get("deleted_titles") or [])
-    if deleted_titles:
-        archive_kwargs["deleted_titles"] = deleted_titles
-    archive_retry = cascade(
-        record.knowledge_base,
-        archive_page_ids,
-        "page_delete",
-        **archive_kwargs,
-    )
-    archive_result = _merge_selected_maintenance_retry(
-        archive_previous,
-        archive_retry,
-        selected_stages,
-    )
-    generated_result = {}
-    if generated_page_ids:
-        generated_retry = cascade(
-            record.knowledge_base,
-            generated_page_ids,
-            "maintenance_retry",
-            **cascade_kwargs,
-        )
-        generated_result = _merge_selected_maintenance_retry(
-            generated_previous,
-            generated_retry,
-            selected_stages,
-        )
-    return (
-        _combine_rebuild_maintenance(
-            archive_result,
-            generated_result,
-            archive_page_ids,
-            generated_page_ids,
-            event="maintenance_retry",
-        ),
-        list(dict.fromkeys([*archive_page_ids, *generated_page_ids])),
-    )
+    titles = list(archive.get("deleted_titles") or [])
+    kwargs = {"deleted_titles": titles} if titles else {}
+    parts = {
+        "archive": _retry_partition(record, archive, archive_ids, "page_delete", selected_stages, **kwargs),
+        "generated": _retry_partition(record, generated, generated_ids, "maintenance_retry", selected_stages),
+    }
+    page_ids = list(dict.fromkeys([*archive_ids, *generated_ids]))
+    return combine_retry_partitions(parts, page_ids), page_ids
 
 
-def _retry_material_delete_maintenance(
-    record,
-    maintenance,
-    affected_page_ids,
-    selected_stages,
-):
-    from apps.opspilot.services.wiki.update_service import _combine_material_delete_maintenance
-
-    invalidated_previous = maintenance.get("invalidated")
-    shared_previous = maintenance.get("shared")
-    if not isinstance(invalidated_previous, dict) and not isinstance(
-        shared_previous,
-        dict,
-    ):
+def _retry_material_delete_maintenance(record, maintenance, selected_stages):
+    invalidated = maintenance.get("invalidated")
+    shared = maintenance.get("shared")
+    if not isinstance(invalidated, dict) and not isinstance(shared, dict):
         return None
 
     inputs = record.inputs if isinstance(record.inputs, dict) else {}
-    invalidated_previous = invalidated_previous if isinstance(invalidated_previous, dict) else {}
-    shared_previous = shared_previous if isinstance(shared_previous, dict) else {}
-    invalidated_page_ids = list(invalidated_previous.get("affected_page_ids") or inputs.get("invalidated_page_ids") or [])
-    shared_page_ids = list(shared_previous.get("affected_page_ids") or inputs.get("shared_page_ids") or [])
-    if not invalidated_page_ids and not shared_page_ids:
+    invalidated = invalidated if isinstance(invalidated, dict) else {}
+    shared = shared if isinstance(shared, dict) else {}
+    invalidated_ids = list(invalidated.get("affected_page_ids") or inputs.get("invalidated_page_ids") or [])
+    shared_ids = list(shared.get("affected_page_ids") or inputs.get("shared_page_ids") or [])
+    if not invalidated_ids and not shared_ids:
         return None
 
-    cascade_kwargs = {"stages": selected_stages} if selected_stages else {}
-    invalidated_result = {}
-    if invalidated_page_ids:
-        invalidated_retry = cascade(
-            record.knowledge_base,
-            invalidated_page_ids,
-            "material_delete",
-            **cascade_kwargs,
-        )
-        invalidated_result = _merge_selected_maintenance_retry(
-            invalidated_previous,
-            invalidated_retry,
-            selected_stages,
-        )
-    shared_result = {}
-    if shared_page_ids:
-        shared_retry = cascade(
-            record.knowledge_base,
-            shared_page_ids,
-            "maintenance_retry",
-            **cascade_kwargs,
-        )
-        shared_result = _merge_selected_maintenance_retry(
-            shared_previous,
-            shared_retry,
-            selected_stages,
-        )
-    combined_page_ids = list(dict.fromkeys([*invalidated_page_ids, *shared_page_ids]))
-    return (
-        _combine_material_delete_maintenance(
-            invalidated_result,
-            shared_result,
-            invalidated_page_ids,
-            shared_page_ids,
-            event="maintenance_retry",
-        ),
-        combined_page_ids,
-    )
-
-
-def _merge_retry_with_latest(
-    latest_maintenance,
-    retry_maintenance,
-    selected_stages,
-    *,
-    partitioned,
-):
-    if not partitioned:
-        return _merge_selected_maintenance_retry(
-            latest_maintenance,
-            retry_maintenance,
-            selected_stages,
-        )
-    if not selected_stages:
-        return retry_maintenance
-
-    merged = dict(latest_maintenance or {})
-    for key, value in retry_maintenance.items():
-        if key not in _PARTITIONED_MAINTENANCE_KEYS:
-            merged[key] = value
-    for key in _PARTITIONED_MAINTENANCE_KEYS:
-        retry_partition = retry_maintenance.get(key)
-        if not isinstance(retry_partition, dict):
-            continue
-        latest_partition = merged.get(key)
-        latest_partition = latest_partition if isinstance(latest_partition, dict) else {}
-        merged[key] = _merge_selected_maintenance_retry(
-            latest_partition,
-            retry_partition,
-            selected_stages,
-        )
-    return merged
+    parts = {
+        "invalidated": _retry_partition(record, invalidated, invalidated_ids, "material_delete", selected_stages),
+        "shared": _retry_partition(record, shared, shared_ids, "maintenance_retry", selected_stages),
+    }
+    page_ids = list(dict.fromkeys([*invalidated_ids, *shared_ids]))
+    return combine_retry_partitions(parts, page_ids), page_ids
 
 
 def _retry_build_record_maintenance(
@@ -661,12 +393,7 @@ def _retry_build_record_maintenance(
         return None
 
     previous_event = maintenance.get("event") or record.trigger
-    partitioned_retry = _retry_material_delete_maintenance(
-        record,
-        maintenance,
-        affected_page_ids,
-        selected_stages,
-    )
+    partitioned_retry = _retry_material_delete_maintenance(record, maintenance, selected_stages)
     if partitioned_retry is None:
         partitioned_retry = _retry_rebuild_maintenance(
             record,
@@ -696,7 +423,7 @@ def _retry_build_record_maintenance(
         retry_maintenance, affected_page_ids = partitioned_retry
 
     def apply_result(target, latest_maintenance):
-        merged_maintenance = _merge_retry_with_latest(
+        merged_maintenance = merge_retry_with_latest(
             latest_maintenance,
             retry_maintenance,
             selected_stages,
@@ -769,17 +496,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             directory_id = int(raw_directory_id)
         except (TypeError, ValueError):
-            return None, JsonResponse(
-                {"result": False, "message": "directory_id 必须为整数"},
-                status=400,
-            )
+            return None, json_failure("directory_id 必须为整数", status=400)
 
         directory = WikiDirectory.objects.filter(pk=directory_id).values("id", "knowledge_base_id").first()
         if directory is None:
-            return None, JsonResponse(
-                {"result": False, "message": "目录不存在"},
-                status=400,
-            )
+            return None, json_failure("目录不存在", status=400)
         self.accessible_knowledge_base_or_none(directory["knowledge_base_id"])
 
         raw_knowledge_base_id = request.GET.get("knowledge_base")
@@ -787,15 +508,9 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             try:
                 knowledge_base_id = int(raw_knowledge_base_id)
             except (TypeError, ValueError):
-                return None, JsonResponse(
-                    {"result": False, "message": "knowledge_base 必须为整数"},
-                    status=400,
-                )
+                return None, json_failure("knowledge_base 必须为整数", status=400)
             if knowledge_base_id != directory["knowledge_base_id"]:
-                return None, JsonResponse(
-                    {"result": False, "message": "目录不属于指定知识库"},
-                    status=400,
-                )
+                return None, json_failure("目录不属于指定知识库", status=400)
 
         include_descendants = str(request.GET.get("include_descendants", "")).lower() in {
             "1",
@@ -826,10 +541,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
     def list(self, request, *args, **kwargs):
         knowledge_base = self.accessible_knowledge_base_or_none(request.GET.get("knowledge_base"))
         if knowledge_base is None:
-            return JsonResponse(
-                {"result": False, "message": "knowledge_base 必填或知识库不存在"},
-                status=400,
-            )
+            return json_failure("knowledge_base 必填或知识库不存在", status=400)
         directory_ids, directory_error = self._directory_scope(request)
         if directory_error:
             return directory_error
@@ -863,8 +575,8 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
             data = serializer.data
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
-        return JsonResponse({"result": True, "data": {"count": total, "items": data}})
+            return active_generation_conflict(error)
+        return json_success({"count": total, "items": data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
@@ -888,13 +600,13 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             )
             data = serializer.data
         except ActiveGenerationReadError as error:
-            return _active_generation_conflict(error)
-        return JsonResponse({"result": True, "data": data})
+            return active_generation_conflict(error)
+        return json_success(data)
 
     def _parse_ids(self, request):
         ids = request.data.get("ids")
         if not isinstance(ids, list) or not ids:
-            return None, JsonResponse({"result": False, "message": "ids 不能为空"}, status=400)
+            return None, json_failure("ids 不能为空", status=400)
 
         parsed_ids = []
         seen = set()
@@ -902,7 +614,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             try:
                 page_id = int(raw_id)
             except (TypeError, ValueError):
-                return None, JsonResponse({"result": False, "message": "ids 必须为整数列表"}, status=400)
+                return None, json_failure("ids 必须为整数列表", status=400)
             if page_id not in seen:
                 parsed_ids.append(page_id)
                 seen.add(page_id)
@@ -913,10 +625,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             kb_id = int(raw_id)
         except (TypeError, ValueError):
-            return None, JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return None, json_failure("knowledge_base 必填", status=400)
         kb = self.accessible_knowledge_base_or_none(kb_id)
         if not kb:
-            return None, JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return None, json_failure("知识库不存在", status=400)
         return kb, None
 
     @HasPermission("wiki_list-Edit")
@@ -945,7 +657,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"移动知识页面目录({result['changed']}项)",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -972,7 +684,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"恢复知识页面自动归类({result['changed']}项)",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     def create(self, request, *args, **kwargs):
@@ -994,7 +706,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             return _directory_service_error(service_error, request, self.loader)
         cascade(kb, [page.id], "page_create")
         log_operation(request, "create", "opspilot", f"新增知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data}, status=201)
+        return json_success(self.get_serializer(page).data, status=201)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -1012,7 +724,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         ]
         for field, message in required_fields:
             if not str(data.get(field) or "").strip():
-                return JsonResponse({"result": False, "message": message}, status=400)
+                return json_failure(message, status=400)
 
         try:
             page = save_answer_page(
@@ -1030,16 +742,13 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             return _directory_service_error(service_error, request, self.loader)
         cascade(kb, [page.id], "qa_answer_save")
         log_operation(request, "create", "opspilot", f"保存问答为知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data}, status=201)
+        return json_success(self.get_serializer(page).data, status=201)
 
     @HasPermission("wiki_list-Edit")
     def update(self, request, *args, **kwargs):
         page = self.get_object()
         if page.status == "archived":
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.archived_page_not_editable", "已归档知识页面不可编辑,请先恢复", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.archived_page_not_editable", "已归档知识页面不可编辑,请先恢复", self.loader), status=400)
         old_title = page.title
         try:
             edit_page(
@@ -1056,7 +765,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         deleted_titles = [old_title] if old_title != page.title else None
         cascade(page.knowledge_base, [page.id], "page_update", deleted_titles=deleted_titles)
         log_operation(request, "update", "opspilot", f"编辑知识页面: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data})
+        return json_success(self.get_serializer(page).data)
 
     @HasPermission("wiki_list-Edit")
     def partial_update(self, request, *args, **kwargs):
@@ -1081,7 +790,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"归档知识页面: {page.title}",
         )
-        return JsonResponse({"result": True, "data": result})
+        return json_success(result)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -1117,7 +826,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             **result,
             "deleted": result["changed"],
         }
-        return JsonResponse({"result": True, "data": response_data})
+        return json_success(response_data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1126,20 +835,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page = self.get_object()
         kb = page.knowledge_base
         if page.status != "active":
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.page_reindex_requires_active", "只有启用中的知识页面可以重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.page_reindex_requires_active", "只有启用中的知识页面可以重建索引", self.loader), status=400)
         if not kb.embed_provider_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.no_embedding_model", "知识库未配置向量模型,无法重建索引", self.loader), status=400)
         if not page.current_version_id:
-            return JsonResponse(
-                {"result": False, "message": user_message(request, "error.page_reindex_requires_version", "知识页面无当前版本,无法重建索引", self.loader)},
-                status=400,
-            )
+            return json_failure(user_message(request, "error.page_reindex_requires_version", "知识页面无当前版本,无法重建索引", self.loader), status=400)
 
         operator = getattr(request.user, "username", "")
         build = rebuild_page_indexes(
@@ -1153,7 +853,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             chunk_index_fn=reindex_page_chunks,
         )
         log_operation(request, "execute", "opspilot", f"重建知识页面索引: {page.title}")
-        return JsonResponse({"result": True, "data": BuildRecordSerializer(build).data})
+        return json_success(BuildRecordSerializer(build).data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -1162,14 +862,11 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page = self.get_object()
         evidences = PageEvidence.objects.filter(page=page).select_related("material", "material_version").order_by("id")
         sources = [_evidence_source_payload(evidence) for evidence in evidences]
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "page_id": page.id,
-                    "page_title": page.title,
-                    "sources": sources,
-                },
+                "page_id": page.id,
+                "page_title": page.title,
+                "sources": sources,
             }
         )
 
@@ -1179,7 +876,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         """列出该页面的全部版本(用于 diff/恢复)。"""
         page = self.get_object()
         qs = page.page_versions.order_by("-no")
-        return JsonResponse({"result": True, "data": PageVersionSerializer(qs, many=True).data})
+        return json_success(PageVersionSerializer(qs, many=True).data)
 
     @HasPermission("wiki_list-View")
     @action(methods=["GET"], detail=True)
@@ -1190,12 +887,12 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             from_id = int(request.GET.get("from"))
             to_id = int(request.GET.get("to"))
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "from/to 版本 id 必填"}, status=400)
+            return json_failure("from/to 版本 id 必填", status=400)
         try:
             lines = diff_versions(page, from_id, to_id)
         except ValueError:
-            return JsonResponse({"result": False, "message": "版本不存在"}, status=404)
-        return JsonResponse({"result": True, "data": {"diff": lines}})
+            return json_failure("版本不存在", status=404)
+        return json_success({"diff": lines})
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1203,10 +900,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         """恢复到指定历史版本(创建新版本,不删除历史)。"""
         page = self.get_object()
         if page.status == "archived":
-            return JsonResponse({"result": False, "message": "已归档知识页面不可恢复版本,请先恢复归档"}, status=400)
+            return json_failure("已归档知识页面不可恢复版本,请先恢复归档", status=400)
         version_id = request.data.get("version_id")
         if not version_id:
-            return JsonResponse({"result": False, "message": "version_id 必填"}, status=400)
+            return json_failure("version_id 必填", status=400)
         try:
             restore_version(page, version_id, operator=getattr(request.user, "username", ""))
         except PageServiceError as service_error:
@@ -1214,7 +911,7 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
         page.refresh_from_db()
         cascade(page.knowledge_base, [page.id], "restore")
         log_operation(request, "execute", "opspilot", f"恢复知识页面版本: {page.title}")
-        return JsonResponse({"result": True, "data": self.get_serializer(page).data})
+        return json_success(self.get_serializer(page).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1238,13 +935,10 @@ class WikiPageViewSet(WikiTeamScopeMixin, AuthViewSet):
             "opspilot",
             f"恢复归档知识页面: {page.title}",
         )
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "page": self.get_serializer(page).data,
-                    "generation": result,
-                },
+                "page": self.get_serializer(page).data,
+                "generation": result,
             }
         )
 
@@ -1292,7 +986,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         maintenance_stage_filter = request.GET.get("maintenance_stage")
         maintenance_stage_status_filter = request.GET.get("maintenance_stage_status")
         if maintenance_stage_filter and maintenance_stage_filter not in MAINTENANCE_STAGE_KEYS:
-            return JsonResponse({"result": False, "message": f"不支持的维护阶段: {maintenance_stage_filter}"}, status=400)
+            return json_failure(f"不支持的维护阶段: {maintenance_stage_filter}", status=400)
         try:
             page = max(int(request.GET.get("page", 1)), 1)
             page_size = max(int(request.GET.get("page_size", 20)), 1)
@@ -1310,11 +1004,11 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         else:
             total = queryset.count()
             page_items = queryset[(page - 1) * page_size : (page - 1) * page_size + page_size]
-        return JsonResponse({"result": True, "data": {"count": total, "items": self.get_serializer(page_items, many=True).data}})
+        return json_success({"count": total, "items": self.get_serializer(page_items, many=True).data})
 
     @HasPermission("wiki_list-View")
     def retrieve(self, request, *args, **kwargs):
-        return JsonResponse({"result": True, "data": self.get_serializer(self.get_object()).data})
+        return json_success(self.get_serializer(self.get_object()).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1323,13 +1017,7 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         record = self.get_object()
         operator = getattr(request.user, "username", "")
         if record.trigger in {"decision", "material_delete"}:
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": "该记录只能通过 retry_maintenance 重试维护",
-                },
-                status=400,
-            )
+            return json_failure("该记录只能通过 retry_maintenance 重试维护", status=400)
         if record.trigger not in {"rebuild", "material", "material_update"}:
             return JsonResponse(
                 {
@@ -1362,41 +1050,9 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                     )
                 release_idle_runner_lease(knowledge_base.pk, operator=operator, kick_if_queued=False)
 
-                task_identity = None
                 if record.trigger == "rebuild":
-                    materials = list(Material.objects.select_for_update().filter(knowledge_base=knowledge_base).order_by("id"))
-                    task_identity = _opspilot_tasks._freeze_wiki_task_identity(
-                        knowledge_base,
-                        materials,
-                    )
-                    record.status = "running"
-                    record.stage = "queued"
-                    record.progress = 0
-                    record.errors = []
-                    record.activation = {}
-                    record.save(
-                        update_fields=[
-                            "status",
-                            "stage",
-                            "progress",
-                            "errors",
-                            "activation",
-                            "updated_at",
-                        ]
-                    )
-                    _opspilot_tasks._persist_wiki_task_identity(
-                        record,
-                        task_identity,
-                    )
+                    record, task_args = prepare_rebuild(knowledge_base, operator, retry_record=record)
                     task = _opspilot_tasks.wiki_rebuild_kb_task
-                    task_args = (
-                        knowledge_base.pk,
-                        knowledge_base.llm_model_id,
-                        operator,
-                        record.pk,
-                        None,
-                        task_identity,
-                    )
                 else:
                     material_id = (record.inputs or {}).get("material_id")
                     # 可空 FK 不能和 FOR UPDATE 一起 select_related，PostgreSQL 会拒绝外连接空值边。
@@ -1440,73 +1096,31 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         except DirectoryServiceError as service_error:
             return _directory_service_error(service_error, request, self.loader)
         except BuildGenerationError as error:
-            return _build_generation_error(error)
+            return service_error_response(error, status=409 if error.retryable else 422)
 
         if enqueue_retry_material is not None:
             unstick_material_for_cancelled_build(record)
-            try:
-                queue_result = enqueue_material_builds(
-                    knowledge_base_id=record.knowledge_base_id,
-                    material_ids=[enqueue_retry_material.pk],
-                    operator=operator,
-                )
-            except MaterialBuildQueueError as error:
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": error.code,
-                        "message": queue_error_message(request, error, self.loader),
-                        "details": error.details,
-                        "retryable": error.status_code >= 500,
-                    },
-                    status=error.status_code,
-                )
-            except Exception:  # noqa: BLE001 - traceback 由 kick 持有
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "message": user_message(request, "error.build_task_dispatch_failed", "构建任务下发失败，请重试", self.loader),
-                        "code": "task_dispatch_failed",
-                        "retryable": True,
-                    },
-                    status=503,
-                )
+            queue_result, error_response = queue_materials(
+                request,
+                self.loader,
+                action="retry",
+                knowledge_base_id=record.knowledge_base_id,
+                material_ids=[enqueue_retry_material.pk],
+                operator=operator,
+            )
+            if error_response is not None:
+                return error_response
             if enqueue_retry_material.pk in (queue_result.get("in_progress") or []):
-                return JsonResponse(
-                    {
-                        "result": False,
-                        "code": "material_build_in_progress",
-                        "message": user_message(request, "error.material_build_in_progress", "资料正在构建中，请勿重复提交", self.loader),
-                        "retryable": True,
-                    },
-                    status=409,
-                )
-            return JsonResponse({"result": True, "data": {"async": True, "queue": queue_result}})
+                return material_build_in_progress(request, self.loader)
+            return json_success({"async": True, "queue": queue_result})
 
         try:
             task.delay(*task_args)
         except Exception as error:
             if record.trigger == "rebuild":
-                with transaction.atomic():
-                    WikiKnowledgeBase.objects.select_for_update().get(pk=record.knowledge_base_id)
-                    failed = BuildRecord.objects.select_for_update().get(pk=record.pk)
-                    if failed.status == "running" and failed.stage == "queued":
-                        _opspilot_tasks._fail_wiki_task_build(
-                            failed,
-                            "task_dispatch_failed",
-                            str(error),
-                            retryable=True,
-                        )
-            return JsonResponse(
-                {
-                    "result": False,
-                    "message": user_message(request, "error.build_task_dispatch_failed", "构建任务下发失败，请重试", self.loader),
-                    "code": "task_dispatch_failed",
-                    "retryable": True,
-                },
-                status=503,
-            )
-        return JsonResponse({"result": True, "data": {"async": True}})
+                compensate_rebuild_failure(record, error, retry=True)
+            return retry_dispatch_failed(request, self.loader)
+        return json_success({"async": True})
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=True)
@@ -1520,17 +1134,11 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             record = _run_claimed_maintenance_retry(record, selected_stages)
         except MaintenanceRetryConflict as exc:
-            return JsonResponse(
-                {"result": False, "message": str(exc)},
-                status=409,
-            )
+            return json_failure(str(exc), status=409)
         if not record:
-            return JsonResponse(
-                {"result": False, "message": "该构建记录没有受影响页面,无法重试维护"},
-                status=400,
-            )
+            return json_failure("该构建记录没有受影响页面,无法重试维护", status=400)
         log_operation(request, "execute", "opspilot", f"重试构建记录维护: #{record.id}")
-        return JsonResponse({"result": True, "data": self.get_serializer(record).data})
+        return json_success(self.get_serializer(record).data)
 
     @HasPermission("wiki_list-Edit")
     @action(methods=["POST"], detail=False)
@@ -1538,14 +1146,14 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         """批量重试选中构建记录的级联维护,用于处理筛选出的失败阶段。"""
         raw_ids = request.data.get("ids")
         if not isinstance(raw_ids, list) or not raw_ids:
-            return JsonResponse({"result": False, "message": "ids 不能为空"}, status=400)
+            return json_failure("ids 不能为空", status=400)
         record_ids = []
         seen = set()
         for raw_id in raw_ids:
             try:
                 record_id = int(raw_id)
             except (TypeError, ValueError):
-                return JsonResponse({"result": False, "message": "ids 必须为整数列表"}, status=400)
+                return json_failure("ids 必须为整数列表", status=400)
             if record_id not in seen:
                 record_ids.append(record_id)
                 seen.add(record_id)
@@ -1556,10 +1164,10 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
         try:
             kb_id = int(request.data.get("knowledge_base") or request.data.get("knowledge_base_id"))
         except (TypeError, ValueError):
-            return JsonResponse({"result": False, "message": "knowledge_base 必填"}, status=400)
+            return json_failure("knowledge_base 必填", status=400)
         kb = self.accessible_knowledge_base_or_none(kb_id)
         if not kb:
-            return JsonResponse({"result": False, "message": "知识库不存在"}, status=400)
+            return json_failure("知识库不存在", status=400)
 
         records = self.get_queryset().filter(knowledge_base=kb, id__in=record_ids)
         record_map = {record.id: record for record in records}
@@ -1583,15 +1191,12 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                 continue
             retried_records.append(retried_record)
         log_operation(request, "execute", "opspilot", f"批量重试构建记录维护({len(retried_records)}项)")
-        return JsonResponse(
+        return json_success(
             {
-                "result": True,
-                "data": {
-                    "retried": len(retried_records),
-                    "skipped": len(skipped_ids),
-                    "skipped_ids": skipped_ids,
-                    "items": self.get_serializer(retried_records, many=True).data,
-                },
+                "retried": len(retried_records),
+                "skipped": len(skipped_ids),
+                "skipped_ids": skipped_ids,
+                "items": self.get_serializer(retried_records, many=True).data,
             }
         )
 
@@ -1612,4 +1217,4 @@ class WikiBuildRecordViewSet(WikiTeamScopeMixin, AuthViewSet):
                         record.knowledge_base_id,
                         operator=getattr(request.user, "username", "") or "",
                     )
-        return JsonResponse({"result": True, "data": self.get_serializer(record).data})
+        return json_success(self.get_serializer(record).data)

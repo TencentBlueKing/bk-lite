@@ -10,6 +10,7 @@ from rest_framework.response import Response
 from apps.core.decorators.api_permission import HasPermission
 from apps.core.exceptions.base_app_exception import BaseAppException, ValidationAppException
 from apps.core.logger import monitor_logger as logger
+from apps.core.operation_log import OperationAction
 from apps.core.utils.loader import LanguageLoader
 from apps.core.utils.web_utils import WebUtils
 from apps.monitor.constants.database import DatabaseConstants
@@ -41,7 +42,6 @@ from apps.monitor.utils.metric_keyword import apply_metric_keyword_filter
 from apps.monitor.utils.metric_query_labels import ensure_metric_labels_placeholder, is_raw_vector_selector
 from apps.monitor.utils.snmp_ifmib_capability import COMMON_IFMIB_METRIC_NAMES, IFMIB_ZH_DISPLAY_TEXTS, is_ifmib_capable_plugin
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
-from apps.system_mgmt.models.operation_log import OperationLog
 
 # PromQL 中紧跟 `{` 的指标名（用于目录兜底提取）。
 _METRIC_NAME_BEFORE_BRACE = re.compile(r"([a-zA-Z_:][a-zA-Z0-9_:]*)\s*\{")
@@ -481,12 +481,12 @@ class MetricGroupViewSet(viewsets.ModelViewSet):
 
     @HasPermission("integration_metric-Add Group")
     def create(self, request, *args, **kwargs):
-        return log_saved(request, super().create(request, *args, **kwargs), OperationLog.ACTION_CREATE, "新增指标分组", target_type="metric_group")
+        return log_saved(request, super().create(request, *args, **kwargs), OperationAction.CREATE, "新增指标分组", target_type="metric_group")
 
     @HasPermission("integration_metric-Edit Group")
     def update(self, request, *args, **kwargs):
         self._ensure_modifiable(self.get_object())
-        return log_saved(request, super().update(request, *args, **kwargs), OperationLog.ACTION_UPDATE, "编辑指标分组", target_type="metric_group")
+        return log_saved(request, super().update(request, *args, **kwargs), OperationAction.UPDATE, "编辑指标分组", target_type="metric_group")
 
     @HasPermission("integration_metric-Edit Group")
     def partial_update(self, request, *args, **kwargs):
@@ -500,7 +500,7 @@ class MetricGroupViewSet(viewsets.ModelViewSet):
         response = super().destroy(request, *args, **kwargs)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除指标分组",
             target_type="metric_group",
             target_id=metric_group.id,
@@ -560,7 +560,7 @@ class MetricGroupViewSet(viewsets.ModelViewSet):
             for item in request.data
         ]
         MetricGroup.objects.bulk_update(updates, ["sort_order"], batch_size=DatabaseConstants.BULK_UPDATE_BATCH_SIZE)
-        log_monitor(request, OperationLog.ACTION_UPDATE, "调整指标分组顺序", target_type="metric_group", detail={"total": len(updates)})
+        log_monitor(request, OperationAction.UPDATE, "调整指标分组顺序", target_type="metric_group", detail={"total": len(updates)})
         return WebUtils.response_success()
 
 
@@ -577,12 +577,12 @@ class MetricViewSet(viewsets.ModelViewSet):
 
     @HasPermission("integration_metric-Add Metric")
     def create(self, request, *args, **kwargs):
-        return log_saved(request, super().create(request, *args, **kwargs), OperationLog.ACTION_CREATE, "新增指标", target_type="metric")
+        return log_saved(request, super().create(request, *args, **kwargs), OperationAction.CREATE, "新增指标", target_type="metric")
 
     @HasPermission("integration_metric-Edit Metric")
     def update(self, request, *args, **kwargs):
         self._ensure_modifiable(self.get_object())
-        return log_saved(request, super().update(request, *args, **kwargs), OperationLog.ACTION_UPDATE, "编辑指标", target_type="metric")
+        return log_saved(request, super().update(request, *args, **kwargs), OperationAction.UPDATE, "编辑指标", target_type="metric")
 
     @HasPermission("integration_metric-Edit Metric")
     def partial_update(self, request, *args, **kwargs):
@@ -597,7 +597,7 @@ class MetricViewSet(viewsets.ModelViewSet):
         response = super().destroy(request, *args, **kwargs)
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             "删除指标",
             target_type="metric",
             target_id=metric.id,
@@ -642,7 +642,7 @@ class MetricViewSet(viewsets.ModelViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_DELETE,
+            OperationAction.DELETE,
             batch_summary("批量删除指标", len(metrics)),
             target_type="metric",
             detail={"ids": [item.id for item in metrics], "total": len(metrics), "monitor_plugin_id": plugin_id},
@@ -721,7 +721,7 @@ class MetricViewSet(viewsets.ModelViewSet):
         )
         log_monitor(
             request,
-            OperationLog.ACTION_UPDATE,
+            OperationAction.UPDATE,
             batch_summary("批量更新指标", len(prepared)),
             target_type="metric",
             detail={"ids": [item.instance.id for item in prepared], "total": len(prepared), "monitor_plugin_id": plugin_id},
@@ -764,7 +764,7 @@ class MetricViewSet(viewsets.ModelViewSet):
         if not result["dry_run"]:
             log_monitor(
                 request,
-                OperationLog.ACTION_CREATE,
+                OperationAction.CREATE,
                 "导入指标",
                 target_type="metric",
                 detail={
@@ -909,7 +909,7 @@ class MetricViewSet(viewsets.ModelViewSet):
             for item in request.data
         ]
         Metric.objects.bulk_update(updates, ["sort_order"], batch_size=DatabaseConstants.BULK_UPDATE_BATCH_SIZE)
-        log_monitor(request, OperationLog.ACTION_UPDATE, "调整指标顺序", target_type="metric", detail={"total": len(updates)})
+        log_monitor(request, OperationAction.UPDATE, "调整指标顺序", target_type="metric", detail={"total": len(updates)})
         return WebUtils.response_success()
 
     @action(detail=True, methods=["get"], url_path="vm-fields")

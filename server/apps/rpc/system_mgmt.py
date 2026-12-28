@@ -7,8 +7,7 @@ class SystemMgmt(object):
         self.client = AppClient("apps.system_mgmt.nats_api")
 
     def bk_lite_user_login(self, username, domain):
-        return_data = self.client.run("bk_lite_user_login", username=username, domain=domain)
-        return return_data
+        return self.client.run("bk_lite_user_login", username=username, domain=domain)
 
     def login_with_binding(
         self,
@@ -45,8 +44,7 @@ class SystemMgmt(object):
         return return_data
 
     def create_guest_role(self):
-        return_data = self.client.run("create_guest_role")
-        return return_data
+        return self.client.run("create_guest_role")
 
     def delete_opspilot_nats_channels(self, bot_id):
         """删除某个 bot 名下所有 OpsPilot 托管的 NATS 通道。"""
@@ -65,20 +63,17 @@ class SystemMgmt(object):
 
         :param user_id: The user's database ID
         """
-        return_data = self.client.run("generate_qr_code_by_user_id", user_id=user_id)
-        return return_data
+        return self.client.run("generate_qr_code_by_user_id", user_id=user_id)
 
     def get_all_groups(self):
-        return_data = self.client.run("get_all_groups")
-        return return_data
+        return self.client.run("get_all_groups")
 
     def get_archived_groups(self, page=1, page_size=100):
         """分页查询已归档组织，供其他模块自行处理资产/数据。"""
         return self.client.run("get_archived_groups", page=page, page_size=page_size)
 
     def get_all_users(self):
-        return_data = self.client.run("get_all_users")
-        return return_data
+        return self.client.run("get_all_users")
 
     def get_users_by_usernames(self, usernames):
         """按用户名集合读取目录字段，不拉取全站用户。"""
@@ -142,30 +137,26 @@ class SystemMgmt(object):
         return self.client.run("get_credential_versions", credential_ids=credential_ids)
 
     def get_client(self, client_id, username="", domain="domain.com"):
-        return_data = self.client.run("get_client", client_id=client_id, username=username, domain=domain)
-        return return_data
+        return self.client.run("get_client", client_id=client_id, username=username, domain=domain)
 
     def get_client_detail(self, client_id):
         """
         :param client_id: 客户端的ID
         """
-        return_data = self.client.run("get_client_detail", client_id)
-        return return_data
+        return self.client.run("get_client_detail", client_id)
 
     def get_group_id(self, group_name):
         """
         :param group_name: 组名
         """
-        return_data = self.client.run("get_group_id", group_name=group_name)
-        return return_data
+        return self.client.run("get_group_id", group_name=group_name)
 
     def get_group_users(self, group, include_children=False):
         """
         :param group: 当前组的ID
         :param include_children: 是否递归查子组
         """
-        return_data = self.client.run("get_group_users", group=group, include_children=include_children)
-        return return_data
+        return self.client.run("get_group_users", group=group, include_children=include_children)
 
     def get_group_users_scoped(self, actor_context, group=None, include_children=False, search=""):
         return_data = self.client.run(
@@ -181,8 +172,7 @@ class SystemMgmt(object):
         return self.client.run("get_login_module_domain_list")
 
     def get_namespace_by_domain(self, domain):
-        return_data = self.client.run("get_namespace_by_domain", domain=domain)
-        return return_data
+        return self.client.run("get_namespace_by_domain", domain=domain)
 
     def get_pilot_permission_by_token(self, token, bot_id, group_list):
         return self.client.run("get_pilot_permission_by_token", token, bot_id, group_list)
@@ -210,8 +200,7 @@ class SystemMgmt(object):
         :param group_id: 组ID
         :param username: 用户名
         """
-        return_data = self.client.run("get_user_rules", group_id=group_id, username=username)
-        return return_data
+        return self.client.run("get_user_rules", group_id=group_id, username=username)
 
     def get_user_rules_by_app(self, group_id, username, app, module, child_module="", domain="domain.com", include_children=False):
         return self.client.run("get_user_rules_by_app", group_id, username, domain, app, module, child_module, include_children)
@@ -220,8 +209,7 @@ class SystemMgmt(object):
         return self.client.run("get_user_rules_by_module", group_id, username, domain, app, module, include_children)
 
     def get_wechat_settings(self):
-        return_data = self.client.run("get_wechat_settings")
-        return return_data
+        return self.client.run("get_wechat_settings")
 
     def init_user_default_attributes(self, user_id, group_name, default_group_id):
         """
@@ -229,16 +217,14 @@ class SystemMgmt(object):
         :param group_name: 组名
         :param default_group_id: 默认组ID
         """
-        return_data = self.client.run("init_user_default_attributes", user_id=user_id, group_name=group_name, default_group_id=default_group_id)
-        return return_data
+        return self.client.run("init_user_default_attributes", user_id=user_id, group_name=group_name, default_group_id=default_group_id)
 
     def login(self, username, password):
         """
         :param username: 用户名
         :param password: 密码
         """
-        return_data = self.client.run("login", username=username, password=password)
-        return return_data
+        return self.client.run("login", username=username, password=password)
 
     def reset_pwd(self, username, domain, password, caller_token=""):
         """
@@ -247,13 +233,11 @@ class SystemMgmt(object):
         :param password: 密码
         :param caller_token: 调用方 JWT token（必须与 username 对应的会话 token 一致）
         """
-        return_data = self.client.run("reset_pwd", username=username, domain=domain, password=password, caller_token=caller_token)
-        return return_data
+        return self.client.run("reset_pwd", username=username, domain=domain, password=password, caller_token=caller_token)
 
     def revoke_token(self, token):
         """撤销 token，将其 jti 加入黑名单。"""
-        return_data = self.client.run("revoke_token", token=token)
-        return return_data
+        return self.client.run("revoke_token", token=token)
 
     def save_error_log(self, username, app, module, error_message, domain="domain.com"):
         """
@@ -329,8 +313,7 @@ class SystemMgmt(object):
         }
         if channel_method:
             kwargs["channel_method"] = channel_method
-        return_data = self.client.run("search_channel_list", **kwargs)
-        return return_data
+        return self.client.run("search_channel_list", **kwargs)
 
     def search_channel_list_scoped(
         self,
@@ -348,8 +331,7 @@ class SystemMgmt(object):
         }
         if channel_method:
             kwargs["channel_method"] = channel_method
-        return_data = self.client.run("search_channel_list_scoped", **kwargs)
-        return return_data
+        return self.client.run("search_channel_list_scoped", **kwargs)
 
     def list_notification_channels_scoped(self, actor_context, teams=None, include_children=False):
         return self.client.run(
@@ -447,8 +429,7 @@ class SystemMgmt(object):
         :param content: 正文
         :param receiver: [1,2,3,4] 用户的ID列表
         """
-        return_data = self.client.run("send_email_to_receiver", title=title, content=content, receiver=receiver)
-        return return_data
+        return self.client.run("send_email_to_receiver", title=title, content=content, receiver=receiver)
 
     def send_msg_with_channel(
         self,
@@ -522,12 +503,10 @@ class SystemMgmt(object):
         )
 
     def verify_bk_token(self, bk_token):
-        return_data = self.client.run("verify_bk_token", bk_token=bk_token)
-        return return_data
+        return self.client.run("verify_bk_token", bk_token=bk_token)
 
     def verify_otp_code(self, username, otp_code, client_ip=""):
-        return_data = self.client.run("verify_otp_code", username=username, otp_code=otp_code, client_ip=client_ip)
-        return return_data
+        return self.client.run("verify_otp_code", username=username, otp_code=otp_code, client_ip=client_ip)
 
     def verify_otp_code_by_user_id(self, user_id, otp_code):
         """
@@ -536,8 +515,7 @@ class SystemMgmt(object):
         :param user_id: The user's database ID
         :param otp_code: The OTP code from user's authenticator app
         """
-        return_data = self.client.run("verify_otp_code_by_user_id", user_id=user_id, otp_code=otp_code)
-        return return_data
+        return self.client.run("verify_otp_code_by_user_id", user_id=user_id, otp_code=otp_code)
 
     def verify_otp_login(self, challenge_id, otp_code, client_ip=""):
         """
@@ -547,21 +525,18 @@ class SystemMgmt(object):
         :param otp_code: The OTP code from user's authenticator app
         :param client_ip: Client IP for rate limiting
         """
-        return_data = self.client.run("verify_otp_login", challenge_id=challenge_id, otp_code=otp_code, client_ip=client_ip)
-        return return_data
+        return self.client.run("verify_otp_login", challenge_id=challenge_id, otp_code=otp_code, client_ip=client_ip)
 
     def verify_token(self, token):
         """
         :param token: 用户登录的token
         :param client_id: 当前APP的ID
         """
-        return_data = self.client.run("verify_token", token=token)
-        return return_data
+        return self.client.run("verify_token", token=token)
 
     def wechat_user_register(self, user_id, nick_name):
         """
         :param user_id: 用户ID
         :param nick_name: 昵称
         """
-        return_data = self.client.run("wechat_user_register", user_id=user_id, nick_name=nick_name)
-        return return_data
+        return self.client.run("wechat_user_register", user_id=user_id, nick_name=nick_name)

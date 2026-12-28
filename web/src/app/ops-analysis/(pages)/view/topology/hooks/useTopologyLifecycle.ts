@@ -14,13 +14,13 @@ import {
 } from '../utils/namespaceUtils';
 import { syncAndFillOrganizationFilterValues } from '@/app/ops-analysis/utils/unifiedFilterState';
 import type { useTopologyState } from './useTopologyState';
+import type { TopologyNodeRefresh } from './useGraphData';
 
 interface UseTopologyLifecycleParams {
   selectedTopology: TopologyProps['selectedTopology'];
   state: ReturnType<typeof useTopologyState>;
   definitions: UnifiedFilterDefinition[];
   appliedFilterValues: Record<string, FilterValue>;
-  appliedNamespaceId: number | undefined;
   setAppliedFilterValues: React.Dispatch<
     React.SetStateAction<Record<string, FilterValue>>
   >;
@@ -29,7 +29,6 @@ interface UseTopologyLifecycleParams {
   setFilterValues: (values: Record<string, FilterValue>) => void;
   setNamespaceDraftId: (value: number | undefined) => void;
   clearOperationHistory: () => void;
-  clearRefreshTimer: () => void;
   finishInitialization: () => void;
   handleLoadTopology: (dataId: number | string, signal?: AbortSignal) => Promise<{
     filters?: UnifiedFilterDefinition[];
@@ -38,25 +37,8 @@ interface UseTopologyLifecycleParams {
   onLoadedRefreshInterval?: (interval: number) => void;
   organizationId?: string | number | null;
   loadCanvasNamespaces: (namespaceIds?: (string | number)[]) => unknown;
-  refreshAllSingleValueNodes: (
-    values?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    namespaceId?: number,
-  ) => void;
-  refreshAllChartNodes: (
-    values?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    dataSources?: DatasourceItem[],
-    namespaceId?: number,
-  ) => void;
+  refreshDataNodes: (request: TopologyNodeRefresh) => void;
   abortInflightDataRequests: () => void;
-  refreshTopologyNodes: (
-    scope: 'reload',
-    values?: Record<string, FilterValue>,
-    definitions?: UnifiedFilterDefinition[],
-    namespaceId?: number,
-  ) => void;
-  scheduleTopologyInitialization: (callback: () => void) => void;
   startInitialization: () => void;
   syncTopologyCanvasResources: () => Promise<DatasourceItem[] | null>;
   toggleEditMode: () => void;
@@ -67,22 +49,17 @@ export const useTopologyLifecycle = ({
   state,
   definitions,
   appliedFilterValues,
-  appliedNamespaceId,
   setAppliedFilterValues,
   setAppliedNamespaceId,
   setDefinitions,
   setFilterValues,
   setNamespaceDraftId,
   clearOperationHistory,
-  clearRefreshTimer,
   finishInitialization,
   handleLoadTopology,
   loadCanvasNamespaces,
-  refreshAllSingleValueNodes,
-  refreshAllChartNodes,
+  refreshDataNodes,
   abortInflightDataRequests,
-  refreshTopologyNodes,
-  scheduleTopologyInitialization,
   startInitialization,
   syncTopologyCanvasResources,
   toggleEditMode,
@@ -154,8 +131,6 @@ export const useTopologyLifecycle = ({
     setNamespaceDraftId(undefined);
     setAppliedNamespaceId(undefined);
 
-    clearRefreshTimer();
-
     if (selectedTopology?.data_id && state.graphInstance) {
       handleLoadTopologyRef
         .current(selectedTopology.data_id, detailController.signal)
@@ -194,38 +169,30 @@ export const useTopologyLifecycle = ({
           setNamespaceDraftId(initialNamespaceId);
           setAppliedNamespaceId(initialNamespaceId);
 
-          scheduleTopologyInitialization(() => {
-            refreshAllSingleValueNodes(
-              syncedValues,
-              autoBuiltFilters,
-              initialNamespaceId,
-            );
-            refreshAllChartNodes(
-              syncedValues,
-              autoBuiltFilters,
-              canvasDataSources,
-              initialNamespaceId,
-            );
+          setTimeout(() => {
+            refreshDataNodes({
+              phase: 'initial',
+              appliedValues: syncedValues,
+              definitions: autoBuiltFilters,
+              namespaceId: initialNamespaceId,
+              dataSources: canvasDataSources,
+            });
             finishInitialization();
-          });
+          }, 100);
         });
     } else if (!selectedTopology?.data_id && state.graphInstance) {
       void loadCanvasNamespaces([]);
-      scheduleTopologyInitialization(() => {
-        finishInitialization();
-      });
+      setTimeout(finishInitialization, 100);
     }
 
     return () => {
       detailController.abort();
-      clearRefreshTimer();
     };
   }, [
     selectedTopology?.data_id,
     state.graphInstance,
     loadCanvasNamespaces,
     organizationId,
-    scheduleTopologyInitialization,
     syncTopologyCanvasResources,
   ]);
 

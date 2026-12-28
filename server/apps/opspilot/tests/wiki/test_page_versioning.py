@@ -26,13 +26,11 @@ def test_manual_create_edit_restore_versions():
 
 
 @pytest.mark.django_db
-def test_ai_page_edited_becomes_mixed():
-    from apps.opspilot.models import KnowledgePage, WikiKnowledgeBase
-    from apps.opspilot.services.wiki.page_service import _new_current_version, edit_page
+def test_ai_page_edited_becomes_mixed(wiki_factory):
+    from apps.opspilot.services.wiki.page_service import edit_page
 
-    kb = WikiKnowledgeBase.objects.create(name="kb", team=[1])
-    page = KnowledgePage.objects.create(knowledge_base=kb, page_type="concept", title="AI", contribution="ai")
-    _new_current_version(page, body="ai-body", change_type="ai_create", created_by="")
+    kb = wiki_factory.bootstrapped_knowledge_base()
+    page = wiki_factory.page(knowledge_base=kb, title="AI", contribution="ai", body="ai-body")
     edit_page(page, body="human-edit", updated_by="u1")
     page.refresh_from_db()
     assert page.contribution == "mixed"

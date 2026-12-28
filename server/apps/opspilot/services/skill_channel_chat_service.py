@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from bisect import bisect_right
+from itertools import accumulate
 from typing import Any
 
 from asgiref.sync import sync_to_async
@@ -17,13 +19,17 @@ from django.utils.dateparse import parse_datetime
 
 from apps.base.models import UserAPISecret
 from apps.core.logger import opspilot_logger as logger
+from apps.core.logger import safe_exception_info
+from apps.core.utils.numeric import int_or_default
 from apps.core.utils.team_utils import get_current_team
+from apps.module_link.dashboard_canvas import DashboardCanvas
 from apps.opspilot.enum import SKILL_CHANNEL_SKIP_ORG_CHECK, SkillChannelChoices
 from apps.opspilot.memory.identity import is_system_user_uuid, resolve_owner_identity, split_external_user_id
 from apps.opspilot.metis.llm.chain.entity import is_ephemeral_agui_custom_event
 from apps.opspilot.metis.llm.chain.token_utils import count_text_tokens
 from apps.opspilot.metis.llm.common.llm_client_factory import DEFAULT_CHAT_TEMPERATURE
 from apps.opspilot.models import ChatAttachment, LLMSkill, MemorySpace, SkillChannel, SkillConversation, SkillConversationMessage
+from apps.opspilot.services import skill_page_charts as charts
 from apps.opspilot.services.caller_identity import CALLER_IDENTITY_CONFIG_KEY, CallerIdentityError, capture_caller_identity
 from apps.opspilot.services.chat_attachment_service import (
     ChatAttachmentError,
@@ -73,6 +79,10 @@ from apps.opspilot.utils.sse_chat import create_error_stream_response
 from apps.opspilot.utils.stream_common import OpspilotEventStream
 from apps.system_mgmt.models import User as SystemUser
 
+chart_matches_question = charts.chart_matches_question
+chart_title_matches_question = charts.chart_title_matches_question
+_has_ranking_marker = charts.has_ranking_marker
+
 PAGE_CONTEXT_TEXT_BUDGET = 8000
 PAGE_CONTEXT_MAX_IMAGES = 6
 PAGE_CONTEXT_MAX_IMAGE_CHARS = 500 * 1024
@@ -107,11 +117,11 @@ PAGE_CONTEXT_CREDENTIAL_GUIDE = "用户本轮在询问凭据或密钥。" "禁�
 PAGE_CONTEXT_METRIC_VALUE_CAP = 24
 _CREDENTIAL_QUESTION_RE = re.compile(
     r"password|passwd|secret|token|community|access[_\s-]?key|api[_\s-]?key|密钥|密码|口令|凭据",
-    re.I,
+    re.IGNORECASE,
 )
 _NOTICE_PEOPLE_QUESTION_RE = re.compile(
     r"通知人|处理人|发给谁|通知谁|谁收|谁处理|谁通知|assignee|handler|notice.?user",
-    re.I,
+    re.IGNORECASE,
 )
 # ~600px 截图按 OpenAI high-detail 估算：ceil(600/512)^2 * 170 + 85
 PAGE_CONTEXT_IMAGE_TOKEN_ESTIMATE = 765
@@ -256,147 +266,6 @@ def _section_priority(section) -> int:
         return 0
 
 
-def _caption_title(caption: str) -> str:
-    return str(caption or "").split("；", 1)[0].strip()
-
-
-def _normalize_chart_text(value: str) -> str:
-    return "".join(str(value or "").split()).lower()
-
-
-def _is_generic_chart_title(title: str) -> bool:
-    text = str(title or "").strip()
-    return (not text) or text == "图表" or bool(re.fullmatch(r"(value|series)\d*", text, re.I))
-
-
-# 标题与问法常共用的主题词；图名级匹配不看图例，避免「CPU 使用时间」命中「资源使用趋势」里的 CPU 使用率。
-_CHART_TOPIC_MARKERS = (
-    "时间分布",
-    "使用时间",
-    "iowait",
-    "cpu",
-    "负载",
-    "磁盘",
-    "内存",
-    "网络",
-    "吞吐",
-    "错误",
-)
-# 问法带了更细的度量词时，禁止只靠「磁盘/网络」这种粗主题命中另一类图（使用率 ≠ 吞吐）。
-_CHART_QUALIFIERS = (
-    "使用率",
-    "吞吐",
-    "错误",
-    "时间分布",
-    "使用时间",
-    "负载",
-)
-_QUESTION_TITLE_ALIASES = (
-    ("使用时间", "时间分布"),
-    ("时间分布", "使用时间"),
-)
-# 避免 desktop/stop 这类词误伤；「磁盘使用率top」里的 top 仍算排行。
-_RANKING_MARKER_RE = re.compile(r"(?:^|[^a-z])top(?:[^a-z]|$)|排行")
-
-
-def _chart_qualifiers(text: str) -> set[str]:
-    found = {item for item in _CHART_QUALIFIERS if item in text}
-    if "使用时间" in found:
-        found.add("时间分布")
-    if "时间分布" in found:
-        found.add("使用时间")
-    return found
-
-
-def _qualifiers_conflict(left: str, right: str) -> bool:
-    left_quals = _chart_qualifiers(left)
-    right_quals = _chart_qualifiers(right)
-    return bool(left_quals and right_quals and left_quals.isdisjoint(right_quals))
-
-
-def _has_ranking_marker(text: str) -> bool:
-    return bool(_RANKING_MARKER_RE.search(_normalize_chart_text(text)))
-
-
-def chart_title_matches_question(title: str, question: str) -> bool:
-    t = _normalize_chart_text(title)
-    q = _normalize_chart_text(question)
-    if not t or _is_generic_chart_title(title) or len(q) < 2:
-        return False
-    if len(t) >= 2 and t in q:
-        return True
-    core = t[:-3] if t.endswith("top") else t
-    if core.endswith("趋势"):
-        core = core[:-2]
-    if len(core) >= 2 and core in q:
-        return True
-    if 2 <= len(q) <= 12 and q in t:
-        return True
-    if any(alias in q and target in t for alias, target in _QUESTION_TITLE_ALIASES):
-        return True
-    if _qualifiers_conflict(t, q):
-        return False
-    question_quals = _chart_qualifiers(q)
-    if question_quals and not (question_quals & _chart_qualifiers(t)):
-        return False
-    return any(marker in t and marker in q for marker in _CHART_TOPIC_MARKERS)
-
-
-def _caption_series_matches_question(caption: str, question: str) -> bool:
-    """序列里出现「磁盘使用率」这类完整度量时，允许命中综合趋势图。"""
-    if _has_ranking_marker(question):
-        return False
-    cap = _normalize_chart_text(caption)
-    q = _normalize_chart_text(question)
-    if not cap or len(q) < 2:
-        return False
-    question_quals = _chart_qualifiers(q)
-    if not question_quals or not (question_quals & _chart_qualifiers(cap)):
-        return False
-    if _qualifiers_conflict(cap, q):
-        return False
-    return any(marker in cap and marker in q for marker in _CHART_TOPIC_MARKERS)
-
-
-def chart_matches_question(caption: str, question: str) -> bool:
-    title = _caption_title(caption)
-    if chart_title_matches_question(title, question):
-        return True
-    return _caption_series_matches_question(caption, question)
-
-
-def _visible_chart_captions(snapshot: dict) -> list[str]:
-    captions: list[str] = []
-    for image in snapshot.get("images") or []:
-        caption = str(image.get("caption") or "").strip()
-        if caption and not _is_generic_chart_title(_caption_title(caption)):
-            captions.append(caption)
-    for section in snapshot.get("sections") or []:
-        if section.get("id") != "visible-charts":
-            continue
-        for line in str(section.get("content") or "").splitlines():
-            text = line.split(".", 1)[-1].strip() if "." in line[:4] else line.strip()
-            if text and not _is_generic_chart_title(_caption_title(text)):
-                captions.append(text)
-    return captions
-
-
-def _visible_chart_titles(snapshot: dict) -> list[str]:
-    return [_caption_title(caption) for caption in _visible_chart_captions(snapshot)]
-
-
-def _unique_titles(titles: list[str]) -> list[str]:
-    seen: set[str] = set()
-    kept: list[str] = []
-    for title in titles:
-        key = _normalize_chart_text(title)
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        kept.append(title)
-    return kept
-
-
 def is_credential_question(question: str) -> bool:
     return bool(_CREDENTIAL_QUESTION_RE.search(str(question or "")))
 
@@ -409,7 +278,7 @@ def _page_context_guide(focused_titles: list[str], question: str = "", credentia
     parts: list[str] = []
     if credential:
         parts.append(PAGE_CONTEXT_CREDENTIAL_GUIDE)
-    titles = _unique_titles(focused_titles)
+    titles = charts.unique_titles(focused_titles)
     if not titles:
         parts.append(PAGE_CONTEXT_GUIDE)
         return "\n".join(parts)
@@ -441,71 +310,6 @@ def _history_for_focused_charts(history: list[dict], focused_titles: list[str]) 
     return []
 
 
-def _parse_metric_series(content: str) -> list[dict] | None:
-    text = str(content or "").strip()
-    if not text:
-        return []
-    try:
-        data = json.loads(text)
-    except (TypeError, ValueError, json.JSONDecodeError):
-        return None
-    if isinstance(data, dict):
-        data = [data]
-    if not isinstance(data, list):
-        return None
-    return [item for item in data if isinstance(item, dict)]
-
-
-def _metric_item_matches(item: dict, question: str) -> bool:
-    name = str(item.get("name") or "").strip()
-    metric = str(item.get("metric") or "").strip()
-    group = str(item.get("group") or "").strip()
-    if name and chart_title_matches_question(name, question):
-        return True
-    if metric and chart_title_matches_question(metric, question):
-        return True
-    if group and chart_title_matches_question(group, question):
-        if name and _qualifiers_conflict(_normalize_chart_text(name), _normalize_chart_text(question)):
-            return False
-        return True
-    return False
-
-
-def _without_metric_values(item: dict) -> dict:
-    return {key: value for key, value in item.items() if key != "value"}
-
-
-def _focus_metric_series_sections(question: str, sections: list[dict]) -> tuple[list[dict], list[str]]:
-    focused: list[str] = []
-    next_sections: list[dict] = []
-    for section in sections:
-        if section.get("id") != "metric-series":
-            next_sections.append(section)
-            continue
-        items = _parse_metric_series(str(section.get("content") or ""))
-        if items is None:
-            next_sections.append(section)
-            continue
-        matched_flags = [_metric_item_matches(item, question) for item in items]
-        any_hit = any(matched_flags)
-        kept: list[dict] = []
-        kept_with_value = 0
-        for item, matched in zip(items, matched_flags):
-            if not any_hit or not matched:
-                kept.append(_without_metric_values(item))
-                continue
-            if kept_with_value >= PAGE_CONTEXT_METRIC_VALUE_CAP:
-                kept.append(_without_metric_values(item))
-                continue
-            kept.append(item)
-            kept_with_value += 1
-            name = str(item.get("name") or item.get("metric") or "").strip()
-            if name:
-                focused.append(name)
-        next_sections.append({**section, "content": json.dumps(kept, ensure_ascii=False, separators=(",", ":"))})
-    return next_sections, _unique_titles(focused)
-
-
 def _focus_page_context(question: str, snapshot: dict) -> dict:
     """问题点名了图表或指标时收口截图/曲线；凭据问法加拒绝约束；通知人仅点名保留。"""
     question_text = str(question or "").strip()
@@ -517,47 +321,9 @@ def _focus_page_context(question: str, snapshot: dict) -> dict:
         next_snapshot["_credential_refused"] = True
     if not is_notice_people_question(question_text):
         sections = [section for section in sections if section.get("id") != "notice-people"]
-    sections, metric_titles = _focus_metric_series_sections(question_text, sections)
-    next_snapshot["sections"] = sections
-
-    captions = _visible_chart_captions(next_snapshot)
-    matched: list[str] = []
-    if captions:
-        matched = _unique_titles([_caption_title(caption) for caption in captions if chart_matches_question(caption, question)])
-        if _has_ranking_marker(question_text):
-            ranked = [title for title in matched if _has_ranking_marker(title)]
-            if ranked:
-                matched = ranked
-        if matched:
-            matched_keys = {_normalize_chart_text(title) for title in matched}
-            images = [item for item in (snapshot.get("images") or []) if isinstance(item, dict)]
-            kept_images = [image for image in images if _normalize_chart_text(_caption_title(str(image.get("caption") or ""))) in matched_keys]
-            kept_captions: list[str] = []
-            seen: set[str] = set()
-            for image in kept_images:
-                caption = str(image.get("caption") or "").strip()
-                title_key = _normalize_chart_text(_caption_title(caption))
-                if caption and title_key not in seen:
-                    kept_captions.append(caption)
-                    seen.add(title_key)
-            for caption in captions:
-                title_key = _normalize_chart_text(_caption_title(caption))
-                if title_key in matched_keys and title_key not in seen:
-                    kept_captions.append(caption)
-                    seen.add(title_key)
-            next_snapshot["images"] = kept_images
-            rewritten = []
-            for section in next_snapshot.get("sections") or []:
-                if section.get("id") != "visible-charts":
-                    rewritten.append(section)
-                    continue
-                lines = [f"{idx}. {caption}" for idx, caption in enumerate(kept_captions, start=1)]
-                if not lines:
-                    continue
-                rewritten.append({**section, "content": "\n".join(lines)})
-            next_snapshot["sections"] = rewritten
-
-    focused = _unique_titles([*matched, *metric_titles])
+    next_snapshot["sections"], metric_titles = charts.focus_metric_series(question_text, sections, PAGE_CONTEXT_METRIC_VALUE_CAP)
+    matched = charts.focus_charts(question, next_snapshot)
+    focused = charts.unique_titles([*matched, *metric_titles])
     if focused:
         next_snapshot["_focused_titles"] = focused
         next_snapshot["_focus_question"] = question_text
@@ -634,18 +400,15 @@ def _render_page_context_block(snapshot: dict, question: str = "") -> str:
         lines.append(f"## {label}")
         lines.append(section.get("content") or "")
     lines.append("</current_page>")
-    return "\n".join(lines).strip()
+    captions = [item["caption"] for item in snapshot["images"] if item["caption"]]
+    if captions:
+        lines.append("图表说明:")
+        lines.extend(f"- {caption}" for caption in captions)
+    return "\n".join(lines)
 
 
 def _count_prompt_tokens(text: str) -> int:
     return count_text_tokens(str(text or ""))
-
-
-def _injected_user_text(user_message) -> str:
-    if isinstance(user_message, list):
-        text, _images = HistoryService.process_user_message_and_images(user_message)
-        return text if isinstance(text, str) else ""
-    return str(user_message or "")
 
 
 def _history_token_count(history) -> tuple[int, int]:
@@ -670,11 +433,8 @@ def build_page_context_ingest_report(
         snapshot = _focus_page_context(persist_text, snapshot)
     if not snapshot:
         return None
-    captions = [item.get("caption") for item in snapshot.get("images") or [] if item.get("caption")]
     snapshot_text = _render_page_context_block(snapshot, persist_text)
-    if captions:
-        snapshot_text = snapshot_text + "\n图表说明:\n" + "\n".join(f"- {caption}" for caption in captions)
-    injected_text = _injected_user_text(injected_user_message)
+    injected_text = persistable_user_message_text(injected_user_message)
     sections = []
     for section in snapshot.get("sections") or []:
         content = str(section.get("content") or "")
@@ -725,37 +485,17 @@ def build_page_context_ingest_report(
 
 
 def log_page_context_ingest(report: dict) -> None:
-    """页面身份与问答摘要写 INFO；分节、图片与 token 明细写 DEBUG。"""
+    """只汇总用量，问题、页面标题、地址和图表说明仅用于运行时。"""
     logger.info(
-        "page_context ingest: title=%s app=%s url=%s images=%s estimated_tokens=%s question=%s",
-        report.get("title") or "-",
-        report.get("app") or "-",
-        report.get("url") or "-",
+        "page_context ingest: sections=%s images=%s estimated_tokens=%s",
+        len(report.get("sections") or []),
         report.get("image_count") or 0,
         report.get("estimated_input_tokens") or 0,
-        report.get("user_question") or "",
     )
-    logger.debug(
-        "page_context user_question tokens=%s text=%s",
-        report.get("user_question_tokens") or 0,
-        report.get("user_question") or "",
-    )
-    for section in report.get("sections") or []:
-        logger.debug(
-            "page_context section id=%s label=%s chars=%s tokens=%s",
-            section.get("id") or "-",
-            section.get("label") or "-",
-            section.get("chars") or 0,
-            section.get("tokens") or 0,
-        )
+    for idx, section in enumerate(report.get("sections") or []):
+        logger.debug("page_context section idx=%s chars=%s tokens=%s", idx, section.get("chars") or 0, section.get("tokens") or 0)
     for image in report.get("images") or []:
-        logger.debug(
-            "page_context image idx=%s caption=%s chars=%s est_tokens=%s",
-            image.get("idx"),
-            image.get("caption") or "-",
-            image.get("chars") or 0,
-            image.get("est_tokens") or 0,
-        )
+        logger.debug("page_context image idx=%s chars=%s est_tokens=%s", image.get("idx"), image.get("chars") or 0, image.get("est_tokens") or 0)
     logger.debug(
         "page_context ingest_total user_question_tokens=%s snapshot_tokens=%s "
         "image_est_tokens=%s skill_prompt_tokens=%s history_messages=%s history_tokens=%s "
@@ -803,12 +543,12 @@ def page_context_budget_error(ingest_report: dict | None) -> str | None:
     return None
 
 
-def inject_page_context(user_message, page_context, mode: str = "inline"):
+def inject_page_context(user_message, page_context, mode: str = "inline", *, conversation_id: int | None = None):
     """把当轮 page_context 拼进当前用户消息；不写入会话历史。mode 仅实现 inline。"""
     if not page_context:
         return user_message
     if mode != "inline":
-        logger.warning("page_context inject mode=%s not implemented, skip", mode)
+        logger.warning("page_context inject skipped reason=unsupported_mode")
         return user_message
     try:
         snapshot = _sanitize_page_context(page_context)
@@ -817,10 +557,7 @@ def inject_page_context(user_message, page_context, mode: str = "inline"):
         text, existing_images = _split_user_content(user_message)
         snapshot = _focus_page_context(text, snapshot)
         page_images = [{"type": "image_url", "image_url": item["dataUrl"]} for item in snapshot.get("images") or []]
-        captions = [item.get("caption") for item in snapshot.get("images") or [] if item.get("caption")]
         block = _render_page_context_block(snapshot, text)
-        if captions:
-            block = block + "\n图表说明:\n" + "\n".join(f"- {caption}" for caption in captions)
         focused = [str(title) for title in (snapshot.get("_focused_titles") or []) if title]
         credential = bool(snapshot.get("_credential_refused"))
         constraint = _page_context_guide(focused, text, credential=credential) if (focused or credential) else ""
@@ -829,8 +566,13 @@ def inject_page_context(user_message, page_context, mode: str = "inline"):
         if not page_images and not existing_images:
             return merged_text
         return [*existing_images, *page_images, {"type": "message", "message": merged_text}]
-    except Exception:
-        logger.exception("inject_page_context failed, continue without page context")
+    except Exception as error:
+        logger.error(
+            "event=page_context_skipped conversation_id=%s failed_stage=inject error_type=%s",
+            conversation_id,
+            type(error).__name__,
+            exc_info=safe_exception_info(error),
+        )
         return user_message
 
 
@@ -1040,11 +782,24 @@ def _owned_skill_conversation(*, session_id: str, external_user_id: str) -> Skil
     return conv
 
 
+def _history_events(content: str) -> list | None:
+    if not content.lstrip().startswith("["):
+        return None
+    try:
+        events = json.loads(content)
+    except json.JSONDecodeError:
+        return None
+    return events if isinstance(events, list) else None
+
+
+def _text_events(events):
+    return (event for event in events if isinstance(event, dict) and event.get("type") == "TEXT_MESSAGE_CONTENT")
+
+
 def _locate_joined_offset(bounds: list[int], offset: int) -> tuple[int, int]:
-    for index in range(len(bounds) - 1, -1, -1):
-        if offset >= bounds[index]:
-            return index, offset - bounds[index]
-    return 0, 0
+    # 多个空分片可能共享起点。边界归右侧最后一个分片，末尾的总长不是分片起点。
+    index = bisect_right(bounds, offset, hi=len(bounds) - 1) - 1
+    return index, offset - bounds[index]
 
 
 def refresh_history_message_media(content: str) -> str:
@@ -1056,37 +811,18 @@ def refresh_history_message_media(content: str) -> str:
     text = content or ""
     if "wiki_mgmt/media" not in text:
         return text
-    if not text.lstrip().startswith("["):
-        return resign_stored_media_urls(text)
-    try:
-        events = json.loads(text)
-    except json.JSONDecodeError:
-        return resign_stored_media_urls(text)
-    if not isinstance(events, list):
+    events = _history_events(text)
+    if events is None:
         return resign_stored_media_urls(text)
 
-    pieces: list[str] = []
-    owners: list[int] = []
-    for index, event in enumerate(events):
-        if not isinstance(event, dict) or event.get("type") != "TEXT_MESSAGE_CONTENT":
-            continue
-        pieces.append(str(event.get("delta") or ""))
-        owners.append(index)
-    if not pieces:
-        return text
-
-    joined = "".join(pieces)
-    matches = list(_STORED_MEDIA_PROXY_URL_RE.finditer(joined))
+    owners = list(_text_events(events))
+    pieces = [str(event.get("delta") or "") for event in owners]
+    matches = list(_STORED_MEDIA_PROXY_URL_RE.finditer("".join(pieces)))
     if not matches:
         return text
 
-    bounds: list[int] = []
-    cursor = 0
-    for piece in pieces:
-        bounds.append(cursor)
-        cursor += len(piece)
-
-    mutable = list(pieces)
+    # 从后往前更新，不会移动前面尚待处理的偏移量。
+    bounds = list(accumulate(map(len, pieces), initial=0))
     changed = False
     for match in reversed(matches):
         locator = locator_from_stored_media_url(match.group(0))
@@ -1095,20 +831,21 @@ def refresh_history_message_media(content: str) -> str:
         fresh = history_media_proxy_url(locator)
         start_index, start_offset = _locate_joined_offset(bounds, match.start())
         end_index, end_offset = _locate_joined_offset(bounds, match.end())
+        prefix = pieces[start_index][:start_offset]
+        suffix = pieces[end_index][end_offset:]
         if start_index == end_index:
-            current = mutable[start_index]
-            mutable[start_index] = current[:start_offset] + fresh + current[end_offset:]
+            pieces[start_index] = prefix + fresh + suffix
         else:
-            mutable[start_index] = mutable[start_index][:start_offset] + fresh
+            pieces[start_index] = prefix + fresh
             for middle in range(start_index + 1, end_index):
-                mutable[middle] = ""
-            mutable[end_index] = mutable[end_index][end_offset:]
+                pieces[middle] = ""
+            pieces[end_index] = suffix
         changed = True
     if not changed:
         return text
 
-    for piece, event_index in zip(mutable, owners):
-        events[event_index]["delta"] = piece
+    for event, piece in zip(owners, pieces):
+        event["delta"] = piece
     return json.dumps(events, ensure_ascii=False)
 
 
@@ -1133,11 +870,8 @@ def _history_job_receipts(rows: list[SkillConversationMessage]) -> tuple[dict[in
                 if type(task_id) is int and output and output.get("task_id") == task_id:
                     notes[task_id] = (row.id, output)
         if _JOB_RECEIPT_REFERENCE in content:
-            try:
-                events = json.loads(content)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(events, list):
+            events = _history_events(content)
+            if events is not None:
                 references[row.id] = events
 
     rendered: dict[int, str] = {}
@@ -1467,28 +1201,20 @@ def _generated_attachment_filename(content: Any) -> str:
 
 def _generated_attachment_note(events: list) -> str:
     """本轮成功生成的文件名。下一轮只有可见正文，没有工具结果就无法再出一版。"""
-    names_by_call: dict[str, str] = {}
-    ordered: list[str] = []
+    attachment_calls: set[str] = set()
+    filenames: dict[str, None] = {}
     for event in events:
         if not isinstance(event, dict):
             continue
         if event.get("type") == "TOOL_CALL_START" and event.get("toolCallName") == "generate_attachment_file":
+            attachment_calls.add(str(event.get("toolCallId") or ""))
+        elif event.get("type") == "TOOL_CALL_RESULT":
             call_id = str(event.get("toolCallId") or "")
-            if call_id:
-                names_by_call[call_id] = ""
-            continue
-        if event.get("type") != "TOOL_CALL_RESULT":
-            continue
-        call_id = str(event.get("toolCallId") or "")
-        if call_id and call_id not in names_by_call:
-            continue
-        filename = _generated_attachment_filename(event.get("content") or "")
-        if not filename or filename in ordered:
-            continue
-        ordered.append(filename)
-    if not ordered:
-        return ""
-    return "已生成文件：" + "、".join(ordered)
+            if call_id and call_id not in attachment_calls:
+                continue
+            if filename := _generated_attachment_filename(event.get("content") or ""):
+                filenames[filename] = None
+    return "已生成文件：" + "、".join(filenames) if filenames else ""
 
 
 def visible_assistant_text(content: str, *, instructions: list[str] | None = None) -> str:
@@ -1496,14 +1222,8 @@ def visible_assistant_text(content: str, *, instructions: list[str] | None = Non
     content = model_visible_text(content)
     if not content:
         return ""
-    stripped = content.strip()
-    if not stripped.startswith("["):
-        return content
-    try:
-        events = json.loads(stripped)
-    except json.JSONDecodeError:
-        return content
-    if not (isinstance(events, list) and events and isinstance(events[0], dict) and events[0].get("type")):
+    events = _history_events(content.strip())
+    if not events or not isinstance(events[0], dict) or not events[0].get("type"):
         return content
     parts = []
     inline_activity = False
@@ -1542,7 +1262,7 @@ def visible_assistant_text(content: str, *, instructions: list[str] | None = Non
     text = "".join(parts).strip()
     note = _generated_attachment_note(events)
     if note and note.split("：", 1)[-1] not in text:
-        text = f"{text}\n{note}".strip() if text else note
+        return f"{text}\n{note}".strip()
     return text
 
 
@@ -1637,10 +1357,7 @@ def history_before_last_user_message(conversation: SkillConversation, window: in
             last_index = index
     if last_index is None:
         return "", []
-    try:
-        size = int(window)
-    except (TypeError, ValueError):
-        size = 10
+    size = int_or_default(window, 10)
     prior = items[:last_index]
     if size > 0:
         prior = prior[-(size * 2) :]
@@ -1655,10 +1372,7 @@ def history_before_last_user_message(conversation: SkillConversation, window: in
 
 def truncate_chat_history(history: list[dict], window_size: int) -> list[dict]:
     """只保留最近 window_size 条，超出的不进入后续对话服务。"""
-    try:
-        window = int(window_size)
-    except (TypeError, ValueError):
-        window = 10
+    window = int_or_default(window_size, 10)
     if window <= 0:
         return []
     return list(history[-window:])
@@ -1786,19 +1500,12 @@ def _turn_material(user_message, attachment_ids, distribute_file_ids, external_u
 
 
 def _remember_dashboard_canvas(params: dict, page_context) -> None:
-    from apps.operation_analysis.services.dashboard_proposal_service import (
-        dashboard_canvas_targets,
-        edit_state_too_long_from_page_context,
-        editing_dashboard_id_from_page_context,
-    )
-
-    canvas = dashboard_canvas_targets(page_context)
-    if canvas:
-        params["dashboard_canvas"] = canvas
-    dashboard_id = editing_dashboard_id_from_page_context(page_context)
-    if dashboard_id:
+    canvas = DashboardCanvas(page_context)
+    if targets := canvas.targets:
+        params["dashboard_canvas"] = targets
+    if dashboard_id := canvas.dashboard_id:
         params["editing_dashboard_id"] = dashboard_id
-    if edit_state_too_long_from_page_context(page_context):
+    if canvas.too_long:
         params["edit_state_too_long"] = True
 
 
@@ -1913,7 +1620,7 @@ def stream_skill_channel_chat(
     )
     focused_titles = _focused_titles_from_page_context(persist_text, page_context)
     params["chat_history"] = _history_for_focused_charts(params["chat_history"], focused_titles)
-    params["user_message"] = inject_page_context(injected_message, page_context, mode="inline")
+    params["user_message"] = inject_page_context(injected_message, page_context, conversation_id=conversation.pk)
     _remember_dashboard_canvas(params, page_context)
     _remember_screen_canvas(params, page_context)
     report_context = page_context
@@ -1936,9 +1643,9 @@ def stream_skill_channel_chat(
         budget_error = page_context_budget_error(ingest_report)
         if budget_error:
             logger.info(
-                "page_context rejected: error=%s title=%s estimated_tokens=%s snapshot_tokens=%s history_messages=%s",
+                "page_context rejected: error=%s conversation_id=%s estimated_tokens=%s snapshot_tokens=%s history_messages=%s",
                 budget_error,
-                ingest_report.get("title") or "-",
+                conversation.pk,
                 ingest_report.get("estimated_input_tokens") or 0,
                 ingest_report.get("snapshot_tokens") or 0,
                 ingest_report.get("history_messages") or 0,

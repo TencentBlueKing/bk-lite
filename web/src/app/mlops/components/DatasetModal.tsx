@@ -1,4 +1,5 @@
 "use client";
+import { required } from '@/utils/formRules';
 import OperateModal from '@/components/operate-modal';
 import { Form, Input, Button, FormInstance, message } from 'antd';
 import { useState, useImperativeHandle, useEffect, useRef, forwardRef } from 'react';
@@ -107,25 +108,13 @@ const DatasetModal = forwardRef<ModalRef, DatasetModalProps>(({ onSuccess, activ
         ]}
       >
         <Form ref={formRef} layout="vertical">
-          <Form.Item
-            name='name'
-            label={t('common.name')}
-            rules={[{ required: true, message: t('common.inputMsg') }]}
-          >
+          <Form.Item name='name' label={t('common.name')} rules={required(t('common.inputMsg'))}>
             <Input placeholder={t('common.inputMsg')} />
           </Form.Item>
-          <Form.Item
-            name='description'
-            label={t(`datasets.description`)}
-            rules={[{ required: true, message: t('common.inputMsg') }]}
-          >
+          <Form.Item name='description' label={t(`datasets.description`)} rules={required(t('common.inputMsg'))}>
             <Input.TextArea placeholder={t('common.inputMsg')} />
           </Form.Item>
-          <Form.Item
-            name='team'
-            label={t('mlops-common.organizations')}
-            rules={[{ required: true, message: t('common.selectMsg') }]}
-          >
+          <Form.Item name='team' label={t('mlops-common.organizations')} rules={required(t('common.selectMsg'))}>
             <GroupTreeSelect multiple={true} mode='ownership' placeholder={t('common.selectMsg')} />
           </Form.Item>
         </Form>
