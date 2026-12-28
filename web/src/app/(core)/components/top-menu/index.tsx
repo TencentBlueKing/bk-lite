@@ -292,7 +292,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
                 {currentApp ? (
                   <>
                     <Icon type={currentApp.icon || currentApp.name} className="h-4 w-4 shrink-0" />
-                    <span className="min-w-0 truncate text-sm text-[var(--color-text-2)]">
+                    <span className="min-w-0 truncate text-[13.5px] text-[var(--color-text-2)]">
                       {currentAppName}
                     </span>
                   </>
@@ -310,7 +310,7 @@ const TopMenu: React.FC<TopMenuProps> = ({ hideMainMenu, hideBrand }) => {
             <AppTopNav apps={apps} pathname={pathname} menus={menuItems} />
           ) : !hideMainMenu ? (
           <div
-            className="z-10 flex items-center justify-self-center space-x-4 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+            className="z-10 flex items-center justify-self-center space-x-3 overflow-x-auto [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
             style={{ whiteSpace: 'nowrap' }}
           >
             {menuItems
