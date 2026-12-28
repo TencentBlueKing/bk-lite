@@ -62,6 +62,8 @@
 # ---- 状态归一：电源 1→1(正常),其余→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

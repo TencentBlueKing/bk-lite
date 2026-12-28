@@ -84,7 +84,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["positron"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 温度：先丢哨兵，再 ÷10 并四舍五入到 0.1 ℃；超出 -40..125 丢弃整行。----
 [[processors.starlark]]
     namepass = ["device_temperature"]
@@ -108,7 +108,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["positron"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 风扇转速：0 RPM 保留；小于 0 或大于 30000 以及哨兵丢弃整行。----
 [[processors.starlark]]
     namepass = ["device_fan"]
@@ -125,7 +125,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["positron"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 电源：active(0)/standby(1)/notPresent(2 空槽) → 1（正常）；其余丢弃，不臆造故障值。保留 index，避免两路电源互相覆盖。----
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -141,4 +141,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["positron"]
+        instance_id = ["{{ instance_id }}"]

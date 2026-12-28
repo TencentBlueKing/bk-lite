@@ -67,7 +67,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ubiquiti_airfiber"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- classic 射频温度：每行拆成 device_radio_temperature_celsius（chain=0 / 1），整数且在 -50~150 内才输出。----
 [[processors.starlark]]
@@ -88,4 +88,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["ubiquiti_airfiber"]
+        instance_id = ["{{ instance_id }}"]

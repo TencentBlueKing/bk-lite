@@ -117,12 +117,12 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["meinberg"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["snmp"]
     [processors.enum.tagpass]
-        brand = ["meinberg"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "network_service_meinberg_ntp_state"
         dest = "network_service_meinberg_ntp_state"

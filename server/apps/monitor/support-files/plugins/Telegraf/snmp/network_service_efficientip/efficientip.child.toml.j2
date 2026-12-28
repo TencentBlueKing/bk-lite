@@ -121,6 +121,8 @@
 # ---- 状态归一：1=running/ok → 1(正常)，其余含未知码 default=2(异常)。----
 [[processors.enum]]
     namepass = [
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
         "device_psu",
         "network_service_dns_service",
         "network_service_dhcp_service"

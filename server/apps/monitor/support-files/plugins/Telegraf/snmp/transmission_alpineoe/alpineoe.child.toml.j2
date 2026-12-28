@@ -154,7 +154,7 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["alpineoe"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源状态归一（未知丢弃）；电压 OCTET 解析浮点，无法解析或 ≤0 丢弃。helper 不落库。----
 [[processors.starlark]]
@@ -256,7 +256,7 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["alpineoe"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 槽位/EDFA 温度：OCTET 解析为 ℃，空串/无法解析/−40..125 外丢弃。----
 [[processors.starlark]]
@@ -315,4 +315,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["alpineoe"]
+        instance_id = ["{{ instance_id }}"]

@@ -97,7 +97,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["enterasys"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_memory"]
@@ -121,4 +121,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["enterasys"]
+        instance_id = ["{{ instance_id }}"]

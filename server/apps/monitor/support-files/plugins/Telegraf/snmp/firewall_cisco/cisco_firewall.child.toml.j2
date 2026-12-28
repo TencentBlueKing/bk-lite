@@ -76,6 +76,8 @@
 
 [[processors.starlark]]
     namepass = ["device_memory"]
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     name = metric.tags.get("name") or ""
@@ -86,6 +88,8 @@ def apply(metric):
 
 [[processors.starlark]]
     namepass = ["firewall"]
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     idx = metric.tags.get("index") or ""

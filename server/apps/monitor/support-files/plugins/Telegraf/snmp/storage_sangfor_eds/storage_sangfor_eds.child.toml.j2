@@ -254,7 +254,7 @@
 [[processors.starlark]]
     namepass = ["sangfor_eds_block_pool", "sangfor_eds_capacity_pool", "sangfor_eds_disk", "sangfor_eds_lun", "sangfor_eds_host"]
     [processors.starlark.tagpass]
-        config_type = ["storage_sangfor_eds"]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def in_list(value, items):
     for item in items:

@@ -51,6 +51,8 @@
 # ---- 电源状态归一：0=ok→1(正常)，1=fail→2(异常)，未知码 default=2。共享盘 1=正常,>1=异常。----
 [[processors.enum]]
     namepass = ["snmp"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "device_psu_state"
         dest = "device_psu_state"

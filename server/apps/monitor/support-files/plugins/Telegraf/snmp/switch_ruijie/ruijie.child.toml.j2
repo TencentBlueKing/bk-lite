@@ -140,6 +140,8 @@
 # ---- 风扇状态归一：1=noexist(缺位)/3=existreadypower(就绪)/4=normal→1(正常)，2=existnopower/5=powerbutabnormal→2(异常)，6=unknow→3(未知)。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -151,6 +153,8 @@
 # ---- 电源状态归一：同枚举码，1/3/4→1(正常)，2/5→2(异常)，6=unknow→3(未知)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

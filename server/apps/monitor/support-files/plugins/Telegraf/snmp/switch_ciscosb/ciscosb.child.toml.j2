@@ -84,13 +84,13 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ciscosb"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇/电源状态归一：1 normal / 5 notPresent(缺位) → 1(正常)，其余(2 warning / 3 critical / 4 shutdown / 6 notFunctioning) → 2(异常)。----
 [[processors.enum]]
     namepass = ["device_fan", "device_psu"]
     [processors.enum.tagpass]
-        brand = ["ciscosb"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

@@ -124,7 +124,7 @@
 # ---- 无私有内存 Gauge，不发明 Mem OID。不采集 bandwidth/datastore。接口仍只走 IF-MIB。----
 [[processors.enum]]
     [processors.enum.tagpass]
-        brand = ["riverbed"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "device_health_state"
         dest = "device_health_state"
@@ -165,4 +165,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["riverbed"]
+        instance_id = ["{{ instance_id }}"]

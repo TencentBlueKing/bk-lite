@@ -114,6 +114,8 @@
 
 [[processors.starlark]]
     namepass = ["device_memory"]
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     descr = metric.tags.get("descr", "").lower().strip()

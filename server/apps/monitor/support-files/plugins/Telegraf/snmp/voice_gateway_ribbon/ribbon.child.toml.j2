@@ -102,6 +102,8 @@
 # present=true and fault=true or unknown → 2 fault.
 [[processors.starlark]]
     namepass = ["device_psu"]
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     present = metric.fields.get("present")
@@ -122,6 +124,8 @@ def apply(metric):
 # Fan speed is a DisplayString RPM reading; keep the leading integer.
 [[processors.starlark]]
     namepass = ["device_fan"]
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     raw = metric.fields.get("speed")
@@ -145,6 +149,8 @@ def apply(metric):
 # Disk status: online(1) → 1 healthy; missing/failed/unknown/other → 2 fault.
 [[processors.enum]]
     namepass = ["device_disk"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

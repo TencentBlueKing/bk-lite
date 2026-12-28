@@ -117,7 +117,7 @@
         [processors.enum.mapping.value_mappings]
             "1" = 1
     [processors.enum.tagpass]
-        brand = ["arris"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["device_disk"]
@@ -127,7 +127,7 @@
         [processors.enum.mapping.value_mappings]
             "1" = 1
     [processors.enum.tagpass]
-        brand = ["arris"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["device_psu"]
@@ -137,7 +137,7 @@
         [processors.enum.mapping.value_mappings]
             "1" = 1
     [processors.enum.tagpass]
-        brand = ["arris"]
+        instance_id = ["{{ instance_id }}"]
 
 # CPU: idle % -> usage = 100 - idle; rows without idle are dropped.
 [[processors.starlark]]
@@ -155,7 +155,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["arris"]
+        instance_id = ["{{ instance_id }}"]
 
 # Heap memory: used = total - free; usage = used / total * 100; rows with total 0 are dropped.
 [[processors.starlark]]
@@ -178,4 +178,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["arris"]
+        instance_id = ["{{ instance_id }}"]

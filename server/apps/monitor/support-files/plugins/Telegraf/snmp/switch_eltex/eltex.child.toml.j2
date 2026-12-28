@@ -110,13 +110,13 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["eltex"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇状态归一：1=OK / 5=Missing(缺位)→1(正常)，其余→2(异常)。共享盘 device_fan_state 约定 1=正常,>1=异常。----
 [[processors.enum]]
     namepass = ["device_fan"]
     [processors.enum.tagpass]
-        brand = ["eltex"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -127,7 +127,7 @@ def apply(metric):
 [[processors.enum]]
     namepass = ["device_psu"]
     [processors.enum.tagpass]
-        brand = ["eltex"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

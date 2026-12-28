@@ -118,7 +118,7 @@
 [[processors.enum]]
     namepass = ["pdu_tower"]
     [processors.enum.tagpass]
-        brand = ["servertech"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         dest = "state"

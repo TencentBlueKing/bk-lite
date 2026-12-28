@@ -104,7 +104,7 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["aruba_instant"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- AP 状态归一：up(1)→1(正常)，down(2) 及其余→2(异常)。----
 [[processors.enum]]
@@ -115,4 +115,4 @@ def apply(metric):
         [processors.enum.mapping.value_mappings]
             "1" = 1
     [processors.enum.tagpass]
-        brand = ["aruba_instant"]
+        instance_id = ["{{ instance_id }}"]
