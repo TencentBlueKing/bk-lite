@@ -126,8 +126,12 @@ class IPDiscoveryScanner:
 
     async def _icmp_probe(self, ip: str, timeout: float) -> bool:
         from icmplib import async_ping
+        from icmplib.exceptions import SocketPermissionError
 
-        host = await async_ping(ip, count=1, timeout=timeout, privileged=True)
+        try:
+            host = await async_ping(ip, count=1, timeout=timeout, privileged=False)
+        except (SocketPermissionError, PermissionError):
+            host = await async_ping(ip, count=1, timeout=timeout, privileged=True)
         return bool(host.is_alive)
 
     async def _read_mac(self, ip: str) -> str:
