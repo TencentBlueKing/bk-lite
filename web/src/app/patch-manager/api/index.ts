@@ -304,6 +304,24 @@ const usePatchManagerApi = () => {
     ): Promise<BaselineComplianceDetailsResponse> =>
       get(`${BASE}/baseline/${id}/compliance_matrix_details/`, { params, ...config }),
 
+    confirmPatchDecision: async (
+      id: number,
+      data: {
+        binding_id?: number;
+        requirement_id?: number;
+        decision: 'install' | 'skip';
+        items?: Array<{ binding_id: number; requirement_id: number }>;
+      },
+    ): Promise<{
+      decision: string;
+      display_status?: string;
+      compliance_status?: string;
+      catalog_url?: string;
+      succeeded?: number;
+      failed?: number;
+    }> =>
+      post(`${BASE}/baseline/${id}/confirm_patch_decision/`, data),
+
     // ── 治理任务 ──
     // ── 治理任务 ──────────────────────────────────────────────────────────────────
     getGovernanceTaskList: async (

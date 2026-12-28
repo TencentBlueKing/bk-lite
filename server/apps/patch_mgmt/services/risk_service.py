@@ -11,12 +11,12 @@ from typing import Any, Iterable
 
 from django.db.models import Q
 
-from apps.core.logger import patch_mgmt_logger as logger
 from apps.core.utils.projection import pick_attrs
 from apps.patch_mgmt.constants import (
     ComplianceStatus,
     GovernanceTaskStatus,
     GovernanceTaskType,
+    PatchInstallDecision,
     RemediationStatus,
     RequirementAssessmentStatus,
     RiskCompliance,
@@ -30,6 +30,7 @@ from apps.patch_mgmt.models import (
     Patch,
     PatchTarget,
 )
+from apps.patch_mgmt.services.requirement_decision import DISPLAY_DECLINED, load_current_decisions, overlay_risk_compliance, windows_package_present
 
 
 @dataclass
@@ -59,17 +60,39 @@ class RiskItem:
     evaluated_at: Any = None
     can_remediate: bool = False
     can_reboot: bool = False
+    requires_manual_package: bool = False
+    has_manual_package: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
             **pick_attrs(
-                self, "host_id", "host_name", "host_ip", "patch_id", "patch_title", "patch_severity", "baseline_id", "baseline_name",
-                "compliance", "remediation", "in_other_task", "condition", "os_type", "kb_number", "pkg_name", "pkg_version",
-                "version", "arch", "deps", "install_impact",
+                self,
+                "host_id",
+                "host_name",
+                "host_ip",
+                "patch_id",
+                "patch_title",
+                "patch_severity",
+                "baseline_id",
+                "baseline_name",
+                "compliance",
+                "remediation",
+                "in_other_task",
+                "condition",
+                "os_type",
+                "kb_number",
+                "pkg_name",
+                "pkg_version",
+                "version",
+                "arch",
+                "deps",
+                "install_impact",
             ),
             "evaluated_at": self.evaluated_at.isoformat() if self.evaluated_at else None,
             "can_remediate": self.can_remediate,
             "can_reboot": self.can_reboot,
+            "requires_manual_package": self.requires_manual_package,
+            "has_manual_package": self.has_manual_package,
         }
 
 
@@ -134,10 +157,7 @@ def _task_contains_pair(task: GovernanceTask, target_id: int, patch_id: int) -> 
     """
     snapshot = task.risk_snapshot or []
     if snapshot:
-        return any(
-            item.get("host_id") == target_id and item.get("patch_id") == patch_id
-            for item in snapshot
-        )
+        return any(item.get("host_id") == target_id and item.get("patch_id") == patch_id for item in snapshot)
     return target_id in (task.target_list or []) and patch_id in (task.patch_list or [])
 
 
@@ -146,9 +166,7 @@ def _latest_task_for_pair(tasks, target_id: int, patch_id: int):
         (
             task
             for task in tasks
-            if target_id in (task.target_list or [])
-            and patch_id in (task.patch_list or [])
-            and _task_contains_pair(task, target_id, patch_id)
+            if target_id in (task.target_list or []) and patch_id in (task.patch_list or []) and _task_contains_pair(task, target_id, patch_id)
         ),
         None,
     )
@@ -179,11 +197,7 @@ class _RemediationIndex:
 
     def latest(self, target_id: int, patch_id: int, task_type: str, statuses: tuple[str, ...]):
         return _latest_task_for_pair(
-            (
-                task
-                for task in self._tasks
-                if task.task_type == task_type and task.status in statuses
-            ),
+            (task for task in self._tasks if task.task_type == task_type and task.status in statuses),
             target_id,
             patch_id,
         )
@@ -286,11 +300,7 @@ def _compute_remediation(
                 return RemediationStatus.FAILED
             elif install_host.stage == "completed":
                 # 安装+验证已完成，快照仍未满足 -> 安装可能未生效
-                return (
-                    RemediationStatus.FIXED
-                    if compliance == RiskCompliance.SATISFIED
-                    else RemediationStatus.FAILED
-                )
+                return RemediationStatus.FIXED if compliance == RiskCompliance.SATISFIED else RemediationStatus.FAILED
     if compliance == RiskCompliance.SATISFIED:
         return RemediationStatus.FIXED
     return RemediationStatus.UNPLANNED
@@ -320,9 +330,7 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
     # 预加载基线要求
     baseline_ids = [b.baseline_id for b in bindings]
     requirements = (
-        BaselineRequirement.objects.filter(baseline_id__in=baseline_ids)
-        .select_related("patch__windows_detail", "patch__linux_detail")
-        .all()
+        BaselineRequirement.objects.filter(baseline_id__in=baseline_ids).select_related("patch__windows_detail", "patch__linux_detail").all()
     )
     req_by_baseline: dict[int, list[BaselineRequirement]] = defaultdict(list)
     for req in requirements:
@@ -330,20 +338,15 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
 
     # 预加载最新合规快照
     binding_ids = [b.id for b in bindings]
-    snapshots = {
-        (s.binding_id, s.requirement_id): s
-        for s in HostComplianceSnapshot.objects.filter(binding_id__in=binding_ids)
-    }
+    snapshots = {(s.binding_id, s.requirement_id): s for s in HostComplianceSnapshot.objects.filter(binding_id__in=binding_ids)}
+    decisions = load_current_decisions(binding_ids)
 
     # 预加载依赖/替代补丁标题，用于展示连带升级信息
     related_patch_ids: set[int] = set()
     for req in requirements:
         related_patch_ids.update(req.patch.dependency_ids or [])
         related_patch_ids.update(req.patch.replacement_ids or [])
-    related_titles = {
-        p["id"]: p["title"]
-        for p in Patch.objects.filter(pk__in=related_patch_ids).values("id", "title")
-    }
+    related_titles = {p["id"]: p["title"] for p in Patch.objects.filter(pk__in=related_patch_ids).values("id", "title")}
 
     index = _load_remediation_index(scoped_ids)
 
@@ -354,12 +357,12 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
         reqs = req_by_baseline.get(baseline.id, [])
 
         # 只有当前有效评估结果才能生成风险；旧快照仅作为历史证据保留。
+        # 无法判定的主机仍可能已有确认结果，需要继续按要求投影。
         if binding.compliance_status in (
             ComplianceStatus.PENDING,
             ComplianceStatus.EVALUATING,
             ComplianceStatus.UNCONFIGURED,
             ComplianceStatus.FAILED,
-            ComplianceStatus.UNKNOWN,
             ComplianceStatus.NOT_APPLICABLE,
         ):
             continue
@@ -367,25 +370,27 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
         for req in reqs:
             patch = req.patch
             snapshot = snapshots.get((binding.id, req.id))
+            decision = decisions.get((binding.id, req.id))
 
             if snapshot:
-                # 有评估快照时优先按快照判断
-                if snapshot.status in (
-                    RequirementAssessmentStatus.UNKNOWN,
-                    RequirementAssessmentStatus.NOT_APPLICABLE,
-                ):
+                compliance = overlay_risk_compliance(snapshot, decision)
+                if compliance is None:
                     continue
-                compliance = RiskCompliance.SATISFIED if snapshot.satisfied else RiskCompliance.MISSING
             else:
+                if binding.compliance_status == ComplianceStatus.UNKNOWN:
+                    continue
                 compliance = _compute_compliance(has_binding=True)
 
-            remediation = _compute_remediation(
-                target.id,
-                patch.id,
-                compliance,
-                snapshot.evaluated_at if snapshot else None,
-                index=index,
-            )
+            if compliance == RiskCompliance.DECLINED:
+                remediation = DISPLAY_DECLINED
+            else:
+                remediation = _compute_remediation(
+                    target.id,
+                    patch.id,
+                    compliance,
+                    snapshot.evaluated_at if snapshot else None,
+                    index=index,
+                )
 
             # 跳过已满足+已修复的，不展示
             if compliance == RiskCompliance.SATISFIED and remediation == RemediationStatus.FIXED:
@@ -395,7 +400,15 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
             condition = req.condition
             if not condition:
                 if patch.os_type == "windows" and detail_fields["kb_number"]:
-                    condition = f"装 {detail_fields['kb_number']} 或有效替代 KB"
+                    evidence = snapshot.evidence if snapshot and isinstance(snapshot.evidence, dict) else {}
+                    replacements = [str(kb).strip().upper() for kb in (evidence.get("replacement_kbs") or []) if str(kb).strip()]
+                    superseded_by = str(evidence.get("superseded_by") or "").strip().upper()
+                    if superseded_by and superseded_by not in replacements:
+                        replacements.append(superseded_by)
+                    if replacements:
+                        condition = f"装 {detail_fields['kb_number']}，或安装替代 {'、'.join(replacements)}"
+                    else:
+                        condition = f"装 {detail_fields['kb_number']} 或有效替代 KB"
                 elif patch.os_type == "linux" and detail_fields["pkg_name"]:
                     condition = f"包版本 ≥ {detail_fields['pkg_version']}"
 
@@ -406,8 +419,11 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
             # 从快照 evidence 中提取安装影响信息
             install_impact = {}
             if snapshot and isinstance(snapshot.evidence, dict):
-                install_impact = snapshot.evidence.get('install_impact', {})
+                install_impact = snapshot.evidence.get("install_impact", {})
 
+            requires_manual_package = bool(
+                snapshot and snapshot.status == RequirementAssessmentStatus.UNKNOWN and decision and decision.decision == PatchInstallDecision.INSTALL
+            )
             risk_items.append(
                 RiskItem(
                     host_id=target.id,
@@ -418,6 +434,8 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
                     baseline_name=baseline.name,
                     compliance=compliance,
                     remediation=remediation,
+                    requires_manual_package=requires_manual_package,
+                    has_manual_package=windows_package_present(patch) if patch.os_type == "windows" else True,
                     condition=condition,
                     deps=deps,
                     install_impact=install_impact,
@@ -439,18 +457,20 @@ def aggregate_by_host(risk_items: list[RiskItem]) -> list[dict]:
     for host_id, items in by_host.items():
         first = items[0]
         dist = _compute_dist(items)
-        result.append({
-            "key": f"h-{host_id}",
-            "host": first.host_name,
-            "host_ip": first.host_ip,
-            "os_type": first.os_type,
-            "baseline": first.baseline_name,
-            "baseline_id": first.baseline_id,
-            "missing": sum(1 for i in items if i.compliance == RiskCompliance.MISSING),
-            "evaluated_at": _latest_evaluated_at(items),
-            "dist": dist,
-            "items": [i.to_dict() for i in items],
-        })
+        result.append(
+            {
+                "key": f"h-{host_id}",
+                "host": first.host_name,
+                "host_ip": first.host_ip,
+                "os_type": first.os_type,
+                "baseline": first.baseline_name,
+                "baseline_id": first.baseline_id,
+                "missing": sum(1 for i in items if i.compliance == RiskCompliance.MISSING),
+                "evaluated_at": _latest_evaluated_at(items),
+                "dist": dist,
+                "items": [i.to_dict() for i in items],
+            }
+        )
     return result
 
 
@@ -465,16 +485,18 @@ def aggregate_by_patch(risk_items: list[RiskItem]) -> list[dict]:
         first = items[0]
         dist = _compute_dist(items)
         patch_label = first.kb_number or first.pkg_name or first.patch_title
-        result.append({
-            "key": f"p-{patch_id}",
-            "patch": patch_label,
-            "sub": first.patch_title,
-            "sev": first.patch_severity,
-            "hosts": len(items),
-            "evaluated_at": _latest_evaluated_at(items),
-            "dist": dist,
-            "items": [i.to_dict() for i in items],
-        })
+        result.append(
+            {
+                "key": f"p-{patch_id}",
+                "patch": patch_label,
+                "sub": first.patch_title,
+                "sev": first.patch_severity,
+                "hosts": len(items),
+                "evaluated_at": _latest_evaluated_at(items),
+                "dist": dist,
+                "items": [i.to_dict() for i in items],
+            }
+        )
     return result
 
 
@@ -507,15 +529,17 @@ def aggregate_by_baseline(risk_items: list[RiskItem]) -> list[dict]:
     for baseline_id, items in by_baseline.items():
         first = items[0]
         dist = _compute_dist(items)
-        result.append({
-            "key": f"b-{baseline_id}",
-            "baseline": first.baseline_name,
-            "baseline_id": baseline_id,
-            "apply": _build_apply_label(items),
-            "evaluated_at": _latest_evaluated_at(items),
-            "dist": dist,
-            "items": [i.to_dict() for i in items],
-        })
+        result.append(
+            {
+                "key": f"b-{baseline_id}",
+                "baseline": first.baseline_name,
+                "baseline_id": baseline_id,
+                "apply": _build_apply_label(items),
+                "evaluated_at": _latest_evaluated_at(items),
+                "dist": dist,
+                "items": [i.to_dict() for i in items],
+            }
+        )
     return result
 
 
@@ -527,9 +551,16 @@ def _latest_evaluated_at(items: list[RiskItem]) -> str | None:
 def _compute_dist(items: list[RiskItem]) -> list[dict]:
     """计算治理状态分布"""
     supported_statuses = {
-        RemediationStatus.UNPLANNED, RemediationStatus.SCHEDULED,
-        RemediationStatus.REMEDIATING, "installing", "rebooting", "verifying",
-        RemediationStatus.PENDING_REBOOT, RemediationStatus.FAILED, RemediationStatus.FIXED,
+        RemediationStatus.UNPLANNED,
+        RemediationStatus.SCHEDULED,
+        RemediationStatus.REMEDIATING,
+        "installing",
+        "rebooting",
+        "verifying",
+        RemediationStatus.PENDING_REBOOT,
+        RemediationStatus.FAILED,
+        RemediationStatus.FIXED,
+        RemediationStatus.DECLINED,
     }
     counts: dict[str, int] = defaultdict(int)
     for item in items:
@@ -539,9 +570,17 @@ def _compute_dist(items: list[RiskItem]) -> list[dict]:
             counts[item.remediation if item.remediation in supported_statuses else RemediationStatus.UNPLANNED] += 1
 
     color_map = {
-        "unplanned": "warning", "scheduled": "processing", "remediating": "purple",
-        "installing": "processing", "rebooting": "processing", "verifying": "processing",
-        "pending_reboot": "default", "failed": "error", "fixed": "success", "invalidated": "default",
+        "unplanned": "warning",
+        "scheduled": "processing",
+        "remediating": "purple",
+        "installing": "processing",
+        "rebooting": "processing",
+        "verifying": "processing",
+        "pending_reboot": "default",
+        "failed": "error",
+        "fixed": "success",
+        "invalidated": "default",
+        "declined": "default",
     }
     return [{"status": status_code, "count": count, "color": color_map.get(status_code, "default")} for status_code, count in counts.items()]
 
@@ -573,9 +612,7 @@ def compute_host_compliance_status(target: PatchTarget, projected=_PROJECTED_UNS
         return ComplianceStatus.UNCONFIGURED
 
     if projected is _PROJECTED_UNSET:
-        from apps.patch_mgmt.services.governance_convergence import (
-            project_target_assessment_status,
-        )
+        from apps.patch_mgmt.services.governance_convergence import project_target_assessment_status
 
         projected = project_target_assessment_status(target.id)
     if projected == "failed":
@@ -656,25 +693,29 @@ def filter_risk_items(items: list[RiskItem], query_params) -> list[RiskItem]:
             if host_name not in (item.host_name or "").lower():
                 return False
         if patch_name:
-            hay = " ".join([
-                item.patch_title or "",
-                item.kb_number or "",
-                item.pkg_name or "",
-            ]).lower()
+            hay = " ".join(
+                [
+                    item.patch_title or "",
+                    item.kb_number or "",
+                    item.pkg_name or "",
+                ]
+            ).lower()
             if patch_name not in hay:
                 return False
         if baseline_name:
             if baseline_name not in (item.baseline_name or "").lower():
                 return False
         if search:
-            hay = " ".join([
-                item.host_name or "",
-                item.host_ip or "",
-                item.patch_title or "",
-                item.kb_number or "",
-                item.pkg_name or "",
-                item.baseline_name or "",
-            ]).lower()
+            hay = " ".join(
+                [
+                    item.host_name or "",
+                    item.host_ip or "",
+                    item.patch_title or "",
+                    item.kb_number or "",
+                    item.pkg_name or "",
+                    item.baseline_name or "",
+                ]
+            ).lower()
             if search not in hay:
                 return False
         return True

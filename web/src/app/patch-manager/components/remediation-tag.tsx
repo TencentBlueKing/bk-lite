@@ -14,7 +14,8 @@ export type RemediationStatus =
   | 'pending_reboot'
   | 'failed'
   | 'fixed'
-  | 'invalidated';
+  | 'invalidated'
+  | 'declined';
 
 const REMEDIATION_COLOR: Record<RemediationStatus, string> = {
   unplanned: 'warning',
@@ -27,6 +28,7 @@ const REMEDIATION_COLOR: Record<RemediationStatus, string> = {
   failed: 'error',
   fixed: 'success',
   invalidated: 'default',
+  declined: 'default',
 };
 
 function isRemediationStatus(value: string | undefined): value is RemediationStatus {

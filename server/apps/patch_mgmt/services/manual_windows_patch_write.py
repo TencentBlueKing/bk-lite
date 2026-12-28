@@ -13,6 +13,7 @@ from apps.patch_mgmt.serializers.patch import PatchListSerializer
 from apps.patch_mgmt.services.windows_package import (
     WindowsPackageError,
     WindowsPackageStorageError,
+    attach_missing_windows_package,
     prepare_windows_package,
     replace_failed_windows_package,
     store_windows_package,
@@ -117,24 +118,33 @@ def update_manual_windows_patch(
     )
 
     prepared = None
-    if patch.pkg_status == PackageStatus.DOWNLOAD_FAILED:
-        if uploaded_file is None:
-            raise PatchBusinessError(
-                "retry_patch_file",
-                "The previous upload failed; select an MSU or CAB patch package again",
-                field="file",
-            )
-        prepared = _prepare_file(uploaded_file)
-    elif uploaded_file is not None:
+    try:
+        has_package_file = bool(patch.windows_detail.package_file)
+    except Exception:
+        has_package_file = False
+    needs_package = patch.pkg_status == PackageStatus.DOWNLOAD_FAILED or not has_package_file
+    if patch.pkg_status == PackageStatus.DOWNLOAD_FAILED and uploaded_file is None:
+        raise PatchBusinessError(
+            "retry_patch_file",
+            "The previous upload failed; select an MSU or CAB patch package again",
+            field="file",
+        )
+    if uploaded_file is not None and not needs_package:
         raise PatchBusinessError(
             "replace_failed_only",
             "Only patches with a failed upload may replace the file",
             field="file",
         )
+    if uploaded_file is not None:
+        prepared = _prepare_file(uploaded_file)
 
     patch = serializer.save()
+    from apps.patch_mgmt.services.requirement_decision import invalidate_decisions_for_patch
+
+    invalidate_decisions_for_patch(patch.id)
     if uploaded_file is None:
         _record_update_ids(patch)
         return patch
 
-    return _store_prepared_package(replace_failed_windows_package, patch, uploaded_file, prepared, declared_dotnet_version)
+    save = replace_failed_windows_package if patch.pkg_status == PackageStatus.DOWNLOAD_FAILED else attach_missing_windows_package
+    return _store_prepared_package(save, patch, uploaded_file, prepared, declared_dotnet_version)

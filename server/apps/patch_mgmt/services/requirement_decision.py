@@ -1,0 +1,343 @@
+"""无法识别的带外补丁由用户确认是否安装。"""
+
+from __future__ import annotations
+
+import re
+from urllib.parse import quote
+
+from django.db import transaction
+
+from apps.core.models.maintainer_info import maintainer_kwargs
+from apps.patch_mgmt.constants import ComplianceStatus, GovernanceTaskStatus, PatchInstallDecision, RequirementAssessmentStatus, RiskCompliance
+from apps.patch_mgmt.exceptions import PatchBusinessError
+from apps.patch_mgmt.models import GovernanceTaskHost, HostBaselineBinding, HostComplianceSnapshot, HostPatchDecision
+from apps.patch_mgmt.utils.i18n import patch_message
+
+CATALOG_SEARCH = "https://www.catalog.update.microsoft.com/Search.aspx?q="
+SUPPORT_HELP = "https://support.microsoft.com/help/"
+DISPLAY_PENDING_CONFIRM = "pending_confirm"
+DISPLAY_DECLINED = "declined"
+_REASON_PATTERNS = (
+    (
+        re.compile(r"^Unable to confirm install, applicability, or replacement status for (?P<kb>KB\d+)$"),
+        "assessment.kb_status_unknown",
+        "Unable to confirm install, applicability, or replacement status for {kb}",
+    ),
+    (
+        re.compile(r"^Patch architecture is not applicable to this host \(required (?P<expected>.+), host (?P<actual>.+)\)$"),
+        "assessment.arch_not_applicable",
+        "Patch architecture is not applicable to this host (required {expected}, host {actual})",
+    ),
+    (
+        re.compile(r"^Patch Windows build (?P<expected>.+) is not applicable to host build (?P<actual>.+)$"),
+        "assessment.build_not_applicable",
+        "Patch Windows build {expected} is not applicable to host build {actual}",
+    ),
+    (
+        re.compile(r"^Patch product scope is not applicable to host (?P<product>.+)$"),
+        "assessment.product_not_applicable",
+        "Patch product scope is not applicable to host {product}",
+    ),
+    (
+        re.compile(r"^Windows build was not collected, so version applicability cannot be decided$"),
+        "assessment.build_unknown",
+        "Windows build was not collected, so version applicability cannot be decided",
+    ),
+    (
+        re.compile(r"^(?P<kb>KB\d+) is applicable but not installed$"),
+        "assessment.kb_applicable_not_installed",
+        "{kb} is applicable but not installed",
+    ),
+    (
+        re.compile(r"^(?P<kb>KB\d+) is installed$"),
+        "assessment.kb_installed",
+        "{kb} is installed",
+    ),
+    (
+        re.compile(r"^(?P<kb>KB\d+) is covered by installed superseding update (?P<replacement>KB\d+)$"),
+        "assessment.kb_superseded_installed",
+        "{kb} is covered by installed superseding update {replacement}",
+    ),
+    (
+        re.compile(r"^(?P<kb>KB\d+) is superseded by (?P<replacement>KB\d+); install (?P=replacement)$"),
+        "assessment.kb_superseded_missing",
+        "{kb} is superseded by {replacement}; install {replacement}",
+    ),
+    (
+        re.compile(r"^(?P<kb>KB\d+) is not applicable to this host$"),
+        "assessment.kb_not_applicable",
+        "{kb} is not applicable to this host",
+    ),
+)
+
+
+def catalog_search_url(kb_number: str) -> str:
+    kb = str(kb_number or "").strip().upper()
+    return f"{CATALOG_SEARCH}{quote(kb)}" if kb else CATALOG_SEARCH.rstrip("?q=")
+
+
+def catalog_support_url(kb_number: str) -> str:
+    digits = re.sub(r"^KB", "", str(kb_number or "").strip().upper())
+    return f"{SUPPORT_HELP}{digits}" if digits.isdigit() else ""
+
+
+def _text_list(values) -> list[str]:
+    if isinstance(values, str):
+        values = [values]
+    return [str(value).strip() for value in (values or []) if str(value).strip()]
+
+
+def decision_context(requirement, snapshot, target) -> dict:
+    patch = requirement.patch
+    detail = getattr(patch, "windows_detail", None)
+    evidence = snapshot.evidence if snapshot and isinstance(snapshot.evidence, dict) else {}
+    kb_number, _package_sha256 = patch_identity(patch)
+    replacement_kbs = _text_list(evidence.get("replacement_kbs"))
+    superseded_by = str(evidence.get("superseded_by") or "").strip().upper()
+    if superseded_by and superseded_by not in replacement_kbs:
+        replacement_kbs.append(superseded_by)
+    installed_kbs = [kb.upper() for kb in _text_list(evidence.get("installed_kbs"))]
+    installed_set = set(installed_kbs)
+    return {
+        "host_product": str(evidence.get("host_product") or "").strip(),
+        "host_build": str(evidence.get("host_build") or "").strip(),
+        "host_architecture": str(evidence.get("host_architecture") or getattr(target, "arch", "") or "").strip(),
+        "patch_products": _text_list(evidence.get("patch_products") or getattr(detail, "product_list", None)),
+        "patch_architectures": _text_list(evidence.get("patch_architectures") or getattr(detail, "architectures", None)),
+        "replacement_kbs": replacement_kbs,
+        "installed_kbs": installed_kbs,
+        "replacement_installed_kbs": [kb for kb in replacement_kbs if kb.upper() in installed_set],
+        "catalog_url": catalog_search_url(kb_number) if patch.os_type == "windows" else "",
+        "support_url": catalog_support_url(kb_number) if patch.os_type == "windows" else "",
+    }
+
+
+def windows_package_present(patch) -> bool:
+    _kb_number, package_sha256 = patch_identity(patch)
+    return bool(package_sha256)
+
+
+def host_has_active_patch_task(target_id: int) -> bool:
+    return GovernanceTaskHost.objects.filter(
+        target_id=target_id,
+        task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+    ).exists()
+
+
+def localize_assessment_reason(request, reason: str) -> str:
+    text = str(reason or "").strip()
+    if not text:
+        return ""
+    for pattern, key, default in _REASON_PATTERNS:
+        matched = pattern.match(text)
+        if matched:
+            return patch_message(request, key, default, **matched.groupdict())
+    return text
+
+
+def patch_identity(patch) -> tuple[str, str]:
+    detail = getattr(patch, "windows_detail", None)
+    kb_number = str(getattr(detail, "kb_number", "") or "").strip().upper()
+    package_sha256 = str(getattr(detail, "package_sha256", "") or "").strip()
+    return kb_number, package_sha256
+
+
+def decision_is_current(decision: HostPatchDecision | None, requirement) -> bool:
+    if decision is None:
+        return False
+    patch = requirement.patch
+    kb_number, package_sha256 = patch_identity(patch)
+    return decision.patch_id == requirement.patch_id and decision.kb_number == kb_number and decision.package_sha256 == package_sha256
+
+
+def load_current_decisions(binding_ids) -> dict[tuple[int, int], HostPatchDecision]:
+    if not binding_ids:
+        return {}
+    decisions = HostPatchDecision.objects.filter(binding_id__in=list(binding_ids)).select_related("requirement__patch__windows_detail")
+    current = {}
+    stale_ids = []
+    for decision in decisions:
+        if decision_is_current(decision, decision.requirement):
+            current[(decision.binding_id, decision.requirement_id)] = decision
+        else:
+            stale_ids.append(decision.id)
+    if stale_ids:
+        HostPatchDecision.objects.filter(id__in=stale_ids).delete()
+    return current
+
+
+def overlay_requirement_status(snapshot_status: str, decision: HostPatchDecision | None) -> str:
+    if snapshot_status != RequirementAssessmentStatus.UNKNOWN:
+        return snapshot_status
+    if decision is None:
+        return DISPLAY_PENDING_CONFIRM
+    if decision.decision == PatchInstallDecision.INSTALL:
+        return RequirementAssessmentStatus.MISSING
+    if decision.decision == PatchInstallDecision.SKIP:
+        return DISPLAY_DECLINED
+    return DISPLAY_PENDING_CONFIRM
+
+
+def overlay_risk_compliance(snapshot, decision: HostPatchDecision | None) -> str | None:
+    """返回风险合规状态；None 表示该项不进入风险治理。"""
+    if snapshot is None:
+        return RiskCompliance.MISSING
+    if snapshot.status == RequirementAssessmentStatus.NOT_APPLICABLE:
+        return None
+    if snapshot.status == RequirementAssessmentStatus.UNKNOWN:
+        if decision is None:
+            return None
+        if decision.decision == PatchInstallDecision.INSTALL:
+            return RiskCompliance.MISSING
+        if decision.decision == PatchInstallDecision.SKIP:
+            return RiskCompliance.DECLINED
+        return None
+    if snapshot.satisfied or snapshot.status == RequirementAssessmentStatus.SATISFIED:
+        return RiskCompliance.SATISFIED
+    return RiskCompliance.MISSING
+
+
+def apply_binding_decision_overlay(binding: HostBaselineBinding) -> None:
+    """按当前快照和确认结果重算主机合规，不改写评估快照。"""
+    snapshots = list(HostComplianceSnapshot.objects.filter(binding=binding).select_related("requirement__patch__windows_detail"))
+    if not snapshots:
+        return
+    decisions = load_current_decisions([binding.id])
+    missing_count = 0
+    pending_count = 0
+    declined_count = 0
+    satisfied_count = 0
+    not_applicable_count = 0
+    for snapshot in snapshots:
+        display = overlay_requirement_status(
+            snapshot.status,
+            decisions.get((binding.id, snapshot.requirement_id)),
+        )
+        if display == RequirementAssessmentStatus.MISSING:
+            missing_count += 1
+        elif display == DISPLAY_PENDING_CONFIRM:
+            pending_count += 1
+        elif display == DISPLAY_DECLINED:
+            declined_count += 1
+        elif display == RequirementAssessmentStatus.SATISFIED:
+            satisfied_count += 1
+        elif display == RequirementAssessmentStatus.NOT_APPLICABLE:
+            not_applicable_count += 1
+        elif display == RequirementAssessmentStatus.UNKNOWN:
+            pending_count += 1
+
+    binding.missing_count = missing_count
+    if missing_count:
+        binding.compliance_status = ComplianceStatus.NON_COMPLIANT
+    elif pending_count:
+        binding.compliance_status = ComplianceStatus.UNKNOWN
+    elif satisfied_count or declined_count:
+        binding.compliance_status = ComplianceStatus.COMPLIANT
+    elif not_applicable_count:
+        binding.compliance_status = ComplianceStatus.NOT_APPLICABLE
+    else:
+        binding.compliance_status = ComplianceStatus.UNKNOWN
+    binding.save(update_fields=["compliance_status", "missing_count", "updated_at"])
+
+
+def confirm_patch_decision(request, baseline, *, binding_id: int, requirement_id: int, decision: str) -> dict:
+    if decision not in {PatchInstallDecision.INSTALL, PatchInstallDecision.SKIP}:
+        raise PatchBusinessError("invalid_patch_decision", "Choose install or skip")
+
+    with transaction.atomic():
+        binding = (
+            HostBaselineBinding.objects.select_for_update().select_related("target", "baseline").filter(id=binding_id, baseline=baseline).first()
+        )
+        if binding is None:
+            raise PatchBusinessError("binding_not_found", "The host is not bound to this baseline")
+        requirement = baseline.requirements.select_related("patch__windows_detail").filter(id=requirement_id).first()
+        if requirement is None:
+            raise PatchBusinessError("requirement_not_found", "The baseline requirement does not exist")
+        if requirement.patch.os_type != "windows":
+            raise PatchBusinessError("patch_decision_windows_only", "Only unidentified Windows patches need confirmation")
+
+        snapshot = HostComplianceSnapshot.objects.filter(
+            binding=binding,
+            requirement=requirement,
+            evaluated_at=binding.last_evaluated_at,
+        ).first()
+        if snapshot is None or snapshot.status != RequirementAssessmentStatus.UNKNOWN:
+            raise PatchBusinessError(
+                "patch_decision_not_required",
+                "This requirement is not waiting for an install decision",
+            )
+        if host_has_active_patch_task(binding.target_id):
+            raise PatchBusinessError(
+                "patch_decision_host_busy",
+                "This host is running a patch task; the install decision cannot be changed yet",
+            )
+
+        kb_number, package_sha256 = patch_identity(requirement.patch)
+        if decision == PatchInstallDecision.INSTALL and not package_sha256:
+            raise PatchBusinessError(
+                "patch_decision_package_required",
+                "Upload an MSU or CAB package before confirming that this unidentified patch should be installed",
+            )
+        actor = maintainer_kwargs(
+            {
+                "username": getattr(request.user, "username", "") or "",
+                "domain": getattr(request.user, "domain", "") or "domain.com",
+            }
+        )
+        HostPatchDecision.objects.update_or_create(
+            binding=binding,
+            requirement=requirement,
+            defaults={
+                "patch": requirement.patch,
+                "kb_number": kb_number,
+                "package_sha256": package_sha256,
+                "decision": decision,
+                **actor,
+            },
+        )
+        apply_binding_decision_overlay(binding)
+
+    return {
+        "binding_id": binding.id,
+        "requirement_id": requirement.id,
+        "decision": decision,
+        "display_status": overlay_requirement_status(
+            RequirementAssessmentStatus.UNKNOWN,
+            HostPatchDecision.objects.get(binding=binding, requirement=requirement),
+        ),
+        "compliance_status": binding.compliance_status,
+        "catalog_url": catalog_search_url(kb_number),
+    }
+
+
+def invalidate_decisions_for_patch(patch_id: int) -> None:
+    HostPatchDecision.objects.filter(patch_id=patch_id).delete()
+
+
+def invalidate_decisions_for_bindings(binding_ids) -> None:
+    if binding_ids:
+        HostPatchDecision.objects.filter(binding_id__in=list(binding_ids)).delete()
+
+
+def remediable_unknown_pairs(bindings, patch_ids) -> set[tuple[int, int]]:
+    """确认需要安装、且最新评估仍无法识别的主机补丁对。"""
+    binding_ids = [binding.id for binding in bindings.values()]
+    if not binding_ids:
+        return set()
+    decisions = load_current_decisions(binding_ids)
+    snapshots = HostComplianceSnapshot.objects.filter(
+        binding_id__in=binding_ids,
+        requirement__patch_id__in=patch_ids,
+        status=RequirementAssessmentStatus.UNKNOWN,
+        evaluated_at__isnull=False,
+    ).select_related("binding", "requirement__patch__windows_detail")
+    pairs = set()
+    binding_by_id = {binding.id: binding for binding in bindings.values()}
+    for snapshot in snapshots:
+        binding = binding_by_id.get(snapshot.binding_id)
+        if binding is None or snapshot.evaluated_at != binding.last_evaluated_at:
+            continue
+        decision = decisions.get((snapshot.binding_id, snapshot.requirement_id))
+        if decision and decision.decision == PatchInstallDecision.INSTALL and windows_package_present(snapshot.requirement.patch):
+            pairs.add((binding.target_id, snapshot.requirement.patch_id))
+    return pairs

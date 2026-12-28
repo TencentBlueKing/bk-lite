@@ -53,6 +53,7 @@ export default function BaselineManagementPage() {
     can_assess?: boolean;
     assess_disabled_reason?: string;
   } | null>(null);
+  const [complianceStatusFilter, setComplianceStatusFilter] = useState<'pending_confirm' | undefined>();
   const [patchPickerOpen, setPatchPickerOpen] = useState(false);
   const [editing, setEditing] = useState<any | null>(null);
   const [draftOs, setDraftOs] = useState<'win' | 'linux'>('win');
@@ -354,9 +355,12 @@ export default function BaselineManagementPage() {
           type="link"
           size="small"
           className="!px-0"
-          onClick={() => setComplianceBaseline(copyFields(r, [
-            'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',
-          ]))}
+          onClick={() => {
+            setComplianceStatusFilter(undefined);
+            setComplianceBaseline(copyFields(r, [
+              'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',
+            ]));
+          }}
         >
           {t('patchManager.dashboard.targetCount', undefined, { count: v || 0 })}
         </Button>
@@ -377,7 +381,16 @@ export default function BaselineManagementPage() {
                 key={item.filter}
                 color={item.color}
                 className="cursor-pointer"
-                onClick={() => router.push(`/patch-manager/target?baseline_id=${r.id}&compliance_status=${item.filter}`)}
+                onClick={() => {
+                  if (item.filter === 'unknown') {
+                    setComplianceStatusFilter('pending_confirm');
+                    setComplianceBaseline(copyFields(r, [
+                      'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',
+                    ]));
+                    return;
+                  }
+                  router.push(`/patch-manager/target?baseline_id=${r.id}&compliance_status=${item.filter}`);
+                }}
               >
                 {t(`patchManager.complianceStatus.${item.filter}`, item.label)} {item.count}
               </Tag>
@@ -662,7 +675,11 @@ export default function BaselineManagementPage() {
       <BaselineComplianceDetail
         open={Boolean(complianceBaseline)}
         baseline={complianceBaseline}
-        onClose={() => setComplianceBaseline(null)}
+        initialStatus={complianceStatusFilter}
+        onClose={() => {
+          setComplianceBaseline(null);
+          setComplianceStatusFilter(undefined);
+        }}
         onRefresh={() => loadData()}
       />
 

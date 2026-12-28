@@ -189,7 +189,57 @@ def store_windows_package(
         )
         raise WindowsPackageStorageError("package_store_failed", "Failed to store the patch package") from exc
 
+    from apps.patch_mgmt.services.requirement_decision import invalidate_decisions_for_patch
+
+    invalidate_decisions_for_patch(patch.id)
     return pick_attrs(package, "file_name", "file_size", "sha256", "extension")
+
+
+def _patch_has_package_file(patch: Patch) -> bool:
+    try:
+        return bool(patch.windows_detail.package_file)
+    except WindowsPatchDetail.DoesNotExist:
+        return False
+
+
+def attach_missing_windows_package(
+    patch: Patch,
+    uploaded_file,
+    *,
+    prepared: PreparedWindowsPackage | None = None,
+    declared_dotnet_version: str = "",
+) -> dict:
+    """给还没有安装包的 Windows 补丁补上第一份文件。已有就绪文件仍不能覆盖。"""
+    with transaction.atomic():
+        locked = _lock_patch(patch)
+        if locked.os_type != OSType.WINDOWS:
+            raise WindowsPackageError("package_windows_only", "Only Windows patches can upload a package file")
+        if _patch_has_package_file(locked) and locked.pkg_status != PackageStatus.DOWNLOAD_FAILED:
+            raise WindowsPackageError("package_status_blocked", "The current patch status does not allow a package upload")
+        if locked.pkg_status == PackageStatus.DOWNLOAD_FAILED:
+            failed = True
+        else:
+            failed = False
+            if locked.pkg_status != PackageStatus.DOWNLOADING:
+                locked.pkg_status = PackageStatus.DOWNLOADING
+                locked.save(update_fields=["pkg_status", "updated_at"])
+    if failed:
+        return replace_failed_windows_package(
+            locked,
+            uploaded_file,
+            prepared=prepared,
+            declared_dotnet_version=declared_dotnet_version,
+        )
+    stored = store_windows_package(
+        locked,
+        uploaded_file,
+        prepared=prepared,
+        declared_dotnet_version=declared_dotnet_version,
+    )
+    from apps.patch_mgmt.services.requirement_decision import invalidate_decisions_for_patch
+
+    invalidate_decisions_for_patch(locked.id)
+    return stored
 
 
 def replace_failed_windows_package(
@@ -214,12 +264,16 @@ def replace_failed_windows_package(
 
         locked.pkg_status = PackageStatus.DOWNLOADING
         locked.save(update_fields=["pkg_status", "updated_at"])
-    return store_windows_package(
+    stored = store_windows_package(
         locked,
         uploaded_file,
         prepared=prepared,
         declared_dotnet_version=declared_dotnet_version,
     )
+    from apps.patch_mgmt.services.requirement_decision import invalidate_decisions_for_patch
+
+    invalidate_decisions_for_patch(locked.id)
+    return stored
 
 
 def expire_stale_windows_package_uploads(

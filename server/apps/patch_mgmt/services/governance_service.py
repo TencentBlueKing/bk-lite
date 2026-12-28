@@ -371,6 +371,9 @@ def create_remediation_task(request, items: list[dict], data: dict) -> Governanc
         .values("binding__target_id", "requirement__patch_id", "evidence")
     )
     remediable_pairs = {(snapshot["binding__target_id"], snapshot["requirement__patch_id"]) for snapshot in remediable_snapshots}
+    from apps.patch_mgmt.services.requirement_decision import remediable_unknown_pairs
+
+    remediable_pairs.update(remediable_unknown_pairs(bindings, patch_ids))
     preview_warnings = {
         (snapshot["binding__target_id"], snapshot["requirement__patch_id"]): str(
             ((snapshot.get("evidence") or {}).get("install_impact") or {}).get("error") or ""

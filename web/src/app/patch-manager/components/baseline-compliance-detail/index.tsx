@@ -3,8 +3,10 @@
 import useLatestRef from '@/hooks/useLatestRef';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   message,
+  Modal,
   Pagination,
   Popconfirm,
   Select,
@@ -40,6 +42,7 @@ import type {
 } from '@/app/patch-manager/types';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
 import { useTranslation } from '@/utils/i18n';
+import { useScreenAwareRouter } from '@/console-layout';
 import {
   formatComplianceEvidence,
   getComplianceObjectBorderColor,
@@ -58,6 +61,7 @@ interface BaselineSummary {
 interface BaselineComplianceDetailProps {
   open: boolean;
   baseline: BaselineSummary | null;
+  initialStatus?: BaselineComplianceResultStatus;
   onClose: () => void;
   onRefresh?: () => void | Promise<void>;
 }
@@ -99,11 +103,13 @@ function DistributionTags({ items }: { items: BaselineComplianceDistribution[] }
 export default function BaselineComplianceDetail({
   open,
   baseline,
+  initialStatus,
   onClose,
   onRefresh,
 }: BaselineComplianceDetailProps) {
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
+  const router = useScreenAwareRouter();
   const api = usePatchManagerApi();
   const apiRef = useLatestRef(api);
   const onRefreshRef = useLatestRef(onRefresh);
@@ -121,6 +127,10 @@ export default function BaselineComplianceDetail({
   const [detailPage, setDetailPage] = useState(1);
   const [detailPageSize, setDetailPageSize] = useState(20);
   const [selectedDetailKeys, setSelectedDetailKeys] = useState<React.Key[]>([]);
+  const [confirmRow, setConfirmRow] = useState<ComplianceDetailRow | null>(null);
+  const [confirmRows, setConfirmRows] = useState<ComplianceDetailRow[]>([]);
+  const [confirming, setConfirming] = useState(false);
+  const autoOpenedConfirmRef = useRef('');
   const selectedIdRef = useRef<number | undefined>(undefined);
   selectedIdRef.current = selectedId;
   const objectsRequestRef = useRef<AbortController | null>(null);
@@ -261,7 +271,15 @@ export default function BaselineComplianceDetail({
     setSelectedId(undefined);
     setDetailPage(1);
     setSelectedDetailKeys([]);
+    setConfirmRow(null);
+    setConfirmRows([]);
+    autoOpenedConfirmRef.current = '';
   }, [open]);
+
+  useEffect(() => {
+    if (!open) return;
+    setDetailStatus(initialStatus);
+  }, [open, initialStatus]);
 
   useEffect(() => {
     setSelectedDetailKeys([]);
@@ -275,7 +293,7 @@ export default function BaselineComplianceDetail({
   ]);
 
   const statusOptions = useMemo(() => (
-    (['satisfied', 'missing', 'not_applicable', 'unknown', 'pending', 'evaluating', 'failed'] as BaselineComplianceResultStatus[])
+    (['satisfied', 'missing', 'not_applicable', 'pending_confirm', 'declined', 'unknown', 'pending', 'evaluating', 'failed'] as BaselineComplianceResultStatus[])
       .map((status) => ({
         value: status,
         label: t(`patchManager.baseline.complianceDetail.status.${status}`),
@@ -313,6 +331,65 @@ export default function BaselineComplianceDetail({
       refreshDrawer(),
       Promise.resolve(onRefreshRef.current?.()),
     ]);
+  };
+
+  const confirmRequirementId = (row: ComplianceDetailRow) => (
+    perspective === 'host'
+      ? (row as BaselineComplianceHostDetail).requirement_id
+      : (selectedId as number)
+  );
+
+  const openConfirm = (row: ComplianceDetailRow) => {
+    setConfirmRows([row]);
+    setConfirmRow(row);
+  };
+
+  const openBatchConfirm = () => {
+    const rows = detailRows.filter((row) => row.can_confirm && selectedDetailKeys.includes(detailRowKey(row)));
+    if (!rows.length) return;
+    setConfirmRows(rows);
+    setConfirmRow(rows[0]);
+  };
+
+  const closeConfirm = () => {
+    setConfirmRow(null);
+    setConfirmRows([]);
+  };
+
+  const submitConfirm = async (decision: 'install' | 'skip') => {
+    if (!baseline || !confirmRows.length) return;
+    if (decision === 'install' && confirmRows.some((row) => !row.has_manual_package)) {
+      message.warning(t('patchManager.baseline.complianceDetail.confirmNeedPackage'));
+      return;
+    }
+    setConfirming(true);
+    try {
+      const items = confirmRows
+        .filter((row) => row.binding_id)
+        .map((row) => ({
+          binding_id: row.binding_id as number,
+          requirement_id: confirmRequirementId(row),
+        }));
+      const result = items.length === 1
+        ? await apiRef.current.confirmPatchDecision(baseline.id, { ...items[0], decision })
+        : await apiRef.current.confirmPatchDecision(baseline.id, { decision, items });
+      message.success(
+        items.length === 1
+          ? (decision === 'install'
+            ? t('patchManager.baseline.complianceDetail.confirmSuccessInstall')
+            : t('patchManager.baseline.complianceDetail.confirmSuccessSkip'))
+          : t('patchManager.baseline.complianceDetail.confirmBatchSuccess', undefined, {
+            succeeded: result.succeeded || 0,
+            failed: result.failed || 0,
+          }),
+      );
+      closeConfirm();
+      setSelectedDetailKeys([]);
+      if (detailStatus === 'pending_confirm') setDetailStatus(undefined);
+      await refreshAll();
+    } finally {
+      setConfirming(false);
+    }
   };
 
   const assessNow = async () => {
@@ -385,6 +462,23 @@ export default function BaselineComplianceDetail({
       ellipsis: true,
     },
     assessedAtColumn,
+    {
+      title: t('patchManager.operation'),
+      key: 'confirm',
+      width: 130,
+      fixed: 'right',
+      render: (_: unknown, row: ComplianceDetailRow) => (
+        row.can_confirm ? (
+          <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
+            <Button type="link" size="small" onClick={() => openConfirm(row)}>
+              {row.decision
+                ? t('patchManager.baseline.complianceDetail.changeConfirm')
+                : t('patchManager.baseline.complianceDetail.confirmInstall')}
+            </Button>
+          </PermissionWrapper>
+        ) : null
+      ),
+    },
   ];
 
   const patchColumns: ColumnsType<ComplianceDetailRow> = [
@@ -397,6 +491,23 @@ export default function BaselineComplianceDetail({
     },
     { title: 'IP', dataIndex: 'target_ip', width: 130 },
     ...commonColumns,
+    {
+      title: t('patchManager.operation'),
+      key: 'confirm',
+      width: 130,
+      fixed: 'right',
+      render: (_: unknown, row: ComplianceDetailRow) => (
+        row.can_confirm ? (
+          <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
+            <Button type="link" size="small" onClick={() => openConfirm(row)}>
+              {row.decision
+                ? t('patchManager.baseline.complianceDetail.changeConfirm')
+                : t('patchManager.baseline.complianceDetail.confirmInstall')}
+            </Button>
+          </PermissionWrapper>
+        ) : null
+      ),
+    },
   ];
 
   const normalizedObjectSearch = objectSearch.trim().toLocaleLowerCase();
@@ -415,13 +526,37 @@ export default function BaselineComplianceDetail({
   const selectedPatch = perspective === 'patch' ? selected as BaselineCompliancePatchObject | null : null;
   const detailRows: ComplianceDetailRow[] = (detailsData?.details.items || []).map((item) => ({
     ...item,
-    evidence_display: formatComplianceEvidence(item.evidence),
+    evidence_display: formatComplianceEvidence(item.evidence, {
+      required_kb: t('patchManager.baseline.complianceDetail.evidenceLabels.required_kb'),
+      replacement_kbs: t('patchManager.baseline.complianceDetail.evidenceLabels.replacement_kbs'),
+      installed_kbs: t('patchManager.baseline.complianceDetail.evidenceLabels.installed_kbs'),
+      applicable_missing_kbs: t('patchManager.baseline.complianceDetail.evidenceLabels.applicable_missing_kbs'),
+      not_applicable_kbs: t('patchManager.baseline.complianceDetail.evidenceLabels.not_applicable_kbs'),
+      host_product: t('patchManager.baseline.complianceDetail.evidenceLabels.host_product'),
+      host_version: t('patchManager.baseline.complianceDetail.evidenceLabels.host_version'),
+      host_build: t('patchManager.baseline.complianceDetail.evidenceLabels.host_build'),
+      host_architecture: t('patchManager.baseline.complianceDetail.evidenceLabels.host_architecture'),
+      patch_products: t('patchManager.baseline.complianceDetail.evidenceLabels.patch_products'),
+      patch_architectures: t('patchManager.baseline.complianceDetail.evidenceLabels.patch_architectures'),
+      satisfied_by: t('patchManager.baseline.complianceDetail.evidenceLabels.satisfied_by'),
+      superseded_by: t('patchManager.baseline.complianceDetail.evidenceLabels.superseded_by'),
+    }),
     reason_display: item.reason || '--',
     evaluated_at_display: convertToLocalizedTime(item.evaluated_at) || '--',
   }));
   const detailRowKey = (row: ComplianceDetailRow) => perspective === 'host'
     ? String((row as BaselineComplianceHostDetail).requirement_id)
     : String((row as BaselineCompliancePatchDetail).target_id);
+
+  useEffect(() => {
+    if (!open) return;
+    const pending = detailRows.find((row) => row.status === 'pending_confirm');
+    const openKey = `${baseline?.id || ''}:${perspective}:${selectedId || ''}:${pending ? detailRowKey(pending) : ''}`;
+    if (!pending || autoOpenedConfirmRef.current === openKey) return;
+    autoOpenedConfirmRef.current = openKey;
+    setConfirmRows([pending]);
+    setConfirmRow(pending);
+  }, [open, baseline?.id, detailRows, perspective, selectedId]);
 
   return (
     <OperateDrawer
@@ -610,6 +745,15 @@ export default function BaselineComplianceDetail({
                       setDetailPage(1);
                     }}
                   />
+                  <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
+                    <Button
+                      size="small"
+                      disabled={!detailRows.some((row) => row.can_confirm && selectedDetailKeys.includes(detailRowKey(row)))}
+                      onClick={openBatchConfirm}
+                    >
+                      {t('patchManager.baseline.complianceDetail.batchConfirm')}
+                    </Button>
+                  </PermissionWrapper>
                 </FilterToolbar>
               </div>
               <div className={styles.tableRegion}>
@@ -624,7 +768,7 @@ export default function BaselineComplianceDetail({
                     selectedRowKeys: selectedDetailKeys,
                     onChange: setSelectedDetailKeys,
                   }}
-                  scroll={{ x: perspective === 'host' ? 1278 : 935, y: 'calc(100vh - 430px)' }}
+                  scroll={{ x: perspective === 'host' ? 1408 : 1065, y: 'calc(100vh - 430px)' }}
                   pagination={false}
                   locale={{ emptyText: <CompactEmptyState description={t('patchManager.baseline.complianceDetail.noDetails')} /> }}
                 />
@@ -651,6 +795,137 @@ export default function BaselineComplianceDetail({
           </section>
         </div>
       </div>
+      <Modal
+        title={confirmRows.length > 1
+          ? t('patchManager.baseline.complianceDetail.confirmBatchTitle')
+          : t('patchManager.baseline.complianceDetail.confirmTitle')}
+        open={open && Boolean(confirmRow)}
+        onCancel={closeConfirm}
+        styles={{ body: { maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
+        footer={(
+          <div className="flex justify-end gap-2">
+            <Button onClick={closeConfirm}>{t('patchManager.cancel')}</Button>
+            <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
+              <Button loading={confirming} onClick={() => void submitConfirm('skip')}>
+                {t('patchManager.baseline.complianceDetail.confirmInstallNo')}
+              </Button>
+            </PermissionWrapper>
+            <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
+              <Button
+                type="primary"
+                loading={confirming}
+                disabled={confirmRows.some((row) => !row.has_manual_package)}
+                onClick={() => void submitConfirm('install')}
+              >
+                {t('patchManager.baseline.complianceDetail.confirmInstallYes')}
+              </Button>
+            </PermissionWrapper>
+          </div>
+        )}
+      >
+        {confirmRow && (
+          <div className="flex flex-col gap-2">
+            {confirmRows.length > 1 && (
+              <div>{t('patchManager.baseline.complianceDetail.confirmBatchCount', undefined, { count: confirmRows.length })}</div>
+            )}
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmHost')}：
+              {perspective === 'host'
+                ? `${selectedHost?.name || '--'} (${selectedHost?.ip || '--'})`
+                : `${(confirmRow as BaselineCompliancePatchDetail).target_name} (${(confirmRow as BaselineCompliancePatchDetail).target_ip})`}
+            </div>
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmKb')}：
+              {perspective === 'host'
+                ? (confirmRow as BaselineComplianceHostDetail).identifier
+                : selectedPatch?.identifier}
+            </div>
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmHostScope')}：
+              {[confirmRow.host_product, confirmRow.host_build, confirmRow.host_architecture]
+                .filter(Boolean)
+                .join(' / ') || '--'}
+            </div>
+            {(!confirmRow.host_product || !confirmRow.host_build || !confirmRow.host_architecture) && (
+              <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmHostFactsMissing')} />
+            )}
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmPatchScope')}：
+              {[
+                (confirmRow.patch_products || []).join('、'),
+                (confirmRow.patch_architectures || []).join('、'),
+              ].filter(Boolean).join(' / ') || '--'}
+            </div>
+            {(!(confirmRow.patch_products || []).length || !(confirmRow.patch_architectures || []).length) && (
+              <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmPatchFactsMissing')} />
+            )}
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmReplacement')}：
+              {(confirmRow.replacement_kbs || []).length
+                ? (confirmRow.replacement_kbs || []).join('、')
+                : t('patchManager.baseline.complianceDetail.confirmReplacementNone')}
+            </div>
+            {(confirmRow.replacement_kbs || []).length > 0 && (
+              <div>
+                {t('patchManager.baseline.complianceDetail.confirmReplacementInstalled')}：
+                {(confirmRow.replacement_installed_kbs || []).length
+                  ? (confirmRow.replacement_installed_kbs || []).join('、')
+                  : t('patchManager.baseline.complianceDetail.confirmReplacementNotInstalled')}
+              </div>
+            )}
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmInstalledKbs')}：
+              {(confirmRow.installed_kbs || []).length
+                ? (confirmRow.installed_kbs || []).join('、')
+                : t('patchManager.baseline.complianceDetail.confirmInstalledNone')}
+            </div>
+            {!(confirmRow.installed_kbs || []).length && (
+              <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmInstalledNone')} />
+            )}
+            <div>
+              {t('patchManager.baseline.complianceDetail.confirmReason')}：
+              {confirmRow.reason || '--'}
+            </div>
+            <div className="flex flex-col gap-1">
+              <div>{t('patchManager.baseline.complianceDetail.confirmCatalog')}</div>
+              {confirmRow.catalog_url ? (
+                <a className="break-all" href={confirmRow.catalog_url} target="_blank" rel="noreferrer">
+                  {confirmRow.catalog_url}
+                </a>
+              ) : <span>--</span>}
+            </div>
+            <div className="flex flex-col gap-1">
+              <div>{t('patchManager.baseline.complianceDetail.confirmCheckTitle')}</div>
+              <div>1. {t('patchManager.baseline.complianceDetail.confirmCheckStep1')}</div>
+              <div>2. {t('patchManager.baseline.complianceDetail.confirmCheckStep2')}</div>
+              <div>3. {t('patchManager.baseline.complianceDetail.confirmCheckStep3')}</div>
+              <div>
+                4. {t('patchManager.baseline.complianceDetail.confirmCheckStep4')}
+                {confirmRow.support_url ? (
+                  <>
+                    {' '}
+                    <a className="break-all" href={confirmRow.support_url} target="_blank" rel="noreferrer">
+                      {confirmRow.support_url}
+                    </a>
+                  </>
+                ) : '--'}
+              </div>
+            </div>
+            {confirmRows.some((row) => !row.has_manual_package) && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('patchManager.baseline.complianceDetail.confirmPackageHint')}
+                action={(
+                  <Button size="small" onClick={() => router.push('/patch-manager/library/windows')}>
+                    {t('patchManager.baseline.complianceDetail.confirmPackageLink')}
+                  </Button>
+                )}
+              />
+            )}
+          </div>
+        )}
+      </Modal>
     </OperateDrawer>
   );
 }
