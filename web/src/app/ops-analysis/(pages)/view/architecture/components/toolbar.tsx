@@ -131,7 +131,7 @@ const ArchitectureToolbar: React.FC<ArchitectureToolbarProps> = ({
             onClick={onFullscreenToggle}
           />
         </Tooltip>
-        {!shareMode && !isEditMode && onOpenShare && canOperate && (
+        {!shareMode && !isEditMode && onOpenShare && (
           <Tooltip title={t('dashboard.share')}>
             <Button
               type="text"

@@ -43,6 +43,7 @@ from apps.operation_analysis.serializers.datasource_serializers import (
     merge_redacted_config,
 )
 from apps.operation_analysis.services.data_connection import ConnectionResolveError, resolve_datasource_connection
+from apps.operation_analysis.services.data_permission import DatasourceDataPermissionMixin
 from apps.operation_analysis.services.datasource_preview import ConnectorError, get_preview_executor
 from apps.operation_analysis.services.option_source_identity import resolve_option_source
 from apps.operation_analysis.services.table_query_list import apply_query_list_to_payload
@@ -753,7 +754,7 @@ class NameSpaceModelViewSet(ModelViewSet):
         return response
 
 
-class DataSourceAPIModelViewSet(AuthViewSet):
+class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
     """
     数据源
     """
@@ -1441,7 +1442,9 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         instance = self.get_object()
         visibility_only = kwargs.get("partial", False) and set(request.data.keys()) == {"groups"}
         if instance.is_build_in and not visibility_only:
-            return drf_detail(oa_message("messages.builtin_datasource_update_denied", "内置数据源不允许通过普通接口修改"), status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(
+                oa_message("messages.builtin_datasource_update_denied", "内置数据源不允许通过普通接口修改"), status=status.HTTP_403_FORBIDDEN
+            )
         if not getattr(instance, "is_build_in", False):
             from apps.operation_analysis.services.data_permission import require_datasource_operate
 
@@ -1463,7 +1466,9 @@ class DataSourceAPIModelViewSet(AuthViewSet):
     def destroy(self, request, *args, **kwargs):
         instance = self.get_object()
         if instance.is_build_in:
-            return drf_detail(oa_message("messages.builtin_datasource_delete_denied", "内置数据源不允许通过普通接口删除"), status=status.HTTP_403_FORBIDDEN)
+            return drf_detail(
+                oa_message("messages.builtin_datasource_delete_denied", "内置数据源不允许通过普通接口删除"), status=status.HTTP_403_FORBIDDEN
+            )
         name = instance.name
         current_team = self._parse_current_team_cookie(request)
 

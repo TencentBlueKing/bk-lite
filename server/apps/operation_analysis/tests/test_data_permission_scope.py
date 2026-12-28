@@ -144,7 +144,8 @@ def test_directory_modules_data_lists_new_canvas_types(child_module, factory):
     assert instance.id in ids
 
 
-def test_view_only_rule_hides_unauthorized_dashboard_and_blocks_operate(authenticated_user, monkeypatch):
+def test_view_only_rule_hides_unauthorized_dashboard_and_blocks_operate(authenticated_user, monkeypatch, settings):
+    settings.DASHBOARD_SHARE_SIGNING_KEY = "test-signing-key-at-least-32-bytes"
     directory = _directory("权限目录")
     allowed = _dashboard("授权盘", directory)
     hidden = _dashboard("未授权盘", directory)
@@ -215,7 +216,14 @@ def test_view_only_rule_hides_unauthorized_dashboard_and_blocks_operate(authenti
     )
     assert copy.status_code == status.HTTP_403_FORBIDDEN
     share = client.post(f"/api/v1/operation_analysis/api/dashboard/{allowed.id}/share/", {}, format="json")
-    assert share.status_code == status.HTTP_403_FORBIDDEN
+    assert share.status_code == status.HTTP_200_OK
+    carousel = CanvasCarousel.objects.create(name="仅查看轮播", groups=[1], created_by="owner")
+    appended = client.post(
+        f"/api/v1/operation_analysis/api/canvas_carousel/{carousel.id}/append/",
+        {"resource_type": "dashboard", "canvas_id": allowed.id},
+        format="json",
+    )
+    assert appended.status_code == status.HTTP_200_OK
     imported = client.post(
         f"/api/v1/operation_analysis/api/dashboard/{allowed.id}/import-update/",
         {"yaml_content": "meta: {}"},
@@ -344,22 +352,15 @@ def test_new_canvas_types_obey_view_and_operate_rules(authenticated_user, monkey
     assert update.status_code == status.HTTP_403_FORBIDDEN
 
 
-def test_screen_display_grant_requires_org_and_operate(authenticated_user, monkeypatch, settings):
+def test_screen_display_grant_requires_org_and_view(authenticated_user, monkeypatch, settings):
     settings.DASHBOARD_SHARE_SIGNING_KEY = "test-signing-key-at-least-32-bytes"
     directory = _directory("投屏目录")
     screen = Screen.objects.create(name="投屏大屏", groups=[1], directory=directory, created_by="owner", view_sets={})
+    hidden = Screen.objects.create(name="未授权大屏", groups=[1], directory=directory, created_by="owner", view_sets={})
     other = Screen.objects.create(name="他组织大屏", groups=[99], directory=_directory("他组织目录", groups=[99]), created_by="owner", view_sets={})
     client = _client(authenticated_user)
 
     _patch_rules(monkeypatch, {"directory.screen": _instance_grant(screen.id, ["View"])})
-    create = client.post(
-        f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/",
-        {"duration_days": 7},
-        format="json",
-    )
-    assert create.status_code == status.HTTP_403_FORBIDDEN
-
-    _patch_rules(monkeypatch, {"directory.screen": _instance_grant(screen.id, ["View", "Operate"])})
     created = client.post(
         f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/",
         {"duration_days": 7},
@@ -370,18 +371,23 @@ def test_screen_display_grant_requires_org_and_operate(authenticated_user, monke
     assert pause.status_code == status.HTTP_200_OK
     resume = client.post(f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/resume/", {}, format="json")
     assert resume.status_code == status.HTTP_200_OK
-
-    _patch_rules(monkeypatch, {"directory.screen": _instance_grant(screen.id, ["View"])})
-    pause_denied = client.post(f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/pause/", {}, format="json")
-    resume_denied = client.post(f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/resume/", {}, format="json")
-    regen_denied = client.post(
+    regenerated = client.post(
         f"/api/v1/operation_analysis/api/screen/{screen.id}/display_grant/regenerate/",
         {"duration_days": 7},
         format="json",
     )
-    assert pause_denied.status_code == status.HTTP_403_FORBIDDEN
-    assert resume_denied.status_code == status.HTTP_403_FORBIDDEN
-    assert regen_denied.status_code == status.HTTP_403_FORBIDDEN
+    assert regenerated.status_code == status.HTTP_200_OK
+
+    hidden_create = client.post(
+        f"/api/v1/operation_analysis/api/screen/{hidden.id}/display_grant/",
+        {"duration_days": 7},
+        format="json",
+    )
+    hidden_pause = client.post(f"/api/v1/operation_analysis/api/screen/{hidden.id}/display_grant/pause/", {}, format="json")
+    hidden_resume = client.post(f"/api/v1/operation_analysis/api/screen/{hidden.id}/display_grant/resume/", {}, format="json")
+    assert _denied(hidden_create)
+    assert _denied(hidden_pause)
+    assert _denied(hidden_resume)
 
     other_org = client.post(
         f"/api/v1/operation_analysis/api/screen/{other.id}/display_grant/",
@@ -389,11 +395,66 @@ def test_screen_display_grant_requires_org_and_operate(authenticated_user, monke
         format="json",
     )
     assert _denied(other_org)
-    _patch_rules(monkeypatch, {"directory.screen": _instance_grant(other.id, ["View", "Operate"])})
+    _patch_rules(monkeypatch, {"directory.screen": _instance_grant(other.id, ["View"])})
     other_pause = client.post(f"/api/v1/operation_analysis/api/screen/{other.id}/display_grant/pause/", {}, format="json")
     other_resume = client.post(f"/api/v1/operation_analysis/api/screen/{other.id}/display_grant/resume/", {}, format="json")
     assert other_pause.status_code == status.HTTP_403_FORBIDDEN
     assert other_resume.status_code == status.HTTP_403_FORBIDDEN
+
+
+def test_builtin_canvas_and_datasource_return_view_and_operate(authenticated_user, monkeypatch):
+    directory = _directory("内置目录")
+    dashboard = Dashboard.objects.create(
+        name="内置盘",
+        groups=[1],
+        directory=directory,
+        created_by="system",
+        is_build_in=True,
+        build_in_key="builtin-permission-board",
+    )
+    datasource = DataSourceAPIModel.objects.create(
+        name="内置源",
+        rest_api="monitor/builtin",
+        groups=[1],
+        created_by="system",
+        is_build_in=True,
+        build_in_key="builtin-permission-source",
+    )
+    _patch_rules(
+        monkeypatch,
+        {
+            "directory.dashboard": {"instance": [], "team": []},
+            "datasource": {"instance": [], "team": []},
+        },
+    )
+    client = _client(authenticated_user)
+
+    detail = client.get(f"/api/v1/operation_analysis/api/dashboard/{dashboard.id}/")
+    assert detail.status_code == status.HTTP_200_OK
+    assert _payload(detail)["permissions"] == ["View", "Operate"]
+    tree = _payload(client.get("/api/v1/operation_analysis/api/directory/tree/"))
+    node = _find_tree_node(tree, dashboard.id, "dashboard")
+    assert node["permissions"] == ["View", "Operate"]
+
+    source_detail = client.get(f"/api/v1/operation_analysis/api/data_source/{datasource.id}/")
+    assert source_detail.status_code == status.HTTP_200_OK
+    assert _payload(source_detail).get("result") is not False
+    assert _payload(source_detail)["permissions"] == ["View", "Operate"]
+
+    copied = client.post(
+        f"/api/v1/operation_analysis/api/dashboard/{dashboard.id}/copy/",
+        {"directory": directory.id, "groups": [1]},
+        format="json",
+    )
+    assert copied.status_code == status.HTTP_201_CREATED
+    update = client.patch(
+        f"/api/v1/operation_analysis/api/dashboard/{dashboard.id}/",
+        {"name": "改内置"},
+        format="json",
+    )
+    assert update.status_code == status.HTTP_403_FORBIDDEN
+    delete = client.delete(f"/api/v1/operation_analysis/api/dashboard/{dashboard.id}/")
+    assert delete.status_code == status.HTTP_403_FORBIDDEN
 
 
 def test_datasource_rules_apply_to_management_but_not_canvas_fetch(authenticated_user, monkeypatch):

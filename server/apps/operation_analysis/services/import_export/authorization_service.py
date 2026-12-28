@@ -144,7 +144,18 @@ class ImportExportAuthorizationService:
         if cls.is_legacy_export_dependency_permission_mode():
             return datasource_ids, namespace_ids, datasource_namespace_ids
 
-        cls._validate_export_dependency_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
+        canvas_types = {
+            ObjectType.DASHBOARD,
+            ObjectType.TOPOLOGY,
+            ObjectType.ARCHITECTURE,
+            ObjectType.SCREEN,
+            ObjectType.REPORT,
+            ObjectType.NETWORK_TOPOLOGY,
+        }
+        if ObjectType(object_type) in canvas_types:
+            cls._validate_export_dependency_org_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
+        else:
+            cls._validate_export_dependency_ids(request, ObjectType.DATASOURCE, datasource_ids, current_team)
         cls._validate_export_dependency_ids(request, ObjectType.NAMESPACE, namespace_ids, current_team)
         return datasource_ids, namespace_ids, datasource_namespace_ids
 
@@ -166,6 +177,23 @@ class ImportExportAuthorizationService:
             ordered_ids,
             current_team,
         )
+        if set(allowed_ids) != object_ids:
+            raise PermissionDenied(oa_message("messages.export_dependency_denied", "导出依赖包含当前用户无权访问的对象"))
+
+    @classmethod
+    def _validate_export_dependency_org_ids(
+        cls,
+        request,
+        object_type: ObjectType,
+        object_ids: set[int],
+        current_team: int | None,
+    ) -> None:
+        if not object_ids:
+            return
+
+        ordered_ids = sorted(object_ids)
+        group_ids = cls._get_export_group_ids(request, current_team)
+        allowed_ids = cls._filter_ids_by_org(object_type, ordered_ids, current_team, group_ids)
         if set(allowed_ids) != object_ids:
             raise PermissionDenied(oa_message("messages.export_dependency_denied", "导出依赖包含当前用户无权访问的对象"))
 
@@ -250,7 +278,7 @@ class ImportExportAuthorizationService:
                     continue
 
                 permission_actions = []
-                if overwrite_allowed:
+                if overwrite_allowed and cls.can_operate_existing_object(request, object_type, existing, current_team):
                     permission_actions.append(ConflictAction.OVERWRITE.value)
                 permission_actions.append(ConflictAction.SKIP.value)
                 if create_allowed:

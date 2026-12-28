@@ -86,7 +86,7 @@ export default function CanvasToolbar(props: ToolbarProps) {
   } = props;
   const report = props.kind === 'report';
   const { t } = useTranslation();
-  const canOperate = hasInstanceOperate(selectedDashboard?.permissions);
+  const canOperate = hasInstanceOperate(selected?.permissions);
   const iconButtonClassName =
     'h-8 w-8 min-w-8 px-0! flex items-center justify-center';
   const historyButtonClassName =
@@ -251,7 +251,7 @@ export default function CanvasToolbar(props: ToolbarProps) {
               className="rounded-full!"
             />
           </Tooltip>
-          {onOpenShare && canOperate && (
+          {onOpenShare && (
             <Tooltip title={t('dashboard.share')}>
               <Button
                 type="text"
@@ -277,20 +277,22 @@ export default function CanvasToolbar(props: ToolbarProps) {
           )}
           <PermissionWrapper requiredPermissions={['EditChart']}>
             {canOperate ? (
-            <Tooltip title={t('common.edit')}>
-              <Button
-                type="text"
-                aria-label={t('common.edit')}
-                icon={
-                  <EditOutlined aria-hidden="true" style={{ fontSize: 16 }} />
-                }
-                disabled={
-                  report ? !props.canEnterEdit : !selected?.data_id || selected?.is_build_in
-                }
-                onClick={onToggleEditMode}
-                className="rounded-full!"
-              />
-            </Tooltip>
+              <Tooltip title={t('common.edit')}>
+                <Button
+                  type="text"
+                  aria-label={t('common.edit')}
+                  icon={
+                    <EditOutlined aria-hidden="true" style={{ fontSize: 16 }} />
+                  }
+                  disabled={
+                    report
+                      ? !props.canEnterEdit
+                      : !selected?.data_id || selected?.is_build_in
+                  }
+                  onClick={onToggleEditMode}
+                  className="rounded-full!"
+                />
+              </Tooltip>
             ) : null}
           </PermissionWrapper>
         </>

@@ -57,6 +57,25 @@ describe('CanvasToolbar', () => {
     expect(props.onAdd).toHaveBeenCalledOnce();
   });
 
+  it('keeps share on a view-only canvas and hides edit', () => {
+    render(
+      <CanvasToolbar
+        {...props}
+        kind="dashboard"
+        onOpenAddGroup={vi.fn()}
+        selected={{
+          id: '1',
+          name: 'view-only',
+          type: 'dashboard',
+          data_id: '1',
+          permissions: ['View'],
+        }}
+      />,
+    );
+    expect(screen.getByRole('img', { name: 'share-alt' })).toBeTruthy();
+    expect(screen.queryByLabelText('common.edit')).toBeNull();
+  });
+
   it('exposes only refresh and fullscreen in a shared view even if editing is set', () => {
     render(<CanvasToolbar {...props} kind="report" editing shareMode canEnterEdit />);
     expect(screen.getByText('refresh')).toBeTruthy();

@@ -765,10 +765,10 @@ const Sidebar = forwardRef<SidebarRef, SidebarProps>(
       if (carouselAction) {
         items.push(carouselAction);
       }
-      if (isCanvasType(item.type) && !hasInstanceOperate(item.permissions)) {
+      if (isCanvasType(item.type) && !item.is_build_in && !hasInstanceOperate(item.permissions)) {
         return withHomepageActions(
           item,
-          items.filter((entry) => entry.key === 'export'),
+          items.filter((entry) => entry.key === 'export' || entry.key === 'addToCarousel'),
         );
       }
       return withHomepageActions(item, items);

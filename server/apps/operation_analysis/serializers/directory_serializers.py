@@ -40,6 +40,8 @@ class GroupsAuthPermissionMixin:
     """运营分析对象用 groups 而不是 team 计算实例 permissions。"""
 
     def get_permissions(self, instance):
+        if getattr(instance, "is_build_in", False):
+            return ["View", "Operate"]
         team_permissions = grant_team_permissions(self.auth_team, getattr(instance, "groups", None) or [])
         explicit = self.rule_map.get(instance.id)
         if explicit is not None:
@@ -178,11 +180,11 @@ class DirectoryChainVisibilityMixin:
 
 
 class BuiltinPermissionMixin:
-    """内置对象权限处理：内置对象只返回 View 权限"""
+    """内置对象不走数据权限收缩，返回查看与可操作；内容改删仍由 is_build_in 保护。"""
 
     def get_permissions(self, instance):
         if getattr(instance, "is_build_in", False):
-            return ["View"]
+            return ["View", "Operate"]
         return super().get_permissions(instance)
 
 
@@ -290,7 +292,9 @@ class ReportModelSerializer(CanvasRefreshIntervalSerializerMixin, CanvasObjectSe
                 raise serializers.ValidationError({"view_sets": [str(error)]}) from error
 
             if self.instance is not None and "expected_updated_at" not in attrs:
-                raise serializers.ValidationError({"expected_updated_at": [oa_message("messages.report_version_required", "保存报表内容时必须提供当前版本")]})
+                raise serializers.ValidationError(
+                    {"expected_updated_at": [oa_message("messages.report_version_required", "保存报表内容时必须提供当前版本")]}
+                )
         return attrs
 
     def create(self, validated_data):

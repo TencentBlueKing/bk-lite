@@ -183,7 +183,7 @@ const NetworkToolbar: React.FC<NetworkToolbarProps> = ({
             />
           </Tooltip>
         )}
-        {!shareMode && !editMode && onOpenShare && canOperate && (
+        {!shareMode && !editMode && onOpenShare && (
           <Tooltip title={t('dashboard.share')}>
             <Button
               type="text"

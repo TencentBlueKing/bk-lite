@@ -227,7 +227,7 @@ def create_or_get_share(*, resource_type=None, resource=None, dashboard=None, sh
         raise SharePermissionDenied
     if resource_type not in CANVAS_TYPE_REGISTRY:
         raise SharePermissionDenied
-    if not can_operate_canvas(user=sharer, resource=resource, resource_type=resource_type, space_id=space_id):
+    if not can_view_canvas(user=sharer, resource=resource, resource_type=resource_type, space_id=space_id):
         raise SharePermissionDenied
     link = (
         DashboardShareLink.objects.select_for_update()

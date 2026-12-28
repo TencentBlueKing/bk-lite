@@ -196,18 +196,43 @@ def test_openapi_export_rejects_authenticated_token_without_module_permission(au
 
 @pytest.mark.django_db
 @pytest.mark.integration
-def test_backend_canvas_export_rejects_dependency_without_datasource_permission(authenticated_user, monkeypatch):
+def test_backend_canvas_export_allows_dependency_without_datasource_rule(authenticated_user, monkeypatch):
     authenticated_user.permission = {"ops-analysis": {"view-View", "namespace-View"}}
     dashboard, datasource, _ = _create_canvas_dependency_graph(datasource_groups=[1])
     monkeypatch.setattr(
         "apps.operation_analysis.services.import_export.authorization_service.get_permission_rules",
-        _permission_rules_for_export(dashboard_id=dashboard.id, datasource_ids=[datasource.id]),
+        _permission_rules_for_export(dashboard_id=dashboard.id, datasource_ids=[]),
     )
 
     request = _build_request(
         "/operation_analysis/api/import_export/export",
         authenticated_user,
         data={"object_type": "dashboard", "object_ids": [dashboard.id]},
+    )
+
+    response = ImportExportViewSet.as_view({"post": "export_objects"})(request)
+    response.render()
+    payload = json.loads(response.rendered_content)
+    exported = yaml.safe_load(_unwrap_payload(payload)["yaml_content"])
+
+    assert response.status_code == status.HTTP_200_OK
+    assert exported["datasources"][0]["name"] == datasource.name
+
+
+@pytest.mark.django_db
+@pytest.mark.integration
+def test_backend_datasource_export_still_requires_datasource_rule(authenticated_user, monkeypatch):
+    authenticated_user.permission = {"ops-analysis": {"data_source-View"}}
+    _, datasource, _ = _create_canvas_dependency_graph(datasource_groups=[1])
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.import_export.authorization_service.get_permission_rules",
+        _permission_rules_for_export(dashboard_id=0, datasource_ids=[]),
+    )
+
+    request = _build_request(
+        "/operation_analysis/api/import_export/export",
+        authenticated_user,
+        data={"object_type": "datasource", "object_ids": [datasource.id]},
     )
 
     response = ImportExportViewSet.as_view({"post": "export_objects"})(request)
@@ -446,6 +471,49 @@ def test_precheck_drops_overwrite_when_user_lacks_overwrite_permission(authentic
         ImportExportAuthorizationService,
         "can_access_existing_object",
         classmethod(lambda cls, request, object_type, existing, current_team: True),
+    )
+
+    updated = ImportExportAuthorizationService.apply_precheck_permissions(request, _build_doc(item), result, current_team=1)
+
+    assert updated["conflicts"][0]["suggested_actions"] == ["skip", "rename"]
+
+
+@pytest.mark.django_db
+def test_precheck_drops_overwrite_when_user_lacks_instance_operate(authenticated_user, monkeypatch):
+    authenticated_user.permission = {"ops-analysis": {"view-View", "view-AddChart", "view-EditChart"}}
+    directory = Directory.objects.create(name="预检目录", groups=[1], created_by="owner")
+    dashboard = Dashboard.objects.create(name="demo", groups=[1], directory=directory, created_by="owner")
+    request = _build_request(
+        "/operation_analysis/api/import_export/import/precheck",
+        authenticated_user,
+        data={"yaml_content": "version: '1.0.0'\ndashboards: []"},
+    )
+    item = SimpleNamespace(key="dashboard::demo", name="demo")
+    result = {
+        "valid": True,
+        "counts": {"total": 1, "by_type": {"dashboard": 1}},
+        "conflicts": [
+            {
+                "object_key": item.key,
+                "object_type": "dashboard",
+                "reason": "name_conflict",
+                "suggested_actions": ["overwrite", "skip", "rename"],
+            }
+        ],
+        "warnings": [],
+        "errors": [],
+    }
+    monkeypatch.setattr(
+        "apps.operation_analysis.services.import_export.authorization_service.get_permission_rules",
+        lambda user, current_team, app_name, permission_key, include_children=False: {
+            "instance": [{"id": dashboard.id, "permission": ["View"]}],
+            "team": [],
+        },
+    )
+    monkeypatch.setattr(
+        ImportExportAuthorizationService,
+        "get_existing_objects_batch",
+        classmethod(lambda cls, object_type, items: {item.name: dashboard for item in items}),
     )
 
     updated = ImportExportAuthorizationService.apply_precheck_permissions(request, _build_doc(item), result, current_team=1)

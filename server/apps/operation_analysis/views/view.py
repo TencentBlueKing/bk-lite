@@ -45,13 +45,7 @@ from apps.operation_analysis.services.display_service import (
     resume_grant,
     serialize_grant,
 )
-from apps.operation_analysis.services.share_service import (
-    ShareLinkInvalid,
-    SharePermissionDenied,
-    can_operate_canvas,
-    can_view_canvas,
-    create_or_get_share,
-)
+from apps.operation_analysis.services.share_service import ShareLinkInvalid, SharePermissionDenied, can_view_canvas, create_or_get_share
 from apps.operation_analysis.services.user_messages import oa_message
 from config.drf.pagination import CustomPageNumberPagination
 
@@ -141,8 +135,6 @@ def _create_canvas_share_response(viewset, request, *, resource_type, resource_l
 
     space_id = viewset._parse_current_team_cookie(request)
     resource = viewset.get_object()
-    if hasattr(viewset, "_ensure_canvas_operate") and not getattr(resource, "is_build_in", False):
-        viewset._ensure_canvas_operate(request, resource)
     try:
         result = create_or_get_share(
             resource_type=resource_type,
@@ -626,15 +618,10 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
     serializer_class = ScreenModelSerializer
     filterset_class = ScreenModelFilter
 
-    def _display_screen(self, request, *, operate=False):
+    def _display_screen(self, request):
         screen = self.get_object()
         space_id = self._parse_current_team_cookie(request)
-        allowed = (
-            can_operate_canvas(user=request.user, resource=screen, resource_type="screen", space_id=space_id)
-            if operate
-            else can_view_canvas(user=request.user, resource=screen, resource_type="screen", space_id=space_id)
-        )
-        if not allowed:
+        if not can_view_canvas(user=request.user, resource=screen, resource_type="screen", space_id=space_id):
             raise PermissionDenied(oa_message("messages.share_denied_screen", "无权分享该大屏"))
         return screen, space_id
 
@@ -644,7 +631,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
         from apps.operation_analysis.models.share_models import ScreenDisplayGrant
         from apps.operation_analysis.services.share_audit import log_share_access
 
-        screen, space_id = self._display_screen(request, operate=request.method != "GET")
+        screen, space_id = self._display_screen(request)
         if request.method == "GET":
             try:
                 return Response(serialize_grant(screen.display_grant))
@@ -675,7 +662,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
     def display_grant_pause(self, request, *args, **kwargs):
         from apps.operation_analysis.services.share_audit import log_share_access
 
-        screen, _space_id = self._display_screen(request, operate=True)
+        screen, _space_id = self._display_screen(request)
         try:
             grant = pause_grant(screen=screen)
         except ShareLinkInvalid:
@@ -688,7 +675,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
     def display_grant_resume(self, request, *args, **kwargs):
         from apps.operation_analysis.services.share_audit import log_share_access
 
-        screen, _space_id = self._display_screen(request, operate=True)
+        screen, _space_id = self._display_screen(request)
         try:
             grant = resume_grant(screen=screen)
         except ShareLinkInvalid as exc:
@@ -707,7 +694,7 @@ class ScreenModelViewSet(SubscribableCanvasViewSet):
     def display_grant_regenerate(self, request, *args, **kwargs):
         from apps.operation_analysis.services.share_audit import log_share_access
 
-        screen, space_id = self._display_screen(request, operate=True)
+        screen, space_id = self._display_screen(request)
         try:
             grant = regenerate_grant(
                 screen=screen,

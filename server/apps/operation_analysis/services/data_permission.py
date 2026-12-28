@@ -6,7 +6,7 @@ from rest_framework.exceptions import PermissionDenied
 from apps.core.utils.permission_utils import get_permission_rules, grant_team_ids, grant_team_permissions, union_grant_permissions
 from apps.core.utils.platform_scope import has_unrestricted_org_scope
 from apps.core.utils.team_utils import get_current_team
-from apps.core.utils.viewset_utils import build_json_membership_query
+from apps.core.utils.viewset_utils import AuthViewSet, build_json_membership_query
 from apps.operation_analysis.services.canvas.registry import CANVAS_TYPE_REGISTRY
 from apps.operation_analysis.services.user_messages import oa_message
 
@@ -78,9 +78,40 @@ def filter_datasource_queryset(request, queryset):
     return (permitted | builtins).distinct()
 
 
+class DatasourceDataPermissionMixin:
+    """数据源详情：内置保持既定组织可见，不走数据规则收缩。"""
+
+    def get_queryset_by_permission(self, request, queryset, permission_key=None):
+        permitted = AuthViewSet.get_queryset_by_permission(self, request, queryset, permission_key)
+        if not hasattr(queryset.model, "is_build_in"):
+            return permitted
+        _ct, _ic, _of, org_query = self.filter_by_group(queryset, request, request.user)
+        builtins = queryset.filter(org_query, is_build_in=True)
+        return (permitted | builtins).distinct()
+
+    def get_has_permission(self, user, instance, current_team, is_list=False, is_check=False, include_children=False):
+        if not is_list and getattr(instance, "is_build_in", False):
+            org_field = getattr(self, "ORGANIZATION_FIELD", "groups")
+            org_value = getattr(instance, org_field, []) or []
+            try:
+                team_id = int(current_team)
+            except (TypeError, ValueError):
+                return False
+            return team_id in org_value or not org_value
+        return AuthViewSet.get_has_permission(
+            self,
+            user,
+            instance,
+            current_team,
+            is_list=is_list,
+            is_check=is_check,
+            include_children=include_children,
+        )
+
+
 def instance_permissions(request, instance, permission_key):
     if getattr(instance, "is_build_in", False):
-        return ["View"]
+        return ["View", "Operate"]
     user = getattr(request, "user", None)
     if getattr(user, "is_superuser", False) or has_unrestricted_org_scope(user, "ops-analysis"):
         return ["View", "Operate"]

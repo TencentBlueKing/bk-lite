@@ -74,7 +74,7 @@ export const hasInstanceOperate = (permissions?: string[] | null): boolean => {
   return permissions.includes('Operate');
 };
 
-const VIEW_ONLY_CANVAS_MENU_KEYS = new Set(['export']);
+const VIEW_ONLY_CANVAS_MENU_KEYS = new Set(['export', 'addToCarousel']);
 
 export const getSidebarCanvasMenuKeys = (
   item: {
@@ -96,8 +96,10 @@ export const getSidebarCanvasMenuKeys = (
   } else {
     keys = ['edit', 'delete', 'copy', 'export', 'importUpdate'];
   }
-  if (!hasInstanceOperate(item.permissions)) {
-    return keys.filter((key) => VIEW_ONLY_CANVAS_MENU_KEYS.has(key));
+  if (!item.is_build_in && !hasInstanceOperate(item.permissions)) {
+    return [...keys, 'addToCarousel'].filter((key) =>
+      VIEW_ONLY_CANVAS_MENU_KEYS.has(key),
+    );
   }
   return keys;
 };

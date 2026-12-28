@@ -105,11 +105,11 @@ def empty_grant():
 
 @transaction.atomic
 def create_grant(*, screen, sharer, space_id, duration_days):
-    from apps.operation_analysis.services.share_service import can_operate_canvas
+    from apps.operation_analysis.services.share_service import can_view_canvas
 
     _require_signing_key()
     days = _duration_days(duration_days)
-    if not can_operate_canvas(
+    if not can_view_canvas(
         user=sharer,
         resource=screen,
         resource_type=DashboardShareLink.ResourceType.SCREEN,
@@ -162,9 +162,9 @@ def _replace_secret(grant, *, sharer, space_id, duration_days):
 
 @transaction.atomic
 def regenerate_grant(*, screen, sharer, space_id, duration_days):
-    from apps.operation_analysis.services.share_service import can_operate_canvas
+    from apps.operation_analysis.services.share_service import can_view_canvas
 
-    if not can_operate_canvas(
+    if not can_view_canvas(
         user=sharer,
         resource=screen,
         resource_type=DashboardShareLink.ResourceType.SCREEN,

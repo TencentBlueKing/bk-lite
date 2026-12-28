@@ -186,7 +186,7 @@ const ScreenToolbar: React.FC<ScreenToolbarProps> = ({
           onClick={onPreview}
         />
       </Tooltip>
-      {!shareMode && onOpenShare && canOperate && (
+      {!shareMode && onOpenShare && (
         <Tooltip title={t('dashboard.share')}>
           <Button
             type="text"
@@ -199,7 +199,7 @@ const ScreenToolbar: React.FC<ScreenToolbarProps> = ({
           />
         </Tooltip>
       )}
-      {!shareMode && onOpenDisplay && canOperate && (
+      {!shareMode && onOpenDisplay && (
         <Tooltip title={t('opsAnalysis.screen.displayTitle')}>
           <Button
             type="text"

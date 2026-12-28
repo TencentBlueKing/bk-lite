@@ -180,7 +180,7 @@ const TopologyToolbar: React.FC<ToolbarProps> = ({
         </div>
       )}
 
-      {!shareMode && !isEditMode && onOpenShare && canOperate && (
+      {!shareMode && !isEditMode && onOpenShare && (
         <Tooltip title={t('dashboard.share')}>
           <Button
             type="text"
