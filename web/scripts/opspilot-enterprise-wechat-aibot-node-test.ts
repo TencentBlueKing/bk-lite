@@ -1,3 +1,5 @@
+import { createIntl } from 'react-intl';
+import zh from '../src/app/opspilot/locales/zh.json';
 import {
   getDefaultConfig,
   nodeCategories,
@@ -48,6 +50,10 @@ const normalizedConfig = normalizeEnterpriseWechatAibotConfig({
 
 assert(normalizedConfig.webhook.aibotid === '', 'enterprise_wechat_aibot must clear aibotid before saving');
 
+const intl = createIntl({
+  locale: 'zh',
+  messages: { 'chatflow.configured': zh.chatflow.configured },
+});
 const configuredSummary = formatConfigInfo({
   label: '企微机器人',
   type: 'enterprise_wechat_aibot',
@@ -59,7 +65,9 @@ const configuredSummary = formatConfigInfo({
       aibotid: 'bot-id',
     },
   },
-}, (key: string) => key);
+}, (id: string, defaultMessage?: string, values?: Record<string, string>) =>
+  intl.formatMessage({ id, defaultMessage }, values)
+);
 
 assert(configuredSummary !== 'chatflow.notConfigured', 'configured enterprise_wechat_aibot must not render as not configured');
 assert(configuredSummary.includes('Token'), 'configured enterprise_wechat_aibot summary must mention Token');
