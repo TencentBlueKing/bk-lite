@@ -12,7 +12,7 @@
 |------|------|------|
 | Notification | `models/notification.py` | 站内消息（时间/模块/内容/来源）；另保留 `is_read` 字段，verbose_name 标注「已废弃，保留兼容」并带 `db_index`，已读状态实际不再依赖此字段【已实现/已存在 `models/notification.py:12`】 |
 | NotificationRead | `models/notification.py` | 每用户独立的通知状态（`unique_together` notification+user）；字段含 `is_read`、`read_at`（已读时间）、`is_deleted`（按用户软删除），同时承载按用户隔离的已读与删除状态，而非单纯已读标记【已实现/已存在 `models/notification.py:32-46`】 |
-| UserAppSet | `models/user_app_set.py` | 用户应用看板配置（app_config_list JSON） |
+| UserAppSet | `models/user_app_set.py` | 用户应用看板配置（`app_config_list` 为有序应用 ID JSON 列表；加载时回填最新可见卡片） |
 
 ## 3. 接口【已实现/已存在】
 
@@ -31,8 +31,8 @@
 
 ### 3.3 UserAppSetViewSet（`user_app_sets`）
 `http_method_names` 限定为 get/post【`viewsets/user_app_set.py:16`】，标准的 list/create/retrieve/update/partial_update/destroy 均被显式覆写禁用，返回 405【已实现/已存在 `viewsets/user_app_set.py:18-64`】。对外仅暴露两个自定义 action：
-- `current_user_apps`（detail=False get）：取当前用户应用配置【`user_app_set.py:82-120`】。
-- `configure_user_apps`（detail=False post）：保存当前用户应用配置【`user_app_set.py:122-142`】。
+- `current_user_apps`（detail=False get）：读有序应用 ID（兼容旧整卡取 `id`），用 `SystemMgmt.get_client` 的可见应用回填最新卡片并写 `index`【`user_app_set.py`】。
+- `configure_user_apps`（detail=False post）：从整卡中抽出整数 ID、去重后写入 `app_config_list`【`user_app_set.py`】。
 
 ## 4. 依赖与通信【已实现/已存在】
 - `apps.rpc.system_mgmt.SystemMgmt`：本模块函数视图经其调用三个方法【已实现/已存在 `views.py:101,226,322`】——`init_user_default_attributes`（首登初始化用户默认属性/组/角色）、`send_email_to_receiver`（发送邮箱验证码邮件）、`reset_pwd`（重置密码）；另管理命令 `init_guest_role` 额外调用 `create_guest_role`/`create_default_rule`（见下）。
