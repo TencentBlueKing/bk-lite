@@ -72,7 +72,6 @@ def _body(response):
 
 @pytest.fixture(autouse=True)
 def _fake_cloud_and_empty_rules(monkeypatch):
-    monkeypatch.setattr("apps.cmdb.views.collect.get_permission_rules", lambda *args, **kwargs: {})
     monkeypatch.setattr("apps.rpc.node_mgmt.NodeMgmt", lambda: _CloudRegion())
     monkeypatch.setattr(
         "apps.cmdb.services.k8s_setup.InfraService.generate_install_token",

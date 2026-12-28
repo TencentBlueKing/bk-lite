@@ -57,12 +57,20 @@ export function findPermissionInTree(
 export function getPermissionConfig(
   permissions: PermissionsState,
   module: string,
-  subModule?: string
+  subModule?: string,
+  path?: string[],
 ): PermissionConfig | undefined {
   if (!subModule) {
     const modulePermission = permissions[module];
     return modulePermission && typeof (modulePermission as ModulePermissionConfig).type !== 'undefined'
       ? (modulePermission as ModulePermissionConfig)
+      : undefined;
+  }
+
+  if (module === 'task' && path?.length) {
+    const value = getNestedValue(permissions, path);
+    return value && typeof value === 'object' && typeof (value as PermissionConfig).type !== 'undefined'
+      ? (value as PermissionConfig)
       : undefined;
   }
 
@@ -114,6 +122,7 @@ export function getFirstLeafModule(module: ModuleItem): string {
 export interface PermissionLeaf {
   module: string;
   subModule?: string;
+  path?: string[];
   label: string;
 }
 
@@ -123,16 +132,17 @@ export function listPermissionLeaves(
 ): PermissionLeaf[] {
   const rows: PermissionLeaf[] = [];
 
-  const walk = (module: string, node: ModuleItem, parents: string[]) => {
+  const walk = (module: string, node: ModuleItem, parents: string[], namePath: string[]) => {
     const name = node.display_name || node.name;
     if (isCatalogGroup(module, node, parents)) {
-      node.children?.forEach((child) => walk(module, child, [...parents, name]));
+      node.children?.forEach((child) => walk(module, child, [...parents, name], [...namePath, node.name]));
       return;
     }
     if (!node.children?.length) {
       rows.push({
         module,
         subModule: parents.length === 0 ? undefined : node.name,
+        path: [...namePath, node.name],
         label: parents.length === 0 ? name : [...parents, name].join(' / '),
       });
     }
@@ -144,7 +154,7 @@ export function listPermissionLeaves(
       rows.push({ module, label: module });
       return;
     }
-    walk(module, node, []);
+    walk(module, node, [], []);
   });
 
   return rows;
@@ -185,7 +195,8 @@ export interface PermissionCatalogNode {
 function isCatalogGroup(module: string, node: ModuleItem, parents: string[]): boolean {
   // CMDB 实例的第一层是模型分类，日志类型和云区域也会返回空 children，但可直接授权。
   const isInstanceCategory = module === 'instances' && parents.length === 1;
-  return Array.isArray(node.children) && (node.children.length > 0 || isInstanceCategory);
+  const isTaskGroup = module === 'task' && parents.length === 1;
+  return Array.isArray(node.children) && (node.children.length > 0 || isInstanceCategory || isTaskGroup);
 }
 
 export function buildPermissionCatalog(

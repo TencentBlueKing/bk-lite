@@ -5,11 +5,8 @@
 
 from types import SimpleNamespace
 
-import pytest
-
 from apps.cmdb.display_field.handler import DisplayFieldHandler
 from apps.cmdb.permissions.inst_task_permission import InstanceTaskPermission
-
 
 # --------------------------------------------------------------------------
 # build_display_fields
@@ -25,9 +22,7 @@ def test_build_display_fields_no_attrs():
 
 def test_build_display_fields_skips_non_target_type():
     data = {"inst_name": "h"}
-    DisplayFieldHandler.build_display_fields(
-        "host", data, [{"attr_id": "inst_name", "attr_type": "str"}]
-    )
+    DisplayFieldHandler.build_display_fields("host", data, [{"attr_id": "inst_name", "attr_type": "str"}])
     # str 不在 DISPLAY_FIELD_TYPES → 不生成 _display
     assert "inst_name_display" not in data
 
@@ -35,7 +30,8 @@ def test_build_display_fields_skips_non_target_type():
 def test_build_display_fields_skips_missing_attr():
     data = {"inst_name": "h"}
     DisplayFieldHandler.build_display_fields(
-        "host", data,
+        "host",
+        data,
         [{"attr_id": "status", "attr_type": "enum", "option": [{"id": "1", "name": "运行"}]}],
     )
     # status 不在 data 中 → 跳过
@@ -45,9 +41,9 @@ def test_build_display_fields_skips_missing_attr():
 def test_build_display_fields_enum():
     data = {"status": "1"}
     DisplayFieldHandler.build_display_fields(
-        "host", data,
-        [{"attr_id": "status", "attr_type": "enum",
-          "option": [{"id": "1", "name": "运行中"}, {"id": "2", "name": "已停止"}]}],
+        "host",
+        data,
+        [{"attr_id": "status", "attr_type": "enum", "option": [{"id": "1", "name": "运行中"}, {"id": "2", "name": "已停止"}]}],
     )
     assert data["status_display"] == "运行中"
 
@@ -55,7 +51,9 @@ def test_build_display_fields_enum():
 def test_build_display_fields_tag():
     data = {"tag": ["env:prod"]}
     DisplayFieldHandler.build_display_fields(
-        "host", data, [{"attr_id": "tag", "attr_type": "tag"}],
+        "host",
+        data,
+        [{"attr_id": "tag", "attr_type": "tag"}],
     )
     assert "env:prod" in data["tag_display"]
 
@@ -63,7 +61,9 @@ def test_build_display_fields_tag():
 def test_build_display_fields_table():
     data = {"cfg": [{"k": "v"}]}
     DisplayFieldHandler.build_display_fields(
-        "host", data, [{"attr_id": "cfg", "attr_type": "table"}],
+        "host",
+        data,
+        [{"attr_id": "cfg", "attr_type": "table"}],
     )
     assert "v" in data["cfg_display"]
 
@@ -74,9 +74,7 @@ def test_build_display_fields_table():
 
 
 def test_convert_enum_to_display():
-    assert DisplayFieldHandler._convert_enum_to_display(
-        "1", [{"id": "1", "name": "运行"}]
-    ) == "运行"
+    assert DisplayFieldHandler._convert_enum_to_display("1", [{"id": "1", "name": "运行"}]) == "运行"
 
 
 def test_convert_tag_to_display():
@@ -95,59 +93,56 @@ def test_convert_table_to_display():
 
 def test_inst_task_perm_no_rule_allows(monkeypatch):
     monkeypatch.setattr(
-        "apps.cmdb.permissions.inst_task_permission.get_cmdb_rules",
-        lambda request: {},
+        "apps.cmdb.permissions.inst_task_permission.task_has_permission",
+        lambda request, obj, required: True,
     )
     perm = InstanceTaskPermission()
     request = SimpleNamespace()
     view = SimpleNamespace(action="list")
-    obj = SimpleNamespace(task_type="x", id=1)
+    obj = SimpleNamespace(task_type="host", model_id="host", id=1, params={})
     assert perm.has_object_permission(request, view, obj) is True
 
 
-def test_inst_task_perm_global_view(monkeypatch):
-    rules = {"x": [{"id": "0", "permission": ["View"]}]}
-    monkeypatch.setattr(
-        "apps.cmdb.permissions.inst_task_permission.get_cmdb_rules",
-        lambda request: rules,
-    )
-    perm = InstanceTaskPermission()
-    view = SimpleNamespace(action="list")
-    obj = SimpleNamespace(task_type="x", id=1)
-    assert perm.has_object_permission(SimpleNamespace(), view, obj) is True
+def test_inst_task_perm_operate_requires_operate(monkeypatch):
+    seen = {}
 
+    def fake_has(request, obj, required):
+        seen["required"] = required
+        return required == "Operate"
 
-def test_inst_task_perm_operate_action_global(monkeypatch):
-    rules = {"x": [{"id": "0", "permission": ["Operator"]}]}
-    monkeypatch.setattr(
-        "apps.cmdb.permissions.inst_task_permission.get_cmdb_rules",
-        lambda request: rules,
-    )
+    monkeypatch.setattr("apps.cmdb.permissions.inst_task_permission.task_has_permission", fake_has)
     perm = InstanceTaskPermission()
     view = SimpleNamespace(action="update")
-    obj = SimpleNamespace(task_type="x", id=1)
+    obj = SimpleNamespace(task_type="host", model_id="host", id=1, params={})
     assert perm.has_object_permission(SimpleNamespace(), view, obj) is True
+    assert seen["required"] == "Operate"
 
 
-def test_inst_task_perm_specific_id_allowed(monkeypatch):
-    rules = {"x": [{"id": "5", "permission": ["View"]}]}
-    monkeypatch.setattr(
-        "apps.cmdb.permissions.inst_task_permission.get_cmdb_rules",
-        lambda request: rules,
-    )
+def test_inst_task_perm_collect_now_requires_operate(monkeypatch):
+    seen = {}
+
+    def fake_has(request, obj, required):
+        seen["required"] = required
+        return False
+
+    monkeypatch.setattr("apps.cmdb.permissions.inst_task_permission.task_has_permission", fake_has)
     perm = InstanceTaskPermission()
-    view = SimpleNamespace(action="list")
-    obj = SimpleNamespace(task_type="x", id=5)
-    assert perm.has_object_permission(SimpleNamespace(), view, obj) is True
-
-
-def test_inst_task_perm_denied(monkeypatch):
-    rules = {"x": [{"id": "5", "permission": ["View"]}]}
-    monkeypatch.setattr(
-        "apps.cmdb.permissions.inst_task_permission.get_cmdb_rules",
-        lambda request: rules,
-    )
-    perm = InstanceTaskPermission()
-    view = SimpleNamespace(action="list")
-    obj = SimpleNamespace(task_type="x", id=99)
+    view = SimpleNamespace(action="collect_now")
+    obj = SimpleNamespace(task_type="host", model_id="host", id=1, params={})
     assert perm.has_object_permission(SimpleNamespace(), view, obj) is False
+    assert seen["required"] == "Operate"
+
+
+def test_inst_task_perm_view_action_uses_view(monkeypatch):
+    seen = {}
+
+    def fake_has(request, obj, required):
+        seen["required"] = required
+        return True
+
+    monkeypatch.setattr("apps.cmdb.permissions.inst_task_permission.task_has_permission", fake_has)
+    perm = InstanceTaskPermission()
+    view = SimpleNamespace(action="retrieve")
+    obj = SimpleNamespace(task_type="host", model_id="host", id=5, params={})
+    assert perm.has_object_permission(SimpleNamespace(), view, obj) is True
+    assert seen["required"] == "View"
