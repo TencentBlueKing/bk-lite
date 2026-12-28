@@ -11,6 +11,7 @@ import pytest
 
 from apps.console_mgmt.models import Notification, NotificationRead, UserAppSet
 from apps.console_mgmt.serializers import NotificationSerializer
+from apps.console_mgmt.tests.conftest import seed_visible_apps
 from apps.console_mgmt.tests.factories import NotificationFactory
 
 pytestmark = [pytest.mark.django_db, pytest.mark.integration]
@@ -80,22 +81,27 @@ class TestNotificationSerializerIsRead:
 
 
 class TestCurrentUserAppsTranslation:
-    def test_内置应用翻译description与tags(self, make_client):
-        from apps.system_mgmt.models.app import App
-
+    def test_内置应用翻译description与tags(self, make_client, passthrough_license):
         user, client = make_client("transuser", locale="zh-CN")
-        App.objects.create(
-            name="monitor",
-            display_name="监控",
-            url="/monitor/view",
-            is_build_in=True,
-            tags=["tag.ops"],
+        apps = seed_visible_apps(
+            user.username,
+            domain=user.domain,
+            app_specs=[
+                {
+                    "name": "monitor",
+                    "display_name": "监控",
+                    "url": "/monitor/view",
+                    "description": "app.monitor",
+                    "is_build_in": True,
+                    "tags": ["tag.quick_search", "tag.unknown"],
+                }
+            ],
         )
         UserAppSet.objects.create(
             username=user.username,
             domain=user.domain,
             app_config_list=[
-                {"name": "monitor", "is_build_in": True, "description": "old", "tags": ["stale"]},
+                {"id": apps[0].id, "name": "monitor", "is_build_in": True, "description": "old", "tags": ["stale"]},
             ],
         )
         resp = client.get(f"{APP_BASE}current_user_apps/")
@@ -103,25 +109,29 @@ class TestCurrentUserAppsTranslation:
         data = _data(resp)
         assert len(data) == 1
         item = data[0]
-        # tags 应从 App 表最新值刷新（经 loader 翻译，缺翻译时回退原 key）
-        assert item["tags"] == ["tag.ops"] or all(isinstance(t, str) for t in item["tags"])
+        assert item["description"] == "用于实时监测和管理系统运行状态的平台，提供数据可视化、告警通知、性能分析等功能，帮助快速定位问题，保障业务稳定"
+        assert item["tags"] == ["快速检索", "tag.unknown"]
 
-    def test_内置应用翻译display_name(self, make_client):
-        from apps.system_mgmt.models.app import App
-
+    def test_内置应用翻译display_name(self, make_client, passthrough_license):
         user, client = make_client("namedisplay", locale="zh-Hans")
-        App.objects.create(
-            name="alarm",
-            display_name="Alarm",
-            url="/alarm",
-            is_build_in=True,
-            tags=[],
+        apps = seed_visible_apps(
+            user.username,
+            domain=user.domain,
+            app_specs=[
+                {
+                    "name": "alarm",
+                    "display_name": "Alarm",
+                    "url": "/alarm",
+                    "is_build_in": True,
+                    "tags": [],
+                }
+            ],
         )
         UserAppSet.objects.create(
             username=user.username,
             domain=user.domain,
             app_config_list=[
-                {"name": "alarm", "is_build_in": True, "display_name": "Alarm", "description": "old"},
+                {"id": apps[0].id, "name": "alarm", "is_build_in": True, "display_name": "Alarm", "description": "old"},
             ],
         )
         resp = client.get(f"{APP_BASE}current_user_apps/")
@@ -129,23 +139,28 @@ class TestCurrentUserAppsTranslation:
         item = _data(resp)[0]
         assert item["display_name"] == "告警中心"
 
-    def test_内置应用入口url跟随App表刷新(self, make_client):
-        from apps.system_mgmt.models.app import App
-
+    def test_内置应用入口url跟随App表刷新(self, make_client, passthrough_license):
         user, client = make_client("apmentry")
-        App.objects.create(
-            name="apm",
-            display_name="APM",
-            url="/apm/home",
-            icon="monitor",
-            is_build_in=True,
-            tags=["tag.apm_integration"],
+        apps = seed_visible_apps(
+            user.username,
+            domain=user.domain,
+            app_specs=[
+                {
+                    "name": "apm",
+                    "display_name": "APM",
+                    "url": "/apm/home",
+                    "icon": "monitor",
+                    "is_build_in": True,
+                    "tags": ["tag.apm_integration"],
+                }
+            ],
         )
         UserAppSet.objects.create(
             username=user.username,
             domain=user.domain,
             app_config_list=[
                 {
+                    "id": apps[0].id,
                     "name": "apm",
                     "is_build_in": True,
                     "url": "/apm/services",
