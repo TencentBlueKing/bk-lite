@@ -94,6 +94,9 @@ class PackageMgmtView(
 
         self._require_write_permission(request, package_type, "create")
 
+        if package_type == PackageConstants.TYPE_COLLECTOR:
+            return WebUtils.response_error(error_message=PackageConstants.ERROR_MSG_COLLECTOR_UPLOAD_DISABLED)
+
         # 校验包并自动识别版本
         is_valid, error_message, parsed_info = PackageService.validate_package(
             uploaded_file.name, package_type, os_type, object_name, cpu_architecture
