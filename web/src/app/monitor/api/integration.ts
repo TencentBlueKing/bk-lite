@@ -284,6 +284,10 @@ const useIntegrationApi = () => {
       restoreBuiltinPlugin: async (id: React.Key) => {
         return await post(`/monitor/api/monitor_plugin/${String(id)}/restore_builtin/`);
       },
+      previewCollectTemplateConfigs: bindPost<{
+        instance_ids: React.Key[];
+        monitor_plugin_id?: React.Key;
+      }>(post, '/monitor/api/node_mgmt/preview_collect_template_configs/'),
       updateCollectTemplateConfigs: bindPost<{
         instance_ids: React.Key[];
         monitor_plugin_id?: React.Key;

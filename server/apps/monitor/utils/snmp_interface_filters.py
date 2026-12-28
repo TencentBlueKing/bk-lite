@@ -167,6 +167,21 @@ FILTER_BINDINGS = {
 }
 
 
+def interface_filter_template_vars(content: dict | None) -> dict[str, list[str]]:
+    """从已落盘 TOML 的过滤 owner 反解模板变量。拆分后白名单在 snmp[1]。"""
+    owner = select_interface_filter_owner(snmp_input_configs(content))
+    if not isinstance(owner, dict):
+        return {}
+    restored: dict[str, list[str]] = {}
+    for field, (table, key, normalize) in FILTER_BINDINGS.items():
+        current = owner.get(table)
+        raw = current.get(key) if isinstance(current, dict) else None
+        values = normalize(raw)
+        if values:
+            restored[field] = values
+    return restored
+
+
 def interface_filter_updates(values: dict, config: dict | None = None) -> list[tuple[str, str, list[str]]]:
     """渲染只合并显式提交的键。编辑时用原配置补齐缺项，显式空值仍表示清除。"""
     normalized = {}

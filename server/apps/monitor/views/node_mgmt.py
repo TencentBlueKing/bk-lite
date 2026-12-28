@@ -153,6 +153,18 @@ class NodeMgmtView(ViewSet):
         log_monitor(request, OperationAction.UPDATE, "修改采集配置", target_type="monitor_instance", target_id=instance_ref or "", detail=detail)
         return WebUtils.response_success()
 
+    @action(methods=["post"], detail=False, url_path="preview_collect_template_configs")
+    def preview_collect_template_configs(self, request):
+        actor_context = _build_actor_context(request)
+        from apps.monitor.services.collect_config_update import CollectConfigUpdateService
+
+        result = CollectConfigUpdateService.preview_instances(
+            request.data.get("instance_ids"),
+            request.data.get("monitor_plugin_id"),
+            actor_context,
+        )
+        return WebUtils.response_success(result)
+
     @action(methods=["post"], detail=False, url_path="update_collect_template_configs")
     def update_collect_template_configs(self, request):
         actor_context = _build_actor_context(request)
