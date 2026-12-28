@@ -9,9 +9,9 @@ from apps.core.logger import celery_logger as logger
 from apps.monitor.models import CollectConfig, MonitorAlert, MonitorEvent, MonitorInstance
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
+from apps.monitor.services.policy_multi import is_multi_query
 from apps.monitor.tasks.utils.policy_calculate import calculate_alerts, vm_to_dataframe
 from apps.monitor.tasks.utils.policy_calculate_multi import calculate_multi_alerts
-from apps.monitor.services.policy_multi import is_multi_query
 from apps.monitor.utils.alert_name_variables import overlay_dimension_field_values
 from apps.monitor.utils.dimension import (
     ScopedInstanceMatcher,
@@ -469,7 +469,23 @@ class AlertDetector:
             return
         MonitorAlert.objects.filter(id__in=list(alert_ids)).update(info_event_count=F("info_event_count") + 1)
 
-    def recover_threshold_alerts(self):
+    def _recovery_values_from_info_events(self, alerts, info_events):
+        if not info_events:
+            return {}
+        values_by_metric = {}
+        for event in info_events:
+            metric_instance_id = event.get("metric_instance_id")
+            if metric_instance_id is None or "value" not in event:
+                continue
+            values_by_metric[metric_instance_id] = event["value"]
+        values_by_alert_id = {}
+        for alert in alerts:
+            metric_instance_id = self._get_alert_metric_instance_id(alert)
+            if metric_instance_id in values_by_metric:
+                values_by_alert_id[alert.id] = values_by_metric[metric_instance_id]
+        return values_by_alert_id
+
+    def recover_threshold_alerts(self, info_events=None):
         if self.policy.recovery_condition <= 0:
             return []
 
@@ -511,6 +527,7 @@ class AlertDetector:
                 event_time=end_time,
                 operator="system",
                 reason="auto_recovered",
+                values_by_alert_id=self._recovery_values_from_info_events(alerts_to_recover, info_events),
             )
             notifier.enqueue_alert_center_deliveries(
                 alerts_to_recover,

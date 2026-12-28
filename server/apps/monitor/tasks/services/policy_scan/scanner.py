@@ -178,7 +178,7 @@ class MonitorPolicyScan:
         """处理阈值告警"""
         alert_events, info_events, hold_events = self.alert_detector.detect_threshold_alerts()
         self.alert_detector.count_events(alert_events, info_events)
-        recovered_events = self.alert_detector.recover_threshold_alerts() or []
+        recovered_events = self.alert_detector.recover_threshold_alerts(info_events) or []
         return alert_events, info_events, hold_events, recovered_events
 
     def _process_no_data_alerts(self):
