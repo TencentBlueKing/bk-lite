@@ -98,7 +98,7 @@ const NodeStatusWidget = ({ nodeId }: NodeStatusWidgetProps) => {
       .then(guard((data: { items?: NodeStatusPayload[] }) => {
         const item = data?.items?.[0] || null;
         if (!item) {
-          widget.setError(tRef.current('node-manager.cloudregion.node.publicWidgetNotFound'));
+          widget.fail(new Error('not_found'), tRef.current);
           setNode(null);
           return;
         }
