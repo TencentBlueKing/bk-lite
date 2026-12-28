@@ -56,7 +56,7 @@ def _call_collect_template(method, permissions, *, is_superuser=False, legacy_pe
         user=SimpleNamespace(is_superuser=is_superuser, permission=user_permissions, locale="en"),
     )
     view = MonitorPluginViewSet()
-    view.get_object = Mock(return_value=SimpleNamespace(template_type="snmp"))
+    view.get_object = Mock(return_value=SimpleNamespace(id="plugin-1", name="SNMP", template_type="snmp"))
 
     with (
         patch("apps.core.decorators.api_permission.WebUtils.response_403", return_value=_DENIED),
