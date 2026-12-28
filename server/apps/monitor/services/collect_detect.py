@@ -72,6 +72,7 @@ STARGAZER_UNREACHABLE_MESSAGE = "无法连接 Stargazer 服务，请检查云区
 AUTH_REJECTED_MESSAGE = "探测请求被目标拒绝（鉴权失败），请检查账号、密码、AccessKey 或证书是否正确。"
 CONNECT_STATUS_DOWN_MESSAGE = "目标已响应，但连接状态为异常。请检查地址、账号权限，以及目标是否返回了可采集的监控数据。"
 EMPTY_METRICS_MESSAGE = "探测命令已执行，但未采集到有效指标。请检查认证信息、采集过滤条件，或确认目标当前存在可采集数据后重试。"
+PROCESS_PORT_DETECT_NO_PORTS_MESSAGE = "只勾选了端口探测，但未填写端口，没有可探测的采集项。请填写端口，或同时勾选进程统计。"
 NODE_DETECT_BUSY_MESSAGE = "同一采集节点同时进行的探测已达上限（2 个），请等待当前探测完成后再试，避免打满节点和 Stargazer。"
 LOCKED_REGION_ENV_KEY = "STARGAZER_URL"
 NODE_DETECT_LOCK_ATTEMPTS = 4
@@ -84,6 +85,7 @@ def probe_timeout_message(timeout) -> str:
 
 
 _STARGAZER_MONITOR_METRICS_URL = re.compile(r"\$\{STARGAZER_URL\}/api/(?:enterprise/)?monitor/[^\"']*?/metrics")
+_DETECT_INPUT_TABLE = re.compile(r"(?m)^\s*\[\[inputs\.[^\]]+\]\]")
 _COLLECT_DETECT_HEADER_KEY = "X-Collect-Detect"
 _TOML_HEADER_NAME = re.compile(r"[A-Za-z0-9_.\-]+")
 _DURATION_SECONDS_RE = re.compile(
@@ -545,6 +547,13 @@ class CollectDetectService:
                 )
             config_content = substitute_sidecar_node_variables(config_content, node)
             config_content = inject_stargazer_collect_detect_header(config_content)
+            if cls._is_empty_process_port_detect(config_context, config_content):
+                return cls._fail_detect(
+                    task,
+                    PROCESS_PORT_DETECT_NO_PORTS_MESSAGE,
+                    sensitive_values,
+                    code="no_detect_inputs",
+                )
             referenced_names = extract_referenced_env_names(config_content)
             uses_stargazer = LOCKED_REGION_ENV_KEY in referenced_names
             region_env, public_env, region_unavailable = cls._load_region_env(getattr(node, "cloud_region_id", None) if node else None)
@@ -692,6 +701,19 @@ class CollectDetectService:
             if "child" not in config_types:
                 config_types = [*config_types, "child"]
         return config_types
+
+    @staticmethod
+    def _is_empty_process_port_detect(config_context, config_content):
+        if _DETECT_INPUT_TABLE.search(config_content or ""):
+            return False
+        metric_type = (config_context or {}).get("metric_type")
+        if isinstance(metric_type, list):
+            metric_types = [str(item) for item in metric_type if item]
+        elif metric_type:
+            metric_types = [str(metric_type)]
+        else:
+            metric_types = []
+        return "net_response" in metric_types and "procstat" not in metric_types
 
     @staticmethod
     def _plugin_template_id(plugin):
