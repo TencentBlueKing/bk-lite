@@ -575,7 +575,7 @@ def watch_governance_timeouts() -> None:
     from apps.patch_mgmt.config import DISPATCH_TIMEOUT, RECONCILE_TIMEOUT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status
+    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, cancel_windows_host_jobs
     from apps.patch_mgmt.services.windows_package import expire_stale_windows_package_uploads
     from apps.patch_mgmt.utils.i18n import patch_message
 
@@ -682,6 +682,10 @@ def watch_governance_timeouts() -> None:
             changed_task_ids.add(host.task_id)
             task_id = host.task_id
             target_id = host.target_id
+        if task_type == GovernanceTaskType.INSTALL:
+            cancel_windows_host_jobs(task_id, target_id, install=True)
+        elif task_type == GovernanceTaskType.ASSESS:
+            cancel_windows_host_jobs(task_id, target_id, scan=True)
         if should_reconcile:
             reconcile_governance_host.apply_async(args=[task_id, target_id])
 
