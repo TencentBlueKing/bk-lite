@@ -552,7 +552,7 @@ def _windows_start_job_command(task_name: str, script_path: str, result_path: st
         f"$tn='{task_name}';"
         "if(Test-Path -LiteralPath $rp){Get-Content -LiteralPath $rp -Raw; exit 0};"
         "$existing=Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
-        "if($existing -and $existing.State -eq 'Running'){Write-Output 'InstallJobRunning=True'; exit 0};"
+        "if($existing -and ($existing.State -eq 'Running' -or $existing.State -eq 'Queued')){Write-Output 'InstallJobRunning=True'; exit 0};"
         f"@'\n{inner_script}\n'@ -replace '__RP__',$rp | Out-File -LiteralPath $sp -Encoding utf8 -Force;"
         "$action=New-ScheduledTaskAction -Execute 'powershell.exe' "
         "-Argument ('-NoProfile -ExecutionPolicy Bypass -File \"{0}\"' -f $sp);"
@@ -573,7 +573,7 @@ def _windows_query_job_command(task_name: str, script_path: str, result_path: st
         "if(Test-Path -LiteralPath $rp){Get-Content -LiteralPath $rp -Raw; exit 0};"
         "$running=$false;"
         "$task=Get-ScheduledTask -TaskName $tn -ErrorAction SilentlyContinue;"
-        "if($task -and $task.State -eq 'Running'){$running=$true};"
+        "if($task -and ($task.State -eq 'Running' -or $task.State -eq 'Queued')){$running=$true};"
         "if(-not $running){"
         "$proc=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
         "Where-Object { $_.CommandLine -like ('*' + $sp + '*') });"
@@ -857,6 +857,12 @@ def _windows_install_jobs(
     return jobs
 
 
+def _windows_command_text(result: dict[str, Any]) -> str:
+    stdout = str(result.get("stdout") or "")
+    stderr = str(result.get("stderr") or "")
+    return "\n".join(part for part in (stdout, stderr) if part)
+
+
 def _windows_output_has_install_result(stdout: str) -> bool:
     text = stdout or ""
     return "InstallResult=" in text or "InstallError=" in text or "No matching updates found" in text
@@ -866,9 +872,18 @@ def _windows_cleanup_install_files_command(task_id: int, target_id: int) -> str:
     token = _windows_job_token(task_id, target_id)
     return (
         "$ProgressPreference='SilentlyContinue';"
-        f"Remove-Item -LiteralPath 'C:\\Windows\\Temp\\wua_install_{token}.ps1','C:\\Windows\\Temp\\wua_install_{token}.txt' -Force -ErrorAction SilentlyContinue;"
-        f"Get-ChildItem -LiteralPath 'C:\\Windows\\Temp' -Filter 'manual_patch_{token}_*' -ErrorAction SilentlyContinue | "
-        "Remove-Item -Force -ErrorAction SilentlyContinue;"
+        f"$wua='WUA_Install_{token}';"
+        "Stop-ScheduledTask -TaskName $wua -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $wua -Confirm:$false -ErrorAction SilentlyContinue;"
+        "Get-ScheduledTask -ErrorAction SilentlyContinue | "
+        f"Where-Object {{ $_.TaskName -like 'Manual_Patch_{token}_*' }} | ForEach-Object {{"
+        "Stop-ScheduledTask -TaskName $_.TaskName -ErrorAction SilentlyContinue;"
+        "Unregister-ScheduledTask -TaskName $_.TaskName -Confirm:$false -ErrorAction SilentlyContinue"
+        "};"
+        f"Remove-Item -LiteralPath 'C:\\Windows\\Temp\\wua_install_{token}.ps1',"
+        f"'C:\\Windows\\Temp\\wua_install_{token}.txt' -Force -ErrorAction SilentlyContinue;"
+        f"Get-ChildItem -LiteralPath 'C:\\Windows\\Temp' -Filter 'manual_patch_{token}_*' "
+        "-ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue;"
         "Write-Output 'InstallJobCleaned=True'"
     )
 
@@ -886,9 +901,36 @@ def _windows_read_install_results_command(task_id: int, target_id: int) -> str:
     )
 
 
-def _windows_result_files_outcome(stdout: str) -> Optional[bool]:
+def _windows_expected_install_result_count(patches: list[Patch]) -> int:
+    manual_count = 0
+    has_wua = False
+    for patch in patches:
+        try:
+            detail = patch.windows_detail
+        except Exception:
+            continue
+        if getattr(detail, "package_file", None):
+            manual_count += 1
+            continue
+        if (detail.kb_number or "").strip():
+            has_wua = True
+    return manual_count + (1 if has_wua else 0)
+
+
+def _windows_result_file_count(stdout: str) -> int:
     text = stdout or ""
-    if "InstallJobResult=Missing" in text or not text.strip():
+    return (
+        len(_INSTALL_RESULT_RE.findall(text))
+        + text.count("InstallError=")
+        + text.count("No matching updates found")
+    )
+
+
+def _windows_result_files_outcome(stdout: str, expected_count: int = 0) -> Optional[bool]:
+    text = stdout or ""
+    if "InstallJobResult=Missing" in text or "InstallJobResult=Incomplete" in text or not text.strip():
+        return None
+    if expected_count and _windows_result_file_count(text) < expected_count:
         return None
     if "InstallError=" in text or "No matching updates found" in text:
         return False
@@ -2097,8 +2139,11 @@ def _install_activity_command(os_type: str, task_id: Optional[int] = None, targe
             return (
                 "$ProgressPreference='SilentlyContinue';"
                 "$running=$false;"
-                f"$tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {{ $_.TaskName -eq 'WUA_Install_{token}' -or $_.TaskName -like 'Manual_Patch_{token}_*' }});"
-                "if(@($tasks | Where-Object { $_.State -eq 'Running' }).Count -gt 0){$running=$true};"
+                "$tasks=@(Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {"
+                f"$_.TaskName -eq 'WUA_Install_{token}' -or $_.TaskName -like 'Manual_Patch_{token}_*'"
+                "});"
+                "if(@($tasks | Where-Object { $_.State -eq 'Running' -or $_.State -eq 'Queued' }).Count -gt 0)"
+                "{$running=$true};"
                 "if(-not $running){"
                 "$procs=@(Get-CimInstance Win32_Process -Filter \"Name='powershell.exe'\" | "
                 f"Where-Object {{ $_.CommandLine -like '*wua_install_{token}*' -or $_.CommandLine -like '*manual_patch_{token}_*' }});"
@@ -2540,7 +2585,10 @@ def _begin_windows_install_reconcile(host: GovernanceTaskHost, target: PatchTarg
 
     cancel_windows_host_jobs(host.task_id, target.id, install=True)
     now = timezone.now()
-    updated = GovernanceTaskHost.objects.filter(pk=host.pk, stage="installing").update(
+    filters = {"pk": host.pk, "stage": "installing"}
+    if host.execution_token:
+        filters["execution_token"] = host.execution_token
+    updated = GovernanceTaskHost.objects.filter(**filters).update(
         stage="reconciling",
         stage_color="processing",
         reason=reason,
@@ -2588,7 +2636,7 @@ def _poll_windows_install_job(
     _append_host_log(host, job["start"], result)
     if _is_timeout_result(result):
         return None, "timeout"
-    stdout = str(result.get("stdout") or "")
+    stdout = _windows_command_text(result)
     if (
         _windows_output_has_install_result(stdout)
         or result.get("error")
@@ -2623,7 +2671,7 @@ def _poll_windows_install_job(
             continue
         if _is_timeout_result(result):
             return None, "timeout"
-        stdout = str(result.get("stdout") or "")
+        stdout = _windows_command_text(result)
         if _windows_output_has_install_result(stdout):
             _append_host_log(host, job["query"], result)
             return result, "done"
@@ -2848,7 +2896,7 @@ def _execute_install(  # noqa: C901
                 return
             if not isinstance(last_result, dict):
                 last_result = {"error": str(last_result), "exit_code": None}
-            if last_result.get("error") and not _windows_output_has_install_result(str(last_result.get("stdout") or "")):
+            if last_result.get("error") and not _windows_output_has_install_result(_windows_command_text(last_result)):
                 overall_reasons.append(f"执行器异常: {last_result.get('error')}")
                 execution_failed = True
                 windows_results.append((False, f"执行器异常: {last_result.get('error')}", False))
@@ -3128,6 +3176,15 @@ def reconcile_install_host(
 
     windows_file_outcome = None
     if target.os_type == OSType.WINDOWS:
+        selected_patch_ids = [
+            int(item["patch_id"])
+            for item in (task.risk_snapshot or [])
+            if int(item.get("host_id") or 0) == target.id and item.get("patch_id")
+        ]
+        selected_patch_ids = list(dict.fromkeys(selected_patch_ids))
+        expected_patch_ids = selected_patch_ids if selected_patch_ids else (task.patch_list or [])
+        patches = list(Patch.objects.filter(pk__in=expected_patch_ids).select_related("windows_detail"))
+        expected_count = _windows_expected_install_result_count(patches)
         result_command = _windows_read_install_results_command(task.id, target.id)
         try:
             result_file = _execute_command(
@@ -3137,7 +3194,10 @@ def reconcile_install_host(
                 execution_id=execution_id,
             )
             _append_host_log(host, result_command, result_file)
-            windows_file_outcome = _windows_result_files_outcome(str(result_file.get("stdout") or ""))
+            windows_file_outcome = _windows_result_files_outcome(
+                _windows_command_text(result_file),
+                expected_count=expected_count,
+            )
         except Exception as exc:  # noqa: BLE001
             logger.warning("安装结果文件核验失败 task=%s target=%s: %s", task.id, target.id, exc)
             windows_file_outcome = None
