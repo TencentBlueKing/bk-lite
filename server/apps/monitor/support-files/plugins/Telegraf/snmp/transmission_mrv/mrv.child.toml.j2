@@ -128,7 +128,7 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["mrv"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 机箱温度：不受支持哨兵 -2147483648（0x80000000）或非整数读数在采集侧直接丢弃（查询侧过滤保留不变）。----
 [[processors.starlark]]
@@ -141,4 +141,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["mrv"]
+        instance_id = ["{{ instance_id }}"]

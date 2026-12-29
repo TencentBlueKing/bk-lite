@@ -128,7 +128,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["comtrol"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -165,4 +165,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["comtrol"]
+        instance_id = ["{{ instance_id }}"]

@@ -116,7 +116,7 @@
 
 [[processors.enum]]
     [processors.enum.tagpass]
-        brand = ["wti"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "wti_input_power_1_state"
         dest = "wti_input_power_1_state"
@@ -158,7 +158,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["wti"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 支路计量拆分：每个单元按支路拆成 wti_branch（标签 branch=A / B / C / D），原始行不落库。
 # 电压须为 1~600 V，否则视为该支路不存在、整条支路不出点；电流原始值须为 0~10000（÷10 → A）；功率须为 0~100000 W。----
@@ -190,4 +190,4 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["wti"]
+        instance_id = ["{{ instance_id }}"]

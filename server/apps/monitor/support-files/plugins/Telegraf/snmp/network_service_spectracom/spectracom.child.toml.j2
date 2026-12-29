@@ -70,7 +70,7 @@
 [[processors.enum]]
     namepass = ["snmp"]
     [processors.enum.tagpass]
-        brand = ["spectracom"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "network_service_spectracom_sync_state"
         dest = "network_service_spectracom_sync_state"

@@ -122,7 +122,7 @@
 [[processors.enum]]
     namepass = ["device_fan"]
     [processors.enum.tagpass]
-        brand = ["juniper"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -135,7 +135,7 @@
 [[processors.enum]]
     namepass = ["device_psu"]
     [processors.enum.tagpass]
-        brand = ["juniper"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

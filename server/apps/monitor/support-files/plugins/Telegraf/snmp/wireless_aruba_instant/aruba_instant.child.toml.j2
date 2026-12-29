@@ -103,16 +103,19 @@ def apply(metric):
         out.append(ap)
     return out
 '''
+
     [processors.starlark.tagpass]
-        brand = ["aruba_instant"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- AP 状态归一：up(1)→1(正常)，down(2) 及其余→2(异常)。----
 [[processors.enum]]
     namepass = ["wireless_ap"]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         default = 2
         [processors.enum.mapping.value_mappings]
             "1" = 1
-    [processors.enum.tagpass]
-        brand = ["aruba_instant"]

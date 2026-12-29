@@ -126,7 +126,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ericsson_router"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇/电源状态归一：normal(1)→1，failed(2)→2；absent(3) 空槽→1 保留行；unknown(4)→3 保留行。只有转速的风扇行原样保留。----
 [[processors.starlark]]
@@ -149,4 +149,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["ericsson_router"]
+        instance_id = ["{{ instance_id }}"]

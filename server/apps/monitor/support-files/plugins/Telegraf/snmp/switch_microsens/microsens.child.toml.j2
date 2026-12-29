@@ -99,13 +99,13 @@ def apply(metric):
     return out
 '''
     [processors.starlark.tagpass]
-        brand = ["microsens"]
+        instance_id = ["{{ instance_id }}"]
 # ---- CPU / 内存：G6-SYSTEM systemShowUtilization(30.4) 为 DisplayString 文本转储，非数值 Gauge；G6 MIB 无内存 Gauge → CPU/内存 N/A 不采。----
 # ---- 状态归一：电源 ok(0)→1(正常)，其余→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
     [processors.enum.tagpass]
-        brand = ["microsens"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -115,7 +115,7 @@ def apply(metric):
 [[processors.enum]]
     namepass = ["device_fan"]
     [processors.enum.tagpass]
-        brand = ["microsens"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

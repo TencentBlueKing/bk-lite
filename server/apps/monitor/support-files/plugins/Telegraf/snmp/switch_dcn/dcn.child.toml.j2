@@ -100,6 +100,8 @@
 # ---- 风扇/电源状态归一：原生 0=normal → 统一 1=normal/2=abnormal（偏离 1 即异常）。na(2) 走 default=2。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -107,6 +109,8 @@
             "0" = 1
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

@@ -78,7 +78,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["mguard"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_memory"]
@@ -95,7 +95,7 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["mguard"]
+        instance_id = ["{{ instance_id }}"]
 
 [[processors.starlark]]
     namepass = ["device_temperature"]
@@ -107,7 +107,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["mguard"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源状态归一：ok(1)/notInstalled(3)→1(正常)，failed(2)→2(异常)，unknown(4)→3(未知，不告警)。----
 [[processors.starlark]]
@@ -126,4 +126,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["mguard"]
+        instance_id = ["{{ instance_id }}"]
