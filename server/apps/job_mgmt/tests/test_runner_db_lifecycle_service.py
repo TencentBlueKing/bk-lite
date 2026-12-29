@@ -91,7 +91,9 @@ def test_script_worker_thread_returns_connection_when_target_raises(monkeypatch,
     assert all(driver.closed for driver in worker_drivers)
 
 
-def test_file_distribution_worker_threads_return_connections_after_every_batch(worker_drivers):
+@pytest.mark.parametrize("max_age", [0, 3600, None])
+def test_file_distribution_worker_threads_return_connections_after_every_batch(monkeypatch, worker_drivers, max_age):
+    monkeypatch.setitem(connections.settings["default"], "CONN_MAX_AGE", max_age)
     runner = FileDistributionRunner(987654321)
     runner.MAX_WORKERS = 3
     execution = _execution(target_source=TargetSource.NODE_MGMT)
@@ -105,3 +107,25 @@ def test_file_distribution_worker_threads_return_connections_after_every_batch(w
     assert len(worker_drivers) == len(TARGETS)
     assert all(driver.closed for driver in worker_drivers)
     assert JobExecution.objects.filter(id=execution.id).count() == 0
+
+
+def test_file_worker_thread_returns_connection_when_target_raises(monkeypatch, worker_drivers):
+    runner = FileDistributionRunner(987654321)
+    runner.MAX_WORKERS = 3
+    error = RuntimeError("target exploded")
+
+    def explode(target_info, *args):
+        assert runner.is_cancelled(987654321) is False
+        raise error
+
+    monkeypatch.setattr(runner, "distribute_file_to_target", explode)
+    execution = _execution(target_source=TargetSource.NODE_MGMT)
+    files = [{"name": "a.txt", "file_key": "k1"}]
+
+    results = runner.run_distribution_for_targets(execution, TARGETS[:3], files, "/tmp/app", True, "distribute_files_task")
+
+    # 原有失败语义不变：异常由收集端转成该目标的失败结果。
+    assert [item["status"] for item in results] == [ExecutionStatus.FAILED] * 3
+    assert {item["error_message"] for item in results} == {"target exploded"}
+    assert len(worker_drivers) == 3
+    assert all(driver.closed for driver in worker_drivers)
