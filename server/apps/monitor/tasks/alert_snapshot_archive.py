@@ -19,37 +19,49 @@ ARCHIVE_BATCH_SIZE = 100
 ARCHIVE_TIME_LIMIT_SECONDS = 240
 ARCHIVE_END_DELAY = timedelta(minutes=5)
 ARCHIVE_MAX_CONSECUTIVE_FAILURES = 5
+ARCHIVE_OK = "ok"
+ARCHIVE_SKIP = "skip"
+ARCHIVE_STORAGE = "storage"
 
 
-@shared_task(base=Singleton)
+class AlertSnapshotArchiveSingleton(Singleton):
+    lock_expiry = 10 * 60
+
+
+@shared_task(base=AlertSnapshotArchiveSingleton)
 def archive_ended_alert_snapshots():
     started = time.monotonic()
     archived = 0
     failed = 0
     consecutive_failures = 0
     unfinished = False
+    last_id = 0
     cutoff = timezone.now() - ARCHIVE_END_DELAY
 
     while True:
         if time.monotonic() - started >= ARCHIVE_TIME_LIMIT_SECONDS:
             unfinished = True
             break
-        header_ids = list(_ended_snapshot_candidates(cutoff).values_list("id", flat=True)[:ARCHIVE_BATCH_SIZE])
+        header_ids = list(_ended_snapshot_candidates(cutoff).filter(id__gt=last_id).values_list("id", flat=True)[:ARCHIVE_BATCH_SIZE])
         if not header_ids:
             break
         for header_id in header_ids:
+            last_id = header_id
             if time.monotonic() - started >= ARCHIVE_TIME_LIMIT_SECONDS:
                 unfinished = True
                 break
-            if archive_ended_alert_snapshot(header_id):
+            outcome = archive_ended_alert_snapshot(header_id)
+            if outcome == ARCHIVE_OK:
                 archived += 1
                 consecutive_failures = 0
-            else:
+            elif outcome == ARCHIVE_STORAGE:
                 failed += 1
                 consecutive_failures += 1
                 if consecutive_failures >= ARCHIVE_MAX_CONSECUTIVE_FAILURES:
                     unfinished = True
                     break
+            else:
+                failed += 1
         else:
             if len(header_ids) < ARCHIVE_BATCH_SIZE:
                 break
@@ -68,7 +80,7 @@ def archive_ended_alert_snapshots():
 def archive_ended_alert_snapshot(header_id):
     header = MonitorAlertMetricSnapshot.objects.filter(pk=header_id).values("id", "alert_id", "snapshots", "last_point_time").first()
     if header is None or header["last_point_time"] is None:
-        return True
+        return ARCHIVE_OK
 
     points = list(MonitorAlertSnapshotPoint.objects.filter(alert_id=header["alert_id"]).order_by("snapshot_time", "id").values("id", "data"))
     if not points:
@@ -76,12 +88,12 @@ def archive_ended_alert_snapshot(header_id):
             last_point_time=None,
             last_point_level="",
         )
-        return True
+        return ARCHIVE_OK
 
     old_path = header["snapshots"] or ""
-    archived, skip = _load_existing_archive(header_id, header["alert_id"], old_path)
-    if skip:
-        return False
+    archived, outcome = _load_existing_archive(header_id, header["alert_id"], old_path)
+    if outcome != ARCHIVE_OK:
+        return outcome
 
     merged = _merge_snapshots([row["data"] for row in points if isinstance(row["data"], dict)], archived)
     field = MonitorAlertMetricSnapshot._meta.get_field("snapshots")
@@ -96,7 +108,7 @@ def archive_ended_alert_snapshot(header_id):
             header_id,
             type(exc).__name__,
         )
-        return False
+        return ARCHIVE_STORAGE
 
     point_ids = [row["id"] for row in points]
     try:
@@ -110,11 +122,11 @@ def archive_ended_alert_snapshot(header_id):
             type(exc).__name__,
             exc_info=safe_exception_info(exc),
         )
-        return False
+        return ARCHIVE_SKIP
 
     if not committed:
         _delete_snapshot_object(new_path)
-        return False
+        return ARCHIVE_SKIP
 
     if old_path and old_path != new_path:
         _delete_snapshot_object(old_path)
@@ -124,7 +136,7 @@ def archive_ended_alert_snapshot(header_id):
         header_id,
         len(point_ids),
     )
-    return True
+    return ARCHIVE_OK
 
 
 def _ended_snapshot_candidates(cutoff):
@@ -138,11 +150,11 @@ def _ended_snapshot_candidates(cutoff):
 
 def _load_existing_archive(header_id, alert_id, old_path):
     if not old_path:
-        return [], False
+        return [], ARCHIVE_OK
     field = MonitorAlertMetricSnapshot._meta.get_field("snapshots")
     loaded = field._load_from_s3(old_path)
     if isinstance(loaded, list):
-        return loaded, False
+        return loaded, ARCHIVE_OK
     try:
         _stat_snapshot_object(old_path)
     except S3Error as exc:
@@ -152,14 +164,14 @@ def _load_existing_archive(header_id, alert_id, old_path):
                 alert_id,
                 header_id,
             )
-            return [], False
+            return [], ARCHIVE_OK
         logger.warning(
             "event=alert_snapshot_archive_retry alert_id=%s snapshot_id=%s failed_stage=snapshot_stat error_type=%s",
             alert_id,
             header_id,
             exc.code,
         )
-        return [], True
+        return [], ARCHIVE_STORAGE
     except Exception as exc:
         logger.warning(
             "event=alert_snapshot_archive_retry alert_id=%s snapshot_id=%s failed_stage=snapshot_stat error_type=%s",
@@ -167,13 +179,13 @@ def _load_existing_archive(header_id, alert_id, old_path):
             header_id,
             type(exc).__name__,
         )
-        return [], True
+        return [], ARCHIVE_STORAGE
     logger.warning(
-        "event=alert_snapshot_archive_retry alert_id=%s snapshot_id=%s failed_stage=snapshot_load error_type=load_returned_none",
+        "event=alert_snapshot_archive_skip alert_id=%s snapshot_id=%s failed_stage=snapshot_load error_type=content_unreadable",
         alert_id,
         header_id,
     )
-    return [], True
+    return [], ARCHIVE_SKIP
 
 
 def _commit_archive(header_id, old_path, new_path, point_ids):

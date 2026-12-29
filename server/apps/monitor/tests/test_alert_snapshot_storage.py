@@ -336,6 +336,87 @@ class TestArchiveEndedAlertSnapshots:
         assert "failed=" in rendered
         assert "raw_data" not in rendered
 
+    def _ended_alert_with_legacy(self, memory_s3, index, payload):
+        alert = _alert(
+            monitor_instance_id=f"h{index}",
+            metric_instance_id=f"('h{index}',)",
+            status="recovered",
+            end_event_time=START - timedelta(minutes=10),
+        )
+        header = MonitorAlertMetricSnapshot.objects.create(
+            alert=alert,
+            policy_id=1,
+            monitor_instance_id=f"h{index}",
+            snapshots="",
+            last_point_time=START,
+            last_point_level="critical",
+        )
+        from apps.monitor.models import MonitorAlertSnapshotPoint
+
+        point = MonitorAlertSnapshotPoint.objects.create(
+            alert=alert,
+            point_type="info",
+            snapshot_time=START,
+            event_id="",
+            data={"type": "info", "snapshot_time": START.isoformat(), "raw_data": {"v": index}, "level": "critical"},
+        )
+        path = f"mem/legacy-{index}.json.gz"
+        memory_s3.store[path] = payload
+        MonitorAlertMetricSnapshot.objects.filter(pk=header.pk).update(snapshots=path)
+        return alert, header, point
+
+    def test_corrupt_legacy_objects_do_not_block_later_archives(self, memory_s3):
+        from apps.monitor.models import MonitorAlertSnapshotPoint
+
+        corrupt = [self._ended_alert_with_legacy(memory_s3, index, {"broken": True}) for index in range(6)]
+        healthy = [self._ended_alert_with_legacy(memory_s3, index, []) for index in range(6, 16)]
+        result = archive_ended_alert_snapshots()
+        assert result["archived"] == 10
+        for alert, header, point in healthy:
+            header.refresh_from_db()
+            assert header.last_point_time is None
+            assert not MonitorAlertSnapshotPoint.objects.filter(pk=point.pk).exists()
+            loaded = load_alert_snapshots(alert.id, policy_id=1)
+            assert loaded.snapshots[0]["raw_data"]["v"] == int(alert.monitor_instance_id[1:])
+        for alert, header, point in corrupt:
+            header.refresh_from_db()
+            assert header.last_point_time == START
+            assert MonitorAlertSnapshotPoint.objects.filter(pk=point.pk).exists()
+            raw_path = MonitorAlertMetricSnapshot.objects.filter(pk=header.pk).values_list("snapshots", flat=True).get()
+            assert raw_path == f"mem/legacy-{alert.monitor_instance_id[1:]}.json.gz"
+
+    def test_storage_unavailable_stops_the_round_early(self, memory_s3):
+        from minio.error import S3Error
+
+        from apps.monitor.models import MonitorAlertSnapshotPoint
+
+        blocked = []
+        for index in range(6):
+            alert, header, point = self._ended_alert_with_legacy(memory_s3, index, [])
+            memory_s3.store.pop(f"mem/legacy-{index}.json.gz", None)
+            memory_s3.stats[f"mem/legacy-{index}.json.gz"] = S3Error(
+                "InternalError",
+                "temp",
+                f"mem/legacy-{index}.json.gz",
+                "req",
+                "host",
+                None,
+                bucket_name="bucket",
+                object_name=f"mem/legacy-{index}.json.gz",
+            )
+            blocked.append((alert, header, point))
+        healthy = self._ended_alert_with_legacy(memory_s3, 6, [])
+        result = archive_ended_alert_snapshots()
+        assert result["archived"] == 0
+        assert result["failed"] == 5
+        assert result["unfinished"] is True
+        for alert, header, point in blocked:
+            assert MonitorAlertSnapshotPoint.objects.filter(pk=point.pk).exists()
+        assert MonitorAlertSnapshotPoint.objects.filter(pk=healthy[2].pk).exists()
+
+    def test_archive_lock_expires_after_ten_minutes(self):
+        assert archive_ended_alert_snapshots.lock_expiry == 10 * 60
+
     def test_crash_before_commit_keeps_pg_points_and_deletes_new_object(self, memory_s3, mocker):
         alert, header, point = self._ended_alert_with_point(memory_s3)
         original_update = MonitorAlertMetricSnapshot.objects.filter(pk=header.pk).update
