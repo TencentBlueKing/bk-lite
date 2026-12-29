@@ -1,6 +1,7 @@
 """作业在最后一次组装连接时读取系统凭据，只将登录字段交给对应的执行器。"""
 
 import logging
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import pytest
@@ -83,6 +84,14 @@ def _assert_no_secrets(value):
         assert secret not in str(value)
 
 
+def _playbook_snapshot():
+    """这些用例覆盖凭据和失败语义。执行前先给出一份无压缩包的版本快照。"""
+    return patch(
+        "apps.job_mgmt.services.playbook_execution.resolve_playbook_archive",
+        return_value=SimpleNamespace(file=None, params=[]),
+    )
+
+
 def test_sidecar_scripts_and_linux_file_distribution_forward_key_passphrase(team, caplog):
     target, _ = _target(team, driver=ExecutorDriver.SIDECAR)
     execution = _execution(team, [target])
@@ -152,7 +161,7 @@ def test_winrm_playbook_and_files_use_target_transport_and_vault_login(team, cap
         winrm_transport="ntlm",
         winrm_cert_validation=False,
     )
-    with patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="win-node"), patch(
+    with _playbook_snapshot(), patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="win-node"), patch(
         "apps.job_mgmt.services.playbook_execution.AnsibleExecutor"
     ) as executor:
         executor.return_value.playbook.return_value = {"server_debug": PASSWORD}
@@ -178,7 +187,7 @@ def test_ansible_batch_fails_all_targets_before_dispatch(team, job_type, reason)
     if reason == "disabled":
         set_disabled(second.credential_id, True, actor=actor)
     execution = _execution(team, [first, second], job_type, playbook=Playbook.objects.create(name="book", team=[team]))
-    with patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="node"), patch(
+    with _playbook_snapshot(), patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="node"), patch(
         "apps.job_mgmt.services.execution_base_service.AnsibleExecutor"
     ) as script_rpc, patch("apps.job_mgmt.services.playbook_execution.AnsibleExecutor") as book_rpc, patch(
         "apps.job_mgmt.services.script_execution_runner.ensure_stream_sync"
@@ -228,7 +237,7 @@ def test_executor_exception_cannot_echo_login_material_to_job_or_logs(team, capl
     execution = _execution(team, [target], playbook=Playbook.objects.create(name="test", team=[team]))
     error = RuntimeError(PASSWORD)
     target_info = execution.target_list[0]
-    with patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="node"), patch(
+    with _playbook_snapshot(), patch.object(ExecutionTaskBaseService, "_get_ansible_node", return_value="node"), patch(
         "apps.job_mgmt.services.script_execution_runner.Executor"
     ) as sidecar, patch("apps.job_mgmt.services.execution_base_service.AnsibleExecutor") as ansible, patch(
         "apps.job_mgmt.services.playbook_execution.AnsibleExecutor"
