@@ -66,6 +66,22 @@ COS_STORAGE_METRICS = {
     "MazItInfreqStorage": "CosMazItInfreqStorage",
 }
 
+COS_MULTIPART_METRICS = {
+    "StdMultipartStorage": "CosStdMultipartStorage",
+    "IaMultipartStorage": "CosIaMultipartStorage",
+    "ArcMultipartStorage": "CosArcMultipartStorage",
+    "DeepArcMultipartStorage": "CosDeepArcMultipartStorage",
+    "MazStdMultipartStorage": "CosMazStdMultipartStorage",
+    "MazIaMultipartStorage": "CosMazIaMultipartStorage",
+    "MazArcMultipartStorage": "CosMazArcMultipartStorage",
+    "ItFreqMultipartStorage": "CosItFreqMultipartStorage",
+    "ItInfreqMultipartStorage": "CosItInfreqMultipartStorage",
+    "ItArcMultipartStorage": "CosItArcMultipartStorage",
+    "ItDeepArcMultipartStorage": "CosItDeepArcMultipartStorage",
+    "MazItFreqMultipartStorage": "CosMazItFreqMultipartStorage",
+    "MazItInfreqMultipartStorage": "CosMazItInfreqMultipartStorage",
+}
+
 COS_OBJECT_METRICS = {
     "StdObjectNumber": "CosStdObjectNumber",
     "IaObjectNumber": "CosIaObjectNumber",
@@ -132,12 +148,13 @@ def list_load_balancers_for_monitor(driver):
             if not lb_id:
                 continue
             vips = list(getattr(lb, "LoadBalancerVips", None) or [])
+            vip = vips[0] if vips else (getattr(lb, "AddressIPv6", "") or "")
             items.append(
                 {
                     "resource_id": lb_id,
                     "resource_name": getattr(lb, "LoadBalancerName", "") or lb_id,
                     "net_type": getattr(lb, "LoadBalancerType", "") or "",
-                    "vip": vips[0] if vips else "",
+                    "vip": vip,
                     "vpc_id": getattr(lb, "VpcId", "") or "",
                     "numerical_vpc_id": getattr(lb, "NumericalVpcId", None),
                 }
@@ -185,6 +202,7 @@ def collect_cos_metrics(driver, resources):
     client = _cos_monitor_client(driver)
     metric_map = {}
     metric_map.update(COS_STORAGE_METRICS)
+    metric_map.update(COS_MULTIPART_METRICS)
     metric_map.update(COS_OBJECT_METRICS)
     for metric_name, emit_name in metric_map.items():
         for batch in _chunks(ids, MONITOR_BATCH_SIZE):
@@ -356,8 +374,9 @@ def _collect_clb_backend_traffic(driver, namespace, items, backends_by_lb, data,
                 )
                 if queried is None:
                     continue
-                if any(point["values"] for point in queried):
-                    points = queried
+                backend_points = [point for point in queried if point["values"] and point["dimensions"].get("lanIp")]
+                if backend_points:
+                    points = backend_points
                     dimension_mode = mode
                     break
             for point in points or []:
@@ -390,8 +409,12 @@ def _attach_clb_health_and_weight(driver, backends_by_lb, data):
             req = clb_models.DescribeTargetHealthRequest()
             req.LoadBalancerIds = batch
             resp = driver.clb_client.DescribeTargetHealth(req)
-        except Exception:
-            logger.exception("event=qcloud_clb_health_failed")
+        except Exception as exc:
+            logger.exception(
+                "event=qcloud_clb_health_failed failed_stage=%s error_type=%s",
+                "describe_target_health",
+                type(exc).__name__,
+            )
             continue
         for lb_health in list(getattr(resp, "LoadBalancers", None) or []):
             lb_id = getattr(lb_health, "LoadBalancerId", "")
@@ -472,8 +495,13 @@ def _list_clb_backends(driver, lb_id):
         req.LoadBalancerId = lb_id
         resp = driver.clb_client.DescribeTargets(req)
         return flatten_clb_backends(getattr(resp, "Listeners", None) or [])
-    except Exception:
-        logger.exception("event=qcloud_clb_targets_failed lb=%s", lb_id)
+    except Exception as exc:
+        logger.exception(
+            "event=qcloud_clb_targets_failed lb=%s failed_stage=%s error_type=%s",
+            lb_id,
+            "describe_targets",
+            type(exc).__name__,
+        )
         return []
 
 
@@ -521,6 +549,9 @@ def _match_backend(backends, dimensions):
     backend_port = str(dimensions.get("port", "") or "")
     listener_port = str(dimensions.get("loadBalancerPort", "") or "")
     protocol = str(dimensions.get("protocol", "") or "").lower()
+    domain = str(dimensions.get("domain", "") or "")
+    location_id = str(dimensions.get("locationId", "") or dimensions.get("location_id", "") or "")
+    matches = []
     for backend in backends:
         if (
             backend["lan_ip"] == lan_ip
@@ -528,8 +559,17 @@ def _match_backend(backends, dimensions):
             and backend["listener_port"] == listener_port
             and backend["protocol"] == protocol
         ):
+            matches.append(backend)
+    if not matches:
+        return None
+    if domain or location_id:
+        for backend in matches:
+            if domain and backend["domain"] != domain:
+                continue
+            if location_id and backend["location_id"] != location_id:
+                continue
             return backend
-    return None
+    return matches[0]
 
 
 def _lb_id_by_vip(item_by_id, vip):
@@ -572,7 +612,7 @@ def _sum_latest_storage(metrics):
     total = 0.0
     found = False
     latest_ts = None
-    for emit_name in COS_STORAGE_METRICS.values():
+    for emit_name in list(COS_STORAGE_METRICS.values()) + list(COS_MULTIPART_METRICS.values()):
         values = metrics.get(emit_name) or []
         if not values:
             continue
@@ -598,15 +638,23 @@ def _get_monitor_points(client, namespace, metric_name, instances, period, start
         req.EndTime = end_time
         resp = client.GetMonitorData(req)
         payload = json.loads(resp.to_json_string())
-    except Exception:
-        logger.exception("event=qcloud_monitor_query_failed namespace=%s metric=%s", namespace, metric_name)
-        return None if allow_error else []
-    if payload.get("Error"):
-        logger.warning(
-            "event=qcloud_monitor_query_error namespace=%s metric=%s error=%s",
+    except Exception as exc:
+        logger.exception(
+            "event=qcloud_monitor_query_failed namespace=%s metric=%s failed_stage=%s error_type=%s",
             namespace,
             metric_name,
-            payload.get("Error"),
+            "get_monitor_data",
+            type(exc).__name__,
+        )
+        return None if allow_error else []
+    error = payload.get("Error") or {}
+    if error:
+        logger.warning(
+            "event=qcloud_monitor_query_error namespace=%s metric=%s failed_stage=%s error_type=%s",
+            namespace,
+            metric_name,
+            "get_monitor_data",
+            (error.get("Code") if isinstance(error, dict) else None) or "unknown",
         )
         return None if allow_error else []
     points = []
@@ -665,6 +713,11 @@ def _chunks(items, size):
 def _safe_list(fn, object_id):
     try:
         return fn()
-    except Exception:
-        logger.exception("event=qcloud_extra_list_failed object_type=%s", object_id)
+    except Exception as exc:
+        logger.exception(
+            "event=qcloud_extra_list_failed object_type=%s failed_stage=%s error_type=%s",
+            object_id,
+            "list_resources",
+            type(exc).__name__,
+        )
         return []

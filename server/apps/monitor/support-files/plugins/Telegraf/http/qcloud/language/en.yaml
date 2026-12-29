@@ -159,7 +159,7 @@ monitor_object_metric:
   COS:
     CosUsedStorage_gauge:
       name: Used Capacity
-      desc: Sum of collected storage-class capacities. Storage metrics are delayed by about 2 hours.
+      desc: Sum of collected storage-class and multipart fragment capacities. Storage metrics are delayed by about 2 hours.
     CosStdStorage_gauge:
       name: Standard Storage
       desc: Used capacity of standard storage.

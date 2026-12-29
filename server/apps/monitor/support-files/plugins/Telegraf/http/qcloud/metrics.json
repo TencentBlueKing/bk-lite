@@ -941,7 +941,7 @@
           "data_type": "Number",
           "unit": "mebibytes",
           "dimensions": [],
-          "description": "Sum of collected storage-class capacities. Tencent Cloud storage metrics are delayed by about 2 hours.",
+          "description": "Sum of collected storage-class and multipart fragment capacities. Tencent Cloud storage metrics are delayed by about 2 hours.",
           "query": "CosUsedStorage_gauge{__$labels__}"
         },
         {

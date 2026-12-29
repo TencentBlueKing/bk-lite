@@ -156,7 +156,7 @@ monitor_object_metric:
   COS:
     CosUsedStorage_gauge:
       name: 已用容量
-      desc: 已采集存储类型容量之和。对象存储容量指标约有 2 小时延迟。
+      desc: 已采集存储类型容量与碎片容量之和。对象存储容量指标约有 2 小时延迟。
     CosStdStorage_gauge:
       name: 标准存储容量
       desc: 标准存储已用容量。
