@@ -229,6 +229,8 @@ def test_file_order_partial_failure_and_mixed_targets(monkeypatch, ansible):
     linux = _linux()
     execution = _bind(_execution(status=ExecutionStatus.PENDING), windows, linux)
     monkeypatch.setattr(f"{RUNNER}.ThreadPoolExecutor", _InlinePool)
+    # 同步执行时没有工作线程，不能关掉调用线程在测试事务里的连接。
+    monkeypatch.setattr(f"{RUNNER}.run_in_pool_thread", lambda func, *args: func(*args))
     monkeypatch.setattr(FileDistributionRunner, "download_to_remote", staticmethod(lambda *args, **kwargs: {"success": True}))
     ansible.task_query.side_effect = [_failed_query("disk full"), _success_query()]
 

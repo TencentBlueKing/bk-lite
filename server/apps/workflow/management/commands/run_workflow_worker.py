@@ -7,7 +7,7 @@ from concurrent.futures import TimeoutError as FutureTimeout
 from datetime import timedelta
 
 from django.core.management.base import BaseCommand
-from django.db import transaction
+from django.db import connections, transaction
 from django.utils import timezone
 
 from apps.core.logger import workflow_logger as logger
@@ -97,6 +97,15 @@ def _renew_atom_lease(atom_execution, claim_token, lease_duration) -> bool:
     )
 
 
+def _execute_in_atom_thread(execute, runtime_inputs):
+    """原子线程入口。Django 连接按线程隔离，只能在本线程归还。"""
+    try:
+        return execute(runtime_inputs)
+    finally:
+        # 原子线程用完即弃，留下的连接没有后续使用者，不按 CONN_MAX_AGE 保留。
+        connections.close_all()
+
+
 def _run_atom_with_heartbeat(
     *,
     client,
@@ -113,7 +122,7 @@ def _run_atom_with_heartbeat(
 ):
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="workflow-atom")
     try:
-        future = executor.submit(execute, runtime_inputs)
+        future = executor.submit(_execute_in_atom_thread, execute, runtime_inputs)
         while True:
             try:
                 return future.result(timeout=interval)
