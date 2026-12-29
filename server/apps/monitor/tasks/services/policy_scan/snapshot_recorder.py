@@ -135,11 +135,14 @@ class SnapshotRecorder:
                 )
             pending_points.extend(built_points)
             latest = max(built_points, key=lambda point: point.snapshot_time)
+            latest_level = (latest.data or {}).get("level")
+            if not latest_level:
+                latest_level = (header_map.get(alert.id) or {}).get("last_point_level") or ""
             pending_header_updates.append(
                 {
                     "alert_id": alert.id,
                     "last_point_time": latest.snapshot_time,
-                    "last_point_level": (latest.data or {}).get("level") or "",
+                    "last_point_level": latest_level,
                 }
             )
 

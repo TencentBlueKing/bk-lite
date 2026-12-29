@@ -432,6 +432,37 @@ class TestSnapshotRecordPolicy:
         info_points = [item for item in _snapshot_points(alert) if item["type"] == "info"]
         assert [item.get("level") for item in info_points] == ["warning", "critical"]
 
+    def test_unknown_fallback_level_keeps_last_point_level(self, memory_s3):
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        policy = _policy(last_run_time=started)
+        rec = SnapshotRecorder(policy, {}, [alert], _mq())
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)", "critical"))
+        header = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        assert header.last_point_level == "critical"
+
+        raw = {"data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[200, "42"]]}]}}
+        policy.last_run_time = started + timedelta(minutes=31)
+        rec = SnapshotRecorder(policy, {}, [alert], _mq(raw=raw))
+        rec.record_snapshots_for_active_alerts(info_events=[])
+        snapshots = _snapshot_points(alert)
+        unknown = [item for item in snapshots if item["type"] == "info"][-1]
+        assert unknown.get("level") in (None, "")
+        header.refresh_from_db()
+        assert header.last_point_level == "critical"
+
+        policy.last_run_time = started + timedelta(minutes=32)
+        rec = SnapshotRecorder(policy, {}, [alert], _mq())
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)", "critical"))
+        assert len(_snapshot_points(alert)) == len(snapshots)
+
     def test_unreadable_legacy_object_does_not_block_pg_write(self, memory_s3, mocker):
         started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
         broken = MonitorAlert.objects.create(
