@@ -282,6 +282,7 @@ class TestScopePushdown:
 
     def test_large_scope_is_batched_and_merged(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 2)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
         seen = []
 
@@ -304,8 +305,50 @@ class TestScopePushdown:
         assert out["data"]["resultType"] == "matrix"
         assert [item["metric"]["q"] for item in out["data"]["result"]] == [1, 2, 3]
 
+    def test_composite_scope_does_not_cross_parent_keys(self, mocker):
+        mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 2)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
+        query_range = self._patch_vm(mocker)
+        svc = _metric_policy(
+            {
+                "('vcA', 'vm-100')": "a-100",
+                "('vcB', 'vm-100')": "b-100",
+                "('vcA', 'vm-200')": "a-200",
+            },
+            monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            group_by=["instance_id", "resource_id"],
+        )
+        svc.query_comparison_metrics({"type": "min", "value": 5})
+        queries = [call.args[0] for call in query_range.call_args_list]
+        assert len(queries) == 2
+        joined = "\n".join(queries)
+        assert 'instance_id=~"vcA"' in joined
+        assert 'instance_id=~"vcB"' in joined
+        assert 'instance_id=~"vcA|vcB"' not in joined
+        assert 'resource_id=~"vm\\\\-100|vm\\\\-200"' in joined
+        assert 'resource_id=~"vm\\\\-100"' in joined
+
+    def test_merged_batches_dedupe_same_series(self, mocker):
+        mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 1)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
+        vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
+        series = {"metric": {"instance_id": "vcA", "resource_id": "vm-100"}, "values": [[1, "1"]]}
+        vm.return_value.query_range.side_effect = [
+            {"status": "success", "data": {"resultType": "matrix", "result": [series]}},
+            {"status": "success", "data": {"resultType": "matrix", "result": [series]}},
+        ]
+        svc = _metric_policy(
+            {"('vcA', 'vm-100')": "a", "('vcB', 'vm-200')": "b"},
+            monitor_object=SimpleNamespace(instance_id_keys=["instance_id", "resource_id"]),
+            group_by=["instance_id", "resource_id"],
+        )
+        out = svc.query_comparison_metrics({"type": "min", "value": 5})
+        assert len(out["data"]["result"]) == 1
+        assert out["data"]["result"][0]["metric"]["resource_id"] == "vm-100"
+
     def test_batch_error_payload_is_returned_as_is(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 1)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
         error = {"status": "error", "errorType": "execution", "error": "boom"}
         vm.return_value.query_range.side_effect = [

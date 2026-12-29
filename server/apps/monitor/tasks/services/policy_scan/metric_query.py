@@ -253,9 +253,15 @@ class MetricQueryService:
         return compiled
 
     @staticmethod
-    def _merge_range_payloads(payloads):
+    def _series_identity(item):
+        metric = (item or {}).get("metric") or {}
+        return tuple(sorted((str(key), str(value)) for key, value in metric.items()))
+
+    @classmethod
+    def _merge_range_payloads(cls, payloads):
         merged = None
         results = []
+        seen = set()
         for payload in payloads:
             if not isinstance(payload, dict):
                 continue
@@ -266,7 +272,12 @@ class MetricQueryService:
             if merged is None:
                 merged = {key: value for key, value in payload.items() if key != "data"}
                 merged["data"] = {key: value for key, value in data.items() if key != "result"}
-            results.extend(data.get("result") or [])
+            for item in data.get("result") or []:
+                identity = cls._series_identity(item)
+                if identity in seen:
+                    continue
+                seen.add(identity)
+                results.append(item)
         if merged is None:
             return {"data": {"result": []}}
         merged["data"]["result"] = results
