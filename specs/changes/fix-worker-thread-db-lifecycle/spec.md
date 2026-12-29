@@ -46,7 +46,8 @@ Django 连接按线程隔离。线程池里的工作线程查库后没有在本�
 
 - 脚本：真实 `_run_via_sidecar` 和真实 `execute_script_on_target`，7 个目标分 3 批。返回时每个目标开过的连接都已关闭，主线程连接仍可用。`CONN_MAX_AGE` 取 0、3600、`None` 各跑一遍。
 - 目标函数抛异常：该目标仍按现有逻辑记为失败，连接已关闭。
-- 文件分发：真实 `run_distribution_for_targets` 和真实 `distribute_file_to_target`，断言同脚本。
+- 文件分发：真实 `run_distribution_for_targets` 和真实 `distribute_file_to_target`，断言同脚本。`CONN_MAX_AGE` 取 0、3600、`None` 各跑一遍。
+- 文件分发目标函数抛异常：该目标仍按现有逻辑记为失败，连接已关闭。
 
 `server/apps/workflow/tests/test_worker_db_lifecycle_service.py`
 
@@ -78,10 +79,12 @@ Playbook 执行改为只认带压缩包的版本快照之后，下列用例没�
 - `apps/job_mgmt/tests` 加 `apps/workflow/tests` 全量，按用例 ID 与未改动的 `master` 比对，失败集合完全相同，没有新增失败。已有测试库上两边各 44 项失败；新建测试库上两边各 49 项失败，多出的 5 项是编排用例依赖库里已有数据。
 - 补上建目录替换后，上述 7 项手工分发用例在 PostgreSQL 上通过。同批文件里仍失败的 6 项都是 Playbook 版本快照，与建目录无关。
 - 补上 Playbook 版本快照替换后，上述 Playbook 用例在 PostgreSQL 上通过。
+- 文件分发连接回收补上 `CONN_MAX_AGE` 三种取值和目标异常路径后，作业与编排生命周期用例在 PostgreSQL 上通过。
+- 补完建目录和 Playbook 快照后，`apps/job_mgmt/tests` 加 `apps/workflow/tests` 全量为 27 failed / 1980 passed。失败点分别是自动化集成、仪表盘团队隔离、源文件分发在 macOS 上的 `find`/`head`、目标组织调整、执行流断开、内置巡检脚本、作业原子契约和附件超限文案，没有落到连接回收。
 - `black`、`flake8` 对改动文件通过。`isort` 只报 `test_windows_ansible_async_distribution.py` 原有的导入写法，不在本次改动行内。
 
 ## 未解决范围
 
-- 全量对比中那 44 项已有失败里，除本次已补的建目录和 Playbook 快照用例，其余失败仍未逐项排查。
+- 全量里剩下的 27 项失败与连接回收无关，本次没有改那些用例。
 - 没有用部署环境跑一次真实批量脚本作业，验证停在真实执行器函数加 PostgreSQL 这一层。
 - 现网连接数打满是否只由这三处造成，没有现网 `pg_stat_activity` 佐证。
