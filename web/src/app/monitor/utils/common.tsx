@@ -24,8 +24,7 @@ import {
 } from '@/app/monitor/constants';
 import {
   getBaseObject,
-  isDerivativeObject,
-  isResourceNamedObject
+  isDerivativeObject
 } from '@/app/monitor/utils/monitorObject';
 import { useChartTime } from '@/hooks/useChartTime';
 import EllipsisWithTooltip from '@/components/ellipsis-with-tooltip';
@@ -354,8 +353,15 @@ export const findTreeParentKey = (
   return parentKey;
 };
 
-// 展示监控示例名称
-// 注意：objectItem 必须包含 level 字段，或者传入 objects 参数进行动态判断
+const automaticInstanceName = (row: TableDataItem) => {
+  const values = Array.isArray(row?.instance_id_values)
+    ? row.instance_id_values.map((item) => String(item ?? ''))
+    : [];
+  return values.length ? values.join('__') : '';
+};
+
+// 展示监控实例名称。
+// 衍生对象已有真实名称时用 instance_name；名称只是自动拼接或原始身份时回退第二段标识。
 export const showInstName = (
   objectItem: ObjectItem,
   row: TableDataItem,
@@ -364,10 +370,20 @@ export const showInstName = (
   const isDerivative = objects
     ? isDerivativeObject(objectItem, objects)
     : isDerivativeObject(objectItem);
-  const useIdValue = isDerivative && !isResourceNamedObject(objectItem?.name);
-  return (
-    (useIdValue ? row?.instance_id_values?.[1] : row?.instance_name) || '--'
-  );
+  const name = String(row?.instance_name ?? '').trim();
+  if (!isDerivative) {
+    return name || '--';
+  }
+  const autoName = automaticInstanceName(row);
+  const rawId = row?.instance_id == null ? '' : String(row.instance_id);
+  if (name && name !== autoName && name !== rawId) {
+    return name;
+  }
+  const idValue = row?.instance_id_values?.[1];
+  if (idValue != null && String(idValue).trim() !== '') {
+    return String(idValue);
+  }
+  return name || '--';
 };
 
 /** Process 列表：从身份第二段取进程别名 process_name。 */
