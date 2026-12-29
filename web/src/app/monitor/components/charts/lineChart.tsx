@@ -87,6 +87,8 @@ interface LineChartProps {
   xAxisTimeFormat?: string;
   leftAxisWidthOverride?: number;
   xAxisDomain?: [number, number];
+  /** 告警详情操作竖线。不传时不画，其它调用方行为不变。 */
+  operationMarkers?: Array<{ time: number; label: string }>;
   /** 默认 samples：仪表盘/阈值告警的采样中点空窗。plot：无数据告警贴边铺满。 */
   gapFit?: 'samples' | 'plot';
   /** null 全部亮着，空数组全部变淡，有值时只亮这些序列。 */
@@ -216,6 +218,7 @@ const LineChart: React.FC<LineChartProps> = memo(
     xAxisTimeFormat,
     leftAxisWidthOverride,
     xAxisDomain,
+    operationMarkers = [],
     gapFit = 'samples',
     emphasizedKeys = null,
     onEmphasizedKeyChange,
@@ -685,6 +688,30 @@ const LineChart: React.FC<LineChartProps> = memo(
                     yAxisId="left"
                     {...GAP_INTERVAL_BOUNDARY_STYLE}
                     ifOverflow="hidden"
+                  />
+                ))}
+                {operationMarkers.map((marker) => (
+                  <ReferenceLine
+                    key={`operation-${marker.time}-${marker.label}`}
+                    x={marker.time}
+                    yAxisId="left"
+                    stroke="var(--color-text-3)"
+                    strokeDasharray="4 3"
+                    ifOverflow="visible"
+                    label={({ viewBox }) => {
+                      const vb = viewBox as { x?: number; y?: number };
+                      return (
+                        <text
+                          data-operation-marker={String(marker.time)}
+                          x={(vb.x ?? 0) + 4}
+                          y={(vb.y ?? 0) + 12}
+                          fill="var(--color-text-2)"
+                          fontSize={12}
+                        >
+                          {marker.label}
+                        </text>
+                      );
+                    }}
                   />
                 ))}
                 <Tooltip

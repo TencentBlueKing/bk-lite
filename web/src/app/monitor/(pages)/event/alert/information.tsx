@@ -21,11 +21,16 @@ import {
   alertConditionTabLabel,
   buildAlertPolicyNameUrl,
   formatAlertChartHeading,
-  formatAlertDetailOverlayValue
+  formatAlertDetailOverlayValue,
+  resolveAlertChartXAxisDomain
 } from './alertDetailUtils';
 import AlertHandlerActions from './alertHandlerActions';
 import { formatAlertHandlers } from '@/components/alert-handler-actions/handlers';
-import type { AlertConditionChart, AlertSnapshotOverlay } from './alertDetailUtils';
+import type {
+  AlertConditionChart,
+  AlertOperationMarker,
+  AlertSnapshotOverlay
+} from './alertDetailUtils';
 
 interface InformationProps extends TableDataItem {
   eventData?: TableDataItem[];
@@ -33,6 +38,7 @@ interface InformationProps extends TableDataItem {
   chartXAxisDomain?: [number, number] | null;
   chartOverlay?: AlertSnapshotOverlay;
   conditionCharts?: AlertConditionChart[];
+  operationMarkers?: AlertOperationMarker[];
 }
 
 const Information: React.FC<InformationProps> = ({
@@ -45,7 +51,8 @@ const Information: React.FC<InformationProps> = ({
   chartUnit,
   chartXAxisDomain,
   chartOverlay,
-  conditionCharts = []
+  conditionCharts = [],
+  operationMarkers
 }) => {
   const { t } = useTranslation();
   const { convertToLocalizedTime } = useLocalizedTime();
@@ -377,6 +384,14 @@ const Information: React.FC<InformationProps> = ({
                           }))}
                           unit={card.unit || ''}
                           metric={formData.metric}
+                          operationMarkers={
+                            operationMarkers?.length ? operationMarkers : undefined
+                          }
+                          xAxisDomain={resolveAlertChartXAxisDomain(
+                            card.data,
+                            null,
+                            operationMarkers || []
+                          )}
                         />
                       </div>
                     </div>
@@ -395,11 +410,15 @@ const Information: React.FC<InformationProps> = ({
                 }
                 unit={chartUnit || ''}
                 metric={formData.metric}
-                xAxisDomain={
-                  formData.alert_type === 'no_data'
-                    ? chartXAxisDomain || undefined
-                    : undefined
+                operationMarkers={
+                  operationMarkers?.length ? operationMarkers : undefined
                 }
+                xAxisDomain={resolveAlertChartXAxisDomain(
+                  chartData,
+                  chartXAxisDomain,
+                  operationMarkers || [],
+                  formData.alert_type === 'no_data'
+                )}
                 gapFit={
                   formData.alert_type === 'no_data' ? 'plot' : 'samples'
                 }

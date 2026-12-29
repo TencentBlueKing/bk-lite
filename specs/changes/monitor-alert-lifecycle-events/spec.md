@@ -35,6 +35,7 @@ Status: accepted
 - 策略扫描只在这些情况落 Event：新建活动 Alert（`triggered`）；已有活动 Alert 且本轮命中级别高于 Alert 当前级别（`escalated`）；活动 Alert 自动恢复（`recovered`）；活动 Alert 被关闭（`closed`）。其余命中、info、持续无数据只更新快照和 Alert 计数/状态机，不建 Event。
 - 无数据 Alert 按指标实例（策略 `group_by` 元组 / `metric_instance_id`）聚合，与阈值 Alert 同一开单粒度。打开时每张 Alert 只写一条 `triggered` Event；持续无数据只追加快照。该序列恢复数据后写一条 `recovered`；同实例其他缺失序列各自保持活动。
 - 告警指标快照的一对一模型和追加式生命周期不变。有状态 Event 的扫描点类型为 `event` 并关联该 Event；无状态变化的成功扫描点类型为 `info` 或 `no_data`。为此，持续超阈的原始数据必须在不建 Event 时仍进入快照记录，不能再依赖「先建 Event 再从 EventRawData 取数」。人工关闭、策略删除、实例移除不是策略扫描，不追加快照点。
+- `monitor-alert-snapshot-storage` 决策 5 覆盖本条：认领 / 分派 / 转派 / 关闭仍不写入快照点，但详情曲线从 `MonitorEvent` 读取这些操作，以竖线标在对应时间。触发、升级、恢复继续用现有触发点圆点。
 - `recovered` Event 与 Alert 状态、结束时间、操作记录、告警中心投递在同一次状态转换里写下。`closed` Event 覆盖所有把活动告警置为关闭的入口：页面关闭、策略删除、实例移除。关闭原因和操作者写入 Event 内容，与现有 `operation_logs` 一致。已恢复或已关闭的 Alert 不再写第二条终态 Event。
 - 通知和告警中心副本仍按 Alert 生命周期动作投递（created / upgraded / recovered / closed），不因 Event 变少而少发，也不因补了恢复/关闭 Event 而多发。Event 不是通知通道。
 - 同一 Alert 上：`triggered` / `recovered` / `closed` 每种动作最多一条；`escalated` 按升到的级别各最多一条。重复或乱序扫描、关闭重试用已有行锁和状态条件更新保证，不得覆盖更早成立的终态。

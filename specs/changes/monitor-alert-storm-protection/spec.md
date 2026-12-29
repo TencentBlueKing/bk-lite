@@ -322,6 +322,8 @@ Alert 更新必须按固定批次执行，事务提交回调只捕获当前批�
 
 ### Slice C：快照内部归一化
 
+> 本节已由 `monitor-alert-snapshot-storage` 取代：活跃期点写入 PostgreSQL，告警结束后再归档到 MinIO。
+
 - 新增 SnapshotEntry；
 - 兼容读取、懒迁移和流式详情响应；
 - 增加长期活动 Alert 压力测试。

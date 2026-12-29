@@ -71,6 +71,100 @@ const toUnixSeconds = (value: unknown): number | null => {
   return Math.floor(parsed / 1000);
 };
 
+const toEventUnixSeconds = (value: unknown): number | null => {
+  if (typeof value === 'string' && value.includes(' ') && !value.includes('T')) {
+    return toUnixSeconds(value.replace(' ', 'T'));
+  }
+  return toUnixSeconds(value);
+};
+
+const ALERT_OPERATION_ACTIONS = new Set([
+  'claimed',
+  'assigned',
+  'reassigned',
+  'closed'
+]);
+
+export interface AlertOperationMarker {
+  time: number;
+  label: string;
+}
+
+export const collectAlertOperationMarkers = (
+  events: ReadonlyArray<object> = [],
+  actionMap: Record<string, string> = {}
+): AlertOperationMarker[] => {
+  const markers: AlertOperationMarker[] = [];
+  events.forEach((event) => {
+    const item = event as { action?: unknown; event_time?: unknown };
+    const action = String(item.action || '');
+    if (!ALERT_OPERATION_ACTIONS.has(action)) {
+      return;
+    }
+    const time = toEventUnixSeconds(item.event_time);
+    if (time == null) {
+      return;
+    }
+    markers.push({
+      time,
+      label: actionMap[action] || action
+    });
+  });
+  return markers.sort((left, right) => left.time - right.time);
+};
+
+export const expandAlertChartXAxisDomain = (
+  domain: [number, number] | null | undefined,
+  markers: Array<{ time: number }> = []
+): [number, number] | null => {
+  const markerTimes = markers
+    .map((marker) => marker.time)
+    .filter((time) => Number.isFinite(time));
+  if (!domain) {
+    if (!markerTimes.length) {
+      return null;
+    }
+    return [Math.min(...markerTimes), Math.max(...markerTimes)];
+  }
+  if (!markerTimes.length) {
+    return domain;
+  }
+  return [
+    Math.min(domain[0], ...markerTimes),
+    Math.max(domain[1], ...markerTimes)
+  ];
+};
+
+export const resolveAlertChartXAxisDomain = (
+  data: Array<{ time?: number }> = [],
+  domain: [number, number] | null | undefined,
+  markers: AlertOperationMarker[] = [],
+  alwaysPassDomain = false
+): [number, number] | undefined => {
+  if (!markers.length) {
+    return alwaysPassDomain ? domain || undefined : undefined;
+  }
+  const dataTimes = data
+    .map((item) => item.time)
+    .filter((time): time is number => typeof time === 'number' && Number.isFinite(time));
+  const base =
+    domain ||
+    (dataTimes.length
+      ? ([Math.min(...dataTimes), Math.max(...dataTimes)] as [number, number])
+      : null);
+  const expanded = expandAlertChartXAxisDomain(base, markers);
+  if (!expanded) {
+    return alwaysPassDomain ? domain || undefined : undefined;
+  }
+  if (alwaysPassDomain) {
+    return expanded;
+  }
+  if (!base || expanded[0] < base[0] || expanded[1] > base[1]) {
+    return expanded;
+  }
+  return undefined;
+};
+
 const readPointList = (values: AlertSnapshotPoint[] | undefined): AlertSnapshotPoint[] => {
   const points: AlertSnapshotPoint[] = [];
   (values || []).forEach((point) => {
