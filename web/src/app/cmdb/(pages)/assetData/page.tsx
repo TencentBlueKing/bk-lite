@@ -58,7 +58,6 @@ import {
   resolveImportFollowUpOffer,
   type LinkFollowUpSource,
   isSystemLinkAttr,
-  resolveListDisplayFieldKeys,
   buildExternalIdLines,
   displayExternalIdValue,
   EXTERNAL_ID_COLUMN_KEY,
@@ -119,6 +118,7 @@ import {
   shouldFinishFirstVisitTreeScroll,
 } from './treeSelectedNodeScroll';
 import { resolveDefaultAssetSelection } from './defaultAssetSelection';
+import { resolveAssetListInit } from './assetListInit';
 
 const { confirm } = Modal;
 
@@ -736,21 +736,27 @@ const AssetDataContent = () => {
     setLoadError(false);
     setTableLoadError(false);
     setTableData([]);
-    Promise.all([
+    Promise.allSettled([
       getModelAttrList(id),
       searchInstances({ ...tableParams, model_id: id }),
       getInstanceShowFieldDetail(id),
     ])
-      .then(([attrList, instData, displayFields]) => {
+      .then(([attrResult, instResult, displayResult]) => {
         if (requestId !== listRequestIdRef.current) return;
-        const fieldKeys = resolveListDisplayFieldKeys(displayFields?.show_fields, attrList);
-        setDisplayFieldKeys(fieldKeys);
-        setPropertyList(attrList);
-        setTableData(instData.insts);
-        setPagination(prev => ({ ...prev, total: instData.count }));
-      })
-      .catch(() => {
-        if (requestId === listRequestIdRef.current) setLoadError(true);
+        const resolved = resolveAssetListInit({
+          attrResult,
+          instResult,
+          displayResult,
+          fallbackInstName: t('Collection.instanceName'),
+        });
+        if (resolved.loadError) {
+          setLoadError(true);
+          return;
+        }
+        setDisplayFieldKeys(resolved.fieldKeys);
+        setPropertyList(resolved.attrList);
+        setTableData(resolved.insts);
+        setPagination(prev => ({ ...prev, total: resolved.count }));
       })
       .finally(() => {
         if (requestId !== listRequestIdRef.current) return;

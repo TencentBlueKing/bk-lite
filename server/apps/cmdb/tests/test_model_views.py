@@ -769,9 +769,13 @@ def test_export_model_config_no_ids(superuser, monkeypatch):
         return io.BytesIO(b"xlsxdata")
 
     monkeypatch.setattr(f"{VIEWS}.ModelManage.export_model_config", fake_export)
+    monkeypatch.setattr(
+        f"{VIEWS}.ModelManage.search_model",
+        lambda language=None, permissions_map=None, **kwargs: [{"model_id": "host", "group": [1]}, {"model_id": "sw", "group": [1]}],
+    )
     response = ModelViewSet.as_view({"post": "export_model_config"})(_req("post", superuser, data={}))
     assert response.status_code == status.HTTP_200_OK
-    assert captured["model_ids"] == []
+    assert captured["model_ids"] == ["host", "sw"]
 
 
 @pytest.mark.django_db
@@ -791,9 +795,20 @@ def test_import_model_config_bad_ext(superuser):
 
 @pytest.mark.django_db
 def test_import_model_config_ok(superuser, monkeypatch):
+    from io import BytesIO
+
     from django.core.files.uploadedfile import SimpleUploadedFile
+    from openpyxl import Workbook
 
     monkeypatch.setattr(f"{VIEWS}.ModelManage.import_model_config", lambda file: None)
-    f = SimpleUploadedFile("a.xlsx", b"x")
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.title = "models"
+    sheet.append(["模型ID", "模型名称"])
+    sheet.append(["model_id", "model_name"])
+    sheet.append(["host", "主机"])
+    buffer = BytesIO()
+    workbook.save(buffer)
+    f = SimpleUploadedFile("a.xlsx", buffer.getvalue())
     response = ModelViewSet.as_view({"post": "import_model_config"})(_req("post", superuser, files={"file": f}))
     assert response.status_code == status.HTTP_200_OK

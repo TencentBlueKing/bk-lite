@@ -20,7 +20,8 @@ const firstModelInGroup = (group: AssetGroup | undefined): DefaultAssetSelection
 
 /**
  * 资产页初次进入时要打开的模型。
- * 地址里的模型存在就用它；否则用指定分组的第一个模型；
+ * 地址里写了模型就打开它，即使当前模型树里没有这个模型；
+ * 没有指定模型时，用指定分组的第一个模型；
  * 指定分组为空或不存在时，按分组顺序跳过空分组，取第一个有模型的分组的第一个模型。
  */
 export const resolveDefaultAssetSelection = (
@@ -39,6 +40,14 @@ export const resolveDefaultAssetSelection = (
         models: groupWithModel.list,
       };
     }
+    const requestedGroup = requestedClassificationId
+      ? groups.find((group) => group.classification_id === requestedClassificationId)
+      : undefined;
+    return {
+      groupId: requestedGroup?.classification_id || requestedClassificationId,
+      modelId: requestedModelId,
+      models: requestedGroup?.list || [],
+    };
   }
 
   const requestedGroup = requestedClassificationId
