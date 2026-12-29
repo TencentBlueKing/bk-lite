@@ -94,6 +94,38 @@ _RPC_TRANSPORT_KEYS = {"_timeout", "_raw"}
 
 
 @nats_client.register
+def cmdb_get_collect_task_hosts(query_data):
+    """按采集任务返回 get_hosts 的字段名和列表。不记录主机列表。"""
+    import apps.cmdb.node_configs  # noqa: F401
+    from apps.cmdb.models.collect_model import CollectModels
+    from apps.cmdb.node_configs.config_factory import NodeParamsFactory
+    from apps.core.exceptions.base_app_exception import BaseAppException
+
+    if not isinstance(query_data, dict):
+        raise BaseAppException("invalid")
+    try:
+        task_id = int(query_data.get("collect_task_id"))
+    except (TypeError, ValueError):
+        raise BaseAppException("invalid")
+    task = CollectModels.objects.filter(id=task_id).first()
+    if task is None:
+        raise BaseAppException("not_found")
+    try:
+        node_params = NodeParamsFactory.get_node_params(task, resolve_credentials=False)
+        host_field, hosts = node_params.get_hosts()
+    except Exception as error:
+        logger.warning(
+            "event=collect_task_hosts_lookup_failed collect_task_id=%s failed_stage=build_hosts error_type=%s",
+            task_id,
+            type(error).__name__,
+        )
+        raise BaseAppException("hosts_unavailable") from error
+    if host_field not in {"hosts", "hostname", "host"}:
+        raise BaseAppException("invalid_host_field")
+    return {"host_field": host_field, "hosts": "" if hosts is None else str(hosts)}
+
+
+@nats_client.register
 def cmdb_get_custom_script(query_data):
     """按采集任务返回当前自定义脚本。不记录脚本正文。"""
     from apps.cmdb.constants.constants import CollectPluginTypes

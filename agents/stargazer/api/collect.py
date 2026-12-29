@@ -12,6 +12,7 @@ from core.collection.enums import WorkloadClass
 from core.collection.request_builder import build_collection_request, parse_credentials_pool
 from core.collection.request_identity import build_request_task_id_from_request
 from core.collection.runtime import SubmissionStatus
+from core.collection.task_hosts import TaskHostsLookupError, resolve_query_task_hosts
 from core.logger import logger
 from plugins.base_utils import expand_ip_range
 from sanic import Blueprint, response
@@ -48,6 +49,7 @@ def _prepare_collection_request(task_params: dict, *, purpose: str, task_id: str
 
 async def run_collect_info(task_params: dict, *, purpose: str, task_id: str):
     """collect_info 的执行逻辑。HTTP 接口和 access_check NATS 函数都调用它。"""
+    task_params = await resolve_query_task_hosts(task_params)
     collection_request = _prepare_collection_request(task_params, purpose=purpose, task_id=task_id)
     application = get_collection_application()
     if purpose == "access_check":
@@ -291,12 +293,23 @@ async def probe(request):
         },
     }
     try:
+        task_params = await resolve_query_task_hosts(task_params)
         collection_request = _prepare_collection_request(
             task_params,
             purpose="access_check",
             task_id=_request_task_id(request, task_params),
         )
         result = await get_collection_application().admit_access_check(collection_request)
+    except TaskHostsLookupError:
+        error_line = (
+            'collection_request_error{model_id="'
+            f'{_escape_prometheus_label_value(model_id)}",error="admission_unavailable"}} 1\n'
+        )
+        return response.raw(
+            error_line,
+            content_type="text/plain; version=0.0.4; charset=utf-8",
+            status=503,
+        )
     except ValueError:
         return response.raw(
             f'collection_request_error{{model_id="{_escape_prometheus_label_value(model_id)}",error="invalid_request"}} 1\n',

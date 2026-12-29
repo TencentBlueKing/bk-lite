@@ -72,6 +72,9 @@ class BaseNodeParams(metaclass=ABCMeta):
         self.collection_role = "device"
         self.channel_config_version = 1
 
+    HOSTS_INLINE_MAX_COUNT = 400
+    HOSTS_INLINE_MAX_BYTES = 6000
+
     def get_hosts(self):
         """
         返回IP段或者IP列表
@@ -81,6 +84,15 @@ class BaseNodeParams(metaclass=ABCMeta):
         else:
             hosts = self.instance.ip_range
         return "hosts", hosts
+
+    @staticmethod
+    def should_query_task_hosts(hosts):
+        """目标列表过长时改由 Stargazer 按任务 ID 回查，避免撑爆 HTTP Header。"""
+        hosts_text = "" if hosts is None else str(hosts)
+        if not hosts_text.strip():
+            return False
+        token_count = len([token for token in hosts_text.split(",") if token.strip()])
+        return token_count >= BaseNodeParams.HOSTS_INLINE_MAX_COUNT or len(hosts_text.encode("utf-8")) >= BaseNodeParams.HOSTS_INLINE_MAX_BYTES
 
     @property
     def metric_scope_id(self):
@@ -212,7 +224,6 @@ class BaseNodeParams(metaclass=ABCMeta):
         params.update(
             {
                 "plugin_name": self.model_plugin_name,
-                ip_addr_field: ip_addrs,
                 "executor_type": self.executor_type,
                 "model_id": _model_id,
                 "timeout": self.timeout,
@@ -223,6 +234,10 @@ class BaseNodeParams(metaclass=ABCMeta):
                 "channel_config_version": self.channel_config_version,
             }
         )
+        if self.should_query_task_hosts(ip_addrs):
+            params["query_task_hosts"] = 1
+        else:
+            params[ip_addr_field] = ip_addrs
         task_params = getattr(self.instance, "params", None) or {}
         if isinstance(task_params, dict) and "ip_precheck" in task_params:
             params["ip_precheck"] = bool(task_params.get("ip_precheck"))
