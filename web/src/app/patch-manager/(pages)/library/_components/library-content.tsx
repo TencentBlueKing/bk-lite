@@ -1003,7 +1003,9 @@ export default function LibraryContent({ activeTab }: { activeTab: LibraryTabKey
                     ? t('patchManager.libraryPage.packageNotReplaceable')
                     : windowsPackageReplacementSelected(editPackageFileList)
                       ? undefined
-                      : t('patchManager.libraryPage.packageRetryHelp')}
+                      : editingPatch?.pkg_status === 'download_failed'
+                        ? t('patchManager.libraryPage.packageRetryHelp')
+                        : t('patchManager.libraryPage.packageAttachHelp')}
                   required={editingPatch?.pkg_status === 'download_failed'}
                   rules={editingPatch?.pkg_status === 'download_failed' ? [
                     {

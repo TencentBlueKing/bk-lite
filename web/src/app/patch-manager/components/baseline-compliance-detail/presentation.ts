@@ -17,6 +17,8 @@ const STATUS_COLORS: Record<BaselineComplianceResultStatus, string> = {
   missing: 'error',
   not_applicable: 'default',
   unknown: 'warning',
+  pending_confirm: 'warning',
+  declined: 'default',
   pending: 'default',
   evaluating: 'processing',
   failed: 'error',
@@ -50,7 +52,7 @@ export function getComplianceObjectBorderColor({
     distribution.filter(({ count }) => count > 0).map(({ status }) => status),
   );
   if (statuses.has('missing') || statuses.has('failed')) return '#ff4d4f';
-  if (statuses.has('unknown')) return '#faad14';
+  if (statuses.has('unknown') || statuses.has('pending_confirm')) return '#faad14';
   if (statuses.has('evaluating')) return '#1677ff';
   if (statuses.has('pending')) return '#d9d9d9';
   if (statuses.has('satisfied')) return '#52c41a';
@@ -83,9 +85,10 @@ function formatEvidenceValue(value: unknown): string {
 
 export function formatComplianceEvidence(
   evidence: Record<string, unknown> | null | undefined,
+  labels: Record<string, string> = {},
 ): string {
   if (!evidence || Object.keys(evidence).length === 0) return '--';
   return Object.entries(evidence)
-    .map(([key, value]) => `${key.replaceAll('_', ' ')}: ${formatEvidenceValue(value)}`)
+    .map(([key, value]) => `${labels[key] || key.replaceAll('_', ' ')}: ${formatEvidenceValue(value)}`)
     .join('\n');
 }

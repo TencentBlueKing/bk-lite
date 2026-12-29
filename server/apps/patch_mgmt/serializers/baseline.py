@@ -376,6 +376,8 @@ class BaselineComplianceDetailsQuerySerializer(serializers.Serializer):
             RequirementAssessmentStatus.MISSING,
             RequirementAssessmentStatus.NOT_APPLICABLE,
             RequirementAssessmentStatus.UNKNOWN,
+            "pending_confirm",
+            "declined",
             ComplianceStatus.PENDING,
             ComplianceStatus.EVALUATING,
             ComplianceStatus.FAILED,
