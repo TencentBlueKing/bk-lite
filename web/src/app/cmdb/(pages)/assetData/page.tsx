@@ -301,8 +301,6 @@ const AssetDataContent = () => {
   const [propertyListGroups, setPropertyListGroups] = useState<FullInfoGroupItem[]>([]);
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [displayFieldKeys, setDisplayFieldKeys] = useState<string[]>([]);
-  const [columns, setColumns] = useState<ColumnItem[]>([]);
-  const [currentColumns, setCurrentColumns] = useState<ColumnItem[]>([]);
   const [assoTypes, setAssoTypes] = useState<AssoTypeItem[]>([]);
   const storeQueryList = useAssetDataStore((state) => state.query_list);
   const [tableData, setTableData] = useState<any[]>([]);
@@ -1230,8 +1228,10 @@ const AssetDataContent = () => {
     getInitData(key, null, 1, '');
   };
 
-  useEffect(() => {
-    if (!propertyList.length) return;
+  const { columns, currentColumns } = useMemo(() => {
+    if (!propertyList.length) {
+      return { columns: [] as ColumnItem[], currentColumns: [] as ColumnItem[] };
+    }
 
     const attrList = getAssetColumns({
       attrList: propertyList.filter((item) => !isSystemLinkAttr(item)),
@@ -1414,7 +1414,6 @@ const AssetDataContent = () => {
       ...(externalIdColumn ? [externalIdColumn] : []),
       actionColumn,
     ];
-    setColumns(tableColumns);
 
     const orderedColumns = tableColumns
       .filter((col) => displayFieldKeys.includes(col.key as string))
@@ -1424,7 +1423,7 @@ const AssetDataContent = () => {
           ? { ...col, sortOrder: columnSortOrder(listOrder, String(col.key)) }
           : col
       ));
-    setCurrentColumns([...orderedColumns, actionColumn]);
+    return { columns: tableColumns, currentColumns: [...orderedColumns, actionColumn] };
   }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder, hasPermission]);
 
   const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);
