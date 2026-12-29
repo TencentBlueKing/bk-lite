@@ -7,6 +7,8 @@ One configuration can select several regions. On create, SecretId and SecretKey 
 - The collector node must reach the Tencent Cloud API.
 - Prepare a SecretId and SecretKey pair.
 - The period defaults to `300` seconds. Raise it when many regions or resources are selected. Timed-out results are discarded.
+- The key must be able to list CVM, direct connect gateways, load balancers, and buckets, and call Cloud Monitor `GetMonitorData`.
+- Collection covers CVM, direct connect gateways, load balancers, and buckets. Bucket capacity comes from monitoring metrics and is delayed by about 2 hours. A bucket has no capacity limit, so remaining space and usage rate are not collected.
 
 ## Steps
 
@@ -30,7 +32,7 @@ One configuration can select several regions. On create, SecretId and SecretKey 
 
 ## After saving
 
-After one collection period, resources and metrics in the selected regions should appear.
+After one collection period, resources and metrics in the selected regions should appear. Bucket capacity can lag by about 2 hours. Backend CPU and memory appear only when the backend is a CVM with the monitoring agent installed.
 
 ## Troubleshooting
 

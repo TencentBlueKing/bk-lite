@@ -187,6 +187,1002 @@
           "query": "Outratio_gauge{__$labels__}"
         }
       ]
+    },
+    {
+      "name": "DCG",
+      "icon": "mm-tencentCloud_腾讯云",
+      "type": "Tencent Cloud",
+      "level": "derivative",
+      "description": "",
+      "default_metric": "any({resource_type='qcloud_dcg'}) by (instance_id, resource_id)",
+      "instance_id_keys": [
+        "instance_id",
+        "resource_id"
+      ],
+      "supplementary_indicators": [
+        "DcgInBandwidth_gauge",
+        "DcgOutBandwidth_gauge",
+        "DcgRxbytes_gauge"
+      ],
+      "display_fields": [
+        {
+          "name": "Inbound Bandwidth",
+          "sort_order": 0,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "DcgInBandwidth_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Outbound Bandwidth",
+          "sort_order": 1,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "DcgOutBandwidth_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Inbound Traffic",
+          "sort_order": 2,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "DcgRxbytes_gauge"
+            }
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "metric_group": "Network",
+          "name": "DcgInBandwidth_gauge",
+          "display_name": "Inbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Inbound bandwidth of the direct connect gateway.",
+          "query": "DcgInBandwidth_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "DcgOutBandwidth_gauge",
+          "display_name": "Outbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Outbound bandwidth of the direct connect gateway.",
+          "query": "DcgOutBandwidth_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "DcgInPkg_gauge",
+          "display_name": "Inbound Packets",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Inbound packet count of the direct connect gateway.",
+          "query": "DcgInPkg_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "DcgOutPkg_gauge",
+          "display_name": "Outbound Packets",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Outbound packet count of the direct connect gateway.",
+          "query": "DcgOutPkg_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "DcgRxbytes_gauge",
+          "display_name": "Inbound Traffic",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "gibibytes",
+          "dimensions": [],
+          "description": "Inbound traffic of the direct connect gateway.",
+          "query": "DcgRxbytes_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "DcgTxbytes_gauge",
+          "display_name": "Outbound Traffic",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "gibibytes",
+          "dimensions": [],
+          "description": "Outbound traffic of the direct connect gateway.",
+          "query": "DcgTxbytes_gauge{__$labels__}"
+        }
+      ]
+    },
+    {
+      "name": "CLB",
+      "icon": "mm-tencentCloud_腾讯云",
+      "type": "Tencent Cloud",
+      "level": "derivative",
+      "description": "",
+      "default_metric": "any({resource_type='qcloud_clb'}) by (instance_id, resource_id)",
+      "instance_id_keys": [
+        "instance_id",
+        "resource_id"
+      ],
+      "supplementary_indicators": [
+        "ClbClientConnum_gauge",
+        "ClbUnhealthRsCount_gauge",
+        "ClbBackendConNum_gauge"
+      ],
+      "display_fields": [
+        {
+          "name": "Client Connections",
+          "sort_order": 0,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "ClbClientConnum_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Unhealthy Backends",
+          "sort_order": 1,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "ClbUnhealthRsCount_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Node Connections",
+          "sort_order": 2,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "ClbBackendConNum_gauge"
+            }
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "metric_group": "Connection",
+          "name": "ClbClientConnum_gauge",
+          "display_name": "Client Active Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Active connections from clients to the load balancer.",
+          "query": "ClbClientConnum_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbClientNewConn_gauge",
+          "display_name": "Client New Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "cps",
+          "dimensions": [],
+          "description": "New connections per second from clients to the load balancer.",
+          "query": "ClbClientNewConn_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbClientIntraffic_gauge",
+          "display_name": "Client Inbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Inbound bandwidth from clients to the load balancer.",
+          "query": "ClbClientIntraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbClientOuttraffic_gauge",
+          "display_name": "Client Outbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Outbound bandwidth from the load balancer to clients.",
+          "query": "ClbClientOuttraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbConNum_gauge",
+          "display_name": "Backend Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Connections from the load balancer to backend servers.",
+          "query": "ClbConNum_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbNewConn_gauge",
+          "display_name": "Backend New Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "New connections from the load balancer to backend servers.",
+          "query": "ClbNewConn_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbInTraffic_gauge",
+          "display_name": "Backend Inbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Bandwidth from the load balancer to backend servers.",
+          "query": "ClbInTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbOutTraffic_gauge",
+          "display_name": "Backend Outbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [],
+          "description": "Bandwidth from backend servers to the load balancer.",
+          "query": "ClbOutTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Health",
+          "name": "ClbUnhealthRsCount_gauge",
+          "display_name": "Unhealthy Backend Count",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Number of backend servers that failed health checks.",
+          "query": "ClbUnhealthRsCount_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbListenerConNum_gauge",
+          "display_name": "Listener Backend Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            }
+          ],
+          "description": "Connections from a listener to backend servers.",
+          "query": "ClbListenerConNum_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbListenerInTraffic_gauge",
+          "display_name": "Listener Backend Inbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            }
+          ],
+          "description": "Bandwidth from a listener to backend servers.",
+          "query": "ClbListenerInTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbListenerOutTraffic_gauge",
+          "display_name": "Listener Backend Outbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            }
+          ],
+          "description": "Bandwidth from backend servers to a listener.",
+          "query": "ClbListenerOutTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbBackendConNum_gauge",
+          "display_name": "Node Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Connections from the load balancer to one backend node.",
+          "query": "ClbBackendConNum_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Connection",
+          "name": "ClbBackendNewConn_gauge",
+          "display_name": "Node New Connections",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "New connections from the load balancer to one backend node.",
+          "query": "ClbBackendNewConn_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbBackendInTraffic_gauge",
+          "display_name": "Node Inbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Bandwidth from the load balancer to one backend node.",
+          "query": "ClbBackendInTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Network",
+          "name": "ClbBackendOutTraffic_gauge",
+          "display_name": "Node Outbound Bandwidth",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mbitps",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Bandwidth from one backend node to the load balancer.",
+          "query": "ClbBackendOutTraffic_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Health",
+          "name": "ClbBackendHealth_gauge",
+          "display_name": "Node Health",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Enum",
+          "unit": "[{\"name\":\"异常\",\"id\":0,\"color\":\"#ff4d4f\"},{\"name\":\"正常\",\"id\":1,\"color\":\"#1ac44a\"}]",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Health check result of one backend node.",
+          "query": "ClbBackendHealth_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Health",
+          "name": "ClbBackendWeight_gauge",
+          "display_name": "Node Weight",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Forwarding weight of one backend node.",
+          "query": "ClbBackendWeight_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "CPU",
+          "name": "ClbBackendCpuUsage_gauge",
+          "display_name": "Node CPU Utilization",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "percent",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "CPU utilization of a CVM backend node.",
+          "query": "ClbBackendCpuUsage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Memory",
+          "name": "ClbBackendMemUsage_gauge",
+          "display_name": "Node Memory Utilization",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "percent",
+          "dimensions": [
+            {
+              "name": "listener_port",
+              "description": "Listener port"
+            },
+            {
+              "name": "protocol",
+              "description": "Listener protocol"
+            },
+            {
+              "name": "lan_ip",
+              "description": "Backend IP"
+            },
+            {
+              "name": "backend_port",
+              "description": "Backend port"
+            },
+            {
+              "name": "domain",
+              "description": "Forwarding domain"
+            },
+            {
+              "name": "location_id",
+              "description": "Forwarding rule ID"
+            }
+          ],
+          "description": "Memory utilization of a CVM backend node.",
+          "query": "ClbBackendMemUsage_gauge{__$labels__}"
+        }
+      ]
+    },
+    {
+      "name": "COS",
+      "icon": "mm-tencentCloud_腾讯云",
+      "type": "Tencent Cloud",
+      "level": "derivative",
+      "description": "",
+      "default_metric": "any({resource_type='qcloud_bucket'}) by (instance_id, resource_id)",
+      "instance_id_keys": [
+        "instance_id",
+        "resource_id"
+      ],
+      "supplementary_indicators": [
+        "CosUsedStorage_gauge",
+        "CosStdStorage_gauge",
+        "CosStdObjectNumber_gauge"
+      ],
+      "display_fields": [
+        {
+          "name": "Used Capacity",
+          "sort_order": 0,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "CosUsedStorage_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Standard Storage",
+          "sort_order": 1,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "CosStdStorage_gauge"
+            }
+          ]
+        },
+        {
+          "name": "Standard Objects",
+          "sort_order": 2,
+          "metrics": [
+            {
+              "plugin": "Tencent Cloud",
+              "metric": "CosStdObjectNumber_gauge"
+            }
+          ]
+        }
+      ],
+      "metrics": [
+        {
+          "metric_group": "Storage",
+          "name": "CosUsedStorage_gauge",
+          "display_name": "Used Capacity",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Sum of collected storage-class and multipart fragment capacities. Tencent Cloud storage metrics are delayed by about 2 hours.",
+          "query": "CosUsedStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosStdStorage_gauge",
+          "display_name": "Standard Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Standard storage capacity.",
+          "query": "CosStdStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosSiaStorage_gauge",
+          "display_name": "Infrequent Access Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Infrequent access storage capacity.",
+          "query": "CosSiaStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosNelStorage_gauge",
+          "display_name": "Nearline Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Nearline storage capacity.",
+          "query": "CosNelStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosArcStorage_gauge",
+          "display_name": "Archive Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Archive storage capacity.",
+          "query": "CosArcStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosDeepArcStorage_gauge",
+          "display_name": "Deep Archive Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Deep archive storage capacity.",
+          "query": "CosDeepArcStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosMazStdStorage_gauge",
+          "display_name": "Multi-AZ Standard Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Multi-AZ standard storage capacity.",
+          "query": "CosMazStdStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosMazIaStorage_gauge",
+          "display_name": "Multi-AZ Infrequent Access Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Multi-AZ infrequent access storage capacity.",
+          "query": "CosMazIaStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosMazArcStorage_gauge",
+          "display_name": "Multi-AZ Archive Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Multi-AZ archive storage capacity.",
+          "query": "CosMazArcStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosItFreqStorage_gauge",
+          "display_name": "Intelligent Tiering Frequent Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Intelligent tiering frequent-access storage capacity.",
+          "query": "CosItFreqStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosItInfreqStorage_gauge",
+          "display_name": "Intelligent Tiering Infrequent Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Intelligent tiering infrequent-access storage capacity.",
+          "query": "CosItInfreqStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosItArcStorage_gauge",
+          "display_name": "Intelligent Tiering Archive Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Intelligent tiering archive storage capacity.",
+          "query": "CosItArcStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosItDeepArcStorage_gauge",
+          "display_name": "Intelligent Tiering Deep Archive Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Intelligent tiering deep archive storage capacity.",
+          "query": "CosItDeepArcStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosMazItFreqStorage_gauge",
+          "display_name": "Multi-AZ Intelligent Tiering Frequent Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Multi-AZ intelligent tiering frequent-access storage capacity.",
+          "query": "CosMazItFreqStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
+          "name": "CosMazItInfreqStorage_gauge",
+          "display_name": "Multi-AZ Intelligent Tiering Infrequent Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Multi-AZ intelligent tiering infrequent-access storage capacity.",
+          "query": "CosMazItInfreqStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Object",
+          "name": "CosStdObjectNumber_gauge",
+          "display_name": "Standard Object Count",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Number of standard storage objects.",
+          "query": "CosStdObjectNumber_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Object",
+          "name": "CosIaObjectNumber_gauge",
+          "display_name": "Infrequent Access Object Count",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Number of infrequent access objects.",
+          "query": "CosIaObjectNumber_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Object",
+          "name": "CosArcObjectNumber_gauge",
+          "display_name": "Archive Object Count",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "counts",
+          "dimensions": [],
+          "description": "Number of archive objects.",
+          "query": "CosArcObjectNumber_gauge{__$labels__}"
+        }
+      ]
     }
   ]
 }
