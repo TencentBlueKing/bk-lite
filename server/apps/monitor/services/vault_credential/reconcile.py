@@ -71,6 +71,7 @@ def _stale_groups():
             "vault_applied_version",
             "vault_sync_error",
             "vault_synced_at",
+            "collect_type",
         )
     )
     grouped = defaultdict(list)
@@ -86,6 +87,10 @@ def _stale_groups():
             if all_not_found:
                 continue
         elif int(remote) <= applied:
+            collect_types = [str(item.get("collect_type") or "") for item in items]
+            known_types = [collect_type for collect_type in collect_types if collect_type]
+            if known_types and not any(collect_type.startswith("snmp") for collect_type in known_types):
+                continue
             if not _group_has_redacted_secret(instance_id, plugin_id):
                 continue
         sync_error = next((item["vault_sync_error"] for item in items if item["vault_sync_error"]), "")

@@ -166,10 +166,6 @@ def apply_vault_credential(credential_id, instance_id, monitor_plugin_id, *, tri
                     _set_rows(locked, vault_sync_error="not_found")
                     return "success"
                 applied = min(int(row.vault_applied_version or 0) for row in locked)
-                if int(remote_version) <= applied:
-                    if _repair_redacted_snmp_content(locked):
-                        return "success"
-                    return "skipped"
             except Exception as exc:
                 raise _ApplyWriteError(stage, exc) from exc
             try:
@@ -181,6 +177,13 @@ def apply_vault_credential(credential_id, instance_id, monitor_plugin_id, *, tri
                 )
             except VaultCredentialError as exc:
                 return _persist_resolve_failure(locked, binding, exc.code, remote_version)
+            if int(remote_version) <= applied:
+                try:
+                    if _repair_redacted_snmp_content(locked):
+                        return "success"
+                    return "skipped"
+                except Exception as exc:
+                    raise _ApplyWriteError("write", exc) from exc
             try:
                 _apply_resolved_values(locked, binding, variant, resolved)
             except Exception as exc:
@@ -626,7 +629,8 @@ def _write_unified_edit(locked, child_info, base_info, credential, actor_context
     rendered = {}
     final_env = {}
     for config_id, row in ((item_id, by_id[item_id]) for item_id in submitted):
-        content = content_by_config.get(str(config_id)) or {}
+        content = _finalize_snmp_secret_content(content_by_config.get(str(config_id)) or {}, variant)
+        content_by_config[str(config_id)] = content
         if content_has_redacted_secret(content):
             raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
         env_config = env_by_config.get(str(config_id)) or {}
@@ -867,6 +871,7 @@ def _apply_resolved_values(rows, binding, variant, resolved):
             contents.get(config_id) or {},
             raw["content"].get(config_id) or {},
         )
+        contents[config_id] = _finalize_snmp_secret_content(contents[config_id], variant)
         if content_has_redacted_secret(contents[config_id]):
             raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
     node_mgmt = local_node_mgmt()
@@ -1004,11 +1009,55 @@ def _snmp_secret_placeholder(key, config_id):
     env_name = _SNMP_ENV_PLACEHOLDERS.get(str(key).lower())
     if not env_name:
         return None
-    return "${%s__%s}" % (env_name, str(config_id).upper())
+    return "${{{}__{}}}".format(env_name, str(config_id).upper())
 
 
 def restore_redacted_content_secrets(config_id, submitted, raw):
     return _restore_redacted_node(submitted, raw, config_id)
+
+
+def _snmp_content_version(content, variant=None):
+    if isinstance(variant, dict) and str(variant.get("key") or "") in {"2", "3"}:
+        return str(variant.get("key"))
+    config = content.get("config") if isinstance(content, dict) else None
+    if isinstance(config, dict) and config.get("version") not in (None, ""):
+        return str(config.get("version"))
+    return ""
+
+
+def _strip_snmp_community(content):
+    if isinstance(content, dict):
+        content.pop("community", None)
+        for item in content.values():
+            _strip_snmp_community(item)
+    elif isinstance(content, list):
+        for item in content:
+            _strip_snmp_community(item)
+    return content
+
+
+def _sync_snmp_connection_secrets(content):
+    from apps.monitor.utils.snmp_interface_filters import snmp_input_configs
+
+    if not isinstance(content, dict):
+        return content
+    config = content.get("config")
+    if not isinstance(config, dict):
+        return content
+    for snmp_input in snmp_input_configs(content):
+        if snmp_input is config:
+            continue
+        for key in ("community", "auth_password", "priv_password", "version", "sec_name", "sec_level", "auth_protocol", "priv_protocol"):
+            if key in config:
+                snmp_input[key] = config[key]
+    return content
+
+
+def _finalize_snmp_secret_content(content, variant=None):
+    content = _sync_snmp_connection_secrets(content)
+    if _snmp_content_version(content, variant) == "3":
+        _strip_snmp_community(content)
+    return content
 
 
 def _restore_redacted_node(submitted, raw, config_id):
@@ -1028,10 +1077,7 @@ def _restore_redacted_node(submitted, raw, config_id):
         return restored
     if isinstance(submitted, list):
         raw_list = raw if isinstance(raw, list) else []
-        return [
-            _restore_redacted_node(item, raw_list[index] if index < len(raw_list) else None, config_id)
-            for index, item in enumerate(submitted)
-        ]
+        return [_restore_redacted_node(item, raw_list[index] if index < len(raw_list) else None, config_id) for index, item in enumerate(submitted)]
     return submitted
 
 
@@ -1058,6 +1104,7 @@ def _repair_redacted_snmp_content(rows):
         if not content_has_redacted_secret(content):
             continue
         restored = restore_redacted_content_secrets(config_id, content, content)
+        restored = _finalize_snmp_secret_content(restored)
         if content_has_redacted_secret(restored):
             raise ValidationAppException("采集配置仍包含脱敏凭据，已拒绝写入")
         env_config = raw["env"].get(config_id) or {}
