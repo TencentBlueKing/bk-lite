@@ -63,6 +63,7 @@ class TestExecutePlaybookViaAnsibleFileTransfer:
         避免触碰 Django FileField/MinIO 描述符与 FK 约束。
         _execute_playbook_via_ansible 只读取这些属性 + 调 is_cancelled(id)。"""
         fake_file = MagicMock()
+        fake_file.name = "p.zip"
         fake_file.open.return_value = None
         fake_file.close.return_value = None
         pb_proxy = SimpleNamespace(
@@ -79,6 +80,8 @@ class TestExecutePlaybookViaAnsibleFileTransfer:
             timeout=60,
             params="{}",
             playbook=pb_proxy,
+            playbook_version="v-test",
+            created_at=None,
             playbook_temp_file_key="",
             save=MagicMock(),
         )
@@ -92,7 +95,11 @@ class TestExecutePlaybookViaAnsibleFileTransfer:
         executor.playbook.return_value = {"task_id": "x"}
         with patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch.object(
             PlaybookExecution, "is_cancelled", return_value=False
-        ), patch(f"{MOD}.enforce_archive_limits", return_value=SimpleNamespace(raw_size=1234)), patch(f"{MOD}.upload_file_to_s3") as mupload, patch(
+        ), patch(f"{MOD}.resolve_playbook_archive", return_value=SimpleNamespace(file=fake_file, params=[])), patch(
+            f"{MOD}.enforce_archive_limits", return_value=SimpleNamespace(raw_size=1234)
+        ), patch(
+            f"{MOD}.upload_file_to_s3"
+        ) as mupload, patch(
             "apps.job_mgmt.services.completion_outbox_service.reserve_playbook_cleanup"
         ) as reserve_cleanup, patch(
             f"{MOD}.AnsibleExecutor", return_value=executor
@@ -120,7 +127,9 @@ class TestExecutePlaybookViaAnsibleFileTransfer:
 
         with patch.object(PlaybookExecution, "_get_ansible_node", return_value="node-1"), patch.object(
             PlaybookExecution, "is_cancelled", return_value=False
-        ), patch(f"{MOD}.enforce_archive_limits", return_value=SimpleNamespace(raw_size=1)), patch(
+        ), patch(f"{MOD}.resolve_playbook_archive", return_value=SimpleNamespace(file=fake_file, params=[])), patch(
+            f"{MOD}.enforce_archive_limits", return_value=SimpleNamespace(raw_size=1)
+        ), patch(
             f"{MOD}.upload_file_to_s3", side_effect=RuntimeError("os down")
         ), patch(
             "apps.job_mgmt.services.completion_outbox_service.reserve_playbook_cleanup"
