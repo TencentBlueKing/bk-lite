@@ -166,6 +166,9 @@ monitor_object_metric:
     CosSiaStorage_gauge:
       name: Infrequent Access Storage
       desc: Used capacity of infrequent access storage.
+    CosNelStorage_gauge:
+      name: Nearline Storage
+      desc: Used capacity of nearline storage.
     CosArcStorage_gauge:
       name: Archive Storage
       desc: Used capacity of archive storage.

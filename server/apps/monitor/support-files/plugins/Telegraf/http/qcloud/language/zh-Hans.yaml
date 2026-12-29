@@ -163,6 +163,9 @@ monitor_object_metric:
     CosSiaStorage_gauge:
       name: 低频存储容量
       desc: 低频存储已用容量。
+    CosNelStorage_gauge:
+      name: 近线存储容量
+      desc: 近线存储已用容量。
     CosArcStorage_gauge:
       name: 归档存储容量
       desc: 归档存储已用容量。

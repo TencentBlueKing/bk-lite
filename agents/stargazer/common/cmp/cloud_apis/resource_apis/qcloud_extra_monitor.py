@@ -2,14 +2,12 @@
 """腾讯云专线网关、负载均衡、对象存储的监控采集。"""
 import datetime
 import json
-import logging
 
+from common.cmp.driver import logger
 from tencentcloud.clb.v20180317 import models as clb_models
 from tencentcloud.monitor.v20180724 import models as monitor_models
 from tencentcloud.monitor.v20180724 import monitor_client
 from tencentcloud.vpc.v20170312 import models as vpc_models
-
-logger = logging.getLogger("root")
 
 EXTRA_MONITOR_OBJECTS = ("qcloud_dcg", "qcloud_clb", "qcloud_bucket")
 COS_MONITOR_REGION = "ap-guangzhou"
@@ -54,6 +52,7 @@ CLB_BACKEND_METRICS = {
 COS_STORAGE_METRICS = {
     "StdStorage": "CosStdStorage",
     "SiaStorage": "CosSiaStorage",
+    "NelStorage": "CosNelStorage",
     "ArcStorage": "CosArcStorage",
     "DeepArcStorage": "CosDeepArcStorage",
     "MazStdStorage": "CosMazStdStorage",
@@ -170,9 +169,7 @@ def collect_dcg_metrics(driver, resources, kwargs):
     for metric_name, emit_name in DCG_METRICS.items():
         for batch in _chunks(ids, MONITOR_BATCH_SIZE):
             instances = [_instance([("directConnectGatewayId", resource_id)]) for resource_id in batch]
-            points = _get_monitor_points(
-                driver.monitor_client, "QCE/DCG", metric_name, instances, period, start_time, end_time
-            )
+            points = _get_monitor_points(driver.monitor_client, "QCE/DCG", metric_name, instances, period, start_time, end_time)
             for point in points:
                 resource_id = point["dimensions"].get("directConnectGatewayId")
                 if resource_id in data and point["values"]:
@@ -223,12 +220,8 @@ def collect_clb_metrics(driver, resources, kwargs):
             backends = _list_clb_backends(driver, lb_id)
             backends_by_lb[lb_id] = backends
             listeners_by_lb[lb_id] = _unique_listeners(backends)
-        _collect_clb_listener_metrics(
-            driver, namespace, items, listeners_by_lb, data, period, start_time, end_time
-        )
-        _collect_clb_backend_traffic(
-            driver, namespace, items, backends_by_lb, data, period, start_time, end_time
-        )
+        _collect_clb_listener_metrics(driver, namespace, items, listeners_by_lb, data, period, start_time, end_time)
+        _collect_clb_backend_traffic(driver, namespace, items, backends_by_lb, data, period, start_time, end_time)
 
     _attach_clb_health_and_weight(driver, backends_by_lb, data)
     _attach_clb_backend_cvm_usage(driver, backends_by_lb, data, period, start_time, end_time)
@@ -290,9 +283,7 @@ def _collect_clb_instance_metrics(driver, namespace, items, data, period, start_
     for metric_name, emit_name in metric_map.items():
         for batch in _chunks(ids, MONITOR_BATCH_SIZE):
             instances = [_instance([("loadBalancerId", resource_id)]) for resource_id in batch]
-            points = _get_monitor_points(
-                driver.monitor_client, namespace, metric_name, instances, period, start_time, end_time
-            )
+            points = _get_monitor_points(driver.monitor_client, namespace, metric_name, instances, period, start_time, end_time)
             for point in points:
                 resource_id = point["dimensions"].get("loadBalancerId")
                 if resource_id in data and point["values"]:
@@ -317,9 +308,7 @@ def _collect_clb_listener_metrics(driver, namespace, items, listeners_by_lb, dat
                 )
                 for lb_id, listener in batch
             ]
-            points = _get_monitor_points(
-                driver.monitor_client, namespace, metric_name, instances, period, start_time, end_time
-            )
+            points = _get_monitor_points(driver.monitor_client, namespace, metric_name, instances, period, start_time, end_time)
             for point in points:
                 lb_id = point["dimensions"].get("loadBalancerId")
                 if lb_id not in data or not point["values"]:
@@ -342,12 +331,11 @@ def _collect_clb_backend_traffic(driver, namespace, items, backends_by_lb, data,
     if not queries:
         return
     dimension_mode = None
+    saw_backend_points = False
     for metric_name, emit_name in CLB_BACKEND_METRICS.items():
-        metric_ok = False
         for batch in _chunks(queries, MONITOR_BATCH_SIZE):
             modes = [dimension_mode] if dimension_mode else ["current", "legacy"]
             points = []
-            empty_mode = None
             for mode in modes:
                 instances = []
                 for lb_id, backend in batch:
@@ -371,17 +359,7 @@ def _collect_clb_backend_traffic(driver, namespace, items, backends_by_lb, data,
                 if any(point["values"] for point in queried):
                     points = queried
                     dimension_mode = mode
-                    metric_ok = True
                     break
-                if empty_mode is None:
-                    empty_mode = mode
-                    points = queried
-            if not metric_ok and empty_mode and dimension_mode is None:
-                dimension_mode = empty_mode
-                metric_ok = True
-            if not metric_ok and dimension_mode is None:
-                logger.warning("event=qcloud_clb_backend_dimension_unavailable namespace=%s metric=%s", namespace, metric_name)
-                return
             for point in points or []:
                 lb_id = point["dimensions"].get("loadBalancerId") or _lb_id_by_vip(item_by_id, point["dimensions"].get("vip"))
                 lan_ip = point["dimensions"].get("lanIp")
@@ -391,6 +369,9 @@ def _collect_clb_backend_traffic(driver, namespace, items, backends_by_lb, data,
                 if not backend:
                     continue
                 data[lb_id].setdefault(emit_name, {})[_backend_dims(backend)] = point["values"]
+                saw_backend_points = True
+    if not saw_backend_points:
+        logger.warning("event=qcloud_clb_backend_dimension_unavailable namespace=%s", namespace)
 
 
 def _attach_clb_health_and_weight(driver, backends_by_lb, data):
@@ -470,9 +451,7 @@ def _attach_clb_backend_cvm_usage(driver, backends_by_lb, data, period, start_ti
     for metric_name, emit_name in (("CPUUsage", "ClbBackendCpuUsage"), ("MemUsage", "ClbBackendMemUsage")):
         for batch in _chunks(instance_ids, MONITOR_BATCH_SIZE):
             instances = [_instance([("InstanceId", instance_id)]) for instance_id in batch]
-            points = _get_monitor_points(
-                driver.monitor_client, "QCE/CVM", metric_name, instances, period, start_time, end_time
-            )
+            points = _get_monitor_points(driver.monitor_client, "QCE/CVM", metric_name, instances, period, start_time, end_time)
             for point in points:
                 instance_id = point["dimensions"].get("InstanceId")
                 if instance_id and point["values"]:
@@ -564,9 +543,7 @@ def _lb_id_by_vip(item_by_id, vip):
 
 def _query_cos_metric(client, metric_name, bucket_names, period, start_time, end_time):
     bucket_only = [_instance([("bucket", name)]) for name in bucket_names]
-    points = _points_by_bucket(
-        _get_monitor_points(client, "QCE/COS", metric_name, bucket_only, period, start_time, end_time)
-    )
+    points = _points_by_bucket(_get_monitor_points(client, "QCE/COS", metric_name, bucket_only, period, start_time, end_time))
     missing = [name for name in bucket_names if name not in points]
     if not missing:
         return points
@@ -577,9 +554,7 @@ def _query_cos_metric(client, metric_name, bucket_names, period, start_time, end
             with_appid.append(_instance([("appid", appid), ("bucket", name)]))
     if not with_appid:
         return points
-    extra = _points_by_bucket(
-        _get_monitor_points(client, "QCE/COS", metric_name, with_appid, period, start_time, end_time)
-    )
+    extra = _points_by_bucket(_get_monitor_points(client, "QCE/COS", metric_name, with_appid, period, start_time, end_time))
     points.update(extra)
     return points
 

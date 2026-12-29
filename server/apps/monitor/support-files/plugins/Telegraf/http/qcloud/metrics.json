@@ -974,6 +974,20 @@
         },
         {
           "metric_group": "Storage",
+          "name": "CosNelStorage_gauge",
+          "display_name": "Nearline Storage",
+          "instance_id_keys": [
+            "instance_id",
+            "resource_id"
+          ],
+          "data_type": "Number",
+          "unit": "mebibytes",
+          "dimensions": [],
+          "description": "Nearline storage capacity.",
+          "query": "CosNelStorage_gauge{__$labels__}"
+        },
+        {
+          "metric_group": "Storage",
           "name": "CosArcStorage_gauge",
           "display_name": "Archive Storage",
           "instance_id_keys": [
