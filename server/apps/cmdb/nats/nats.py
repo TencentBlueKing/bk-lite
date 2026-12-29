@@ -93,6 +93,22 @@ _CHANGE_TREND_MAX_SPAN_SECONDS = {
 _RPC_TRANSPORT_KEYS = {"_timeout", "_raw"}
 
 
+def _parse_collect_task_id(value):
+    from apps.core.exceptions.base_app_exception import BaseAppException
+
+    if isinstance(value, bool) or value is None:
+        raise BaseAppException("invalid")
+    if isinstance(value, int):
+        task_id = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        task_id = int(value.strip())
+    else:
+        raise BaseAppException("invalid")
+    if task_id < 1:
+        raise BaseAppException("invalid")
+    return task_id
+
+
 @nats_client.register
 def cmdb_get_collect_task_hosts(query_data):
     """按采集任务返回 get_hosts 的字段名和列表。不记录主机列表。"""
@@ -103,10 +119,7 @@ def cmdb_get_collect_task_hosts(query_data):
 
     if not isinstance(query_data, dict):
         raise BaseAppException("invalid")
-    try:
-        task_id = int(query_data.get("collect_task_id"))
-    except (TypeError, ValueError):
-        raise BaseAppException("invalid")
+    task_id = _parse_collect_task_id(query_data.get("collect_task_id"))
     task = CollectModels.objects.filter(id=task_id).first()
     if task is None:
         raise BaseAppException("not_found")

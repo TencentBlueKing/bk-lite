@@ -94,6 +94,11 @@ class BaseNodeParams(metaclass=ABCMeta):
         token_count = len([token for token in hosts_text.split(",") if token.strip()])
         return token_count >= BaseNodeParams.HOSTS_INLINE_MAX_COUNT or len(hosts_text.encode("utf-8")) >= BaseNodeParams.HOSTS_INLINE_MAX_BYTES
 
+    def can_query_task_hosts(self, hosts):
+        from apps.cmdb.models.collect_model import CollectModels
+
+        return isinstance(self.instance, CollectModels) and self.should_query_task_hosts(hosts)
+
     @property
     def metric_scope_id(self):
         """指标关联范围：CMDB 对账/关联使用的稳定 instance_id。"""
@@ -234,7 +239,7 @@ class BaseNodeParams(metaclass=ABCMeta):
                 "channel_config_version": self.channel_config_version,
             }
         )
-        if self.should_query_task_hosts(ip_addrs):
+        if self.can_query_task_hosts(ip_addrs):
             params["query_task_hosts"] = 1
         else:
             params[ip_addr_field] = ip_addrs

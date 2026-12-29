@@ -30,8 +30,10 @@ def test_collect_task_hosts_handler_returns_host_field_and_hosts(monkeypatch):
     monkeypatch.setattr("apps.cmdb.models.collect_model.CollectModels.objects.filter", lambda **kwargs: queryset)
 
     result = cmdb_get_collect_task_hosts({"collect_task_id": 35})
+    string_id_result = cmdb_get_collect_task_hosts({"collect_task_id": "35"})
 
     assert result == {"host_field": "hosts", "hosts": "10.0.0.1,10.0.0.2"}
+    assert string_id_result == result
     assert "password" not in result
     assert "secret" not in str(result)
 
@@ -77,7 +79,23 @@ def test_collect_task_hosts_handler_logs_failure_without_host_list(monkeypatch, 
 
 
 @pytest.mark.unit
-@pytest.mark.parametrize("payload", [{}, {"collect_task_id": None}, {"collect_task_id": "abc"}])
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {},
+        {"collect_task_id": None},
+        {"collect_task_id": "abc"},
+        {"collect_task_id": True},
+        {"collect_task_id": False},
+        {"collect_task_id": 1.9},
+        {"collect_task_id": 0},
+        {"collect_task_id": -1},
+        {"collect_task_id": "0"},
+        {"collect_task_id": "-1"},
+        {"collect_task_id": "1.9"},
+        {"collect_task_id": float("inf")},
+    ],
+)
 def test_collect_task_hosts_handler_rejects_invalid_task_id(payload):
     with pytest.raises(BaseAppException, match="invalid"):
         cmdb_get_collect_task_hosts(payload)

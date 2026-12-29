@@ -1,23 +1,24 @@
-from types import SimpleNamespace
-
 import pytest
 
+from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.node_configs.ssh.host import HostNodeParams
 
 
 def _host_task(host_count):
     instances = [{"ip_addr": f"10.0.{index // 256}.{index % 256}"} for index in range(1, host_count + 1)]
-    return SimpleNamespace(
+    return CollectModels(
         id=35,
+        name="host-task",
+        task_type="host",
         model_id="host",
         driver_type="job",
-        decrypt_credentials=[{"username": "admin", "password": "secret", "port": 22}],
+        cycle_value_type="cycle",
+        credential=[{"username": "admin", "password": "secret", "port": 22}],
         timeout=60,
         params={},
         instances=instances,
         ip_range="",
         access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
-        task_type="host",
     )
 
 

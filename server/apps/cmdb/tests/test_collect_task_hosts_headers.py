@@ -1,7 +1,6 @@
-from types import SimpleNamespace
-
 import pytest
 
+from apps.cmdb.models.collect_model import CollectModels
 from apps.cmdb.node_configs.cloud.vmware import VmwareNodeParams
 from apps.cmdb.node_configs.ssh.host import HostNodeParams
 
@@ -11,17 +10,19 @@ def _host_task(host_count, ip_fmt="10.0.{}.{}", start=1):
     for index in range(host_count):
         octet = start + index
         instances.append({"ip_addr": ip_fmt.format(octet // 256, octet % 256)})
-    return SimpleNamespace(
+    return CollectModels(
         id=35,
+        name="host-task",
+        task_type="host",
         model_id="host",
         driver_type="job",
-        decrypt_credentials=[{"username": "admin", "password": "secret", "port": 22}],
+        cycle_value_type="cycle",
+        credential=[{"username": "admin", "password": "secret", "port": 22}],
         timeout=60,
         params={},
         instances=instances,
         ip_range="",
         access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
-        task_type="host",
     )
 
 
@@ -64,17 +65,19 @@ def test_long_host_tokens_switch_to_query_before_count_threshold():
 
 @pytest.mark.unit
 def test_vmware_query_flag_omits_hostname_list():
-    task = SimpleNamespace(
+    task = CollectModels(
         id=6,
+        name="vmware-task",
+        task_type="vm",
         model_id="vmware_vc",
         driver_type="protocol",
-        decrypt_credentials={"username": "vc", "password": "secret", "port": 443, "ssl": False},
+        cycle_value_type="cycle",
+        credential={"username": "vc", "password": "secret", "port": 443, "ssl": False},
         timeout=60,
         params={},
         instances=[{"ip_addr": f"192.168.{index // 256}.{index % 256}"} for index in range(400)],
         ip_range="",
         access_point=[{"id": "node-1", "ip": "192.0.2.10"}],
-        task_type="vm",
     )
 
     headers = VmwareNodeParams(task).custom_headers()

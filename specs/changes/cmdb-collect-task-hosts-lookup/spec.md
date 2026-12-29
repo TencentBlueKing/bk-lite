@@ -10,9 +10,11 @@ Status: done
 
 ## Solution
 
-小任务继续把完整目标列表放进 Header。目标个数达到 400，或目标字符串达到 6000 字节时，Header 只带 `cmdbquery_task_hosts=1` 和已有的 `cmdbcollect_task_id`，不再带长列表。Stargazer 看到该参数后，经 NATS `cmdb_get_collect_task_hosts` 取回与 `get_hosts()` 相同的字段名和列表，再进入原有接纳逻辑。
+小任务继续把完整目标列表放进 Header。持久化采集任务在目标个数达到 400，或目标字符串达到 6000 字节时，Header 只带 `cmdbquery_task_hosts=1` 和已有的 `cmdbcollect_task_id`，不再带长列表。Stargazer 看到该参数后，经 NATS `cmdb_get_collect_task_hosts` 取回与 `get_hosts()` 相同的字段名和列表，再进入原有接纳逻辑。
 
-查询失败时拒绝本次请求，不拿空列表继续采集。日志不写主机列表。
+扫描任务使用 `ScanShot`，其 ID 来自 `ScanFamilyRun`，与 `CollectModels.id` 不是同一张表。扫描 Header 继续内联目标列表，不走这次回查。
+
+`collect_task_id` 只接受正整数。查询失败时拒绝本次请求，不拿空列表继续采集。日志不写主机列表。
 
 先发 Stargazer，再发 Server。旧 Stargazer 不认识该参数，会在缺少目标列表时按逻辑目标接纳。
 
@@ -40,7 +42,7 @@ NATS 成功结果只含：
 - 逗号分隔后的非空段数 `>= 400`，或
 - UTF-8 字节数 `>= 6000`
 
-满足任一条件即改走查询。空列表和单值地址保持内联。CIDR 和 IP 段按一段计算。
+满足任一条件即改走查询。空列表和单值地址保持内联。CIDR 和 IP 段按一段计算。只有 `CollectModels` 任务走查询；扫描等临时对象即使超过阈值也继续内联。
 
 400 低于实测 537 台仍能通过的数量。6000 字节挡住台数不多但名字很长的列表。
 
@@ -70,7 +72,8 @@ sequenceDiagram
 
 - 100 台主机的 Header 仍含完整 `cmdbhosts`，不含 `cmdbquery_task_hosts`。
 - 400 台及以上，或目标字符串达到 6000 字节时，Header 含 `cmdbquery_task_hosts=1`，不含长列表。
+- 扫描任务即使目标字符串达到 6000 字节，Header 仍含完整目标列表，不含 `cmdbquery_task_hosts`。
 - Stargazer 在带查询参数时调用 NATS，还原后的目标数与任务一致。
 - 未带查询参数时不调用该 NATS。
-- NATS 失败、任务不存在、返回字段非法时，请求失败，不按空目标继续。
+- NATS 失败、任务不存在、任务 ID 不是正整数、返回字段非法时，请求失败，不按空目标继续。
 - 日志不含主机列表。
