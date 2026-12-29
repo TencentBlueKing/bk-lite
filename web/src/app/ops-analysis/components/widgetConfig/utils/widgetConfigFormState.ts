@@ -26,7 +26,11 @@ import { matchFilterDefinitionForParam } from '@/app/ops-analysis/utils/scanUnif
 import {
   getBindableFilterParams,
   getFilterDefinitionId,
+  restoreMetricQueryTimeBindings,
 } from '@/app/ops-analysis/utils/widgetDataTransform';
+import {
+  migrateLegacyMetricQueryTimeParams,
+} from '@/app/ops-analysis/utils/dataSourceFormParams';
 import { readWidgetInteraction } from '@/app/ops-analysis/utils/interactionLink';
 import {
   defaultDisplayFields,
@@ -421,15 +425,31 @@ export function applyOpenedValueConfigToFormValues(
   formValues: WidgetConfigFormValues,
   valueConfig: ValueConfig | undefined,
   targetDataSource: DatasourceItem | undefined,
+  dataSources: Array<Pick<DatasourceItem, 'id' | 'params'>> = [],
 ): WidgetConfigFormValues {
   const composed = parseComposedLineBarConfig(valueConfig);
   if (composed) {
     formValues.sources = composed.sources.map((source) => {
+      const catalog = dataSources.find((item) => String(item.id) === String(source.dataSource))?.params
+        ?? (String(targetDataSource?.id) === String(source.dataSource) ? targetDataSource?.params : undefined);
+      const saved = source.dataSourceParams || [];
+      const migrated = migrateLegacyMetricQueryTimeParams(saved, catalog);
       const params: Record<string, unknown> = {};
-      (source.dataSourceParams || []).forEach((param) => {
+      migrated.forEach((param) => {
         if (param?.name) params[param.name] = param.value;
       });
-      return { ...source, params };
+      const filterBindings = restoreMetricQueryTimeBindings(
+        saved,
+        catalog,
+        [],
+        source.filterBindings,
+      );
+      return {
+        ...source,
+        dataSourceParams: migrated,
+        params,
+        ...(filterBindings ? { filterBindings } : {}),
+      };
     });
   }
   formValues.selectedFields = valueConfig?.selectedFields || [];

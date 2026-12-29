@@ -45,7 +45,7 @@ vi.mock('@/utils/i18n', () => {
         'paramInput.dynamic.refChoiceWithKey': '{origin} · {name} ({key})',
         'paramInput.dynamic.refChoiceWithHint': '{origin} · {name} · {hint}',
         'paramInput.dynamic.cycle': '查询入参存在循环：{path}',
-        'paramInput.dynamic.depth': '查询入参依赖超过 3 级：{path}',
+        'paramInput.dynamic.depth': '查询入参依赖超过 4 级：{path}',
         'paramInput.dynamic.ambiguousRef': '同名筛选有多条，请按来源选择具体一项',
         'paramInput.dynamic.previewFixedOnly': '引用参数在运行时生效，预览仅使用已填固定值',
         'paramInput.dynamic.queryParamValue': '填写固定值',
@@ -503,7 +503,14 @@ describe('param input query params', () => {
             { name: 'detail_id', label: '明细', type: 'string', filterType: 'params' },
           ],
           globalFilters: [
-            { id: 'object_id__string', key: 'object_id', label: '监控对象', type: 'string' },
+            { id: 'site_id__string', key: 'site_id', label: '站点', type: 'string' },
+            {
+              id: 'object_id__string',
+              key: 'object_id',
+              label: '监控对象',
+              type: 'string',
+              queryParams: { site_id: { ref: 'site_id__string' } },
+            },
             {
               id: 'metric_id__string',
               key: 'metric_id',
@@ -530,7 +537,7 @@ describe('param input query params', () => {
     expect(screen.getByText('全局筛选 · 指标')).not.toBeNull();
 
     await user.click(within(dialog).getByRole('button', { name: /确\s*认/ }));
-    const depthMessage = '查询入参依赖超过 3 级：明细 → 实例 → 指标 → 监控对象';
+    const depthMessage = '查询入参依赖超过 4 级：明细 → 实例 → 指标 → 监控对象 → 站点';
     await waitFor(() => expect(errorSpy).toHaveBeenCalledWith(depthMessage));
     expect(onConfirm).not.toHaveBeenCalled();
     expect(within(dialog).queryByText(/查询入参依赖超过/)).toBeNull();

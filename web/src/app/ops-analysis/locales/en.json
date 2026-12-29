@@ -1237,7 +1237,7 @@
     "aiSkipQueryType": "{label} references a parameter that cannot be a filter value: {ref}. That upstream was left unchanged.",
     "aiSkipQueryAmbiguous": "{label} matches more than one filter with the same name. Choose one by source. That upstream was left unchanged.",
     "aiSkipQueryCycle": "{label} query parameters form a cycle: {path}. That upstream was left unchanged.",
-    "aiSkipQueryDepth": "{label} query parameters depend on more than 3 levels: {path}. That upstream was left unchanged.",
+    "aiSkipQueryDepth": "{label} query parameters depend on more than 4 levels: {path}. That upstream was left unchanged.",
     "aiSkipQueryInvalid": "{label} has an invalid query parameter value. That upstream was left unchanged.",
     "aiSkipOptionsSourceKept": "{label} has an invalid options source, so the options source was left unchanged.",
     "aiSkipOptionsSourceAdded": "{label} has an invalid options source, so no dropdown was written.",
@@ -1283,6 +1283,7 @@
     "optionPageLimitExceeded": "Option page limit exceeded",
     "selectClassificationFirst": "Select a classification first",
     "selectMonitorObjectFirst": "Select a monitor object first",
+    "selectInstanceFirst": "Select instances first",
     "conditionFilter": {
       "add": "Add condition",
       "delete": "Delete condition",
@@ -2326,7 +2327,7 @@
       "invalidUpstream": "The query input does not match a single upstream filter",
       "proposalQueryIgnored": "Some query parameters were invalid and were ignored",
       "cycle": "Query parameters contain a cycle: {path}",
-      "depth": "Query parameter dependencies exceed 3 levels: {path}",
+      "depth": "Query parameter dependencies exceed 4 levels: {path}",
       "invalidValue": "Invalid query parameter value"
     }
   },

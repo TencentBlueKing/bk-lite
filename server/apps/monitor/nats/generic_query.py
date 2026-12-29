@@ -1,5 +1,6 @@
 """监控通用查询 NATS handler。统计在监控模块内完成，不把全量样本交回运营分析。"""
 
+import time
 from types import SimpleNamespace
 
 import nats_client
@@ -15,6 +16,7 @@ from apps.monitor.nats.monitor import (
     _get_nats_accessible_policy_queryset,
     _get_nats_actor_scope,
 )
+from apps.monitor.services import metric_name_collapse
 from apps.monitor.services.authorized_metric_query import (
     GROUPING_INSTANCE,
     AuthorizedMetricQueryError,
@@ -38,9 +40,20 @@ from apps.monitor.services.generic_query import (
     query_instances,
     validate_metric_request,
 )
-from apps.monitor.services.generic_query_limits import STAT_GROUP_MAX
+from apps.monitor.services.generic_query_limits import METRIC_SERIES_MAX, STAT_GROUP_MAX
 from apps.monitor.services.instance_distribution import GROUP_BY_OBJECT, GROUP_BY_TYPE, query_instance_distribution
 from apps.monitor.services.interface_current import query_interface_current_count, query_interface_current_rows
+from apps.monitor.services.metric_name_collapse import (
+    MetricNameCollapseError,
+    collapsed_metric_labels,
+    filter_fields,
+    load_requested_metrics,
+    normalize_metric_unit,
+    parse_metric_ids,
+    resolve_metrics_by_instance,
+    shared_dimension_names,
+    union_metric_queries,
+)
 from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 
 
@@ -565,8 +578,15 @@ def query_monitor_metric(
     user_info=None,
     **kwargs,
 ):
+    incoming_time = kwargs.pop("time", None)
     del kwargs
-    if metric_id in (None, ""):
+    if filled(incoming_time):
+        time_range = incoming_time
+    try:
+        requested_ids = parse_metric_ids(metric_id)
+    except MetricNameCollapseError as exc:
+        raise GenericQueryError(exc.message) from exc
+    if not requested_ids:
         raise GenericQueryError("指标不能为空")
     query_filters = _metric_condition_filters(filters)
     merge_instances = aggregation not in (None, "")
@@ -586,49 +606,211 @@ def query_monitor_metric(
         domain=getattr(actor, "domain", ""),
         is_superuser=bool(is_superuser),
     )
-    prepared = AuthorizedMetricQueryService(
+    service = AuthorizedMetricQueryService(
         user=actor,
         current_team=current_team,
         include_children=include_children,
         organization_scope=scope_ids,
-    ).prepare(
-        {
-            "monitor_object_id": monitor_object_id,
-            "metric_id": metric_id,
-            "instance_ids": checked["instance_ids"],
-            "start": int(checked["start"].timestamp() * 1000),
-            "end": int(checked["end"].timestamp() * 1000),
-            "step": checked["step"],
-            "aggregation": query_aggregation,
-            "filters": query_filters,
-            "grouping": query_grouping,
-        }
     )
-    response = VictoriaMetricsAPI().query_range(
-        prepared.query,
-        checked["start"].timestamp(),
-        checked["end"].timestamp(),
-        checked["step"],
-    )
-    metric = prepared.metric
-    unit = getattr(metric, "unit", "") or ""
-    labels = metric_instance_labels(prepared.instance_ids)
-    for raw_id in checked["instance_ids"]:
+    try:
+        requested_metrics = load_requested_metrics(requested_ids, monitor_object_id)
+    except MetricNameCollapseError as exc:
+        raise GenericQueryError(exc.message) from exc
+    try:
+        monitor_object, authorized_ids = service._authorize_instances(
+            monitor_object_id or requested_metrics[0].monitor_object_id, checked["instance_ids"]
+        )
+    except AuthorizedMetricQueryError:
+        raise
+    locale = (user_info or {}).get("locale") or "zh-Hans"
+    try:
+        plugin_map = metric_name_collapse.plugin_ids_by_instance(monitor_object, authorized_ids, locale=locale)
+    except MetricNameCollapseError as exc:
+        raise GenericQueryError(exc.message) from exc
+    plugin_ids = set().union(*plugin_map.values()) if plugin_map else set()
+    labels = collapsed_metric_labels(monitor_object, plugin_ids, locale)
+    prefix_series = len(requested_metrics) > 1
+    planned = []
+    participating = []
+    for requested_metric in requested_metrics:
+        try:
+            resolved = resolve_metrics_by_instance(
+                monitor_object,
+                requested_metric.name,
+                authorized_ids,
+                locale=locale,
+                plugin_map=plugin_map,
+            )
+        except MetricNameCollapseError as exc:
+            raise GenericQueryError(exc.message) from exc
+        groups, hit_metrics = _group_resolved_metrics(authorized_ids, resolved)
+        if not groups:
+            continue
+        unit = _shared_metric_unit(hit_metrics)
+        participating.extend(hit_metrics)
+        planned.append(
+            {
+                "groups": groups,
+                "unit": unit,
+                "metric_name": requested_metric.name,
+                "metric_label": labels.get(requested_metric.name) or requested_metric.display_name or requested_metric.name,
+            }
+        )
+    if not participating:
+        return _ok([])
+    _require_shared_filter_dimensions(participating, query_filters)
+    deadline = time.monotonic() + 15
+    series_state = {"count": 0, "names": set()}
+    rows = []
+    for item in planned:
+        rows.extend(
+            _query_metric_groups(
+                service,
+                monitor_object,
+                item["groups"],
+                checked,
+                query_filters,
+                query_aggregation,
+                query_grouping,
+                item["unit"],
+                deadline=deadline,
+                series_state=series_state,
+                metric_name=item["metric_name"],
+                metric_label=item["metric_label"],
+                prefix_series=prefix_series,
+            )
+        )
+    if time.monotonic() > deadline:
+        raise GenericQueryError("指标查询超时")
+    if series_state["count"] > METRIC_SERIES_MAX or len(series_state["names"]) > METRIC_SERIES_MAX:
+        raise GenericQueryError(f"返回序列超过 {METRIC_SERIES_MAX} 条")
+    return _ok(rows)
+
+
+def _group_resolved_metrics(authorized_ids, resolved):
+    groups = {}
+    hit_metrics = []
+    seen_metrics = set()
+    for instance_id in authorized_ids:
+        metrics = resolved.get(instance_id) or []
+        if not metrics:
+            continue
+        key = tuple(sorted(metric.id for metric in metrics))
+        groups.setdefault(key, {"metrics": metrics, "instance_ids": []})
+        groups[key]["instance_ids"].append(instance_id)
+        for metric in metrics:
+            if metric.id in seen_metrics:
+                continue
+            seen_metrics.add(metric.id)
+            hit_metrics.append(metric)
+    return groups, hit_metrics
+
+
+def _shared_metric_unit(hit_metrics):
+    units = {normalize_metric_unit(metric.unit) for metric in hit_metrics}
+    if len(units) > 1:
+        raise GenericQueryError("实际命中的指标单位不一致")
+    return next(iter(units))
+
+
+def _require_shared_filter_dimensions(hit_metrics, query_filters):
+    declared_filters = filter_fields(query_filters)
+    if not declared_filters:
+        return
+    shared = shared_dimension_names(hit_metrics)
+    missing = [name for name in declared_filters if name not in shared]
+    if missing:
+        raise GenericQueryError("筛选维度未在指标中声明")
+
+
+def _instance_labels_for_query(prepared_ids, instance_ids):
+    labels = metric_instance_labels(prepared_ids)
+    for raw_id in instance_ids:
         if raw_id in labels:
             continue
         for candidate in _instance_lookup_candidates(raw_id):
             if candidate in labels:
                 labels[str(raw_id)] = labels[candidate]
                 break
-    identity_keys = _metric_instance_id_keys(metric) if metric is not None else []
-    data = build_metric_result(
-        response=response,
-        unit=unit,
-        requested_ids=checked["instance_ids"],
-        instance_names=labels,
-        identity_keys=identity_keys,
-    )
-    return _ok(data)
+    return labels
+
+
+def _group_identity_keys(metrics):
+    keys = []
+    for metric in metrics:
+        for key in _metric_instance_id_keys(metric):
+            if key not in keys:
+                keys.append(key)
+    return keys
+
+
+def _query_metric_groups(
+    service,
+    monitor_object,
+    groups,
+    checked,
+    query_filters,
+    query_aggregation,
+    query_grouping,
+    unit,
+    *,
+    deadline,
+    series_state,
+    metric_name,
+    metric_label,
+    prefix_series,
+):
+    rows = []
+    for group in groups.values():
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise GenericQueryError("指标查询超时")
+        metrics = group["metrics"]
+        instance_ids = group["instance_ids"]
+        prepared = service.prepare(
+            {
+                "monitor_object_id": monitor_object.id,
+                "metric_id": metrics[0].id,
+                "instance_ids": instance_ids,
+                "start": int(checked["start"].timestamp() * 1000),
+                "end": int(checked["end"].timestamp() * 1000),
+                "step": checked["step"],
+                "aggregation": query_aggregation,
+                "filters": query_filters,
+                "grouping": query_grouping,
+            }
+        )
+        queries = [prepared.query]
+        if len(metrics) > 1:
+            queries = union_metric_queries(metrics, instance_ids, query_filters, query_aggregation, query_grouping)
+        for query in queries:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise GenericQueryError("指标查询超时")
+            response = VictoriaMetricsAPI().query_range(
+                query,
+                checked["start"].timestamp(),
+                checked["end"].timestamp(),
+                checked["step"],
+                timeout=remaining,
+            )
+            group_rows = build_metric_result(
+                response=response,
+                unit=unit,
+                requested_ids=instance_ids,
+                instance_names=_instance_labels_for_query(prepared.instance_ids, instance_ids),
+                identity_keys=_group_identity_keys(metrics),
+            )
+            series_state["count"] += len(((response.get("data") or {}).get("result")) or [])
+            for row in group_rows:
+                base_series = row.get("series")
+                if prefix_series:
+                    row["series"] = f"{metric_label} - {base_series}"
+                row["metric_name"] = metric_name
+                row["metric_label"] = metric_label
+                series_state["names"].add(row.get("series"))
+            rows.extend(group_rows)
+    return rows
 
 
 def _reject_retired_alert_args(kwargs) -> None:

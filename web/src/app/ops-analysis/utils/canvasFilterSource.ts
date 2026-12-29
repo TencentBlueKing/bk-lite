@@ -1,5 +1,6 @@
 import type { FilterBindings, UnifiedFilterDefinition, ValueConfig } from '../types/dashBoard';
 import type { DatasourceItem, ParamItem } from '../types/dataSource';
+import { prefersCatalogOptionDeps } from './catalogOptionDeps';
 import { rewriteParamQueryRefs } from './optionsQueryParamRefs';
 import { buildDefaultFilterBindings, preserveUnfollowedFilterBindings } from './widgetDataTransform';
 
@@ -30,6 +31,7 @@ export const canvasFilterSource = (
       ? id
       : surface === 'screen' ? catalog?.id : undefined,
     catalogParams: catalog?.params,
+    preferCatalogOptionDeps: prefersCatalogOptionDeps(catalog),
   };
 };
 
