@@ -6,7 +6,7 @@ from django.db import transaction
 
 from apps.core.logger import celery_logger as logger
 from apps.core.logger import safe_exception_info
-from apps.monitor.models import MonitorAlertMetricSnapshot, MonitorEventRawData
+from apps.monitor.models import MonitorAlertMetricSnapshot, MonitorAlertSnapshotPoint, MonitorEventRawData
 from apps.monitor.services.alert_snapshot_policy import should_record_point
 from apps.monitor.services.policy_methods import COMPARE_MODE_ABSOLUTE, period_to_seconds
 from apps.monitor.services.policy_multi import first_level_query, is_multi_query
@@ -49,6 +49,7 @@ class SnapshotRecorder:
 
         new_alert_ids = {alert.id for alert in new_alerts} if new_alerts else set()
         scan_time = self.policy.last_run_time
+        header_map = self._load_snapshot_headers([alert.id for alert in all_active_alerts])
         recording_alerts = []
         record_plan = {}
 
@@ -57,14 +58,9 @@ class SnapshotRecorder:
             is_new_alert = alert.id in new_alert_ids
             related_events = event_map.get(alert.id, [])
             always_record = bool(related_events) or is_new_alert
-            last_point_time, last_level, unreadable = self._last_recorded_point(alert)
-            if unreadable:
-                logger.warning(
-                    "event=alert_snapshot_unreadable alert_id=%s policy_id=%s failed_stage=snapshot_load error_type=load_returned_none",
-                    alert.id,
-                    self.policy.id,
-                )
-                continue
+            header = header_map.get(alert.id) or {}
+            last_point_time = _aware_datetime(header.get("last_point_time"))
+            last_level = header.get("last_point_level") or None
             scan_level = self._scan_level_for_alert(alert, metric_id, instance_raw_data_map, level_map)
             if not always_record and not should_record_point(
                 alert_id=alert.id,
@@ -80,10 +76,14 @@ class SnapshotRecorder:
                 "related_events": related_events,
                 "is_new_alert": is_new_alert,
                 "scan_level": scan_level,
+                "has_header": alert.id in header_map,
             }
 
         fallback_raw_data_map = self._query_fallback_raw_data_map(recording_alerts, instance_raw_data_map)
 
+        pending_headers = []
+        pending_points = []
+        pending_header_updates = []
         for alert in recording_alerts:
             plan = record_plan[alert.id]
             metric_id = self._get_alert_metric_instance_id(alert)
@@ -100,25 +100,51 @@ class SnapshotRecorder:
             is_new_alert = plan["is_new_alert"]
             point_level = None if used_fallback else plan["scan_level"]
             # 无数据告警即使没有 raw_data 也需要记录快照（记录"仍然无数据"状态）
-            if related_events or raw_data or is_new_alert or is_no_data_alert:
-                try:
-                    self._update_alert_snapshot(
-                        alert,
-                        related_events,
-                        raw_data,
-                        scan_time,
-                        is_new_alert,
-                        is_no_data_alert,
-                        point_level,
+            if not (related_events or raw_data or is_new_alert or is_no_data_alert):
+                continue
+            try:
+                built_points = self._build_alert_snapshot_points(
+                    alert,
+                    related_events,
+                    raw_data,
+                    scan_time,
+                    is_new_alert,
+                    is_no_data_alert,
+                    point_level,
+                    create_header=not plan["has_header"],
+                )
+            except Exception as exc:
+                logger.error(
+                    "event=alert_snapshot_write_failed alert_id=%s policy_id=%s failed_stage=snapshot_build error_type=%s",
+                    alert.id,
+                    self.policy.id,
+                    type(exc).__name__,
+                    exc_info=safe_exception_info(exc),
+                )
+                continue
+            if not built_points:
+                continue
+            if not plan["has_header"]:
+                pending_headers.append(
+                    MonitorAlertMetricSnapshot(
+                        alert_id=alert.id,
+                        policy_id=self.policy.id,
+                        monitor_instance_id=alert.monitor_instance_id,
+                        snapshots="",
                     )
-                except Exception as exc:
-                    logger.error(
-                        "event=alert_snapshot_write_failed alert_id=%s policy_id=%s failed_stage=snapshot_write error_type=%s",
-                        alert.id,
-                        self.policy.id,
-                        type(exc).__name__,
-                        exc_info=safe_exception_info(exc),
-                    )
+                )
+            pending_points.extend(built_points)
+            latest = max(built_points, key=lambda point: point.snapshot_time)
+            pending_header_updates.append(
+                {
+                    "alert_id": alert.id,
+                    "last_point_time": latest.snapshot_time,
+                    "last_point_level": (latest.data or {}).get("level") or "",
+                }
+            )
+
+        if pending_headers or pending_points or pending_header_updates:
+            self._persist_snapshot_points(pending_headers, pending_points, pending_header_updates)
 
     def _build_instance_raw_data_map(self, event_objs, info_events):
         """构建 metric_instance_id 到原始数据的映射"""
@@ -168,20 +194,15 @@ class SnapshotRecorder:
             return level_map.get(metric_id)
         return None
 
-    def _last_recorded_point(self, alert):
-        snapshot_obj = MonitorAlertMetricSnapshot.objects.filter(alert_id=alert.id).first()
-        if snapshot_obj is None:
-            return None, None, False
-        snapshots = snapshot_obj.snapshots
-        if snapshots is None:
-            return None, None, True
-        last_point = None
-        for point in snapshots:
-            if isinstance(point, dict) and point.get("type") != "pre_alert":
-                last_point = point
-        if last_point is None:
-            return None, None, False
-        return _parse_snapshot_time(last_point.get("snapshot_time")), last_point.get("level"), False
+    def _load_snapshot_headers(self, alert_ids):
+        if not alert_ids:
+            return {}
+        rows = MonitorAlertMetricSnapshot.objects.filter(alert_id__in=alert_ids).values(
+            "alert_id",
+            "last_point_time",
+            "last_point_level",
+        )
+        return {row["alert_id"]: row for row in rows}
 
     def _query_fallback_raw_data_map(self, alerts, instance_raw_data_map):
         """只为本轮取不到 raw_data 的历史阈值告警按实例范围补查。
@@ -226,7 +247,7 @@ class SnapshotRecorder:
                 fallback_raw_data_map[current_metric_id] = metric_info
         return fallback_raw_data_map
 
-    def _update_alert_snapshot(
+    def _build_alert_snapshot_points(
         self,
         alert,
         event_objs,
@@ -235,117 +256,118 @@ class SnapshotRecorder:
         is_new_alert=False,
         is_no_data_alert=False,
         point_level=None,
+        create_header=False,
     ):
-        """更新告警的快照数据"""
-        with transaction.atomic():
-            snapshot_obj, created = MonitorAlertMetricSnapshot.objects.get_or_create(
-                alert_id=alert.id,
-                defaults={
-                    "policy_id": self.policy.id,
-                    "monitor_instance_id": alert.monitor_instance_id,
-                    "snapshots": [],
-                },
-            )
-            if not created:
-                # Re-fetch with row lock to prevent lost-update on concurrent appends
-                snapshot_obj = MonitorAlertMetricSnapshot.objects.select_for_update().get(pk=snapshot_obj.pk)
-
-            snapshots = snapshot_obj.snapshots
-            if snapshots is None:
-                logger.warning(
-                    "event=alert_snapshot_unreadable alert_id=%s policy_id=%s failed_stage=snapshot_load error_type=load_returned_none",
-                    alert.id,
-                    self.policy.id,
-                )
-                return
-
-            has_new_snapshot = False
-
-            if is_new_alert and created:
-                metric_id = self._get_alert_metric_instance_id(alert)
-                pre_alert_snapshot = self._build_pre_alert_snapshot(metric_id, snapshot_time, monitor_instance_id=alert.monitor_instance_id)
-                if pre_alert_snapshot:
-                    snapshots.append(pre_alert_snapshot)
-                    has_new_snapshot = True
-                    logger.debug(
-                        "event=alert_snapshot_pre_alert_added alert_id=%s metric_instance_id=%s",
-                        alert.id,
-                        metric_id,
-                    )
-
-            if is_no_data_alert:
-                raw_data = {}
-
-            if event_objs:
-                for event_obj in event_objs:
-                    event_snapshot = {
-                        "type": "event",
-                        "event_id": event_obj.id,
-                        "event_time": event_obj.event_time.isoformat() if event_obj.event_time else None,
-                        "snapshot_time": snapshot_time.isoformat(),
-                        "raw_data": raw_data,
-                        "level": event_obj.level,
-                        **self._snapshot_compare_fields(alert, raw_data, event_obj),
-                    }
-
-                    existing_event_ids = [s.get("event_id") for s in snapshots if s.get("type") == "event"]
-                    if event_obj.id not in existing_event_ids:
-                        snapshots.append(event_snapshot)
-                        has_new_snapshot = True
-                        logger.debug(
-                            "event=alert_snapshot_event_added alert_id=%s event_id=%s",
-                            alert.id,
-                            event_obj.id,
-                        )
-
-            elif raw_data:
-                snapshot_time_str = snapshot_time.isoformat()
-                existing_snapshot_times = [s.get("snapshot_time") for s in snapshots if s.get("type") == "info"]
-                if snapshot_time_str not in existing_snapshot_times:
-                    info_snapshot = {
-                        "type": "info",
-                        "snapshot_time": snapshot_time_str,
-                        "raw_data": raw_data,
-                        "level": point_level,
-                        **self._snapshot_compare_fields(alert, raw_data),
-                    }
-                    snapshots.append(info_snapshot)
-                    has_new_snapshot = True
-                    logger.debug(
-                        "event=alert_snapshot_info_added alert_id=%s snapshot_time=%s",
-                        alert.id,
-                        snapshot_time_str,
-                    )
-
-            elif is_no_data_alert:
-                snapshot_time_str = snapshot_time.isoformat()
-                existing_snapshot_times = [s.get("snapshot_time") for s in snapshots if s.get("type") == "no_data"]
-                if snapshot_time_str not in existing_snapshot_times:
-                    no_data_snapshot = {
-                        "type": "no_data",
-                        "event_time": snapshot_time_str,
-                        "snapshot_time": snapshot_time_str,
-                        "raw_data": {},
-                        "level": "no_data",
-                    }
-                    snapshots.append(no_data_snapshot)
-                    has_new_snapshot = True
-                    logger.debug(
-                        "event=alert_snapshot_no_data_added alert_id=%s snapshot_time=%s",
-                        alert.id,
-                        snapshot_time_str,
-                    )
-
-            if has_new_snapshot:
-                snapshot_obj.snapshots = snapshots
-                snapshot_obj.save(update_fields=["snapshots", "updated_at"])
+        points = []
+        if is_new_alert and create_header:
+            metric_id = self._get_alert_metric_instance_id(alert)
+            pre_alert_snapshot = self._build_pre_alert_snapshot(metric_id, snapshot_time, monitor_instance_id=alert.monitor_instance_id)
+            if pre_alert_snapshot:
+                points.append(self._point_from_data(alert.id, pre_alert_snapshot, snapshot_time=pre_alert_snapshot.get("snapshot_time")))
                 logger.debug(
-                    "event=alert_snapshot_saved alert_id=%s point_count=%s",
+                    "event=alert_snapshot_pre_alert_added alert_id=%s metric_instance_id=%s",
                     alert.id,
-                    len(snapshots),
+                    metric_id,
                 )
-            else:
-                logger.debug("event=alert_snapshot_unchanged alert_id=%s", alert.id)
+
+        if is_no_data_alert:
+            raw_data = {}
+
+        if event_objs:
+            for event_obj in event_objs:
+                event_snapshot = {
+                    "type": "event",
+                    "event_id": event_obj.id,
+                    "event_time": event_obj.event_time.isoformat() if event_obj.event_time else None,
+                    "snapshot_time": snapshot_time.isoformat(),
+                    "raw_data": raw_data,
+                    "level": event_obj.level,
+                    **self._snapshot_compare_fields(alert, raw_data, event_obj),
+                }
+                points.append(self._point_from_data(alert.id, event_snapshot, snapshot_time=snapshot_time, event_id=event_obj.id))
+                logger.debug(
+                    "event=alert_snapshot_event_added alert_id=%s event_id=%s",
+                    alert.id,
+                    event_obj.id,
+                )
+        elif raw_data:
+            info_snapshot = {
+                "type": "info",
+                "snapshot_time": snapshot_time.isoformat(),
+                "raw_data": raw_data,
+                "level": point_level,
+                **self._snapshot_compare_fields(alert, raw_data),
+            }
+            points.append(self._point_from_data(alert.id, info_snapshot, snapshot_time=snapshot_time))
+            logger.debug(
+                "event=alert_snapshot_info_added alert_id=%s snapshot_time=%s",
+                alert.id,
+                snapshot_time.isoformat(),
+            )
+        elif is_no_data_alert:
+            snapshot_time_str = snapshot_time.isoformat()
+            no_data_snapshot = {
+                "type": "no_data",
+                "event_time": snapshot_time_str,
+                "snapshot_time": snapshot_time_str,
+                "raw_data": {},
+                "level": "no_data",
+            }
+            points.append(self._point_from_data(alert.id, no_data_snapshot, snapshot_time=snapshot_time))
+            logger.debug(
+                "event=alert_snapshot_no_data_added alert_id=%s snapshot_time=%s",
+                alert.id,
+                snapshot_time_str,
+            )
+        return points
+
+    def _point_from_data(self, alert_id, data, snapshot_time, event_id=""):
+        parsed_time = snapshot_time if isinstance(snapshot_time, datetime) else _parse_snapshot_time(snapshot_time)
+        return MonitorAlertSnapshotPoint(
+            alert_id=alert_id,
+            point_type=data.get("type") or "info",
+            snapshot_time=parsed_time,
+            event_id=event_id or data.get("event_id") or "",
+            data=data,
+        )
+
+    def _persist_snapshot_points(self, pending_headers, pending_points, pending_header_updates):
+        try:
+            with transaction.atomic():
+                if pending_headers:
+                    MonitorAlertMetricSnapshot.objects.bulk_create(pending_headers)
+                if pending_points:
+                    MonitorAlertSnapshotPoint.objects.bulk_create(pending_points, ignore_conflicts=True)
+                if pending_header_updates:
+                    headers = {
+                        row.alert_id: row
+                        for row in MonitorAlertMetricSnapshot.objects.filter(alert_id__in=[item["alert_id"] for item in pending_header_updates]).only(
+                            "id", "alert_id", "last_point_time", "last_point_level"
+                        )
+                    }
+                    to_update = []
+                    for item in pending_header_updates:
+                        header = headers.get(item["alert_id"])
+                        if header is None:
+                            continue
+                        header.last_point_time = item["last_point_time"]
+                        header.last_point_level = item["last_point_level"]
+                        to_update.append(header)
+                    if to_update:
+                        MonitorAlertMetricSnapshot.objects.bulk_update(to_update, ["last_point_time", "last_point_level"])
+            logger.debug(
+                "event=alert_snapshot_saved policy_id=%s alert_count=%s point_count=%s",
+                self.policy.id,
+                len(pending_header_updates),
+                len(pending_points),
+            )
+        except Exception as exc:
+            logger.error(
+                "event=alert_snapshot_write_failed policy_id=%s failed_stage=snapshot_write error_type=%s",
+                self.policy.id,
+                type(exc).__name__,
+                exc_info=safe_exception_info(exc),
+            )
 
     def _build_pre_alert_snapshot(self, metric_instance_id, current_snapshot_time, monitor_instance_id=None):
         """构建告警前快照数据；只查该告警所属实例，不按策略全范围拉取。"""
@@ -563,11 +585,17 @@ def _parse_snapshot_time(value):
     if not value:
         return None
     if isinstance(value, datetime):
-        return value
+        return _aware_datetime(value)
     try:
         parsed = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
     except ValueError:
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=timezone.utc)
-    return parsed
+    return _aware_datetime(parsed)
+
+
+def _aware_datetime(value):
+    if value is None:
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value

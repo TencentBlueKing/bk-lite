@@ -21,7 +21,7 @@
 | CollectDetectTask | `models/collect_detect.py` | 接入前采集探测任务（状态、阶段、结果、错误信息） |
 | Setting | `models/setting.py:7` | 监控全局设置（`name` + `value` JSONField 键值对） |
 
-**存储**：PostgreSQL（ORM）；VictoriaMetrics（指标查询，`utils/victoriametrics_api.py`）；MinIO（`monitor-alert-raw-data` 等，S3JSONField）。
+**存储**：PostgreSQL（ORM；活跃告警快照点在 `MonitorAlertSnapshotPoint`）；VictoriaMetrics（指标查询，`utils/victoriametrics_api.py`）；MinIO（已归档告警快照与事件原始数据等，`monitor-alert-raw-data`，S3JSONField）。
 
 采集配置仓库绑定【已实现】：`CollectConfig` 增加 `vault_credential_id`（默认空串，有索引；非空表示选用凭据仓库，空表示手填）、`vault_variant`、`vault_actor_context`（只存绑定人 `username` / `domain` / `current_team`）、`vault_credential_name`、`vault_applied_version`（默认 0，表示尚未成功下发；与从 1 起的 `secret_version` 不相等时要解析，0 不是哨兵）、`vault_sync_error`、`vault_synced_at`。不另存来源列或类型列。口令不写入这些字段。手填行保持空绑定。
 
@@ -65,7 +65,7 @@
 > 证据来源：server/apps/monitor/management/commands/plugin_init.py:9-16；server/apps/monitor/management/services/plugin_migrate.py:227-268；server/apps/monitor/views/collect_detect.py:15-86；server/apps/monitor/services/collect_detect.py:29-69,198-213；server/apps/monitor/support-files/plugins/Telegraf/snmp/access_topvision/policy.json:1-5；server/apps/monitor/support-files/plugins/Telegraf/snmp/access_icotera/policy.json:1-5；server/apps/monitor/support-files/plugins/Telegraf/snmp/switch_ipinfusion/policy.json:1-18；server/apps/monitor/support-files/plugins/Telegraf/snmp/transmission_ifotec/policy.json:1-5；server/apps/monitor/support-files/plugins/Telegraf/snmp/wireless_xirrus/policy.json:1-5　|　同步基线：b98b782a7　|　【已实现】
 
 ## 5. 数据流【已实现/已存在】
-- 指标采集与告警评估：telegraf 采集 → VictoriaMetrics →（PromQL）scan_policy_task → 阈值/聚合/恢复评估 → MonitorAlert（MonitorEvent 记录触发、级别升级、认领、分派、转派、恢复或关闭；告警指标快照在级别变化和生命周期事件时立即记录，级别不变时按告警持续时间降频，原始快照存 MinIO；认领 / 分派 / 转派不上快照图）。
+- 指标采集与告警评估：telegraf 采集 → VictoriaMetrics →（PromQL）scan_policy_task → 阈值/聚合/恢复评估 → MonitorAlert（MonitorEvent 记录触发、级别升级、认领、分派、转派、恢复或关闭；告警指标快照在级别变化和生命周期事件时立即记录，级别不变时按告警持续时间降频；活跃期点存 PostgreSQL，告警结束后归档到 MinIO；认领 / 分派 / 转派不上快照图）。
 - 流量监控接入：网络设备发送 NetFlow v5(2055)、NetFlow v9/默认 NetFlow 接入端点(2056) 或 sFlow(6343) → 采集器按云区域环境变量监听（`flow_env_config.py`） → 采样率归一化（`flow_sampling.py`） → 入 VictoriaMetrics，复用上述告警评估链路。
 - 漏跑补偿机制【已实现/已存在】：`scan_policy_task` 基于策略 `last_run_time` 与当前时间计算 gap，按周期数自动补偿历史扫描点（`tasks/monitor_policy.py:59-77`）。补偿上限：单次最多 `MAX_BACKFILL_COUNT=30` 个周期、最大补偿时间范围 `MAX_BACKFILL_SECONDS=24*3600` 秒，超出范围的历史数据不再补偿（`constants/alert_policy.py:5-7`）。
 - 凭据重下发与对账【已实现】：系统管理在秘密版本前进后调用 `monitor_refresh_credential_refs`。监控任务 `refresh_vault_credential_refs` 按实例和插件逐组调用 `apply_vault_credential`（绑定人解析，不是当前页面用户）。Beat `reconcile_vault_credentials` 每 10 分钟只把「版本为 null 且尚未记 `not_found`」或「`secret_version` 大于组内 `vault_applied_version`」的组入队。停用、删除和无权限清除都在这次下发里完成。手填配置不进入该队列。

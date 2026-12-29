@@ -526,7 +526,9 @@ class TestThresholdLifecycleEvents:
         alert = MonitorAlert.objects.get(policy_id=policy.id)
         events = list(MonitorEvent.objects.filter(alert_id=alert.id))
         assert [event.action for event in events] == [MonitorEvent.Action.TRIGGERED]
-        first_snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        from apps.monitor.services.alert_snapshots import load_alert_snapshots
+
+        first_snap = load_alert_snapshots(alert.id)
         assert any(item["type"] == "event" for item in first_snap.snapshots)
 
         policy.last_run_time += timedelta(minutes=5)
@@ -534,7 +536,7 @@ class TestThresholdLifecycleEvents:
         MonitorPolicyScan(policy).run()
 
         assert MonitorEvent.objects.filter(alert_id=alert.id).count() == 1
-        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        snap = load_alert_snapshots(alert.id)
         assert any(item["type"] == "info" for item in snap.snapshots)
         alert.refresh_from_db()
         assert alert.status == "new"

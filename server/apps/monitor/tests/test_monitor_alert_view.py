@@ -120,11 +120,13 @@ class TestGetSnapshots:
             "apps.core.fields.s3_json_field.S3JSONField._load_from_s3",
             return_value=source_snapshots,
         )
-        MonitorAlertMetricSnapshot.objects.create(
+        snapshot = MonitorAlertMetricSnapshot.objects.create(
             alert=alert,
             policy_id=policy.id,
             monitor_instance_id="h1",
+            snapshots="",
         )
+        MonitorAlertMetricSnapshot.objects.filter(pk=snapshot.pk).update(snapshots="view-convert.json.gz")
 
         resp = api_client.get(f"{BASE}/api/monitor_alert/snapshots/{alert.id}/")
 
@@ -148,11 +150,13 @@ class TestGetSnapshots:
             "apps.core.fields.s3_json_field.S3JSONField._load_from_s3",
             return_value=[{"type": "info", "raw_data": {"v": 1}}],
         )
-        MonitorAlertMetricSnapshot.objects.create(
+        snapshot = MonitorAlertMetricSnapshot.objects.create(
             alert=alert,
             policy_id=policy.id,
             monitor_instance_id="h1",
+            snapshots="",
         )
+        MonitorAlertMetricSnapshot.objects.filter(pk=snapshot.pk).update(snapshots="view-info.json.gz")
         resp = api_client.get(f"{BASE}/api/monitor_alert/snapshots/{alert.id}/")
         assert resp.status_code == 200
         snaps = resp.json()["data"]["snapshots"]
