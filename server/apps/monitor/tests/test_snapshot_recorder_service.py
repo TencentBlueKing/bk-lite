@@ -4,7 +4,7 @@
 MinIO 边界 stub；metric_query_service mock。
 """
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import pytest
@@ -25,6 +25,33 @@ def stub_s3(mocker):
         "apps.core.fields.s3_json_field.S3JSONField._load_from_s3",
         return_value=[],
     )
+
+
+@pytest.fixture
+def memory_s3(mocker):
+    store = {}
+    uploads = []
+    deletes = []
+
+    def upload(self, instance, json_data, *args, **kwargs):
+        path = f"mem/{len(uploads) + 1}.json.gz"
+        store[path] = json_data
+        uploads.append(path)
+        return path
+
+    def load(self, file_path, *args, **kwargs):
+        if file_path not in store:
+            return None
+        return store[file_path]
+
+    def delete(self, path, *args, **kwargs):
+        deletes.append(path)
+        store.pop(path, None)
+
+    mocker.patch("apps.core.fields.s3_json_field.S3JSONField._upload_to_s3", upload)
+    mocker.patch("apps.core.fields.s3_json_field.S3JSONField._load_from_s3", load)
+    mocker.patch("apps.core.fields.s3_json_field.MinioBackend.delete", delete)
+    return SimpleNamespace(store=store, uploads=uploads, deletes=deletes)
 
 
 def _policy(**kwargs):
@@ -98,16 +125,20 @@ class TestQueryFallbackRawData:
     """兜底补查只针对本轮 miss 的告警实例（issue #5777）。"""
 
     def test_queries_only_missing_alert_instances_in_one_call(self):
-        raw = {"data": {"result": [
-            {"metric": {"instance_id": "h1"}, "values": [[0, "5"]]},
-            {"metric": {"instance_id": "h3"}, "values": [[0, "7"]]},
-            {"metric": {"instance_id": "other"}, "values": [[0, "9"]]},
-        ]}}
+        raw = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "h1"}, "values": [[0, "5"]]},
+                    {"metric": {"instance_id": "h3"}, "values": [[0, "7"]]},
+                    {"metric": {"instance_id": "other"}, "values": [[0, "9"]]},
+                ]
+            }
+        }
         mq = _mq(raw=raw)
         rec = SnapshotRecorder(_policy(), {}, [], mq)
         alerts = [
             _alert("('h1',)", "('h1',)"),
-            _alert("('h2',)", "('h2',)"),            # 本轮已有 raw_data，不进兜底
+            _alert("('h2',)", "('h2',)"),  # 本轮已有 raw_data，不进兜底
             _alert("('h3',)", "('h3',)"),
             _alert("('h4',)", "('h4',)", "no_data"),  # 无数据告警不兜底
         ]
@@ -123,9 +154,7 @@ class TestQueryFallbackRawData:
     def test_no_missing_alerts_issues_no_query(self):
         mq = _mq()
         rec = SnapshotRecorder(_policy(), {}, [], mq)
-        out = rec._query_fallback_raw_data_map(
-            [_alert("('h1',)", "('h1',)")], {"('h1',)": {"values": [[0, "1"]]}}
-        )
+        out = rec._query_fallback_raw_data_map([_alert("('h1',)", "('h1',)")], {"('h1',)": {"values": [[0, "1"]]}})
         assert out == {}
         assert mq.calls == []
 
@@ -148,16 +177,18 @@ class TestQueryFallbackRawData:
         assert len(skipped) == 1
         assert skipped[0].levelno == logging.DEBUG
         assert skipped[0].args == (1, 2)
-        assert skipped[0].getMessage() == (
-            "event=snapshot_fallback_skipped policy_id=1 reason=group_by_mismatch count=2"
-        )
+        assert skipped[0].getMessage() == ("event=snapshot_fallback_skipped policy_id=1 reason=group_by_mismatch count=2")
         # 历史身份原文不进日志
         assert "/dev/sda1" not in skipped[0].getMessage()
 
     def test_mixed_alerts_only_query_aligned_ones(self):
-        raw = {"data": {"result": [
-            {"metric": {"instance_id": "h2"}, "values": [[0, "5"]]},
-        ]}}
+        raw = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "h2"}, "values": [[0, "5"]]},
+                ]
+            }
+        }
         mq = _mq(raw=raw)
         rec = SnapshotRecorder(_policy(), {}, [], mq)
         alerts = [
@@ -170,12 +201,19 @@ class TestQueryFallbackRawData:
 
     def test_record_snapshots_uses_fallback_for_missing_active_alert(self, stub_s3):
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="('h1',)", metric_instance_id="('h1',)",
-            alert_type="alert", status="new",
+            policy_id=1,
+            monitor_instance_id="('h1',)",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
         )
-        raw = {"data": {"result": [
-            {"metric": {"instance_id": "h1"}, "values": [[200, "42"]]},
-        ]}}
+        raw = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "h1"}, "values": [[200, "42"]]},
+                ]
+            }
+        }
         mq = _mq(raw=raw)
         rec = SnapshotRecorder(_policy(), {}, [alert], mq)
         rec.record_snapshots_for_active_alerts(info_events=[])
@@ -193,8 +231,11 @@ class TestRecordSnapshotsForActiveAlerts:
 
     def test_creates_info_snapshot_for_active_alert(self, stub_s3):
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="h1", metric_instance_id="('h1',)",
-            alert_type="alert", status="new",
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
         )
         rec = SnapshotRecorder(
             _policy(),
@@ -202,10 +243,12 @@ class TestRecordSnapshotsForActiveAlerts:
             [alert],
             _mq(),
         )
-        info_events = [{
-            "metric_instance_id": "('h1',)",
-            "raw_data": {"values": [[1, "75"]]},
-        }]
+        info_events = [
+            {
+                "metric_instance_id": "('h1',)",
+                "raw_data": {"values": [[1, "75"]]},
+            }
+        ]
         rec.record_snapshots_for_active_alerts(info_events=info_events)
         snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
         assert snap.policy_id == 1
@@ -217,8 +260,11 @@ class TestRecordSnapshotsForActiveAlerts:
 
     def test_no_data_alert_records_no_data_snapshot(self, stub_s3):
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="h1", metric_instance_id="('h1',)",
-            alert_type="no_data", status="new",
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="no_data",
+            status="new",
         )
         rec = SnapshotRecorder(_policy(), {}, [alert], _mq())
         rec.record_snapshots_for_active_alerts()
@@ -228,8 +274,11 @@ class TestRecordSnapshotsForActiveAlerts:
     def test_no_data_alert_does_not_copy_threshold_window_leftover(self, stub_s3, mocker):
         """无数据窗口更短时，阈值查询仍可能带回旧点；不能写到无数据告警上。"""
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="h1", metric_instance_id="('h1',)",
-            alert_type="no_data", status="new",
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="no_data",
+            status="new",
         )
         event = MonitorEvent.objects.create(
             id="nd-ev1",
@@ -252,10 +301,12 @@ class TestRecordSnapshotsForActiveAlerts:
             },
         )
         rec.record_snapshots_for_active_alerts(
-            info_events=[{
-                "metric_instance_id": "('h1',)",
-                "raw_data": {"values": [[200, "1"], [260, "1"]]},
-            }],
+            info_events=[
+                {
+                    "metric_instance_id": "('h1',)",
+                    "raw_data": {"values": [[200, "1"], [260, "1"]]},
+                }
+            ],
             event_objs=[event],
             new_alerts=[alert],
         )
@@ -267,23 +318,31 @@ class TestRecordSnapshotsForActiveAlerts:
 
     def test_threshold_alert_still_records_info_from_raw_data(self, stub_s3):
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="h1", metric_instance_id="('h1',)",
-            alert_type="alert", status="new",
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
         )
         rec = SnapshotRecorder(_policy(), {}, [alert], _mq())
         rec.record_snapshots_for_active_alerts(
-            info_events=[{
-                "metric_instance_id": "('h1',)",
-                "raw_data": {"values": [[200, "1"]]},
-            }],
+            info_events=[
+                {
+                    "metric_instance_id": "('h1',)",
+                    "raw_data": {"values": [[200, "1"]]},
+                }
+            ],
         )
         snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
         assert [item["type"] for item in snap.snapshots] == ["info"]
 
     def test_recovered_event_records_event_snapshot(self, stub_s3):
         alert = MonitorAlert.objects.create(
-            policy_id=1, monitor_instance_id="h1", metric_instance_id="('h1',)",
-            alert_type="alert", status="recovered",
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="recovered",
         )
         event = MonitorEvent.objects.create(
             id="rec-ev1",
@@ -298,15 +357,245 @@ class TestRecordSnapshotsForActiveAlerts:
         )
         rec = SnapshotRecorder(_policy(), {}, [alert], _mq())
         rec.record_snapshots_for_active_alerts(
-            info_events=[{
-                "metric_instance_id": "('h1',)",
-                "raw_data": {"values": [[210, "1"]]},
-            }],
+            info_events=[
+                {
+                    "metric_instance_id": "('h1',)",
+                    "raw_data": {"values": [[210, "1"]]},
+                }
+            ],
             event_objs=[event],
         )
         snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
         assert [item["type"] for item in snap.snapshots] == ["event"]
         assert snap.snapshots[0]["event_id"] == event.id
+
+
+class TestSnapshotRecordPolicy:
+    def _raw(self):
+        return {"values": [[1, "75"]]}
+
+    def _info(self, metric_id, level="critical"):
+        return [{"metric_instance_id": metric_id, "raw_data": self._raw(), "level": level}]
+
+    def test_same_level_after_thirty_minutes_skips_until_bucket_changes(self, memory_s3):
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        policy = _policy(last_run_time=started + timedelta(minutes=30))
+        rec = SnapshotRecorder(policy, {}, [alert], _mq())
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)"))
+        first_uploads = len(memory_s3.uploads)
+        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        first_count = len(snap.snapshots)
+        path_after_first = MonitorAlertMetricSnapshot.objects.filter(alert_id=alert.id).values_list("snapshots", flat=True).get()
+
+        skipped = False
+        for minute in range(31, 40):
+            policy.last_run_time = started + timedelta(minutes=minute)
+            rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)"))
+            snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+            if len(snap.snapshots) == first_count:
+                skipped = True
+                assert len(memory_s3.uploads) == first_uploads
+                assert MonitorAlertMetricSnapshot.objects.filter(alert_id=alert.id).values_list("snapshots", flat=True).get() == path_after_first
+                break
+            first_count = len(snap.snapshots)
+            first_uploads = len(memory_s3.uploads)
+            path_after_first = MonitorAlertMetricSnapshot.objects.filter(alert_id=alert.id).values_list("snapshots", flat=True).get()
+        assert skipped
+
+    def test_level_change_records_immediately(self, memory_s3):
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        policy = _policy(last_run_time=started + timedelta(minutes=40))
+        rec = SnapshotRecorder(policy, {}, [alert], _mq())
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)", "warning"))
+        policy.last_run_time = started + timedelta(minutes=41)
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)", "critical"))
+        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        info_points = [item for item in snap.snapshots if item["type"] == "info"]
+        assert [item.get("level") for item in info_points] == ["warning", "critical"]
+
+    def test_unreadable_snapshot_skips_alert_and_keeps_old_object(self, memory_s3, mocker, caplog):
+        import logging
+
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        broken = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        healthy = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h2",
+            metric_instance_id="('h2',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        MonitorAlertMetricSnapshot.objects.create(
+            alert=broken,
+            policy_id=1,
+            monitor_instance_id="h1",
+            snapshots=[{"type": "info", "snapshot_time": started.isoformat(), "raw_data": self._raw(), "level": "critical"}],
+        )
+        old_path = MonitorAlertMetricSnapshot.objects.filter(alert_id=broken.id).values_list("snapshots", flat=True).get()
+        memory_s3.store.pop(old_path, None)
+
+        original_load = memory_s3  # keep fixture alive
+        del original_load
+
+        def load(self, file_path, *args, **kwargs):
+            if file_path == old_path:
+                return None
+            return memory_s3.store.get(file_path)
+
+        mocker.patch("apps.core.fields.s3_json_field.S3JSONField._load_from_s3", load)
+
+        rec = SnapshotRecorder(_policy(last_run_time=started + timedelta(minutes=1)), {}, [broken, healthy], _mq())
+        with caplog.at_level(logging.WARNING, logger="celery"):
+            rec.record_snapshots_for_active_alerts(
+                info_events=self._info("('h1',)") + self._info("('h2',)"),
+            )
+
+        assert MonitorAlertMetricSnapshot.objects.filter(alert_id=broken.id).values_list("snapshots", flat=True).get() == old_path
+        assert old_path not in memory_s3.deletes
+        healthy_snap = MonitorAlertMetricSnapshot.objects.get(alert_id=healthy.id)
+        assert any(item["type"] == "info" for item in healthy_snap.snapshots)
+        warnings = [
+            record for record in caplog.records if record.levelno == logging.WARNING and "event=alert_snapshot_unreadable" in record.getMessage()
+        ]
+        assert len(warnings) == 1
+        rendered = warnings[0].getMessage()
+        assert warnings[0].args == (broken.id, 1)
+        assert str(broken.id) in rendered
+        assert "raw_data" not in rendered
+
+    def test_one_alert_write_failure_does_not_block_later_alerts(self, memory_s3, mocker):
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        first = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        second = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h2",
+            metric_instance_id="('h2',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        original = SnapshotRecorder._update_alert_snapshot
+
+        def flaky(self, alert, *args, **kwargs):
+            if alert.id == first.id:
+                raise RuntimeError("write failed")
+            return original(self, alert, *args, **kwargs)
+
+        mocker.patch.object(SnapshotRecorder, "_update_alert_snapshot", flaky)
+        rec = SnapshotRecorder(_policy(last_run_time=started), {}, [first, second], _mq())
+        rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)") + self._info("('h2',)"))
+        assert not MonitorAlertMetricSnapshot.objects.filter(alert_id=first.id).exists()
+        assert MonitorAlertMetricSnapshot.objects.filter(alert_id=second.id).exists()
+
+    def test_skips_fallback_query_when_point_will_not_be_recorded(self, memory_s3):
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="('h1',)",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        raw = {"data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[200, "42"]]}]}}
+        mq = _mq(raw=raw)
+        policy = _policy(last_run_time=started + timedelta(minutes=30))
+        rec = SnapshotRecorder(policy, {}, [alert], mq)
+        rec.record_snapshots_for_active_alerts(info_events=[])
+        assert mq.calls
+        mq.calls.clear()
+        skipped = False
+        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        previous_count = len(snap.snapshots)
+        for minute in range(31, 40):
+            policy.last_run_time = started + timedelta(minutes=minute)
+            rec.record_snapshots_for_active_alerts(info_events=[])
+            snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+            if len(snap.snapshots) == previous_count:
+                skipped = True
+                assert mq.calls == []
+                break
+            previous_count = len(snap.snapshots)
+            mq.calls.clear()
+        assert skipped
+
+    def test_minute_scans_for_twenty_four_days_keep_sparse_points(self, memory_s3):
+        started = datetime(2026, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        policy = _policy(last_run_time=started)
+        rec = SnapshotRecorder(policy, {}, [alert], _mq())
+        info = self._info("('h1',)")
+        minutes = 24 * 24 * 60
+        for index in range(minutes):
+            policy.last_run_time = started + timedelta(minutes=index)
+            rec.record_snapshots_for_active_alerts(info_events=info)
+        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        non_event = [item for item in snap.snapshots if item["type"] != "event"]
+        expected = 30 + 141 + 23 * 24
+        assert abs(len(non_event) - expected) <= 5
+        # 创建快照头时 default=[] 会先上传一次空对象，之后每次记录各上传一次。
+        assert len(memory_s3.uploads) == len(snap.snapshots) + 1
+
+    def test_saved_snapshot_log_is_debug(self, memory_s3, caplog):
+        import logging
+
+        started = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            start_event_time=started,
+        )
+        rec = SnapshotRecorder(_policy(last_run_time=started), {}, [alert], _mq())
+        with caplog.at_level(logging.DEBUG, logger="celery"):
+            rec.record_snapshots_for_active_alerts(info_events=self._info("('h1',)"))
+        saved = [
+            record for record in caplog.records if "Saved snapshot" in record.getMessage() or "event=alert_snapshot_saved" in record.getMessage()
+        ]
+        assert saved
+        assert all(record.levelno == logging.DEBUG for record in saved)
+        info_saved = [record for record in caplog.records if record.levelno == logging.INFO and "snapshot" in record.getMessage().lower()]
+        assert info_saved == []
 
 
 class TestBuildPreAlertSnapshot:
@@ -328,9 +617,13 @@ class TestBuildPreAlertSnapshot:
 
     def test_builds_snapshot_scoped_to_alert_instance(self):
         now = datetime.now(timezone.utc)
-        pre_metrics = {"data": {"result": [
-            {"metric": {"instance_id": "h1"}, "values": [[0, "9"]]},
-        ]}}
+        pre_metrics = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "h1"}, "values": [[0, "9"]]},
+                ]
+            }
+        }
         mq = _mq(raw=pre_metrics)
         rec = SnapshotRecorder(_policy(), {}, [], mq)
         snap = rec._build_pre_alert_snapshot("('h1',)", now, monitor_instance_id="('h1',)")
@@ -342,8 +635,12 @@ class TestBuildPreAlertSnapshot:
 
     def test_returns_none_when_no_matching_data(self):
         now = datetime.now(timezone.utc)
-        pre_metrics = {"data": {"result": [
-            {"metric": {"instance_id": "other"}, "values": [[0, "9"]]},
-        ]}}
+        pre_metrics = {
+            "data": {
+                "result": [
+                    {"metric": {"instance_id": "other"}, "values": [[0, "9"]]},
+                ]
+            }
+        }
         rec = SnapshotRecorder(_policy(), {}, [], _mq(raw=pre_metrics))
         assert rec._build_pre_alert_snapshot("('h1',)", now) is None
