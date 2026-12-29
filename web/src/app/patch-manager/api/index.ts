@@ -319,6 +319,7 @@ const usePatchManagerApi = () => {
       catalog_url?: string;
       succeeded?: number;
       failed?: number;
+      errors?: Array<{ binding_id: number; requirement_id: number; code: string; detail: string }>;
     }> =>
       post(`${BASE}/baseline/${id}/confirm_patch_decision/`, data),
 

@@ -14,7 +14,9 @@ from apps.patch_mgmt.services.governance_convergence import project_host_state
 from apps.patch_mgmt.services.requirement_decision import (
     catalog_search_url,
     decision_context,
+    is_unidentified_kb_unknown,
     load_current_decisions,
+    load_post_install_unknown_keys,
     localize_assessment_reason,
     overlay_requirement_status,
     patch_identity,
@@ -269,17 +271,21 @@ def _current_snapshots(bindings):
     snapshots = HostComplianceSnapshot.objects.filter(
         binding_id__in=binding_ids,
         evaluated_at=F("binding__last_evaluated_at"),
-    ).select_related("requirement__patch__windows_detail")
+    ).select_related("binding", "requirement__patch__windows_detail")
     return {(snapshot.binding_id, snapshot.requirement_id): snapshot for snapshot in snapshots}
 
 
-def _display_status(snapshot, decisions) -> str:
+def _display_status(snapshot, decisions, post_install_keys=None) -> str:
     if snapshot is None:
         return ""
     decision = decisions.get((snapshot.binding_id, snapshot.requirement_id))
     if snapshot.requirement.patch.os_type != "windows":
         return snapshot.status
-    return overlay_requirement_status(snapshot.status, decision)
+    return overlay_requirement_status(
+        snapshot,
+        decision,
+        post_install_unknown=bool(post_install_keys and (snapshot.binding_id, snapshot.requirement_id) in post_install_keys),
+    )
 
 
 def _decision_fields(requirement, snapshot, decisions, binding_id: int, target=None) -> dict:
@@ -289,7 +295,7 @@ def _decision_fields(requirement, snapshot, decisions, binding_id: int, target=N
     context = decision_context(requirement, snapshot, target) if patch.os_type == "windows" else {}
     return {
         "binding_id": binding_id,
-        "can_confirm": bool(snapshot and snapshot.status == RequirementAssessmentStatus.UNKNOWN and patch.os_type == "windows"),
+        "can_confirm": bool(patch.os_type == "windows" and is_unidentified_kb_unknown(snapshot)),
         "catalog_url": context.get("catalog_url") or (catalog_search_url(kb_number) if patch.os_type == "windows" else ""),
         "has_manual_package": bool(package_sha256),
         "decision": decision.decision if decision else "",
@@ -300,9 +306,10 @@ def _decision_fields(requirement, snapshot, decisions, binding_id: int, target=N
 def _host_objects(bindings, snapshots, requirement_count: int) -> list[dict]:
     projected_statuses = _projected_host_statuses(bindings)
     decisions = load_current_decisions([binding.id for binding in bindings])
+    post_install_keys = load_post_install_unknown_keys(snapshots.values(), decisions)
     counts_by_binding = defaultdict(Counter)
     for (binding_id, _), snapshot in snapshots.items():
-        counts_by_binding[binding_id][_display_status(snapshot, decisions) or snapshot.status] += 1
+        counts_by_binding[binding_id][_display_status(snapshot, decisions, post_install_keys) or snapshot.status] += 1
     items = []
     for binding in bindings:
         host_status = _effective_host_status(binding, projected_statuses)
@@ -364,19 +371,20 @@ def _host_details(request, baseline, binding, query, host_status: str) -> dict:
         HostComplianceSnapshot.objects.filter(
             binding=binding,
             evaluated_at=binding.last_evaluated_at,
-        ).select_related("requirement__patch__windows_detail")
+        ).select_related("binding", "requirement__patch__windows_detail")
         if binding.last_evaluated_at
         else HostComplianceSnapshot.objects.none()
     )
     decisions = load_current_decisions([binding.id])
     snapshot_by_requirement = {snapshot.requirement_id: snapshot for snapshot in current_snapshots}
+    post_install_keys = load_post_install_unknown_keys(snapshot_by_requirement.values(), decisions)
     requested_status = query["status"]
     if requested_status:
         if requested_status in DETAIL_STATUSES:
             matching_ids = [
                 requirement_id
                 for requirement_id, snapshot in snapshot_by_requirement.items()
-                if _display_status(snapshot, decisions) == requested_status
+                if _display_status(snapshot, decisions, post_install_keys) == requested_status
             ]
             if requested_status == _fallback_cell_status(host_status):
                 current_ids = list(snapshot_by_requirement)
@@ -403,7 +411,7 @@ def _host_details(request, baseline, binding, query, host_status: str) -> dict:
     for requirement in requirements:
         snapshot = snapshots.get(requirement.id)
         item = _requirement_summary(request, requirement)
-        display_status = _display_status(snapshot, decisions) if snapshot else fallback_status
+        display_status = _display_status(snapshot, decisions, post_install_keys) if snapshot else fallback_status
         context = _decision_fields(requirement, snapshot, decisions, binding.id, binding.target)
         item["condition"] = _requirement_condition(request, requirement, context.get("replacement_kbs"))
         item.update(
@@ -452,19 +460,35 @@ def _patch_distribution_counts(requirements, bindings) -> dict[int, Counter]:
         fallback_counts[_persisted_fallback_status(group["compliance_status"])] += group["count"]
 
     result = {requirement_id: Counter(fallback_counts) for requirement_id in requirement_ids}
-    snapshots = list(
-        HostComplianceSnapshot.objects.filter(
-            binding__in=bindings,
-            requirement_id__in=requirement_ids,
-            evaluated_at=F("binding__last_evaluated_at"),
-        ).select_related("requirement__patch__windows_detail", "binding")
+    current_snapshots = HostComplianceSnapshot.objects.filter(
+        binding__in=bindings,
+        requirement_id__in=requirement_ids,
+        evaluated_at=F("binding__last_evaluated_at"),
     )
-    decisions = load_current_decisions({snapshot.binding_id for snapshot in snapshots})
-    for snapshot in snapshots:
+    known_groups = (
+        current_snapshots.exclude(status=RequirementAssessmentStatus.UNKNOWN)
+        .values("requirement_id", "status", "binding__compliance_status")
+        .annotate(count=Count("id"))
+    )
+    for group in known_groups:
+        counts = result[group["requirement_id"]]
+        fallback_status = _persisted_fallback_status(group["binding__compliance_status"])
+        counts[fallback_status] -= group["count"]
+        counts[group["status"]] += group["count"]
+
+    unknown_snapshots = list(
+        current_snapshots.filter(status=RequirementAssessmentStatus.UNKNOWN).select_related(
+            "requirement__patch__windows_detail",
+            "binding",
+        )
+    )
+    decisions = load_current_decisions({snapshot.binding_id for snapshot in unknown_snapshots})
+    post_install_keys = load_post_install_unknown_keys(unknown_snapshots, decisions)
+    for snapshot in unknown_snapshots:
         counts = result[snapshot.requirement_id]
         fallback_status = _persisted_fallback_status(snapshot.binding.compliance_status)
         counts[fallback_status] -= 1
-        counts[_display_status(snapshot, decisions) or snapshot.status] += 1
+        counts[_display_status(snapshot, decisions, post_install_keys) or snapshot.status] += 1
     return result
 
 
@@ -510,10 +534,13 @@ def _patch_details(request, baseline, requirement, query) -> dict:
             evaluated_at=F("binding__last_evaluated_at"),
         )
         if requested_status in DETAIL_STATUSES:
-            overlay_snapshots = list(current_snapshots.select_related("requirement__patch__windows_detail"))
+            overlay_snapshots = list(current_snapshots.select_related("binding", "requirement__patch__windows_detail"))
             overlay_decisions = load_current_decisions({snapshot.binding_id for snapshot in overlay_snapshots})
+            overlay_post_install = load_post_install_unknown_keys(overlay_snapshots, overlay_decisions)
             matching_binding_ids = [
-                snapshot.binding_id for snapshot in overlay_snapshots if _display_status(snapshot, overlay_decisions) == requested_status
+                snapshot.binding_id
+                for snapshot in overlay_snapshots
+                if _display_status(snapshot, overlay_decisions, overlay_post_install) == requested_status
             ]
             bindings = bindings.annotate(
                 has_current_snapshot=Exists(current_snapshots.filter(binding_id=OuterRef("id"))),
@@ -584,6 +611,7 @@ def _patch_details(request, baseline, requirement, query) -> dict:
     count, page_bindings = _paginate(bindings, query["page"], query["page_size"])
     snapshots = _current_snapshots(page_bindings)
     decisions = load_current_decisions([binding.id for binding in page_bindings])
+    post_install_keys = load_post_install_unknown_keys(snapshots.values(), decisions)
     projected_statuses = _projected_host_statuses(page_bindings)
     projected_failures = _projected_host_failures(page_bindings)
     projected_evaluations = _projected_host_evaluations(page_bindings)
@@ -613,7 +641,7 @@ def _patch_details(request, baseline, requirement, query) -> dict:
                 "target_name": binding.target.name,
                 "target_ip": binding.target.ip,
                 "compliance_status": host_status,
-                "status": _display_status(snapshot, decisions) if snapshot else _fallback_cell_status(host_status),
+                "status": _display_status(snapshot, decisions, post_install_keys) if snapshot else _fallback_cell_status(host_status),
                 "status_scope": "requirement" if snapshot else "host",
                 "satisfied": bool(snapshot.satisfied) if snapshot else False,
                 "evidence": snapshot.evidence if snapshot else {},

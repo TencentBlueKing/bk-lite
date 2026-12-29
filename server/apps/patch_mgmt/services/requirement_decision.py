@@ -8,7 +8,14 @@ from urllib.parse import quote
 from django.db import transaction
 
 from apps.core.models.maintainer_info import maintainer_kwargs
-from apps.patch_mgmt.constants import ComplianceStatus, GovernanceTaskStatus, PatchInstallDecision, RequirementAssessmentStatus, RiskCompliance
+from apps.patch_mgmt.constants import (
+    ComplianceStatus,
+    GovernanceTaskStatus,
+    GovernanceTaskType,
+    PatchInstallDecision,
+    RequirementAssessmentStatus,
+    RiskCompliance,
+)
 from apps.patch_mgmt.exceptions import PatchBusinessError
 from apps.patch_mgmt.models import GovernanceTaskHost, HostBaselineBinding, HostComplianceSnapshot, HostPatchDecision
 from apps.patch_mgmt.utils.i18n import patch_message
@@ -17,6 +24,10 @@ CATALOG_SEARCH = "https://www.catalog.update.microsoft.com/Search.aspx?q="
 SUPPORT_HELP = "https://support.microsoft.com/help/"
 DISPLAY_PENDING_CONFIRM = "pending_confirm"
 DISPLAY_DECLINED = "declined"
+_UNIDENTIFIED_KB_REASON_PATTERNS = (
+    re.compile(r"^Unable to confirm install, applicability, or replacement status for KB\d+$"),
+    re.compile(r"^无法确认 KB\d+ 的安装、适用或替代状态$"),
+)
 _REASON_PATTERNS = (
     (
         re.compile(r"^Unable to confirm install, applicability, or replacement status for (?P<kb>KB\d+)$"),
@@ -166,10 +177,76 @@ def load_current_decisions(binding_ids) -> dict[tuple[int, int], HostPatchDecisi
     return current
 
 
-def overlay_requirement_status(snapshot_status: str, decision: HostPatchDecision | None) -> str:
+def is_unidentified_kb_unknown(snapshot) -> bool:
+    if snapshot is None or snapshot.status != RequirementAssessmentStatus.UNKNOWN:
+        return False
+    reason = str(getattr(snapshot, "reason", "") or "").strip()
+    return any(pattern.match(reason) for pattern in _UNIDENTIFIED_KB_REASON_PATTERNS)
+
+
+def _task_contains_pair(task, target_id: int, patch_id: int) -> bool:
+    snapshot = task.risk_snapshot or []
+    if snapshot:
+        return any(item.get("host_id") == target_id and item.get("patch_id") == patch_id for item in snapshot)
+    return target_id in (task.target_list or []) and patch_id in (task.patch_list or [])
+
+
+def load_post_install_unknown_keys(snapshots, decisions) -> set[tuple[int, int]]:
+    """确认安装后，复评仍无法识别的主机要求。"""
+    pending = []
+    target_ids = set()
+    patch_ids = set()
+    for snapshot in snapshots:
+        decision = decisions.get((snapshot.binding_id, snapshot.requirement_id))
+        if decision is None or decision.decision != PatchInstallDecision.INSTALL or not is_unidentified_kb_unknown(snapshot):
+            continue
+        pending.append((snapshot, decision))
+        target_ids.add(snapshot.binding.target_id)
+        patch_ids.add(snapshot.requirement.patch_id)
+    if not pending:
+        return set()
+
+    finished_at = {}
+    hosts = (
+        GovernanceTaskHost.objects.filter(
+            target_id__in=target_ids,
+            stage="completed",
+            task__task_type=GovernanceTaskType.INSTALL,
+            task__status=GovernanceTaskStatus.COMPLETED,
+        )
+        .select_related("task")
+        .order_by("-task__finished_at", "-updated_at")
+    )
+    for host in hosts:
+        task = host.task
+        finished = task.finished_at or host.updated_at
+        for patch_id in patch_ids:
+            key = (host.target_id, patch_id)
+            if key in finished_at:
+                continue
+            if _task_contains_pair(task, host.target_id, patch_id):
+                finished_at[key] = finished
+
+    keys = set()
+    for snapshot, decision in pending:
+        finished = finished_at.get((snapshot.binding.target_id, snapshot.requirement.patch_id))
+        if finished and snapshot.evaluated_at and snapshot.evaluated_at >= finished and decision.updated_at <= finished:
+            keys.add((snapshot.binding_id, snapshot.requirement_id))
+    return keys
+
+
+def overlay_requirement_status(
+    snapshot,
+    decision: HostPatchDecision | None,
+    *,
+    post_install_unknown: bool = False,
+) -> str:
+    snapshot_status = snapshot.status if hasattr(snapshot, "status") else snapshot
     if snapshot_status != RequirementAssessmentStatus.UNKNOWN:
         return snapshot_status
-    if decision is None:
+    if hasattr(snapshot, "status") and not is_unidentified_kb_unknown(snapshot):
+        return RequirementAssessmentStatus.UNKNOWN
+    if decision is None or post_install_unknown:
         return DISPLAY_PENDING_CONFIRM
     if decision.decision == PatchInstallDecision.INSTALL:
         return RequirementAssessmentStatus.MISSING
@@ -178,14 +255,19 @@ def overlay_requirement_status(snapshot_status: str, decision: HostPatchDecision
     return DISPLAY_PENDING_CONFIRM
 
 
-def overlay_risk_compliance(snapshot, decision: HostPatchDecision | None) -> str | None:
+def overlay_risk_compliance(
+    snapshot,
+    decision: HostPatchDecision | None,
+    *,
+    post_install_unknown: bool = False,
+) -> str | None:
     """返回风险合规状态；None 表示该项不进入风险治理。"""
     if snapshot is None:
         return RiskCompliance.MISSING
     if snapshot.status == RequirementAssessmentStatus.NOT_APPLICABLE:
         return None
     if snapshot.status == RequirementAssessmentStatus.UNKNOWN:
-        if decision is None:
+        if not is_unidentified_kb_unknown(snapshot) or decision is None or post_install_unknown:
             return None
         if decision.decision == PatchInstallDecision.INSTALL:
             return RiskCompliance.MISSING
@@ -199,10 +281,16 @@ def overlay_risk_compliance(snapshot, decision: HostPatchDecision | None) -> str
 
 def apply_binding_decision_overlay(binding: HostBaselineBinding) -> None:
     """按当前快照和确认结果重算主机合规，不改写评估快照。"""
-    snapshots = list(HostComplianceSnapshot.objects.filter(binding=binding).select_related("requirement__patch__windows_detail"))
+    snapshots = list(
+        HostComplianceSnapshot.objects.filter(binding=binding).select_related(
+            "binding",
+            "requirement__patch__windows_detail",
+        )
+    )
     if not snapshots:
         return
     decisions = load_current_decisions([binding.id])
+    post_install_keys = load_post_install_unknown_keys(snapshots, decisions)
     missing_count = 0
     pending_count = 0
     declined_count = 0
@@ -210,8 +298,9 @@ def apply_binding_decision_overlay(binding: HostBaselineBinding) -> None:
     not_applicable_count = 0
     for snapshot in snapshots:
         display = overlay_requirement_status(
-            snapshot.status,
+            snapshot,
             decisions.get((binding.id, snapshot.requirement_id)),
+            post_install_unknown=(binding.id, snapshot.requirement_id) in post_install_keys,
         )
         if display == RequirementAssessmentStatus.MISSING:
             missing_count += 1
@@ -261,7 +350,7 @@ def confirm_patch_decision(request, baseline, *, binding_id: int, requirement_id
             requirement=requirement,
             evaluated_at=binding.last_evaluated_at,
         ).first()
-        if snapshot is None or snapshot.status != RequirementAssessmentStatus.UNKNOWN:
+        if snapshot is None or not is_unidentified_kb_unknown(snapshot):
             raise PatchBusinessError(
                 "patch_decision_not_required",
                 "This requirement is not waiting for an install decision",
@@ -302,7 +391,7 @@ def confirm_patch_decision(request, baseline, *, binding_id: int, requirement_id
         "requirement_id": requirement.id,
         "decision": decision,
         "display_status": overlay_requirement_status(
-            RequirementAssessmentStatus.UNKNOWN,
+            snapshot,
             HostPatchDecision.objects.get(binding=binding, requirement=requirement),
         ),
         "compliance_status": binding.compliance_status,
@@ -333,11 +422,19 @@ def remediable_unknown_pairs(bindings, patch_ids) -> set[tuple[int, int]]:
     ).select_related("binding", "requirement__patch__windows_detail")
     pairs = set()
     binding_by_id = {binding.id: binding for binding in bindings.values()}
+    current_snapshots = []
     for snapshot in snapshots:
         binding = binding_by_id.get(snapshot.binding_id)
         if binding is None or snapshot.evaluated_at != binding.last_evaluated_at:
             continue
+        current_snapshots.append(snapshot)
+    post_install_keys = load_post_install_unknown_keys(current_snapshots, decisions)
+    for snapshot in current_snapshots:
+        if not is_unidentified_kb_unknown(snapshot):
+            continue
+        if (snapshot.binding_id, snapshot.requirement_id) in post_install_keys:
+            continue
         decision = decisions.get((snapshot.binding_id, snapshot.requirement_id))
         if decision and decision.decision == PatchInstallDecision.INSTALL and windows_package_present(snapshot.requirement.patch):
-            pairs.add((binding.target_id, snapshot.requirement.patch_id))
+            pairs.add((snapshot.binding.target_id, snapshot.requirement.patch_id))
     return pairs

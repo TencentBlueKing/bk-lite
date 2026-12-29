@@ -30,7 +30,13 @@ from apps.patch_mgmt.models import (
     Patch,
     PatchTarget,
 )
-from apps.patch_mgmt.services.requirement_decision import DISPLAY_DECLINED, load_current_decisions, overlay_risk_compliance, windows_package_present
+from apps.patch_mgmt.services.requirement_decision import (
+    DISPLAY_DECLINED,
+    load_current_decisions,
+    load_post_install_unknown_keys,
+    overlay_risk_compliance,
+    windows_package_present,
+)
 
 
 @dataclass
@@ -338,8 +344,15 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
 
     # 预加载最新合规快照
     binding_ids = [b.id for b in bindings]
-    snapshots = {(s.binding_id, s.requirement_id): s for s in HostComplianceSnapshot.objects.filter(binding_id__in=binding_ids)}
+    snapshots = {
+        (s.binding_id, s.requirement_id): s
+        for s in HostComplianceSnapshot.objects.filter(binding_id__in=binding_ids).select_related(
+            "binding",
+            "requirement__patch",
+        )
+    }
     decisions = load_current_decisions(binding_ids)
+    post_install_keys = load_post_install_unknown_keys(snapshots.values(), decisions)
 
     # 预加载依赖/替代补丁标题，用于展示连带升级信息
     related_patch_ids: set[int] = set()
@@ -373,7 +386,11 @@ def compute_risk_items(target_ids: Iterable[int] | None = None) -> list[RiskItem
             decision = decisions.get((binding.id, req.id))
 
             if snapshot:
-                compliance = overlay_risk_compliance(snapshot, decision)
+                compliance = overlay_risk_compliance(
+                    snapshot,
+                    decision,
+                    post_install_unknown=(binding.id, req.id) in post_install_keys,
+                )
                 if compliance is None:
                     continue
             else:

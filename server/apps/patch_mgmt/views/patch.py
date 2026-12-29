@@ -27,6 +27,7 @@ from apps.patch_mgmt.services.target_access import GlobalSharedResourceMixin
 from apps.patch_mgmt.services.windows_package import (
     WindowsPackageError,
     attach_missing_windows_package,
+    patch_has_package_file,
     replace_failed_windows_package,
     store_windows_package,
 )
@@ -239,10 +240,7 @@ class PatchViewSet(GlobalSharedResourceMixin, AuthViewSet):
     @HasPermission("patch-Edit")
     def upload_package(self, request, pk=None):
         patch = self.get_object()
-        try:
-            has_package_file = bool(patch.windows_detail.package_file)
-        except Exception:
-            has_package_file = False
+        has_package_file = patch_has_package_file(patch)
         save = store_windows_package if has_package_file or patch.pkg_status == PackageStatus.DOWNLOADING else attach_missing_windows_package
         return self._write_package(request, save)
 

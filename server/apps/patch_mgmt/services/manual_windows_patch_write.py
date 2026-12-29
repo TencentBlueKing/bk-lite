@@ -14,6 +14,7 @@ from apps.patch_mgmt.services.windows_package import (
     WindowsPackageError,
     WindowsPackageStorageError,
     attach_missing_windows_package,
+    patch_has_package_file,
     prepare_windows_package,
     replace_failed_windows_package,
     store_windows_package,
@@ -118,10 +119,7 @@ def update_manual_windows_patch(
     )
 
     prepared = None
-    try:
-        has_package_file = bool(patch.windows_detail.package_file)
-    except Exception:
-        has_package_file = False
+    has_package_file = patch_has_package_file(patch)
     needs_package = patch.pkg_status == PackageStatus.DOWNLOAD_FAILED or not has_package_file
     if patch.pkg_status == PackageStatus.DOWNLOAD_FAILED and uploaded_file is None:
         raise PatchBusinessError(

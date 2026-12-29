@@ -195,7 +195,7 @@ def store_windows_package(
     return pick_attrs(package, "file_name", "file_size", "sha256", "extension")
 
 
-def _patch_has_package_file(patch: Patch) -> bool:
+def patch_has_package_file(patch: Patch) -> bool:
     try:
         return bool(patch.windows_detail.package_file)
     except WindowsPatchDetail.DoesNotExist:
@@ -214,7 +214,7 @@ def attach_missing_windows_package(
         locked = _lock_patch(patch)
         if locked.os_type != OSType.WINDOWS:
             raise WindowsPackageError("package_windows_only", "Only Windows patches can upload a package file")
-        if _patch_has_package_file(locked) and locked.pkg_status != PackageStatus.DOWNLOAD_FAILED:
+        if patch_has_package_file(locked) and locked.pkg_status != PackageStatus.DOWNLOAD_FAILED:
             raise WindowsPackageError("package_status_blocked", "The current patch status does not allow a package upload")
         if locked.pkg_status == PackageStatus.DOWNLOAD_FAILED:
             failed = True

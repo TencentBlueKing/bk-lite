@@ -382,7 +382,7 @@ export default function BaselineManagementPage() {
                 color={item.color}
                 className="cursor-pointer"
                 onClick={() => {
-                  if (item.filter === 'unknown') {
+                  if (item.filter === 'unknown' && r.os_type === 'windows') {
                     setComplianceStatusFilter('pending_confirm');
                     setComplianceBaseline(copyFields(r, [
                       'id', 'name', 'bound_host_count', 'can_assess', 'assess_disabled_reason',

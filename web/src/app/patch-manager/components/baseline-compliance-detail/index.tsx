@@ -9,6 +9,7 @@ import {
   Modal,
   Pagination,
   Popconfirm,
+  Popover,
   Select,
   Space,
   Spin,
@@ -17,7 +18,7 @@ import {
   Tooltip,
 } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
-import { ReloadOutlined } from '@ant-design/icons';
+import { ExportOutlined, QuestionCircleOutlined, ReloadOutlined } from '@ant-design/icons';
 
 import OperateDrawer from '@/components/operate-drawer';
 import CustomTable from '@/components/custom-table';
@@ -130,6 +131,7 @@ export default function BaselineComplianceDetail({
   const [confirmRow, setConfirmRow] = useState<ComplianceDetailRow | null>(null);
   const [confirmRows, setConfirmRows] = useState<ComplianceDetailRow[]>([]);
   const [confirming, setConfirming] = useState(false);
+  const [confirmErrors, setConfirmErrors] = useState<string[]>([]);
   const autoOpenedConfirmRef = useRef('');
   const selectedIdRef = useRef<number | undefined>(undefined);
   selectedIdRef.current = selectedId;
@@ -167,11 +169,19 @@ export default function BaselineComplianceDetail({
       );
       if (generation === objectsGenerationRef.current && !controller.signal.aborted) {
         setObjectsData(response);
-        setSelectedId((current) => (
-          current && response.items.some((item) => item.id === current)
-            ? current
-            : response.items[0]?.id
-        ));
+        const pendingObject = initialStatus === 'pending_confirm'
+          ? response.items.find((item) => (
+            item.distribution?.some((entry) => entry.status === 'pending_confirm' && entry.count > 0)
+          ))
+          : undefined;
+        if (initialStatus === 'pending_confirm' && !pendingObject) {
+          setDetailStatus((current) => (current === 'pending_confirm' ? 'unknown' : current));
+        }
+        setSelectedId((current) => {
+          if (current && response.items.some((item) => item.id === current)) return current;
+          if (pendingObject) return pendingObject.id;
+          return response.items[0]?.id;
+        });
       }
     } catch {
       if (generation === objectsGenerationRef.current && !controller.signal.aborted) {
@@ -185,7 +195,7 @@ export default function BaselineComplianceDetail({
         objectsRequestKeyRef.current = '';
       }
     }
-  }, [baseline?.id, open, perspective]);
+  }, [baseline?.id, open, perspective, initialStatus]);
 
   const loadDetails = useCallback(async (force = false) => {
     if (!open || !baseline || !selectedId) {
@@ -273,6 +283,7 @@ export default function BaselineComplianceDetail({
     setSelectedDetailKeys([]);
     setConfirmRow(null);
     setConfirmRows([]);
+    setConfirmErrors([]);
     autoOpenedConfirmRef.current = '';
   }, [open]);
 
@@ -340,6 +351,7 @@ export default function BaselineComplianceDetail({
   );
 
   const openConfirm = (row: ComplianceDetailRow) => {
+    setConfirmErrors([]);
     setConfirmRows([row]);
     setConfirmRow(row);
   };
@@ -347,6 +359,7 @@ export default function BaselineComplianceDetail({
   const openBatchConfirm = () => {
     const rows = detailRows.filter((row) => row.can_confirm && selectedDetailKeys.includes(detailRowKey(row)));
     if (!rows.length) return;
+    setConfirmErrors([]);
     setConfirmRows(rows);
     setConfirmRow(rows[0]);
   };
@@ -354,6 +367,7 @@ export default function BaselineComplianceDetail({
   const closeConfirm = () => {
     setConfirmRow(null);
     setConfirmRows([]);
+    setConfirmErrors([]);
   };
 
   const submitConfirm = async (decision: 'install' | 'skip') => {
@@ -373,6 +387,16 @@ export default function BaselineComplianceDetail({
       const result = items.length === 1
         ? await apiRef.current.confirmPatchDecision(baseline.id, { ...items[0], decision })
         : await apiRef.current.confirmPatchDecision(baseline.id, { decision, items });
+      const failed = result.failed || 0;
+      if (items.length > 1 && failed > 0) {
+        setConfirmErrors((result.errors || []).map((item) => item.detail).filter(Boolean));
+        message.warning(t('patchManager.baseline.complianceDetail.confirmBatchPartial', undefined, {
+          succeeded: result.succeeded || 0,
+          failed,
+        }));
+        await refreshAll();
+        return;
+      }
       message.success(
         items.length === 1
           ? (decision === 'install'
@@ -380,7 +404,7 @@ export default function BaselineComplianceDetail({
             : t('patchManager.baseline.complianceDetail.confirmSuccessSkip'))
           : t('patchManager.baseline.complianceDetail.confirmBatchSuccess', undefined, {
             succeeded: result.succeeded || 0,
-            failed: result.failed || 0,
+            failed: 0,
           }),
       );
       closeConfirm();
@@ -801,10 +825,10 @@ export default function BaselineComplianceDetail({
           : t('patchManager.baseline.complianceDetail.confirmTitle')}
         open={open && Boolean(confirmRow)}
         onCancel={closeConfirm}
+        width={560}
         styles={{ body: { maxHeight: 'calc(100vh - 240px)', overflowY: 'auto' } }}
         footer={(
           <div className="flex justify-end gap-2">
-            <Button onClick={closeConfirm}>{t('patchManager.cancel')}</Button>
             <PermissionWrapper requiredPermissions={['Add']} permissionPath="/patch-manager/risk-pending">
               <Button loading={confirming} onClick={() => void submitConfirm('skip')}>
                 {t('patchManager.baseline.complianceDetail.confirmInstallNo')}
@@ -824,93 +848,193 @@ export default function BaselineComplianceDetail({
         )}
       >
         {confirmRow && (
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col gap-4">
             {confirmRows.length > 1 && (
-              <div>{t('patchManager.baseline.complianceDetail.confirmBatchCount', undefined, { count: confirmRows.length })}</div>
+              <div className="flex flex-col gap-2">
+                <div className="text-[12px] leading-5 text-[var(--color-text-3)]">
+                  {t('patchManager.baseline.complianceDetail.confirmBatchCount', undefined, { count: confirmRows.length })}
+                </div>
+                {confirmRows.map((row) => (
+                  <div key={detailRowKey(row)} className="rounded bg-[var(--color-fill-1)] px-3 py-2">
+                    <div className="text-[14px] leading-[22px] text-[var(--color-text-1)]">
+                      {perspective === 'host'
+                        ? `${selectedHost?.name || '--'} · ${(row as BaselineComplianceHostDetail).identifier || '--'}`
+                        : `${(row as BaselineCompliancePatchDetail).target_name || '--'} · ${selectedPatch?.identifier || '--'}`}
+                    </div>
+                    <div className="text-[12px] leading-5 text-[var(--color-text-3)]">
+                      {row.reason || '--'}
+                    </div>
+                    {row.catalog_url ? (
+                      <a
+                        className="text-[12px] leading-5 text-[var(--color-link)] hover:underline"
+                        href={row.catalog_url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {row.catalog_url}
+                      </a>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
             )}
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmHost')}：
-              {perspective === 'host'
-                ? `${selectedHost?.name || '--'} (${selectedHost?.ip || '--'})`
-                : `${(confirmRow as BaselineCompliancePatchDetail).target_name} (${(confirmRow as BaselineCompliancePatchDetail).target_ip})`}
+            {confirmErrors.length > 0 && (
+              <Alert
+                type="warning"
+                showIcon
+                message={t('patchManager.baseline.complianceDetail.confirmBatchPartial', undefined, {
+                  succeeded: Math.max(confirmRows.length - confirmErrors.length, 0),
+                  failed: confirmErrors.length,
+                })}
+                description={(
+                  <div className="flex flex-col gap-1">
+                    {confirmErrors.map((detail) => (
+                      <div key={detail}>{detail}</div>
+                    ))}
+                  </div>
+                )}
+              />
+            )}
+            <div className="text-[12px] leading-5 text-[var(--color-text-3)]">
+              {t('patchManager.baseline.complianceDetail.confirmLead')}
             </div>
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmKb')}：
-              {perspective === 'host'
-                ? (confirmRow as BaselineComplianceHostDetail).identifier
-                : selectedPatch?.identifier}
+            <div className="flex flex-col gap-3 rounded bg-[var(--color-fill-1)] px-3 py-3">
+              <div>
+                <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
+                  {t('patchManager.baseline.complianceDetail.confirmHost')}
+                </div>
+                <div className="mt-1 truncate text-[18px] leading-7 text-[var(--color-text-3)]">
+                  {perspective === 'host'
+                    ? (selectedHost?.name || '--')
+                    : ((confirmRow as BaselineCompliancePatchDetail).target_name || '--')}
+                </div>
+                <div className="text-[14px] leading-[22px] text-[var(--color-text-3)]">
+                  {perspective === 'host'
+                    ? (selectedHost?.ip || '--')
+                    : ((confirmRow as BaselineCompliancePatchDetail).target_ip || '--')}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+                      {t('patchManager.baseline.complianceDetail.confirmHostScope')}
+                    </div>
+                    <div className="mt-1 text-[14px] leading-[22px] text-[var(--color-text-3)]">
+                      {confirmRow.host_product || '--'}
+                    </div>
+                    <div className="text-[12px] leading-5 text-[var(--color-text-3)]">
+                      {[confirmRow.host_build, confirmRow.host_architecture].filter(Boolean).join(' · ') || '--'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+                      {t('patchManager.baseline.complianceDetail.confirmInstalledKbs')}
+                    </div>
+                    <div className="mt-1 text-[14px] leading-[22px] text-[var(--color-text-3)]">
+                      {(confirmRow.installed_kbs || []).length
+                        ? (confirmRow.installed_kbs || []).join('、')
+                        : t('patchManager.baseline.complianceDetail.confirmInstalledNone')}
+                    </div>
+                  </div>
+                </div>
             </div>
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmHostScope')}：
-              {[confirmRow.host_product, confirmRow.host_build, confirmRow.host_architecture]
-                .filter(Boolean)
-                .join(' / ') || '--'}
+            <div className="flex flex-col gap-3 rounded bg-[var(--color-fill-1)] px-3 py-3">
+              <div>
+                <div className="text-[16px] font-semibold leading-6 text-[var(--color-text-1)]">
+                  {t('patchManager.baseline.complianceDetail.confirmKb')}
+                </div>
+                <div className="mt-1 truncate text-[18px] leading-7 text-[var(--color-text-3)]">
+                  {perspective === 'host'
+                    ? ((confirmRow as BaselineComplianceHostDetail).identifier || '--')
+                    : (selectedPatch?.identifier || '--')}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-4">
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+                      {t('patchManager.baseline.complianceDetail.confirmPatchScope')}
+                    </div>
+                    <div className="mt-1 text-[14px] leading-[22px] text-[var(--color-text-3)]">
+                      {(confirmRow.patch_products || []).join('、') || '--'}
+                    </div>
+                    <div className="text-[12px] leading-5 text-[var(--color-text-3)]">
+                      {(confirmRow.patch_architectures || []).join('、') || '--'}
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-[14px] font-semibold leading-[22px] text-[var(--color-text-1)]">
+                      {t('patchManager.baseline.complianceDetail.confirmReplacement')}
+                    </div>
+                    <div className="mt-1">
+                      {(confirmRow.replacement_kbs || []).length ? (
+                        <Tag>{(confirmRow.replacement_kbs || []).join('、')}</Tag>
+                      ) : (
+                        <Tag color="warning">{t('patchManager.baseline.complianceDetail.confirmReplacementUnknown')}</Tag>
+                      )}
+                    </div>
+                    {(confirmRow.replacement_kbs || []).length > 0 && (
+                      <div className="mt-1 text-[12px] leading-5 text-[var(--color-text-3)]">
+                        {(confirmRow.replacement_installed_kbs || []).length
+                          ? (confirmRow.replacement_installed_kbs || []).join('、')
+                          : t('patchManager.baseline.complianceDetail.confirmReplacementNotInstalled')}
+                      </div>
+                    )}
+                  </div>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 border-t border-[var(--color-border)] pt-3">
+                  {confirmRow.catalog_url ? (
+                    <a
+                      className="inline-flex items-center gap-1 text-[14px] font-medium leading-[22px] text-[var(--color-link)] hover:underline"
+                      href={confirmRow.catalog_url}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
+                      {t('patchManager.baseline.complianceDetail.confirmCatalogAction')}
+                      <ExportOutlined aria-hidden="true" />
+                    </a>
+                  ) : <span>--</span>}
+                  <Popover
+                    trigger={['hover', 'click']}
+                    placement="topLeft"
+                    title={t('patchManager.baseline.complianceDetail.confirmCheckTitle')}
+                    content={(
+                      <div className="flex max-w-[320px] flex-col gap-1 text-[var(--color-text-2)]">
+                        <div>1. {t('patchManager.baseline.complianceDetail.confirmCheckStep1')}</div>
+                        <div>2. {t('patchManager.baseline.complianceDetail.confirmCheckStep2')}</div>
+                        <div>3. {t('patchManager.baseline.complianceDetail.confirmCheckStep3')}</div>
+                        <div>
+                          4. {t('patchManager.baseline.complianceDetail.confirmCheckStep4')}
+                          {confirmRow.support_url ? (
+                            <>
+                              {' '}
+                              <a className="text-[var(--color-link)] hover:underline" href={confirmRow.support_url} target="_blank" rel="noreferrer">
+                                {t('patchManager.baseline.complianceDetail.confirmSupportAction')}
+                              </a>
+                            </>
+                          ) : null}
+                        </div>
+                      </div>
+                    )}
+                  >
+                    <button
+                      type="button"
+                      aria-label={t('patchManager.baseline.complianceDetail.confirmHowToCheck')}
+                      className="inline-flex cursor-pointer items-center border-0 bg-transparent p-0 text-[var(--color-text-3)] hover:text-[var(--color-link)]"
+                    >
+                      <QuestionCircleOutlined aria-hidden="true" />
+                    </button>
+                  </Popover>
+              </div>
             </div>
             {(!confirmRow.host_product || !confirmRow.host_build || !confirmRow.host_architecture) && (
               <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmHostFactsMissing')} />
             )}
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmPatchScope')}：
-              {[
-                (confirmRow.patch_products || []).join('、'),
-                (confirmRow.patch_architectures || []).join('、'),
-              ].filter(Boolean).join(' / ') || '--'}
-            </div>
             {(!(confirmRow.patch_products || []).length || !(confirmRow.patch_architectures || []).length) && (
               <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmPatchFactsMissing')} />
             )}
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmReplacement')}：
-              {(confirmRow.replacement_kbs || []).length
-                ? (confirmRow.replacement_kbs || []).join('、')
-                : t('patchManager.baseline.complianceDetail.confirmReplacementNone')}
-            </div>
-            {(confirmRow.replacement_kbs || []).length > 0 && (
-              <div>
-                {t('patchManager.baseline.complianceDetail.confirmReplacementInstalled')}：
-                {(confirmRow.replacement_installed_kbs || []).length
-                  ? (confirmRow.replacement_installed_kbs || []).join('、')
-                  : t('patchManager.baseline.complianceDetail.confirmReplacementNotInstalled')}
-              </div>
-            )}
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmInstalledKbs')}：
-              {(confirmRow.installed_kbs || []).length
-                ? (confirmRow.installed_kbs || []).join('、')
-                : t('patchManager.baseline.complianceDetail.confirmInstalledNone')}
-            </div>
             {!(confirmRow.installed_kbs || []).length && (
               <Alert type="warning" showIcon message={t('patchManager.baseline.complianceDetail.confirmInstalledNone')} />
             )}
-            <div>
-              {t('patchManager.baseline.complianceDetail.confirmReason')}：
-              {confirmRow.reason || '--'}
-            </div>
-            <div className="flex flex-col gap-1">
-              <div>{t('patchManager.baseline.complianceDetail.confirmCatalog')}</div>
-              {confirmRow.catalog_url ? (
-                <a className="break-all" href={confirmRow.catalog_url} target="_blank" rel="noreferrer">
-                  {confirmRow.catalog_url}
-                </a>
-              ) : <span>--</span>}
-            </div>
-            <div className="flex flex-col gap-1">
-              <div>{t('patchManager.baseline.complianceDetail.confirmCheckTitle')}</div>
-              <div>1. {t('patchManager.baseline.complianceDetail.confirmCheckStep1')}</div>
-              <div>2. {t('patchManager.baseline.complianceDetail.confirmCheckStep2')}</div>
-              <div>3. {t('patchManager.baseline.complianceDetail.confirmCheckStep3')}</div>
-              <div>
-                4. {t('patchManager.baseline.complianceDetail.confirmCheckStep4')}
-                {confirmRow.support_url ? (
-                  <>
-                    {' '}
-                    <a className="break-all" href={confirmRow.support_url} target="_blank" rel="noreferrer">
-                      {confirmRow.support_url}
-                    </a>
-                  </>
-                ) : '--'}
-              </div>
-            </div>
             {confirmRows.some((row) => !row.has_manual_package) && (
               <Alert
                 type="warning"
