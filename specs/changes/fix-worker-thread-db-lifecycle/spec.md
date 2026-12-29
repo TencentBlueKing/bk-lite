@@ -62,6 +62,13 @@ Django 连接按线程隔离。线程池里的工作线程查库后没有在本�
 - `test_vault_runner_service.py`：`test_sidecar_scripts_and_linux_file_distribution_forward_key_passphrase`、`test_executor_exception_cannot_echo_login_material_to_job_or_logs[linux_file]`
 - `test_scheduled_task_runner_team_boundary_service.py`：`test_file_runner_keeps_same_team_scheduled_execution_compatible`
 
+Playbook 执行改为只认带压缩包的版本快照之后，下列用例没有提供快照，会在原契约之前失败。本次补上 `resolve_playbook_archive` 替换，使这些用例重新覆盖原来的凭据、团队边界、提交和文件中转契约：
+
+- `test_vault_runner_service.py`：`test_winrm_playbook_and_files_use_target_transport_and_vault_login`、`test_ansible_batch_fails_all_targets_before_dispatch` 的 playbook 分支、`test_executor_exception_cannot_echo_login_material_to_job_or_logs[playbook]`
+- `test_scheduled_task_runner_team_boundary_service.py`：两条 Playbook runner 用例
+- `test_playbook_execution_service.py`：`TestExecutePlaybookViaAnsible` 三条
+- `test_playbook_execution_file_transfer_service.py`：两条文件中转用例
+
 ## 验证结果
 
 环境：一次性 PostgreSQL 15（`make test-db-up`，`max_connections=100`），基于上游 `master` `54b7b4f932`。
@@ -70,10 +77,11 @@ Django 连接按线程隔离。线程池里的工作线程查库后没有在本�
 - 真实函数复现，修复前后 idle 残留：脚本 26 → 0，文件分发 24 → 0，编排 6 → 0。
 - `apps/job_mgmt/tests` 加 `apps/workflow/tests` 全量，按用例 ID 与未改动的 `master` 比对，失败集合完全相同，没有新增失败。已有测试库上两边各 44 项失败；新建测试库上两边各 49 项失败，多出的 5 项是编排用例依赖库里已有数据。
 - 补上建目录替换后，上述 7 项手工分发用例在 PostgreSQL 上通过。同批文件里仍失败的 6 项都是 Playbook 版本快照，与建目录无关。
+- 补上 Playbook 版本快照替换后，上述 Playbook 用例在 PostgreSQL 上通过。
 - `black`、`flake8` 对改动文件通过。`isort` 只报 `test_windows_ansible_async_distribution.py` 原有的导入写法，不在本次改动行内。
 
 ## 未解决范围
 
-- 全量对比中那 44 项已有失败里，Playbook 快照等与手工建目录无关的失败仍未逐项排查。
+- 全量对比中那 44 项已有失败里，除本次已补的建目录和 Playbook 快照用例，其余失败仍未逐项排查。
 - 没有用部署环境跑一次真实批量脚本作业，验证停在真实执行器函数加 PostgreSQL 这一层。
 - 现网连接数打满是否只由这三处造成，没有现网 `pg_stat_activity` 佐证。
