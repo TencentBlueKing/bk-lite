@@ -1,6 +1,6 @@
 # 监控告警快照：降频记录、活跃期入库、结束后归档
 
-Status: ready
+Status: in-progress
 
 ## 1. 问题
 
