@@ -132,13 +132,13 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["brocade"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇/电源状态归一：2 normal→1(正常)，其余(1 other / 3 failure)→2(异常)。----
 [[processors.enum]]
     namepass = ["device_fan", "device_psu"]
     [processors.enum.tagpass]
-        brand = ["brocade"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

@@ -84,6 +84,8 @@
 # ---- Fan state: ok(0)/absent(1)->1, fault(2)->2; undefined dropped. RPM 0..100000; percent 0..100. PSU on(1)->1, other defined->2. ----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -122,4 +124,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["lenovocnos"]
+        instance_id = ["{{ instance_id }}"]

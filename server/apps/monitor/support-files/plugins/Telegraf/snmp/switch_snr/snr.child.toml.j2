@@ -127,7 +127,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["snr"]
+        instance_id = ["{{ instance_id }}"]
 # ---- 电源状态归一：1=up→1(正常)，0=shutdown / 2=unknown 及其余→2(异常)。----
 [[processors.starlark]]
     namepass = ["device_psu"]
@@ -142,4 +142,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["snr"]
+        instance_id = ["{{ instance_id }}"]

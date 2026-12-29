@@ -100,6 +100,8 @@
 # ---- FwHwComponentStatus 归一：ok(0)→1(正常)，notPresent(-1)/warning(1)/error(2)/fatalError(3)→2(异常)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -107,6 +109,8 @@
             "0" = 1
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

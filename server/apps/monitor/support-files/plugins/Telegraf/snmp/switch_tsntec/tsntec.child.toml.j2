@@ -96,6 +96,8 @@
 # ---- 风扇状态归一：1=正常，其余未知/异常码 default=2。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -104,6 +106,8 @@
 # ---- 电源状态归一：1=正常，其余未知/异常码 default=2。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

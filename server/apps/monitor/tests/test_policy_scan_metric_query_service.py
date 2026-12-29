@@ -282,6 +282,7 @@ class TestScopePushdown:
 
     def test_large_scope_is_batched_and_merged(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 2)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
         seen = []
 
@@ -306,6 +307,7 @@ class TestScopePushdown:
 
     def test_composite_scope_does_not_cross_parent_keys(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 2)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         query_range = self._patch_vm(mocker)
         svc = _metric_policy(
             {
@@ -328,6 +330,7 @@ class TestScopePushdown:
 
     def test_merged_batches_dedupe_same_series(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 1)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
         series = {"metric": {"instance_id": "vcA", "resource_id": "vm-100"}, "values": [[1, "1"]]}
         vm.return_value.query_range.side_effect = [
@@ -345,6 +348,7 @@ class TestScopePushdown:
 
     def test_batch_error_payload_is_returned_as_is(self, mocker):
         mocker.patch.object(AlertConstants, "SCAN_SCOPE_BATCH_SIZE", 1)
+        mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.QUERY_BYTE_BUDGET", 1)
         vm = mocker.patch("apps.monitor.tasks.services.policy_scan.metric_query.VictoriaMetricsAPI")
         error = {"status": "error", "errorType": "execution", "error": "boom"}
         vm.return_value.query_range.side_effect = [

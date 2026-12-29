@@ -99,6 +99,8 @@
 # ---- 电源状态归一：0=Normal→1(正常)，1=Insufficient/2=Overload→2(异常)。注意 FiberHome 正常码=0(与各厂不同)。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

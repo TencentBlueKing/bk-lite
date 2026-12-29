@@ -114,7 +114,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["edgerouter"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 机箱健康归一：温度 千分之一℃ ÷1000，仅保留 -40~150 ℃ → device_temperature_celsius；风扇转速 0~100000 → device_fan_rpm；
 # ---- 电源 on(1)→1 正常、off(2)→2 异常、standby(3)→3 备用、unknown(0)→4 未知；其它值丢弃 → device_psu_state。无有效字段的行整行丢弃。----
@@ -141,4 +141,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["edgerouter"]
+        instance_id = ["{{ instance_id }}"]

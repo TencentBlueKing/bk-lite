@@ -110,7 +110,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["eci"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 内存：usage = used / total * 100；总量 <= 0 或已用大于总量时丢弃整行。----
 [[processors.starlark]]
@@ -127,7 +127,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["eci"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 风扇 running(1)→1(正常)、stopped(2)→2(异常)；电源 normal(1)→1、low(2)→2；其它值丢弃。----
 [[processors.starlark]]
@@ -140,4 +140,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["eci"]
+        instance_id = ["{{ instance_id }}"]

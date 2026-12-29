@@ -107,7 +107,7 @@
 [[processors.enum]]
     namepass = ["device_psu"]
     [processors.enum.tagpass]
-        brand = ["acksys"]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         dest = "state"

@@ -80,7 +80,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["glassway_edfa"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 槽位温度：整数且在 -128~127 内保留，否则整行丢弃。泵浦温度：0.1 ℃ → ℃（÷10），原始值需为 1~1500 的整数（0 视为未提供）。----
 # ---- 直流电源电压：0.1 V → V（÷10），原始值需为 -32768~32767 的整数。字段无效时整行丢弃。----
@@ -106,4 +106,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["glassway_edfa"]
+        instance_id = ["{{ instance_id }}"]

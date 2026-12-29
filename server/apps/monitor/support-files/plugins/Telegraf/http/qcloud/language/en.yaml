@@ -7,6 +7,9 @@ Tencent Cloud:
 monitor_object:
   TCP: Tencent Cloud
   CVM: Cloud Server CVM
+  DCG: Direct Connect Gateway
+  CLB: Cloud Load Balancer
+  COS: Cloud Object Storage
 monitor_object_type:
   Tencent Cloud: Tencent Cloud
 monitor_object_metric_group:
@@ -17,6 +20,17 @@ monitor_object_metric_group:
     Memory: Memory
     Disk: Disk
     Network: Network
+  DCG:
+    Network: Network
+  CLB:
+    Connection: Connection
+    Network: Network
+    Health: Health
+    CPU: CPU
+    Memory: Memory
+  COS:
+    Storage: Storage
+    Object: Object
 monitor_object_metric:
   TCP:
     ConnectStatus:
@@ -62,3 +76,138 @@ monitor_object_metric:
     Outratio_gauge:
       name: Public Outbound Bandwidth Utilization
       desc: Public network outbound bandwidth utilization of the CVM instance.
+  DCG:
+    DcgInBandwidth_gauge:
+      name: Inbound Bandwidth
+      desc: Inbound bandwidth of the direct connect gateway.
+    DcgOutBandwidth_gauge:
+      name: Outbound Bandwidth
+      desc: Outbound bandwidth of the direct connect gateway.
+    DcgInPkg_gauge:
+      name: Inbound Packets
+      desc: Inbound packet count of the direct connect gateway.
+    DcgOutPkg_gauge:
+      name: Outbound Packets
+      desc: Outbound packet count of the direct connect gateway.
+    DcgRxbytes_gauge:
+      name: Inbound Traffic
+      desc: Inbound traffic of the direct connect gateway.
+    DcgTxbytes_gauge:
+      name: Outbound Traffic
+      desc: Outbound traffic of the direct connect gateway.
+  CLB:
+    ClbClientConnum_gauge:
+      name: Client Active Connections
+      desc: Active connections from clients to the load balancer.
+    ClbClientNewConn_gauge:
+      name: Client New Connections
+      desc: New connections from clients to the load balancer.
+    ClbClientIntraffic_gauge:
+      name: Client Inbound Bandwidth
+      desc: Inbound bandwidth from clients to the load balancer.
+    ClbClientOuttraffic_gauge:
+      name: Client Outbound Bandwidth
+      desc: Outbound bandwidth from the load balancer to clients.
+    ClbConNum_gauge:
+      name: Backend Connections
+      desc: Connections from the load balancer to backend servers.
+    ClbNewConn_gauge:
+      name: Backend New Connections
+      desc: New connections from the load balancer to backend servers.
+    ClbInTraffic_gauge:
+      name: Backend Inbound Bandwidth
+      desc: Bandwidth from the load balancer to backend servers.
+    ClbOutTraffic_gauge:
+      name: Backend Outbound Bandwidth
+      desc: Bandwidth from backend servers to the load balancer.
+    ClbUnhealthRsCount_gauge:
+      name: Unhealthy Backend Count
+      desc: Number of backend servers that failed health checks.
+    ClbListenerConNum_gauge:
+      name: Listener Backend Connections
+      desc: Connections from a listener to backend servers.
+    ClbListenerInTraffic_gauge:
+      name: Listener Backend Inbound Bandwidth
+      desc: Bandwidth from a listener to backend servers.
+    ClbListenerOutTraffic_gauge:
+      name: Listener Backend Outbound Bandwidth
+      desc: Bandwidth from backend servers to a listener.
+    ClbBackendConNum_gauge:
+      name: Node Connections
+      desc: Connections from the load balancer to one backend node.
+    ClbBackendNewConn_gauge:
+      name: Node New Connections
+      desc: New connections from the load balancer to one backend node.
+    ClbBackendInTraffic_gauge:
+      name: Node Inbound Bandwidth
+      desc: Bandwidth from the load balancer to one backend node.
+    ClbBackendOutTraffic_gauge:
+      name: Node Outbound Bandwidth
+      desc: Bandwidth from one backend node to the load balancer.
+    ClbBackendHealth_gauge:
+      name: Node Health
+      desc: Health check result of one backend node.
+    ClbBackendWeight_gauge:
+      name: Node Weight
+      desc: Forwarding weight of one backend node.
+    ClbBackendCpuUsage_gauge:
+      name: Node CPU Utilization
+      desc: CPU utilization of a CVM backend node.
+    ClbBackendMemUsage_gauge:
+      name: Node Memory Utilization
+      desc: Memory utilization of a CVM backend node.
+  COS:
+    CosUsedStorage_gauge:
+      name: Used Capacity
+      desc: Sum of collected storage-class and multipart fragment capacities. Storage metrics are delayed by about 2 hours.
+    CosStdStorage_gauge:
+      name: Standard Storage
+      desc: Used capacity of standard storage.
+    CosSiaStorage_gauge:
+      name: Infrequent Access Storage
+      desc: Used capacity of infrequent access storage.
+    CosNelStorage_gauge:
+      name: Nearline Storage
+      desc: Used capacity of nearline storage.
+    CosArcStorage_gauge:
+      name: Archive Storage
+      desc: Used capacity of archive storage.
+    CosDeepArcStorage_gauge:
+      name: Deep Archive Storage
+      desc: Used capacity of deep archive storage.
+    CosMazStdStorage_gauge:
+      name: Multi-AZ Standard Storage
+      desc: Used capacity of multi-AZ standard storage.
+    CosMazIaStorage_gauge:
+      name: Multi-AZ Infrequent Access Storage
+      desc: Used capacity of multi-AZ infrequent access storage.
+    CosMazArcStorage_gauge:
+      name: Multi-AZ Archive Storage
+      desc: Used capacity of multi-AZ archive storage.
+    CosItFreqStorage_gauge:
+      name: Intelligent Tiering Frequent Storage
+      desc: Used capacity of intelligent tiering frequent access.
+    CosItInfreqStorage_gauge:
+      name: Intelligent Tiering Infrequent Storage
+      desc: Used capacity of intelligent tiering infrequent access.
+    CosItArcStorage_gauge:
+      name: Intelligent Tiering Archive Storage
+      desc: Used capacity of intelligent tiering archive.
+    CosItDeepArcStorage_gauge:
+      name: Intelligent Tiering Deep Archive Storage
+      desc: Used capacity of intelligent tiering deep archive.
+    CosMazItFreqStorage_gauge:
+      name: Multi-AZ Intelligent Tiering Frequent Storage
+      desc: Used capacity of multi-AZ intelligent tiering frequent access.
+    CosMazItInfreqStorage_gauge:
+      name: Multi-AZ Intelligent Tiering Infrequent Storage
+      desc: Used capacity of multi-AZ intelligent tiering infrequent access.
+    CosStdObjectNumber_gauge:
+      name: Standard Object Count
+      desc: Number of standard storage objects.
+    CosIaObjectNumber_gauge:
+      name: Infrequent Access Object Count
+      desc: Number of infrequent access objects.
+    CosArcObjectNumber_gauge:
+      name: Archive Object Count
+      desc: Number of archive objects.

@@ -111,6 +111,8 @@
 # ---- 风扇状态归一：0=online→1(正常)，1=offline 及其余→2(异常)。共享盘 device_fan_state 约定 1=正常,>1=异常。----
 [[processors.enum]]
     namepass = ["device_fan"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -119,6 +121,8 @@
 # ---- 电源状态归一：0=work/1=online→1(正常)，2=offline 及其余→2(异常)。注意电源 1=online 为正常，与风扇 1=offline 相反。----
 [[processors.enum]]
     namepass = ["device_psu"]
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2

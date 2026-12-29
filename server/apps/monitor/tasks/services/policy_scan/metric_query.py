@@ -11,6 +11,7 @@ from apps.monitor.constants.alert_policy import AlertConstants
 from apps.monitor.expression.conditions import compile_filter_to_query
 from apps.monitor.expression.query import build_formula_query
 from apps.monitor.models import Metric
+from apps.monitor.services.metric_query_contract import QUERY_BYTE_BUDGET
 from apps.monitor.services.policy_methods import (
     COMPARE_MODE_ABSOLUTE,
     COMPARE_MODE_TIMELEFT,
@@ -216,10 +217,7 @@ class MetricQueryService:
         for instance_id in ordered:
             values = values_by_id[instance_id]
             parent = tuple(str(values[index]) for index in range(len(keys) - 1))
-            grouped.setdefault(parent, [])
-            child = str(values[len(keys) - 1])
-            if child not in grouped[parent]:
-                grouped[parent].append(child)
+            grouped.setdefault(parent, set()).add(str(values[len(keys) - 1]))
         for parent, children in grouped.items():
             children = sorted(children)
             for start in range(0, len(children), batch_size):
@@ -243,9 +241,10 @@ class MetricQueryService:
         return batches
 
     def _compile_scoped_formula(self, base_filters):
-        refs = [item.get("ref") for item in self.policy.query_condition.get("queries") or [] if item.get("ref")]
+        query_condition = self._completed_formula_condition(self.policy.query_condition)
+        refs = [item.get("ref") for item in query_condition.get("queries") or [] if item.get("ref")]
         compiled = build_formula_query(
-            self.policy.query_condition,
+            query_condition,
             base_filters_by_ref={ref: base_filters for ref in refs},
         )
         if self.compiled_formula is None:
@@ -309,14 +308,31 @@ class MetricQueryService:
 
         batches = self._scope_batches(instance_ids)
         format_base = format_base or self.format_pmq
+        queries = [build_query(format_base(base_filters), step) for base_filters in batches]
+        packed = self._pack_scoped_queries(queries)
         payloads = []
-        for base_filters in batches:
-            query = build_query(format_base(base_filters), step)
+        for query in packed:
             payload = VictoriaMetricsAPI().query_range(query, start_timestamp, end_timestamp, step)
-            if len(batches) == 1:
+            if len(packed) == 1:
                 return payload
             payloads.append(payload)
         return self._merge_range_payloads(payloads)
+
+    @staticmethod
+    def _pack_scoped_queries(queries):
+        packed = []
+        chunk = []
+        for query in queries:
+            candidate = chunk + [query]
+            packed_query = candidate[0] if len(candidate) == 1 else " or ".join(f"({item})" for item in candidate)
+            if chunk and len(packed_query.encode()) > QUERY_BYTE_BUDGET:
+                packed.append(chunk[0] if len(chunk) == 1 else " or ".join(f"({item})" for item in chunk))
+                chunk = [query]
+                continue
+            chunk = candidate
+        if chunk:
+            packed.append(chunk[0] if len(chunk) == 1 else " or ".join(f"({item})" for item in chunk))
+        return packed
 
     def _compiled_group_by(self):
         return ",".join(self.get_result_group_by())
@@ -553,9 +569,27 @@ class MetricQueryService:
 
         return result
 
+    def _complete_identity_group_by(self, group_by):
+        from apps.monitor.services.policy import PolicyService
+
+        return PolicyService._complete_identity_group_by(group_by, getattr(self.policy, "monitor_object", None))
+
+    def _complete_scan_group_by(self, group_by):
+        cleaned = [str(item).strip() for item in group_by or [] if str(item).strip()]
+        if "instance_id" not in cleaned:
+            return cleaned
+        return self._complete_identity_group_by(cleaned)
+
+    def _completed_formula_condition(self, query_condition):
+        copied = copy.deepcopy(query_condition or {})
+        for item in copied.get("queries") or []:
+            if isinstance(item, dict):
+                item["group_by"] = self._complete_scan_group_by(item.get("group_by") or [])
+        return copied
+
     def _ensure_formula_compiled(self):
         if self.compiled_formula is None:
-            self.compiled_formula = build_formula_query(self.policy.query_condition)
+            self.compiled_formula = build_formula_query(self._completed_formula_condition(self.policy.query_condition))
             self.instance_id_keys = list(self.compiled_formula.group_by)
         return self.compiled_formula
 
@@ -587,7 +621,7 @@ class MetricQueryService:
             self.metric = metrics.get(first_id)
         else:
             self.metric = metrics.get(anchor.get("metric_id"))
-        self.instance_id_keys = list(anchor.get("group_by") or [])
+        self.instance_id_keys = self._complete_identity_group_by(anchor.get("group_by") or [])
         return metrics
 
     def _query_condition_range(
@@ -605,14 +639,15 @@ class MetricQueryService:
             metric = metrics.get(condition.get("metric_id"))
             if metric is None:
                 raise BaseAppException(f"metric does not exist [{condition.get('metric_id')}]")
-        policy_like = condition_policy_like(self.policy, condition)
-        group_by = ",".join(condition.get("group_by") or [])
+        completed_group_by = self._complete_scan_group_by(condition.get("group_by") or [])
+        policy_like = condition_policy_like(self.policy, {**condition, "group_by": completed_group_by})
+        group_by = ",".join(completed_group_by)
 
         def format_base(base_filters, metric=metric, condition=condition):
             if is_formula_condition(condition):
                 operands = condition_metric_items(condition)
                 compiled = build_formula_query(
-                    formula_query_condition(condition),
+                    self._completed_formula_condition(formula_query_condition(condition)),
                     base_filters_by_ref={item.get("ref"): base_filters or [] for item in operands if item.get("ref")},
                 )
                 return compiled.query
@@ -717,13 +752,20 @@ class MetricQueryService:
     def get_result_group_by(self) -> list:
         query = self.policy.query_condition or {}
         if query.get("type") == "formula":
-            return list(self._ensure_formula_compiled().group_by)
-        if query.get("type") == "multi":
+            group_by = list(self._ensure_formula_compiled().group_by)
+        elif query.get("type") == "multi":
             conditions = self.multi_conditions()
             if not conditions:
                 return []
-            return list(conditions[0].get("group_by") or [])
-        return self.policy.group_by or []
+            group_by = list(conditions[0].get("group_by") or [])
+        else:
+            group_by = list(self.policy.group_by or [])
+        monitor_object = getattr(self.policy, "monitor_object", None)
+        for key in getattr(monitor_object, "instance_id_keys", None) or []:
+            name = str(key).strip()
+            if name and name not in group_by:
+                group_by.append(name)
+        return group_by
 
     def get_monitor_instance_id_key(self) -> str:
         result_group_by = self.get_result_group_by()

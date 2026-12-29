@@ -71,6 +71,7 @@ def _stale_groups():
             "vault_applied_version",
             "vault_sync_error",
             "vault_synced_at",
+            "collect_type",
         )
     )
     grouped = defaultdict(list)
@@ -86,7 +87,12 @@ def _stale_groups():
             if all_not_found:
                 continue
         elif int(remote) <= applied:
-            continue
+            collect_types = [str(item.get("collect_type") or "") for item in items]
+            known_types = [collect_type for collect_type in collect_types if collect_type]
+            if known_types and not any(collect_type.startswith("snmp") for collect_type in known_types):
+                continue
+            if not _group_has_redacted_secret(instance_id, plugin_id):
+                continue
         sync_error = next((item["vault_sync_error"] for item in items if item["vault_sync_error"]), "")
         synced_at = None if any(item["vault_synced_at"] is None for item in items) else min(item["vault_synced_at"] for item in items)
         stale.append(
@@ -99,6 +105,33 @@ def _stale_groups():
             }
         )
     return stale
+
+
+def _group_has_redacted_secret(instance_id, plugin_id):
+    from .apply import _read_config_payload, content_has_redacted_secret
+
+    ids = list(
+        CollectConfig.objects.filter(
+            monitor_instance_id=instance_id,
+            monitor_plugin_id=plugin_id,
+        ).values_list("id", flat=True)
+    )
+    if not ids:
+        return False
+    try:
+        raw = _read_config_payload(ids)
+    except Exception as exc:
+        safe_exc = RuntimeError(type(exc).__name__)
+        logger.error(
+            "event=vault_credential_redacted_scan_failed instance_id=%s plugin_id=%s failed_stage=read error_type=%s",
+            instance_id,
+            plugin_id,
+            type(exc).__name__,
+            exc_info=(type(exc), safe_exc, exc.__traceback__),
+        )
+        return False
+    contents = raw.get("content") or {}
+    return any(content_has_redacted_secret(contents.get(str(config_id)) or {}) for config_id in ids)
 
 
 def _select_quota(groups):

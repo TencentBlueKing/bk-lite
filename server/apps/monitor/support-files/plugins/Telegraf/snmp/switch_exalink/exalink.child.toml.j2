@@ -123,7 +123,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["exalink"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 机箱温 −40..125 ℃；风扇 RPM 0..30000（0 为真实读数）；越界/哨兵丢弃整行。----
 [[processors.starlark]]
@@ -162,7 +162,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["exalink"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 电源行：present=2 丢弃整行；温度/功率越界只丢该字段；helper present 不落库。----
 [[processors.starlark]]
@@ -209,4 +209,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["exalink"]
+        instance_id = ["{{ instance_id }}"]

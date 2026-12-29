@@ -602,6 +602,73 @@ class TestRecoverThresholdAlerts:
         detector.recover_threshold_alerts()
         spy.assert_not_called()
 
+    def test_recovery_event_uses_current_info_sample(self, mocker, django_capture_on_commit_callbacks):
+        mocker.patch("apps.monitor.tasks.services.policy_scan.alert_detector.AlertLifecycleNotifier")
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            info_event_count=2,
+            value=3,
+        )
+        detector = AlertDetector(_policy(recovery_condition=1), {}, {}, [alert], _mq())
+        with django_capture_on_commit_callbacks(execute=True):
+            recovered_events = detector.recover_threshold_alerts([{"metric_instance_id": "('h1',)", "value": 2}])
+        alert.refresh_from_db()
+        assert alert.status == "recovered"
+        assert alert.value == 3
+        assert recovered_events[0].value == 2
+
+    def test_recovery_event_keeps_zero_sample(self, mocker, django_capture_on_commit_callbacks):
+        mocker.patch("apps.monitor.tasks.services.policy_scan.alert_detector.AlertLifecycleNotifier")
+        alert = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            info_event_count=1,
+            value=3,
+        )
+        detector = AlertDetector(_policy(recovery_condition=1), {}, {}, [alert], _mq())
+        with django_capture_on_commit_callbacks(execute=True):
+            recovered_events = detector.recover_threshold_alerts([{"metric_instance_id": "('h1',)", "value": 0}])
+        assert recovered_events[0].value == 0
+
+    def test_recovery_events_use_each_instance_sample(self, mocker, django_capture_on_commit_callbacks):
+        mocker.patch("apps.monitor.tasks.services.policy_scan.alert_detector.AlertLifecycleNotifier")
+        first = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="alert",
+            status="new",
+            info_event_count=1,
+            value=9,
+        )
+        second = MonitorAlert.objects.create(
+            policy_id=1,
+            monitor_instance_id="h2",
+            metric_instance_id="('h2',)",
+            alert_type="alert",
+            status="new",
+            info_event_count=1,
+            value=8,
+        )
+        detector = AlertDetector(_policy(recovery_condition=1), {}, {}, [first, second], _mq())
+        with django_capture_on_commit_callbacks(execute=True):
+            recovered_events = detector.recover_threshold_alerts(
+                [
+                    {"metric_instance_id": "('h1',)", "value": 2},
+                    {"metric_instance_id": "('h2',)", "value": 0},
+                ]
+            )
+        values = {event.alert_id: event.value for event in recovered_events}
+        assert values[first.id] == 2
+        assert values[second.id] == 0
+
 
 @pytest.mark.django_db
 class TestRecoverNoDataAlerts:

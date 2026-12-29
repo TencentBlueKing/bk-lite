@@ -114,7 +114,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["aruba_aos"]
+        instance_id = ["{{ instance_id }}"]
 [[processors.starlark]]
     namepass = ["aruba_fan", "aruba_psu"]
     source = '''
@@ -129,4 +129,4 @@ def apply(metric):
     return None
 '''
     [processors.starlark.tagpass]
-        brand = ["aruba_aos"]
+        instance_id = ["{{ instance_id }}"]

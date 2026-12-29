@@ -125,7 +125,7 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["alaxala"]
+        instance_id = ["{{ instance_id }}"]
 
 # ---- 内存：MemoryUsedSize / MemoryFreeSize 单位为 kB，×1024 换算为字节；缺值、负值或 used+free 为 0 时丢弃整行。----
 [[processors.starlark]]
@@ -143,4 +143,4 @@ def apply(metric):
     return metric
 '''
     [processors.starlark.tagpass]
-        brand = ["alaxala"]
+        instance_id = ["{{ instance_id }}"]
