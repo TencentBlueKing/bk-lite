@@ -71,8 +71,6 @@
 
 [[processors.starlark]]
     namepass = ["allot_sensor"]
-    [processors.starlark.tagpass]
-        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     t = str(metric.tags.get("sensor_type", ""))
@@ -101,3 +99,6 @@ def apply(metric):
         return metric
     return None
 '''
+
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]

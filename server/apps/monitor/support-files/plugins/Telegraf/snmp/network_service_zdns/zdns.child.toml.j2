@@ -161,8 +161,6 @@
 
 [[processors.enum]]
     namepass = [
-    [processors.enum.tagpass]
-        instance_id = ["{{ instance_id }}"]
         "network_service_dns_service",
         "network_service_dhcp_service",
         "network_service_ntp_service",
@@ -173,6 +171,10 @@
         "network_service_pool",
         "network_service_pool_member"
     ]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         dest = "state"

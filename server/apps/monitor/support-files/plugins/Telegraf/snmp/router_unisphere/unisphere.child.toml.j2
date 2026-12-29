@@ -90,8 +90,6 @@
 
 [[processors.starlark]]
     namepass = ["device_cpu", "device_memory", "device_module_memory"]
-    [processors.starlark.tagpass]
-        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     for key in ("usage", "usage_1min", "usage_5min"):
@@ -103,10 +101,15 @@ def apply(metric):
     return metric
 '''
 
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
 [[processors.enum]]
     namepass = ["device_psu"]
+
     [processors.enum.tagpass]
         instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         default = 2
@@ -114,8 +117,10 @@ def apply(metric):
             "3" = 1
 [[processors.enum]]
     namepass = ["device_fan"]
+
     [processors.enum.tagpass]
         instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         default = 2

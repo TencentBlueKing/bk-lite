@@ -111,33 +111,39 @@
 
 [[processors.enum]]
     namepass = ["device_card"]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "state"
         default = 2
         [processors.enum.mapping.value_mappings]
             "1" = 1
-    [processors.enum.tagpass]
-        instance_id = ["{{ instance_id }}"]
 
 [[processors.enum]]
     namepass = ["device_disk"]
-    [[processors.enum.mapping]]
-        field = "state"
-        default = 2
-        [processors.enum.mapping.value_mappings]
-            "1" = 1
+
     [processors.enum.tagpass]
         instance_id = ["{{ instance_id }}"]
 
-[[processors.enum]]
-    namepass = ["device_psu"]
     [[processors.enum.mapping]]
         field = "state"
         default = 2
         [processors.enum.mapping.value_mappings]
             "1" = 1
+
+[[processors.enum]]
+    namepass = ["device_psu"]
+
     [processors.enum.tagpass]
         instance_id = ["{{ instance_id }}"]
+
+    [[processors.enum.mapping]]
+        field = "state"
+        default = 2
+        [processors.enum.mapping.value_mappings]
+            "1" = 1
 
 # CPU: idle % -> usage = 100 - idle; rows without idle are dropped.
 [[processors.starlark]]
@@ -154,6 +160,7 @@ def apply(metric):
     metric.fields["usage"] = 100 - idle
     return metric
 '''
+
     [processors.starlark.tagpass]
         instance_id = ["{{ instance_id }}"]
 
@@ -177,5 +184,6 @@ def apply(metric):
     metric.fields["usage"] = used * 100.0 / total
     return metric
 '''
+
     [processors.starlark.tagpass]
         instance_id = ["{{ instance_id }}"]

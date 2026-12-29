@@ -68,8 +68,10 @@
 # RcHardwareStatus：notPresent(1)→0 / functional(2)→1 / notFunctional(3)→2 / notConnected(4)→2
 # RcFanStatus：notPresent(1)→0 / failed(2)→2 / standby(3)→1 / off(4)→2 / on(5)→1
 [[processors.enum]]
+
     [processors.enum.tagpass]
         instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "device_psu1_status"
         dest = "device_psu1_status"
@@ -110,8 +112,6 @@
             "5" = 1
 [[processors.starlark]]
     namepass = ["snmp"]
-    [processors.starlark.tagpass]
-        instance_id = ["{{ instance_id }}"]
     source = '''
 def apply(metric):
     psu = []
@@ -130,3 +130,6 @@ def apply(metric):
         metric.fields["device_fan_state"] = max(fan)
     return metric
 '''
+
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]

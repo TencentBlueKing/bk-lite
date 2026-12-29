@@ -71,13 +71,15 @@
 # Fan state: fanNormal(1) -> 1, fanFailure(2) and anything else -> 2.
 [[processors.enum]]
     namepass = ["snmp"]
+
+    [processors.enum.tagpass]
+        instance_id = ["{{ instance_id }}"]
+
     [[processors.enum.mapping]]
         field = "device_fan_state"
         default = 2
         [processors.enum.mapping.value_mappings]
             "1" = 1
-    [processors.enum.tagpass]
-        instance_id = ["{{ instance_id }}"]
 
 # Temperature: 0.1 degC -> degC; 0 means not available and the row is dropped.
 [[processors.starlark]]
@@ -93,5 +95,6 @@ def apply(metric):
     metric.fields["celsius"] = raw / 10.0
     return metric
 '''
+
     [processors.starlark.tagpass]
         instance_id = ["{{ instance_id }}"]

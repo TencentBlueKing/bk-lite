@@ -253,8 +253,6 @@
 # 空值与 notPresent 映射为 1；厂商字面 unknown 映射为 3 且不告警；告警策略仅匹配 =2。
 [[processors.starlark]]
     namepass = ["sangfor_eds_block_pool", "sangfor_eds_capacity_pool", "sangfor_eds_disk", "sangfor_eds_lun", "sangfor_eds_host"]
-    [processors.starlark.tagpass]
-        instance_id = ["{{ instance_id }}"]
     source = '''
 def in_list(value, items):
     for item in items:
@@ -311,3 +309,6 @@ def apply(metric):
         metric.fields["online_status"] = map_status(metric.fields.get("online_status"), ["online", "up", "true", "1", "normal"], ["offline", "down", "false", "0", "error", "abnormal"])
     return metric
 '''
+
+    [processors.starlark.tagpass]
+        instance_id = ["{{ instance_id }}"]
