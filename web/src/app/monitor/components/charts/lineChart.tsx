@@ -44,7 +44,8 @@ import {
   GAP_INTERVAL_AREA_STYLE,
   GAP_INTERVAL_BOUNDARY_STYLE,
   getChartDataWithGapBreaks,
-  getRenderedGapIntervals
+  getRenderedGapIntervals,
+  type GapBreakThreshold
 } from '@/app/monitor/utils/gapIntervals';
 import { resolveRocketmqCollectionUpAxis } from '@/app/monitor/utils/rocketmqCollectionUpAxis';
 import {
@@ -89,6 +90,8 @@ interface LineChartProps {
   xAxisDomain?: [number, number];
   /** 告警详情操作竖线。不传时不画，其它调用方行为不变。 */
   operationMarkers?: Array<{ time: number; label: string }>;
+  /** 告警详情断档门槛。不传时仍按中位点距 2 倍判断。 */
+  gapBreakThreshold?: GapBreakThreshold;
   /** 默认 samples：仪表盘/阈值告警的采样中点空窗。plot：无数据告警贴边铺满。 */
   gapFit?: 'samples' | 'plot';
   /** null 全部亮着，空数组全部变淡，有值时只亮这些序列。 */
@@ -219,6 +222,7 @@ const LineChart: React.FC<LineChartProps> = memo(
     leftAxisWidthOverride,
     xAxisDomain,
     operationMarkers = [],
+    gapBreakThreshold,
     gapFit = 'samples',
     emphasizedKeys = null,
     onEmphasizedKeyChange,
@@ -287,13 +291,13 @@ const LineChart: React.FC<LineChartProps> = memo(
     );
 
     const renderedGapIntervals = useMemo(
-      () => getRenderedGapIntervals(data, data[0]?.gapIntervals || [], xAxisDomain),
-      [data, xAxisDomain]
+      () => getRenderedGapIntervals(data, data[0]?.gapIntervals || [], xAxisDomain, gapBreakThreshold),
+      [data, xAxisDomain, gapBreakThreshold]
     );
 
     const chartDataWithGapBreaks = useMemo(
-      () => getChartDataWithGapBreaks(data, data[0]?.gapIntervals || [], xAxisDomain),
-      [data, xAxisDomain]
+      () => getChartDataWithGapBreaks(data, data[0]?.gapIntervals || [], xAxisDomain, gapBreakThreshold),
+      [data, xAxisDomain, gapBreakThreshold]
     );
 
     const yAxisTickCount = useMemo(() => {
@@ -420,6 +424,33 @@ const LineChart: React.FC<LineChartProps> = memo(
       const charWidth = hasWideChars ? 12 : 8;
       return Math.min(Math.max(maxLabelLength * charWidth + 12, 36), 80);
     }, [leftAxisWidthOverride, niceYAxis.ticks, unit]);
+
+    const operationMarkerRows = useMemo(() => {
+      const rows = new Map<string, number>();
+      if (!operationMarkers.length) {
+        return rows;
+      }
+      const plotWidth = Math.max((containerWidth || 400) - leftAxisWidth, 1);
+      const span = maxTime - minTime || 1;
+      const placed: Array<{ left: number; right: number; row: number }> = [];
+      [...operationMarkers]
+        .sort((left, right) => left.time - right.time)
+        .forEach((marker) => {
+          const x = ((marker.time - minTime) / span) * plotWidth;
+          const width = Math.max(24, marker.label.length * 12);
+          let row = 0;
+          while (
+            placed.some(
+              (item) => item.row === row && x < item.right && x + width > item.left
+            )
+          ) {
+            row += 1;
+          }
+          placed.push({ left: x, right: x + width, row });
+          rows.set(`${marker.time}-${marker.label}`, row);
+        });
+      return rows;
+    }, [containerWidth, leftAxisWidth, maxTime, minTime, operationMarkers]);
 
     // 计算阈值标签信息（包含格式化文本和偏移量）
     const thresholdLabelInfo = useMemo(() => {
@@ -690,30 +721,34 @@ const LineChart: React.FC<LineChartProps> = memo(
                     ifOverflow="hidden"
                   />
                 ))}
-                {operationMarkers.map((marker) => (
-                  <ReferenceLine
-                    key={`operation-${marker.time}-${marker.label}`}
-                    x={marker.time}
-                    yAxisId="left"
-                    stroke="var(--color-text-3)"
-                    strokeDasharray="4 3"
-                    ifOverflow="visible"
-                    label={({ viewBox }) => {
-                      const vb = viewBox as { x?: number; y?: number };
-                      return (
-                        <text
-                          data-operation-marker={String(marker.time)}
-                          x={(vb.x ?? 0) + 4}
-                          y={(vb.y ?? 0) + 12}
-                          fill="var(--color-text-2)"
-                          fontSize={12}
-                        >
-                          {marker.label}
-                        </text>
-                      );
-                    }}
-                  />
-                ))}
+                {operationMarkers.map((marker) => {
+                  const row = operationMarkerRows.get(`${marker.time}-${marker.label}`) || 0;
+                  return (
+                    <ReferenceLine
+                      key={`operation-${marker.time}-${marker.label}`}
+                      x={marker.time}
+                      yAxisId="left"
+                      stroke="var(--color-text-3)"
+                      strokeDasharray="4 3"
+                      ifOverflow="visible"
+                      label={({ viewBox }) => {
+                        const vb = viewBox as { x?: number; y?: number };
+                        return (
+                          <text
+                            data-operation-marker={String(marker.time)}
+                            data-operation-marker-row={String(row)}
+                            x={(vb.x ?? 0) + 4}
+                            y={(vb.y ?? 0) + 12 + row * 14}
+                            fill="var(--color-text-2)"
+                            fontSize={12}
+                          >
+                            {marker.label}
+                          </text>
+                        );
+                      }}
+                    />
+                  );
+                })}
                 <Tooltip
                   offset={-1}
                   filterNull={gapFit !== 'plot'}

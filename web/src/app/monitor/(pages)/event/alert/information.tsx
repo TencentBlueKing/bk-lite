@@ -1,5 +1,5 @@
 'use client';
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { Button, Descriptions, Tabs, Tag, Tooltip } from 'antd';
 import { TableDataItem, Organization } from '@/app/monitor/types';
 import { useTranslation } from '@/utils/i18n';
@@ -19,6 +19,7 @@ import { buildMonitorStrategyDetailUrl } from '@/app/monitor/utils/policyRouteUt
 import { buildAlertDimensionDisplayItems } from './alertDimensionUtils';
 import {
   alertConditionTabLabel,
+  buildAlertGapIntervalThreshold,
   buildAlertPolicyNameUrl,
   formatAlertChartHeading,
   formatAlertDetailOverlayValue,
@@ -62,6 +63,14 @@ const Information: React.FC<InformationProps> = ({
   const authList = useRef(commonContext?.authOrganizations || []);
   const organizationList: Organization[] = authList.current;
   const objects = objectsProp ?? [];
+  const gapBreakThreshold = useMemo(() => {
+    if (formData.alert_type === 'no_data') {
+      return undefined;
+    }
+    return buildAlertGapIntervalThreshold(
+      formData.start_event_time || formData.created_at
+    );
+  }, [formData.alert_type, formData.created_at, formData.start_event_time]);
   const dimensionItems = buildAlertDimensionDisplayItems(
     formData.metric?.dimensions,
     formData.dimensions
@@ -387,6 +396,7 @@ const Information: React.FC<InformationProps> = ({
                           operationMarkers={
                             operationMarkers?.length ? operationMarkers : undefined
                           }
+                          gapBreakThreshold={gapBreakThreshold}
                           xAxisDomain={resolveAlertChartXAxisDomain(
                             card.data,
                             null,
@@ -413,6 +423,7 @@ const Information: React.FC<InformationProps> = ({
                 operationMarkers={
                   operationMarkers?.length ? operationMarkers : undefined
                 }
+                gapBreakThreshold={gapBreakThreshold}
                 xAxisDomain={resolveAlertChartXAxisDomain(
                   chartData,
                   chartXAxisDomain,

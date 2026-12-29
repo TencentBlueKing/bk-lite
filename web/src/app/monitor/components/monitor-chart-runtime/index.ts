@@ -51,5 +51,6 @@ export {
   getRenderedGapIntervals,
   attachGapIntervals,
 } from './gap-intervals';
+export type { GapBreakThreshold } from './gap-intervals';
 
 export { APPOINT_METRIC_IDS };

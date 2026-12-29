@@ -12,3 +12,4 @@ export {
   mergeGapIntervalsForDisplay,
   normalizeGapIntervals,
 } from '@/app/monitor/components/monitor-chart-runtime/gap-intervals';
+export type { GapBreakThreshold } from '@/app/monitor/components/monitor-chart-runtime/gap-intervals';

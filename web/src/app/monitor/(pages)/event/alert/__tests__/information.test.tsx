@@ -705,4 +705,82 @@ describe('告警详情信息', () => {
     expect(lineChartProps.at(-1)?.operationMarkers).toBeUndefined();
     expect(lineChartProps.at(-1)?.xAxisDomain).toBeUndefined();
   });
+
+  it('阈值告警的单指标图和多条件图都传入断档门槛，无数据告警不传', () => {
+    const formData = {
+      id: 'alert-gap',
+      status: 'new',
+      alert_type: 'alert',
+      start_event_time: '2026-01-01T00:00:00Z',
+      metric: { display_name: 'CPU' },
+      policy: { notice: false, query_condition: { type: 'metric' }, threshold: [] },
+      permission: ['Detail']
+    } as unknown as TableDataItem;
+
+    const { rerender } = render(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }, { time: 160, value1: 2 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+
+    const firstThreshold = lineChartProps.at(-1)?.gapBreakThreshold;
+    expect(typeof firstThreshold).toBe('function');
+
+    rerender(
+      <Information
+        formData={formData}
+        chartData={[{ time: 100, value1: 1 }, { time: 160, value1: 2 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(lineChartProps.at(-1)?.gapBreakThreshold).toBe(firstThreshold);
+
+    rerender(
+      <Information
+        formData={{
+          ...formData,
+          policy: { notice: false, query_condition: { type: 'multi' } }
+        }}
+        chartData={[]}
+        conditionCharts={[
+          {
+            ref: 'a',
+            label: 'CPU',
+            unit: '',
+            threshold: [],
+            data: [{ time: 100, value1: 1 }, { time: 160, value1: 2 }]
+          }
+        ]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(typeof lineChartProps.at(-1)?.gapBreakThreshold).toBe('function');
+
+    rerender(
+      <Information
+        formData={{
+          ...formData,
+          alert_type: 'no_data'
+        }}
+        chartData={[{ time: 100, value1: 1 }]}
+        objects={[]}
+        userList={[]}
+        onClose={vi.fn()}
+        trapData={{}}
+      />
+    );
+    expect(lineChartProps.at(-1)?.gapBreakThreshold).toBeUndefined();
+  });
 });
+

@@ -90,6 +90,30 @@ export interface AlertOperationMarker {
   label: string;
 }
 
+const ALERT_GAP_FIRST_STAGE_SECONDS = 30 * 60;
+const ALERT_GAP_SECOND_STAGE_SECONDS = 24 * 60 * 60;
+const ALERT_GAP_TEN_MINUTES = 600;
+const ALERT_GAP_ONE_HOUR = 3600;
+
+export const buildAlertGapIntervalThreshold = (startedAt: unknown) => {
+  const start = toEventUnixSeconds(startedAt);
+  if (start == null) {
+    return undefined;
+  }
+  return (_previousTime: number, nextTime: number, medianInterval: number) => {
+    const medianThreshold = medianInterval * 2;
+    const duration = nextTime - start;
+    if (duration < ALERT_GAP_FIRST_STAGE_SECONDS) {
+      return medianThreshold;
+    }
+    const bucket =
+      duration < ALERT_GAP_SECOND_STAGE_SECONDS
+        ? ALERT_GAP_TEN_MINUTES
+        : ALERT_GAP_ONE_HOUR;
+    return Math.max(medianThreshold, bucket * 2);
+  };
+};
+
 export const collectAlertOperationMarkers = (
   events: ReadonlyArray<object> = [],
   actionMap: Record<string, string> = {}

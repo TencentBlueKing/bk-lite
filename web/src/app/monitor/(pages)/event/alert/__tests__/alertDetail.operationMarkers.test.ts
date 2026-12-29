@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  buildAlertGapIntervalThreshold,
   buildAlertSnapshotChartModel,
   collectAlertOperationMarkers,
   expandAlertChartXAxisDomain
@@ -49,6 +50,16 @@ describe('告警曲线操作标记', () => {
     expect(
       expandAlertChartXAxisDomain(model.xAxisDomain, [{ time: closedAt, label: '关闭' }])
     ).toEqual([model.xAxisDomain?.[0], closedAt]);
+  });
+
+  it('告警断档门槛按开始时间和三档规则计算', () => {
+    const startedAt = '2026-01-01T00:00:00Z';
+    const start = Date.parse(startedAt) / 1000;
+    const threshold = buildAlertGapIntervalThreshold(startedAt);
+    expect(threshold).toEqual(expect.any(Function));
+    expect(threshold?.(start + 10 * 60, start + 20 * 60, 60)).toBe(120);
+    expect(threshold?.(start + 40 * 60, start + 50 * 60, 60)).toBe(1200);
+    expect(threshold?.(start + 25 * 3600, start + 26 * 3600, 60)).toBe(7200);
   });
 
   it('没有操作事件时不改横轴', () => {
