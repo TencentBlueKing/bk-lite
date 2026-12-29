@@ -24,6 +24,7 @@ import {
   uniqueRelationshipTargetModelIds,
   visibleRelationshipAssociations,
 } from '../../relationshipMenuData';
+import { resolveAssociationRecordEndpoints } from './associationEndpoints';
 import React, {
   useEffect,
   useMemo,
@@ -135,15 +136,20 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
           if (!cur.inst_list) return pre;
           const allInstIds = cur.inst_list.map((item) => {
             const peerUuid = String(item.inst_uuid || '');
-            const srcInstUuid =
-              cur.src_model_id === modelId ? instUuid : peerUuid;
-            const dstInstUuid =
-              cur.dst_model_id === modelId ? instUuid : peerUuid;
+            const endpoints = resolveAssociationRecordEndpoints(
+              item,
+              {
+                src_model_id: cur.src_model_id != null ? String(cur.src_model_id) : undefined,
+                dst_model_id: cur.dst_model_id != null ? String(cur.dst_model_id) : undefined,
+              },
+              modelId,
+              instUuid,
+            );
             return {
               id: peerUuid,
-              src_inst_uuid: srcInstUuid,
-              dst_inst_uuid: dstInstUuid,
-              model_asst_id: cur.model_asst_id,
+              src_inst_uuid: endpoints.srcInstUuid,
+              dst_inst_uuid: endpoints.dstInstUuid,
+              model_asst_id: String(cur.model_asst_id || ''),
             };
           });
           return [...pre, ...allInstIds];
@@ -358,11 +364,15 @@ const AssoList = forwardRef<AssoListRef, AssoListProps>(
     };
 
     const cancelRelate = async (record: any, item: any) => {
-      const peerUuid = String(record.inst_uuid || '');
-      const srcInstUuid =
-        item.src_model_id === modelId ? instUuid : peerUuid;
-      const dstInstUuid =
-        item.dst_model_id === modelId ? instUuid : peerUuid;
+      const { srcInstUuid, dstInstUuid } = resolveAssociationRecordEndpoints(
+        record,
+        {
+          src_model_id: item.src_model_id != null ? String(item.src_model_id) : undefined,
+          dst_model_id: item.dst_model_id != null ? String(item.dst_model_id) : undefined,
+        },
+        modelId,
+        instUuid,
+      );
       confirm({
         title: t('disassociationTitle'),
         content: t('common.disassociationContent'),

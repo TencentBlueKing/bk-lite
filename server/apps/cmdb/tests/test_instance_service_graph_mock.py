@@ -104,8 +104,9 @@ def test_instance_association(fake_graph, monkeypatch):
     monkeypatch.setattr(InstanceManage, "query_entity_by_id", lambda inst_id: {"_id": inst_id, "inst_uuid": inst_uuid})
     fake_graph("apps.cmdb.services.instance", query_edge=[{"_id": 1, "model_asst_id": "a"}])
     out = InstanceManage.instance_association("host", 1)
-    # src + dst 各一条
-    assert len(out) == 2
+    # 同一条边会同时命中出边和入边查询，按 _id 去重后只保留一条
+    assert len(out) == 1
+    assert out[0]["_id"] == 1
 
 
 @pytest.mark.django_db

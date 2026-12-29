@@ -36,6 +36,11 @@ import PermissionWrapper from '@/components/permission';
 import { RACK_ROOM_ASSET_PERMISSION_PATH } from './rackRoomEdit';
 import useAssetDataStore from '@/app/cmdb/store/useAssetDataStore';
 import { sortAssociationPickerOptions } from '../../associationPicker';
+import {
+  excludeCurrentInstanceFromPicker,
+  resolveAssociationEndpoints,
+  resolveAssociationRecordEndpoints,
+} from './associationEndpoints';
 
 const { confirm } = Modal;
 
@@ -179,16 +184,23 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
               if (needFetchAssoInstIds) {
                 const assoIds = res[1].reduce(
                   (pre: RelationListInstItem[], cur: CrentialsAssoInstItem) => {
-                    const allInstIds = cur.inst_list.map((item) => ({
-                      id: String(item.inst_uuid || ''),
-                      src_inst_uuid: String(
-                        cur.src_model_id === model_id ? instUuid : item.inst_uuid || ''
-                      ),
-                      dst_inst_uuid: String(
-                        cur.dst_model_id === model_id ? instUuid : item.inst_uuid || ''
-                      ),
-                      model_asst_id: String(cur.model_asst_id || ''),
-                    }));
+                    const allInstIds = cur.inst_list.map((item) => {
+                      const endpoints = resolveAssociationRecordEndpoints(
+                        item,
+                        {
+                          src_model_id: cur.src_model_id != null ? String(cur.src_model_id) : undefined,
+                          dst_model_id: cur.dst_model_id != null ? String(cur.dst_model_id) : undefined,
+                        },
+                        model_id,
+                        String(instUuid),
+                      );
+                      return {
+                        id: String(item.inst_uuid || ''),
+                        src_inst_uuid: endpoints.srcInstUuid,
+                        dst_inst_uuid: endpoints.dstInstUuid,
+                        model_asst_id: String(cur.model_asst_id || ''),
+                      };
+                    });
                     pre = [...pre, ...allInstIds];
                     return pre;
                   },
@@ -251,13 +263,20 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
         cancelRelate(peerUuid);
         return;
       }
+      if (peerUuid && peerUuid === instUuid) {
+        message.error(t('common.operationFailed'));
+        return;
+      }
       setTableLoading(true);
       try {
         const target = relationList.find((item) => item._id === assoModelId);
-        const srcInstUuid =
-          target?.src_model_id === modelId ? instUuid : peerUuid;
-        const dstInstUuid =
-          target?.dst_model_id === modelId ? instUuid : peerUuid;
+        const { srcInstUuid, dstInstUuid } = resolveAssociationEndpoints({
+          srcModelId: target?.src_model_id ? String(target.src_model_id) : undefined,
+          dstModelId: target?.dst_model_id ? String(target.dst_model_id) : undefined,
+          currentModelId: modelId,
+          currentUuid: instUuid,
+          peerUuid,
+        });
         const params = {
           model_asst_id: String(target?.model_asst_id || ''),
           src_model_id: target?.src_model_id ? String(target.src_model_id) : undefined,
@@ -408,7 +427,12 @@ const SelectInstance = forwardRef<RelationInstanceRef, SelectInstanceProps>(
             <Spin spinning={loading}>
               <CustomTable
                 size="middle"
-                dataSource={tableData}
+                dataSource={excludeCurrentInstanceFromPicker(
+                  tableData,
+                  instUuid,
+                  relationList.find((item) => item._id === assoModelId)?.src_model_id as string | undefined,
+                  relationList.find((item) => item._id === assoModelId)?.dst_model_id as string | undefined,
+                )}
                 columns={columns}
                 pagination={pagination}
                 loading={tableLoading}
