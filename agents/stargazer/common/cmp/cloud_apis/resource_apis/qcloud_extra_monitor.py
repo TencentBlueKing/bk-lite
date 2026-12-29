@@ -569,6 +569,7 @@ def _match_backend(backends, dimensions):
             if location_id and backend["location_id"] != location_id:
                 continue
             return backend
+        return None
     return matches[0]
 
 
