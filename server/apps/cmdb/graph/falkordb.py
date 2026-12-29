@@ -1753,6 +1753,68 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         if asst_name not in (None, ""):
             child_node["asst_name"] = asst_name
 
+    def _org_permission_clause(self, format_permission_dict, param_collector):
+        permission_filters = []
+        for organization_id, query_list in (format_permission_dict or {}).items():
+            organization_query = [{"field": "organization", "type": "list[]", "value": [organization_id]}]
+            if self.ENABLE_PARAMETERIZATION:
+                base_permission_str, _ = self.format_search_params(
+                    organization_query,
+                    param_type="AND",
+                    param_collector=param_collector,
+                )
+                org_permission_str, _ = self.format_search_params(query_list, param_type="OR", param_collector=param_collector)
+            else:
+                base_permission_str, _ = self.format_search_params(organization_query, param_type="AND")
+                org_permission_str, _ = self.format_search_params(query_list, param_type="OR")
+
+            if base_permission_str and org_permission_str:
+                permission_filters.append(f"({base_permission_str} AND {org_permission_str})")
+            elif base_permission_str:
+                permission_filters.append(base_permission_str)
+
+        if not permission_filters:
+            return ""
+        if len(permission_filters) == 1:
+            return permission_filters[0]
+        return f"({' OR '.join(permission_filters)})"
+
+    def _model_permission_clause(self, format_permission_by_model, fallback_format_permission_dict, param_collector):
+        clauses = []
+        known_model_ids = [str(model_id) for model_id in (format_permission_by_model or {})]
+        for model_id, format_permission_dict in (format_permission_by_model or {}).items():
+            model_params = [{"field": "model_id", "type": "str=", "value": str(model_id)}]
+            if self.ENABLE_PARAMETERIZATION:
+                model_str, _ = self.format_search_params(model_params, param_collector=param_collector)
+            else:
+                model_str, _ = self.format_search_params(model_params)
+            org_str = self._org_permission_clause(format_permission_dict, param_collector)
+            clauses.append(f"({model_str} AND {org_str})" if org_str else model_str)
+
+        if fallback_format_permission_dict is not None:
+            org_str = self._org_permission_clause(fallback_format_permission_dict, param_collector)
+            missing_str = ""
+            if known_model_ids:
+                in_params = [{"field": "model_id", "type": "str[]", "value": known_model_ids}]
+                if self.ENABLE_PARAMETERIZATION:
+                    in_str, _ = self.format_search_params(in_params, param_collector=param_collector)
+                else:
+                    in_str, _ = self.format_search_params(in_params)
+                if in_str:
+                    missing_str = f"(NOT {in_str})"
+            if missing_str and org_str:
+                clauses.append(f"({missing_str} AND {org_str})")
+            elif org_str:
+                clauses.append(org_str)
+            elif missing_str:
+                clauses.append(missing_str)
+
+        if not clauses:
+            return ""
+        if len(clauses) == 1:
+            return clauses[0]
+        return f"({' OR '.join(clauses)})"
+
     def entity_count(
         self,
         label: str,
@@ -1761,6 +1823,8 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         format_permission_dict: dict = None,
         condition_params: list = None,
         condition_logic: str = "AND",
+        format_permission_by_model: dict = None,
+        fallback_format_permission_dict: dict = None,
     ):
         """
         按指定字段分组统计实体数量（参数化版本）
@@ -1799,43 +1863,23 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
             param_collector=param_collector,
         )
 
-        # 构建权限参数 这里的参数是在基础参数基础上做AND 查询的 每个for的数据之间的关系是OR的关系
-        permission_filters = []
-        for organization_id, query_list in format_permission_dict.items():
-            organization_query = [{"field": "organization", "type": "list[]", "value": [organization_id]}]
+        permission_clause = ""
+        if format_permission_by_model is not None:
+            permission_clause = self._model_permission_clause(
+                format_permission_by_model,
+                fallback_format_permission_dict,
+                param_collector,
+            )
+        else:
+            permission_clause = self._org_permission_clause(format_permission_dict, param_collector)
 
-            if self.ENABLE_PARAMETERIZATION:
-                base_permission_str, base_params = self.format_search_params(
-                    organization_query,
-                    param_type="AND",
-                    param_collector=param_collector,
-                )
-                org_permission_str, org_params = self.format_search_params(query_list, param_type="OR", param_collector=param_collector)
-            else:
-                base_permission_str, _ = self.format_search_params(organization_query, param_type="AND")
-                org_permission_str, _ = self.format_search_params(query_list, param_type="OR")
-
-            if base_permission_str and org_permission_str:
-                # org_permission_str 已经有括号，只需要外层括号保证 AND 优先级
-                combined_filter = f"({base_permission_str} AND {org_permission_str})"
-                permission_filters.append(combined_filter)
-            elif base_permission_str:
-                # 只有组织条件，直接使用（format_search_params 返回的已有括号）
-                permission_filters.append(base_permission_str)
-
-        # 组合最终查询条件：基础参数 AND (权限条件1 OR 权限条件2 OR ...)
         final_conditions = []
         if base_params_str:
             final_conditions.append(base_params_str)
         if condition_str:
             final_conditions.append(condition_str)
-        if permission_filters:
-            # 多个组织的权限条件用 OR 连接
-            if len(permission_filters) == 1:
-                final_conditions.append(permission_filters[0])
-            else:
-                permission_str = " OR ".join(permission_filters)
-                final_conditions.append(f"({permission_str})")
+        if permission_clause:
+            final_conditions.append(permission_clause)
 
         filter_str = " AND ".join(final_conditions) if final_conditions else ""
         if filter_str:

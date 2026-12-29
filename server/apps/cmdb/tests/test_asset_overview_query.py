@@ -13,6 +13,7 @@ from apps.cmdb.services.asset_overview_query import (
     resolve_supplement_tag,
     select_model_endpoint_associations,
 )
+from apps.cmdb.utils.permission_util import InstanceCountPermission
 
 MODELS = [
     {"model_id": "host", "model_name": "主机"},
@@ -316,7 +317,7 @@ def test_cloud_region_options_use_region_id(node_mgmt):
         {"model_id": "host", "classification_id": "host_mgmt"},
     ],
 )
-@patch.object(nats, "_build_nats_permission_map", return_value={1: {"inst_names": []}})
+@patch.object(nats, "_build_nats_instance_count_permission", return_value=InstanceCountPermission(permissions_map={1: {"inst_names": []}}))
 @patch.object(nats, "_build_nats_model_permission_map", return_value={1: {"inst_names": []}})
 def test_classification_counts_keep_requested_order(model_perm, inst_perm, models, classifications, counts):
     del model_perm, inst_perm, models, classifications, counts

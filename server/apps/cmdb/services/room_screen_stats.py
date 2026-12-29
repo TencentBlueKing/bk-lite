@@ -82,7 +82,7 @@ def _room_error_from_locator(server_room_id, parse_locator):
     return None, locator
 
 
-def resolve_target_room(*, server_room_id, permission_map, user, user_info, parse_locator):
+def resolve_target_room(*, server_room_id, permission_map, user, user_info, parse_locator, permission_by_model=None, fallback_permissions_map=None):
     """显式机房不可见时失败。空 id 不替用户选机房。"""
     if permission_map is None:
         return _error("无权限查看当前机房", code=403), None
@@ -103,7 +103,17 @@ def resolve_target_room(*, server_room_id, permission_map, user, user_info, pars
         return _error("server_room_id 必须指向 server_room 实例"), None
     if not optional_inst_uuid(room.get("inst_uuid")):
         return _error("机房实例缺少合法 inst_uuid", code=409), None
-    if not InstanceManage._has_topology_view_permission(room, permission_map, user=user):
+    room_map = permission_map
+    if permission_by_model is not None:
+        from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+
+        room_map = CmdbRulesFormatUtil.permission_map_for_instance(
+            room,
+            permission_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+    if not InstanceManage._has_topology_view_permission(room, room_map, user=user):
         return _error("无权限查看当前机房", code=403), None
     return None, room
 
@@ -171,6 +181,8 @@ def room_device_type_distribution(
     user=None,
     language: str = "zh-Hans",
     parse_locator=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
 ) -> dict:
     """机柜内可见设备按模型显示名计数，数量降序。"""
     error, scope = _room_scope(
@@ -179,6 +191,8 @@ def room_device_type_distribution(
         permission_map=permission_map,
         user=user,
         parse_locator=parse_locator,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
     )
     if error:
         return error
@@ -200,6 +214,8 @@ def room_rack_capacity(
     permission_map=None,
     user=None,
     parse_locator=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
 ) -> dict:
     view_name = str(view or "summary").strip() or "summary"
     if view_name not in _CAPACITY_VIEWS:
@@ -210,6 +226,8 @@ def room_rack_capacity(
         permission_map=permission_map,
         user=user,
         parse_locator=parse_locator,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
     )
     if error:
         return error
@@ -241,6 +259,8 @@ def room_active_alarms(
     language: str = "zh-Hans",
     parse_locator=None,
     monitor_client_factory=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
 ) -> dict:
     if permission_map is None:
         return _error("无权限查看当前机房", code=403)
@@ -253,6 +273,8 @@ def room_active_alarms(
         permission_map=permission_map,
         user=user,
         parse_locator=parse_locator,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
     )
     if error:
         return error
@@ -283,17 +305,25 @@ def room_active_alarms(
     return _ok(_alarm_device_list(placed, summaries, language=lang, limit=_parse_limit(limit, default=20)))
 
 
-def _room_scope(*, server_room_id, user_info, permission_map, user, parse_locator):
+def _room_scope(*, server_room_id, user_info, permission_map, user, parse_locator, permission_by_model=None, fallback_permissions_map=None):
     error, room = resolve_target_room(
         server_room_id=server_room_id,
         permission_map=permission_map,
         user=user,
         user_info=user_info,
         parse_locator=parse_locator,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
     )
     if error:
         return error, None
-    scope = resolve_room_rack_devices(room.get("inst_uuid"), permission_map=permission_map, user=user)
+    scope = resolve_room_rack_devices(
+        room.get("inst_uuid"),
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     return None, scope
 
 
