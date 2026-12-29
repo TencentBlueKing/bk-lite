@@ -173,7 +173,9 @@ def load_current_decisions(binding_ids) -> dict[tuple[int, int], HostPatchDecisi
         else:
             stale_ids.append(decision.id)
     if stale_ids:
+        stale_binding_ids = list(HostPatchDecision.objects.filter(id__in=stale_ids).values_list("binding_id", flat=True).distinct())
         HostPatchDecision.objects.filter(id__in=stale_ids).delete()
+        _recompute_bindings(stale_binding_ids)
     return current
 
 
@@ -399,13 +401,22 @@ def confirm_patch_decision(request, baseline, *, binding_id: int, requirement_id
     }
 
 
+def _recompute_bindings(binding_ids) -> None:
+    for binding in HostBaselineBinding.objects.filter(id__in=list(binding_ids)):
+        apply_binding_decision_overlay(binding)
+
+
 def invalidate_decisions_for_patch(patch_id: int) -> None:
+    binding_ids = list(HostPatchDecision.objects.filter(patch_id=patch_id).values_list("binding_id", flat=True).distinct())
     HostPatchDecision.objects.filter(patch_id=patch_id).delete()
+    _recompute_bindings(binding_ids)
 
 
 def invalidate_decisions_for_bindings(binding_ids) -> None:
     if binding_ids:
-        HostPatchDecision.objects.filter(binding_id__in=list(binding_ids)).delete()
+        binding_ids = list(binding_ids)
+        HostPatchDecision.objects.filter(binding_id__in=binding_ids).delete()
+        _recompute_bindings(binding_ids)
 
 
 def remediable_unknown_pairs(bindings, patch_ids) -> set[tuple[int, int]]:
