@@ -103,6 +103,7 @@ def test_sidecar_scripts_and_linux_file_distribution_forward_key_passphrase(team
     _assert_no_secrets(result)
 
     with patch("apps.job_mgmt.services.file_distribution_runner.Executor") as executor:
+        executor.return_value.execute_ssh.return_value = {"success": True, "result": "success"}
         executor.return_value.download_to_remote.return_value = {"success": True, "result": "Warning: remote host key added"}
         response = FileDistributionRunner(execution.id).download_to_manual_target({"name": "file"}, target.id, "/tmp", 30, True, execution=execution)
     assert response == {"success": True}
@@ -243,6 +244,7 @@ def test_executor_exception_cannot_echo_login_material_to_job_or_logs(team, capl
         sidecar.return_value.execute_ssh_stream.side_effect = error
         ansible.return_value.adhoc.side_effect = error
         playbook.return_value.playbook.side_effect = error
+        file_ssh.return_value.execute_ssh.return_value = {"success": True, "result": "success"}
         file_ssh.return_value.download_to_remote.side_effect = error
         file_winrm.return_value.playbook.side_effect = error
 

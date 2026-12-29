@@ -55,6 +55,13 @@ Django 连接按线程隔离。线程池里的工作线程查库后没有在本�
 
 现有用例改一处：`test_windows_ansible_async_distribution.py` 的 `test_file_order_partial_failure_and_mixed_targets` 用 `_InlinePool` 把线程池换成在主线程同步执行，又运行在测试事务里，清理会关掉测试自己的连接。在该用例里把 `run_in_pool_thread` 替换为直接调用。
 
+手工 SCP 前建目录之后，下列用例没有替换 `prepare_manual_directory` 或 `execute_ssh`，会打到真实执行器。本次一并补上替换，使这些用例重新只覆盖原来的下载/凭据契约：
+
+- `test_file_distribution_manual_target.py`：`test_linux_password_routes_remote`、`test_ansible_driver_uses_ansible_node`、`test_windows_non_ansible_builds_winrm_creds`
+- `test_windows_ansible_async_distribution.py`：`test_file_order_partial_failure_and_mixed_targets`
+- `test_vault_runner_service.py`：`test_sidecar_scripts_and_linux_file_distribution_forward_key_passphrase`、`test_executor_exception_cannot_echo_login_material_to_job_or_logs[linux_file]`
+- `test_scheduled_task_runner_team_boundary_service.py`：`test_file_runner_keeps_same_team_scheduled_execution_compatible`
+
 ## 验证结果
 
 环境：一次性 PostgreSQL 15（`make test-db-up`，`max_connections=100`），基于上游 `master` `54b7b4f932`。
@@ -66,7 +73,6 @@ Django 连接按线程隔离。线程池里的工作线程查库后没有在本�
 
 ## 未解决范围
 
-- `test_file_order_partial_failure_and_mixed_targets` 在 `master` 上已经失败：`bf6b8cb7c4` 给手动目标加了先建目录的步骤，该用例没有替换这一步，会发出真实的执行器请求。本次只加它在新清理下所需的那一行，没有修它原有的失败。把建目录步骤临时替换后，带这一行时通过，不带这一行时报 `the connection is closed`。
-- 全量对比中那 44 项已有失败与本改动无关，未逐项排查。
+- 全量对比中那 44 项已有失败里，Playbook 快照等与手工建目录无关的失败仍未逐项排查。
 - 没有用部署环境跑一次真实批量脚本作业，验证停在真实执行器函数加 PostgreSQL 这一层。
 - 现网连接数打满是否只由这三处造成，没有现网 `pg_stat_activity` 佐证。

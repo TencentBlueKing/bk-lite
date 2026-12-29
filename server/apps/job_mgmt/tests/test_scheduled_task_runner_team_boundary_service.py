@@ -203,6 +203,7 @@ def test_file_runner_keeps_same_team_scheduled_execution_compatible():
     )
 
     with patch("apps.job_mgmt.services.file_distribution_runner.Executor") as executor:
+        executor.return_value.execute_ssh.return_value = {"success": True, "result": "success"}
         executor.return_value.download_to_remote.return_value = {"success": True}
         FileDistributionRunner(execution.id).run()
 
