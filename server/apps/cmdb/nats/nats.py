@@ -325,24 +325,26 @@ def _authorized_collect_instance_keys(task_keys, permissions_map, creator="", co
     matched_keys = set()
     with GraphClient() as ag:
         for params in query_batches:
-            query_kwargs = {"format_permission_dict": format_permission_dict or {}}
             if permission_by_model is not None:
-                query_kwargs = {}
+                query_kwargs = {
+                    "format_permission_dict": {},
+                    "format_permission_by_model": {
+                        str(model_id): InstanceManage._build_format_permission_dict(model_map or {}, creator)
+                        for model_id, model_map in permission_by_model.items()
+                    },
+                    "fallback_format_permission_dict": InstanceManage._build_format_permission_dict(
+                        fallback_permissions_map if fallback_permissions_map is not None else permissions_map,
+                        creator,
+                    ),
+                }
+            else:
+                query_kwargs = {"format_permission_dict": format_permission_dict or {}}
             entities, _ = ag.query_entity(
                 INSTANCE,
                 params,
                 **query_kwargs,
             )
             for entity in entities or []:
-                if permission_by_model is not None:
-                    row_map = CmdbRulesFormatUtil.permission_map_for_instance(
-                        entity,
-                        permissions_map,
-                        permission_by_model=permission_by_model,
-                        fallback_permissions_map=fallback_permissions_map,
-                    )
-                    if not InstanceManage._has_topology_view_permission(entity, row_map, user=SimpleNamespace(username=creator) if creator else None):
-                        continue
                 aliases = _collect_instance_alias_keys(entity)
                 if not aliases or not any(alias in task_keys for alias in aliases):
                     continue
@@ -1655,8 +1657,20 @@ def _format_room3d_device(device):
     }
 
 
-def _get_room3d_rack_device_summary(rack_id, permission_map=None, user=None):
-    rack_layout = rack_room.get_rack_layout(rack_id, permission_map=permission_map, user=user)
+def _get_room3d_rack_device_summary(
+    rack_id,
+    permission_map=None,
+    user=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
+):
+    rack_layout = rack_room.get_rack_layout(
+        rack_id,
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     placed_devices = rack_layout.get("placed") or []
     unplaced_devices = rack_layout.get("unplaced") or []
     formatted_placed = [formatted for device in placed_devices if (formatted := _format_room3d_device(device)) is not None]
@@ -1741,17 +1755,34 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
     if not room_uuid_locator or room_uuid_locator[0] != "uuid":
         return _room3d_error("机房实例缺少合法 inst_uuid", code=409)
 
-    permission_map = _build_nats_permission_map(user_info)
-    if permission_map is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if count_permission is None:
         return _room3d_error("无权限查看当前机房", code=403)
 
     user_context = user_info or {}
     user = _normalize_permission_user(user_context.get("user"), domain=user_context.get("domain"))
-    if not InstanceManage._has_topology_view_permission(room, permission_map, user=user):
+    permission_map = count_permission.permissions_map
+    permission_by_model = count_permission.permission_by_model
+    fallback_permissions_map = count_permission.fallback_permissions_map
+    room_map = permission_map
+    if permission_by_model is not None:
+        room_map = CmdbRulesFormatUtil.permission_map_for_instance(
+            room,
+            permission_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+    if not InstanceManage._has_topology_view_permission(room, room_map, user=user):
         return _room3d_error("无权限查看当前机房", code=403)
 
     room_id = int(room["_id"])
-    layout = rack_room.get_room_layout(room_id, permission_map=permission_map, user=user)
+    layout = rack_room.get_room_layout(
+        room_id,
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     visible_layout_racks = (layout.get("racks") or []) + (layout.get("unplaced") or [])
     candidate_racks = []
     invalid_location_racks = []
@@ -1780,6 +1811,8 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
             rack_uuids,
             permission_map=permission_map,
             user=user,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
         )
     else:
         device_summaries = {}
@@ -1788,7 +1821,13 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
         for rack_uuid in rack_uuids:
             rack_id = rack_id_by_uuid.get(rack_uuid)
             if rack_id is not None:
-                device_summaries[rack_uuid] = _get_room3d_rack_device_summary(rack_id, permission_map=permission_map, user=user)
+                device_summaries[rack_uuid] = _get_room3d_rack_device_summary(
+                    rack_id,
+                    permission_map=permission_map,
+                    user=user,
+                    permission_by_model=permission_by_model,
+                    fallback_permissions_map=fallback_permissions_map,
+                )
 
     rack_type_name_map = _get_room3d_rack_type_name_map()
     rack_state_name_map = _get_room3d_rack_state_name_map()
@@ -1936,7 +1975,20 @@ def get_room_list(user_info=None, **kwargs):
     不做 _id→id / inst_name→name 等重命名。复用 ``InstanceManage.instance_list``
     的现成权限过滤自动按当前用户可见范围过滤。
     """
-    permission_map = _build_nats_permission_map(user_info) or {}
+    count_permission = _build_nats_instance_count_permission(user_info)
+    permission_map = {}
+    if count_permission is not None:
+        permission_map = count_permission.permissions_map or {}
+        if count_permission.permission_by_model is not None:
+            permission_map = (
+                CmdbRulesFormatUtil.permission_map_for_instance(
+                    {"model_id": "server_room"},
+                    count_permission.permissions_map,
+                    permission_by_model=count_permission.permission_by_model,
+                    fallback_permissions_map=count_permission.fallback_permissions_map,
+                )
+                or {}
+            )
     # 与 list_monitored_hosts 等选项源一致：data 是行列表。
     # 裸 {"items": ...} 没有 result，datasource_view._normalize_downstream_result 会判非标准。
     items = [item for item in rack_room.list_server_rooms(permission_map=permission_map, user_info=user_info) if item.get("inst_uuid")]

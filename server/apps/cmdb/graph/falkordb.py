@@ -647,6 +647,8 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
         condition_params: list = None,
         condition_logic: str = "AND",
         order_clause: str | None = None,
+        format_permission_by_model: dict = None,
+        fallback_format_permission_dict: dict = None,
     ):
         """
         查询实体（参数化版本）
@@ -679,49 +681,58 @@ class FalkorDBClient(GraphWriteMixin, GraphTopologyMixin):
 
         # 构建权限参数（参数化，使用同一个收集器）
         permission_filters = []
-        for organization_id, query_list in format_permission_dict.items():
-            # 组织查询参数化
-            organization_query = [
-                {
-                    "field": organization_field,
-                    "type": "list[]",
-                    "value": [organization_id],
-                }
-            ]
-            org_base_permission_str, _ = self.format_search_params(
-                organization_query,
-                param_type="AND",
-                param_collector=param_collector,
-                case_sensitive=case_sensitive,
+        if format_permission_by_model is not None:
+            permission_clause = self._model_permission_clause(
+                format_permission_by_model,
+                fallback_format_permission_dict,
+                param_collector,
             )
+            if permission_clause:
+                permission_filters.append(permission_clause)
+        else:
+            for organization_id, query_list in format_permission_dict.items():
+                # 组织查询参数化
+                organization_query = [
+                    {
+                        "field": organization_field,
+                        "type": "list[]",
+                        "value": [organization_id],
+                    }
+                ]
+                org_base_permission_str, _ = self.format_search_params(
+                    organization_query,
+                    param_type="AND",
+                    param_collector=param_collector,
+                    case_sensitive=case_sensitive,
+                )
 
-            org_permission_str, _ = self.format_search_params(
-                query_list,
-                param_type="OR",
-                param_collector=param_collector,
-                case_sensitive=case_sensitive,
-            )
+                org_permission_str, _ = self.format_search_params(
+                    query_list,
+                    param_type="OR",
+                    param_collector=param_collector,
+                    case_sensitive=case_sensitive,
+                )
 
-            # 调试日志
-            logger.debug(f"[query_entity] org_id={organization_id}, query_list={query_list}")
-            logger.debug(f"[query_entity] org_base={org_base_permission_str}, org_perm={org_permission_str}")
+                # 调试日志
+                logger.debug(f"[query_entity] org_id={organization_id}, query_list={query_list}")
+                logger.debug(f"[query_entity] org_base={org_base_permission_str}, org_perm={org_permission_str}")
 
-            # 组合组织条件（避免多余括号）
-            org_filters = []
-            if org_base_permission_str:
-                org_filters.append(org_base_permission_str)
-            if org_permission_str:
-                # org_permission_str 已经包含括号(如 (cond1 OR cond2))，直接使用
-                org_filters.append(org_permission_str)
+                # 组合组织条件（避免多余括号）
+                org_filters = []
+                if org_base_permission_str:
+                    org_filters.append(org_base_permission_str)
+                if org_permission_str:
+                    # org_permission_str 已经包含括号(如 (cond1 OR cond2))，直接使用
+                    org_filters.append(org_permission_str)
 
-            if org_filters:
-                # 单个条件不需要额外括号
-                if len(org_filters) == 1:
-                    permission_filters.append(org_filters[0])
-                else:
-                    # 多个条件用 AND 连接时需要括号保证优先级
-                    combined_filter = f"({' AND '.join(org_filters)})"
-                    permission_filters.append(combined_filter)
+                if org_filters:
+                    # 单个条件不需要额外括号
+                    if len(org_filters) == 1:
+                        permission_filters.append(org_filters[0])
+                    else:
+                        # 多个条件用 AND 连接时需要括号保证优先级
+                        combined_filter = f"({' AND '.join(org_filters)})"
+                        permission_filters.append(combined_filter)
 
         # 从统一的收集器获取所有参数
         query_params = param_collector.get_params() if param_collector else {}

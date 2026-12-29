@@ -2,7 +2,7 @@
 
 Status: done
 
-需求来源：CTeam `p398_1311`。上游 master `428b0f42205df282c5c9b6b4447ff0854916ace2`。评审记录 `docs/reviews/cteam-p398_1311.md`。修复前复现见 `docs/validation/cmdb-asset-instance-count-permission-2026-12-28.md`。
+需求来源：CTeam `p398_1311`。上游 master `428b0f42205df282c5c9b6b4447ff0854916ace2`。
 
 普通用户只被授权查看部分实例时，资产列表已经只显示这些实例。左侧模型树、资产总览和相关实例数量统计要显示同一范围里的数量。
 
@@ -101,7 +101,7 @@ NATS 统计补上与 HTTP 计数相同的创建人参数，使数量与列表一
 
 已有先例：`server/apps/cmdb/tests/test_permission_util.py`、`server/apps/cmdb/tests/test_instance_service_pure.py`、`server/apps/cmdb/tests/test_nats_cmdb_dashboard.py`、`web/src/utils/emptyModelTree.ts`。
 
-详细用例见同目录 `test-plan.md`。单元测试在 `server/apps/cmdb/tests/test_instance_count_permission.py`。修复前是 `4 failed, 7 passed`。修复后是 `14 passed`。真实复现和修复后验收见 `docs/validation/cmdb-asset-instance-count-permission-2026-12-28.md`。
+详细用例见同目录 `test-plan.md`。单元测试在 `server/apps/cmdb/tests/test_instance_count_permission.py`。修复前是 `4 failed, 7 passed`。修复后是 `14 passed`。
 
 ## Out of Scope
 
@@ -127,3 +127,5 @@ NATS 统计补上与 HTTP 计数相同的创建人参数，使数量与列表一
 2. 全文检索和通用查询留到后续单。
 
 2026-12-28 已确认修复方案并完成代码与修复后验收。
+
+2026-12-29 评审后补了这些：云区域标签查询和采集覆盖统计把按模型权限放进 FalkorDB 查询；`get_room3d_layout` 和 `get_room_list` 按模型叶子过滤。缺叶子仍按组织全权限，与当前列表一致。Neo4j 已弃用，本单不再改它。

@@ -330,3 +330,28 @@ def test_cmdb_statistics_collect_coverage_counts_dual_key_instance_once(monkeypa
     assert result["data"]["instance_count"] == 2
     assert result["data"]["collected_instance_count"] == 1
     assert result["data"]["collect_coverage_rate"] == 50.0
+
+
+def test_authorized_collect_instance_keys_filters_in_graph_by_model(fake_graph):
+    count_permission = InstanceCountPermission(
+        permissions_map={"1": {"inst_names": []}},
+        permission_by_model={"host": {"1": {"inst_names": ["u1"]}}},
+        fallback_permissions_map={"1": {"inst_names": []}},
+    )
+
+    def query_entity(label, params, format_permission_dict=None, format_permission_by_model=None, fallback_format_permission_dict=None, **kwargs):
+        del kwargs
+        assert label == N.INSTANCE
+        assert format_permission_by_model is not None
+        assert "host" in format_permission_by_model
+        assert fallback_format_permission_dict is not None
+        field = params[0]["field"]
+        if field == "inst_uuid":
+            return ([{"inst_uuid": "u1", "model_id": "host"}], 1)
+        return ([], 0)
+
+    fake_graph("apps.cmdb.nats.nats", query_entity=query_entity)
+
+    keys = N._authorized_collect_instance_keys({"u1"}, {"1": {"inst_names": []}}, count_permission=count_permission)
+
+    assert keys == {"u1"}

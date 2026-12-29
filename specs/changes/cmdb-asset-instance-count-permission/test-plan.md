@@ -4,7 +4,7 @@ Status: done
 
 对应规格：`specs/changes/cmdb-asset-instance-count-permission/spec.md`。
 
-修复前复现和修复后验收见 `docs/validation/cmdb-asset-instance-count-permission-2026-12-28.md`。单元测试见 `server/apps/cmdb/tests/test_instance_count_permission.py`。
+单元测试见 `server/apps/cmdb/tests/test_instance_count_permission.py`。
 
 ## 1. 测什么
 

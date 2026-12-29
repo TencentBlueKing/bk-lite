@@ -127,6 +127,7 @@ class _Graph:
         self.tagged = tagged or []
         self.host_edges = host_edges or []
         self.entity_params = []
+        self.entity_kwargs = []
 
     def __enter__(self):
         return self
@@ -135,8 +136,9 @@ class _Graph:
         return False
 
     def query_entity(self, label, params, **kwargs):
-        del label, kwargs
+        del label
         self.entity_params.append(params)
+        self.entity_kwargs.append(kwargs)
         if any(item.get("field") == "tag" for item in params):
             return self.tagged, len(self.tagged)
         model_id = next(item["value"] for item in params if item["field"] == "model_id")
@@ -227,6 +229,38 @@ def test_empty_hosts_keep_zero_rows_and_do_not_scan_associations():
     ]
     assert any(item.get("field") == "tag" for item in graph.entity_params[1])
     assert len(graph.entity_params) == 2
+
+
+@pytest.mark.unit
+def test_cloud_region_tag_query_filters_in_graph_by_model():
+    graph = _Graph(
+        entities_by_model={"host": []},
+        tagged=[{"inst_uuid": "room-1", "model_id": "room"}],
+    )
+    permission_by_model = {
+        "host": {1: {"inst_names": []}},
+        "room": {1: {"inst_names": ["room-1"]}},
+    }
+    with patch("apps.cmdb.services.asset_overview_query.GraphClient", return_value=graph), patch(
+        "apps.cmdb.services.asset_overview_query.ModelManage.model_association_info_search",
+        return_value={"src_model_id": "mysql", "dst_model_id": "host"},
+    ):
+        query_cloud_region_resource_counts(
+            [7],
+            ["mysql_run_host"],
+            "数据中心",
+            "金融云",
+            instance_permission_map={1: {"inst_names": []}},
+            visible_models=MODELS + [{"model_id": "room", "model_name": "机房"}],
+            permission_by_model=permission_by_model,
+            fallback_permissions_map={1: {"inst_names": []}},
+        )
+
+    tag_index = next(index for index, params in enumerate(graph.entity_params) if any(item.get("field") == "tag" for item in params))
+    tag_kwargs = graph.entity_kwargs[tag_index]
+    assert tag_kwargs.get("format_permission_by_model")
+    assert set(tag_kwargs["format_permission_by_model"]) == {"host", "room"}
+    assert tag_kwargs.get("fallback_format_permission_dict") is not None
 
 
 @pytest.mark.unit

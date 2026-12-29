@@ -62,7 +62,12 @@ class _PermissionGraph:
         return False
 
     def query_entity(self, label=None, params=None, page=None, format_permission_dict=None, **kwargs):
-        rows = self._filter(params or [], format_permission_dict or {})
+        rows = self._filter(
+            params or [],
+            format_permission_dict or {},
+            format_permission_by_model=kwargs.get("format_permission_by_model"),
+            fallback_format_permission_dict=kwargs.get("fallback_format_permission_dict"),
+        )
         if page:
             start = int(page.get("skip") or 0)
             limit = int(page.get("limit") or len(rows))

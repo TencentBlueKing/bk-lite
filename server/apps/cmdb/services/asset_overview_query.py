@@ -240,25 +240,20 @@ def _query_instances(
         return [row for row in rows or [] if isinstance(row, dict)]
 
     if permission_by_model is not None:
-        rows, _ = graph.query_entity(INSTANCE, params, format_permission_dict={})
-        visible = []
-        user = None
-        if creator:
-            from types import SimpleNamespace
-
-            user = SimpleNamespace(username=creator)
-        for row in rows or []:
-            if not isinstance(row, dict):
-                continue
-            instance_map = CmdbRulesFormatUtil.permission_map_for_instance(
-                row,
-                permission_map,
-                permission_by_model=permission_by_model,
-                fallback_permissions_map=fallback_permissions_map,
-            )
-            if InstanceManage._has_topology_view_permission(row, instance_map, user=user):
-                visible.append(row)
-        return visible
+        rows, _ = graph.query_entity(
+            INSTANCE,
+            params,
+            format_permission_dict={},
+            format_permission_by_model={
+                str(item_model_id): InstanceManage._build_format_permission_dict(model_map or {}, creator)
+                for item_model_id, model_map in permission_by_model.items()
+            },
+            fallback_format_permission_dict=InstanceManage._build_format_permission_dict(
+                fallback_permissions_map if fallback_permissions_map is not None else permission_map,
+                creator,
+            ),
+        )
+        return [row for row in rows or [] if isinstance(row, dict)]
 
     rows, _ = graph.query_entity(
         INSTANCE,

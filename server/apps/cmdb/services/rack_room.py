@@ -171,7 +171,34 @@ def _scalar(value):
     return value
 
 
-def _rack_device_instances(rack_id, permission_map=None, user=None, allowed_model_ids=None) -> list:
+def _row_permission_map(inst, permission_map, permission_by_model=None, fallback_permissions_map=None):
+    if permission_by_model is None:
+        return permission_map
+    from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil
+
+    return CmdbRulesFormatUtil.permission_map_for_instance(
+        inst,
+        permission_map,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
+
+
+def _instance_visible(inst, permission_map, user=None, permission_by_model=None, fallback_permissions_map=None) -> bool:
+    row_map = _row_permission_map(inst, permission_map, permission_by_model, fallback_permissions_map)
+    if row_map and not InstanceManage._has_topology_view_permission(inst, row_map, user=user):
+        return False
+    return True
+
+
+def _rack_device_instances(
+    rack_id,
+    permission_map=None,
+    user=None,
+    allowed_model_ids=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
+) -> list:
     """机柜直接 contains 的设备实例（已按权限过滤）。"""
     assocs = InstanceManage.instance_association_instance_list("rack", int(rack_id))
     ids = [item["_id"] for a in assocs if a["src_model_id"] == "rack" for item in a["inst_list"]]
@@ -183,7 +210,7 @@ def _rack_device_instances(rack_id, permission_map=None, user=None, allowed_mode
         inst = inst_map.get(int(i))
         if not inst:
             continue
-        if permission_map and not InstanceManage._has_topology_view_permission(inst, permission_map, user=user):
+        if not _instance_visible(inst, permission_map, user, permission_by_model, fallback_permissions_map):
             continue
         devices.append(inst)
     if allowed_model_ids is None:
@@ -245,7 +272,13 @@ def _rack_device_relations(rack_ids: list[int]) -> tuple[dict[int, list[int]], d
     return relation_map, device_map
 
 
-def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None) -> dict:
+def get_room3d_rack_device_summaries(
+    rack_uuids,
+    permission_map=None,
+    user=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
+) -> dict:
     """批量组装 Room3D 机柜设备摘要，避免按机柜重复查询正视图布局。"""
     normalized_rack_uuids = [value for item in rack_uuids or [] if (value := optional_inst_uuid(item))]
     if not normalized_rack_uuids:
@@ -269,7 +302,7 @@ def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None)
                 continue
             if int(device_id) not in allowed_ids:
                 continue
-            if permission_map and not InstanceManage._has_topology_view_permission(inst, permission_map, user=user):
+            if not _instance_visible(inst, permission_map, user, permission_by_model, fallback_permissions_map):
                 continue
 
             inst_uuid = optional_inst_uuid(inst.get("inst_uuid"))
@@ -298,7 +331,7 @@ def get_room3d_rack_device_summaries(rack_uuids, permission_map=None, user=None)
     return summaries
 
 
-def get_rack_layout(rack_id, permission_map=None, user=None) -> dict:
+def get_rack_layout(rack_id, permission_map=None, user=None, permission_by_model=None, fallback_permissions_map=None) -> dict:
     rack = InstanceManage.query_entity_by_id(int(rack_id)) or {}
     u_count = _safe_int(rack.get("u_count")) or 0
     placeable_models = rack_placeable.list_rack_placeable_models()
@@ -316,7 +349,14 @@ def get_rack_layout(rack_id, permission_map=None, user=None) -> dict:
             "organization": d.get("organization") or [],
             "_creator": d.get("_creator"),
         }
-        for d in _rack_device_instances(rack_id, permission_map, user, allowed_model_ids)
+        for d in _rack_device_instances(
+            rack_id,
+            permission_map,
+            user,
+            allowed_model_ids,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
         if d.get("inst_uuid")
     ]
     layout = build_rack_layout(u_count, devices)
@@ -328,7 +368,13 @@ def get_rack_layout(rack_id, permission_map=None, user=None) -> dict:
     return layout
 
 
-def get_room_layout(server_room_id, permission_map=None, user=None) -> dict:
+def get_room_layout(
+    server_room_id,
+    permission_map=None,
+    user=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
+) -> dict:
     """机柜平面图。设备和权限过滤走批量范围解析，不再按机柜逐个查关联。"""
     from apps.cmdb.services.instance_scope import resolve_room_rack_devices
 
@@ -336,7 +382,13 @@ def get_room_layout(server_room_id, permission_map=None, user=None) -> dict:
     room_uuid = optional_inst_uuid(room.get("inst_uuid"))
     if not room_uuid:
         return build_room_layout([])
-    scope = resolve_room_rack_devices(room_uuid, permission_map=permission_map, user=user)
+    scope = resolve_room_rack_devices(
+        room_uuid,
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     racks = []
     for rack in scope.racks:
         if not rack.get("inst_uuid"):
