@@ -42,6 +42,7 @@ from .tools import SEARCH
 from .types import RunEvent, RunRequest, RunResult, State
 
 SSE_KEEPALIVE_INTERVAL_SECONDS = 15.0
+RUN_FAILURE_CODES = {State.FAILED: "TOOL_FAILED", State.REJECTED: "APPROVAL_REJECTED"}
 
 
 def encode_stream_keepalive(encoder: EventEncoder, phase: str) -> str:
@@ -338,6 +339,10 @@ class _Presentation:
             )
         elif event.type == "done":
             final = strip_phantom_tool_calls(data["text"])
+            if code := RUN_FAILURE_CODES.get(data.get("state")):
+                yield from self._end_text()
+                yield RunErrorEvent(type=EventType.RUN_ERROR, code=code, message=final)
+                return
             if not final.startswith(self.displayed):
                 yield from self._end_text(retract=True)
             yield from self._text(final[len(self.displayed) :])

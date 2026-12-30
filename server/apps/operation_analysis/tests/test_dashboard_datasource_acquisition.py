@@ -1488,10 +1488,12 @@ def test_bound_origin_facts_describe_the_source_without_secrets(actor):
         query_config={"body": {"query": {"match_all": {}}}},
     )
     namespace = NameSpace.objects.create(name="订单空间", namespace="orders", account="reader", password=SECRET, domain="nats.example")
-    nats = _source(name="nats-origin", source_type="nats", rest_api="orders.list")
+    nats = _source(name="nats-origin", desc="按区域汇总的销售额", source_type="nats", rest_api="orders.list")
     nats.namespaces.add(namespace)
     facts = bound_origin_facts([source.id, hidden.id, prometheus.id, rest_source.id, elastic_source.id, nats.id], [TEAM])
 
+    assert [item.pop("name") for item in facts] == [s.name for s in (source, prometheus, rest_source, elastic_source, nats)]
+    assert facts[-1].pop("desc") == nats.desc
     assert facts == [
         {
             "id": source.id,

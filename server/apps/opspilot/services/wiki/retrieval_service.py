@@ -594,7 +594,6 @@ def _qa_basic_llm_request(llm, prompt, *, max_output_tokens):
         skip_ssl_verify=vendor_skips_ssl_verify(llm),
         openai_api_key=llm.openai_api_key,
         model=llm.model_name,
-        temperature=0.2,
         max_output_tokens=derived.output_reserve_tokens,
         user_message=prompt,
         protocol_type=protocol_type,

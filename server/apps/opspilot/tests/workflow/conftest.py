@@ -86,11 +86,17 @@ def bot_workflow(bot, mocker):
 def intent_workflow(bot, mocker):
     """Create a BotWorkFlow using the exported flow_json from production id=4.
 
-    The flow has 5 entry nodes, 1 intent classifier, and 10 intent->agent branches.
+    The flow has 5 entry nodes, 1 intent classifier, and 12 intent->agent branches.
     """
     mocker.patch(
         "apps.opspilot.models.bot_mgmt.ChatApplication.sync_applications_from_workflow",
         return_value=(0, 0, 0),
+    )
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+
+    mocker.patch(
+        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier._intent_request",
+        side_effect=lambda *_: BasicLLMRequest(extra_config={"_isolated_finish_reason": "stop"}),
     )
     data = json.loads((FIXTURE_DIR / "scenarios" / "flow_json_id4.json").read_text(encoding="utf-16"))
     return BotWorkFlow.objects.create(

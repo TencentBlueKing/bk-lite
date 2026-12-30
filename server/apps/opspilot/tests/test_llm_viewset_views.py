@@ -222,7 +222,7 @@ def test_dispatch_error_keeps_stream_contract_and_sanitizes_logs(action, stream,
     params = dispatch.call_args.args[0]
     assert params["wiki_kb_ids"] == [4, 5]
     assert ("browser_use_force_task" in params) == (protocol == "agui")
-    record, = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    (record,) = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
     assert record.msg == "event=skill_execution_failed skill_id=%s protocol=%s failed_stage=execute error_type=%s"
     assert record.args == (7, protocol, "RuntimeError")
     assert record.getMessage() == f"event=skill_execution_failed skill_id=7 protocol={protocol} failed_stage=execute error_type=RuntimeError"
@@ -378,7 +378,7 @@ def test_skill_execution_disables_legacy_suggest_and_rewrite_flags(action_name, 
     assert forwarded_params["enable_suggest"] is False
     assert forwarded_params["enable_query_rewrite"] is False
     assert forwarded_params["show_think"] is False
-    assert forwarded_params["temperature"] == 1.0
+    assert forwarded_params["temperature"] is None
     assert "internal_sampling_temperature" not in forwarded_params
 
 

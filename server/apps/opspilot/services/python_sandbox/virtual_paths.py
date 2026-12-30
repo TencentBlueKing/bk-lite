@@ -1,7 +1,6 @@
 """任务目录和智能体之间只交换虚拟路径。
 
-本机绝对路径留在执行层。读文件、列目录、技能说明和命令输出都用
-`/skills/...` 这种以斜杠开头的路径。
+本机绝对路径留在执行层。挂载目录使用 `/skills/...` 等虚拟路径，普通文件相对任务目录。
 """
 
 from __future__ import annotations
@@ -13,8 +12,12 @@ from pathlib import Path, PurePosixPath
 VIRTUAL_PREFIXES = ("/skills", "/attachments", "/large_tool_results", "/ppt-workspace")
 
 
+def _is_mounted(path: str) -> bool:
+    return any(path == prefix or path.startswith(prefix + "/") for prefix in VIRTUAL_PREFIXES)
+
+
 def to_virtual_path(path: str, workspace: str) -> str:
-    """任务目录内的本机路径换成 / 相对路径。目录外的路径原样返回。"""
+    """任务目录内的本机路径换成工作区可解析的路径。目录外的路径原样返回。"""
     if not isinstance(path, str) or not path or not workspace:
         return path
     text = path.replace("\\", "/")
@@ -26,7 +29,8 @@ def to_virtual_path(path: str, workspace: str) -> str:
     prefix = folded_root + "/"
     if not folded_text.startswith(prefix):
         return path
-    return "/" + text[len(root) + 1 :]
+    virtual = text[len(root) :]
+    return virtual if _is_mounted(virtual) else "." + virtual
 
 
 def _continues_token(text: str, index: int) -> bool:
@@ -101,10 +105,8 @@ def resolve_workspace_path(path: str, root: Path) -> Path:
     if candidate.is_absolute() and (candidate == root or candidate.is_relative_to(root)):
         return candidate
     virtual = text.rstrip("/") or "/"
-    for prefix in VIRTUAL_PREFIXES:
-        if virtual == prefix or virtual.startswith(prefix + "/"):
-            relative = virtual[1:]
-            return root.joinpath(*PurePosixPath(relative).parts)
+    if _is_mounted(virtual):
+        return root.joinpath(*PurePosixPath(virtual[1:]).parts)
     if text.startswith("/"):
         raise ValueError("文件路径必须位于当前任务工作目录")
     target = Path(path)

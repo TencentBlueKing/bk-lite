@@ -64,6 +64,7 @@ class TrendReportStore:
         )
         self.caller = None
         self.entries = {}
+        self.history_scopes = {}
         self.remaining = MAX_FILE_BYTES
 
     def _key(self, params):
@@ -78,25 +79,39 @@ class TrendReportStore:
     def already_covered(self, params):
         return self._key(params) in self.entries
 
-    def remember(self, caller, params, data):
+    def _store(self, caller, entries, key, params, data):
         if self.caller is not None and self.caller != caller:
             raise ValueError("趋势查询的执行身份已改变。")
-        key = self._key(params)
-        if key not in self.entries:
+        if key not in entries:
             size = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
             if size > self.remaining:
                 raise ValueError("趋势报告明细已超过本轮容量，请缩小范围。")
             self.remaining -= size
             self.caller = caller
-            self.entries[key] = {**data, "monitor_obj_id": int(params["monitor_obj_id"]), "metric": params["metric"]}
-        stored = self.entries[key]
+            entries[key] = {**data, "monitor_obj_id": int(params["monitor_obj_id"]), "metric": params["metric"]}
+        return entries[key]
+
+    def remember_history(self, caller, params, data):
+        """按网关实际返回的实例复核下载权限，不保留原始点或生成趋势附录。"""
+        ids = [item["instance_id"] for item in data["items"]]
+        partial = bool(data.get("skipped_instance_ids")) or any(not any(s.get("points") for s in item["series"]) for item in data["items"])
+        scope = {"authorized_ids": ids, "instance_count": len(ids), "partial": partial}
+        key = (int(params["monitor_obj_id"]), params["metric"], tuple(ids), partial)
+        self._store(caller, self.history_scopes, key, params, scope)
+
+    def remember(self, caller, params, data):
+        stored = self._store(caller, self.entries, self._key(params), params, data)
         return {
             **{k: stored[k] for k in _STATS if k in stored},
             "rows": [row for row in stored["rows"][:3] if len(json.dumps(row)) <= 512],
             "retained_count": len(stored["rows"]),
             "skipped_count": len(stored.get("skipped_instance_ids", ())),
             "incomplete_count": len(stored["incomplete_ids"]),
-            "note": "rows 仅作样例。系统自动将保留的风险明细与缺数清单写入报告，不要重复抄写或切换阈值补数。",
+            "note": (
+                f"已分析 {stored['analyzed_count']}/{stored['instance_count']} 个实例，缺少有效样本 {stored['missing_count']} 个。"
+                f"有效序列 {stored['scanned_series']} 条，风险序列 {stored['hit_count']} 条。"
+                "rows 仅展示风险样例，retained_count 仅统计保留的风险明细。系统自动将风险明细与缺数清单写入报告，不要重复抄写或切换阈值补数。"
+            ),
         }
 
 
@@ -122,18 +137,22 @@ def trend_report_prompt(store: TrendReportStore) -> str:
 
 def _entries(config):
     store = active_store(config)
-    if not store or not store.entries:
+    if not store or not (store.entries or store.history_scopes):
         return []
     if resolve_rpc_user_info(config, "趋势报告") != store.caller:
         raise ValueError("当前身份不能使用此轮趋势明细。")
     return list(store.entries.values())
 
 
-def report_coverage(config) -> dict | None:
-    entries = _entries(config)
-    if not entries:
+def report_coverage(config, *, trends_only=False) -> dict | None:
+    store = active_store(config)
+    if not store:
         return None
-    scopes = [{k: item[k] for k in (*_STATS, "authorized_ids") if k in item} for item in entries]
+    scopes = [{k: item[k] for k in (*_STATS, "authorized_ids") if k in item} for item in _entries(config)]
+    if not trends_only:
+        scopes.extend(store.history_scopes.values())
+    if not scopes:
+        return None
     if len(scopes) == 1:
         return scopes[0]
     return {"partial": any(scope["partial"] for scope in scopes), "scopes": scopes}
@@ -219,7 +238,7 @@ def _cell(value):
     return re.sub(r"[\x00-\x1f]", " ", str(value)).translate(str.maketrans({"|": "｜", "[": "［", "]": "］", "`": "｀", "*": "＊"}))
 
 
-def report_content(config, content: str, file_type: str) -> str:
+def report_content(config, content: str | list[str], file_type: str) -> str | list[str]:
     if file_type not in {"docx", "pdf", "pptx", "xlsx"}:
         return content
     entries = _entries(config)
@@ -238,4 +257,6 @@ def report_content(config, content: str, file_type: str) -> str:
                 output.write("|" + "|".join(_cell(value) for value in row) + "|\n")
                 if index == 0:
                     output.write("|" + "---|" * len(row) + "\n")
+    if isinstance(content, list):
+        return [*content, output.getvalue().strip()]
     return content.rstrip() + "\n" + output.getvalue()

@@ -47,7 +47,7 @@ def _omit_blank(params):
     schema=AlertListRequestSerializer,
     response_schema=responses.AlertPage,
     permission="Alarms-View",
-    summary=f"分页查询告警列表，筛选与告警中心页面一致（{_ORG_SCOPE}）",
+    summary=f"分页查询告警中心列表，默认含历史告警，按创建时间降序。activate=1 仅查活跃告警（{_ORG_SCOPE}）",
 )
 def openapi_list_alerts(
     page=1,

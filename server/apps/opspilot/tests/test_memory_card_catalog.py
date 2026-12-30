@@ -1,7 +1,10 @@
 """记忆卡片目录：按 ### 标题拆分、按键匹配、写回单卡。"""
 
+import pytest
+
 from apps.opspilot.services.memory_card_catalog import (
     append_card,
+    coerce_updated_card,
     extract_card_keys,
     match_card_by_keys,
     parse_memory_cards,
@@ -78,13 +81,26 @@ class TestIncomingUnitsAndPatch:
         assert updated.startswith("### Unhealthy")
         assert updated.strip().endswith("- reason: ImagePullBackOff")
 
-    def test_目录匹配按index或heading解析(self):
+    def test_只有明确新建才表示无匹配(self):
         cards = parse_memory_cards("### Unhealthy\n- reason: Unhealthy\n\n### BackOff\n- reason: BackOff\n")
-        assert resolve_catalog_match(cards, {"action": "update", "index": 1}).heading == "BackOff"
-        assert resolve_catalog_match(cards, {"action": "update", "heading": "unhealthy"}).heading == "Unhealthy"
-        assert resolve_catalog_match(cards, {"action": "create"}) is None
-        assert resolve_catalog_match(cards, {"action": "update", "index": 9}) is None
+        assert resolve_catalog_match(cards, {"target": "1"}).heading == "BackOff"
+        assert resolve_catalog_match(cards, {"target": "new"}) is None
+        for payload in ({"target": "9"}, {"target": 1}, {"index": 1}, {"target": "new", "index": 0}):
+            with pytest.raises(ValueError):
+                resolve_catalog_match(cards, payload)
 
     def test_分类材料截断新内容(self):
         assert "已截断" in truncate_classify_content("x" * 5000)
         assert truncate_classify_content("short") == "short"
+
+
+@pytest.mark.parametrize("title", ["", "### 网关超时\n"])
+def test_single_card_update_keeps_evidence_under_subheadings(title):
+    catalog = "### 网关超时\n原错误 504\n\n### 内存告警\n未改"
+    card = parse_memory_cards(catalog)[0]
+    raw = title + "原错误 504\n### 排查记录\n核对日志 GW77"
+    merged = replace_card(catalog, card, coerce_updated_card(raw, card.heading))
+    first, second = parse_memory_cards(merged)
+    assert first.heading == "网关超时"
+    assert "504" in first.body and "GW77" in first.body
+    assert second.body == "### 内存告警\n未改"

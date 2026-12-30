@@ -9,14 +9,9 @@ from PIL import Image
 
 from apps.opspilot.metis.ocr import olm_ocr
 from apps.opspilot.metis.ocr.olm_ocr import OlmOcr
-from apps.opspilot.utils.chat_flow_utils.engine.sse_responder import (
-    SSEResponderMixin,
-)
+from apps.opspilot.utils.chat_flow_utils.engine.sse_responder import SSEResponderMixin
 from apps.opspilot.utils.chat_flow_utils.nodes.converter import text_to_pdf
-from apps.opspilot.utils.chat_flow_utils.nodes.converter.text_to_pdf import (
-    TextToPdfNode,
-)
-
+from apps.opspilot.utils.chat_flow_utils.nodes.converter.text_to_pdf import TextToPdfNode
 
 pytestmark = pytest.mark.unit
 
@@ -44,9 +39,7 @@ def _png_bytes(size=(8, 8), mode="RGB"):
 def _ocr_without_network(monkeypatch):
     client = SimpleNamespace()
     monkeypatch.setattr(olm_ocr, "OpenAI", lambda **_kwargs: client)
-    monkeypatch.setattr(
-        olm_ocr.SSRFValidator, "validate_llm_endpoint", lambda _url: None
-    )
+    monkeypatch.setattr(olm_ocr.SSRFValidator, "validate_llm_endpoint", lambda _url: None)
     return OlmOcr("https://ocr.example/v1", "key", model="olm")
 
 
@@ -112,40 +105,36 @@ def test_ocr_predict_reads_real_file_and_delegates(monkeypatch, tmp_path):
     ("choices", "expected"),
     [
         ([SimpleNamespace(message=SimpleNamespace(content="recognized"))], "recognized"),
-        ([], "无法识别文本"),
+        ([], None),
     ],
 )
 def test_ocr_public_result_contract(monkeypatch, choices, expected):
     client = _ocr_without_network(monkeypatch)
     calls = {}
     client.client = SimpleNamespace(
-        chat=SimpleNamespace(
-            completions=SimpleNamespace(
-                create=lambda **kwargs: calls.update(kwargs)
-                or SimpleNamespace(choices=choices)
-            )
-        )
+        chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: calls.update(kwargs) or SimpleNamespace(choices=choices)))
     )
 
-    assert client._perform_ocr("encoded-image") == expected
+    if expected is None:
+        with pytest.raises(ValueError, match="missing OCR"):
+            client._perform_ocr("encoded-image")
+    else:
+        assert client._perform_ocr("encoded-image") == expected
     assert calls["model"] == "olm"
-    assert calls["temperature"] == 0.01
+    assert "temperature" not in calls
     image_part = calls["messages"][0]["content"][1]
     assert image_part["image_url"]["url"].endswith("encoded-image")
 
 
-def test_ocr_provider_exception_is_returned_as_actionable_result(monkeypatch):
+def test_ocr_provider_failure_propagates_to_loader(monkeypatch):
     client = _ocr_without_network(monkeypatch)
 
     def reject(**_kwargs):
         raise RuntimeError("provider offline")
 
-    client.client = SimpleNamespace(
-        chat=SimpleNamespace(
-            completions=SimpleNamespace(create=reject)
-        )
-    )
-    assert client._perform_ocr("encoded") == "请求失败: provider offline"
+    client.client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=reject)))
+    with pytest.raises(RuntimeError, match="provider offline"):
+        client._perform_ocr("encoded")
 
 
 def test_text_to_pdf_creates_real_pdf_with_escaped_content(monkeypatch):
@@ -192,21 +181,15 @@ def test_text_to_pdf_execute_persists_stream_and_metadata(monkeypatch):
 
 def test_text_to_pdf_execute_rejects_empty_input(monkeypatch):
     monkeypatch.setattr(TextToPdfNode, "_register_fonts", lambda _self: "Helvetica")
-    result = TextToPdfNode(VariableManager()).execute(
-        "pdf-1", {"data": {"config": {}}}, {}
-    )
+    result = TextToPdfNode(VariableManager()).execute("pdf-1", {"data": {"config": {}}}, {})
     assert result == {"last_message": "输入文本为空，无法生成PDF"}
 
 
 def test_text_to_pdf_execute_contains_rendering_failure(monkeypatch):
     monkeypatch.setattr(TextToPdfNode, "_register_fonts", lambda _self: "Helvetica")
     node = TextToPdfNode(VariableManager())
-    monkeypatch.setattr(
-        node, "_create_pdf_stream", lambda **_kwargs: (_ for _ in ()).throw(ValueError("bad font"))
-    )
-    result = node.execute(
-        "pdf-1", {"data": {"config": {}}}, {"last_message": "answer"}
-    )
+    monkeypatch.setattr(node, "_create_pdf_stream", lambda **_kwargs: (_ for _ in ()).throw(ValueError("bad font")))
+    result = node.execute("pdf-1", {"data": {"config": {}}}, {"last_message": "answer"})
     assert result == {"last_message": "PDF生成失败: bad font"}
 
 
@@ -231,16 +214,12 @@ def test_text_to_pdf_font_registration_uses_existing_candidate(monkeypatch):
 
 def test_text_to_pdf_font_registration_falls_back_after_error(monkeypatch):
     monkeypatch.setattr(text_to_pdf.os.path, "exists", lambda _path: True)
-    monkeypatch.setattr(
-        text_to_pdf, "TTFont", lambda *_args: (_ for _ in ()).throw(ValueError("bad"))
-    )
+    monkeypatch.setattr(text_to_pdf, "TTFont", lambda *_args: (_ for _ in ()).throw(ValueError("bad")))
     assert TextToPdfNode(VariableManager()).chinese_font_name == "Helvetica"
 
 
 def test_sse_response_exposes_streaming_headers_and_execution_id():
-    response = Responder()._create_sse_stream_response(
-        lambda: iter(["data: one\n\n", "data: [DONE]\n\n"])
-    )
+    response = Responder()._create_sse_stream_response(lambda: iter(["data: one\n\n", "data: [DONE]\n\n"]))
     assert list(response.streaming_content) == [
         b"data: one\n\n",
         b"data: [DONE]\n\n",
@@ -254,10 +233,7 @@ def test_sse_response_exposes_streaming_headers_and_execution_id():
 @pytest.mark.asyncio
 async def test_sse_error_response_has_error_and_terminal_frames():
     response = Responder()._create_error_response("model unavailable")
-    frames = [
-        frame.decode() if isinstance(frame, bytes) else frame
-        async for frame in response.streaming_content
-    ]
+    frames = [frame.decode() if isinstance(frame, bytes) else frame async for frame in response.streaming_content]
     assert frames == [
         'data: {"result": false, "error": "model unavailable"}\n\n',
         "data: [DONE]\n\n",
@@ -283,9 +259,7 @@ def test_sse_final_message_extracts_only_visible_protocol_content():
         {"object": "message", "message": "message "},
         {"text": "fallback"},
     ]
-    assert responder._extract_final_message(content) == (
-        "openai agui message fallback"
-    )
+    assert responder._extract_final_message(content) == ("openai agui message fallback")
     assert responder._extract_final_message([]) == ""
 
 

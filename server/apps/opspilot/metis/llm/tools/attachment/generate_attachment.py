@@ -1,3 +1,4 @@
+import hashlib
 import re
 import threading
 import time
@@ -10,11 +11,14 @@ from langchain_core.tools import tool
 
 from apps.core.logger import opspilot_logger as logger
 from apps.opspilot.models import WorkflowAttachmentAsset
+from apps.opspilot.services.attachment_document import PAGE_BREAK
 from apps.opspilot.services.attachment_verification import DOCUMENT_TYPES, InvalidDocument, verify_document
 from apps.opspilot.services.attachment_web import render_web_attachment
 from apps.opspilot.services.workflow_attachment_service import (
     ATTACHMENT_FILE_TYPE_CONFIG,
     attachment_expectations,
+    attachment_name_parts,
+    attachment_version_base,
     build_attachment_bytes,
     build_signed_attachment_download_url,
     build_workflow_attachment_id,
@@ -60,7 +64,7 @@ def _remember_attachment_run(token: str) -> None:
 
 
 def claim_attachment_run(token: str) -> bool:
-    """同一轮只允许真正生成一次。
+    """同一交付项只占位一次。
 
     非空 token 用 cache.add 做跨进程原子占位；共享缓存（Redis）下其他 worker 不能再次占位。
     缓存后端不落盘时降级为进程内字典，只保证本进程去重。空 token 无法跨进程识别，直接拒绝。
@@ -150,7 +154,7 @@ def _render_attachment(*, content, file_type, title, genre, header_rows, merges)
 @tool()
 def generate_attachment_file(
     filename: str,
-    content: str = "",
+    content: str | list[str] = "",
     file_type: str | None = None,
     title: str = "",
     sandbox_path: str = "",
@@ -160,7 +164,10 @@ def generate_attachment_file(
     config: RunnableConfig = None,
     content_format: Literal["auto", "native", "markdown"] = "auto",
 ) -> dict:
-    """Generate a new downloadable file and return its download URL.
+    """Publish a finished file for the user to download. Keep drafts, scripts and intermediate
+    data in the task workspace. Each successful publication adds a user-visible download.
+    Verify the completed files before publishing. For each requested workspace file, pass its
+    sandbox_path directly instead of transcribing the contents or publishing another copy.
 
     Call this tool only when the user explicitly asks to generate, export, save, or write
     a new file, document, or report. Do not call it because the user mentioned a file,
@@ -176,7 +183,10 @@ def generate_attachment_file(
 
     Parameters:
     - filename: Desired file name including extension (e.g. "report.md", "data.xlsx").
-    - content:  Complete file content to save. For xlsx/csv pass one CSV sheet; for md/txt/pdf/docx/pptx
+    - content:  For PDF or DOCX with a requested page count or page layout, pass an array of Markdown
+                strings in page order, one per page, e.g. ["Day shift details", "Night shift details"].
+                Each starts on a new page without an extra cover or contents page. Long pages wrap.
+                Otherwise pass one string. For xlsx/csv pass one CSV sheet; for md/txt/pdf/docx/pptx
                 pass the full Markdown body. The server renders Markdown into the document or slides.
                 Do not expect #, **, or | to remain as visible text. Do not embed Markdown syntax
                 into an xlsx sheet. For pptx, a level-1 heading is the cover, level-2 headings start
@@ -188,8 +198,8 @@ def generate_attachment_file(
       The server renders the HTML. Use "native" for literal HTML or an existing file. Publish only the final document.
     - file_type: File format — "txt", "md", "html", "pdf", "docx", "pptx", "xlsx", "csv",
                  "gif", "png", "jpg", "jpeg", "webp", "svg", or "zip".
-                 If omitted for a sandbox file or DOCX/XLSX/PPTX/PDF, the filename extension sets the format.
-                 Otherwise the default is "md". Use "txt" for a text file; do not substitute md.
+                 In chat, a supported filename extension sets the format if omitted. Without a format
+                 or extension the default is "md". Use "txt" for a text file.
                  Use "pptx" when the user asks for PPT/PowerPoint. Never downgrade pptx to docx.
                  gif, png, jpg, jpeg, webp, svg, and zip must use sandbox_path and leave content empty.
     - title:    Optional document title used as the Word/PDF page header.
@@ -218,10 +228,16 @@ def generate_attachment_file(
     else:
         if file_type is None:
             extension = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
-            file_type = "" if (sandbox_path and extension) or extension in DOCUMENT_TYPES else "md"
+            chat_format = configurable.get("attachment_versioning") and not flow_id and extension in ATTACHMENT_FILE_TYPE_CONFIG
+            file_type = "" if (sandbox_path and extension) or extension in DOCUMENT_TYPES or chat_format else "md"
         file_type, filename = lock_revision_attachment_type(file_type, filename, history_priors)
     normalized_type, normalized_filename, mime_type = normalize_attachment_file_type(file_type, filename)
     kind = ATTACHMENT_FILE_TYPE_CONFIG[normalized_type]["extension"]
+    if isinstance(content, list):
+        if kind not in {"pdf", "docx"}:
+            raise ValueError("逐页正文仅适用于 PDF 和 Word，其他格式请传入完整字符串。")
+        content = f"\n\n{PAGE_BREAK}\n\n".join(content) if any(page.strip() for page in content) else ""
+        genre = "official"
     requested_id = str(configurable.get("attachment_id") or "").strip()
     if requested_id and kind not in DOCUMENT_TYPES:
         from apps.opspilot.services.report_recovery import REPORT_ATTACHMENT_ID
@@ -231,17 +247,25 @@ def generate_attachment_file(
     attachment_id = build_workflow_attachment_id(execution_id=execution_id, source_node_id=source_node_id, requested_attachment_id=requested_id)
     if ATTACHMENT_FILE_TYPE_CONFIG[normalized_type].get("passthrough") and (str(content or "").strip() or not str(sandbox_path or "").strip()):
         raise ValueError("gif、图片和 zip 只能从沙箱原文件交付。请传 sandbox_path，content 留空。")
+    run_token = str(configurable.get("attachment_run_token") or "").strip()
     if configurable.get("attachment_versioning"):
+        chat_file = bool(run_token) and not flow_id and not requested_id
         priors = list(history_priors)
-        if execution_id:
+        # 普通聊天同轮交付的其他文件不是历史修订，不能用它们推断当前文件名。
+        if execution_id and not chat_file:
             db_names = WorkflowAttachmentAsset.objects.filter(execution_id=execution_id).order_by("id").values_list("filename", flat=True)
             priors.extend(db_names)
-        normalized_filename = version_attachment_filename(normalized_filename, priors)
+        name_pattern = re.compile(rf"(?<![\w.-]){re.escape(normalized_filename)}(?![\w.-])")
+        explicit_name = any(name_pattern.search(text) for text in configurable.get("user_requests") or ())
+        normalized_filename = version_attachment_filename(normalized_filename, priors, preserve_initial=explicit_name)
+        if chat_file:
+            stem, _ = attachment_name_parts(normalized_filename)
+            base, _ = attachment_version_base(stem)
+            run_token = hashlib.sha256(f"{run_token}\0{base}.{kind}".encode()).hexdigest()
     if content_format == "markdown" and (kind not in {"html", "docx", "pptx", "pdf"} or sandbox_path or not content.strip()):
         raise ValueError("请在 content 中提供完整 Markdown 正文，输出类型须为 HTML、Word、PPT 或 PDF。")
     if sandbox_path and sandbox_path.rpartition(".")[2].lower() != kind:
         raise ValueError("沙箱文件扩展名与附件类型不匹配")
-    run_token = str(configurable.get("attachment_run_token") or "").strip()
     if not run_token:
         # 没有轮次 token 时无法做跨进程去重，仍生成文件，避免无 token 的直接调用被静默跳过。
         logger.warning(
@@ -251,7 +275,7 @@ def generate_attachment_file(
     elif not claim_attachment_run(run_token):
         return {
             "skipped": True,
-            "message": "本轮已生成文件。同一次回复不要再生成第二个文件，也不要调用 request_user_choice。用户之后的新修改仍要重新生成。",
+            "message": "该交付项已生成或正在生成，已跳过重复发布。",
         }
     try:
         if sandbox_path:
@@ -319,5 +343,5 @@ def generate_attachment_file(
         "file_url": build_signed_attachment_download_url(asset),
         "mime_type": asset.mime_type,
         "attachment_asset_id": asset.id,
-        "message": "文件已生成。同一次回复不要再生成第二个文件。用户下一条若要求修改，再生成一次。",
+        "message": "文件已生成。",
     }

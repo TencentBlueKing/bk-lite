@@ -36,6 +36,7 @@ class Instance(serializers.Serializer):
     monitor_object_id = serializers.IntegerField(help_text="所属监控对象 ID。")
     ip = serializers.CharField(allow_null=True, allow_blank=True, help_text="接入 IP，未配置时可为空。")
     is_active = serializers.BooleanField(help_text="实例是否启用。")
+    interval_seconds = serializers.IntegerField(help_text="实例配置的采集间隔，单位秒。实际采样时间以指标数据为准。")
     node_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="关联节点 ID，未关联时为空。")
     cmdb_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="配置实例 ID，未关联时为空。")
     cloud_region_id = serializers.IntegerField(allow_null=True, help_text="云区域 ID，未配置为 null。")
@@ -185,7 +186,10 @@ class QueryResult(serializers.Serializer):
 
 
 class Snapshot(serializers.Serializer):
-    host_count = serializers.IntegerField(help_text="参与统计的授权主机数。")
+    host_count = serializers.IntegerField(help_text="请求范围内的授权主机总数，含无样本主机。")
+    cpu_host_count = serializers.IntegerField(help_text="实际参与 CPU 均值计算的主机数。")
+    memory_host_count = serializers.IntegerField(help_text="实际参与内存均值计算的主机数。")
+    disk_host_count = serializers.IntegerField(help_text="实际参与磁盘均值计算的主机数。")
     avg_cpu = serializers.FloatField(allow_null=True, help_text="CPU 平均使用率，单位 %，无数据为 null。")
     avg_memory = serializers.FloatField(allow_null=True, help_text="内存平均使用率，单位 %，无数据为 null。")
     avg_disk = serializers.FloatField(allow_null=True, help_text="磁盘平均使用率，单位 %，无数据为 null。")
@@ -202,6 +206,9 @@ class HostSnapshot(QueryResult):
             "message": "",
             "data": {
                 "host_count": 2,
+                "cpu_host_count": 2,
+                "memory_host_count": 2,
+                "disk_host_count": 1,
                 "avg_cpu": 40.5,
                 "avg_memory": 60.1,
                 "avg_disk": 30.2,
@@ -212,7 +219,7 @@ class HostSnapshot(QueryResult):
             },
         },
     )
-    data = Snapshot(help_text="授权主机的资源汇总。")
+    data = Snapshot(help_text="各指标仅对有样本主机取均值，指定时间窗时先求每台主机的窗口均值，再按主机等权平均。")
 
 
 class Ranking(serializers.Serializer):

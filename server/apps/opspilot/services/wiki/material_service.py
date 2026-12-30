@@ -9,6 +9,7 @@ from openai import OpenAI
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_log_value
+from apps.opspilot.metis.llm.common.internal_output import require_complete
 from apps.opspilot.metis.llm.common.vendor_tls import sdk_http_options, vendor_skips_ssl_verify
 from apps.opspilot.models import MaterialVersion
 from apps.opspilot.services.wiki.parsed_media_service import persist_embedded_images, rewrite_media_urls_for_display
@@ -139,6 +140,12 @@ class _LoggingVisionCompletions:
             content_chars,
             _vision_log_flag(has_reasoning),
         )
+        # MarkItDown 直接读取首条 message.content，不检查终态。
+        if content_chars and finish_reason != "-":
+            try:
+                require_complete(finish_reason)
+            except ValueError:
+                response.choices[0].message.content = None
         return response
 
 

@@ -42,7 +42,16 @@ def _run_cmdb_openapi(handler):
         return handler()
     except CMDBOpenAPIError as exc:
         return {"result": False, "message": exc.message}
-    except ValidationError:
+    except ValidationError as exc:
+        if isinstance(exc.detail, dict) and "filters" in exc.detail:
+            return {
+                "result": False,
+                "message": (
+                    'filters 应为 JSON 数组字符串，例如 [{"field":"inst_name","type":"str=","value":"ABC"}]。'
+                    "field 使用模型属性的 attr_id。字符串用 str= 精确匹配、str* 包含、str[] 多选，"
+                    "整数用 int= 或 int[]，列表用 list[]。多选时 value 为数组。"
+                ),
+            }
         return {"result": False, "message": "请求参数非法"}
 
 
@@ -267,7 +276,7 @@ def openapi_batch_delete_instances(model_id, inst_uuids, *, team=None, user_info
     schema=CmdbAssociationPageSerializer,
     response_schema=responses.RelatedPage,
     permission="asset_info-View",
-    summary=f"查询实例关联（跨组织按不存在处理，{_ORG_SCOPE}）",
+    summary=f"查询实例直接关联的可见资产，按 model_asst_id 分组，inst_list 为组内实例，分页 count 为组数（跨组织按不存在处理，{_ORG_SCOPE}）",
 )
 def openapi_list_instance_associations(model_id, inst_uuid, page=None, page_size=None, *, team=None, user_info=None):
     return _run_cmdb_openapi(
@@ -424,7 +433,7 @@ def openapi_fulltext_search_by_model(search, model_id, page=1, page_size=20, cas
     schema=CmdbTopoLiteQuerySerializer,
     response_schema=responses.Topology,
     permission="asset_info-View",
-    summary=f"查询实例周围的轻量拓扑（{_ORG_SCOPE}）",
+    summary=f"查询实例周围的可见关联拓扑，depth 指定展开层数，默认 3 层，仅反映配置库记录（{_ORG_SCOPE}）",
 )
 def openapi_topo_lite(inst_uuid, depth=3, *, team=None, user_info=None):
     def _query():

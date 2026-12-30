@@ -88,26 +88,33 @@ def _is_retrieved_tool_text(content: Any) -> bool:
     return bool(re.match(r"(?:/|[A-Za-z]:[\\/]).*:", first))
 
 
-def openapi_result_failed(text: str) -> bool:
-    """网关调用结束后仍需检查 HTTP 与业务回执。"""
+def openapi_result_success(text: str) -> bool | None:
+    """只有网关与业务状态均确认成功的回执可复用。交互或无法确认的结果返回 None。"""
     try:
         payload = json.loads(text)
-    except (TypeError, ValueError):
-        return False
+    except (TypeError, ValueError, RecursionError):
+        return None
     if not isinstance(payload, dict):
+        return None
+    if payload.get("success") is False or _payload_has_error(payload):
         return False
-    if payload.get("success") is False:
-        return True
     data = payload.get("data")
     if not isinstance(data, dict) or data.get("ask") is True:
-        return False
+        return None
     status = _envelope_http_status(payload)
     if status is not None and status >= 400:
-        return True
+        return False
     body = data.get("body")
     if not isinstance(body, dict) or body.get("ask") is True:
+        return None
+    if body.get("result") is False or body.get("success") is False:
         return False
-    return body.get("result") is False or body.get("success") is False
+    batch = data.get("batch")
+    if isinstance(batch, dict) and batch.get("status") != "complete":
+        return False if batch.get("status") == "failed" else None
+    if payload.get("success") is True and "status" in data and status is not None and 200 <= status < 300 and body.get("result") is True:
+        return True
+    return None
 
 
 def is_tool_result_failure(content: Any, status: str = "") -> bool:
@@ -492,8 +499,17 @@ def page_index(rows: list[Any]) -> list[dict[str, Any]]:
     return index
 
 
-def _with_page_front(payload: dict[str, Any], coverage: dict[str, Any], index: list[dict[str, Any]]) -> dict[str, Any]:
-    ordered: dict[str, Any] = {"coverage": coverage, "index": index}
+def _with_page_front(payload: dict[str, Any], coverage: dict[str, Any], rows: list[Any]) -> dict[str, Any]:
+    # 大结果预览从 coverage 开始。只标记本次实际取到的列表，不从相似的字段名猜路径。
+    data = payload.get("data")
+    body = data.get("body") if isinstance(data, dict) else None
+    page = body.get("data") if isinstance(body, dict) else None
+    if isinstance(page, dict):
+        for key, value in page.items():
+            if value is rows:
+                coverage["records_path"] = f"data.body.data.{key}"
+                break
+    ordered: dict[str, Any] = {"coverage": coverage, "index": page_index(rows)}
     for key, value in payload.items():
         if key not in {"coverage", "index"}:
             ordered[key] = value
@@ -556,7 +572,7 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
             "delivered": True,
             "truncated": len(rows) >= limit,
         }
-        return _with_page_front(payload, coverage, page_index(rows))
+        return _with_page_front(payload, coverage, rows)
     coverage: dict[str, Any] = {
         "returned": len(rows),
         "total": total,
@@ -565,7 +581,7 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
     }
     if coverage["has_next"]:
         coverage["next"] = {"page": page + 1}
-    return _with_page_front(payload, coverage, page_index(rows))
+    return _with_page_front(payload, coverage, rows)
 
 
 def is_undelivered_slice(content: Any) -> bool:

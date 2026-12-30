@@ -4,6 +4,8 @@
 
 已发布的 `GET monitor/policies` 和 `GET monitor/policy-groups` 保持原契约。策略管理走下面的 `monitor/policy-admin` 路径。
 
+GET 数组参数可使用逗号分隔。若实例 ID 自带逗号，按元素传 `instance_ids[]`，例如 `instance_ids%5B%5D=east%2C3&instance_ids%5B%5D=west` 表示 `["east,3", "west"]`。只有一个元素时也可这样传。同一请求不要混用两种格式。
+
 ## 指标历史
 
 `GET /openapi/v1/monitor/metrics/history` 需要 `monitor` 的 `view_list-View` 权限。必填监控对象 ID `monitor_obj_id`、指标名称 `metric`、起止时间 `start` 和 `end`、正整数秒或带单位的采样步长 `step`。可用 `instance_ids` 指定最多 100 个逗号分隔的实例 ID、名称或 IP。省略时只查询当前组织范围内有查看权限的实例。
@@ -44,6 +46,8 @@ OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默�
 
 ## 目录、实例和告警分页
 
+读取实例配置时，可在 `GET /openapi/v1/monitor/instances` 的 `data.items[]` 中查看 `interval_seconds`。例如 `"interval_seconds": 30` 表示该实例配置为每 30 秒采集一次。实际到达时间和相邻点间距可能不同。查询步长由请求的 `step` 指定，告警检查周期由策略决定。
+
 下列 GET 路径均相对 `/openapi/v1/monitor/`。传 `page=1&page_size=20` 获取首页，默认每页 20 条，超过 500 条按 500 返回。单策略和策略管理列表每页最多 50 条，超过上限会被拒绝。翻页期间保持筛选条件不变，以 `page * page_size >= count` 判断结束。
 
 | 路径 | 权限 | 分页位置和排序 |
@@ -60,6 +64,8 @@ OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默�
 
 `hosts/snapshot` 和 `hosts/top` 使用 `view_list-View`，返回授权范围的统计。快照默认统计选定的 `instance_ids`，`scope=all_authorized` 统计全部授权主机。排名需指定 `metric_type`、`start` 和 `end`，`aggregation` 默认为峰值 `max`，也可选均值 `avg`。用 `limit` 限制前 N 名，默认 10，最多 100。
 
+`hosts/snapshot` 的 `host_count` 包括选定授权范围内没有样本的主机。`cpu_host_count`、`memory_host_count`、`disk_host_count` 分别是对应均值实际采用的主机数。无样本时分母为 0、均值为 null。窗口查询先对每台主机的有效样本取均值，再对有样本主机等权平均。
+
 ## 策略管理
 
 | 方法 | 路径 | 权限 | 说明 |
@@ -68,7 +74,7 @@ OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默�
 | GET | `/openapi/v1/monitor/policy-admin/group` | `strategy_list-View` | 查看一个策略组的规则、检测频率和通知。参数 `group_id` |
 | GET | `/openapi/v1/monitor/policy-admin/standalone-policies` | `strategy_list-View` | 列出单策略。组内规则不在这里 |
 | GET | `/openapi/v1/monitor/policy-admin/standalone-policy` | `strategy_list-View` | 查看一条单策略。组内规则拒绝，并带回 `group_id` |
-| GET | `/openapi/v1/monitor/policy-admin/instance-policy` | `strategy_list-View` | 查看一台实例所在策略组和覆盖它的单策略 |
+| GET | `/openapi/v1/monitor/policy-admin/instance-policy` | `strategy_list-View` | 查看一台实例所在策略组和覆盖它的单策略。`instance_id` 原样传入 `monitor/instances` 返回的 `data.items[].id`，保留全部符号，勿传 `name` |
 | GET | `/openapi/v1/monitor/policy-admin/condition-metrics` | `strategy_list-View` | 列出可用来编写告警条件的指标。不返回查询语句 |
 | POST | `/openapi/v1/monitor/policy-admin/preview` | `strategy_list-Add,strategy_list-Edit,strategy_list-Delete` | 预览一次修改，不保存。返回 `summary`、`action` 和 `confirm_token` |
 | POST | `/openapi/v1/monitor/policy-admin/apply` | `strategy_list-Add,strategy_list-Edit,strategy_list-Delete` | 用预览时的同一份 `action`、`payload` 和 `confirm_token` 保存 |

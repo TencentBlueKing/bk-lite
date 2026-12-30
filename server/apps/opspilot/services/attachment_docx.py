@@ -25,7 +25,7 @@ def render_docx(content: str, title: str, *, genre: str = "business_report") -> 
     kind = theme.document_genre(genre)
     document = Document()
     _prepare_docx(document, title)
-    cover, body = theme.document_front(content, title, kind)
+    cover, body = theme.document_front(content, title, kind, page_breaks=True)
     if kind.toc:
         _add_docx_cover(document, title, cover, kind)
         toc_section = document.add_section(WD_SECTION.NEW_PAGE)
@@ -323,6 +323,8 @@ def _add_docx_block(document, block, genre: theme.DocumentGenre, *, callout: boo
         paragraph._p.get_or_add_pPr().append(_word_element("shd", val="clear", fill=theme.CODE_FILL))
         if callout:
             _shade_callout(paragraph)
+    elif kind == "page_break":
+        document.add_page_break()
     elif kind == "hr":
         _mark_edge(document.add_paragraph(), edge="bottom", size="6", space="1", color=theme.LINE)
     elif kind == "table":

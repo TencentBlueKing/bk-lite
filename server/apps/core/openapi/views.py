@@ -76,7 +76,7 @@ def _cache_notification_send_body(request, service, sub_path):
 
 def _extract_payload(request):
     if request.method == "GET":
-        return {key: request.GET.get(key) for key in request.GET.keys()}, None
+        return request.GET, None
     body = request.body or b""
     if not body:
         return {}, None

@@ -326,6 +326,7 @@ def test_canvas_repairable_failure_ignores_unrelated_argument_changes():
         )
         assert first["stop"] is False
         assert second["stop"] is True
+        assert session.terminal_failed is True
         assert session.terminal == "相同工具调用重复失败，已停止执行。"
 
     asyncio.run(_run())

@@ -3,7 +3,6 @@
 from django.http import FileResponse, JsonResponse
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.utils.exempt import api_exempt
 from apps.core.utils.team_utils import get_current_team
 from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.models import ChatAttachment
@@ -45,7 +44,6 @@ def _error_response(exc: ChatAttachmentError):
     return JsonResponse({"result": False, "message": exc.message, "code": exc.code}, status=exc.status)
 
 
-@api_exempt
 def upload_chat_attachment(request):
     if request.method != "POST":
         return json_failure("方法不允许", status=405)
@@ -63,7 +61,6 @@ def upload_chat_attachment(request):
     return json_success(serialize_attachment(attachment))
 
 
-@api_exempt
 def chat_attachment_status(request, attachment_id: int):
     if request.method != "GET":
         return json_failure("方法不允许", status=405)
@@ -77,7 +74,6 @@ def chat_attachment_status(request, attachment_id: int):
     return json_success(payload)
 
 
-@api_exempt
 def download_chat_attachment(request, attachment_id: int):
     if request.method != "GET":
         return json_failure("方法不允许", status=405)

@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { DashboardRenderOpsAnalysisProvider, useOpsAnalysis } from '@/app/ops-analysis/context/common';
 import { PlaybackInitialDetailProvider } from '@/app/ops-analysis/context/playbackInitialDetail';
+import { collectAiPageContext } from '@/components/ai-page-context';
+import { dispatchCompletedToolResult } from '@/components/ai-tool-results/registry';
 import type { DirItem } from '@/app/ops-analysis/types';
 
 const translate = (key: string) => key;
@@ -240,6 +242,76 @@ describe('仪表盘轮播缓存命中离开加载门', () => {
     expect(testState.dataSourceRequests.some((url) => url.includes('10'))).toBe(true);
     expect(testState.detailRequests.some((url) => url.includes('/dashboard/'))).toBe(false);
   });
+});
+
+it('仪表盘页面上下文区分应用、撤销、取消、存帧与正式保存，切盘不继承', async () => {
+  const editor = (id: number) => (
+    <DashboardRenderOpsAnalysisProvider selectedGroupId={1}>
+      <Dashboard selectedDashboard={{ ...dashboardItem(id), permissions: ['Operate'] }} />
+    </DashboardRenderOpsAnalysisProvider>
+  );
+  const status = async () => {
+    const page = await collectAiPageContext();
+    const section = page?.sections?.find(item => item.id === 'dashboard-edit-status');
+    return section && JSON.parse(section.content);
+  };
+  let taskSeq = 0;
+  const apply = async (toolCallId: string) => {
+    const page = await collectAiPageContext();
+    const targets = page?.sections?.find(item => item.id === 'dashboard-canvas-targets');
+    const { canvasRevision, sessionEpoch, requestTurn } = JSON.parse(targets!.content);
+    await act(async () => dispatchCompletedToolResult({
+      toolCallId,
+      toolCallName: 'prepare_dashboard_proposal',
+      content: JSON.stringify({
+        pageAction: {
+          name: 'dashboard_config_apply',
+          value: {
+            dashboardId: 7,
+            taskSeq: ++taskSeq,
+            proposalId: toolCallId,
+            baseRevision: canvasRevision,
+            sessionEpoch,
+            requestTurn,
+            proposal: { schemaVersion: '1.0', layout: [widget('new', 9)] },
+            grant: { grants: [{ target: 'new', fields: ['*'], create: true }], exclude: [], values: {} },
+          },
+        },
+      }),
+    }));
+  };
+  let completeSave!: () => void;
+  const pending = new Promise<void>(resolve => { completeSave = resolve; });
+  const put = vi.spyOn(testState.client, 'put').mockReturnValueOnce(pending);
+  const view = render(editor(7));
+  await waitFor(async () => expect(await status()).toEqual({ dashboardId: '7', hasUnsavedChanges: false }));
+  await apply('apply-1');
+  expect(await status()).toMatchObject({
+    hasUnsavedChanges: true,
+    lastAction: { type: '应用到编辑画布', toolCallId: 'apply-1', skipped: 0 },
+  });
+  await act(async () => { fireEvent.click(screen.getByLabelText('dashboard.undoAiApply')); });
+  expect((await status()).lastAction).toEqual({ type: '撤销一步' });
+  await act(async () => { fireEvent.click(screen.getByText('common.cancel')); });
+  expect((await status()).lastAction).toEqual({ type: '取消编辑' });
+  await apply('apply-2');
+  fireEvent.mouseEnter(screen.getByText('opsAnalysis.canvasDraft.menu'));
+  fireEvent.click(await screen.findByText('opsAnalysis.canvasDraft.saveFrame'));
+  await waitFor(async () => expect(await status()).toMatchObject({
+    hasUnsavedChanges: true,
+    lastAction: { type: '手动存帧' },
+  }));
+  fireEvent.click(screen.getByText('common.save'));
+  expect(put).toHaveBeenCalledOnce();
+  expect((await status()).lastAction).toEqual({ type: '手动存帧' });
+  await act(async () => { completeSave(); });
+  put.mockRestore();
+  await waitFor(async () => expect(await status()).toMatchObject({
+    hasUnsavedChanges: false,
+    lastAction: { type: '正式保存' },
+  }));
+  await act(async () => { view.rerender(editor(8)); });
+  await waitFor(async () => expect(await status()).toEqual({ dashboardId: '8', hasUnsavedChanges: false }));
 });
 
 it.each([false, true])('切换仪表盘后丢弃迟到的详情，不再为旧画布加载数据源 (playbackMode=%s)', async (playbackMode) => {

@@ -28,6 +28,9 @@ from apps.opspilot.services.openapi_policy_session import after_policy_response,
 from apps.system_mgmt.models import SystemAPIToken
 
 _METHODS = {"GET", "POST", "PUT", "DELETE"}
+_WINDOW_FIELDS = {"start", "end", "step"}
+_QUERY_FIELDS = _WINDOW_FIELDS | {"page", "page_size"}
+_TREND_FIELDS = {"lookback_days", "threshold", "horizon_days", "report"}
 _METRIC_RANGE_PATH = "monitor/metrics/range"
 _CATALOG_PATH = "system-mgmt/openapi-catalog"
 _CATALOG_QUESTION_RE = re.compile(r"接口目录|有哪些接口|可调用的接口|能调哪些|openapi-catalog", re.I)
@@ -248,7 +251,16 @@ def _query(body: Dict[str, Any]) -> str:
         if isinstance(value, bool):
             text = "true" if value else "false"
         elif isinstance(value, (list, tuple)):
-            text = ",".join(str(item) for item in value)
+            items = [str(item) for item in value]
+            name = str(key)
+            # 混用两种写法时保留原字段名，避免合并后掩盖网关应报告的参数冲突。
+            if items and name.endswith("[]"):
+                pairs.extend((name, item) for item in items)
+                continue
+            if body.get(f"{name}[]") is None and any("," in item for item in items):
+                pairs.extend((f"{name}[]", item) for item in items)
+                continue
+            text = ",".join(items)
         else:
             text = str(value)
         pairs.append((str(key), text))
@@ -305,16 +317,14 @@ def _runtime_headers(identity: Dict[str, Any], model_headers: Optional[Dict[str,
     return headers
 
 
-def _analyze_trend(trends, caller, payload_body, sent):
-    if not payload_body.get("metric"):
-        return wrap_error("monitor/metrics/history 需要 metric 指标名称。先用 monitor/metrics 查询。")
-    # 报告统一选择窗口和分页。模型重复填入这些参数时，仍应命中同一份报告。
-    payload_body = {key: value for key, value in payload_body.items() if key not in {"start", "end", "step", "page", "page_size", "report"}}
-    if trends is not None and trends.disk_full and payload_body["metric"] == "disk_used_percent":
-        payload_body["threshold"] = 100
-    if trends is not None and trends.already_covered(payload_body):
-        return wrap_error("本轮已取得此指标的报告明细，不能通过更换阈值或回看窗口补数。请沿用本轮统计并标明缺口。")
+def _trend_params(trends, payload_body):
+    params = {key: value for key, value in payload_body.items() if key not in _QUERY_FIELDS and key != "report"}
+    if trends is not None and trends.disk_full and params["metric"] == "disk_used_percent":
+        params["threshold"] = 100
+    return params
 
+
+def _analyze_trend(trends, caller, payload_body, sent):
     def fetch_page(fields):
         url = f"{_gateway_base()}/openapi/v1/{HISTORY_PATH}?{_query(fields)}"
         status, text = send_gateway_request("GET", url, sent, None)
@@ -377,24 +387,30 @@ def invoke_openapi_http(
     payload_body = public_body(session_body)
     trends = active_store(config) if verb == "GET" and relative in {"monitor/metrics", HISTORY_PATH} else None
     history = verb == "GET" and relative == HISTORY_PATH
-    local_trend = history and (trends is not None or not {"start", "end", "step", "page", "page_size"}.intersection(payload_body))
-    if history and not local_trend and {"lookback_days", "threshold", "horizon_days", "report"}.intersection(payload_body):
+    managed_history = history and (trends is not None or _QUERY_FIELDS.isdisjoint(payload_body))
+    if history and not managed_history and not _TREND_FIELDS.isdisjoint(payload_body):
         return wrap_error("趋势分析请省略时间和分页参数。查询原始点时请移除趋势分析参数。")
-    if trends is not None or local_trend:
+    if trends is not None or managed_history:
         key, alias = ("monitor_obj_id", "monitor_object_id") if relative != "monitor/metrics" else ("monitor_object_id", "monitor_obj_id")
         if key not in payload_body and alias in payload_body:
             payload_body[key] = payload_body.pop(alias)
         if not payload_body.get(key):
             return wrap_error(f"{relative} 需要 {key}。先用 monitor/objects 查监控对象。")
-    if local_trend:
-        sent = _runtime_headers({**caller, "secret": secret}, headers)
-        return _analyze_trend(trends, caller, payload_body, sent)
-    return _dispatch(
-        config, verb, relative, session_body, payload_body, _runtime_headers({**caller, "secret": secret}, headers), observation=observation
-    )
+    sent = _runtime_headers({**caller, "secret": secret}, headers)
+    if managed_history:
+        if not payload_body.get("metric"):
+            return wrap_error("monitor/metrics/history 需要 metric 指标名称。先用 monitor/metrics 查询。")
+        # 文件可以比较多个原始窗口。只有趋势分析才统一选择时间范围和分页。
+        raw_window = _WINDOW_FIELDS.issubset(payload_body) and _TREND_FIELDS.isdisjoint(payload_body)
+        if not raw_window:
+            trend_params = _trend_params(trends, payload_body)
+            if trends is not None and trends.already_covered(trend_params):
+                return wrap_error("本轮已取得此指标的报告明细，不能通过更换阈值或回看窗口补数。请沿用本轮统计并标明缺口。")
+            return _analyze_trend(trends, caller, trend_params, sent)
+    return _dispatch(config, verb, relative, session_body, payload_body, sent, caller, observation=observation)
 
 
-def _dispatch(config, verb, relative, session_body, payload_body, sent, *, observation=False):
+def _dispatch(config, verb, relative, session_body, payload_body, sent, caller, *, observation=False):
     url = f"{_gateway_base()}/openapi/v1/{relative}"
     raw = None
     if verb == "GET":
@@ -423,32 +439,65 @@ def _dispatch(config, verb, relative, session_body, payload_body, sent, *, obser
     if observation:
         return wrap_success({"status": status, "body": parsed})
     if 200 <= status < 300:
+        if verb == "GET" and relative == HISTORY_PATH and isinstance(parsed, dict) and parsed.get("result") is True:
+            trends = active_store(config)
+            if trends is not None:
+                try:
+                    trends.remember_history(caller, payload_body, parsed["data"])
+                except (KeyError, TypeError, AttributeError):
+                    return wrap_error("指标历史响应格式异常，无法记录报告范围。")
+                except ValueError as exc:
+                    return wrap_error(str(exc))
         parsed = after_job_response(config, verb, relative, session_body, parsed)
         parsed = after_policy_response(config, verb, relative, session_body, parsed)
     if isinstance(parsed, dict) and parsed.get("ask") is True:
         return {"success": True, "data": parsed}
-    if status < 400:
-        _remember_metric_range(config, relative, payload_body, parsed)
-    return wrap_success({"status": status, "body": parsed})
+    reply = {"status": status}
+    if verb == "GET" and relative == _METRIC_RANGE_PATH and 200 <= status < 300 and isinstance(parsed, dict) and parsed.get("result") is True:
+        data = parsed.get("data")
+        if isinstance(data, dict):
+            batch = _metric_range_batch(data)
+            if batch:
+                reply["batch"] = batch
+            if not batch or batch["status"] == "complete":
+                _remember_metric_range(config, payload_body, data)
+    return wrap_success({**reply, "body": parsed})
 
 
-def _remember_metric_range(config, path: str, request_body: Dict[str, Any], parsed: Any) -> None:
+def _metric_range_batch(data: dict[str, Any]) -> dict[str, Any] | None:
+    """区间批量查询由每项 result 表示成败，空序列仍是成功回执。"""
+    items = data.get("items")
+    if not isinstance(items, list):
+        return None
+    succeeded = [item for item in items if isinstance(item, dict) and item.get("result") is True]
+    failed = len(items) - len(succeeded)
+    return {
+        "status": "failed" if not succeeded else "partial" if failed else "complete",
+        "succeeded": len(succeeded),
+        "failed": failed,
+        "empty_series": sum(item.get("series") == [] for item in succeeded),
+    }
+
+
+def _remember_metric_range(config, request_body: dict[str, Any], data: dict[str, Any]) -> None:
     """成功的指标区间留给同轮预测工具，避免模型抄点。"""
-    if path != _METRIC_RANGE_PATH or not isinstance(parsed, dict) or parsed.get("result") is not True:
-        return
-    data = parsed.get("data")
-    if not isinstance(data, dict):
+    payload = _series_payload(data)
+    if not payload.get("series"):
         return
     metric_id = data.get("metric_id")
     if metric_id in (None, "") and isinstance(request_body, dict):
         metric_id = request_body.get("metric_id")
     if metric_id in (None, ""):
         return
-    record_monitor_metric_query(config, str(metric_id), _instance_ids(request_body, data), _series_payload(data))
+    record_monitor_metric_query(config, str(metric_id), _instance_ids(request_body, data), payload)
 
 
 def _instance_ids(request_body: Dict[str, Any], data: Dict[str, Any]) -> list:
     body = request_body if isinstance(request_body, dict) else {}
+    if isinstance(data.get("items"), list):
+        ids = [str(item["instance_id"]) for item in data["items"] if item.get("instance_id") is not None]
+        if ids:
+            return ids
     many = body.get("instance_ids")
     if isinstance(many, str):
         many = [item.strip() for item in many.split(",") if item.strip()]
@@ -517,6 +566,7 @@ OPENAPI_QUERY_DESCRIPTION = (
     "调用 OpenAPI 网关。用 tool_search 按接口用途或路径查找授权接口和参数，未取得定义时再 GET system-mgmt/openapi-catalog。"
     "method、path、body 由你填写。GET 参数放在 body，若写成 query 或 params 也会发出。"
     "不要填写用户、组织、子组织或令牌。"
+    "分页结果中的 index 是精简索引。分析和统计用 coverage.records_path 指向的本页原始记录或服务端汇总。"
     "趋势分析用 GET monitor/metrics/history，body 只填 monitor_obj_id、metric 和可选 instance_ids、lookback_days、horizon_days、threshold。"
     "不填时间和分页，工具自动按授权分页并在本地估算每日变化和达阈时间。样本不足标为未知。"
     "普通查询需要历史原始点时显式填写 start、end、step。"

@@ -42,7 +42,7 @@ SANDBOX_GUIDANCE = (
     '若无 pip，用 uv pip install --target "$PIP_TARGET"。不要使用 --user 或改装 Server 全局环境。'
     "Node CLI 用 npm install -g，安装目录为本轮 .local，bin 已在 PATH。"
     "Python 默认超时 60 秒，Shell/技能默认 120 秒，输出最多 64 KiB。"
-    "本轮结束会清理目录，文件生成后必须通过 generate_attachment_file 的 sandbox_path 保存附件。"
+    "本轮结束会清理目录。工作区写入仅供本轮使用。要交付现有成品，向 generate_attachment_file 传 sandbox_path。"
 )
 
 
@@ -128,7 +128,7 @@ class Workspace(SkillSandboxMixin):
         self._ppt_request = None
         self._config = None
         self._saved: set[str] = set()
-        self._attachments = False
+        self._attachments: dict[str, str] = {}
 
     @classmethod
     async def for_request(cls, request, config):
@@ -154,7 +154,7 @@ class Workspace(SkillSandboxMixin):
         work = cls(PythonSandbox(attachments=attachments, **profile))
         context.update(python_sandbox=work.sandbox, sandbox_has_attachments=bool(attachments))
         work._config = config
-        work._attachments = bool(attachments)
+        work._attachments = {item["id"]: item["name"] for item in attachments}
         try:
             packages = await sync_to_async(work._resolve_skill_packages)(request)
             instructions = [ATTACHMENT_README] if attachments else []
@@ -175,6 +175,13 @@ class Workspace(SkillSandboxMixin):
             await asyncio.to_thread(work.sandbox.close)
             await asyncio.to_thread(discard_ppt_run, request)
             raise
+
+    def document_input(self, request, message):
+        from apps.opspilot.services.python_sandbox.attachments import ATTACHMENT_GRANT_KEY, document_references
+
+        if not self._attachments:
+            return message
+        return document_references(request.extra_config[ATTACHMENT_GRANT_KEY], message, self._attachments)
 
     async def close(self, *, publish=True):
         try:
@@ -220,7 +227,8 @@ class Workspace(SkillSandboxMixin):
         self._saved.add(path)
         notice = (
             f"Tool result too large, the result of this tool call was saved in the filesystem at this path: {path}\n"
-            f"用 read_file 分段读取，或 grep 搜索。\n{text[:512]}"
+            f"完整结果共 {len(text)} 字符，文件工具用上方路径 read_file 分段读取或 grep 搜索。"
+            f"Python 或 Shell 用相对路径 `{path.lstrip('/')}`。以下仅预览开头 {len(text[:512])} 字符。\n{text[:512]}"
         )
         if isinstance(content, str):
             return notice

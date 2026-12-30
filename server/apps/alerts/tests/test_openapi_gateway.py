@@ -147,6 +147,22 @@ def test_api_tenant_can_list_own_org_alerts(tenants):
     assert all("id" not in item for item in items)
 
 
+def test_alert_catalog_explains_active_filter_and_default_scope(tenants):
+    pending = _create_alert(tenant=tenants.a, suffix="open")
+    resolved = _create_alert(tenant=tenants.a, suffix="done", status=AlertStatus.RESOLVED)
+    client = APIClient()
+    headers = _auth(tenants.a.token)
+    assert {row["alert_id"] for row in client.get(LIST_URL, **headers).json()["data"]["items"]} == {pending.alert_id, resolved.alert_id}
+    active = client.get(LIST_URL, {"activate": "1"}, **headers)
+    assert [row["alert_id"] for row in active.json()["data"]["items"]] == [pending.alert_id]
+
+    catalog = client.get("/openapi/v1/system-mgmt/openapi-catalog", **headers)
+    endpoint = next(row for row in catalog.json()["data"]["endpoints"] if row["path"] == "alerts/list")
+    assert "创建时间" in endpoint["summary"] and "activate" in endpoint["summary"]
+    description = endpoint["request_schema"]["properties"]["activate"]["description"]
+    assert all(status in description for status in AlertStatus.ACTIVATE_STATUS)
+
+
 def test_api_tenant_cannot_list_other_org_alerts(tenants):
     other = _create_alert(tenant=tenants.a, suffix="hidden")
 

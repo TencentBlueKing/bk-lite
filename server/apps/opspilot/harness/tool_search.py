@@ -91,6 +91,20 @@ def _public_schema(schema):
     return result
 
 
+def _example_fields(source, schema):
+    """只提取已发布请求示例中的字段组合，不把示例值、额外键或默认值带入上下文。"""
+    properties = schema.get("properties", {})
+    required = set(schema.get("required", []))
+    groups = []
+    for sample in source.get("examples") or ():
+        if not isinstance(sample, dict) or not required <= sample.keys() <= properties.keys():
+            continue
+        fields = [key for key in properties if key in sample]
+        if fields and fields not in groups:
+            groups.append(fields)
+    return groups
+
+
 class EndpointIndex:
     """每个接口作为一个检索条目，命中只激活统一 HTTP 工具。"""
 
@@ -101,6 +115,9 @@ class EndpointIndex:
             key = f"{row['method']} {row['path']}"
             schema = _public_schema(row["request_schema"])
             self.endpoints[key] = {"method": row["method"], "path": row["path"], "summary": row["summary"], "request_schema": schema}
+            groups = _example_fields(row["request_schema"], schema)
+            if len(groups) > 1:
+                self.endpoints[key]["example_fields"] = groups
             search[key] = {"description": row["summary"], "parameters": schema}
         self.index = ToolIndex(search)
 
@@ -122,6 +139,9 @@ class EndpointIndex:
                 continue
             row = self.endpoints[key]
             size = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
+            if size > remaining and "example_fields" in row:
+                row = {key: value for key, value in row.items() if key != "example_fields"}
+                size = len(json.dumps(row, ensure_ascii=False, separators=(",", ":")))
             if size > remaining:
                 if rows:
                     break

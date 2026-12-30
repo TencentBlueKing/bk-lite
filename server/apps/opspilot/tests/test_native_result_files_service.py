@@ -21,6 +21,15 @@ def work():
         sandbox.close()
 
 
+def test_preview_identifies_the_same_result_for_file_and_local_tools(work):
+    content = "sample" * 500
+    preview = work.offload("r-12", content, 500)
+    local = re.search(r"相对路径 `([^`]+)`", preview).group(1)
+    assert not Path(local).is_absolute()
+    assert (Path(work.sandbox.workspace) / local).read_text() == content
+    assert work.sandbox.read_workspace_file(work.result_path("r-12")).decode() == content
+
+
 @pytest.mark.asyncio
 async def test_result_search_and_range_read_without_execution_tools(work):
     raw = "\n".join(f"record {i}: " + ("ROOT_CAUSE" if i == 250 else "healthy") for i in range(500))

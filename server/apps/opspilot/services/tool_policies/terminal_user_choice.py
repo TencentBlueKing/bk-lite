@@ -204,6 +204,7 @@ def finalize_user_choice(
     extra_evidence: list[Any] | None = None,
     skill_package_draft: dict[str, Any] | None = None,
     visible_text: str = "",
+    detail: str = "",
     tool_name: str = "",
     tool_result: str = "",
     job_confirmation_id: str = "",
@@ -266,6 +267,8 @@ def finalize_user_choice(
     _apply_job_target_display(request_payload, target_options)
     question = request_payload["title"]
     question_text = str(visible_text or "").strip() or format_choice_text(question, question_type, request_payload["options"])
+    if detail.strip() and not selection:
+        question_text = f"{detail.strip()}\n\n{question_text}"
     resource_summary = configurable.get(CHOICE_RESOURCE_SUMMARY)
     if kind == KIND_USER_CHOICE and not job_confirmation_id and not skill_package_draft and isinstance(resource_summary, str) and resource_summary:
         evidence.insert(0, AIMessage(content=resource_summary, response_metadata={CHOICE_RESOURCE_SUMMARY: True}))
@@ -405,6 +408,7 @@ def request_choice(call, config, messages):
         question=args["question"],
         question_type=args["question_type"],
         options=args.get("options"),
+        detail=args.get("detail", ""),
         config=config,
         messages=messages,
         tool_call_id=call["id"],

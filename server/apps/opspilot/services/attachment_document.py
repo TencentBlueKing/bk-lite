@@ -22,6 +22,7 @@ _EMPHASIS_RE = re.compile(r"^\d+(?:\.\d+)?%?$")
 _PAGE_BODY_PT = 640
 FONT = "微软雅黑"
 CODE_FONT = "Consolas"
+PAGE_BREAK = "{{< pagebreak >}}"
 
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*$")
 _UL_RE = re.compile(r"^(?:[ \t]*)[-*]\s+(.*)$")
@@ -110,7 +111,7 @@ def document_genre(value: str) -> DocumentGenre:
     return genre
 
 
-def iter_markdown_blocks(content: str):
+def iter_markdown_blocks(content: str, *, page_breaks: bool = False):
     """标题、段落、列表、表格、代码。图片留下说明，引用收成段落，嵌套列表并进同一层。"""
     lines = (content or "").splitlines()
     index = 0
@@ -132,6 +133,10 @@ def iter_markdown_blocks(content: str):
         heading = _HEADING_RE.match(stripped)
         if heading:
             yield ("heading", len(heading.group(1)), _parse_inlines(heading.group(2)))
+            index += 1
+            continue
+        if page_breaks and stripped == PAGE_BREAK:
+            yield ("page_break",)
             index += 1
             continue
         if stripped in {"---", "***", "___"}:
@@ -166,7 +171,7 @@ def iter_markdown_blocks(content: str):
             continue
         paragraph = [stripped]
         index += 1
-        while index < len(lines) and not _breaks_paragraph(lines[index]):
+        while index < len(lines) and not _breaks_paragraph(lines[index], page_breaks=page_breaks):
             paragraph.append(lines[index].strip())
             index += 1
         yield ("paragraph", _parse_inlines(" ".join(paragraph)))
@@ -180,14 +185,14 @@ def should_prefix_title(content: str, title: str) -> bool:
     return bool((title or "").strip())
 
 
-def document_front(content: str, title: str, genre: DocumentGenre) -> tuple[list, list]:
+def document_front(content: str, title: str, genre: DocumentGenre, *, page_breaks: bool = False) -> tuple[list, list]:
     """有封面的成稿把正文前的简介和来源行留在封面。模型自写的封面和目录不进正文。"""
     cover: list = []
     body: list = []
     phase = "cover" if genre.cover else "body"
     title_text = (title or "").strip()
     skipped_title = False
-    for block in iter_markdown_blocks(content):
+    for block in iter_markdown_blocks(content, page_breaks=page_breaks):
         if block[0] == "heading":
             text = inline_text(block[2]).strip()
             if text in _COVER_LABELS or (phase == "cover" and text == title_text):
@@ -240,6 +245,10 @@ def toc_targets(body: list) -> list[tuple[int, str, int]]:
     page = 1
     targets = []
     for block in body:
+        if block[0] == "page_break":
+            page += 1
+            used = 0
+            continue
         height = _block_height(block)
         if used and height > _PAGE_BODY_PT - used:
             page += 1
@@ -344,8 +353,10 @@ def _split_row(line: str) -> list[list[TextRun]]:
     return [_parse_inlines(cell) for cell in cells]
 
 
-def _breaks_paragraph(line: str) -> bool:
+def _breaks_paragraph(line: str, *, page_breaks: bool) -> bool:
     stripped = line.strip()
+    if page_breaks and stripped == PAGE_BREAK:
+        return True
     if not stripped or stripped in {"---", "***", "___"} or stripped.startswith(("|", ">", "```")):
         return True
     return bool(_HEADING_RE.match(stripped) or _UL_RE.match(line) or _OL_RE.match(line))

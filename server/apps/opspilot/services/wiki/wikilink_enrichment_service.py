@@ -25,12 +25,15 @@ def parse_wikilink_suggestions(raw):
     except (TypeError, ValueError):
         return []
 
+    links = payload.get("links") if isinstance(payload, dict) else None
+    if not isinstance(links, list):
+        return []
     result = []
-    for item in payload.get("links", []) or []:
-        if not isinstance(item, dict):
+    for item in links:
+        if not isinstance(item, dict) or not isinstance(item.get("term"), str) or not isinstance(item.get("target"), str):
             continue
-        term = (item.get("term") or "").strip()
-        target = (item.get("target") or "").strip()
+        term = item["term"].strip()
+        target = item["target"].strip()
         if term and target:
             result.append({"term": term, "target": target})
     return result

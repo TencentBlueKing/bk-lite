@@ -15,6 +15,7 @@ import fitz
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.logger import safe_exception_info
+from apps.opspilot.metis.llm.common.internal_output import require_complete
 from apps.opspilot.services.wiki.parsed_media_service import save_media_bytes
 from apps.opspilot.services.wiki.parsing.architecture_normalize import normalize_architecture_feature_maps_in_markdown
 from apps.opspilot.services.wiki.parsing.flow_table_normalize import normalize_numbered_flow_tables_in_markdown
@@ -103,7 +104,12 @@ def describe_page_with_vision(
             ],
             max_tokens=200,
         )
-        content = (resp.choices[0].message.content or "").strip()
+        choice = resp.choices[0]
+        try:
+            require_complete(getattr(choice, "finish_reason", None))
+        except ValueError:
+            return None
+        content = (choice.message.content or "").strip()
         return content or None
     except Exception as exc:
         logger.warning(

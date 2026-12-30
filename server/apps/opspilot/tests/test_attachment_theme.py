@@ -215,6 +215,48 @@ def test_official_html_has_no_report_cover_or_contents():
     assert "运维分析报告" not in html
 
 
+def test_page_break_separates_sections_in_print_and_word():
+    content = "甲班\n{{< pagebreak >}}\n乙班"
+    html = render_document_html(content, "交接", genre="official")
+    assert '甲班</p><div class="page-break"></div><p>乙班' in html
+    assert "break-after: page" in html
+
+    document = Document(BytesIO(build_attachment_bytes(content, "docx", title="交接", genre="official")))
+    paragraphs = document.paragraphs
+    assert [p.text for p in paragraphs if p.text.strip()] == ["交接", "甲班", "乙班"]
+    assert paragraphs[-2]._p.xpath('.//w:br[@w:type="page"]')
+
+
+def test_word_contents_page_numbers_include_explicit_page_breaks():
+    content = "## 值班\n\n甲班\n\n{{< pagebreak >}}\n\n## 交接\n\n乙班"
+    document = Document(BytesIO(build_attachment_bytes(content, "docx", title="计划")))
+    entries = [p.text for p in document.paragraphs if "PAGEREF" in p._p.xml]
+    assert entries == ["值班\t1", "交接\t2"]
+
+
+@pytest.mark.parametrize("kind", ["docx", "pdf"])
+def test_page_break_is_layout_not_expected_document_text(kind):
+    from apps.opspilot.services.attachment_verification import text_counts
+    from apps.opspilot.services.workflow_attachment_service import attachment_expectations
+
+    expected = attachment_expectations("甲 12\n\n{{< pagebreak >}}\n\n乙 34", kind, "交接", "official", 1, None)
+    assert expected["text"] == text_counts("甲 12\n乙 34")
+
+
+def test_page_break_examples_remain_literal_and_rules_stay_visible():
+    from apps.opspilot.services.attachment_web import render_web_attachment
+
+    marker = "{{< pagebreak >}}"
+    content = f"示例 {marker}\n\n---\n\n```\n{marker}\n```\n\n> {marker}"
+    html = render_document_html(content, "说明", genre="official")
+    assert html.count("pagebreak") == 3 and "<hr>" in html
+    document = Document(BytesIO(build_attachment_bytes(content, "docx", title="说明", genre="official")))
+    assert sum(marker in p.text for p in document.paragraphs) == 3
+    assert not document.element.body.xpath('.//w:br[@w:type="page"]')
+    web = render_web_attachment(marker, title="说明", filename="help.html", genre="official", markdown=True)
+    assert "pagebreak" in web
+
+
 def test_xlsx_styles_header_numbers_and_explicit_merges():
     payload = build_attachment_bytes(
         "总标题,总标题\nname,count\nweb,2\nnote,12%",

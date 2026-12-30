@@ -18,6 +18,7 @@ import pytest
 from django.utils import timezone
 
 from apps.opspilot.models.memory_mgmt import Memory, MemorySpace, MemoryWriteCache
+from apps.opspilot.tasks.memory import _apply_memory_write_plan
 from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_read import MemoryReadNode
 from apps.opspilot.utils.chat_flow_utils.nodes.memory.memory_write import MemoryWriteNode
 
@@ -982,6 +983,7 @@ class TestBuildMemoryWriteClientTimeout:
             _build_memory_write_client(llm_model.id)
 
         mock_create.assert_called_once()
+        assert mock_create.call_args.args[0].temperature is None
         assert mock_create.call_args.kwargs["timeout"] == 600
 
     def test_memory_write_client_timeout_can_be_overridden_by_env(self, monkeypatch):
@@ -1012,7 +1014,7 @@ class TestProcessMemoryWriteWithLLM:
         memory_space_team.save()
 
         # Mock LLM response for "create" decision
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = '```json\n{"action": "create", "memory_id": null, "title": "New Topic", "content": "Completely new content"}\n```'
 
         mock_client = MagicMock()
@@ -1044,7 +1046,7 @@ class TestProcessMemoryWriteWithLLM:
         existing_memory = team_memories[0]
 
         # Mock LLM response for "update" decision with merged content
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = (
             f'{{"action": "update", "memory_id": {existing_memory.id}, '
             f'"title": "Server Config", '
@@ -1079,7 +1081,7 @@ class TestProcessMemoryWriteWithLLM:
         memory_space_team.save()
 
         # Mock LLM response with invalid JSON
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = "This is not valid JSON at all"
 
         mock_client = MagicMock()
@@ -1119,7 +1121,7 @@ class TestProcessMemoryWriteWriteRule:
 
         def mock_invoke(messages):
             call_count[0] += 1
-            mock_resp = MagicMock()
+            mock_resp = MagicMock(response_metadata={"finish_reason": "stop"})
             if call_count[0] == 1:
                 # First call: write_rule normalization
                 mock_resp.content = "- Key fact 1\n- Key fact 2"
@@ -1184,7 +1186,7 @@ class TestProcessMemoryWriteUpdateTargetNotFound:
         memory_space_team.save()
 
         # Mock LLM response with non-existent memory_id
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = '{"action": "update", "memory_id": 99999, "title": "Ghost Memory", "content": "Content for ghost"}'
 
         mock_client = MagicMock()
@@ -1678,7 +1680,7 @@ class TestProcessMemoryWriteCacheBatching:
 
         def invoke(messages):
             invoke_atomic_depths.append(len(connection.atomic_blocks))
-            response = MagicMock()
+            response = MagicMock(response_metadata={"finish_reason": "stop"})
             if len(invoke_atomic_depths) == 1:
                 response.content = "summarized new content"
             else:
@@ -1707,7 +1709,7 @@ class TestProcessMemoryWriteCacheBatching:
     def test_apply_memory_write_plan_appends_when_memory_changes_after_prepare(self, memory_space_team):
         from django.db import transaction
 
-        from apps.opspilot.tasks import _apply_memory_write_plan, _prepare_memory_write_plan
+        from apps.opspilot.tasks import _prepare_memory_write_plan
 
         llm_model = create_test_llm_model(None)
         memory_space_team.default_model = str(llm_model.id)
@@ -1724,7 +1726,7 @@ class TestProcessMemoryWriteCacheBatching:
             updated_by="team",
         )
 
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = '{"title": "Merged Memory", "content": "old content\\nnew content"}'
         mock_client = MagicMock()
         mock_client.invoke.return_value = mock_response
@@ -1763,7 +1765,7 @@ class TestProcessMemoryWriteCacheBatching:
     def test_apply_memory_write_plan_does_not_restore_deleted_memory_content(self, memory_space_team):
         from django.db import transaction
 
-        from apps.opspilot.tasks import _apply_memory_write_plan, _prepare_memory_write_plan
+        from apps.opspilot.tasks import _prepare_memory_write_plan
 
         llm_model = create_test_llm_model(None)
         memory_space_team.default_model = str(llm_model.id)
@@ -1780,7 +1782,7 @@ class TestProcessMemoryWriteCacheBatching:
             updated_by="team",
         )
 
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = '{"title": "Merged Memory", "content": "old content\\nnew content"}'
         mock_client = MagicMock()
         mock_client.invoke.return_value = mock_response
@@ -1803,7 +1805,8 @@ class TestProcessMemoryWriteCacheBatching:
         memory.delete()
 
         with transaction.atomic():
-            _apply_memory_write_plan(write_plan)
+            _, result = _apply_memory_write_plan(write_plan)
+            assert result == "applied"
 
         memory = Memory.objects.get(memory_space=memory_space_team, organization_id=1)
         assert memory.title == "Flush Memory"
@@ -1834,10 +1837,8 @@ class TestProcessMemoryWriteCacheBatching:
 
         def invoke(messages):
             captured_prompts.append(messages[-1].content)
-            response = MagicMock()
-            response.content = (
-                '{"title": "K8s RCA", "content": "### RC-JVM-CGROUP-001\\n- reason: OOMKilled\\n- 复发:2026-07-01 15:30 | ns/app | INC-2026-07-0001"}'
-            )
+            response = MagicMock(response_metadata={"finish_reason": "stop"})
+            response.content = '{"card": "### RC-JVM-CGROUP-001\\n- reason: OOMKilled\\n- 复发:2026-07-01 15:30 | ns/app | INC-2026-07-0001"}'
             return response
 
         mock_client.invoke.side_effect = invoke
@@ -1859,7 +1860,7 @@ class TestProcessMemoryWriteCacheBatching:
 
         assert len(captured_prompts) == 1
         assert write_rule in captured_prompts[0]
-        assert "## 写入规则" in captured_prompts[0]
+        assert "<user_rule>" in captured_prompts[0]
 
     def test_flush_recovers_stale_legacy_processing_cache_without_timestamp(self, memory_space_team):
         from apps.opspilot.tasks import MEMORY_WRITE_PROCESSING_TTL_SECONDS, flush_memory_write_cache_for_node
@@ -2175,7 +2176,7 @@ class TestMemoryWriteCacheFlushTriggers:
         memory_space_team.default_model = str(llm_model.id)
         memory_space_team.save()
 
-        mock_response = MagicMock()
+        mock_response = MagicMock(response_metadata={"finish_reason": "stop"})
         mock_response.content = "- batched summary"
         mock_client = MagicMock()
         mock_client.invoke.return_value = mock_response
@@ -2578,7 +2579,7 @@ class TestWriteRulePromptInjectionGuard:
 
         def mock_invoke(messages):
             captured.append(messages)
-            resp = MagicMock()
+            resp = MagicMock(response_metadata={"finish_reason": "stop"})
             resp.content = "normalized content"
             return resp
 
@@ -2650,7 +2651,7 @@ class TestWriteRulePromptInjectionGuard:
 
         def mock_invoke(messages):
             captured.append(messages)
-            resp = MagicMock()
+            resp = MagicMock(response_metadata={"finish_reason": "stop"})
             resp.content = "summarized"
             return resp
 
@@ -2706,7 +2707,7 @@ def test_legacy_memory_node_engine_failure_is_private_and_passes_input(memory_sp
     assert call.call_args.kwargs["entity"].organization_id == 42
     if operation == "read":
         manager.set_variable.assert_called_once_with("memory_context", "")
-    record, = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
+    (record,) = [item for item in caplog.records if item.name == "opspilot" and item.levelno == logging.ERROR]
     assert record.msg == "event=workflow_memory_failed node_id=%s space_id=%s failed_stage=%s error_type=%s"
     assert record.args == ("legacy", str(memory_space_team.id), operation, "RuntimeError")
     assert record.getMessage() == (

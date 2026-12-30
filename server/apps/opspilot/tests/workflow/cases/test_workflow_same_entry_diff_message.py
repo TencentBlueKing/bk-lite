@@ -9,6 +9,8 @@ The LLM call is mocked with a side_effect that maps input messages to
 intents dynamically, simulating real intent classification behavior.
 """
 
+import json
+
 import pytest
 
 from apps.opspilot.utils.chat_flow_utils.engine.core.base_executor import BaseNodeExecutor
@@ -63,11 +65,9 @@ class RecordingAgentExecutor(BaseNodeExecutor):
 # ---------------------------------------------------------------------------
 
 
-def _dynamic_invoke_chat(params, *args, **kwargs):
-    """Side effect for ChatService.invoke_chat that maps message to intent."""
-    user_message = params.get("user_message", "")
-    intent = _MSG_TO_INTENT.get(user_message, "unknown")
-    return ({"message": intent}, {}, {})
+def _classify_message(request, messages):
+    user_message = json.loads(messages[-1]["content"])["input"]
+    return json.dumps({"intent": _MSG_TO_INTENT.get(user_message, "unknown")})
 
 
 # ---------------------------------------------------------------------------
@@ -80,8 +80,8 @@ def _make_engine_dynamic(workflow, mocker):
     engine = create_chat_flow_engine(workflow, ENTRY_NODE_ID)
 
     mocker.patch(
-        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.ChatService.invoke_chat",
-        side_effect=_dynamic_invoke_chat,
+        "apps.opspilot.utils.chat_flow_utils.nodes.intent.intent_classifier.LLMClientFactory.invoke_isolated",
+        side_effect=_classify_message,
     )
 
     recorder = RecordingAgentExecutor(engine.variable_manager)

@@ -23,6 +23,7 @@
   - ❌ 改名 / 收紧 / 删除已发布字段，或复用旧 `path` 承载新语义——破坏性变更必须以**新 path 或新版本段**发布。
 - ✅ **内部实现可自由重构**：函数名、形参名、内部 serializer 与调用链，通过暴露专用 serializer 与
   `param_map` 与契约解耦。
+- 内部函数 GET 的数组仍支持逗号分隔。元素本身含逗号时，对声明为 `ListField` 的参数可重复传 `key[]=值`，单元素也使用相同写法，按顺序逐项解码。混用 `key` 和 `key[]` 返回 `SCHEMA_INVALID`。标量、JSON 请求体、权限和组织注入规则不变。
 - ✅ 新增错误码只能追加（additive），不得复用或改变既有 code 的语义。
 
 ## 2. 内部接口暴露（`@openapi_expose`）
@@ -46,6 +47,7 @@
     仍在权限位层直通，测不出填错；钥匙名单外即使超管也 403。声明 permission 后**必须用非超管
     实测一次**，并用名单外端点确认 Scope。
 - ✅ **`team_free` 仅限无组织维度的公共元信息接口**，须附「响应不含组织字段」断言测试并经安全评审。
+- ✅ `GET monitor/instances` 在调用者可见的实例项中返回整数 `interval_seconds`，表示配置的采集间隔（秒）。核对实际到数、采样时间或告警频率时，须分别查证对应数据。
 - ✅ 监控按名称查询走新路径 `monitor/metrics/instant-by-name`、`monitor/metrics/range-by-name`（`instance_name` + `metric_name`，可选 `object_name`）。原 `instant` / `range` 仍只收主键，不得改入参。名称必须精确匹配，禁止 `icontains`。
 - ✅ 监控单策略配置走 NATS 同口径 OpenAPI：`GET monitor/standalone-policies`、`GET monitor/standalone-policies/detail`、`GET monitor/policies/search`、`GET monitor/condition-metrics`；写操作先 `POST .../preview-create|update|delete` 再 `POST .../apply-create|update|delete`。不开放策略组写接口，不接受原始查询语句。原 `GET monitor/policies` 与 `POST monitor/standalone-policies`（主机快捷创建）保持不变。
 

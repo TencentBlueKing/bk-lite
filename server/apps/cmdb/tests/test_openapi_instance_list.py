@@ -1,5 +1,6 @@
 """统一 OpenAPI 网关：CMDB 实例列表双租户契约。"""
 
+import json
 import uuid
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
@@ -169,6 +170,44 @@ def test_api_tenant_cannot_list_other_org_instances(tenants, instance_catalog):
             "organization": [tenants.b.team.id],
         }
     ]
+
+
+@pytest.mark.parametrize(
+    ("tenant", "filters"),
+    [
+        ("a", '[{"inst_name":"private-input"}]'),
+        ("b", '[{"field":"private-input","type":"str=","value":"example"}]'),
+    ],
+)
+def test_invalid_filters_provide_usable_example(tenants, instance_catalog, tenant, filters):
+    client = APIClient()
+    auth = _auth(getattr(tenants, tenant).token)
+    response = client.get(URL, {"model_id": "host", "filters": filters}, **auth)
+
+    assert response.status_code == 400
+    error = response.json()
+    assert error["result"] is False
+    assert error["code"] == "BUSINESS_REJECTED"
+    message = error["message"]
+    assert "private-input" not in message
+    assert "filters" in message and "attr_id" in message
+    example, _ = json.JSONDecoder().raw_decode(message, message.index("[{"))
+    assert example[0]["field"] == "inst_name"
+    assert example[0]["type"] == "str="
+    assert example[0]["value"]
+
+    example[0]["value"] = f"host-{tenant}"
+    corrected = client.get(URL, {"model_id": "host", "filters": json.dumps(example)}, **auth)
+    assert corrected.status_code == 200
+    assert [row["inst_name"] for row in corrected.json()["data"]["items"]] == [f"host-{tenant}"]
+
+
+def test_invalid_order_keeps_generic_error(tenants, instance_catalog):
+    response = APIClient().get(URL, {"model_id": "host", "order": "private-input"}, **_auth(tenants.a.token))
+
+    assert response.status_code == 400
+    assert response.json()["code"] == "BUSINESS_REJECTED"
+    assert response.json()["message"] == "请求参数非法"
 
 
 def test_forged_team_is_rejected(tenants, instance_catalog):

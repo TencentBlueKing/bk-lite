@@ -3,6 +3,7 @@
 from functools import partial
 
 from apps.core.openapi.decorators import OperationLogSpec, openapi_expose
+from apps.core.operation_log import OperationAction
 from apps.monitor import openapi_policy_responses as policy_responses
 from apps.monitor import openapi_responses as responses
 from apps.monitor.nats.monitor import (
@@ -96,7 +97,6 @@ from apps.monitor.operation_log import (
     describe_create_integration,
     describe_delete_integrations,
 )
-from apps.core.operation_log import OperationAction
 
 expose_monitor_api = partial(openapi_expose, inject="team_list_with_user", permission_app="monitor")
 
@@ -110,7 +110,7 @@ _CATALOG_SCOPE = "监控对象是平台目录，各组织看到同一份可见�
     schema=MonitorObjectQuerySerializer,
     response_schema=responses.Objects,
     permission="object-View",
-    summary=f"分页查询可见监控对象（{_CATALOG_SCOPE}）",
+    summary=f"分页查询可见监控对象，按配置顺序 order 升序，同序按 id 升序（{_CATALOG_SCOPE}）",
 )
 def openapi_list_objects(page=1, page_size=20, keyword="", *, team=None, user_info=None):
     del user_info
@@ -123,7 +123,7 @@ def openapi_list_objects(page=1, page_size=20, keyword="", *, team=None, user_in
     schema=MonitorInstanceQuerySerializer,
     response_schema=responses.Instances,
     permission="asset-View",
-    summary=f"分页查询监控实例（{_ORG_SCOPE}）",
+    summary=f"分页查询监控实例及采集周期。interval_seconds 为每个实例配置的采集间隔（秒），独立于告警检查周期（{_ORG_SCOPE}）",
 )
 def openapi_list_instances(
     page=1,
@@ -177,7 +177,7 @@ def openapi_list_policies(
     schema=MonitorMetricQuerySerializer,
     response_schema=responses.Metrics,
     permission="view_list-View",
-    summary=f"分页查询监控对象的指标定义，不含查询语句（{_ORG_SCOPE}）",
+    summary=f"分页查询监控对象的指标定义，按 sort_order、id 升序，不含查询语句和采样值（{_ORG_SCOPE}）",
 )
 def openapi_list_metrics(
     page=1,
@@ -759,7 +759,7 @@ def openapi_host_top(metric_type, start, end, aggregation="", limit=None, *, tea
     schema=MonitorInstanceMetricsQuerySerializer,
     response_schema=responses.InstanceMetrics,
     permission="view_list-View",
-    summary=f"查询一个监控实例上的指标（{_QUERY_SCOPE}）",
+    summary=f"查询监控实例的指标定义。only_with_data=true 时按回看窗口筛选本页有采样的指标，count 为筛选前总数（{_QUERY_SCOPE}）",
 )
 def openapi_instance_metrics(
     monitor_obj_id,

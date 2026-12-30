@@ -172,10 +172,8 @@ def _normalize_message_content(content) -> str:
     return str(content)
 
 
-DEFAULT_CHAT_TEMPERATURE = 1.0
-# 用户对话忽略技能表/请求滑条，固定 DEFAULT_CHAT_TEMPERATURE。
-# 内部节点（如意图分类）通过该键显式保留低温采样，仍经 resolve_gateway_temperature 省略。
-INTERNAL_SAMPLING_TEMPERATURE_KEY = "internal_sampling_temperature"
+# 普通对话及内部任务省略温度，由模型服务决定采样默认值。
+DEFAULT_CHAT_TEMPERATURE: float | None = None
 
 
 def _request_temperature(request: BasicLLMRequest) -> float | None:

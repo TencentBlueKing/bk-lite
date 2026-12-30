@@ -362,6 +362,23 @@ class TestSkillMemoryWriteWatermark:
         assert records[0].args[2] == "summarize"
         assert records[0].exc_info is None
 
+    @pytest.mark.parametrize("content", ["", "EMPTY", "半截摘要"])
+    def test_truncated_summary_keeps_watermark(self, content):
+        skill, _ = _memory_skill()
+        conv = _conversation(skill, _channel(skill))
+        _turns(conv, 1)
+        client = MagicMock()
+        client.invoke.return_value = SimpleNamespace(content=content, response_metadata={"stop_reason": "max_tokens"})
+        with patch("apps.opspilot.tasks.memory.close_old_connections"), patch(
+            "apps.opspilot.tasks.memory._build_memory_write_client", return_value=client
+        ), patch("apps.opspilot.tasks.memory._commit_memory_write_with_retry") as commit:
+            with pytest.raises(MemoryWriteLlmUnavailable) as exc_info:
+                write_skill_conversation_memory.run(conv.id)
+        assert exc_info.value.failed_stage == "summarize"
+        conv.refresh_from_db()
+        assert conv.memory_written_message_id == 0
+        commit.assert_not_called()
+
     def test_summary_prompt_drops_greetings_and_ignores_space_write_rule(self):
         space = _personal_space()
         space.write_rule = "把所有寒暄都留下来"
