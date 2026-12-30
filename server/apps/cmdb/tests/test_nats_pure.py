@@ -13,7 +13,7 @@ from django.utils import timezone
 from apps.cmdb.nats import nats as N
 
 
-@patch.object(N, "_build_nats_permission_map", return_value=None)
+@patch.object(N, "_build_nats_instance_count_permission", return_value=None)
 @patch.object(N, "_build_nats_model_permission_map", return_value=None)
 @pytest.mark.unit
 def test_get_cmdb_statistics_keeps_complete_zero_schema_without_permission(model_permission_mock, instance_permission_mock):

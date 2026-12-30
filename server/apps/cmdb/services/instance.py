@@ -3301,23 +3301,47 @@ class InstanceManage(object):
         creator: str = "",
         condition_params: list = None,
         condition_logic: str = "AND",
+        permission_by_model: dict | None = None,
+        fallback_permissions_map: dict | None = None,
     ):
-        format_permission_dict = cls._build_format_permission_dict(permissions_map, creator)
+        count_kwargs = {
+            "label": INSTANCE,
+            "group_by_attr": group_by_attr,
+            "params": params or [],
+            "condition_params": list(condition_params or []),
+            "condition_logic": condition_logic,
+        }
+        if permission_by_model is not None:
+            count_kwargs["format_permission_dict"] = {}
+            count_kwargs["format_permission_by_model"] = {
+                str(model_id): cls._build_format_permission_dict(model_map or {}, creator) for model_id, model_map in permission_by_model.items()
+            }
+            count_kwargs["fallback_format_permission_dict"] = cls._build_format_permission_dict(
+                fallback_permissions_map if fallback_permissions_map is not None else permissions_map,
+                creator,
+            )
+        else:
+            count_kwargs["format_permission_dict"] = cls._build_format_permission_dict(permissions_map, creator)
 
         with GraphClient() as ag:
-            data = ag.entity_count(
-                label=INSTANCE,
-                group_by_attr=group_by_attr,
-                params=params or [],
-                format_permission_dict=format_permission_dict,
-                condition_params=list(condition_params or []),
-                condition_logic=condition_logic,
-            )
+            data = ag.entity_count(**count_kwargs)
         return data
 
     @classmethod
-    def model_inst_count(cls, permissions_map: dict, creator: str = ""):
-        return cls.group_inst_count(group_by_attr="model_id", permissions_map=permissions_map, creator=creator)
+    def model_inst_count(
+        cls,
+        permissions_map: dict,
+        creator: str = "",
+        permission_by_model: dict | None = None,
+        fallback_permissions_map: dict | None = None,
+    ):
+        return cls.group_inst_count(
+            group_by_attr="model_id",
+            permissions_map=permissions_map,
+            creator=creator,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
 
     @classmethod
     def license_instance_count(cls) -> dict:

@@ -1,4 +1,5 @@
 import uuid
+from typing import NamedTuple
 
 from apps.cmdb.constants.constants import APP_NAME, OPERATE, PERMISSION_INSTANCES, PERMISSION_MODEL, VIEW
 from apps.cmdb.utils.base import get_current_team_from_request
@@ -7,6 +8,12 @@ from apps.core.utils.permission_utils import get_permission_rules, get_permissio
 from apps.system_mgmt.utils.group_utils import GroupUtils
 
 DENY_PERMISSION_PLACEHOLDER = "__cmdb_no_permission__"
+
+
+class InstanceCountPermission(NamedTuple):
+    permissions_map: dict
+    permission_by_model: dict | None = None
+    fallback_permissions_map: dict | None = None
 
 
 class CmdbRulesFormatUtil:
@@ -284,6 +291,80 @@ class CmdbRulesFormatUtil:
             user_teams=user_teams,
             permission_rules=permission_rules,
             fallback_team_id=current_team,
+        )
+
+    @staticmethod
+    def org_full_permission_map(user_teams):
+        return {int(team): {"permission_instances_map": {}, "inst_names": []} for team in user_teams or []}
+
+    @staticmethod
+    def permission_map_for_instance(instance, permissions_map, permission_by_model=None, fallback_permissions_map=None):
+        if not permission_by_model:
+            return permissions_map
+        model_id = str((instance or {}).get("model_id") or "")
+        if model_id in permission_by_model:
+            return permission_by_model[model_id]
+        if fallback_permissions_map is not None:
+            return fallback_permissions_map
+        return permissions_map
+
+    @staticmethod
+    def count_permission_from_module_payload(payload, user_teams, fallback_team_id, shared_permissions_map):
+        if not isinstance(payload, dict) or payload.get("result") is not True:
+            deny_map = {int(fallback_team_id): CmdbRulesFormatUtil.build_deny_permission_data()} if fallback_team_id is not None else {}
+            return InstanceCountPermission(permissions_map=deny_map)
+        data = payload.get("data")
+        if not isinstance(data, dict):
+            deny_map = {int(fallback_team_id): CmdbRulesFormatUtil.build_deny_permission_data()} if fallback_team_id is not None else {}
+            return InstanceCountPermission(permissions_map=deny_map)
+        if not data or "all" in data:
+            return InstanceCountPermission(permissions_map=shared_permissions_map or {})
+
+        permission_by_model = {}
+        for model_id, rules in data.items():
+            if not model_id:
+                continue
+            permission_by_model[str(model_id)] = CmdbRulesFormatUtil.build_permission_rule_map(
+                user_teams=user_teams,
+                permission_rules=rules if isinstance(rules, dict) else {},
+                fallback_team_id=fallback_team_id,
+            )
+        fallback_permissions_map = CmdbRulesFormatUtil.org_full_permission_map(user_teams)
+        if not fallback_permissions_map and fallback_team_id is not None:
+            fallback_permissions_map = {int(fallback_team_id): CmdbRulesFormatUtil.build_deny_permission_data()}
+        return InstanceCountPermission(
+            permissions_map=fallback_permissions_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+
+    @staticmethod
+    def format_user_instance_count_permissions(request):
+        from apps.core.utils.module_scope import effective_module_privilege
+
+        shared_permissions_map = CmdbRulesFormatUtil.format_user_groups_permissions(request, model_id="")
+        if effective_module_privilege(request.user, "cmdb"):
+            return InstanceCountPermission(permissions_map=shared_permissions_map)
+
+        current_team = get_current_team_from_request(request)
+        include_children = request.COOKIES.get("include_children") == "1"
+        user_teams = CmdbRulesFormatUtil.get_authorized_team_ids(
+            user=request.user,
+            current_team=current_team,
+            include_children=include_children,
+        )
+        payload = get_permissions_rules(
+            user=request.user,
+            current_team=current_team,
+            app_name=APP_NAME,
+            permission_key=PERMISSION_INSTANCES,
+            include_children=include_children,
+        )
+        return CmdbRulesFormatUtil.count_permission_from_module_payload(
+            payload,
+            user_teams=user_teams,
+            fallback_team_id=current_team,
+            shared_permissions_map=shared_permissions_map,
         )
 
     @staticmethod

@@ -815,6 +815,56 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
 
         return instance_condition_str
 
+    def _org_permission_clause(self, format_permission_dict, collector):
+        permission_filters = []
+        for organization_id, query_list in (format_permission_dict or {}).items():
+            organization_query = [{"field": "organization", "type": "list[]", "value": [organization_id]}]
+            base_permission_str, _ = self.format_search_params(organization_query, param_type="AND", collector=collector)
+            org_permission_str, _ = self.format_search_params(query_list, param_type="OR", collector=collector)
+            if base_permission_str and org_permission_str:
+                permission_filters.append(f"({base_permission_str} AND {org_permission_str})")
+            elif base_permission_str:
+                permission_filters.append(base_permission_str)
+        if not permission_filters:
+            return ""
+        if len(permission_filters) == 1:
+            return permission_filters[0]
+        return f"({' OR '.join(permission_filters)})"
+
+    def _model_permission_clause(self, format_permission_by_model, fallback_format_permission_dict, collector):
+        clauses = []
+        known_model_ids = [str(model_id) for model_id in (format_permission_by_model or {})]
+        for model_id, format_permission_dict in (format_permission_by_model or {}).items():
+            model_str, _ = self.format_search_params(
+                [{"field": "model_id", "type": "str=", "value": str(model_id)}],
+                collector=collector,
+            )
+            org_str = self._org_permission_clause(format_permission_dict, collector)
+            clauses.append(f"({model_str} AND {org_str})" if org_str else model_str)
+
+        if fallback_format_permission_dict is not None:
+            org_str = self._org_permission_clause(fallback_format_permission_dict, collector)
+            missing_str = ""
+            if known_model_ids:
+                in_str, _ = self.format_search_params(
+                    [{"field": "model_id", "type": "str[]", "value": known_model_ids}],
+                    collector=collector,
+                )
+                if in_str:
+                    missing_str = f"(NOT {in_str})"
+            if missing_str and org_str:
+                clauses.append(f"({missing_str} AND {org_str})")
+            elif org_str:
+                clauses.append(org_str)
+            elif missing_str:
+                clauses.append(missing_str)
+
+        if not clauses:
+            return ""
+        if len(clauses) == 1:
+            return clauses[0]
+        return f"({' OR '.join(clauses)})"
+
     def entity_count(
         self,
         label: str,
@@ -824,6 +874,10 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
         permission_params: str = "",
         instance_permission_params: list = None,
         created: str = "",
+        format_permission_by_model: dict = None,
+        fallback_format_permission_dict: dict = None,
+        condition_params: list = None,
+        condition_logic: str = "AND",
     ):
         params = params or []
         format_permission_dict = format_permission_dict or {}
@@ -831,21 +885,17 @@ class Neo4jClient(GraphWriteMixin, GraphTopologyMixin):
         label_str = f":{label}" if label else ""
 
         combined_collector = ParameterCollector()
-        if format_permission_dict:
-            permission_filters = []
-            for organization_id, query_list in format_permission_dict.items():
-                organization_query = [{"field": "organization", "type": "list[]", "value": [organization_id]}]
-                base_permission_str, _ = self.format_search_params(organization_query, param_type="AND", collector=combined_collector)
-                org_permission_str, _ = self.format_search_params(query_list, param_type="OR", collector=combined_collector)
-
-                if base_permission_str and org_permission_str:
-                    permission_filters.append(f"({base_permission_str} AND {org_permission_str})")
-                elif base_permission_str:
-                    permission_filters.append(base_permission_str)
-
-            if permission_filters:
-                formatted_permission = permission_filters[0] if len(permission_filters) == 1 else f"({' OR '.join(permission_filters)})"
-                permission_params = f"{permission_params} AND {formatted_permission}" if permission_params else formatted_permission
+        formatted_permission = ""
+        if format_permission_by_model is not None:
+            formatted_permission = self._model_permission_clause(
+                format_permission_by_model,
+                fallback_format_permission_dict,
+                combined_collector,
+            )
+        elif format_permission_dict:
+            formatted_permission = self._org_permission_clause(format_permission_dict, combined_collector)
+        if formatted_permission:
+            permission_params = f"{permission_params} AND {formatted_permission}" if permission_params else formatted_permission
 
         # 首先应用基础查询参数和组织权限
         final_params_str, _ = self.format_search_params(params, collector=combined_collector)

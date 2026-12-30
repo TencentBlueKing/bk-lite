@@ -7,6 +7,7 @@ from datetime import datetime as _datetime
 from datetime import timezone as _timezone
 from functools import reduce, wraps
 from operator import or_
+from types import SimpleNamespace
 from typing import Optional
 from uuid import UUID
 from zoneinfo import ZoneInfo
@@ -55,6 +56,7 @@ from apps.cmdb.services.classification import ClassificationManage
 from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_to_instance, attach_cloud_region_display_to_mapping
 from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.context_permission import authorized_teams_for_identity
+from apps.cmdb.services.context_permission import build_instance_count_permission as _build_nats_instance_count_permission
 from apps.cmdb.services.context_permission import build_model_picker_permission_map as _build_nats_model_picker_permission_map
 from apps.cmdb.services.context_permission import build_permission_map as _build_nats_permission_map
 from apps.cmdb.services.context_permission import normalize_permission_user as _normalize_permission_user
@@ -313,7 +315,34 @@ def _merge_collect_instance_aliases(parent, aliases):
         parent[_find_collect_instance_alias(parent, alias)] = root
 
 
-def _authorized_collect_instance_keys(task_keys, permissions_map, creator=""):
+def _nats_count_username(user_info):
+    user = (user_info or {}).get("user")
+    if hasattr(user, "username"):
+        return user.username or ""
+    return str(user or "")
+
+
+def _model_inst_count_for_user(user_info, count_permission):
+    return InstanceManage.model_inst_count(
+        permissions_map=count_permission.permissions_map,
+        creator=_nats_count_username(user_info),
+        permission_by_model=count_permission.permission_by_model,
+        fallback_permissions_map=count_permission.fallback_permissions_map,
+    )
+
+
+def _group_inst_count_for_user(user_info, count_permission, group_by_attr, params=None):
+    return InstanceManage.group_inst_count(
+        group_by_attr=group_by_attr,
+        permissions_map=count_permission.permissions_map,
+        params=params,
+        creator=_nats_count_username(user_info),
+        permission_by_model=count_permission.permission_by_model,
+        fallback_permissions_map=count_permission.fallback_permissions_map,
+    )
+
+
+def _authorized_collect_instance_keys(task_keys, permissions_map, creator="", count_permission=None):
     """任务挂载钥匙与当前用户有权实例求交，排除已删/无权实例。同一实例的 uuid/_id 只计一次。"""
     if not task_keys:
         return set()
@@ -326,21 +355,40 @@ def _authorized_collect_instance_keys(task_keys, permissions_map, creator=""):
         else:
             uuid_keys.append(str(key))
 
-    format_permission_dict = InstanceManage._build_format_permission_dict(permissions_map or {}, creator)
     query_batches = []
     if uuid_keys:
         query_batches.append([{"field": "inst_uuid", "type": "str[]", "value": uuid_keys}])
     if id_keys:
         query_batches.append([{"field": "id", "type": "id[]", "value": id_keys}])
 
+    permission_by_model = getattr(count_permission, "permission_by_model", None) if count_permission is not None else None
+    fallback_permissions_map = getattr(count_permission, "fallback_permissions_map", None) if count_permission is not None else None
+    if count_permission is not None and permission_by_model is None:
+        permissions_map = count_permission.permissions_map
+    format_permission_dict = None if permission_by_model is not None else InstanceManage._build_format_permission_dict(permissions_map or {}, creator)
+
     parent = {}
     matched_keys = set()
     with GraphClient() as ag:
         for params in query_batches:
+            if permission_by_model is not None:
+                query_kwargs = {
+                    "format_permission_dict": {},
+                    "format_permission_by_model": {
+                        str(model_id): InstanceManage._build_format_permission_dict(model_map or {}, creator)
+                        for model_id, model_map in permission_by_model.items()
+                    },
+                    "fallback_format_permission_dict": InstanceManage._build_format_permission_dict(
+                        fallback_permissions_map if fallback_permissions_map is not None else permissions_map,
+                        creator,
+                    ),
+                }
+            else:
+                query_kwargs = {"format_permission_dict": format_permission_dict or {}}
             entities, _ = ag.query_entity(
                 INSTANCE,
                 params,
-                format_permission_dict=format_permission_dict,
+                **query_kwargs,
             )
             for entity in entities or []:
                 aliases = _collect_instance_alias_keys(entity)
@@ -1527,8 +1575,8 @@ def get_cmdb_statistics(user_info=None, **kwargs):
         }
     """
     model_permissions_map = _build_nats_model_permission_map(user_info)
-    instance_permissions_map = _build_nats_permission_map(user_info)
-    if model_permissions_map is None or instance_permissions_map is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if model_permissions_map is None or count_permission is None:
         return {
             "result": True,
             "data": {
@@ -1546,7 +1594,7 @@ def get_cmdb_statistics(user_info=None, **kwargs):
 
     classifications = ClassificationManage.search_model_classification()
     visible_models = ModelManage.search_model(permissions_map=model_permissions_map)
-    model_counts = InstanceManage.model_inst_count(permissions_map=instance_permissions_map)
+    model_counts = _model_inst_count_for_user(user_info, count_permission)
     instance_count = sum(model_counts.values())
     model_count = len(visible_models)
     classification_count = len(classifications)
@@ -1554,7 +1602,14 @@ def get_cmdb_statistics(user_info=None, **kwargs):
     empty_model_count = max(model_count - model_with_instance_count, 0)
     model_coverage_rate = round((model_with_instance_count / model_count) * 100, 1) if model_count else 0
     task_keys = _collect_task_instance_keys(user_info)
-    collected_instance_count = len(_authorized_collect_instance_keys(task_keys, instance_permissions_map))
+    collected_instance_count = len(
+        _authorized_collect_instance_keys(
+            task_keys,
+            count_permission.permissions_map,
+            creator=_nats_count_username(user_info),
+            count_permission=count_permission,
+        )
+    )
     collect_coverage_rate = round((collected_instance_count / instance_count) * 100, 1) if instance_count else 0
 
     return {
@@ -1648,8 +1703,20 @@ def _format_room3d_device(device):
     }
 
 
-def _get_room3d_rack_device_summary(rack_id, permission_map=None, user=None):
-    rack_layout = rack_room.get_rack_layout(rack_id, permission_map=permission_map, user=user)
+def _get_room3d_rack_device_summary(
+    rack_id,
+    permission_map=None,
+    user=None,
+    permission_by_model=None,
+    fallback_permissions_map=None,
+):
+    rack_layout = rack_room.get_rack_layout(
+        rack_id,
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     placed_devices = rack_layout.get("placed") or []
     unplaced_devices = rack_layout.get("unplaced") or []
     formatted_placed = [formatted for device in placed_devices if (formatted := _format_room3d_device(device)) is not None]
@@ -1734,17 +1801,34 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
     if not room_uuid_locator or room_uuid_locator[0] != "uuid":
         return _room3d_error("机房实例缺少合法 inst_uuid", code=409)
 
-    permission_map = _build_nats_permission_map(user_info)
-    if permission_map is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if count_permission is None:
         return _room3d_error("无权限查看当前机房", code=403)
 
     user_context = user_info or {}
     user = _normalize_permission_user(user_context.get("user"), domain=user_context.get("domain"))
-    if not InstanceManage._has_topology_view_permission(room, permission_map, user=user):
+    permission_map = count_permission.permissions_map
+    permission_by_model = count_permission.permission_by_model
+    fallback_permissions_map = count_permission.fallback_permissions_map
+    room_map = permission_map
+    if permission_by_model is not None:
+        room_map = CmdbRulesFormatUtil.permission_map_for_instance(
+            room,
+            permission_map,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
+        )
+    if not InstanceManage._has_topology_view_permission(room, room_map, user=user):
         return _room3d_error("无权限查看当前机房", code=403)
 
     room_id = int(room["_id"])
-    layout = rack_room.get_room_layout(room_id, permission_map=permission_map, user=user)
+    layout = rack_room.get_room_layout(
+        room_id,
+        permission_map=permission_map,
+        user=user,
+        permission_by_model=permission_by_model,
+        fallback_permissions_map=fallback_permissions_map,
+    )
     visible_layout_racks = (layout.get("racks") or []) + (layout.get("unplaced") or [])
     candidate_racks = []
     invalid_location_racks = []
@@ -1773,6 +1857,8 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
             rack_uuids,
             permission_map=permission_map,
             user=user,
+            permission_by_model=permission_by_model,
+            fallback_permissions_map=fallback_permissions_map,
         )
     else:
         device_summaries = {}
@@ -1781,7 +1867,13 @@ def get_room3d_layout(server_room_id=None, user_info=None, **kwargs):
         for rack_uuid in rack_uuids:
             rack_id = rack_id_by_uuid.get(rack_uuid)
             if rack_id is not None:
-                device_summaries[rack_uuid] = _get_room3d_rack_device_summary(rack_id, permission_map=permission_map, user=user)
+                device_summaries[rack_uuid] = _get_room3d_rack_device_summary(
+                    rack_id,
+                    permission_map=permission_map,
+                    user=user,
+                    permission_by_model=permission_by_model,
+                    fallback_permissions_map=fallback_permissions_map,
+                )
 
     rack_type_name_map = _get_room3d_rack_type_name_map()
     rack_state_name_map = _get_room3d_rack_state_name_map()
@@ -1929,7 +2021,20 @@ def get_room_list(user_info=None, **kwargs):
     不做 _id→id / inst_name→name 等重命名。复用 ``InstanceManage.instance_list``
     的现成权限过滤自动按当前用户可见范围过滤。
     """
-    permission_map = _build_nats_permission_map(user_info) or {}
+    count_permission = _build_nats_instance_count_permission(user_info)
+    permission_map = {}
+    if count_permission is not None:
+        permission_map = count_permission.permissions_map or {}
+        if count_permission.permission_by_model is not None:
+            permission_map = (
+                CmdbRulesFormatUtil.permission_map_for_instance(
+                    {"model_id": "server_room"},
+                    count_permission.permissions_map,
+                    permission_by_model=count_permission.permission_by_model,
+                    fallback_permissions_map=count_permission.fallback_permissions_map,
+                )
+                or {}
+            )
     # 与 list_monitored_hosts 等选项源一致：data 是行列表。
     # 裸 {"items": ...} 没有 result，datasource_view._normalize_downstream_result 会判非标准。
     items = [item for item in rack_room.list_server_rooms(permission_map=permission_map, user_info=user_info) if item.get("inst_uuid")]
@@ -2632,7 +2737,7 @@ def _certificate_window_counts(user_info=None):
 @nats_client.register
 def get_directory_mail_summary(user_info=None, **kwargs):
     """目录与邮件配置数量：仪表盘 KPI 单值字段。"""
-    permission_map = _build_nats_permission_map(user_info)
+    count_permission = _build_nats_instance_count_permission(user_info)
     empty = {key: 0 for key, _model in _DIRECTORY_MAIL_SUMMARY_MODELS}
     empty.update(
         {
@@ -2642,10 +2747,10 @@ def get_directory_mail_summary(user_info=None, **kwargs):
             "certificate_within_90_days": 0,
         }
     )
-    if permission_map is None:
+    if count_permission is None:
         return {"result": True, "data": [empty], "message": ""}
 
-    counts = InstanceManage.model_inst_count(permissions_map=permission_map)
+    counts = _model_inst_count_for_user(user_info, count_permission)
     summary = {key: int(counts.get(model_id, 0) or 0) for key, model_id in _DIRECTORY_MAIL_SUMMARY_MODELS}
     window = _certificate_window_counts(user_info)
     summary["certificate_expired"] = window["certificate_expired"]
@@ -2683,8 +2788,8 @@ def get_directory_mail_certificate_window(user_info=None, **kwargs):
 @nats_client.register
 def get_directory_mail_runtime_gaps(scope=None, user_info=None, **kwargs):
     """目录/邮件/主机采集空态。无数据时返回可渲染的占位，避免查询失败。"""
-    permission_map = _build_nats_permission_map(user_info)
-    counts = InstanceManage.model_inst_count(permissions_map=permission_map) if permission_map else {}
+    count_permission = _build_nats_instance_count_permission(user_info)
+    counts = _model_inst_count_for_user(user_info, count_permission) if count_permission else {}
     scope = str(scope or "").strip().lower()
     if scope == "ad":
         models = ("ad_exchange", "ad_domain", "ad_domain_controller", "ad_site")
@@ -2740,8 +2845,8 @@ def get_classification_model_instance_counts(
         return {"result": True, "data": [], "message": ""}
 
     model_permissions = _build_nats_model_permission_map(user_info)
-    instance_permissions = _build_nats_permission_map(user_info)
-    if model_permissions is None or instance_permissions is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if model_permissions is None or count_permission is None:
         return {"result": True, "data": [], "message": ""}
 
     models = ModelManage.search_model(
@@ -2749,7 +2854,7 @@ def get_classification_model_instance_counts(
         permissions_map=model_permissions,
         classification_ids=[classification_id],
     )
-    counts = InstanceManage.model_inst_count(permissions_map=instance_permissions)
+    counts = _model_inst_count_for_user(user_info, count_permission)
     items = [
         {
             "label": model.get("model_name", ""),
@@ -2790,15 +2895,16 @@ def get_region_resource_overview(region=None, user_info=None, **kwargs):
         return {"result": True, "data": [], "message": ""}
     language = _resolve_nats_cmdb_language(user_info)
     model_permissions = _build_nats_model_permission_map(user_info)
-    instance_permissions = _build_nats_permission_map(user_info)
-    if model_permissions is None or instance_permissions is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if model_permissions is None or count_permission is None:
         return {"result": True, "data": [], "message": ""}
     models, classifications, allowed_regions = _region_catalog(language, model_permissions)
     if region not in {item["value"] for item in allowed_regions}:
         return {"result": True, "data": [], "message": ""}
-    counts = InstanceManage.group_inst_count(
+    counts = _group_inst_count_for_user(
+        user_info,
+        count_permission,
         group_by_attr="model_id",
-        permissions_map=instance_permissions,
         params=[{"field": "tag", "type": "list[]", "value": [f"region:{region}"]}],
     )
     return {"result": True, "data": build_region_resource_items(models, classifications, counts), "message": ""}
@@ -2853,8 +2959,8 @@ def get_classification_instance_counts(classification_ids=None, user_info=None, 
     model_permissions = _build_nats_model_permission_map(user_info)
     if model_permissions is None:
         return {"result": True, "data": [], "message": ""}
-    instance_permissions = _build_nats_permission_map(user_info)
-    if instance_permissions is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if count_permission is None:
         return {"result": True, "data": [], "message": ""}
 
     models = ModelManage.search_model(language=language, permissions_map=model_permissions)
@@ -2866,7 +2972,7 @@ def get_classification_instance_counts(classification_ids=None, user_info=None, 
     if missing:
         raise AssetOverviewQueryError(f"分类不存在或不可见: {', '.join(missing)}")
 
-    counts = InstanceManage.model_inst_count(permissions_map=instance_permissions)
+    counts = _model_inst_count_for_user(user_info, count_permission)
     return {
         "result": True,
         "data": build_classification_count_items(
@@ -2893,8 +2999,8 @@ def get_cloud_region_resource_counts(
     model_permissions = _build_nats_model_permission_map(user_info)
     if model_permissions is None:
         return {"result": True, "data": [], "message": ""}
-    instance_permissions = _build_nats_permission_map(user_info)
-    if instance_permissions is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if count_permission is None:
         return {"result": True, "data": [], "message": ""}
     language = _resolve_nats_cmdb_language(user_info)
     models = ModelManage.search_model(language=language, permissions_map=model_permissions)
@@ -2903,8 +3009,11 @@ def get_cloud_region_resource_counts(
         model_asst_ids,
         supplement_tag_key,
         supplement_tag_value,
-        instance_permission_map=instance_permissions,
+        instance_permission_map=count_permission.permissions_map,
         visible_models=models,
+        permission_by_model=count_permission.permission_by_model,
+        fallback_permissions_map=count_permission.fallback_permissions_map,
+        creator=_nats_count_username(user_info),
     )
     return {"result": True, "data": items, "message": ""}
 
@@ -2916,14 +3025,14 @@ def _rank_model_counts(user_info, *, classification_id=None, group_by="model"):
     names = {item["classification_id"]: item["classification_name"] for item in classifications}
 
     model_permissions = _build_nats_model_permission_map(user_info)
-    instance_permissions = _build_nats_permission_map(user_info)
-    if model_permissions is None or instance_permissions is None:
+    count_permission = _build_nats_instance_count_permission(user_info)
+    if model_permissions is None or count_permission is None:
         return []
 
     models = ModelManage.search_model(language=language, permissions_map=model_permissions)
     if classification_id:
         models = [model for model in models if model.get("classification_id") == classification_id]
-    counts = InstanceManage.model_inst_count(permissions_map=instance_permissions)
+    counts = _model_inst_count_for_user(user_info, count_permission)
     if group_by == "classification":
         totals = {}
         for model in models:
