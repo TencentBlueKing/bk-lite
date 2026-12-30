@@ -443,6 +443,17 @@ def _datasource_param_specs(data_source_id: int) -> list:
     return datasource.params
 
 
+def _datasource_schema(data_source_id: int) -> tuple[list, str]:
+    from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
+
+    datasource = DataSourceAPIModel.objects.filter(id=data_source_id).only("params", "rest_api").first()
+    if datasource is None:
+        return [], ""
+    params = datasource.params if isinstance(datasource.params, list) else []
+    rest_api = datasource.rest_api if isinstance(datasource.rest_api, str) else ""
+    return params, rest_api
+
+
 _SHARE_FIXED_CONFLICT = object()
 
 
@@ -476,12 +487,16 @@ def allowed_share_query_keys(*, dashboard, data_source_id: int) -> set[str]:
     filter_defs = {item.get("id"): item for item in _resource_filter_definitions(dashboard) if item.get("id")}
     matched_widget = False
     allow_query_list = False
-    schema_params = _datasource_param_specs(data_source_id)
+    schema_params, rest_api = _datasource_schema(data_source_id)
 
     for value_config in _matching_value_configs(dashboard=dashboard, data_source_id=data_source_id):
         matched_widget = True
         widget_params = value_config.get("dataSourceParams") or []
-        allowed.update(_param_names_from_specs(widget_params))
+        widget_names = _param_names_from_specs(widget_params)
+        allowed.update(widget_names)
+        # 未重存旧图快照仍是 time_range；前端运行时会改发 time。
+        if rest_api == "monitor/query_monitor_metric" and "time_range" in widget_names:
+            allowed.add("time")
 
         # fixed 可随请求出现，但取值不可由访客决定
         effective = _merge_effective_param_specs(

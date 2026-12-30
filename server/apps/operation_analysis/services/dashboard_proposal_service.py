@@ -1848,6 +1848,9 @@ def _match_option_value(token, choices: list[dict]):
     for item in choices:
         if item.get("value") == token or str(item.get("value")) == text:
             return item.get("value")
+        legacy_ids = item.get("legacy_ids") or []
+        if any(legacy == token or str(legacy) == text for legacy in legacy_ids):
+            return item.get("value")
     folded = text.casefold()
     for item in choices:
         if str(item.get("label") or "").strip().casefold() == folded:
@@ -2368,7 +2371,11 @@ def _choices_from_rows(rows, value_field, label_field) -> list[dict]:
         if not isinstance(row, dict) or row.get(value_field) in (None, ""):
             continue
         label = row.get(label_field) if isinstance(label_field, str) else None
-        choices.append({"label": "" if label in (None, "") else str(label), "value": row.get(value_field)})
+        choice = {"label": "" if label in (None, "") else str(label), "value": row.get(value_field)}
+        legacy_ids = row.get("legacy_ids")
+        if isinstance(legacy_ids, list):
+            choice["legacy_ids"] = legacy_ids
+        choices.append(choice)
     return choices
 
 

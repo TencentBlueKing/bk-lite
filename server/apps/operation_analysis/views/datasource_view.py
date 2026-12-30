@@ -643,6 +643,16 @@ def _resolve_request_params(instance, request_data):
     if rest_api in _ALERT_INSTANCE_FILTER_RETIRED_APIS:
         sanitized_request.pop("instance_ids", None)
         allowed_specs.pop("instance_ids", None)
+    # 监控指标查询的时间参数已改名为 time；未重存旧图仍可能提交 time_range。
+    if (
+        rest_api == "monitor/query_monitor_metric"
+        and "time" in allowed_specs
+        and "time_range" not in allowed_specs
+        and "time_range" in sanitized_request
+    ):
+        if sanitized_request.get("time") in (None, "", [], {}):
+            sanitized_request["time"] = sanitized_request["time_range"]
+        sanitized_request.pop("time_range", None)
 
     allowed_request_keys = set(allowed_specs.keys()) | RUNTIME_ALLOWED_KEYS
     unknown_keys = sorted(str(key) for key in sanitized_request.keys() if key not in allowed_request_keys)

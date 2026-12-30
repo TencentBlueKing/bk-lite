@@ -170,6 +170,8 @@ export interface ConditionFieldSource {
 export interface InputOption {
   label: string;
   value: string | number;
+  /** 合并指标时被代表编号收拢的旧编号。回显时旧值对上后改写成代表编号。 */
+  legacyIds?: Array<string | number>;
 }
 
 export interface RestApiSourceRef {

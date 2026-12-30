@@ -44,7 +44,9 @@ export const buildCanvasFilterDefinitions = (
       enabled: existing?.enabled ?? true,
       inputMode: existing?.inputMode,
       options: existing?.options,
-      inputConfig: existing?.inputConfig ?? param.inputConfig,
+      inputConfig: param.preferCatalogOptionDeps
+        ? (param.inputConfig ?? existing?.inputConfig)
+        : (existing?.inputConfig ?? param.inputConfig),
     };
   });
 

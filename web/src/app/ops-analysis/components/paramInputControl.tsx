@@ -55,6 +55,13 @@ const emptyUpstreamHint = (
   ) {
     return translate('dashboard.selectMonitorObjectFirst');
   }
+  if (
+    inputConfig.control === 'select'
+    && inputConfig.optionsSource.type === 'dynamic'
+    && inputConfig.optionsSource.emptyUpstreamHintKey === 'dashboard.selectInstanceFirst'
+  ) {
+    return translate('dashboard.selectInstanceFirst');
+  }
   return translate('paramInput.dynamic.upstreamRequired');
 };
 

@@ -51,7 +51,7 @@ const typeMatches = (candidateType: string | undefined, expectedType?: string) =
   return candidateType === expectedType;
 };
 
-/** 下拉只排除自身、类型和 scope。成环、超过 3 级留到保存时校验。 */
+/** 下拉只排除自身、类型和 scope。成环、超过 4 级留到保存时校验。 */
 export const listOptionsQueryCandidates = ({
   context,
   expectedType,
