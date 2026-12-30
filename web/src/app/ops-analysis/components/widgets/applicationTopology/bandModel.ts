@@ -1,5 +1,6 @@
 import {
   LAYER_KEYS,
+  getVisibleLayerKeys,
   resolveLayer,
   resolveRootNode,
   type LayerKey,
@@ -409,6 +410,7 @@ export function buildApplicationTopologyLayout(input: {
   nodes: ApplicationTopologySourceNode[];
   links: ApplicationTopologySourceLink[];
   laneWidth: number;
+  depth?: number;
 }): ApplicationTopologyLayout {
   const { width: nodeWidth, height: nodeHeight } = APPLICATION_TOPOLOGY_NODE;
   const { rail, padX, gapX, gapY, bandPadY, layerGap } = APPLICATION_TOPOLOGY_LAYOUT;
@@ -449,7 +451,11 @@ export function buildApplicationTopologyLayout(input: {
   const bands: ApplicationTopologyBand[] = [];
   const placed: ApplicationTopologyBandNode[] = [];
   let yCursor = 8;
-  LAYER_KEYS.forEach((key) => {
+  const visibleKeys = getVisibleLayerKeys(
+    Object.fromEntries(LAYER_KEYS.map((key) => [key, grouped[key].length])) as Record<LayerKey, number>,
+    input.depth,
+  );
+  visibleKeys.forEach((key) => {
     const members = grouped[key];
     const centered = key === 'root' && members.length <= 1;
     const layerColumns = centered ? 1 : columns;
@@ -504,7 +510,7 @@ export function buildApplicationTopologyLayout(input: {
       height,
       empty: members.length === 0,
     });
-    const isLast = key === LAYER_KEYS[LAYER_KEYS.length - 1];
+    const isLast = key === visibleKeys[visibleKeys.length - 1];
     yCursor += height + (isLast ? 8 : layerGap);
   });
 
