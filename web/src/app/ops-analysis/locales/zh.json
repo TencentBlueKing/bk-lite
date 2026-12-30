@@ -1237,7 +1237,7 @@
     "aiSkipQueryType": "{label} 引用的参数不能作为筛选值：{ref}，没有改上这条上游。",
     "aiSkipQueryAmbiguous": "{label} 同名筛选有多条，请按来源选择具体一项，没有改上这条上游。",
     "aiSkipQueryCycle": "{label} 查询入参存在循环：{path}，没有改上这条上游。",
-    "aiSkipQueryDepth": "{label} 查询入参依赖超过 3 级：{path}，没有改上这条上游。",
+    "aiSkipQueryDepth": "{label} 查询入参依赖超过 4 级：{path}，没有改上这条上游。",
     "aiSkipQueryInvalid": "{label} 查询入参值无效，没有改上这条上游。",
     "aiSkipOptionsSourceKept": "{label} 选项来源无效，没有改上选项源，仍保持原样。",
     "aiSkipOptionsSourceAdded": "{label} 选项来源无效，没有写下拉。",
@@ -1283,6 +1283,7 @@
     "optionPageLimitExceeded": "选项超过分页上限，无法继续加载",
     "selectClassificationFirst": "请先选择分类",
     "selectMonitorObjectFirst": "请先选择监控对象",
+    "selectInstanceFirst": "请先选择实例",
     "conditionFilter": {
       "add": "添加条件",
       "delete": "删除条件",
@@ -1941,10 +1942,10 @@
     "application3DWallPage": "{page} / {total} 页",
     "application3DWallSection": "应用墙",
     "application3DPageSize": "每页应用数",
-    "application3DPageSizeTip": "不小于 1 的整数（默认 24）。1～16 为近景大卡聚焦，17～36 为标准/高密展示，超过 36 镜头拉远以放入更多卡片",
+    "application3DPageSizeTip": "设置每页最多展示的应用数。卡片大小和行列会根据当前页实际数量及可用空间自动调整。",
     "application3DCountUnit": "个",
     "application3DTier16": "16 大卡",
-    "application3DTier24": "24 标配",
+    "application3DTier25": "25 标配",
     "application3DTier36": "36 高密",
     "application3DAlarmPages": "有告警的应用单独成页",
     "application3DAlarmPagesTip": "存在告警的应用将优先在最前面单独排页，便于大屏值班聚焦异常",
@@ -2326,7 +2327,7 @@
       "invalidUpstream": "查询入参无法对应到唯一的上游筛选",
       "proposalQueryIgnored": "部分查询入参无效，已忽略",
       "cycle": "查询入参存在循环：{path}",
-      "depth": "查询入参依赖超过 3 级：{path}",
+      "depth": "查询入参依赖超过 4 级：{path}",
       "invalidValue": "查询入参值无效"
     }
   },

@@ -49,6 +49,10 @@ def resolve_canvas(request, resource_type: str, resource_id: int):
     visible = meta.model.objects.filter(pk=resource_id)
     if not visible.filter(build_json_membership_query(visible, "groups", [team])).exists():
         raise DraftAccessDenied()
+    from apps.operation_analysis.services.data_permission import user_can_operate_instance
+
+    if not user_can_operate_instance(request, canvas, meta.permission_key):
+        raise DraftAccessDenied()
     return canvas, ObjectType(resource_type)
 
 

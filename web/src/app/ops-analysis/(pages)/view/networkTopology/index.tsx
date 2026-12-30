@@ -32,6 +32,7 @@ import { getCanvasTarget } from '@/app/ops-analysis/utils/canvasTarget';
 import { useCanvasPeriodicRefresh } from '@/app/ops-analysis/hooks/useCanvasPeriodicRefresh';
 import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPlaybackRefresh';
 import { normalizeCanvasRefreshInterval } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import { shouldSkipIntervalTick } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import { useNetworkEditor } from './hooks/useNetworkEditor';
 import { useCanvasDraft } from '@/app/ops-analysis/hooks/useCanvasDraft';
@@ -537,7 +538,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
       useCanvasPeriodicRefresh({
         ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        hasEditPermission: hasPermission(['EditChart']),
+        hasEditPermission: hasPermission(['EditChart']) && hasInstanceOperate(selectedNetworkTopology?.permissions),
         updateItem,
         enabled: canvasPeriodicRefreshEnabled(!editor.editMode, playbackMode),
         onPeriodicRefresh: () => {
@@ -1209,6 +1210,7 @@ const NetworkTopology = forwardRef<NetworkTopologyRef, NetworkTopologyProps>(
         onCancelEdit={onCancelEdit}
         onSave={() => void onSaveConfig()}
         editExtra={bindCanvasDraftControls(networkDraft)}
+        permissions={selectedNetworkTopology?.permissions}
       />
     );
 

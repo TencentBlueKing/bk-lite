@@ -216,7 +216,7 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
+  width: min(44px, 17%);
   height: 92px;
   padding: 0;
   border: 1px solid var(--color-application3d-wall-page-wing-border);
@@ -241,11 +241,11 @@
 }
 
 .app3d-wall-page-wing--prev {
-  left: 24px;
+  left: min(24px, 8%);
 }
 
 .app3d-wall-page-wing--next {
-  right: 24px;
+  right: min(24px, 8%);
 }
 
 .app3d-wall-page-wing:hover {

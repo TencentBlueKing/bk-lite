@@ -39,6 +39,7 @@ import { getCanvasTarget } from "@/app/ops-analysis/utils/canvasTarget";
 import { useCanvasPeriodicRefresh } from "@/app/ops-analysis/hooks/useCanvasPeriodicRefresh";
 import { canvasPeriodicRefreshEnabled } from "@/app/ops-analysis/utils/canvasPlaybackRefresh";
 import { normalizeCanvasRefreshInterval } from "@/app/ops-analysis/utils/canvasRefreshInterval";
+import { hasInstanceOperate } from "@/app/ops-analysis/utils/canvasDirectoryCopy";
 import type { CanvasRuntimeRefreshCause } from "@/app/ops-analysis/utils/canvasRefreshTimer";
 import { useCanvasShareAction } from "@/app/ops-analysis/hooks/useCanvasShareAction";
 import {
@@ -101,6 +102,7 @@ import {
   ScreenStyleInspector,
 } from "./components/screenEditorPanels";
 import DashboardSubscriptionModal from "@/app/ops-analysis/components/dashboardSubscriptionModal";
+import { createApplication3DWallConfig } from "@/app/ops-analysis/utils/application3DWallConfig";
 import { getScreenTheme } from "./utils/screenTheme";
 import {
   addConfiguredScreenWidget,
@@ -456,6 +458,9 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
             dataSource: pendingConfigItem.dataSource,
             chartType: pendingConfigItem.chartType,
             sceneWidgetType: pendingConfigItem.sceneWidgetType,
+            ...(pendingConfigItem.chartType === "application3D"
+              ? { application3DWall: createApplication3DWallConfig() }
+              : {}),
             appearance: getDefaultScreenWidgetAppearance(
               pendingConfigItem.chartType,
             ),
@@ -897,7 +902,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     useCanvasPeriodicRefresh({
       ...canvasTarget,
       savedInterval: savedRefreshInterval,
-      hasEditPermission: hasPermission(["EditChart"]),
+      hasEditPermission: hasPermission(["EditChart"]) && hasInstanceOperate(selectedScreen?.permissions),
       updateItem,
       enabled: canvasPeriodicRefreshEnabled(!editMode, playbackMode),
       onPeriodicRefresh: handlePeriodicRefresh,
@@ -1080,6 +1085,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     playbackMode,
     editMode,
     screenId: selectedScreen?.data_id as string | number | undefined,
+    selectedScreenPermissions: selectedScreen?.permissions,
     viewSets: savedViewSets,
     draftViewSets,
     filters: queryState.definitions,
@@ -1106,6 +1112,7 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
     return registerToolResultHandler(SCREEN_APPLY_TOOL, (result) => {
       if (!claimToolCall(appliedScreenToolCallsRef.current, result.toolCallId)) return;
       const current = screenAiRef.current;
+      if (!hasInstanceOperate(current.selectedScreenPermissions)) return;
       const locked = Boolean(current.shareMode || current.playbackMode);
       const presentation = presentAnalysisTurn(result.content, { locked, surface: "screen" });
       const action = readScreenApplyAction(result.content);
@@ -1756,7 +1763,10 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
       }}
       onApplyInitial={queryState.setAppliedFilterValues}
       prefixContent={namespaceSelectorElement}
-      canEditCanvas={hasPermission(["EditChart"])}
+      canEditCanvas={
+        hasPermission(["EditChart"]) &&
+        hasInstanceOperate(selectedScreen?.permissions)
+      }
     />
   ) : null;
   const dataConfigItem = pendingViewConfigItem || currentViewConfigItem;

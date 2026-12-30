@@ -83,6 +83,54 @@ export const getDataSourceFormParamInitialValue = (
   }
 };
 
+const hasSavedParamValue = (value: ParamItem['value']): boolean => {
+  if (value === null || value === undefined || value === '') return false;
+  if (Array.isArray(value)) return value.length > 0;
+  if (typeof value === 'object') return Object.keys(value).length > 0;
+  return true;
+};
+
+const catalogUsesMetricTimeFilter = (catalog?: ParamItem[]): boolean =>
+  Boolean(catalog?.some((param) => (
+    param.name === 'time' && param.type === 'timeRange' && param.filterType === 'filter'
+  )));
+
+export const isLegacyMetricQueryTimeMigration = (
+  saved: ParamItem[] | undefined,
+  catalog?: ParamItem[],
+): boolean => {
+  if (!catalogUsesMetricTimeFilter(catalog) || !saved?.length) return false;
+  const savedTime = saved.find((param) => param.name === 'time');
+  const legacy = saved.find((param) => param.name === 'time_range');
+  return Boolean(legacy && hasSavedParamValue(legacy.value) && !hasSavedParamValue(savedTime?.value));
+};
+
+/** 旧图把独立时间参数存在 time_range。目录改成 time 筛选后，请求和回显都改用这份旧值。 */
+export const migrateLegacyMetricQueryTimeParams = (
+  saved: ParamItem[] | undefined,
+  catalog?: ParamItem[],
+): ParamItem[] => {
+  const params = Array.isArray(saved) ? saved : [];
+  if (!isLegacyMetricQueryTimeMigration(params, catalog)) return params;
+  const catalogTime = catalog?.find((param) => param.name === 'time');
+  const legacy = params.find((param) => param.name === 'time_range');
+  if (!catalogTime || !legacy) return params;
+  return [
+    ...params.filter((param) => param.name !== 'time_range' && param.name !== 'time'),
+    {
+      ...catalogTime,
+      ...legacy,
+      name: 'time',
+      type: 'timeRange',
+      alias_name: catalogTime.alias_name || legacy.alias_name,
+      // 未重存前仍按旧的独立参数出数，避免画布全局时间覆盖快照。
+      filterType: legacy.filterType || 'params',
+      required: true,
+      value: legacy.value,
+    },
+  ];
+};
+
 export const processDataSourceFormParamsForSubmit = (
   formParams: DataSourceFormParams,
   sourceParams: ParamItem[],

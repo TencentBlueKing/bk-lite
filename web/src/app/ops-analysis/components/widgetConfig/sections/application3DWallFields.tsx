@@ -9,6 +9,7 @@ import {
   APPLICATION3D_WALL_DWELL_MIN,
   APPLICATION3D_WALL_PAGE_SIZE_DEFAULT,
   APPLICATION3D_WALL_PAGE_SIZE_MIN,
+  APPLICATION3D_WALL_PAGE_SIZE_STANDARD,
   type Application3DPageEffect,
 } from '@/app/ops-analysis/utils/application3DWallConfig';
 import { ConfigSectionTitle } from '../configTitles';
@@ -62,7 +63,7 @@ const PageSizeInputControl: React.FC<PageSizeInputControlProps> = ({
 
   const presets = [
     { value: 16, label: t('dashboard.application3DTier16', '16 大卡') },
-    { value: 24, label: t('dashboard.application3DTier24', '24 标配') },
+    { value: APPLICATION3D_WALL_PAGE_SIZE_STANDARD, label: t('dashboard.application3DTier25', '25 标配') },
     { value: 36, label: t('dashboard.application3DTier36', '36 高密') },
   ];
 
@@ -127,7 +128,7 @@ export const Application3DWallFields = () => {
         {t('dashboard.application3DWallSection', '应用墙')}
       </ConfigSectionTitle>
 
-      {/* 1. 每页应用数（保留 Tooltip：解释 1~16 大卡、17~36 标准取景，以及超过 36 的镜头拉远） */}
+      {/* 1. 每页应用数 */}
       <Form.Item
         name={['application3DWall', 'pageSize']}
         label={
@@ -135,7 +136,7 @@ export const Application3DWallFields = () => {
             text={t('dashboard.application3DPageSize', '每页应用数')}
             tip={t(
               'dashboard.application3DPageSizeTip',
-              '不小于 1 的整数（默认 24）。1～16 为近景大卡聚焦，17～36 为标准/高密展示，超过 36 镜头拉远以放入更多卡片',
+              '设置每页最多展示的应用数。卡片大小和行列会根据当前页实际数量及可用空间自动调整。',
             )}
           />
         }

@@ -34,6 +34,7 @@ import { canvasPeriodicRefreshEnabled } from '@/app/ops-analysis/utils/canvasPla
 import {
   normalizeCanvasRefreshInterval,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import { useCanvasShareAction } from '@/app/ops-analysis/hooks/useCanvasShareAction';
 import { flattenCollections } from '@isoflow/isopacks/dist/utils';
 import {
@@ -701,7 +702,7 @@ const Architecture = forwardRef<ArchitectureRef, ArchitectureProps>(
       useCanvasPeriodicRefresh({
         ...canvasTarget,
         savedInterval: savedRefreshInterval,
-        hasEditPermission: hasPermission(['EditChart']),
+        hasEditPermission: hasPermission(['EditChart']) && hasInstanceOperate(selectedArchitecture?.permissions),
         updateItem,
         enabled: canvasPeriodicRefreshEnabled(!shareMode && !isEditMode, playbackMode),
         onPeriodicRefresh: () => {

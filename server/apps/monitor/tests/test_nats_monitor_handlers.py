@@ -332,7 +332,7 @@ class TestMonitorMetricsHandler:
         assert "dimensions" in cpu
         assert "view_query" in cpu
 
-    def test_compact_returns_option_fields_only(self):
+    def test_compact_without_instances_returns_empty_catalog(self):
         obj = MonitorObject.objects.create(name="NMMCompactObj", level="base")
         plugin = MonitorPlugin.objects.create(name="NMMCompactPlugin")
         group = MetricGroup.objects.create(monitor_object=obj, monitor_plugin=plugin, name="g")
@@ -348,15 +348,9 @@ class TestMonitorMetricsHandler:
         )
         full = nm.monitor_metrics(obj.id, user_info={"locale": "en"})
         compact = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="true")
-        assert compact["result"] is True
-        cpu = compact["data"][0]
-        assert set(cpu) == {"id", "option_label", "name", "display_name", "unit"}
-        assert cpu["id"] == full["data"][0]["id"]
-        assert cpu["option_label"] == full["data"][0]["option_label"]
-        assert cpu["name"] == "cpu"
-        assert cpu["display_name"] == full["data"][0]["display_name"]
-        assert "monitor_plugin_name" not in cpu
+        assert full["result"] is True
         assert full["data"][0]["monitor_plugin_name"] == "NMMCompactPlugin"
+        assert compact == {"result": True, "data": [], "message": ""}
         omitted = nm.monitor_metrics(obj.id, user_info={"locale": "en"}, compact="false")
         assert omitted["data"][0]["description"] == "long description"
         assert omitted["data"][0]["query"] == "cpu_usage{}"

@@ -14,6 +14,7 @@ import {
   type DataSourceSourceType,
 } from '@/app/ops-analysis/types/dataSource';
 import { useDataSourceApi } from '@/app/ops-analysis/api/dataSource';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import { useSettingsExport } from '../useSettingsExport';
 import { ImportModal } from '@/app/ops-analysis/components/importExport';
 import { useLocalizedTime } from '@/hooks/useLocalizedTime';
@@ -215,13 +216,21 @@ const Datasource: React.FC = () => {
                 {t('common.view')}
               </PermissionButton>
             )
-          ) : (
+          ) : hasInstanceOperate(row.permissions) ? (
             <PermissionButton permission="Edit"
               type="link"
               size="small"
               onClick={() => handleEdit('edit', row)}
             >
               {t('common.edit')}
+            </PermissionButton>
+          ) : (
+            <PermissionButton permission="View"
+              type="link"
+              size="small"
+              onClick={() => handleEdit('view', row)}
+            >
+              {t('common.view')}
             </PermissionButton>
           )}
           <PermissionButton permission="View"
@@ -232,7 +241,7 @@ const Datasource: React.FC = () => {
           >
             {t('common.export')}
           </PermissionButton>
-          {!isBuiltinDatasource(row) ? (
+          {!isBuiltinDatasource(row) && hasInstanceOperate(row.permissions) ? (
             <PermissionButton permission="Delete" type="link" size="small" danger onClick={() => handleDelete(row)}>
               {t('common.delete')}
             </PermissionButton>

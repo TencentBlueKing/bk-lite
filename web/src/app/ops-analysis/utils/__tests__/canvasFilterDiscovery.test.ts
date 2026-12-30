@@ -547,3 +547,42 @@ it('大屏和拓扑均使用本次确认的组件初始化筛选，不改变页�
   expect(buildFiltersFromNodes(graph as never, [], [], 'screen-1')[0].defaultValue).toBe('screen-1');
   expect(items.map((item) => item.id)).toEqual(['screen-0', 'screen-1']);
 });
+
+it('内置指标筛选沿用目录里的实例依赖，不被旧定义快照盖掉', () => {
+  const catalog = filterParam(
+    'metric_id',
+    '指标',
+    dynamicSource('监控指标列表::monitor/monitor_metrics', {
+      monitor_obj_id: { ref: 'monitor_object_id' },
+      instance_ids: { ref: 'instance_ids' },
+    }),
+  );
+  const stale = filterParam(
+    'metric_id',
+    '指标',
+    dynamicSource('监控指标列表::monitor/monitor_metrics', {
+      monitor_obj_id: { ref: 'monitor_object_id' },
+    }),
+  );
+  const source = {
+    ...chartSource(9, '监控指标查询', [catalog]),
+    is_build_in: true,
+    build_in_key: 'monitor/query_monitor_metric',
+  };
+  const previous: UnifiedFilterDefinition = {
+    id: 'metric_id__string',
+    key: 'metric_id',
+    name: '指标',
+    type: 'string',
+    order: 0,
+    enabled: true,
+    defaultValue: 18,
+    inputConfig: stale.inputConfig,
+  };
+  const filters = buildFiltersFromDashboardLayout({
+    layout: chartLayout([{ dataSource: 9, params: [stale] }]),
+    previousDefinitions: [previous],
+    dataSources: [source],
+  });
+  expect(queryRef(filters.find((item) => item.key === 'metric_id'), 'instance_ids')).toBe('instance_ids');
+});

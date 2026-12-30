@@ -987,21 +987,7 @@ def _metric_visible_to_caller(metric, user_info) -> str | None:
     return "指标不存在或无权访问"
 
 
-@nats_client.register
-def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
-    """所选指标上声明的维度，供条件过滤选字段。值由用户填写。"""
-    del kwargs
-    if metric_id in (None, ""):
-        _user, _team, _children, _scope_ids, _superuser, scope_error = _get_nats_actor_scope(user_info or {})
-        if scope_error:
-            return {"result": False, "data": [], "message": scope_error.get("message") or "无权限"}
-        return {"result": True, "data": [], "message": ""}
-    metric = Metric.objects.filter(id=metric_id).first()
-    if metric is None:
-        return {"result": False, "data": [], "message": "指标不存在"}
-    denied = _metric_visible_to_caller(metric, user_info)
-    if denied:
-        return {"result": False, "data": [], "message": denied}
+def _dimension_rows(metric, allowed_names=None):
     rows = []
     for item in metric.dimensions or []:
         if isinstance(item, dict):
@@ -1012,8 +998,98 @@ def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
             label = name
         if not name:
             continue
+        if allowed_names is not None and name not in allowed_names:
+            continue
         rows.append({"name": name, "label": label, "value_type": "string"})
+    return rows
+
+
+@nats_client.register
+def list_metric_dimensions(metric_id=None, user_info=None, **kwargs):
+    """所选指标上声明的维度，供条件过滤选字段。值由用户填写。"""
+    instance_ids = kwargs.get("instance_ids")
+    monitor_object_id = kwargs.get("monitor_object_id")
+    from apps.monitor.services.metric_name_collapse import (
+        MetricNameCollapseError,
+        authorize_instances,
+        load_requested_metrics,
+        parse_metric_ids,
+        plugin_ids_by_instance,
+        resolve_metrics_by_instance,
+        shared_dimension_names,
+    )
+
+    try:
+        requested_ids = parse_metric_ids(metric_id)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    if not requested_ids:
+        _user, _team, _children, _scope_ids, _superuser, scope_error = _get_nats_actor_scope(user_info or {})
+        if scope_error:
+            return {"result": False, "data": [], "message": scope_error.get("message") or "无权限"}
+        return {"result": True, "data": [], "message": ""}
+    try:
+        requested_metrics = load_requested_metrics(requested_ids, monitor_object_id)
+    except MetricNameCollapseError as exc:
+        message = "指标不存在" if exc.message == "监控对象或指标不存在" and len(requested_ids) == 1 else exc.message
+        return {"result": False, "data": [], "message": message}
+    for metric in requested_metrics:
+        denied = _metric_visible_to_caller(metric, user_info)
+        if denied:
+            return {"result": False, "data": [], "message": denied}
+    if instance_ids in (None, "", []) and len(requested_metrics) == 1:
+        return {"result": True, "data": _dimension_rows(requested_metrics[0]), "message": ""}
+
+    try:
+        if instance_ids in (None, "", []):
+            hit_metrics = list(requested_metrics)
+        else:
+            monitor_object, authorized_ids = authorize_instances(
+                user_info,
+                monitor_object_id or requested_metrics[0].monitor_object_id,
+                instance_ids,
+            )
+            locale = (user_info or {}).get("locale") or "en"
+            plugin_map = plugin_ids_by_instance(monitor_object, authorized_ids, locale=locale)
+            hit_metrics = []
+            seen = set()
+            for metric in requested_metrics:
+                resolved = resolve_metrics_by_instance(
+                    monitor_object,
+                    metric.name,
+                    authorized_ids,
+                    locale=locale,
+                    plugin_map=plugin_map,
+                )
+                for metrics in resolved.values():
+                    for item in metrics:
+                        if item.id in seen:
+                            continue
+                        seen.add(item.id)
+                        hit_metrics.append(item)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+
+    if not hit_metrics:
+        return {"result": True, "data": [], "message": ""}
+    allowed = shared_dimension_names(hit_metrics)
+    labels = {}
+    for item in hit_metrics:
+        for row in _dimension_rows(item):
+            labels.setdefault(row["name"], row)
+    rows = [labels[name] for name in _metric_dimension_order(hit_metrics[0], allowed)]
     return {"result": True, "data": rows, "message": ""}
+
+
+def _metric_dimension_order(metric, allowed_names):
+    ordered = []
+    for row in _dimension_rows(metric):
+        if row["name"] in allowed_names and row["name"] not in ordered:
+            ordered.append(row["name"])
+    for name in allowed_names:
+        if name not in ordered:
+            ordered.append(name)
+    return ordered
 
 
 _MONITOR_METRICS_COMPACT_FIELDS = ("id", "option_label", "name", "display_name", "unit")
@@ -1053,8 +1129,32 @@ def monitor_metrics(monitor_obj_id: str, *args, **kwargs):
                 result.get("unit") or "",
                 enum_translations=lan.get(f"{lan_key}.enum"),
             )
-    if _monitor_metrics_compact_enabled(kwargs.get("compact")):
-        results = [{field: result.get(field) for field in _MONITOR_METRICS_COMPACT_FIELDS} for result in results]
+    if not _monitor_metrics_compact_enabled(kwargs.get("compact")):
+        return {"result": True, "data": results, "message": ""}
+
+    from apps.monitor.services.metric_name_collapse import (
+        MetricNameCollapseError,
+        authorize_instances,
+        collapse_metric_rows,
+        normalize_instance_ids,
+        plugin_ids_by_instance,
+    )
+
+    try:
+        selected_ids = normalize_instance_ids(kwargs.get("instance_ids"))
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    if not selected_ids:
+        return {"result": True, "data": [], "message": ""}
+    try:
+        monitor_obj, authorized_ids = authorize_instances(user_info, monitor_obj.id, selected_ids)
+    except MetricNameCollapseError as exc:
+        return {"result": False, "data": [], "message": exc.message}
+    plugin_map = plugin_ids_by_instance(monitor_obj, authorized_ids, locale=locale)
+    plugin_ids = set().union(*plugin_map.values()) if plugin_map else set()
+    results = collapse_metric_rows(results, plugin_ids, locale)
+    compact_fields = _MONITOR_METRICS_COMPACT_FIELDS + ("legacy_ids",)
+    results = [{field: result.get(field) for field in compact_fields} for result in results]
     return {"result": True, "data": results, "message": ""}
 
 

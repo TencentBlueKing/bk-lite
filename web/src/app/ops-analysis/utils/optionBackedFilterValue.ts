@@ -16,22 +16,35 @@ export const isDynamicOptionFilter = (
 };
 
 /** 只保留当前选项列表里真实存在的值；一个都对不上时清空。 */
+const matchedOptionValue = (
+  item: string | number,
+  options: Array<Pick<InputOption, 'value' | 'legacyIds'>>,
+): string | number | undefined => {
+  const exact = options.find((option) => optionKey(option.value) === optionKey(item));
+  if (exact) return exact.value;
+  const key = String(item);
+  const legacy = options.find((option) =>
+    (option.legacyIds || []).some((legacyId) => String(legacyId) === key),
+  );
+  return legacy?.value;
+};
+
 export const retainFilterValueInOptions = (
   value: FilterValue | null | undefined,
-  options: Array<Pick<InputOption, 'value'>>,
+  options: Array<Pick<InputOption, 'value' | 'legacyIds'>>,
 ): FilterValue => {
-  const keys = new Set(options.map((option) => optionKey(option.value)));
-  const keep = (item: string | number) => keys.has(optionKey(item));
-
   if (Array.isArray(value)) {
-    const kept = value.filter(
-      (item): item is string | number =>
-        (typeof item === 'string' || typeof item === 'number') && keep(item),
-    );
+    const kept: Array<string | number> = [];
+    value.forEach((item) => {
+      if (typeof item !== 'string' && typeof item !== 'number') return;
+      const matched = matchedOptionValue(item, options);
+      if (matched == null || kept.some((existing) => optionKey(existing) === optionKey(matched))) return;
+      kept.push(matched);
+    });
     return kept.length ? kept : null;
   }
   if (typeof value === 'string' || typeof value === 'number') {
-    return keep(value) ? value : null;
+    return matchedOptionValue(value, options) ?? null;
   }
   return value ?? null;
 };
@@ -60,7 +73,7 @@ export type OptionBackedFilterReconcileMode = 'live' | 'reset';
 export const reconcileOptionBackedFilterValue = (
   definition: Pick<UnifiedFilterDefinition, 'defaultValue'>,
   current: FilterValue | null | undefined,
-  options: Array<Pick<InputOption, 'value'>>,
+  options: Array<Pick<InputOption, 'value' | 'legacyIds'>>,
   mode: OptionBackedFilterReconcileMode = 'live',
 ): FilterValue | undefined => {
   if (mode === 'live' && current === null) return undefined;

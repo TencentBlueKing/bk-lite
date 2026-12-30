@@ -196,10 +196,16 @@ export const mapDynamicItems = (
       const value = item[valueField];
       if (value === undefined || value === null) return null;
       if (typeof value !== 'string' && typeof value !== 'number') return null;
-      return {
+      const option: InputOption = {
         value,
         label: optionLabel(item, labelField),
       };
+      if (Array.isArray(item.legacy_ids)) {
+        option.legacyIds = item.legacy_ids.filter(
+          (legacy): legacy is string | number => typeof legacy === 'string' || typeof legacy === 'number',
+        );
+      }
+      return option;
     })
     .filter((item): item is InputOption => item !== null);
 };

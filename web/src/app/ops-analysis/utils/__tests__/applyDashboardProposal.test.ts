@@ -997,7 +997,7 @@ test('drops a query-param cycle with the same validator and warns', () => {
   assert.equal(result.warnings, undefined);
 });
 
-test('drops a query-param chain longer than three nodes and warns', () => {
+test('drops a query-param chain longer than four nodes and warns', () => {
   const result = applyDashboardProposal({
     layout: [],
     filters: [],
@@ -1011,13 +1011,14 @@ test('drops a query-param chain longer than three nodes and warns', () => {
         dynamicFilter('device_id__string', 'device_id', { room_id: { ref: 'room_id' } }),
         dynamicFilter('rack_id__string', 'rack_id', { device_id: { ref: 'device_id' } }),
         dynamicFilter('port_id__string', 'port_id', { rack_id: { ref: 'rack_id' } }),
+        dynamicFilter('iface_id__string', 'iface_id', { port_id: { ref: 'port_id' } }),
       ],
     },
   });
 
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.i === 'port_id__string'));
+  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.i === 'iface_id__string'));
   assert.equal(result.warnings, undefined);
   assert.deepEqual(dynamicQuery(result.filters.find((item) => item.key === 'device_id')), {
     room_id: { ref: 'room_id' },
@@ -1025,7 +1026,10 @@ test('drops a query-param chain longer than three nodes and warns', () => {
   assert.deepEqual(dynamicQuery(result.filters.find((item) => item.key === 'rack_id')), {
     device_id: { ref: 'device_id' },
   });
-  assert.equal(dynamicQuery(result.filters.find((item) => item.key === 'port_id')), undefined);
+  assert.deepEqual(dynamicQuery(result.filters.find((item) => item.key === 'port_id')), {
+    rack_id: { ref: 'rack_id' },
+  });
+  assert.equal(dynamicQuery(result.filters.find((item) => item.key === 'iface_id')), undefined);
 });
 
 test('keeps legal filter prefixes and reports every graph problem', () => {
@@ -1043,8 +1047,9 @@ test('keeps legal filter prefixes and reports every graph problem', () => {
         dynamicFilter('room_id__string', 'room_id', {}),
         dynamicFilter('device_id__string', 'device_id', { room_id: { ref: 'room_id' } }),
         dynamicFilter('rack_id__string', 'rack_id', { device_id: { ref: 'device_id' } }),
-        dynamicFilter('port_id__string', 'port_id', {
-          rack_id: { ref: 'rack_id' },
+        dynamicFilter('port_id__string', 'port_id', { rack_id: { ref: 'rack_id' } }),
+        dynamicFilter('iface_id__string', 'iface_id', {
+          port_id: { ref: 'port_id' },
           note: 'stay',
           room_id: { ref: 'room_id' },
         }),
@@ -1062,6 +1067,9 @@ test('keeps legal filter prefixes and reports every graph problem', () => {
     device_id: { ref: 'device_id' },
   });
   assert.deepEqual(dynamicQuery(result.filters.find((item) => item.key === 'port_id')), {
+    rack_id: { ref: 'rack_id' },
+  });
+  assert.deepEqual(dynamicQuery(result.filters.find((item) => item.key === 'iface_id')), {
     note: 'stay',
     room_id: { ref: 'room_id' },
   });
@@ -1119,7 +1127,7 @@ const widgetParamQuery = (
   return config.optionsSource.queryParams;
 };
 
-test('drops illegal component-param query graphs and keeps a three-node chain', () => {
+test('drops illegal component-param query graphs and keeps a four-node chain', () => {
   const result = applyDashboardProposal({
     layout: [],
     filters: [],
@@ -1133,6 +1141,7 @@ test('drops illegal component-param query graphs and keeps a three-node chain', 
           selectParam('device', { room: { ref: 'room' } }),
           selectParam('rack', { device: { ref: 'device' } }),
           selectParam('port', { rack: { ref: 'rack' } }),
+          selectParam('iface', { port: { ref: 'port' } }),
           selectParam('note', { label: 'kept' }),
         ]),
         proposalWidget('cycle', [
@@ -1154,7 +1163,8 @@ test('drops illegal component-param query graphs and keeps a three-node chain', 
 
   assert.equal(result.ok, true);
   if (!result.ok) return;
-  assert.equal(widgetParamQuery(result.layout, 'deep', 'port'), undefined);
+  assert.deepEqual(widgetParamQuery(result.layout, 'deep', 'port'), { rack: { ref: 'rack' } });
+  assert.equal(widgetParamQuery(result.layout, 'deep', 'iface'), undefined);
   assert.deepEqual(widgetParamQuery(result.layout, 'deep', 'device'), { room: { ref: 'room' } });
   assert.deepEqual(widgetParamQuery(result.layout, 'deep', 'rack'), { device: { ref: 'device' } });
   assert.equal(widgetParamQuery(result.layout, 'deep', 'note')?.label, 'kept');
@@ -1162,7 +1172,7 @@ test('drops illegal component-param query graphs and keeps a three-node chain', 
   assert.equal(widgetParamQuery(result.layout, 'cycle', 'right'), undefined);
   assert.deepEqual(widgetParamQuery(result.layout, 'ok', 'rack'), { device: { ref: 'device' } });
   assert.equal(widgetParamQuery(result.layout, 'foreign', 'device'), undefined);
-  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.name === 'port'));
+  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.name === 'iface'));
   assert.ok(result.skips?.some((skip) => skip.reason === 'query-cycle' && skip.name === 'left'));
   assert.ok(result.skips?.some((skip) => skip.reason === 'query-missing' && skip.name === 'device'));
   assert.equal(result.warnings, undefined);
@@ -1183,7 +1193,8 @@ test('keeps a component prefix and reports every problem on the same widget', ()
           selectParam('room', undefined),
           selectParam('device', { room: { ref: 'room' } }),
           selectParam('rack', { device: { ref: 'device' } }),
-          selectParam('port', { rack: { ref: 'rack' }, note: 'stay', room: { ref: 'room' } }),
+          selectParam('port', { rack: { ref: 'rack' } }),
+          selectParam('iface', { port: { ref: 'port' }, note: 'stay', room: { ref: 'room' } }),
           selectParam('left', { peer: { ref: 'right' } }),
           selectParam('right', { peer: { ref: 'left' }, fixed: 1 }),
           selectParam('typed', { flag: { ref: 'flag' }, kept: 'yes' }),
@@ -1197,14 +1208,15 @@ test('keeps a component prefix and reports every problem on the same widget', ()
   if (!result.ok) return;
   assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'device'), { room: { ref: 'room' } });
   assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'rack'), { device: { ref: 'device' } });
-  assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'port'), {
+  assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'port'), { rack: { ref: 'rack' } });
+  assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'iface'), {
     note: 'stay',
     room: { ref: 'room' },
   });
   assert.equal(widgetParamQuery(result.layout, 'mixed', 'left'), undefined);
   assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'right'), { fixed: 1 });
   assert.deepEqual(widgetParamQuery(result.layout, 'mixed', 'typed'), { kept: 'yes' });
-  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.name === 'port'));
+  assert.ok(result.skips?.some((skip) => skip.reason === 'query-depth' && skip.name === 'iface'));
   assert.ok(result.skips?.some((skip) => skip.reason === 'query-cycle' && skip.name === 'left'));
   assert.ok(result.skips?.some((skip) => skip.reason === 'query-cycle' && skip.name === 'right'));
   assert.ok(result.skips?.some((skip) => skip.reason === 'query-type' && skip.name === 'typed'));
@@ -4146,5 +4158,48 @@ test('sets displayLimit on an existing card that never stored it', () => {
   assert.equal(card.valueConfig.dataSource, 4);
   assert.equal(card.valueConfig.dataSourceParams?.[0]?.value, 5);
   assert.equal(card.valueConfig.topNLabelField, 'name');
+});
+
+test('keeps a multi-metric proposal value as an array', () => {
+  const result = applyDashboardProposal({
+    layout: [{
+      i: 'metric-1',
+      x: 0,
+      y: 0,
+      w: 8,
+      h: 6,
+      name: '监控指标',
+      valueConfig: {
+        chartType: 'line',
+        dataSource: 7,
+        selectedFields: ['value'],
+        dataSourceParams: [{
+          name: 'metric_id',
+          alias_name: '指标',
+          type: 'string',
+          value: [12],
+          inputConfig: { control: 'select', multiple: true, maxCount: 5 },
+        }],
+      },
+    }],
+    filters: [],
+    filterValues: {},
+    allocateId,
+    proposal: {
+      schemaVersion: '1.0',
+      layout: [{
+        i: 'metric-1',
+        valueConfig: {
+          dataSourceParams: [{ name: 'metric_id', value: [12, 21] }],
+        },
+      }],
+    },
+  });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  const card = result.layout.find((item) => item.i === 'metric-1');
+  assert.ok(card && 'valueConfig' in card && card.valueConfig);
+  if (!card || !('valueConfig' in card) || !card.valueConfig) return;
+  assert.deepEqual(card.valueConfig.dataSourceParams?.[0]?.value, [12, 21]);
 });
 

@@ -299,9 +299,10 @@ export function useLineBarChart(
               : isLine ? '50%' : `${radius}px`;
             const format = overlay ? lineBarPointFormat(config, chartData.series?.[param.seriesIndex]) : config;
             content += `
-              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
-                <span style="display: inline-block; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${markerRadius}; margin-right: ${markerGap}px;"></span>
-                <span>${lineBarSeriesTooltipLabel(series, param.seriesIndex, param.seriesName)}: ${formatVisibleChartValue(param.value, format)}</span>
+              <div ${ECHARTS_AXIS_TOOLTIP_SERIES_ATTR}="${Number.isInteger(param.seriesIndex) ? param.seriesIndex : ''}" style="${axisTooltipSeriesColorStyle(param.color)}display: flex; align-items: center; min-width: 0; max-width: 100%; margin-bottom: ${scaleScreenMetric(AXIS_TOOLTIP_ROW_GAP_PX, screenRenderContext)}px;">
+                <span style="display: inline-block; flex-shrink: 0; width: ${markerSize}px; height: ${markerSize}px; background-color: ${param.color}; border-radius: ${markerRadius}; margin-right: ${markerGap}px;"></span>
+                <span style="min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">${lineBarSeriesTooltipLabel(series, param.seriesIndex, param.seriesName)}</span>
+                <span style="flex-shrink: 0; white-space: nowrap;">: ${formatVisibleChartValue(param.value, format)}</span>
               </div>`;
           });
 
