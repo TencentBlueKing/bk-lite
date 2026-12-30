@@ -2,6 +2,8 @@
 
 Status: implemented
 
+卡片排布、尺寸和取景的后续目标见 [3D 应用墙卡片自适应](../ops-analysis-application3d-adaptive-wall/spec.md)。本文件记录分页配置上线时的布局规则。
+
 本变更取代「运营分析 3D 应用场景组件」里写死的每页 24 张、末页锁在 24 格、以及只在手动翻页时播放横向滑入。墙的健康查询、聚焦、详情和部署架构不在这里改。
 
 ## Problem Statement

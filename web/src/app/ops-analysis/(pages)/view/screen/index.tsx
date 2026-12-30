@@ -101,6 +101,7 @@ import {
   ScreenStyleInspector,
 } from "./components/screenEditorPanels";
 import DashboardSubscriptionModal from "@/app/ops-analysis/components/dashboardSubscriptionModal";
+import { createApplication3DWallConfig } from "@/app/ops-analysis/utils/application3DWallConfig";
 import { getScreenTheme } from "./utils/screenTheme";
 import {
   addConfiguredScreenWidget,
@@ -456,6 +457,9 @@ const Screen = forwardRef<ScreenRef, ScreenProps>(({
             dataSource: pendingConfigItem.dataSource,
             chartType: pendingConfigItem.chartType,
             sceneWidgetType: pendingConfigItem.sceneWidgetType,
+            ...(pendingConfigItem.chartType === "application3D"
+              ? { application3DWall: createApplication3DWallConfig() }
+              : {}),
             appearance: getDefaultScreenWidgetAppearance(
               pendingConfigItem.chartType,
             ),

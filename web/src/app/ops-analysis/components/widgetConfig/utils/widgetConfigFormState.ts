@@ -12,7 +12,10 @@ import {
   type SceneWidgetType,
 } from '@/app/ops-analysis/types/sceneWidget';
 import { isSceneWidgetType } from '@/app/ops-analysis/types/sceneWidgetCapability';
-import { resolveApplication3DWallConfig } from '@/app/ops-analysis/utils/application3DWallConfig';
+import {
+  createApplication3DWallConfig,
+  resolveApplication3DWallConfig,
+} from '@/app/ops-analysis/utils/application3DWallConfig';
 import { hydrateRoom3DConfig } from '@/app/ops-analysis/utils/room3DConfig';
 import { parseComposedLineBarConfig } from '@/app/ops-analysis/composedLineBar/config';
 import type { OpsAnalysisWidgetSurface } from '@/app/ops-analysis/utils/chartTypeSurface';
@@ -329,7 +332,9 @@ export function buildSceneWidgetSelectorResetValues(
       depth: APPLICATION_TOPOLOGY_DEFAULT_DEPTH,
     },
     room3D: hydrateRoom3DConfig({}),
-    application3DWall: resolveApplication3DWallConfig(undefined),
+    application3DWall: sceneWidgetType === 'application3D'
+      ? createApplication3DWallConfig()
+      : resolveApplication3DWallConfig(undefined),
     params: {},
     dataSourceParams: [] as WidgetConfigFormValues['dataSourceParams'],
     tableConfig: undefined,

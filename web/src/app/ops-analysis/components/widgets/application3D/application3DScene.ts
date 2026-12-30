@@ -16,8 +16,8 @@ import {
   buildApplication3DLayout,
   defaultApplication3DTranslate,
   resolveApplication3DCardVisual,
-  resolveApplication3DWallCamera,
   type Application3DCardTone,
+  type Application3DLayout,
   type Application3DTranslate,
 } from './application3DLayout';
 import {
@@ -99,7 +99,7 @@ export interface Application3DSceneController {
       pageDirection?: 'next' | 'prev';
       pageEffect?: Application3DPageEffect;
       forceRepaint?: boolean;
-      layoutCount?: number;
+      hasPageWings?: boolean;
     },
   ) => void;
   resize: () => void;
@@ -892,10 +892,7 @@ export const createApplication3DScene = (
   let retiring: ApplicationCardVisual[] = [];
   /** Display order for the current wall page; Map is lookup-only. */
   let wallItemOrder: string[] = [];
-  let wallLayoutCount = 0;
-  /** Card world size of the page currently on screen, so the next turn can grow or shrink into the target tier. */
-  let shownCardWidth = 0;
-  let shownCardHeight = 0;
+  let hasPageWings = false;
   const raycaster = new THREE.Raycaster();
   raycaster.layers.enable(CARD_PICK_LAYER);
 
@@ -928,6 +925,7 @@ export const createApplication3DScene = (
   let viewportWidth = 0;
   let viewportHeight = 0;
   let viewportPixelRatio = 0;
+  let viewportTextureScale = 1;
   let pixelRatioMediaQuery: MediaQueryList | null = null;
   let lastFrameTime = performance.now();
   let tweenIdSeq = 1;
@@ -1566,7 +1564,6 @@ export const createApplication3DScene = (
   const playPageTurnTransition = (
     direction: 'next' | 'prev',
     pageEffect: Application3DPageEffect,
-    startCardScale: THREE.Vector3 | null,
   ) => {
     cancelTweens();
     const entries = orderedVisuals();
@@ -1635,17 +1632,14 @@ export const createApplication3DScene = (
       } else if (pageEffect === 'flip') {
         fromRotY += (sign * -WALL_PAGE_FLIP_MOTION.rotateYDeg * Math.PI) / 180;
       }
-      const fromScale = startCardScale?.clone() ?? visual.homeScale.clone();
       visual.root.position.copy(fromPos);
       visual.root.rotation.set(0, fromRotY, 0);
-      visual.root.scale.copy(fromScale);
       setCardOpacity(visual, 0);
       startTween(
         cardDuration,
         (t) => {
           setCardOpacity(visual, t);
           visual.root.position.lerpVectors(fromPos, visual.homePosition, t);
-          visual.root.scale.lerpVectors(fromScale, visual.homeScale, t);
           visual.root.rotation.set(
             0,
             fromRotY + (visual.homeRotationY - fromRotY) * t,
@@ -1664,32 +1658,25 @@ export const createApplication3DScene = (
     easeCameraTo(wallCameraPosition, wallLookTarget, duration, undefined, true);
   };
 
-  const layoutVisuals = (layoutOptions?: {
+  const resolveWallLayout = (count: number) => buildApplication3DLayout(
+    count,
+    { width: viewportWidth, height: viewportHeight, hasPageWings },
+    camera.fov,
+  );
+
+  const layoutVisuals = (layout: Application3DLayout, layoutOptions?: {
     playIntro?: boolean;
     playFilter?: boolean;
     pageDirection?: 'next' | 'prev';
     pageEffect?: Application3DPageEffect;
   }) => {
-    const layout = buildApplication3DLayout(
-      wallLayoutCount || visuals.size,
-      viewportWidth / Math.max(viewportHeight, 1),
-    );
-    const startCardScale = shownCardWidth > 0
-      ? new THREE.Vector3(shownCardWidth, shownCardHeight, CARD_THICKNESS)
-      : null;
-    shownCardWidth = layout.cardWidth;
-    shownCardHeight = layout.cardHeight;
-
     let row = 0;
     let column = 0;
     orderedVisuals().forEach((visual) => {
       const rowCardCount = layout.rowCardCounts[row];
       visual.columnIndex = column;
       visual.homeScale.set(layout.cardWidth, layout.cardHeight, CARD_THICKNESS);
-      const planarX =
-        -layout.wallWidth / 2 +
-        layout.cardWidth / 2 +
-        column * (layout.cardWidth + layout.gapX);
+      const planarX = (column - (rowCardCount - 1) / 2) * (layout.cardWidth + layout.gapX);
       const planarY =
         layout.wallHeight / 2 -
         row * (layout.cardHeight + layout.gapY) -
@@ -1725,11 +1712,7 @@ export const createApplication3DScene = (
     stageRoot.position.y = floorY;
     floorGridMaterial.uniforms.uFade.value = Math.max(layout.wallWidth * 3.1, 32);
     wallLookTarget.set(0, 0, 0);
-    const wallPose = resolveApplication3DWallCamera(
-      wallLayoutCount || visuals.size,
-      camera.aspect,
-      camera.fov,
-    );
+    const wallPose = layout.cameraPosition;
     wallCameraPosition.set(wallPose.x, wallPose.y, wallPose.z);
     if (phase !== 'architecture') {
       controls.minDistance = Math.max(wallCameraPosition.z * 0.45, 6);
@@ -1743,15 +1726,13 @@ export const createApplication3DScene = (
       return;
     }
 
-    if (layoutOptions?.playIntro) {
+    if (!layoutOptions && phase === 'initializing') {
+      snapCameraHome();
+    } else if (layoutOptions?.playIntro) {
       playEntrance();
     } else {
       if (layoutOptions?.pageDirection) {
-        playPageTurnTransition(
-          layoutOptions.pageDirection,
-          layoutOptions.pageEffect ?? 'slide',
-          startCardScale,
-        );
+        playPageTurnTransition(layoutOptions.pageDirection, layoutOptions.pageEffect ?? 'slide');
       } else if (layoutOptions?.playFilter) {
         playFilterTransition();
       }
@@ -1764,33 +1745,26 @@ export const createApplication3DScene = (
     requestRender();
   };
 
-  /**
-   * Bitmap pixels for one card at the closest orbit distance.
-   * A fixed 768×320 image stays full size while extra cards push the camera
-   * back, so many small cards were each compositing a large canvas.
-   */
-  const resolveChromeCanvasSize = () => {
+  const resolveChromeCanvasSize = ({ cameraPosition, cardWidth }: Application3DLayout) => {
     if (viewportWidth < 2 || viewportHeight < 2) {
       return { width: CARD_TEXTURE_WIDTH, height: CARD_TEXTURE_HEIGHT };
     }
-    const aspect = viewportWidth / viewportHeight;
-    const count = Math.max(wallLayoutCount, visuals.size, 1);
-    const layout = buildApplication3DLayout(count, aspect);
-    const pose = resolveApplication3DWallCamera(count, aspect, camera.fov);
-    const minDistance = Math.max(pose.z * 0.45, 6);
+    const minDistance = Math.max(cameraPosition.z * 0.45, 6);
     const focal = (viewportHeight / 2) / Math.tan((camera.fov * Math.PI) / 360);
-    const cssWidth = (layout.cardWidth * focal) / minDistance;
-    const pixelRatio = Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
-    const width = Math.min(
-      CARD_TEXTURE_WIDTH,
-      Math.max(64, Math.ceil(cssWidth * pixelRatio)),
+    const pixelWidthAt = (distance: number) => Math.ceil((cardWidth * focal * viewportTextureScale) / distance);
+    // Keep dense pages on the orbit texture budget, and give enlarged cards enough pixels at rest.
+    const width = Math.max(
+      64,
+      Math.min(CARD_TEXTURE_WIDTH, pixelWidthAt(minDistance)),
+      Math.min(CARD_TEXTURE_WIDTH * 2, pixelWidthAt(cameraPosition.z - CARD_THICKNESS)),
     );
-    const height = Math.min(
-      CARD_TEXTURE_HEIGHT,
-      Math.max(32, Math.round(width * (CARD_TEXTURE_HEIGHT / CARD_TEXTURE_WIDTH))),
-    );
+    const height = Math.max(32, Math.round(width * (CARD_TEXTURE_HEIGHT / CARD_TEXTURE_WIDTH)));
     return { width, height };
   };
+
+  const hasChromeSize = (visual: ApplicationCardVisual, size: { width: number; height: number }) => (
+    visual.texture.image.width === size.width && visual.texture.image.height === size.height
+  );
 
   const applyFaceMaterial = (material: THREE.ShaderMaterial) => {
     material.uniforms.uBright.value = 1;
@@ -1818,17 +1792,7 @@ export const createApplication3DScene = (
     visual.glassEl.appendChild(next.texture.image as HTMLCanvasElement);
   };
 
-  const reconcile = (
-    items: Application3DWallItem[],
-    reconcileOptions?: {
-      playIntro?: boolean;
-      playFilter?: boolean;
-      pageDirection?: 'next' | 'prev';
-      pageEffect?: Application3DPageEffect;
-      forceRepaint?: boolean;
-      layoutCount?: number;
-    },
-  ) => {
+  const reconcile: Application3DSceneController['reconcile'] = (items, reconcileOptions) => {
     const playIntro =
       Boolean(reconcileOptions?.playIntro) &&
       items.length > 0 &&
@@ -1842,10 +1806,8 @@ export const createApplication3DScene = (
       !pageDirection;
     const forceRepaint = Boolean(reconcileOptions?.forceRepaint);
     wallItemOrder = items.map((item) => item.id);
-    wallLayoutCount = Math.max(
-      items.length,
-      Math.floor(reconcileOptions?.layoutCount ?? items.length) || items.length,
-    );
+    hasPageWings = reconcileOptions?.hasPageWings === true;
+    const layout = resolveWallLayout(items.length);
     if (playIntro) {
       entrancePlayed = true;
       clearIntroTimers();
@@ -1873,12 +1835,13 @@ export const createApplication3DScene = (
       if (holdOutgoing) retiring.push(visual);
       else disposeVisual(visual);
     });
-    const chromeSize = resolveChromeCanvasSize();
+    const chromeSize = resolveChromeCanvasSize(layout);
     items.forEach((item) => {
       const previous = visuals.get(item.id);
       if (previous) {
         if (
           !forceRepaint &&
+          hasChromeSize(previous, chromeSize) &&
           previous.item.name === item.name &&
           JSON.stringify(previous.item.health) === JSON.stringify(item.health)
         ) {
@@ -1950,7 +1913,7 @@ export const createApplication3DScene = (
       particlesBuilt = true;
     }
     syncParticleScale();
-    layoutVisuals({ playIntro, playFilter, pageDirection, pageEffect });
+    layoutVisuals(layout, { playIntro, playFilter, pageDirection, pageEffect });
   };
 
   const shortestAngleDelta = (from: number, to: number) => {
@@ -2587,10 +2550,12 @@ export const createApplication3DScene = (
 
   const clampPixelRatio = () => Math.min(Math.max(window.devicePixelRatio || 1, 1), 2);
 
-  const repaintCardTextures = () => {
+  const resizeCardTextures = (layout: Application3DLayout) => {
     if (visuals.size === 0) return;
-    const chromeSize = resolveChromeCanvasSize();
-    visuals.forEach((visual) => replaceCardChrome(visual, chromeSize));
+    const chromeSize = resolveChromeCanvasSize(layout);
+    visuals.forEach((visual) => {
+      if (!hasChromeSize(visual, chromeSize)) replaceCardChrome(visual, chromeSize);
+    });
   };
 
   const applyRendererSize = (width: number, height: number) => {
@@ -2608,29 +2573,28 @@ export const createApplication3DScene = (
   };
 
   const resizeNow = () => {
-    const width = Math.max(
-      Math.round(mountNode.clientWidth || mountNode.getBoundingClientRect().width),
-      1,
-    );
-    const height = Math.max(
-      Math.round(mountNode.clientHeight || mountNode.getBoundingClientRect().height),
-      1,
-    );
+    const displayRect = mountNode.getBoundingClientRect();
+    const width = Math.max(Math.round(mountNode.clientWidth || displayRect.width), 1);
+    const height = Math.max(Math.round(mountNode.clientHeight || displayRect.height), 1);
     const pixelRatio = clampPixelRatio();
+    const textureScale = pixelRatio * (displayRect.width > 0 ? displayRect.width / width : 1);
     const sizeChanged = width !== viewportWidth || height !== viewportHeight;
     const pixelRatioChanged = pixelRatio !== viewportPixelRatio;
-    if (!sizeChanged && !pixelRatioChanged) return;
-    applyRendererSize(width, height);
-    if (pixelRatioChanged) repaintCardTextures();
+    if (!sizeChanged && !pixelRatioChanged && textureScale === viewportTextureScale) return;
+    viewportTextureScale = textureScale;
+    if (sizeChanged || pixelRatioChanged) applyRendererSize(width, height);
     requestRender();
-    if (!sizeChanged) return;
+    if (!sizeChanged) {
+      resizeCardTextures(resolveWallLayout(visuals.size));
+      return;
+    }
     if (resizeLayoutTimer !== null) window.clearTimeout(resizeLayoutTimer);
     resizeLayoutTimer = window.setTimeout(() => {
       resizeLayoutTimer = null;
-      if (disposed) return;
-      if (phase === 'initializing') return;
-      layoutVisuals();
-      if (phase === 'focused') applyFocusPose(false);
+      if (disposed || !visuals.size) return;
+      const layout = resolveWallLayout(visuals.size);
+      resizeCardTextures(layout);
+      layoutVisuals(layout);
     }, RESIZE_LAYOUT_DEBOUNCE_MS);
   };
 

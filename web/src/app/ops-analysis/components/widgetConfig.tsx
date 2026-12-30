@@ -1334,6 +1334,11 @@ const ViewConfig: React.FC<ViewConfigPropsWithManager> = ({
         );
       }
 
+      if (next.sceneWidgetType === 'application3D') {
+        // The alarm page size field is unmounted when alarm pages are disabled.
+        next.application3DWall = form.getFieldValue('application3DWall') ?? next.application3DWall;
+      }
+
       return next;
     },
     [
