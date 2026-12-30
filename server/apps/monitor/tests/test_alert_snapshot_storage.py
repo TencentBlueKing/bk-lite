@@ -203,6 +203,44 @@ class TestLoadAlertSnapshots:
         assert result.status == "unreadable"
         assert result.snapshots is None
 
+    def test_minio_is_read_only_when_an_archive_exists(self, memory_s3, mocker):
+        """活跃和待归档只读 PG，归档后才读 MinIO，且每次查看只读一次。"""
+        from apps.core.fields.s3_json_field import S3JSONField
+        from apps.monitor.models import MonitorAlertSnapshotPoint
+
+        load = mocker.patch.object(S3JSONField, "_load_from_s3", autospec=True, side_effect=lambda field, path: memory_s3.store.get(path))
+        alert = _alert()
+        SnapshotRecorder(_policy(), {}, [alert], _mq()).record_snapshots_for_active_alerts(info_events=_info())
+
+        active = load_alert_snapshots(alert.id, policy_id=1)
+        MonitorAlert.objects.filter(pk=alert.pk).update(status="recovered", end_event_time=START)
+        waiting = load_alert_snapshots(alert.id, policy_id=1)
+        assert load.call_count == 0
+
+        archive_ended_alert_snapshot(active.header["id"])
+        assert not MonitorAlertSnapshotPoint.objects.filter(alert_id=alert.id).exists()
+        load.reset_mock()
+        archived = load_alert_snapshots(alert.id, policy_id=1)
+        assert load.call_count == 1
+        assert len(active.snapshots) == 1
+        assert active.snapshots == waiting.snapshots == archived.snapshots
+
+    def test_active_alert_from_before_upgrade_reads_archive_once_and_merges(self, memory_s3, mocker):
+        from apps.core.fields.s3_json_field import S3JSONField
+
+        alert = _alert()
+        header = MonitorAlertMetricSnapshot.objects.create(alert=alert, policy_id=1, monitor_instance_id="h1", snapshots="")
+        memory_s3.store["mem/legacy.json.gz"] = [
+            {"type": "event", "event_id": "old", "snapshot_time": (START - timedelta(hours=1)).isoformat(), "raw_data": {}}
+        ]
+        MonitorAlertMetricSnapshot.objects.filter(pk=header.pk).update(snapshots="mem/legacy.json.gz")
+        SnapshotRecorder(_policy(), {}, [alert], _mq()).record_snapshots_for_active_alerts(info_events=_info())
+
+        load = mocker.patch.object(S3JSONField, "_load_from_s3", autospec=True, side_effect=lambda field, path: memory_s3.store.get(path))
+        result = load_alert_snapshots(alert.id, policy_id=1)
+        assert load.call_count == 1
+        assert [item["type"] for item in result.snapshots] == ["event", "info"]
+
 
 class TestArchiveEndedAlertSnapshots:
     def _ended_alert_with_point(self, memory_s3, old_snapshots=None, old_path=""):
