@@ -102,6 +102,7 @@ const ApplicationTopology = ({
         centerId={payload.center_inst_uuid || payload.center.id}
         nodes={nodes}
         links={payload.links || []}
+        depth={depth}
         usesScreenTheme={usesScreenTheme}
         chartThemeMode={chartThemeMode}
         shareMode={Boolean(shareMode)}

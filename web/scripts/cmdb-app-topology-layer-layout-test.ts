@@ -98,4 +98,106 @@ peerServices.positions
     assert.ok(peerBand.bottom - (node.y + LAYOUT_NODE.height / 2) >= peerLaneExtra(2));
   });
 
+const shallowLayers = {
+  root: [{ id: 'sys' }],
+  service: [{ id: 'app-a' }],
+  host: [] as Array<{ id: string }>,
+  appService: [] as Array<{ id: string }>,
+  infrastructure: [] as Array<{ id: string }>,
+};
+
+const omittedDepth = packLayeredNodes({
+  layers: shallowLayers,
+  laneWidth: 900,
+});
+assert.deepEqual(omittedDepth.bands.map((band) => band.key), [...LAYER_KEYS]);
+
+[0, 6, 1.5].forEach((depth) => {
+  const packed = packLayeredNodes({
+    layers: shallowLayers,
+    laneWidth: 900,
+    depth,
+  });
+  assert.deepEqual(packed.bands.map((band) => band.key), [...LAYER_KEYS]);
+});
+
+const depth1 = packLayeredNodes({
+  layers: shallowLayers,
+  laneWidth: 900,
+  depth: 1,
+});
+assert.deepEqual(depth1.bands.map((band) => band.key), ['root', 'service']);
+assert.equal(depth1.positions.length, 2);
+
+const depth2 = packLayeredNodes({
+  layers: {
+    ...shallowLayers,
+    host: [{ id: 'host-01' }],
+  },
+  laneWidth: 900,
+  depth: 2,
+});
+assert.deepEqual(depth2.bands.map((band) => band.key), ['root', 'service', 'host']);
+const depth2Host = depth2.positions.find((node) => node.id === 'host-01');
+assert.ok(depth2Host);
+assert.equal(resolveBandIndex(depth2Host.y, depth2.bands), 2);
+
+const depth3 = packLayeredNodes({
+  layers: {
+    ...shallowLayers,
+    host: [{ id: 'host-01' }],
+    appService: [{ id: 'redis-01' }],
+  },
+  laneWidth: 900,
+  depth: 3,
+});
+assert.deepEqual(depth3.bands.map((band) => band.key), ['root', 'service', 'host', 'appService']);
+
+[4, 5].forEach((depth) => {
+  const packed = packLayeredNodes({
+    layers: shallowLayers,
+    laneWidth: 900,
+    depth,
+  });
+  assert.deepEqual(packed.bands.map((band) => band.key), [...LAYER_KEYS]);
+});
+
+const crossLayer = packLayeredNodes({
+  layers: {
+    ...shallowLayers,
+    host: [{ id: 'host-cross' }],
+  },
+  laneWidth: 900,
+  depth: 1,
+});
+assert.deepEqual(crossLayer.bands.map((band) => band.key), ['root', 'service', 'host']);
+assert.ok(crossLayer.positions.some((node) => node.id === 'host-cross'));
+const crossHost = crossLayer.positions.find((node) => node.id === 'host-cross');
+assert.ok(crossHost);
+assert.equal(resolveBandIndex(crossHost.y, crossLayer.bands), 2);
+assert.ok(crossHost.y >= crossLayer.bands[2].top && crossHost.y <= crossLayer.bands[2].bottom);
+
+const expandedBeyond = packLayeredNodes({
+  layers: {
+    ...shallowLayers,
+    host: [{ id: 'host-01' }],
+    appService: [{ id: 'redis-expand' }],
+    infrastructure: [{ id: 'rack-expand' }],
+  },
+  laneWidth: 900,
+  depth: 2,
+});
+assert.deepEqual(
+  expandedBeyond.bands.map((band) => band.key),
+  ['root', 'service', 'host', 'appService', 'infrastructure'],
+);
+assert.ok(expandedBeyond.positions.some((node) => node.id === 'redis-expand'));
+assert.ok(expandedBeyond.positions.some((node) => node.id === 'rack-expand'));
+expandedBeyond.positions.forEach((node) => {
+  const band = expandedBeyond.bands.find((item) => item.key === node.layer);
+  assert.ok(band);
+  assert.ok(node.y >= band.top && node.y <= band.bottom);
+  assert.equal(resolveBandIndex(node.y, expandedBeyond.bands), expandedBeyond.bands.indexOf(band));
+});
+
 console.log('cmdb-app-topology-layer-layout test passed');

@@ -578,8 +578,9 @@ function buildCompactGraphData(
 function buildLayeredGraphData(params: {
   topology: ApplicationResourceTopologyData;
   laneWidth: number;
+  expandDepth?: number;
 }) {
-  const { topology, laneWidth } = params;
+  const { topology, laneWidth, expandDepth } = params;
   const rootNode = resolveRootNode(topology);
   const orderedNodes = [...topology.nodes].sort(
     (a, b) => a.hop - b.hop || a.name.localeCompare(b.name)
@@ -611,6 +612,7 @@ function buildLayeredGraphData(params: {
     ) as Record<LayerKey, Array<{ id: string }>>,
     laneWidth,
     peerLaneCounts,
+    depth: expandDepth,
   });
   const positionById = new Map(packed.positions.map((item) => [item.id, item]));
 
@@ -873,12 +875,13 @@ export default function ApplicationResourceOverview({
     const layered = buildLayeredGraphData({
       topology: topology as ApplicationResourceTopologyData,
       laneWidth,
+      expandDepth,
     });
     return {
       graphData: buildCompactGraphData(layered.graphData, layered.bands),
       bands: layered.bands,
     };
-  }, [laneWidth, topology, topologyNodesForCanvas]);
+  }, [expandDepth, laneWidth, topology, topologyNodesForCanvas]);
   const graphData = graphLayout.graphData;
   const layerBands = graphLayout.bands;
 
