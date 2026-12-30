@@ -48,6 +48,15 @@ def _client_for(user, *, current_team: int):
     return client
 
 
+def _grant_team_rules(monkeypatch, team_id=1, permission=None):
+    rules = {"team": [{"id": team_id, "permission": permission or ["View", "Operate"]}], "instance": []}
+    for target in (
+        "apps.core.utils.viewset_utils.get_permission_rules",
+        "apps.operation_analysis.services.data_permission.get_permission_rules",
+    ):
+        monkeypatch.setattr(target, lambda *args, **kwargs: rules)
+
+
 @pytest.mark.django_db
 def test_non_space_member_cannot_read_config_or_call_metric_values(monkeypatch):
     topology = _make_topology()
@@ -70,9 +79,7 @@ def test_non_space_member_cannot_read_config_or_call_metric_values(monkeypatch):
         lambda _: FakeAdapter(),
     )
 
-    config_response = client.get(
-        f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/"
-    )
+    config_response = client.get(f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/")
     metric_response = client.post(
         f"/api/v1/operation_analysis/api/network_topology/{topology.id}/weops/metric_values/",
         {"items": []},
@@ -86,7 +93,7 @@ def test_non_space_member_cannot_read_config_or_call_metric_values(monkeypatch):
 
 @pytest.mark.django_db
 def test_space_member_without_instance_rule_can_read_topology_config(monkeypatch):
-    """同组织成员仅凭功能查看权限即可读配置，不依赖实例数据权限。"""
+    """同组织成员持有整组织 View 授权即可读配置，不依赖实例规则。"""
     topology = _make_topology()
     member = _make_user(
         username=f"nt-member-no-view-{uuid.uuid4()}",
@@ -94,14 +101,9 @@ def test_space_member_without_instance_rule_can_read_topology_config(monkeypatch
         permissions={"view-View"},
     )
     client = _client_for(member, current_team=1)
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {"team": [], "instance": []},
-    )
+    _grant_team_rules(monkeypatch, permission=["View"])
 
-    response = client.get(
-        f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/"
-    )
+    response = client.get(f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/")
 
     assert response.status_code == 200
 
@@ -115,17 +117,10 @@ def test_space_member_with_view_feature_can_read_topology_and_config(monkeypatch
         permissions={"view-View"},
     )
     client = _client_for(viewer, current_team=1)
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {"team": [], "instance": []},
-    )
+    _grant_team_rules(monkeypatch, permission=["View"])
 
-    detail_response = client.get(
-        f"/api/v1/operation_analysis/api/network_topology/{topology.id}/"
-    )
-    config_response = client.get(
-        f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/"
-    )
+    detail_response = client.get(f"/api/v1/operation_analysis/api/network_topology/{topology.id}/")
+    config_response = client.get(f"/api/v1/operation_analysis/api/network_topology/{topology.id}/config/")
 
     assert detail_response.status_code == 200
     assert config_response.status_code == 200
@@ -140,10 +135,7 @@ def test_space_member_with_edit_feature_can_update_topology(monkeypatch):
         permissions={"view-EditChart"},
     )
     client = _client_for(editor, current_team=1)
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {"team": [], "instance": []},
-    )
+    _grant_team_rules(monkeypatch)
 
     response = client.patch(
         f"/api/v1/operation_analysis/api/network_topology/{topology.id}/",
@@ -165,19 +157,14 @@ def test_update_and_delete_require_their_feature_permissions(monkeypatch):
         permissions={"view-View"},
     )
     client = _client_for(viewer, current_team=1)
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {"team": [], "instance": []},
-    )
+    _grant_team_rules(monkeypatch)
 
     update_response = client.patch(
         f"/api/v1/operation_analysis/api/network_topology/{topology.id}/",
         {"name": "must-not-change"},
         format="json",
     )
-    delete_response = client.delete(
-        f"/api/v1/operation_analysis/api/network_topology/{topology.id}/"
-    )
+    delete_response = client.delete(f"/api/v1/operation_analysis/api/network_topology/{topology.id}/")
 
     assert update_response.status_code == 403
     assert delete_response.status_code == 403
@@ -195,14 +182,9 @@ def test_space_member_with_delete_permission_can_delete_topology(monkeypatch):
         permissions={"view-DeleteChart"},
     )
     client = _client_for(deleter, current_team=1)
-    monkeypatch.setattr(
-        "apps.core.utils.viewset_utils.get_permission_rules",
-        lambda *args, **kwargs: {"team": [], "instance": []},
-    )
+    _grant_team_rules(monkeypatch)
 
-    response = client.delete(
-        f"/api/v1/operation_analysis/api/network_topology/{topology_id}/"
-    )
+    response = client.delete(f"/api/v1/operation_analysis/api/network_topology/{topology_id}/")
 
     assert response.status_code == 200
     assert NetworkTopology.objects.filter(id=topology_id).exists() is False

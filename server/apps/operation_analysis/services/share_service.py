@@ -81,8 +81,28 @@ class SharePrincipal:
         return self.resource
 
 
+def _canvas_viewset(resource_type):
+    from apps.operation_analysis.views.network_topology_view import NetworkTopologyViewSet
+    from apps.operation_analysis.views.view import (
+        ArchitectureModelViewSet,
+        DashboardModelViewSet,
+        ReportModelViewSet,
+        ScreenModelViewSet,
+        TopologyModelViewSet,
+    )
+
+    return {
+        "dashboard": DashboardModelViewSet,
+        "topology": TopologyModelViewSet,
+        "architecture": ArchitectureModelViewSet,
+        "screen": ScreenModelViewSet,
+        "report": ReportModelViewSet,
+        "networkTopology": NetworkTopologyViewSet,
+    }.get(resource_type)
+
+
 def can_view_canvas(*, user, resource, resource_type, space_id):
-    """画布可见性：空间成员 + 资源归属当前组织；不依赖实例数据权限或创建人。"""
+    """画布可见性：空间成员 + 组织归属 + 实例 View 规则；内置画布保持既定可见。"""
     if resource_type not in CANVAS_TYPE_REGISTRY:
         return False
     if getattr(user, "disabled", False):
@@ -93,7 +113,12 @@ def can_view_canvas(*, user, resource, resource_type, space_id):
     user_group_ids = set(normalize_user_group_ids(getattr(user, "group_list", [])))
     if space_id not in user_group_ids:
         return False
-    return space_id in (resource.groups or [])
+    if space_id not in (resource.groups or []) and not (getattr(resource, "is_build_in", False) and not (resource.groups or [])):
+        return False
+    viewset_cls = _canvas_viewset(resource_type)
+    if viewset_cls is None:
+        return False
+    return viewset_cls().get_has_permission(user, resource, space_id, is_check=True)
 
 
 def can_view_dashboard(*, user, dashboard, space_id):
@@ -557,10 +582,7 @@ def _chart_datasource_ids(view_sets) -> set[int]:
 def _declared_option_query_keys(dashboard, data_source_id: int) -> set[str]:
     """条件字段和动态选项声明的上游参数，只在查询那个已解析源时放行。"""
     from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
-    from apps.operation_analysis.services.named_option_datasources import (
-        declared_option_query_keys,
-        iter_input_config_carriers,
-    )
+    from apps.operation_analysis.services.named_option_datasources import declared_option_query_keys, iter_input_config_carriers
 
     carriers: list = []
     carriers.extend(_resource_filter_definitions(dashboard))

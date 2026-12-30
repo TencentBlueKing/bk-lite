@@ -11,6 +11,7 @@ from apps.operation_analysis.constants.import_export import SENSITIVE_PLACEHOLDE
 from apps.operation_analysis.models.datasource_models import DataSourceAPIModel, DataSourceTag, NameSpace
 from apps.operation_analysis.serializers.base_serializers import BaseFormatTimeSerializer
 from apps.operation_analysis.serializers.data_connection_serializers import validate_datasource_connection_binding, validate_rest_headers
+from apps.operation_analysis.serializers.directory_serializers import GroupsAuthPermissionMixin
 from apps.operation_analysis.services.datasource_params.binding import validate_declared_params
 from apps.operation_analysis.services.datasource_preview.base import ConnectorError
 from apps.operation_analysis.services.transform.config import (
@@ -124,7 +125,7 @@ class DataSourceTagModelSerializer(BaseFormatTimeSerializer):
         fields = "__all__"
 
 
-class DataSourceAPIModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
+class DataSourceAPIModelSerializer(GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     permission_key = "datasource"
 
     class Meta:
@@ -157,6 +158,7 @@ class DataSourceAPIModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
             "required_app",
             "namespaces",
             "tag",
+            "permissions",
         ]
         extra_kwargs = {
             "is_build_in": {"read_only": True},
@@ -358,7 +360,7 @@ class DataSourceAPIModelSerializer(BaseFormatTimeSerializer, AuthSerializer):
         return updated
 
 
-class DataSourceBriefSerializer(BaseFormatTimeSerializer, AuthSerializer):
+class DataSourceBriefSerializer(GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     permission_key = "datasource"
     tag = serializers.PrimaryKeyRelatedField(many=True, read_only=True)
 
@@ -381,6 +383,7 @@ class DataSourceBriefSerializer(BaseFormatTimeSerializer, AuthSerializer):
             "is_build_in",
             "required_app",
             "connection",
+            "permissions",
         ]
         extra_kwargs = {
             "required_app": {"read_only": True},

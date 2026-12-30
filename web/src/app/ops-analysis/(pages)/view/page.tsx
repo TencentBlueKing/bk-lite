@@ -17,6 +17,7 @@ import { useTranslation } from '@/utils/i18n';
 import { DirectoryType, SidebarRef } from '@/app/ops-analysis/types';
 import {
   CANVAS_TYPES,
+  CANVAS_TYPE_REGISTRY,
   CanvasType,
   isCanvasType,
 } from '@/app/ops-analysis/constants/canvasTypes';
@@ -28,6 +29,12 @@ import { Modal, Tooltip } from 'antd';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { applyDirectoryEditCollapse } from './directoryEditCollapse';
 import { DirItem } from '@/app/ops-analysis/types';
+import useApiClient from '@/utils/request';
+import {
+  findCanvasNode,
+  resolveRecentCanvasItem,
+  syncCanvasSelectionAccess,
+} from '@/app/ops-analysis/utils/recentCanvasSelection';
 import {
   getDisplayRecentCanvases,
   readRecentCanvases,
@@ -56,6 +63,7 @@ const createEmptySelectedItems = (): SelectedCanvasItems =>
 
 const ViewPage: React.FC = () => {
   const { t } = useTranslation();
+  const { get } = useApiClient();
   const router = useRouter();
   const searchParams = useSearchParams();
   const screenMode = isScreenModeEnabled(searchParams);
@@ -88,6 +96,7 @@ const ViewPage: React.FC = () => {
   const reportRef = useRef<ReportRef>(null);
   const networkTopologyRef = useRef<NetworkTopologyRef>(null);
   const sidebarRef = useRef<SidebarRef>(null);
+  const directoryTreeRef = useRef<DirItem[]>([]);
   const carouselEditorRef = useRef<CarouselEditorRef>(null);
   const [carouselRefreshKey, setCarouselRefreshKey] = useState(0);
   const [carouselInfoRevision, setCarouselInfoRevision] = useState(0);
@@ -165,6 +174,74 @@ const ViewPage: React.FC = () => {
         : prev
     );
   };
+
+  const applyCanvasAccess = (source: DirItem | Record<string, unknown>) => {
+    setSelectedItem((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const type of CANVAS_TYPES) {
+        const current = prev[type];
+        if (!current) continue;
+        const synced = syncCanvasSelectionAccess(current, source as DirItem);
+        if (synced !== current) {
+          next[type] = synced;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
+
+  const handleDirectoryTreeLoaded = (items: DirItem[]) => {
+    directoryTreeRef.current = items;
+    const currentType = selectedItemRef.current;
+    for (const type of CANVAS_TYPES) {
+      const current = currentType[type];
+      if (!current || current.permissions) continue;
+      const matched = findCanvasNode(items, {
+        id: current.id,
+        dataId: current.data_id,
+        type,
+      });
+      if (matched) {
+        applyCanvasAccess(matched);
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (!isCanvasType(selectedType)) {
+      return;
+    }
+    const current = selectedItem[selectedType];
+    if (!current || current.permissions) {
+      return;
+    }
+    const matched = findCanvasNode(directoryTreeRef.current, {
+      id: current.id,
+      dataId: current.data_id,
+      type: current.type,
+    });
+    if (matched?.permissions) {
+      applyCanvasAccess(matched);
+      return;
+    }
+    let cancelled = false;
+    const endpoint = CANVAS_TYPE_REGISTRY[current.type as keyof typeof CANVAS_TYPE_REGISTRY]?.endpoint;
+    if (!endpoint) {
+      return;
+    }
+    void get(`${endpoint}${current.data_id}/`)
+      .then((detail) => {
+        if (!cancelled && detail && typeof detail === 'object') {
+          applyCanvasAccess(detail as DirItem);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [get, selectedItem, selectedType]);
 
   useEffect(() => {
     setRecentCanvases(readRecentCanvases(window.localStorage));
@@ -359,13 +436,8 @@ const ViewPage: React.FC = () => {
     : t('opsAnalysisSidebar.collapseDirectory');
 
   const handleOpenRecent = (item: RecentCanvasRecord) => {
-    const canvasItem: DirItem = {
-      id: item.id,
-      data_id: item.dataId,
-      name: item.name,
-      type: item.type,
-    };
-    sidebarRef.current?.setSelectedKeys([item.id]);
+    const canvasItem = resolveRecentCanvasItem(item, directoryTreeRef.current);
+    sidebarRef.current?.setSelectedKeys([canvasItem.id]);
     handleNavigation(item.type, canvasItem);
   };
 
@@ -392,6 +464,7 @@ const ViewPage: React.FC = () => {
               ref={sidebarRef}
               onSelect={handleNavigation}
               onHydrateSelection={hydrateSelection}
+              onTreeLoaded={handleDirectoryTreeLoaded}
               onDataUpdate={handleSidebarDataUpdate}
               onCanvasContentReplaced={handleCanvasContentReplaced}
               beforeImportUpdate={confirmBeforeImportUpdate}

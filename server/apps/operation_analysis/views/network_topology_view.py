@@ -53,7 +53,7 @@ from apps.operation_analysis.services.network_topology.runtime import NetworkTop
 from apps.operation_analysis.services.network_topology.weops_adapter import WeOpsTopologyAdapter, WeOpsTopologyAdapterError
 from apps.operation_analysis.services.user_messages import oa_message
 from apps.operation_analysis.views.view import (
-    BuiltinVisibleMixin,
+    CanvasDataPermissionMixin,
     CanvasImportUpdateMixin,
     _copy_canvas_response,
     _create_canvas_share_response,
@@ -92,7 +92,7 @@ class NetworkTopologyFeaturePermission(permissions.BasePermission):
         return bool(required.intersection(user_permissions if isinstance(user_permissions, set) else set()))
 
 
-class NetworkTopologyViewSet(CanvasImportUpdateMixin, BuiltinVisibleMixin, AuthViewSet):
+class NetworkTopologyViewSet(CanvasImportUpdateMixin, CanvasDataPermissionMixin, AuthViewSet):
     """DRF view for the canvas CRUD + WeOps-aware actions."""
 
     queryset = NetworkTopology.objects.all()

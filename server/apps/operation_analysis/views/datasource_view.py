@@ -19,11 +19,7 @@ from apps.core.utils.trend_granularity import TREND_GROUP_BY_AUTO_REST_APIS
 from apps.core.utils.viewset_utils import AuthViewSet
 from apps.operation_analysis.common.audit_log import get_response_name, log_ops_analysis_success
 from apps.operation_analysis.common.datasource_security import LEGACY_RAW_MONITOR_QUERY_ERROR, is_legacy_raw_monitor_query
-from apps.operation_analysis.common.datasource_visibility import (
-    can_access_datasource_in_org,
-    expand_datasource_org_query,
-    is_builtin_globally_visible,
-)
+from apps.operation_analysis.common.datasource_visibility import can_access_datasource_in_org, expand_datasource_org_query
 from apps.operation_analysis.common.get_nats_source_data import (
     NATS_SOURCE_DATASOURCE_NOT_SELECTED,
     NATS_SOURCE_DATASOURCE_UNLINKED,
@@ -47,6 +43,7 @@ from apps.operation_analysis.serializers.datasource_serializers import (
     merge_redacted_config,
 )
 from apps.operation_analysis.services.data_connection import ConnectionResolveError, resolve_datasource_connection
+from apps.operation_analysis.services.data_permission import DatasourceDataPermissionMixin
 from apps.operation_analysis.services.datasource_preview import ConnectorError, get_preview_executor
 from apps.operation_analysis.services.option_source_identity import resolve_option_source
 from apps.operation_analysis.services.table_query_list import apply_query_list_to_payload
@@ -311,7 +308,7 @@ def _draft_inline_connection_config(instance, request_data):
     return merge_redacted_config(instance.connection_config or {}, connection_config)
 
 
-def _connection_config_for_instance(instance, request_data=None, current_team=None):
+def _connection_config_for_instance(instance, request_data=None, current_team=None, request=None):
     request_data = request_data if isinstance(request_data, dict) else {}
     has_connection_field = "connection" in request_data or "connection_id" in request_data
     requested_connection = request_data.get("connection") or request_data.get("connection_id")
@@ -324,6 +321,7 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
             request_data,
             current_team=current_team,
             groups=groups,
+            request=request,
         )
 
     if has_connection_field:
@@ -335,6 +333,13 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
         if isinstance(overrides, dict):
             instance.connection_overrides = overrides
         try:
+            if request is not None and getattr(instance, "connection", None) is not None:
+                from apps.operation_analysis.services.data_permission import require_datasource_view
+
+                try:
+                    require_datasource_view(request, instance.connection)
+                except PermissionDenied as exc:
+                    raise ConnectionResolveError(str(exc.detail), code="connection_denied", status_code=403) from exc
             return resolve_datasource_connection(instance, current_team=current_team)
         finally:
             instance.connection_overrides = original_overrides
@@ -345,7 +350,7 @@ def _connection_config_for_instance(instance, request_data=None, current_team=No
     return instance.connection_config or {}
 
 
-def _resolve_preview_connection_config(request_data, *, current_team=None, groups=None):
+def _resolve_preview_connection_config(request_data, *, current_team=None, groups=None, request=None):
     """未保存预览：支持 connection id + overrides，与已保存路径语义对齐。"""
     request_data = request_data if isinstance(request_data, dict) else {}
     connection_id = request_data.get("connection") or request_data.get("connection_id")
@@ -358,6 +363,14 @@ def _resolve_preview_connection_config(request_data, *, current_team=None, group
         connection = DataConnection.objects.get(pk=connection_id)
     except (DataConnection.DoesNotExist, TypeError, ValueError) as exc:
         raise ConnectionResolveError(oa_message("messages.connection_missing", "数据连接不存在"), code="connection_missing", status_code=400) from exc
+
+    if request is not None:
+        from apps.operation_analysis.services.data_permission import require_datasource_view
+
+        try:
+            require_datasource_view(request, connection)
+        except PermissionDenied as exc:
+            raise ConnectionResolveError(str(exc.detail), code="connection_denied", status_code=403) from exc
 
     source_type = request_data.get("source_type") or connection.connection_type
     stub = DataSourceAPIModel(
@@ -767,7 +780,7 @@ class NameSpaceModelViewSet(ModelViewSet):
         return response
 
 
-class DataSourceAPIModelViewSet(AuthViewSet):
+class DataSourceAPIModelViewSet(DatasourceDataPermissionMixin, AuthViewSet):
     """
     数据源
     """
@@ -864,9 +877,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
 
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
-        if render_scoped and not is_builtin_globally_visible(instance):
-            if not self.get_has_permission(request.user, instance, current_team, is_check=True):
-                return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        # 画布取数只校验组织与画布查看链路，不叠加数据源数据权限规则。
 
         try:
             params = _resolve_request_params(instance, dict(request.data))
@@ -936,6 +947,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                     request.data if isinstance(request.data, dict) else {},
                     current_team=current_team,
                     groups=groups,
+                    request=request,
                 )
             limit = _normalize_preview_limit(request.data.get("limit"))
             transform_config = _normalize_transform_config_payload(request.data.get("transform_config"))
@@ -976,6 +988,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         current_team = self._validate_current_team_permission(request)
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
 
         try:
             limit = _normalize_preview_limit(request.data.get("limit"))
@@ -1019,6 +1035,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 instance,
                 request.data if isinstance(request.data, dict) else {},
                 current_team=current_team,
+                request=request,
             )
             query_config = request.data.get("query_config")
             if not isinstance(query_config, dict):
@@ -1064,17 +1081,20 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         if not isinstance(groups, list):
             groups = [current_team] if current_team is not None else []
         request_data = request.data if isinstance(request.data, dict) else {}
-        if request_data.get("connection") or request_data.get("connection_id"):
-            connection_config = _resolve_preview_connection_config(
-                request_data,
-                current_team=current_team,
-                groups=groups,
-            )
-        else:
-            connection_config = _normalize_preview_config(request_data.get("connection_config"))
         try:
+            if request_data.get("connection") or request_data.get("connection_id"):
+                connection_config = _resolve_preview_connection_config(
+                    request_data,
+                    current_team=current_team,
+                    groups=groups,
+                    request=request,
+                )
+            else:
+                connection_config = _normalize_preview_config(request_data.get("connection_config"))
             executor = get_preview_executor(source_type)
             executor.test_connection(connection_config)
+        except ConnectionResolveError as exc:
+            return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
         except ConnectorError as exc:
             return _build_error_response(exc.message, exc.status_code, {"code": exc.code})
         except Exception as exc:
@@ -1104,6 +1124,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         current_team = self._validate_current_team_permission(request)
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
 
         source_type = request.data.get("source_type") or instance.source_type
         try:
@@ -1111,6 +1135,7 @@ class DataSourceAPIModelViewSet(AuthViewSet):
                 instance,
                 request.data if isinstance(request.data, dict) else {},
                 current_team=current_team,
+                request=request,
             )
             executor = get_preview_executor(source_type)
             executor.test_connection(connection_config)
@@ -1146,6 +1171,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         current_team = self._validate_current_team_permission(request)
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
 
         body = request.data if isinstance(request.data, dict) else {}
         incoming_config = body.get("connection_config")
@@ -1200,6 +1229,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         current_team = self._validate_current_team_permission(request)
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
         if instance.source_type != DataSourceAPIModel.SOURCE_TYPE_EXCEL:
             return _build_error_response(oa_message("messages.excel_submit_only", "仅 Excel 数据源支持提交文件处理"), status.HTTP_400_BAD_REQUEST)
 
@@ -1312,6 +1345,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         current_team = self._validate_current_team_permission(request)
         if not can_access_datasource_in_org(instance, current_team):
             return _build_error_response(oa_message("messages.datasource_access_denied", "无权访问当前数据源"), status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
         if instance.source_type != DataSourceAPIModel.SOURCE_TYPE_EXCEL:
             return _build_error_response(oa_message("messages.excel_retry_only", "仅 Excel 数据源支持重试处理"), status.HTTP_400_BAD_REQUEST)
 
@@ -1418,6 +1455,9 @@ class DataSourceAPIModelViewSet(AuthViewSet):
             include_all_builtins=bool(getattr(request.user, "is_superuser", False)),
         )
         queryset = queryset.filter(query, is_active=True).order_by(self.ORDERING_FIELD)
+        from apps.operation_analysis.services.data_permission import filter_datasource_queryset
+
+        queryset = filter_datasource_queryset(request, queryset)
         if ids:
             queryset = queryset.filter(id__in=ids)
         return self._list(queryset)
@@ -1435,6 +1475,10 @@ class DataSourceAPIModelViewSet(AuthViewSet):
         visibility_only = kwargs.get("partial", False) and set(request.data.keys()) == {"groups"}
         if instance.is_build_in and not visibility_only:
             return drf_detail(oa_message("messages.builtin_datasource_update_denied", "内置数据源不允许通过普通接口修改"), status=status.HTTP_403_FORBIDDEN)
+        if not getattr(instance, "is_build_in", False):
+            from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+            require_datasource_operate(request, instance)
         if instance.is_build_in and visibility_only:
             if not getattr(request.user, "is_superuser", False):
                 return drf_detail(
@@ -1458,6 +1502,9 @@ class DataSourceAPIModelViewSet(AuthViewSet):
 
         if not can_access_datasource_in_org(instance, current_team):
             return drf_detail(oa_message("messages.datasource_delete_denied", "无权删除该数据源"), status=403)
+        from apps.operation_analysis.services.data_permission import require_datasource_operate
+
+        require_datasource_operate(request, instance)
 
         instance.delete()
         response = Response(status=204)

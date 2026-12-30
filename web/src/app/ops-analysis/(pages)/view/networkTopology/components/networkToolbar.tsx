@@ -11,6 +11,7 @@ import {
   ShareAltOutlined,
 } from '@ant-design/icons';
 import { useTranslation } from '@/utils/i18n';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import TimeSelector from '@/components/time-selector';
 
 export interface NetworkToolbarProps {
@@ -35,6 +36,7 @@ export interface NetworkToolbarProps {
   onCancelEdit: () => void;
   onSave: () => void;
   editExtra?: React.ReactNode;
+  permissions?: string[];
 }
 
 const MIN_REFRESH_LOADING_MS = 300;
@@ -75,7 +77,9 @@ const NetworkToolbar: React.FC<NetworkToolbarProps> = ({
   onCancelEdit,
   onSave,
   editExtra,
+  permissions,
 }) => {
+  const canOperate = hasInstanceOperate(permissions);
   const { t } = useTranslation();
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
@@ -193,7 +197,7 @@ const NetworkToolbar: React.FC<NetworkToolbarProps> = ({
             />
           </Tooltip>
         )}
-        {!shareMode && !editMode && (
+        {!shareMode && !editMode && canOperate && (
           <Tooltip title={t('opsAnalysis.networkTopology.toolbar.edit')}>
             <Button
               type="text"

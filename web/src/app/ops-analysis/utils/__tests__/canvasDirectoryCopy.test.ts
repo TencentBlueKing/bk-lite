@@ -9,8 +9,10 @@ import {
   convergeCopyGroups,
   defaultCopyGroups,
   filterGroupTreeByAllowedIds,
+  filterViewOnlyCanvasMenuKeys,
   getSidebarCanvasMenuKeys,
   getSidebarDirectoryMenuKeys,
+  hasInstanceOperate,
   isBuiltinCanvasGroupEditable,
   isBuiltinDirectory,
   retainAllowedGroupIds,
@@ -113,13 +115,26 @@ describe('canvas copy menu', () => {
     expect(shouldShowCanvasCopyAction({ type: 'dashboard' })).toBe(true);
     expect(shouldShowCanvasCopyAction({ type: 'networkTopology' })).toBe(true);
     expect(shouldShowCanvasCopyAction({ type: 'directory' })).toBe(false);
+    expect(
+      getSidebarCanvasMenuKeys({
+        type: 'dashboard',
+        permissions: ['View', 'Operate'],
+      }),
+    ).toEqual(['edit', 'delete', 'copy', 'export', 'importUpdate']);
     expect(getSidebarCanvasMenuKeys({ type: 'dashboard' })).toEqual([
-      'edit',
-      'delete',
-      'copy',
       'export',
-      'importUpdate',
+      'addToCarousel',
     ]);
+    expect(
+      getSidebarCanvasMenuKeys({ type: 'dashboard', permissions: ['View'] }),
+    ).toEqual(['export', 'addToCarousel']);
+    expect(
+      getSidebarCanvasMenuKeys({
+        type: 'dashboard',
+        is_build_in: true,
+        permissions: ['View'],
+      }),
+    ).toEqual(['copy', 'export']);
     expect(getSidebarCanvasMenuKeys({ type: 'dashboard', is_build_in: true })).toEqual([
       'copy',
       'export',
@@ -155,7 +170,9 @@ describe('canvas copy menu', () => {
   it('offers import update on every ordinary canvas and never on builtins', () => {
     const canvasTypes = ['dashboard', 'topology', 'architecture', 'screen', 'report', 'networkTopology'] as const;
     for (const type of canvasTypes) {
-      expect(getSidebarCanvasMenuKeys({ type })).toContain('importUpdate');
+      expect(
+        getSidebarCanvasMenuKeys({ type, permissions: ['View', 'Operate'] }),
+      ).toContain('importUpdate');
       expect(getSidebarCanvasMenuKeys({ type, is_build_in: true })).not.toContain('importUpdate');
     }
     expect(getSidebarCanvasMenuKeys({ type: 'directory' })).not.toContain('importUpdate');
@@ -237,6 +254,30 @@ describe('directory chain groups', () => {
         allowed,
       ).map((node) => node.value),
     ).toEqual([2]);
+  });
+});
+
+describe('instance operate', () => {
+  it('fails closed when permissions are missing and keeps Operate explicit', () => {
+    expect(hasInstanceOperate(undefined)).toBe(false);
+    expect(hasInstanceOperate(null)).toBe(false);
+    expect(hasInstanceOperate(['View'])).toBe(false);
+    expect(hasInstanceOperate(['View', 'Operate'])).toBe(true);
+  });
+
+  it('filters view-only sidebar keys from the shared helper', () => {
+    expect(
+      filterViewOnlyCanvasMenuKeys(
+        { type: 'dashboard', permissions: ['View'] },
+        ['edit', 'delete', 'copy', 'export', 'importUpdate', 'addToCarousel'],
+      ),
+    ).toEqual(['export', 'addToCarousel']);
+    expect(
+      filterViewOnlyCanvasMenuKeys(
+        { type: 'dashboard', permissions: ['View', 'Operate'] },
+        ['edit', 'export', 'addToCarousel'],
+      ),
+    ).toEqual(['edit', 'export', 'addToCarousel']);
   });
 });
 

@@ -105,6 +105,7 @@ export interface DatasourceItem {
   required_app?: string | null;
   field_schema?: ResponseFieldDefinition[];
   is_build_in?: boolean;
+  permissions?: string[];
 }
 
 export interface DataSourcePreviewResult {

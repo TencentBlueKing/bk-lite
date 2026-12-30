@@ -3,6 +3,7 @@ from rest_framework import serializers
 from apps.core.utils.serializers import AuthSerializer
 from apps.operation_analysis.models.datasource_models import DataConnection, DataSourceAPIModel
 from apps.operation_analysis.serializers.base_serializers import BaseFormatTimeSerializer
+from apps.operation_analysis.serializers.directory_serializers import GroupsAuthPermissionMixin
 from apps.operation_analysis.services.data_connection.config_crypto import (
     encrypt_connection_config,
     merge_connection_config,
@@ -82,7 +83,7 @@ def _validate_connection_config_shape(connection_type, config):
     return config
 
 
-class DataConnectionSerializer(BaseFormatTimeSerializer, AuthSerializer):
+class DataConnectionSerializer(GroupsAuthPermissionMixin, BaseFormatTimeSerializer, AuthSerializer):
     permission_key = "datasource"
     reference_count = serializers.IntegerField(read_only=True)
     endpoint_summary = serializers.SerializerMethodField()
@@ -105,6 +106,7 @@ class DataConnectionSerializer(BaseFormatTimeSerializer, AuthSerializer):
             "config",
             "reference_count",
             "endpoint_summary",
+            "permissions",
         ]
         extra_kwargs = {
             "connection_type": {"required": True},
