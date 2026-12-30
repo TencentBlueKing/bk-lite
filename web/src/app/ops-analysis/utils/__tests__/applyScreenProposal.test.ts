@@ -193,6 +193,8 @@ test('room3D and application3D are written as screen widgets', () => {
   assert.ok(app && 'chartType' in app && 'valueConfig' in app);
   assert.equal(app.chartType, 'application3D');
   assert.equal(app.valueConfig.sceneWidgetType, 'application3D');
+  assert.equal(app.valueConfig.application3DWall?.pageSize, 25);
+  assert.equal(app.valueConfig.application3DWall?.alarmPageSize, 25);
   assert.equal(result.viewSets.items.some((item) => item.id === 'alarm'), true);
 });
 

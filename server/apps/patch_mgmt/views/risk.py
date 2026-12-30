@@ -15,17 +15,8 @@ from apps.core.utils.viewset_utils import AuthViewSet
 from apps.patch_mgmt.exceptions import PatchBusinessError
 from apps.patch_mgmt.models import GovernanceTask
 from apps.patch_mgmt.serializers.governance import GovernanceTaskListSerializer
-from apps.patch_mgmt.services.risk_service import (
-    aggregate_by_baseline,
-    aggregate_by_host,
-    aggregate_by_patch,
-    compute_risk_items,
-    filter_risk_items,
-)
-from apps.patch_mgmt.services.target_access import (
-    require_target_ids,
-    target_access_scope,
-)
+from apps.patch_mgmt.services.risk_service import aggregate_by_baseline, aggregate_by_host, aggregate_by_patch, compute_risk_items, filter_risk_items
+from apps.patch_mgmt.services.target_access import require_target_ids, target_access_scope
 from apps.patch_mgmt.utils.i18n import patch_message, render_business_error
 
 
@@ -76,16 +67,12 @@ class RiskViewSet(AuthViewSet):
     def _scoped_items(self, request):
         """风险项只以主机数据权限投影。"""
         access = target_access_scope(request)
-        target_ids = set(
-            access.queryset("View").values_list("id", flat=True)
-        )
+        target_ids = set(access.queryset("View").values_list("id", flat=True))
         items = compute_risk_items(target_ids)
-        operable_target_ids = set(
-            access.queryset("Operate").values_list("id", flat=True)
-        )
+        operable_target_ids = set(access.queryset("Operate").values_list("id", flat=True))
         for item in items:
             item.can_reboot = item.host_id in operable_target_ids
-            item.can_remediate = item.can_reboot
+            item.can_remediate = item.can_reboot and (not item.requires_manual_package or item.has_manual_package)
         return items
 
     @HasPermission("patch_risk-View")
@@ -140,12 +127,14 @@ class RiskViewSet(AuthViewSet):
             by_compliance[it.compliance] = by_compliance.get(it.compliance, 0) + 1
             sev = it.patch_severity or "unspecified"
             by_severity[sev] = by_severity.get(sev, 0) + 1
-        return Response({
-            "total": len(items),
-            "by_remediation": by_remediation,
-            "by_compliance": by_compliance,
-            "by_severity": by_severity,
-        })
+        return Response(
+            {
+                "total": len(items),
+                "by_remediation": by_remediation,
+                "by_compliance": by_compliance,
+                "by_severity": by_severity,
+            }
+        )
 
     @action(detail=False, methods=["post"])
     @HasPermission("patch_risk-Add")
@@ -162,17 +151,12 @@ class RiskViewSet(AuthViewSet):
           "name": "任务名"                      # required
         }
         """
-        from apps.patch_mgmt.services.governance_service import (
-            HostBusyError,
-            create_remediation_task,
-        )
+        from apps.patch_mgmt.services.governance_service import HostBusyError, create_remediation_task
 
         items = request.data.get("items") or []
         if not isinstance(items, list) or not items:
             return drf_detail(patch_message(request, "error.items_required", "items is required"), status=400)
-        require_target_ids(
-            request, [item.get("host_id") for item in items], "Operate"
-        )
+        require_target_ids(request, [item.get("host_id") for item in items], "Operate")
         try:
             task = create_remediation_task(request, items, request.data)
         except HostBusyError as exc:

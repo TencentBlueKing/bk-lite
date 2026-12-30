@@ -1,7 +1,7 @@
 import uuid
 from typing import NamedTuple
 
-from apps.cmdb.constants.constants import APP_NAME, OPERATE, PERMISSION_INSTANCES, VIEW
+from apps.cmdb.constants.constants import APP_NAME, OPERATE, PERMISSION_INSTANCES, PERMISSION_MODEL, VIEW
 from apps.cmdb.utils.base import get_current_team_from_request
 from apps.cmdb.utils.condition_match import instance_matches_query_list
 from apps.core.utils.permission_utils import get_permission_rules, get_permissions_rules
@@ -268,6 +268,14 @@ class CmdbRulesFormatUtil:
             current_team=current_team,
             include_children=include_children,
         )
+        if permission_type == PERMISSION_MODEL:
+            return CmdbRulesFormatUtil.build_model_permission_map(
+                user=user,
+                current_team=current_team,
+                include_children=include_children,
+                user_teams=user_teams,
+            )
+
         permission_key = f"{permission_type}.{model_id}" if model_id else permission_type
         permission_rules = get_permission_rules(
             user=user,
@@ -358,6 +366,98 @@ class CmdbRulesFormatUtil:
             fallback_team_id=current_team,
             shared_permissions_map=shared_permissions_map,
         )
+
+    @staticmethod
+    def _current_models_for_permission():
+        from apps.cmdb.services.model import ModelManage
+
+        return ModelManage.search_model(include_hidden=True) or []
+
+    @staticmethod
+    def _merge_model_permission(bucket, model_id, permissions):
+        model_id = str(model_id)
+        current = bucket.setdefault(model_id, [])
+        for item in permissions or []:
+            if item and item not in current:
+                current.append(item)
+
+    @staticmethod
+    def build_model_permission_map(user, current_team, include_children, user_teams):
+        raw = get_permissions_rules(
+            user=user,
+            current_team=current_team,
+            app_name=APP_NAME,
+            permission_key=PERMISSION_MODEL,
+            include_children=include_children,
+        )
+        if not isinstance(raw, dict) or "data" not in raw:
+            return CmdbRulesFormatUtil.build_permission_rule_map(
+                user_teams=user_teams,
+                permission_rules={},
+                fallback_team_id=current_team,
+            )
+
+        data = raw.get("data") or {}
+        if not data:
+            return {int(team): {"permission_instances_map": {}, "inst_names": []} for team in user_teams} or {
+                int(current_team): CmdbRulesFormatUtil.build_deny_permission_data()
+            }
+
+        if set(data) == {"all"}:
+            return {int(team): {"permission_instances_map": {}, "inst_names": []} for team in user_teams}
+
+        catalog = CmdbRulesFormatUtil._current_models_for_permission()
+        grants = {int(team): {} for team in user_teams}
+        for classification_id, leaf in data.items():
+            if not isinstance(leaf, dict):
+                continue
+            named_rows = leaf.get("instance") or []
+            team_rows = leaf.get("team") or []
+            for team_grant in team_rows:
+                try:
+                    org_id = int(team_grant.get("id") if isinstance(team_grant, dict) else team_grant)
+                except (TypeError, ValueError, AttributeError):
+                    continue
+                permissions = team_grant.get("permission") if isinstance(team_grant, dict) else [VIEW, OPERATE]
+                if org_id not in grants:
+                    continue
+                for model in catalog:
+                    if str(model.get("classification_id") or "") != str(classification_id):
+                        continue
+                    groups = model.get("group") or []
+                    if org_id not in groups and str(org_id) not in {str(item) for item in groups}:
+                        continue
+                    CmdbRulesFormatUtil._merge_model_permission(grants[org_id], model.get("model_id"), permissions)
+            for row in named_rows:
+                if not isinstance(row, dict):
+                    continue
+                model_id = row.get("id")
+                if model_id in (None, "", "-1", -1, "0", 0):
+                    continue
+                permissions = row.get("permission") or []
+                model = next((item for item in catalog if str(item.get("model_id")) == str(model_id)), None)
+                if model:
+                    model_groups = {int(item) for item in (model.get("group") or []) if str(item).isdigit() or isinstance(item, int)}
+                    target_teams = [team for team in grants if team in model_groups]
+                else:
+                    target_teams = list(grants)
+                for team in target_teams:
+                    CmdbRulesFormatUtil._merge_model_permission(grants[team], model_id, permissions)
+
+        permission_rule_map = {}
+        for team in user_teams:
+            team = int(team)
+            model_permissions = grants.get(team) or {}
+            if not model_permissions:
+                permission_rule_map[team] = CmdbRulesFormatUtil.build_deny_permission_data()
+                continue
+            permission_rule_map[team] = {
+                "permission_instances_map": model_permissions,
+                "inst_names": list(model_permissions),
+            }
+        if not permission_rule_map:
+            permission_rule_map[int(current_team)] = CmdbRulesFormatUtil.build_deny_permission_data()
+        return permission_rule_map
 
     @staticmethod
     def format_organizations_instances_map(permission_instances_map):

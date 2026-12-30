@@ -3,7 +3,7 @@
 from types import SimpleNamespace
 
 from apps.base.models import User as AuthUser
-from apps.cmdb.constants.constants import APP_NAME, PERMISSION_INSTANCES
+from apps.cmdb.constants.constants import APP_NAME, PERMISSION_INSTANCES, PERMISSION_MODEL
 from apps.cmdb.utils.permission_util import CmdbRulesFormatUtil, InstanceCountPermission
 from apps.core.utils.module_scope import effective_module_privilege
 from apps.core.utils.permission_utils import get_permission_rules, get_permissions_rules
@@ -67,6 +67,22 @@ def build_permission_map(user_info, model_id="", permission_type=PERMISSION_INST
     if not authorized_team_ids:
         return None
 
+    if permission_type == PERMISSION_MODEL:
+        user_filters = {"username": user_obj.username}
+        if getattr(user_obj, "domain", None):
+            user_filters["domain"] = user_obj.domain
+        real_user = User.objects.filter(**user_filters).first()
+        if not real_user:
+            return None
+        permission_map = CmdbRulesFormatUtil.format_user_context_permissions(
+            real_user,
+            current_team,
+            include_children,
+            model_id,
+            permission_type,
+        )
+        return permission_map or None
+
     permission_key = f"{permission_type}.{model_id}" if model_id else permission_type
     permission_rules = get_permission_rules(
         user=user_obj,
@@ -127,3 +143,20 @@ def build_instance_count_permission(user_info):
         fallback_team_id=current_team,
         shared_permissions_map=shared_permissions_map,
     )
+
+
+def build_model_picker_permission_map(user_info):
+    user_info = user_info or {}
+    team = user_info.get("team")
+    user = user_info.get("user")
+    domain = user_info.get("domain")
+    include_children = user_info.get("include_children", False)
+
+    if not user or team is None:
+        return None
+
+    user_obj = normalize_permission_user(user, domain=domain)
+    authorized_team_ids = authorized_teams_for_identity(user_obj, int(team), include_children)
+    if not authorized_team_ids:
+        return None
+    return {int(team_id): {"permission_instances_map": {}, "inst_names": []} for team_id in authorized_team_ids}

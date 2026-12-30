@@ -4804,3 +4804,35 @@ def test_composed_source_reuses_saved_params_for_the_same_datasource():
     assert values["time_field"] == "created_at"
     assert values["time_range"] == 10080
     assert all(value not in (None, "", []) for value in values.values())
+
+
+def test_metric_query_proposal_fills_time_filter_default():
+    from pathlib import Path
+
+    seed = Path(__file__).resolve().parents[1] / "support-files" / "source_api.json"
+    raw = next(item for item in json.loads(seed.read_text(encoding="utf-8")) if item.get("rest_api") == "monitor/query_monitor_metric")
+    brief = brief_from_source({**raw, "id": 901, "tags": list(raw.get("tag") or [])})
+    assert brief is not None
+    time_param = next(item for item in brief["params"] if item["name"] == "time")
+    assert time_param["filterType"] == "filter"
+    assert time_param["default"] == 360
+
+    prepared = prepare_dashboard_proposal(
+        {
+            "schemaVersion": "1.0",
+            "layout": [
+                {
+                    "i": "metric",
+                    "name": "CPU",
+                    "valueConfig": {"chartType": "line", "dataSource": 901, "dimensionField": "time", "valueField": "value"},
+                }
+            ],
+        },
+        [brief],
+        utterance="",
+    )
+    proposal = prepared.get("proposal") or {}
+    layout = proposal.get("layout") or []
+    assert layout, prepared
+    values = {item["name"]: item.get("value") for item in layout[0]["valueConfig"]["dataSourceParams"]}
+    assert values.get("time") == 360

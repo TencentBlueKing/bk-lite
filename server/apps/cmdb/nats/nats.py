@@ -57,6 +57,7 @@ from apps.cmdb.services.cloud_region_display import attach_cloud_region_display_
 from apps.cmdb.services.config_file_service import ConfigFileService
 from apps.cmdb.services.context_permission import authorized_teams_for_identity
 from apps.cmdb.services.context_permission import build_instance_count_permission as _build_nats_instance_count_permission
+from apps.cmdb.services.context_permission import build_model_picker_permission_map as _build_nats_model_picker_permission_map
 from apps.cmdb.services.context_permission import build_permission_map as _build_nats_permission_map
 from apps.cmdb.services.context_permission import normalize_permission_user as _normalize_permission_user
 from apps.cmdb.services.host_zombie_whitelist import ensure_host_zombie_whitelist_attr
@@ -625,7 +626,7 @@ def get_cmdb_module_data(module, child_module, page, page_size, group_id, user_i
     elif module == PERMISSION_MODEL:
         # 模型按分类和模型归属组织过滤，不套用实例的 organization 字段。
         # 权限图只用操作人真实规则，不把默认组织的公共可查看模型扩成可授权模型。
-        permission_map = _build_nats_permission_map(user_info, permission_type=PERMISSION_MODEL)
+        permission_map = _build_nats_model_picker_permission_map(user_info)
         if permission_map is None:
             return {"count": 0, "items": []}
         models = [

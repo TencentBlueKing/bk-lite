@@ -56,7 +56,7 @@ class TreeNodeBuilder:
         return TreeNodeBuilder.get_canvas_nodes(architectures, parent_children_map, "architecture", language=language)
 
     @staticmethod
-    def get_canvas_nodes(instances, parent_children_map, object_type, language=None):
+    def get_canvas_nodes(instances, parent_children_map, object_type, language=None, permissions_for=None):
         """构建通用画布节点"""
         from apps.operation_analysis.services.builtin_i18n import overlay_canvas_payload
 
@@ -65,7 +65,7 @@ class TreeNodeBuilder:
             payload = {"name": instance.name, "desc": instance.desc}
             overlay_canvas_payload(payload, instance, language)
             node_key = f"{object_type}_{instance.id}"
-            nodes[node_key] = {
+            node = {
                 "id": node_key,
                 "data_id": instance.id,
                 "name": payload["name"],
@@ -77,6 +77,9 @@ class TreeNodeBuilder:
                 "_sort_id": instance.id,
                 "children": [],
             }
+            if permissions_for is not None:
+                node["permissions"] = permissions_for(instance)
+            nodes[node_key] = node
 
             parent_key = f"directory_{instance.directory_id}"
             if parent_key not in parent_children_map:

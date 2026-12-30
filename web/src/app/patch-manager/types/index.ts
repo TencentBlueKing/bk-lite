@@ -13,7 +13,7 @@ export type PatchOriginType = PatchSourceType | 'manual';
 export type PatchTargetSource = 'manual' | 'node_mgmt';
 export type ComplianceStatus = 'compliant' | 'non_compliant' | 'pending' | 'evaluating' | 'failed' | 'unconfigured' | 'unknown' | 'not_applicable';
 export type BaselineCompliancePerspective = 'host' | 'patch';
-export type BaselineComplianceResultStatus = 'satisfied' | 'missing' | 'not_applicable' | 'unknown' | 'pending' | 'evaluating' | 'failed';
+export type BaselineComplianceResultStatus = 'satisfied' | 'missing' | 'not_applicable' | 'unknown' | 'pending_confirm' | 'declined' | 'pending' | 'evaluating' | 'failed';
 export type BaselineComplianceResultScope = 'requirement' | 'host';
 
 export interface BaselineComplianceDistribution {
@@ -68,6 +68,20 @@ export interface BaselineComplianceResult {
   evidence: Record<string, unknown>;
   reason: string;
   evaluated_at: string | null;
+  binding_id?: number;
+  can_confirm?: boolean;
+  catalog_url?: string;
+  support_url?: string;
+  has_manual_package?: boolean;
+  decision?: 'install' | 'skip' | '';
+  host_product?: string;
+  host_build?: string;
+  host_architecture?: string;
+  patch_products?: string[];
+  patch_architectures?: string[];
+  replacement_kbs?: string[];
+  installed_kbs?: string[];
+  replacement_installed_kbs?: string[];
 }
 
 export interface BaselineComplianceHostDetail extends BaselineComplianceRequirementSummary, BaselineComplianceResult {}

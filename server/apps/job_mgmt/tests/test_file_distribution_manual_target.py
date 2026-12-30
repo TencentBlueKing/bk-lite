@@ -188,7 +188,7 @@ class TestDownloadToManualTarget:
     def test_linux_password_routes_remote(self):
         t = _linux_target()
         runner = FDR(_execution().id)
-        with patch.object(FDR, "decrypt_password", return_value="plain"), patch.object(
+        with patch.object(FDR, "decrypt_password", return_value="plain"), patch.object(FDR, "prepare_manual_directory"), patch.object(
             FDR, "download_to_remote", return_value={"success": True}
         ) as mremote:
             out = runner.download_to_manual_target({"name": "f", "file_key": "k"}, t.id, "/tmp", 60, True)
@@ -216,7 +216,7 @@ class TestDownloadToManualTarget:
         runner = FDR(_execution().id)
         with patch.object(FDR, "decrypt_password", return_value="plain"), patch.object(
             FDR, "_get_ansible_node", return_value="ansible-node-x"
-        ), patch.object(FDR, "download_to_remote", return_value={"success": True}) as mremote:
+        ), patch.object(FDR, "prepare_manual_directory"), patch.object(FDR, "download_to_remote", return_value={"success": True}) as mremote:
             runner.download_to_manual_target({"name": "f", "file_key": "k"}, t.id, "/tmp", 60, True)
         assert mremote.call_args[0][0] == "ansible-node-x"
 
@@ -224,7 +224,7 @@ class TestDownloadToManualTarget:
         """Windows + 非 Ansible：用 winrm 凭据并归一化路径（覆盖 198-212）。"""
         t = _windows_target(driver=ExecutorDriver.SIDECAR)
         runner = FDR(_execution().id)
-        with patch.object(FDR, "decrypt_password", return_value="decwin"), patch.object(
+        with patch.object(FDR, "decrypt_password", return_value="decwin"), patch.object(FDR, "prepare_manual_directory"), patch.object(
             FDR, "download_to_remote", return_value={"success": True}
         ) as mremote:
             runner.download_to_manual_target({"name": "f", "file_key": "k"}, t.id, "C:\\app\\dir", 60, True)

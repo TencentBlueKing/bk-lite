@@ -18,6 +18,7 @@ import PermissionWrapper from '@/components/permission';
 import TimeSelector from '@/components/time-selector';
 import { useTranslation } from '@/utils/i18n';
 import type { DirItem } from '@/app/ops-analysis/types';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 
 interface ScreenToolbarProps {
   selectedScreen?: DirItem | null;
@@ -71,6 +72,7 @@ const ScreenToolbar: React.FC<ScreenToolbarProps> = ({
   onRedo,
 }) => {
   const { t } = useTranslation();
+  const canOperate = hasInstanceOperate(selectedScreen?.permissions);
   const iconButtonClassName =
     'rounded-full! h-8 w-8 min-w-8 flex items-center justify-center';
   const iconClassName = 'text-[16px]';
@@ -221,6 +223,7 @@ const ScreenToolbar: React.FC<ScreenToolbarProps> = ({
       )}
       {!shareMode && (
         <PermissionWrapper requiredPermissions={['EditChart']}>
+          {canOperate ? (
           <Tooltip title={t('common.edit')}>
             <Button
               type="text"
@@ -231,6 +234,7 @@ const ScreenToolbar: React.FC<ScreenToolbarProps> = ({
               onClick={onEdit}
             />
           </Tooltip>
+          ) : null}
         </PermissionWrapper>
       )}
     </div>

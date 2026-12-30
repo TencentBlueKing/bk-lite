@@ -50,6 +50,7 @@ import {
 import {
   normalizeCanvasRefreshInterval,
 } from '@/app/ops-analysis/utils/canvasRefreshInterval';
+import { hasInstanceOperate } from '@/app/ops-analysis/utils/canvasDirectoryCopy';
 import type { CanvasRuntimeRefreshCause } from '@/app/ops-analysis/utils/canvasRefreshTimer';
 import { usePdfExport } from '@/app/ops-analysis/hooks/usePdfExport';
 import {
@@ -348,7 +349,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     isBuiltIn: Boolean(selectedReport?.is_build_in) || shareMode || renderMode,
     savedVersion,
     loading,
-  });
+  }) && hasInstanceOperate(selectedReport?.permissions);
 
   const handleFilterSearch = (values: Record<string, FilterValue>) => {
     const nextValues = fillMissingOrganizationFilterValues(
@@ -391,7 +392,7 @@ const Report = forwardRef<ReportRef, ReportProps>(({
     useCanvasPeriodicRefresh({
       ...canvasTarget,
       savedInterval: savedRefreshInterval,
-      hasEditPermission: hasPermission(['EditChart']),
+      hasEditPermission: hasPermission(['EditChart']) && hasInstanceOperate(selectedReport?.permissions),
       updateItem,
       enabled: canvasPeriodicRefreshEnabled(!renderMode && !exporting && !editing, playbackMode),
       onPeriodicRefresh: handlePeriodicRefresh,
@@ -598,7 +599,10 @@ const Report = forwardRef<ReportRef, ReportProps>(({
       onSearch={handleFilterSearch}
       onReset={handleFilterSearch}
       onApplyInitial={setAppliedFilterValues}
-      canEditCanvas={hasPermission(['EditChart'])}
+      canEditCanvas={
+        hasPermission(['EditChart']) &&
+        hasInstanceOperate(selectedReport?.permissions)
+      }
       popupZIndex={isFullscreen ? 1200 : undefined}
     />
   ) : null;

@@ -76,21 +76,15 @@ def test_search_uses_name_and_ip_only_when_the_model_has_ip():
 
 
 def test_name_and_ip_search_pages_the_full_union():
-    name_rows = [
-        {"inst_uuid": f"name-{index}", "inst_name": f"host-{index}", "ip_addr": "10.0.0.1"}
-        for index in range(250)
-    ]
-    ip_rows = [
-        {"inst_uuid": f"ip-{index}", "inst_name": f"ip-host-{index}", "ip_addr": "10.9.9.9"}
-        for index in range(30)
-    ]
+    name_rows = [{"inst_uuid": f"name-{index}", "inst_name": f"host-{index}", "ip_addr": "10.0.0.1"} for index in range(250)]
+    ip_rows = [{"inst_uuid": f"ip-{index}", "inst_name": f"ip-host-{index}", "ip_addr": "10.9.9.9"} for index in range(30)]
 
     def fake_list(**kwargs):
         source = name_rows + ip_rows
         page = kwargs["page"]
         page_size = kwargs["page_size"]
         start = (page - 1) * page_size
-        return source[start:start + page_size], len(source)
+        return source[start : start + page_size], len(source)
 
     with (
         patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={1: {}}),
@@ -165,7 +159,7 @@ def test_model_picker_keeps_one_classification_and_changes_page():
         return {team: {"inst_names": [], "permission_instances_map": {}}}
 
     with (
-        patch("apps.cmdb.nats.nats._build_nats_permission_map", side_effect=permission_map),
+        patch("apps.cmdb.nats.nats._build_nats_model_picker_permission_map", side_effect=permission_map),
         patch("apps.cmdb.nats.nats.ModelManage.search_model", return_value=models) as search_model,
     ):
         first = get_cmdb_module_data(PERMISSION_MODEL, "alibaba", 1, 2, 1, user_info=user_info)

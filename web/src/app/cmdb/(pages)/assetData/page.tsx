@@ -58,7 +58,6 @@ import {
   resolveImportFollowUpOffer,
   type LinkFollowUpSource,
   isSystemLinkAttr,
-  resolveListDisplayFieldKeys,
   buildExternalIdLines,
   displayExternalIdValue,
   EXTERNAL_ID_COLUMN_KEY,
@@ -119,6 +118,7 @@ import {
   shouldFinishFirstVisitTreeScroll,
 } from './treeSelectedNodeScroll';
 import { resolveDefaultAssetSelection } from './defaultAssetSelection';
+import { resolveAssetListInit } from './assetListInit';
 
 const { confirm } = Modal;
 
@@ -301,8 +301,6 @@ const AssetDataContent = () => {
   const [propertyListGroups, setPropertyListGroups] = useState<FullInfoGroupItem[]>([]);
   const [propertyList, setPropertyList] = useState<AttrFieldType[]>([]);
   const [displayFieldKeys, setDisplayFieldKeys] = useState<string[]>([]);
-  const [columns, setColumns] = useState<ColumnItem[]>([]);
-  const [currentColumns, setCurrentColumns] = useState<ColumnItem[]>([]);
   const [assoTypes, setAssoTypes] = useState<AssoTypeItem[]>([]);
   const storeQueryList = useAssetDataStore((state) => state.query_list);
   const [tableData, setTableData] = useState<any[]>([]);
@@ -736,21 +734,27 @@ const AssetDataContent = () => {
     setLoadError(false);
     setTableLoadError(false);
     setTableData([]);
-    Promise.all([
+    Promise.allSettled([
       getModelAttrList(id),
       searchInstances({ ...tableParams, model_id: id }),
       getInstanceShowFieldDetail(id),
     ])
-      .then(([attrList, instData, displayFields]) => {
+      .then(([attrResult, instResult, displayResult]) => {
         if (requestId !== listRequestIdRef.current) return;
-        const fieldKeys = resolveListDisplayFieldKeys(displayFields?.show_fields, attrList);
-        setDisplayFieldKeys(fieldKeys);
-        setPropertyList(attrList);
-        setTableData(instData.insts);
-        setPagination(prev => ({ ...prev, total: instData.count }));
-      })
-      .catch(() => {
-        if (requestId === listRequestIdRef.current) setLoadError(true);
+        const resolved = resolveAssetListInit({
+          attrResult,
+          instResult,
+          displayResult,
+          fallbackInstName: t('Collection.instanceName'),
+        });
+        if (resolved.loadError) {
+          setLoadError(true);
+          return;
+        }
+        setDisplayFieldKeys(resolved.fieldKeys);
+        setPropertyList(resolved.attrList);
+        setTableData(resolved.insts);
+        setPagination(prev => ({ ...prev, total: resolved.count }));
       })
       .finally(() => {
         if (requestId !== listRequestIdRef.current) return;
@@ -1230,8 +1234,10 @@ const AssetDataContent = () => {
     getInitData(key, null, 1, '');
   };
 
-  useEffect(() => {
-    if (!propertyList.length) return;
+  const { columns, currentColumns } = useMemo(() => {
+    if (!propertyList.length) {
+      return { columns: [] as ColumnItem[], currentColumns: [] as ColumnItem[] };
+    }
 
     const attrList = getAssetColumns({
       attrList: propertyList.filter((item) => !isSystemLinkAttr(item)),
@@ -1414,7 +1420,6 @@ const AssetDataContent = () => {
       ...(externalIdColumn ? [externalIdColumn] : []),
       actionColumn,
     ];
-    setColumns(tableColumns);
 
     const orderedColumns = tableColumns
       .filter((col) => displayFieldKeys.includes(col.key as string))
@@ -1424,7 +1429,7 @@ const AssetDataContent = () => {
           ? { ...col, sortOrder: columnSortOrder(listOrder, String(col.key)) }
           : col
       ));
-    setCurrentColumns([...orderedColumns, actionColumn]);
+    return { columns: tableColumns, currentColumns: [...orderedColumns, actionColumn] };
   }, [propertyList, displayFieldKeys, propertyListGroups, modelId, followPendingKey, handleFollowToggle, isFollowed, t, userList, listOrder, hasPermission]);
 
   const showBatchSyncMonitor = canOpenMonitorLink(clientData, clientLoading, modelId, monitorCapability);

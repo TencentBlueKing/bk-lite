@@ -919,11 +919,7 @@ def _windows_expected_install_result_count(patches: list[Patch]) -> int:
 
 def _windows_result_file_count(stdout: str) -> int:
     text = stdout or ""
-    return (
-        len(_INSTALL_RESULT_RE.findall(text))
-        + text.count("InstallError=")
-        + text.count("No matching updates found")
-    )
+    return len(_INSTALL_RESULT_RE.findall(text)) + text.count("InstallError=") + text.count("No matching updates found")
 
 
 def _windows_result_files_outcome(stdout: str, expected_count: int = 0) -> Optional[bool]:
@@ -1981,6 +1977,9 @@ def _update_binding_after_assess(  # noqa: C901
     else:
         binding.compliance_status = ComplianceStatus.UNKNOWN
     binding.save(update_fields=["compliance_status", "missing_count", "last_evaluated_at", "updated_at"])
+    from apps.patch_mgmt.services.requirement_decision import apply_binding_decision_overlay
+
+    apply_binding_decision_overlay(binding)
 
 
 def _is_success(result: dict[str, Any]) -> bool:
@@ -2028,6 +2027,43 @@ _INSTALL_RESULT_MESSAGES = {
     "4": "WUA 安装失败",
     "5": "WUA 安装已中止",
 }
+_INSTALLER_EXIT_MESSAGES = {
+    5: "安装程序拒绝访问，请确认目标主机以管理员权限执行",
+    87: "安装程序参数无效",
+    1602: "安装已被取消",
+    1603: "安装过程中发生致命错误",
+    1618: "另一项安装正在进行，请稍后重试",
+    1619: "无法打开安装包",
+    1620: "安装包无效或已损坏",
+    1633: "该安装包不支持当前系统或架构",
+    1638: "已安装同一产品的另一版本",
+    1642: "安装程序找不到要升级的补丁",
+    3010: "安装完成，需要重启",
+    2147942405: "安装程序拒绝访问，请确认目标主机以管理员权限执行",
+    2147944003: "安装过程中发生致命错误",
+    2148468770: "组件存储安装失败，请检查磁盘空间和系统文件后重试",
+    2149842967: "该补丁不适用于这台主机",
+    2149842978: "Windows Update 未能安装该补丁",
+    2359303: "该补丁已安装或不适用于这台主机",
+}
+
+
+def _normalize_installer_exit_code(code: int) -> int:
+    return code + 2**32 if code < 0 else code
+
+
+def describe_windows_install_error(message: str) -> str:
+    text = str(message or "").strip()
+    match = re.search(r"installer exit code (-?\d+)", text)
+    if not match:
+        return text
+    raw_code = int(match.group(1))
+    mapped = _INSTALLER_EXIT_MESSAGES.get(raw_code) or _INSTALLER_EXIT_MESSAGES.get(_normalize_installer_exit_code(raw_code))
+    hex_code = f"0x{_normalize_installer_exit_code(raw_code):08X}"
+    if mapped:
+        return f"{mapped}（错误码 {raw_code} / {hex_code}）"
+    return f"安装程序失败（错误码 {raw_code} / {hex_code}）"
+
 
 CONTAINER_REBOOT_SKIPPED_REASON = "安装完成；当前目标为容器节点，已跳过主机重启。" "如需重新加载运行进程，请通过容器平台重启或重新部署"
 
@@ -2047,11 +2083,12 @@ def _parse_windows_install_result(result: dict[str, Any]) -> tuple[bool, str, Op
     combined_output = "\n".join(part for part in (stdout, stderr) if part)
 
     if "No matching updates found" in combined_output:
-        return False, "未找到匹配的更新，KB 号可能不存在于 Windows Update", False
+        return False, "未在 Windows Update 中找到该补丁。目录外补丁请先在补丁库上传 MSU 或 CAB，再重新安装", False
 
     install_error_match = re.search(r"InstallError=(.+)", combined_output)
     if install_error_match:
-        return False, f"WUA 安装异常：{install_error_match.group(1)[:256]}", False
+        detail = describe_windows_install_error(install_error_match.group(1)[:256])
+        return False, f"WUA 安装异常：{detail}", False
 
     # Ansible 可能在外层 rc 非零时把 PowerShell 输出放入 stderr；
     # 只要有明确的 InstallResult 协议，就以该协议为准。
@@ -2975,7 +3012,7 @@ def _execute_install(  # noqa: C901
                 reason=reason,
                 failed_stage="install_preflight" if disk_failure else "install",
                 error_code="disk_insufficient" if disk_failure else "",
-                can_retry="未找到匹配的更新" not in reason,
+                can_retry=True,
             )
             return
         reboot_values = [item[2] for item in windows_results]
@@ -3156,7 +3193,7 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
             _update_binding_after_assess(target, success=False, result=result, execution_id=execution_id)
 
 
-def reconcile_install_host(
+def reconcile_install_host(  # noqa: C901
     task: GovernanceTask,
     host: GovernanceTaskHost,
     target: PatchTarget,
@@ -3177,9 +3214,7 @@ def reconcile_install_host(
     windows_file_outcome = None
     if target.os_type == OSType.WINDOWS:
         selected_patch_ids = [
-            int(item["patch_id"])
-            for item in (task.risk_snapshot or [])
-            if int(item.get("host_id") or 0) == target.id and item.get("patch_id")
+            int(item["patch_id"]) for item in (task.risk_snapshot or []) if int(item.get("host_id") or 0) == target.id and item.get("patch_id")
         ]
         selected_patch_ids = list(dict.fromkeys(selected_patch_ids))
         expected_patch_ids = selected_patch_ids if selected_patch_ids else (task.patch_list or [])

@@ -31,6 +31,7 @@ const ControlPage = () => {
   const { locale } = useLocale();
   const { mode } = useThemeMode();
   const { portalName } = usePortalBranding();
+  const colorOptions = ['blue', 'geekblue', 'purple'];
 
   // 自定义设置相关状态
   const [customSettingsVisible, setCustomSettingsVisible] = useState<boolean>(false);
@@ -81,6 +82,10 @@ const ControlPage = () => {
       };
     }
   }, []);
+
+  const getRandomColor = () => {
+    return colorOptions[Math.floor(Math.random() * colorOptions.length)];
+  };
 
   const handleApplyDemoClick = () => {
     window.open('https://www.canway.net/apply.html', '_blank');
@@ -239,7 +244,7 @@ const ControlPage = () => {
   return (
     <>
       <div
-        className={`relative flex min-h-[calc(100vh-58px)] w-full flex-col px-12 pb-12 pt-12 console-container bg-[var(--color-background-body)] bg-cover bg-top bg-no-repeat ${
+        className={`relative flex min-h-[calc(100vh-58px)] w-full shrink-0 flex-col px-12 pb-12 pt-12 console-container bg-[var(--color-background-body)] bg-cover bg-top bg-no-repeat ${
           mode === 'dark' ? 'bg-[url(/app/console_bg_dark.jpg)]' : 'bg-[url(/app/console_bg.jpg)]'
         }`}
       >
@@ -335,7 +340,7 @@ const ControlPage = () => {
                   <div className="flex items-center flex-wrap">
                     {
                       cardData.tags?.map((tag: string) => (
-                        <Tag key={tag} color="blue" className="mb-1 mr-1 font-mini">
+                        <Tag key={tag} color={getRandomColor()} className="mb-1 mr-1 font-mini">
                           {resolveAppTag(tag, t)}
                         </Tag>
                       ))

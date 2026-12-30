@@ -11,14 +11,18 @@ from apps.operation_analysis.models.datasource_models import DataSourceAPIModel
 from apps.operation_analysis.models.models import Directory
 from apps.operation_analysis.services.builtin_i18n import overlay_canvas_payload, overlay_datasource_payload, overlay_directory_payload
 from apps.operation_analysis.services.canvas.registry import CANVAS_TYPE_REGISTRY
+from apps.operation_analysis.services.data_permission import filter_canvas_queryset, instance_permissions, user_has_unrestricted_canvas_scope
 from apps.operation_analysis.services.node_tree import TreeNodeBuilder
 from apps.operation_analysis.services.user_messages import oa_message
 
 
-def _get_visible_canvas_queryset(meta, directories, current_team, group_ids):
-    """画布可见性与目录一致：仅按组织归属过滤。"""
+def _get_visible_canvas_queryset(meta, directories, current_team, group_ids, request=None):
+    """画布可见性：组织归属后再按实例规则 ∪ 整组织授权收缩。"""
     base = meta.model.objects.filter(directory__in=directories)
-    return GroupPermissionMixin.apply_group_filter(base, current_team, group_ids=group_ids).order_by("id")
+    queryset = GroupPermissionMixin.apply_group_filter(base, current_team, group_ids=group_ids).order_by("id")
+    if request is None:
+        return queryset
+    return filter_canvas_queryset(request, queryset, meta.permission_key).order_by("id")
 
 
 def directory_tree_scope(request):
@@ -52,7 +56,19 @@ def visible_canvas_queryset(request, object_type):
 
     directories, current_team, group_ids = visible_directory_queryset(request)
     meta = CANVAS_TYPE_REGISTRY[object_type]
-    return _get_visible_canvas_queryset(meta, directories, current_team, group_ids)
+    return _get_visible_canvas_queryset(meta, directories, current_team, group_ids, request=request)
+
+
+def _prune_restricted_directory_tree(nodes):
+    kept = []
+    for node in nodes or []:
+        children = _prune_restricted_directory_tree(node.get("children") or [])
+        node = dict(node)
+        node["children"] = children
+        if node.get("type") == "directory" and not children:
+            continue
+        kept.append(node)
+    return kept
 
 
 class DictDirectoryService:
@@ -65,24 +81,29 @@ class DictDirectoryService:
         """
         directories, current_team, group_ids = visible_directory_queryset(request)
 
-        # 构建各类画布的查询集（与目录相同，仅组织过滤）
         canvas_queryset_map = {
-            object_type: _get_visible_canvas_queryset(meta, directories, current_team, group_ids)
+            object_type: _get_visible_canvas_queryset(meta, directories, current_team, group_ids, request=request)
             for object_type, meta in CANVAS_TYPE_REGISTRY.items()
         }
 
         language = getattr(getattr(request, "user", None), "locale", None)
 
-        # 构建所有节点映射
         all_nodes = {}
 
-        # 构建目录节点
         directory_nodes, parent_children_map = TreeNodeBuilder.get_directory_nodes(directories, language=language)
         all_nodes.update(directory_nodes)
 
-        # 构建画布节点
         for object_type, instances in canvas_queryset_map.items():
-            all_nodes.update(TreeNodeBuilder.get_canvas_nodes(instances, parent_children_map, object_type, language=language))
+            permission_key = CANVAS_TYPE_REGISTRY[object_type].permission_key
+            all_nodes.update(
+                TreeNodeBuilder.get_canvas_nodes(
+                    instances,
+                    parent_children_map,
+                    object_type,
+                    language=language,
+                    permissions_for=lambda instance, key=permission_key: instance_permissions(request, instance, key),
+                )
+            )
 
         def sort_node_key(node_key):
             node = all_nodes[node_key]
@@ -105,10 +126,10 @@ class DictDirectoryService:
             node.pop("_sort_id", None)
             return node
 
-        # 构建根节点列表（顶级目录）
         root_keys = parent_children_map.get(None, [])
         data = [build_tree_recursive(root_key) for root_key in root_keys]
-
+        if not user_has_unrestricted_canvas_scope(request):
+            data = _prune_restricted_directory_tree(data)
         return data
 
     @staticmethod

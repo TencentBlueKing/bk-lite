@@ -109,7 +109,7 @@ def test_cmdb_model_picker_searches_localized_display_name_without_changing_scop
 
     user_info = {"user": "alice", "team": 1, "domain": "domain.com", "locale": "zh-CN"}
     with (
-        patch("apps.cmdb.nats.nats._build_nats_permission_map", return_value={1: {"inst_names": [], "permission_instances_map": {}}}),
+        patch("apps.cmdb.nats.nats._build_nats_model_picker_permission_map", return_value={1: {"inst_names": [], "permission_instances_map": {}}}),
         patch("apps.cmdb.nats.nats.ModelManage.search_model", side_effect=fake_search),
     ):
         by_zh_name = get_cmdb_module_data(PERMISSION_MODEL, "host_manage", 1, 10, 1, user_info=user_info, query="主机")
