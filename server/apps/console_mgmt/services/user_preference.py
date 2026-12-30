@@ -7,6 +7,8 @@ from apps.console_mgmt.models import UserPreference
 from apps.system_mgmt.models import Group
 
 ACTIVE_GROUP = "active_group"
+CONSOLE_LAYOUT = "console_layout"
+CONSOLE_LAYOUTS = ("classic", "app-top")
 
 
 class PreferenceRejected(Exception):
@@ -84,6 +86,34 @@ def read_active_group_id(username, domain):
         row.delete()
         return None
     return str(group_id)
+
+
+def save_console_layout(user, raw_layout):
+    username, domain = account_of(user)
+    if not username:
+        raise PreferenceRejected("unauthenticated")
+    if raw_layout not in CONSOLE_LAYOUTS:
+        raise PreferenceRejected("invalid_layout")
+    UserPreference.objects.update_or_create(
+        username=username,
+        domain=domain,
+        key=CONSOLE_LAYOUT,
+        defaults={"content": {"layout": raw_layout}},
+    )
+
+
+def read_console_layout(username, domain):
+    row = UserPreference.objects.filter(
+        username=username,
+        domain=domain or "domain.com",
+        key=CONSOLE_LAYOUT,
+    ).first()
+    if row is None:
+        return None
+    layout = (row.content or {}).get("layout")
+    if layout not in CONSOLE_LAYOUTS:
+        return None
+    return layout
 
 
 def delete_preferences_for_accounts(accounts):

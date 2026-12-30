@@ -764,7 +764,7 @@ def login_info(request):
                 "timezone": getattr(request.user, "timezone", "Asia/Shanghai"),
             },
         }
-        from apps.console_mgmt.services.user_preference import preference_visible, read_active_group_id
+        from apps.console_mgmt.services.user_preference import preference_visible, read_active_group_id, read_console_layout
 
         if preference_visible(request):
             domain = getattr(request.user, "domain", "domain.com")
@@ -780,6 +780,17 @@ def login_info(request):
                     exc_info=safe_exception_info(error),
                 )
                 response_data["data"]["active_group_id"] = None
+            try:
+                response_data["data"]["console_layout"] = read_console_layout(request.user.username, domain)
+            except Exception as error:
+                logger.warning(
+                    "event=read_console_layout_failed username=%s failed_stage=login_info error_type=%s call_chain=%s",
+                    request.user.username,
+                    type(error).__name__,
+                    safe_exception_call_chain(error),
+                    exc_info=safe_exception_info(error),
+                )
+                response_data["data"]["console_layout"] = None
 
         token = extract_bearer_token(request)
         if token:

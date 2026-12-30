@@ -4,7 +4,6 @@ import type { MenuItem } from '@/types/index';
 import {
   APP_TOP_NAV_CHIP_WIDTH_PX,
   APP_TOP_NAV_MORE_WIDTH_PX,
-  DEFAULT_CONSOLE_CHROME_LAYOUT,
   type ConsoleChromeLayout,
 } from './contract';
 
@@ -47,7 +46,7 @@ export const resolveEffectiveChromeLayout = (
   pathname: string | null | undefined,
 ): ConsoleChromeLayout => {
   if (isConsoleChromeException(pathname)) {
-    return DEFAULT_CONSOLE_CHROME_LAYOUT;
+    return 'classic';
   }
   return stored;
 };

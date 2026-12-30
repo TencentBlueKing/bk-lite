@@ -5,7 +5,7 @@ import pytest
 from rest_framework.test import APIRequestFactory, force_authenticate
 
 from apps.console_mgmt.models import UserPreference
-from apps.console_mgmt.services.user_preference import ACTIVE_GROUP, read_active_group_id
+from apps.console_mgmt.services.user_preference import ACTIVE_GROUP, CONSOLE_LAYOUT, read_active_group_id, read_console_layout
 from apps.core.views import index_view
 from apps.system_mgmt.models import Group
 
@@ -113,6 +113,20 @@ class TestLoginInfoPreference:
             resp = index_view.login_info(self._login(user))
         data = json.loads(resp.content)["data"]
         assert data["active_group_id"] == str(group.id)
+        assert data["console_layout"] is None
+
+    def test_控制台登录带回已保存布局(self, make_client):
+        user, _ = make_client("alice")
+        UserPreference.objects.create(
+            username=user.username,
+            domain=user.domain,
+            key=CONSOLE_LAYOUT,
+            content={"layout": "classic"},
+        )
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=user.id):
+            resp = index_view.login_info(self._login(user))
+        data = json.loads(resp.content)["data"]
+        assert data["console_layout"] == "classic"
 
     def test_读取失败不挡住登录信息(self, make_client):
         user, _ = make_client("alice")
@@ -124,7 +138,42 @@ class TestLoginInfoPreference:
         body = json.loads(resp.content)
         assert body["result"] is True
         assert body["data"]["active_group_id"] is None
+        assert body["data"]["console_layout"] is None
         assert body["data"]["username"] == user.username
+
+    def test_布局读取失败不挡住登录信息(self, make_client, caplog):
+        import logging
+
+        user, _ = make_client("alice")
+        sentinel = "layout-secret-token"
+        with patch.object(index_view, "_safe_get_user_id_by_username", return_value=user.id), patch(
+            "apps.console_mgmt.services.user_preference.read_console_layout",
+            side_effect=RuntimeError(sentinel),
+        ), caplog.at_level(logging.WARNING, logger="app"):
+            resp = index_view.login_info(self._login(user))
+        body = json.loads(resp.content)
+        assert body["result"] is True
+        assert body["data"]["console_layout"] is None
+        assert body["data"]["username"] == user.username
+        records = [
+            record for record in caplog.records if record.levelno == logging.WARNING and record.msg.startswith("event=read_console_layout_failed")
+        ]
+        assert len(records) == 1
+        record = records[0]
+        assert record.msg == ("event=read_console_layout_failed username=%s failed_stage=login_info error_type=%s call_chain=%s")
+        assert record.args[0] == user.username
+        assert record.args[1] == "RuntimeError"
+        assert isinstance(record.args[2], str)
+        message = record.getMessage()
+        assert message.startswith("event=read_console_layout_failed username=")
+        assert "failed_stage=login_info" in message
+        assert "error_type=RuntimeError" in message
+        assert sentinel not in message
+        assert sentinel not in repr(record.args)
+        assert record.exc_info is not None
+        formatted = logging.Formatter().format(record)
+        assert sentinel not in formatted
+        assert record.exc_info[2] is not None
 
     def test_external_token不读取偏好(self, make_client):
         group = _group("sz")
@@ -142,6 +191,7 @@ class TestLoginInfoPreference:
             resp = index_view.login_info(self._login(user, token="api-key"))
         data = json.loads(resp.content)["data"]
         assert "active_group_id" not in data
+        assert "console_layout" not in data
         assert UserPreference.objects.filter(username=user.username).count() == 1
 
     def test_api_key不更新偏好(self, make_client):
@@ -164,3 +214,73 @@ class TestLoginInfoPreference:
         assert resp.status_code == 403
         row = UserPreference.objects.get(username=user.username, domain=user.domain, key=ACTIVE_GROUP)
         assert row.content == {"group_id": str(group.id)}
+
+    def test_api_key不更新布局(self, make_client):
+        user, client = make_client("alice")
+        UserPreference.objects.create(
+            username=user.username,
+            domain=user.domain,
+            key=CONSOLE_LAYOUT,
+            content={"layout": "classic"},
+        )
+        with patch("apps.system_mgmt.utils.login_session.decode_claims", return_value={"token_use": "external"}):
+            resp = client.post(
+                f"{BASE}console_layout/",
+                {"layout": "app-top"},
+                format="json",
+                HTTP_AUTHORIZATION="Bearer api-key",
+            )
+        assert resp.status_code == 403
+        row = UserPreference.objects.get(username=user.username, domain=user.domain, key=CONSOLE_LAYOUT)
+        assert row.content == {"layout": "classic"}
+
+
+class TestSaveConsoleLayout:
+    def test_切换布局写入唯一一行(self, make_client):
+        user, client = make_client("alice")
+
+        resp = client.post(f"{BASE}console_layout/", {"layout": "classic"}, format="json")
+
+        assert resp.status_code == 200
+        assert resp.json()["result"] is True
+        row = UserPreference.objects.get(username="alice", domain=user.domain, key=CONSOLE_LAYOUT)
+        assert row.content == {"layout": "classic"}
+
+        again = client.post(f"{BASE}console_layout/", {"layout": "app-top"}, format="json")
+        assert again.status_code == 200
+        assert UserPreference.objects.filter(username="alice", domain=user.domain, key=CONSOLE_LAYOUT).count() == 1
+        row.refresh_from_db()
+        assert row.content == {"layout": "app-top"}
+
+    def test_非法布局不写入(self, make_client):
+        user, client = make_client("alice")
+
+        resp = client.post(f"{BASE}console_layout/", {"layout": "side"}, format="json")
+
+        assert resp.status_code == 400
+        assert resp.json()["message"] == "invalid_layout"
+        assert UserPreference.objects.filter(username="alice", domain=user.domain, key=CONSOLE_LAYOUT).count() == 0
+
+    def test_布局和已保存组织各占一行(self, make_client):
+        group = _group("sz")
+        user, client = _user(make_client, "alice", [group.id])
+        client.post(f"{BASE}active_group/", {"group_id": group.id}, format="json")
+        client.post(f"{BASE}console_layout/", {"layout": "classic"}, format="json")
+
+        assert UserPreference.objects.filter(username="alice", domain=user.domain).count() == 2
+        assert read_active_group_id(user.username, user.domain) == str(group.id)
+        assert read_console_layout(user.username, user.domain) == "classic"
+
+
+class TestReadConsoleLayout:
+    def test_内容无效时返回空且保留原行(self, make_client):
+        user, _ = make_client("alice")
+        UserPreference.objects.create(
+            username=user.username,
+            domain=user.domain,
+            key=CONSOLE_LAYOUT,
+            content={"layout": "side"},
+        )
+        assert read_console_layout(user.username, user.domain) is None
+        row = UserPreference.objects.get(username=user.username, domain=user.domain, key=CONSOLE_LAYOUT)
+        assert row.content == {"layout": "side"}
