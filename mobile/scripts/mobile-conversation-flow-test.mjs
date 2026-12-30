@@ -12,6 +12,14 @@ async function readProjectFile(path) {
   return readFile(new URL(path, projectRoot), 'utf8');
 }
 
+async function loadTsModule(path) {
+  const source = await readProjectFile(path);
+  const output = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
+  }).outputText;
+  return import(`data:text/javascript;base64,${Buffer.from(output).toString('base64')}#${Math.random()}`);
+}
+
 async function loadConversationManager(aiChatStream) {
   const source = await readProjectFile('src/context/conversation.tsx');
   const sourceFile = ts.createSourceFile(
@@ -413,10 +421,41 @@ test('二级页面共用可回退到安全父页的返回语义', async () => {
   assert.doesNotMatch(conversationDetail, /useMobileBack/);
 });
 
+test('会话页 replace 补 session_id 时返回栈替换当前项而不是再推一层', async () => {
+  const conversation = await readProjectFile('src/app/conversation/page.tsx');
+  const navigation = await readProjectFile('src/navigation/mobile-back.tsx');
+  const { reduceMobileRouteStack, mobileRouteLocation } = await loadTsModule('src/navigation/route-stack.ts');
+
+  assert.match(conversation, /router\.replace\(newUrl\)/);
+  assert.match(navigation, /history\.replaceState/);
+  assert.match(navigation, /replace:\s*historyReplacePendingRef\.current/);
+  assert.match(navigation, /useLayoutEffect/);
+
+  const workbench = mobileRouteLocation('/workbench');
+  const withoutSession = mobileRouteLocation('/conversation', '?bot_id=7');
+  const withSession = mobileRouteLocation('/conversation', '?bot_id=7&session_id=session-1');
+
+  let stack = reduceMobileRouteStack([], workbench, { popState: false });
+  stack = reduceMobileRouteStack(stack, withoutSession, { popState: false });
+  assert.deepEqual(stack, [workbench, withoutSession]);
+
+  stack = reduceMobileRouteStack(stack, withSession, { popState: false, replace: true });
+  assert.deepEqual(stack, [workbench, withSession]);
+
+  stack = reduceMobileRouteStack(stack, workbench, { popState: true });
+  assert.deepEqual(stack, [workbench]);
+
+  let pushed = reduceMobileRouteStack([], workbench, { popState: false });
+  pushed = reduceMobileRouteStack(pushed, withoutSession, { popState: false });
+  pushed = reduceMobileRouteStack(pushed, withSession, { popState: false });
+  assert.deepEqual(pushed, [workbench, withoutSession, withSession]);
+});
+
 test('iOS 容器按路由启停 WKWebView 原生边缘返回手势', async () => {
   const cargo = await readProjectFile('src-tauri/Cargo.toml');
   const rustEntry = await readProjectFile('src-tauri/src/lib.rs');
   const navigation = await readProjectFile('src/navigation/mobile-back.tsx');
+  const routeStack = await readProjectFile('src/navigation/route-stack.ts');
 
   assert.match(
     cargo,
@@ -435,7 +474,7 @@ test('iOS 容器按路由启停 WKWebView 原生边缘返回手势', async () =>
     assert.ok(navigation.includes(`pathname.startsWith('${routePrefix}')`));
   }
   for (const rootRoute of ['/todo', '/monitor', '/assets', '/workbench', '/profile']) {
-    assert.ok(navigation.includes(`'${rootRoute}'`));
+    assert.ok(routeStack.includes(`'${rootRoute}'`));
   }
 
   assert.match(navigation, /import\('@tauri-apps\/api\/core'\)/);

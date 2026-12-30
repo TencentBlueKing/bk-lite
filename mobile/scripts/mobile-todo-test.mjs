@@ -9,12 +9,16 @@ async function readProjectFile(path) {
   return readFile(new URL(path, projectRoot), 'utf8');
 }
 
-async function loadModel() {
-  const source = await readProjectFile('src/features/todo/model.ts');
+async function loadTsModule(path) {
+  const source = await readProjectFile(path);
   const output = ts.transpileModule(source, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   return import(`data:text/javascript;base64,${Buffer.from(output).toString('base64')}#${Math.random()}`);
+}
+
+async function loadModel() {
+  return loadTsModule('src/features/todo/model.ts');
 }
 
 test('三个待办视图使用互斥的服务端筛选，第一个等级才是高优先级', async () => {
@@ -94,6 +98,8 @@ test('分页追加按告警主键去重并保留服务端新值', async () => {
 test('待办 adapter 只复用现有 Web/Server 接口和权限，不声明新端点', async () => {
   const adapter = await readProjectFile('src/features/todo/adapter.ts');
   assert.match(adapter, /\/alerts\/api\/alerts\//);
+  assert.match(adapter, /\/alerts\/api\/alerts\/\$\{id\}\/related\//);
+  assert.match(adapter, /limit:\s*RELATED_ALERTS_LIMIT/);
   assert.match(adapter, /\/alerts\/api\/level\//);
   assert.match(adapter, /\/alerts\/api\/log\//);
   assert.match(adapter, /\/core\/api\/user_group\/user_list\//);
@@ -240,7 +246,7 @@ test('待办页面覆盖列表、搜索、详情三区段和轻处置且不跨�
   assert.match(listStyles, /\.tabBadge/);
   assert.match(searchPage, /'title'[\s\S]*'content'[\s\S]*'alert_id'/);
   assert.doesNotMatch(searchPage, /readMobileViewSnapshot|writeMobileViewSnapshot|assets-search|todo-search/);
-  assert.match(detailPage, /key="summary"[\s\S]*key="events"[\s\S]*key="changes"/);
+  assert.match(detailPage, /key="summary"[\s\S]*key="events"[\s\S]*key="changes"[\s\S]*key="related"/);
   assert.match(detailPage, /availableAlertActions/);
   assert.match(detailPage, /primaryAlertAction/);
   assert.match(detailPage, /detailFacts/);
@@ -257,18 +263,30 @@ test('待办页面覆盖列表、搜索、详情三区段和轻处置且不跨�
   assert.match(detailPage, /todo\.detailForbidden/);
   assert.match(detailPage, /todo\.detailMissing/);
   assert.match(detailPage, /todo\.backToTodo/);
-  // 通知状态与 Web useNotifiedStateMap 对齐，不直接展示 success/failed 等原始码
+  // 通知情况与 Web useNotifiedStateMap 对齐，不直接展示 success/failed 等原始码
   assert.match(detailPage, /alertNotifyStatusKey\(alert\.notifyStatus\)/);
-  assert.match(detailPage, /todo\.notifyStatus\.\$\{/);
+  assert.match(detailPage, /formatAlertNotifyLabel/);
   assert.match(detailPage, /notifyStatusTag[\s\S]*data-status=\{notifyKey\}/);
   assert.deepEqual(Object.keys(JSON.parse(zh).todo.notifyStatus), ['not_notified', 'success', 'failed', 'partial_success']);
-  assert.equal(JSON.parse(zh).todo.notifyStatus.success, '成功');
+  assert.equal(JSON.parse(zh).todo.notifyStatus.success, '通知成功');
+  assert.equal(JSON.parse(zh).todo.notifyStatus.failed, '通知失败');
   assert.equal(JSON.parse(en).todo.notifyStatus.not_notified, 'Not notified');
+  assert.equal(JSON.parse(zh).todo.fields.source, '集成源');
+  assert.equal(JSON.parse(zh).todo.fields.notifyStatus, '通知情况');
+  assert.equal(JSON.parse(zh).todo.fields.resourceType, '对象类型');
+  assert.equal(JSON.parse(zh).todo.fields.resourceName, '对象');
+  assert.equal(JSON.parse(zh).todo.fields.owners, '责任人');
+  assert.equal(JSON.parse(zh).todo.fields.monitorSource, '监控源');
+  assert.equal(JSON.parse(zh).todo.sections.related, '相关告警推荐');
+  assert.equal(JSON.parse(zh).todo.noRelatedAlerts, '最近 1 小时内暂无相关告警');
+  assert.equal(JSON.parse(en).todo.noRelatedAlerts, 'No related alerts found in the last hour');
   const styles = await readProjectFile('src/features/todo/todo.module.css');
   assert.match(styles, /\.notifyStatusTag\[data-status='success'\]/);
   assert.match(styles, /\.notifyStatusTag\[data-status='failed'\]/);
   assert.match(styles, /\.notifyStatusTag\[data-status='partial_success'\]/);
   assert.doesNotMatch(`${listPage}\n${searchPage}\n${detailPage}`, /router\.(push|replace)\(`?\/(monitor|assets|workbench)/);
+  assert.doesNotMatch(detailPage, /resourceName \|\| alert\.resourceId \|\| alert\.sourceName/);
+  assert.doesNotMatch(detailPage, /\/monitor\/|\/assets\/|\/workbench\//);
   assert.deepEqual(Object.keys(JSON.parse(zh).todo.actions), Object.keys(JSON.parse(en).todo.actions));
   assert.equal(JSON.parse(zh).todo.detailForbidden, '没有查看此告警的权限');
   assert.equal(JSON.parse(en).todo.detailMissing, 'This alert does not exist or was deleted');
@@ -347,4 +365,225 @@ test('关注告警列表使用紧凑色柱与语义字号层级', async () => {
   assert.match(styles, /\.statusText,\s*\.cardDuration\s*\{[^}]*font-size:\s*var\(--font-size-secondary\)/s);
   assert.match(styles, /\.statusPill\s*\{[^}]*border-radius:\s*6px/s);
   assert.match(styles, /\.alertTitle\s*\{[^}]*font-size:\s*var\(--font-size-body\)/s);
+});
+
+test('摘要概述字段按 PC 口径映射，空值统一为 --', async () => {
+  const {
+    formatAlertNotifyLabel,
+    formatAlertObjectDisplay,
+    joinDisplayList,
+    mapTodoAlert,
+  } = await loadModel();
+
+  const mapped = mapTodoAlert({
+    id: 9,
+    alert_id: 'A-9',
+    title: 'disk',
+    content: '',
+    operator_user: '',
+    owners: ['alice', 'bob'],
+    source_name: 'legacy-source',
+    source_names: ['Prometheus', 'Zabbix'],
+    push_source_ids: ['k8s-prod'],
+    resource_id: 'rid-1',
+    resource_name: '',
+    resource_type: '',
+    monitor_objects: [],
+    notify_status: 'success',
+    notify_total: 3,
+  });
+
+  assert.deepEqual(mapped.owners, ['alice', 'bob']);
+  assert.deepEqual(mapped.sourceNames, ['Prometheus', 'Zabbix']);
+  assert.deepEqual(mapped.pushSourceIds, ['k8s-prod']);
+  assert.equal(mapped.notifyTotal, 3);
+  assert.equal(joinDisplayList(mapped.owners, 'zh-Hans'), 'alice、bob');
+  assert.equal(joinDisplayList(mapped.owners, 'en'), 'alice, bob');
+  assert.equal(joinDisplayList([], 'zh-Hans'), '--');
+  assert.equal(joinDisplayList(mapped.sourceNames, 'zh-Hans'), 'Prometheus、Zabbix');
+  assert.equal(mapTodoAlert({ source_name: 'legacy-source' }).sourceNames.length, 0);
+
+  const translate = (key) => ({
+    'todo.notifyStatus.not_notified': '未通知',
+    'todo.notifyStatus.success': '通知成功',
+    'todo.notifyStatus.failed': '通知失败',
+    'todo.notifyStatus.partial_success': '部分成功',
+  }[key] || key);
+  const countSuffix = (count) => `（${count}次）`;
+  assert.equal(formatAlertNotifyLabel('', 0, translate, countSuffix), '未通知');
+  assert.equal(formatAlertNotifyLabel('success', 3, translate, countSuffix), '通知成功（3次）');
+  assert.equal(formatAlertNotifyLabel('failed', 2, translate, countSuffix), '通知失败（2次）');
+  assert.equal(formatAlertNotifyLabel('partial_success', 3, translate, countSuffix), '部分成功（3次）');
+  assert.equal(formatAlertNotifyLabel('success', 0, translate, countSuffix), '通知成功');
+
+  const separated = formatAlertObjectDisplay({
+    monitorObjects: [],
+    resourceType: '',
+    resourceName: '',
+  }, 'zh-Hans');
+  assert.equal(separated.hideObjectType, false);
+  assert.equal(separated.objectType, '--');
+  assert.deepEqual(separated.objectLines, ['--']);
+
+  const grouped = formatAlertObjectDisplay({
+    monitorObjects: [
+      { monitorId: 'm1', resourceType: 'host', resourceName: 'web-01' },
+      { monitorId: 'm2', resourceType: '', resourceName: '' },
+    ],
+    resourceType: 'ignored',
+    resourceName: 'ignored',
+  }, 'zh-Hans');
+  assert.equal(grouped.hideObjectType, true);
+  assert.deepEqual(grouped.objectLines, ['host：web-01', '--：--']);
+  assert.deepEqual(
+    formatAlertObjectDisplay({
+      monitorObjects: [{ monitorId: 'm1', resourceType: 'host', resourceName: 'web-01' }],
+      resourceType: '',
+      resourceName: '',
+    }, 'en').objectLines,
+    ['host: web-01'],
+  );
+});
+
+test('相关告警按 50 分分组，limit 为 20，原因可中英映射', async () => {
+  const {
+    RELATED_ALERTS_LIMIT,
+    RELATED_ALERTS_TIME_WINDOW,
+    RELATED_ALERT_CLEAR_THRESHOLD,
+    groupRelatedAlerts,
+    mapRelatedAlertsResult,
+    relatedAlertSectionErrorKind,
+    relatedMatchReasonKey,
+  } = await loadModel();
+  const [adapter, detail, relatedPanel, zh, en] = await Promise.all([
+    readProjectFile('src/features/todo/adapter.ts'),
+    readProjectFile('src/app/todo/alerts/detail/page.tsx'),
+    readProjectFile('src/features/todo/related-alerts.tsx'),
+    readProjectFile('src/locales/zh.json'),
+    readProjectFile('src/locales/en.json'),
+  ]);
+
+  assert.equal(RELATED_ALERTS_LIMIT, 20);
+  assert.equal(RELATED_ALERTS_TIME_WINDOW, 60);
+  assert.equal(RELATED_ALERT_CLEAR_THRESHOLD, 50);
+  assert.match(adapter, /time_window:\s*RELATED_ALERTS_TIME_WINDOW/);
+  assert.match(adapter, /limit:\s*RELATED_ALERTS_LIMIT/);
+  assert.match(detail, /listRelatedAlerts\(alert\.id/);
+  assert.match(detail, /activeTab === 'related' && relatedStatus === 'idle'/);
+  assert.match(relatedPanel, /todo\.noRelatedAlerts/);
+  assert.match(relatedPanel, /todo\.detailForbidden/);
+  assert.match(relatedPanel, /common\.retry/);
+  assert.match(relatedPanel, /onOpen\(item\.id\)/);
+  assert.doesNotMatch(relatedPanel, /alert_id|alertId/);
+  assert.doesNotMatch(`${detail}\n${relatedPanel}`, /\/monitor\/|\/assets\/|\/workbench\//);
+
+  const mapped = mapRelatedAlertsResult({
+    related_count: 1,
+    maybe_related_count: 2,
+    items: [
+      { id: 11, alert_id: 'A-11', title: 'cpu', level: '0', status: 'pending', similarity_score: 80, match_reason: '关键事件' },
+      { id: 12, alert_id: 'A-12', title: 'mem', level: '1', status: 'processing', similarity_score: 50, match_reason: '相同服务' },
+      { id: 13, alert_id: 'A-13', title: 'disk', level: '2', status: 'unassigned', similarity_score: 49, match_reason: '未知原因' },
+    ],
+  });
+  const groups = groupRelatedAlerts(mapped.items);
+  assert.deepEqual(groups.clearlyRelated.map((item) => item.id), [11, 12]);
+  assert.deepEqual(groups.maybeRelated.map((item) => item.id), [13]);
+  assert.equal(relatedMatchReasonKey('关键事件'), 'keyEvent');
+  assert.equal(relatedMatchReasonKey('相同服务'), 'sameService');
+  assert.equal(relatedMatchReasonKey('相同位置'), 'sameLocation');
+  assert.equal(relatedMatchReasonKey('相同资源'), 'sameResource');
+  assert.equal(relatedMatchReasonKey('相关指标'), 'relatedMetric');
+  assert.equal(relatedMatchReasonKey('相关告警'), 'relatedAlert');
+  assert.equal(relatedMatchReasonKey('未知原因'), null);
+  assert.equal(JSON.parse(zh).todo.matchReason.keyEvent, '关键事件');
+  assert.equal(JSON.parse(en).todo.matchReason.keyEvent, 'Key event');
+  assert.equal(JSON.parse(en).todo.matchReason.relatedAlert, 'Related alert');
+  assert.equal(relatedAlertSectionErrorKind(new Error('API Error: 403 - forbidden')), 'forbidden');
+  assert.equal(relatedAlertSectionErrorKind(new Error('API Error: 404 - missing')), 'missing');
+  assert.equal(relatedAlertSectionErrorKind(new Error('Server returned an error')), 'error');
+  assert.match(relatedPanel, /todo\.detailMissing/);
+  assert.match(relatedPanel, /status === 'forbidden' \|\| status === 'missing'/);
+});
+
+test('同页从告警 A 进入相关告警 B 会重置详情状态，返回栈按 query 回退', async () => {
+  const detail = await readProjectFile('src/app/todo/alerts/detail/page.tsx');
+  const relatedPanel = await readProjectFile('src/features/todo/related-alerts.tsx');
+  const { reduceMobileRouteStack, mobileRouteLocation } = await loadTsModule('src/navigation/route-stack.ts');
+
+  assert.match(detail, /setActiveTab\('summary'\)/);
+  assert.match(detail, /relatedRequest\.cancel\(\)/);
+  assert.match(detail, /setRelatedStatus\('idle'\)/);
+  assert.match(detail, /dispatchEvent\(\{ type: 'reset'/);
+  assert.match(detail, /setChangeStatus\('idle'\)/);
+  assert.match(detail, /router\.push\(`\/todo\/alerts\/detail\?id=\$\{relatedId\}`\)/);
+  assert.match(relatedPanel, /onOpen\(item\.id\)/);
+  assert.doesNotMatch(detail, /router\.push\([^)]*alertId/);
+
+  const todo = mobileRouteLocation('/todo');
+  const alertA = mobileRouteLocation('/todo/alerts/detail', '?id=1');
+  const alertB = mobileRouteLocation('/todo/alerts/detail', '?id=2');
+  const alertC = mobileRouteLocation('/todo/alerts/detail', '?id=3');
+
+  let stack = reduceMobileRouteStack([], todo, { popState: false });
+  stack = reduceMobileRouteStack(stack, alertA, { popState: false });
+  stack = reduceMobileRouteStack(stack, alertB, { popState: false });
+  stack = reduceMobileRouteStack(stack, alertC, { popState: false });
+  assert.deepEqual(stack, [todo, alertA, alertB, alertC]);
+
+  stack = reduceMobileRouteStack(stack, alertB, { popState: true });
+  assert.deepEqual(stack, [todo, alertA, alertB]);
+  stack = reduceMobileRouteStack(stack, alertA, { popState: true });
+  assert.deepEqual(stack, [todo, alertA]);
+  stack = reduceMobileRouteStack(stack, todo, { popState: true });
+  assert.deepEqual(stack, [todo]);
+});
+
+test('切告警时变更记录取消旧请求，处置中禁止相关跳转且回调不回写', async () => {
+  const {
+    isStaleAlertScopedResponse,
+  } = await loadModel();
+  const [detail, relatedPanel, styles] = await Promise.all([
+    readProjectFile('src/app/todo/alerts/detail/page.tsx'),
+    readProjectFile('src/features/todo/related-alerts.tsx'),
+    readProjectFile('src/features/todo/todo.module.css'),
+  ]);
+
+  assert.equal(isStaleAlertScopedResponse(
+    { aborted: false, generation: 1, alertPk: 11 },
+    { generation: 1, alertPk: 11 },
+  ), false);
+  assert.equal(isStaleAlertScopedResponse(
+    { aborted: true, generation: 1, alertPk: 11 },
+    { generation: 1, alertPk: 11 },
+  ), true);
+  assert.equal(isStaleAlertScopedResponse(
+    { aborted: false, generation: 1, alertPk: 11 },
+    { generation: 2, alertPk: 11 },
+  ), true);
+  assert.equal(isStaleAlertScopedResponse(
+    { aborted: false, generation: 1, alertPk: 11 },
+    { generation: 1, alertPk: 22 },
+  ), true);
+
+  assert.match(detail, /const \[changeRequest\] = useState\(createLatestRequest\)/);
+  assert.match(detail, /listAlertChanges\(targetId, signal\)/);
+  assert.match(detail, /isStaleAlertScopedResponse/);
+  assert.match(detail, /changeGenerationRef\.current \+= 1/);
+  assert.match(detail, /changeRequest\.cancel\(\)/);
+  assert.match(detail, /currentIdRef\.current/);
+  assert.match(detail, /if \(currentIdRef\.current !== id\) return null/);
+  assert.match(detail, /detailScrollRef\.current\.scrollTop = 0/);
+
+  assert.match(detail, /disabled=\{submitting\}/);
+  assert.match(detail, /if \(submitting\) return;/);
+  assert.match(detail, /const actionAlertPk = currentIdRef\.current/);
+  assert.match(detail, /const stillOnActionAlert = \(\) => currentIdRef\.current === actionAlertPk/);
+  assert.match(detail, /if \(!stillOnActionAlert\(\)\) return;/);
+  assert.match(relatedPanel, /disabled=\{disabled\}/);
+  assert.match(relatedPanel, /if \(disabled\) return;/);
+
+  assert.match(styles, /\.notifyStatusTag \{[\s\S]*white-space:\s*normal/);
+  assert.match(styles, /\.relatedStatusPill \{[\s\S]*max-width:\s*100%/);
+  assert.doesNotMatch(relatedPanel, /styles\.statusPill/);
 });

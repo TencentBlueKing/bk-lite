@@ -152,7 +152,10 @@ test('壳层复用 Web 菜单代理并保留会话手势和既有时区设置', 
   assert.match(tabShell, /MOBILE_MODULE_ORDER/);
   assert.match(auth, /router\.replace\('\/'\)/);
   assert.match(navigation, /pathname === '\/conversation'[\s\S]*return false/);
-  assert.match(navigation, /ROOT_ROUTES\.has\(normalizedPathname\)/);
+  assert.match(navigation, /ROOT_ROUTES\.has\(pathname\)/);
+  const routeStack = await readProjectFile('src/navigation/route-stack.ts');
+  assert.match(routeStack, /MOBILE_ROOT_ROUTES\.has\(normalizedPathname\)/);
+  assert.match(routeStack, /mobileRouteLocation/);
   assert.match(accountDetails, /timezone: currentTimezone/);
   assert.match(accountDetails, /updateStoredUserInfo\(\{ timezone: saveData\.timezone \}\)/);
   assert.match(nginx, /location = \/api\/menu[\s\S]*bklite-web:3000\/api\/menu/);

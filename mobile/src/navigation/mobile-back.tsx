@@ -2,15 +2,23 @@
 
 import {
   createContext,
+  Suspense,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   type ReactNode,
 } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { isTauriApp } from '@/utils/tauriFetch';
+import {
+  MOBILE_ROOT_ROUTES,
+  mobileRouteLocation,
+  normalizeMobilePathname,
+  reduceMobileRouteStack,
+} from '@/navigation/route-stack';
 
 interface MobileNavigationContextValue {
   back: (fallbackHref: string) => void;
@@ -22,15 +30,7 @@ interface MobileBackOptions {
 }
 
 const MobileNavigationContext = createContext<MobileNavigationContextValue | null>(null);
-const ROOT_ROUTES = new Set([
-  '/',
-  '/login',
-  '/todo',
-  '/monitor',
-  '/assets',
-  '/workbench',
-  '/profile',
-]);
+const ROOT_ROUTES = MOBILE_ROOT_ROUTES;
 
 export function shouldEnableNativeBackGesture(pathname: string) {
   if (pathname === '/conversation' || ROOT_ROUTES.has(pathname)) return false;
@@ -47,17 +47,20 @@ function getPathname(href: string) {
   return href.split(/[?#]/, 1)[0] || '/';
 }
 
-export function MobileNavigationProvider({ children }: { children: ReactNode }) {
+function MobileNavigationProviderInner({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const searchParams = useSearchParams();
   const router = useRouter();
   const routeStackRef = useRef<string[]>([]);
   const popStatePendingRef = useRef(false);
+  const historyReplacePendingRef = useRef(false);
+  const location = mobileRouteLocation(pathname, searchParams.toString() ? `?${searchParams.toString()}` : '');
 
   useEffect(() => {
     if (!isTauriApp()) return;
 
     let active = true;
-    const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
+    const normalizedPathname = normalizeMobilePathname(pathname);
     const enabled = shouldEnableNativeBackGesture(normalizedPathname);
     void import('@tauri-apps/api/core')
       .then(({ invoke }) => {
@@ -73,37 +76,37 @@ export function MobileNavigationProvider({ children }: { children: ReactNode }) 
     };
   }, [pathname]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const markPopState = () => {
       popStatePendingRef.current = true;
     };
+    const originalPushState = history.pushState.bind(history);
+    const originalReplaceState = history.replaceState.bind(history);
+    history.pushState = ((...args: Parameters<History['pushState']>) => {
+      historyReplacePendingRef.current = false;
+      return originalPushState(...args);
+    }) as History['pushState'];
+    history.replaceState = ((...args: Parameters<History['replaceState']>) => {
+      historyReplacePendingRef.current = true;
+      return originalReplaceState(...args);
+    }) as History['replaceState'];
 
     window.addEventListener('popstate', markPopState);
-    return () => window.removeEventListener('popstate', markPopState);
+    return () => {
+      window.removeEventListener('popstate', markPopState);
+      history.pushState = originalPushState;
+      history.replaceState = originalReplaceState;
+    };
   }, []);
 
   useEffect(() => {
-    const stack = routeStackRef.current;
-    const normalizedPathname = pathname.replace(/\/+$/, '') || '/';
-
-    if (ROOT_ROUTES.has(normalizedPathname)) {
-      routeStackRef.current = [normalizedPathname];
-      popStatePendingRef.current = false;
-      return;
-    }
-    const previousRoute = stack.at(-2);
-
-    if (popStatePendingRef.current || previousRoute === pathname) {
-      const routeIndex = stack.lastIndexOf(pathname);
-      routeStackRef.current = routeIndex >= 0
-        ? stack.slice(0, routeIndex + 1)
-        : [pathname];
-    } else if (stack.at(-1) !== pathname) {
-      stack.push(pathname);
-    }
-
+    routeStackRef.current = reduceMobileRouteStack(routeStackRef.current, location, {
+      popState: popStatePendingRef.current,
+      replace: historyReplacePendingRef.current,
+    });
     popStatePendingRef.current = false;
-  }, [pathname]);
+    historyReplacePendingRef.current = false;
+  }, [location]);
 
   const back = useCallback((fallbackHref: string) => {
     const stack = routeStackRef.current;
@@ -123,6 +126,31 @@ export function MobileNavigationProvider({ children }: { children: ReactNode }) 
     <MobileNavigationContext.Provider value={value}>
       {children}
     </MobileNavigationContext.Provider>
+  );
+}
+
+function MobileNavigationFallback({ children }: { children: ReactNode }) {
+  const router = useRouter();
+  const back = useCallback((fallbackHref: string) => {
+    if (typeof window !== 'undefined' && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.replace(fallbackHref);
+  }, [router]);
+  const value = useMemo(() => ({ back }), [back]);
+  return (
+    <MobileNavigationContext.Provider value={value}>
+      {children}
+    </MobileNavigationContext.Provider>
+  );
+}
+
+export function MobileNavigationProvider({ children }: { children: ReactNode }) {
+  return (
+    <Suspense fallback={<MobileNavigationFallback>{children}</MobileNavigationFallback>}>
+      <MobileNavigationProviderInner>{children}</MobileNavigationProviderInner>
+    </Suspense>
   );
 }
 

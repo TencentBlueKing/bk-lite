@@ -97,6 +97,8 @@
     "emptyHint": "Pull down to check for new alerts",
     "noEvents": "No events",
     "noChanges": "No change records",
+    "noRelatedAlerts": "No related alerts found in the last hour",
+    "notifyCount": " ({count} times)",
     "unassigned": "Unassigned",
     "assigneeLoadFailed": "Unable to load assignees",
     "searchAssignee": "Search assignees",
@@ -124,14 +126,15 @@
     },
     "notifyStatus": {
       "not_notified": "Not notified",
-      "success": "Success",
-      "failed": "Failed",
+      "success": "Notification succeeded",
+      "failed": "Notification failed",
       "partial_success": "Partial success"
     },
     "sections": {
       "summary": "Summary",
       "events": "Events",
       "changes": "Changes",
+      "related": "Related alerts",
       "alertInfo": "Alert information"
     },
     "fields": {
@@ -139,14 +142,30 @@
       "status": "Status",
       "duration": "Duration",
       "operator": "Assignee",
+      "owners": "Owners",
       "firstEvent": "First event",
       "lastEvent": "Latest event",
-      "source": "Source",
+      "source": "Integration source",
+      "monitorSource": "Monitoring source",
       "alertId": "Alert ID",
-      "resourceType": "Resource type",
-      "resourceName": "Resource name",
-      "notifyStatus": "Notification status",
+      "resourceType": "Object type",
+      "resourceName": "Object",
+      "notifyStatus": "Notification",
       "content": "Alert content"
+    },
+    "related": {
+      "clearlyRelated": "Clearly related",
+      "maybeRelated": "Maybe related",
+      "similarity": "Similarity",
+      "reason": "Match reason"
+    },
+    "matchReason": {
+      "keyEvent": "Key event",
+      "sameService": "Same service",
+      "sameLocation": "Same location",
+      "sameResource": "Same resource",
+      "relatedMetric": "Related metric",
+      "relatedAlert": "Related alert"
     },
     "actions": {
       "assign": "Assign",

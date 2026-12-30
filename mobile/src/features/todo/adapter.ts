@@ -1,6 +1,10 @@
 import { apiGet, apiPost } from '@/api/request';
 import {
+  mapRelatedAlertsResult,
+  mapTodoAlert,
   parseAlertLevelId,
+  RELATED_ALERTS_LIMIT,
+  RELATED_ALERTS_TIME_WINDOW,
   type AlertAction,
   type AlertAssignee,
   type AlertChange,
@@ -8,6 +12,7 @@ import {
   type AlertLevel,
   type AlertListQuery,
   type PageResult,
+  type RelatedAlertsResult,
   type TodoAlert,
 } from './model';
 
@@ -30,10 +35,6 @@ function number(value: unknown) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function stringList(value: unknown) {
-  return Array.isArray(value) ? value.map(text).filter(Boolean) : [];
-}
-
 function unwrap<T>(value: unknown): T {
   const envelope = record(value);
   if (typeof envelope.result !== 'boolean') return value as T;
@@ -49,38 +50,20 @@ function pageItems(value: unknown) {
   };
 }
 
-function mapAlert(value: unknown): TodoAlert {
-  const item = record(value);
-  return {
-    id: number(item.id),
-    alertId: text(item.alert_id),
-    title: text(item.title),
-    content: text(item.content),
-    status: text(item.status),
-    levelId: text(item.level),
-    duration: text(item.duration),
-    operators: stringList(item.operator),
-    operatorDisplay: text(item.operator_user),
-    sourceName: text(item.source_name),
-    resourceId: text(item.resource_id),
-    resourceName: text(item.resource_name),
-    resourceType: text(item.resource_type),
-    notifyStatus: text(item.notify_status),
-    createdAt: text(item.created_at),
-    updatedAt: text(item.updated_at),
-    firstEventTime: text(item.first_event_time),
-    lastEventTime: text(item.last_event_time),
-    eventCount: number(item.event_count),
-  };
-}
-
 export async function listAlerts(query: AlertListQuery, signal?: AbortSignal): Promise<PageResult<TodoAlert>> {
   const page = pageItems(await apiGet<unknown>('/alerts/api/alerts/', query, { signal }));
-  return { count: page.count, items: page.items.map(mapAlert) };
+  return { count: page.count, items: page.items.map(mapTodoAlert) };
 }
 
 export async function getAlert(id: number, signal?: AbortSignal) {
-  return mapAlert(unwrap<unknown>(await apiGet<unknown>(`/alerts/api/alerts/${id}/`, undefined, { signal })));
+  return mapTodoAlert(unwrap<unknown>(await apiGet<unknown>(`/alerts/api/alerts/${id}/`, undefined, { signal })));
+}
+
+export async function listRelatedAlerts(id: number, signal?: AbortSignal): Promise<RelatedAlertsResult> {
+  return mapRelatedAlertsResult(unwrap<unknown>(await apiGet<unknown>(`/alerts/api/alerts/${id}/related/`, {
+    time_window: RELATED_ALERTS_TIME_WINDOW,
+    limit: RELATED_ALERTS_LIMIT,
+  }, { signal })));
 }
 
 export async function listAlertLevels(signal?: AbortSignal): Promise<AlertLevel[]> {
