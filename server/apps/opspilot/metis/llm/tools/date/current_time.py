@@ -1,10 +1,12 @@
+from datetime import datetime
+
 import pytz
 from django.utils import timezone as django_timezone
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import tool
 
 DEFAULT_USER_TIMEZONE = "Asia/Shanghai"
-CURRENT_TIME_USAGE_PROMPT = "当涉及到时间信息，为避免模型的时间信息异常，优先调用 get_current_time 获取当前时间进行推算。"
+CURRENT_TIME_USAGE_PROMPT = "需要刷新当前时刻或缺少时间参照时，可调用 get_current_time。"
 
 
 def resolve_user_timezone(name: str | None) -> str:
@@ -17,6 +19,10 @@ def resolve_user_timezone(name: str | None) -> str:
     return candidate
 
 
+def user_local_now(name: str | None) -> datetime:
+    return django_timezone.localtime(django_timezone.now(), pytz.timezone(resolve_user_timezone(name)))
+
+
 @tool(
     description=("获取当前用户时区下的当前时间。" "时区来自当前用户配置。缺失或非法时使用 Asia/Shanghai。" "返回 YYYY-MM-DD HH:MM:SS (时区名)。\n" f"{CURRENT_TIME_USAGE_PROMPT}不要凭记忆编造当前时间。")
 )
@@ -25,6 +31,5 @@ def get_current_time(config: RunnableConfig = None) -> str:
     configurable = {}
     if isinstance(config, dict):
         configurable = config.get("configurable") or {}
-    tz_name = resolve_user_timezone(configurable.get("user_timezone"))
-    current = django_timezone.localtime(django_timezone.now(), pytz.timezone(tz_name))
-    return f"{current.strftime('%Y-%m-%d %H:%M:%S')} ({tz_name})"
+    current = user_local_now(configurable.get("user_timezone"))
+    return f"{current.strftime('%Y-%m-%d %H:%M:%S')} ({current.tzinfo})"

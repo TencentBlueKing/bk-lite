@@ -88,6 +88,7 @@ def test_coverage_reads_a_page_nested_under_an_openapi_body():
 
     assert payload["coverage"] == {
         "returned": 2,
+        "records_path": "data.body.data.items",
         "total": 51,
         "delivered": True,
         "has_next": True,
@@ -129,6 +130,7 @@ def test_nested_limit_list_marks_a_full_slice_as_truncated():
 
     assert payload["coverage"] == {
         "returned": 2,
+        "records_path": "data.body.data.items",
         "limit": 2,
         "delivered": True,
         "truncated": True,
@@ -144,3 +146,24 @@ def test_undelivered_slice_can_be_shrunk_and_is_not_a_replan_failure():
     assert is_undelivered_slice(payload) is True
     assert is_undelivered_slice(json.dumps(payload, ensure_ascii=False)) is True
     assert is_undelivered_slice({"success": False, "error": "denied"}) is False
+
+
+def test_gateway_preview_locates_full_records_even_when_index_omits_fields():
+    records = [{"id": n, "name": "a" * 60, "group": {"kind": "alpha"}, "unit": "ms"} for n in range(60)]
+    payload = wrap_success({"status": 200, "body": {"data": {"count": 60, "page": 1, "page_size": 60, "items": records}}})
+    preview = json.dumps(payload)[:512]
+
+    assert "unit" not in payload["index"][0]
+    path = payload["coverage"]["records_path"]
+    assert path in preview
+    node = payload
+    for key in path.split("."):
+        node = node[key]
+    assert node is records
+
+
+def test_gateway_path_matches_returned_list_not_an_unrelated_collection():
+    rows = [{"score": 10}]
+    nested = {"items": ["hint"], "page_info": {"count": 1, "page": 1, "page_size": 1, "results": rows}}
+    payload = wrap_success({"status": 200, "body": {"data": nested}})
+    assert "records_path" not in payload["coverage"]

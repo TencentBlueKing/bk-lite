@@ -192,3 +192,39 @@ async def test_denied_catalog_or_malformed_response_never_falls_back_to_public_r
         ]
         for _ in range(4):
             assert await authorized_endpoints({}) == []
+
+
+async def test_endpoint_exposes_argument_combinations_without_example_values():
+    row = endpoint("logistics/dispatch")
+    schema = row["request_schema"]
+    schema["properties"]["bins"] = {"type": "array", "items": {"type": "string"}}
+    schema["properties"]["zone"] = {"type": "string"}
+    schema["examples"] = [
+        {"slot": "private", "bins": ["private"]},
+        {"slot": "another", "zone": "private"},
+        {"zone": "private", "slot": "again"},
+        {"unknown_private": "private", "slot": "private"},
+        {"zone": "missing_required_private"},
+    ]
+    session = make_session(row)
+    reply = await ToolRegistry(session).call("tool_search", {"query": "GET logistics/dispatch"}, "one")
+    result = json.loads(reply["content"])["endpoints"][0]
+    assert result["example_fields"] == [["slot", "bins"], ["slot", "zone"]]
+    assert "private" not in reply["content"] and "hidden" not in reply["content"]
+    session.call.assert_not_awaited()
+
+
+async def test_discovery_lists_only_deferred_sources_without_fetching_endpoints():
+    session = make_session(endpoint("logistics/slots"))
+    session.tools = [
+        {"name": "openapi_http", "module": "openapi_http", "active": False},
+        {"name": "first", "module": "attachment", "active": False},
+        {"name": "second", "module": "attachment", "active": False},
+        {"name": "resident", "module": "monitor", "active": True},
+        {"name": "custom", "module": "custom_module", "active": False},
+    ]
+    search = ToolRegistry(session).specs[-1]["description"]
+    assert search.count("attachment") == 1 and "附件" in search
+    assert "custom_module" in search and "monitor" not in search
+    assert "授权接口" in search and "logistics" not in search
+    session.discovery_endpoints.assert_not_awaited()

@@ -137,7 +137,7 @@ async def test_replayed_after_transport_failure_is_not_reissued(offline):
     second.config["configurable"].update(first.request.extra_config)
     second.request.extra_config = first.request.extra_config
     async with first:
-        assert "回执" in first.terminal
+        assert "回执" in first.terminal and first.terminal_failed
     async with second:
         assert "失效" in second.terminal
     send.assert_called_once()
@@ -193,6 +193,106 @@ async def test_multi_target_card_binds_server_side_identifier(offline):
     async with make_session(card["options"][0]["label"], reply=True) as resumed:
         assert "manual:8" in resumed.system_prompt
         assert (await resumed.call("openapi_http", CALL, "draft"))["stop"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unverified",
+    [
+        (400, '{"result":false}'),
+        (500, '{"result":true}'),
+        (200, '{"result":false}'),
+        (200, '{"success":false}'),
+        (200, '{"result":true,"success":false}'),
+        (200, '{"message":"unknown"}'),
+        (200, "not JSON"),
+    ],
+)
+async def test_unverified_read_is_not_reused_as_success(offline, unverified):
+    send, _ = offline
+    send.side_effect = [unverified, (200, '{"result":true,"data":{"items":["fresh"]}}')]
+    args = {"method": "GET", "path": "monitor/instances"}
+    async with make_session() as session:
+        await session.call("openapi_http", args, "first")
+        assert send.call_count == 1
+        fresh = await session.call("openapi_http", args, "retry")
+        assert send.call_count == 2
+        assert not fresh["error"] and not fresh["stop"]
+        assert json.loads(fresh["content"])["data"]["body"]["data"]["items"] == ["fresh"]
+        cached = await session.call("openapi_http", args, "again")
+        assert send.call_count == 2 and cached["content"] == fresh["content"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("success", [True, False])
+async def test_offloaded_query_reuses_only_verified_success(offline, success):
+    send, _ = offline
+    send.side_effect = [(200, json.dumps({"result": success, "data": "x" * 90000})), (200, '{"result":true,"data":"fresh"}')]
+    args = {"method": "GET", "path": "monitor/instances"}
+    async with make_session() as session:
+        first = await session.call("openapi_http", args, "original")
+        assert "/large_tool_results/original" in first["content"]
+        second = await session.call("openapi_http", args, "repeat")
+        assert not second["error"] and not second["stop"]
+        if success:
+            assert send.call_count == 1 and second["content"] == first["content"]
+            assert session.messages[-1].response_metadata["query_reused"] is True
+            assert session.messages[-1].response_metadata["openapi_success"] is True
+        else:
+            assert send.call_count == 2 and json.loads(second["content"])["data"]["body"]["data"] == "fresh"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("receipt", "reuse"),
+    [
+        ('{"success":true,"data":{"status":200,"body":{"result":true}}}', True),
+        ('{"success":true,"data":{"status":200,"body":{"result":false}}}', False),
+        ('{"success":true,"data":{"status":500,"body":{"result":true}}}', False),
+        ('{"success":true,"data":{"body":{"result":true}}}', False),
+        ('{"success":true,"data":{"status":200,"body":', False),
+    ],
+)
+async def test_legacy_read_needs_a_complete_success_receipt(offline, receipt, reuse):
+    args = {"method": "GET", "path": "monitor/instances"}
+    async with make_session() as session:
+        await session.call("openapi_http", args, "old")
+        session.messages[-1].response_metadata = {}
+        session.messages[-1].content = receipt
+        result = await session.call("openapi_http", args, "retry")
+        assert not result["error"]
+        assert (result["content"] == receipt) is reuse
+        assert offline[0].call_count == (1 if reuse else 2)
+
+
+@pytest.mark.asyncio
+async def test_cannot_reuse_an_unsaved_result(offline):
+    send, _ = offline
+    args = {"method": "GET", "path": "monitor/instances"}
+    async with make_session() as session:
+        with patch.object(session.workspace, "offload", side_effect=OSError):
+            first = await session.call("openapi_http", args, "original")
+            assert first["error"] and not first["stop"]
+        second = await session.call("openapi_http", args, "retry")
+        assert send.call_count == 2 and not second["error"]
+        assert json.loads(second["content"])["data"]["body"]["data"]["status"] == "ok"
+
+
+@pytest.mark.asyncio
+async def test_query_resume_never_resurrects_pre_refresh_results(offline):
+    from langchain_core.messages import HumanMessage
+
+    send, _ = offline
+    send.side_effect = [(200, '{"result":true,"data":"old"}'), (200, '{"result":true,"data":"fresh"}')]
+    args = {"method": "GET", "path": "monitor/instances"}
+    async with make_session() as session:
+        await session.call("openapi_http", args, "original")
+        session.messages.append(HumanMessage(content="请刷新"))
+        await session.call("openapi_http", args, "refresh")
+        session.messages.append(HumanMessage(content="继续"))
+        resumed = await session.call("openapi_http", args, "resume")
+        assert json.loads(resumed["content"])["data"]["body"]["data"] == "fresh"
+        assert send.call_count == 2
 
 
 @pytest.mark.asyncio
@@ -260,14 +360,76 @@ async def test_local_literals_warn_stop_and_reset_after_real_work(offline):
 
 
 @pytest.mark.asyncio
-async def test_failure_loop_across_changed_parameters(offline):
-    offline[0].return_value = (400, '{"result":false,"message":"invalid"}')
+async def test_changed_query_failures_preserve_prior_results_and_allow_correction(offline):
+    send, _ = offline
+    query = {"method": "GET", "path": "monitor/instances"}
+    policy = {"method": "GET", "path": "monitor/policy-admin/instance-policy"}
+    success = (200, '{"result":true,"data":{"interval_seconds":30}}')
+    send.side_effect = [success] * 3 + [(400, '{"result":false,"message":"invalid"}')] * 3 + [success]
     async with make_session() as session:
         for i in range(3):
-            result = await session.call("openapi_http", {**SEARCH, "body": {"keyword": str(i)}}, str(i))
-            assert result["error"] and result["stop"] == (i == 2)
-            if i == 1:
-                assert "继续重复" in result["content"]
+            result = await session.call("openapi_http", {**query, "body": {"keyword": str(i)}}, f"q{i}")
+            assert not result["error"]
+        for i in range(3):
+            result = await session.call("openapi_http", {**policy, "params": json.dumps({"instance_id": str(i)})}, f"p{i}")
+            assert result["error"] and not result["stop"] and "invalid" in result["content"]
+            assert "重复" not in result["content"]
+        fixed = await session.call("openapi_http", {**policy, "body": {"instance_id": "actual-id"}}, "fixed")
+        assert not fixed["error"] and not fixed["stop"]
+        assert session.finalize_answer("30 秒") == "30 秒"
+    assert send.call_count == 7
+
+
+@pytest.mark.asyncio
+async def test_only_consecutive_equivalent_read_failures_prompt_a_correction(offline):
+    send, _ = offline
+    send.return_value = (400, '{"result":false,"message":"invalid"}')
+    async with make_session() as session:
+        for i in range(5):
+            args = {**SEARCH, "body": {"keyword": "same" if i != 3 else "other"}}
+            result = await session.call("openapi_http", args, str(i))
+            assert result["error"] and not result["stop"] and "invalid" in result["content"]
+            assert ("重复" in result["content"]) == (i == 2)
+    assert send.call_count == 5
+
+
+@pytest.mark.asyncio
+async def test_distinct_successful_cache_hits_do_not_stop_the_turn(offline):
+    async with make_session() as session:
+        for i in range(6):
+            args = {**SEARCH, "body": {"keyword": str(i % 3)}}
+            result = await session.call("openapi_http", args, str(i))
+            assert not result["error"] and not result["stop"]
+    assert offline[0].call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_same_success_keeps_a_parseable_gateway_receipt(offline):
+    async with make_session() as session:
+        for i in range(5):
+            result = await session.call("openapi_http", SEARCH, str(i))
+            assert not result["error"] and not result["stop"]
+            assert json.loads(result["content"])["data"]["body"]["result"] is True
+    offline[0].assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_failed_read_of_missing_workspace_file_can_be_corrected(offline):
+    async with make_session() as session:
+        for i in range(3):
+            result = await session.call("read_file", {"file_path": "/large_tool_results/missing"}, str(i))
+            assert result["error"] and not result["stop"]
+        assert not (await session.call("openapi_http", SEARCH, "lookup"))["error"]
+
+
+@pytest.mark.asyncio
+async def test_permission_failure_still_ends_read(offline):
+    offline[0].return_value = (403, '{"result":false}')
+    async with make_session() as session:
+        result = await session.call("openapi_http", SEARCH, "first")
+        assert result["error"] and result["stop"] and session.terminal_failed
+        assert (await session.call("openapi_http", SEARCH, "second"))["stop"]
+    offline[0].assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -351,3 +513,47 @@ async def test_real_cli_confirmation_only_receives_original_task_and_receipt(off
     assert not payload.get("tools")
     assert task in str(payload["messages"]) and "ok" in str(payload["messages"])
     send.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("partial", [False, True])
+async def test_metric_batch_retries_after_item_failure_and_reuses_complete_result(offline, partial):
+    send, _ = offline
+    ok = {"result": True, "series": []}
+    failed = {"result": False, "message": "unavailable"}
+    items = [ok if partial else failed, failed]
+    send.side_effect = [(200, json.dumps({"result": True, "data": {"items": rows}})) for rows in (items, [ok, ok])]
+    args = {"method": "GET", "path": "monitor/metrics/range", "body": {"metric_id": 1, "instance_ids": ["a", "b"]}}
+    async with make_session() as session:
+        first = await session.call("openapi_http", args, "first")
+        assert first["error"] is (not partial)
+        assert json.loads(first["content"])["data"]["body"]["data"]["items"] == items
+        second = await session.call("openapi_http", args, "retry")
+        assert json.loads(second["content"])["data"]["batch"]["status"] == "complete"
+        third = await session.call("openapi_http", args, "again")
+        assert third["content"] == second["content"]
+        assert send.call_count == 2
+
+
+@pytest.mark.asyncio
+async def test_large_gateway_result_retains_host_source_and_only_activates_catalog_readers(offline):
+    from types import SimpleNamespace
+
+    from apps.opspilot.harness.runner import _record_tool_receipts
+    from apps.opspilot.harness.tools import ToolRegistry
+
+    offline[0].return_value = (200, json.dumps({"result": True, "data": "x" * 90000 + "private-end"}))
+    args = {"method": "GET", "path": "monitor/objects"}
+    async with make_session() as session:
+        registry = ToolRegistry(session)
+        await registry.call("tool_search", {"query": "openapi_http"}, "search")
+        registry.catalog.pop("grep")
+        result = await registry.call("openapi_http", args, "original")
+        events = SimpleNamespace(openapi_receipts={})
+        _record_tool_receipts(events, session, {"name": "openapi_http", "id": "original", "args": args}, result)
+        metadata = events.openapi_receipts["original"]
+        assert metadata == {**args, "summary": metadata["summary"]}
+        assert "监控对象" in metadata["summary"]
+        assert "预览" in result["content"] and "private-end" not in str(result)
+        assert "read_file" in result["active"] and "grep" not in result["active"]
+        assert "saved" not in result and "openapi" not in result

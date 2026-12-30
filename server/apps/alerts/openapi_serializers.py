@@ -19,7 +19,9 @@ class AlertListRequestSerializer(PaginatedRequestSerializer):
     title = serializers.CharField(required=False, allow_blank=True, default="", help_text="标题包含的文字，忽略大小写")
     content = serializers.CharField(required=False, allow_blank=True, default="", help_text="内容包含的文字，忽略大小写")
     alert_id = serializers.CharField(required=False, allow_blank=True, default="", help_text="业务告警 ID，精确匹配")
-    activate = serializers.CharField(required=False, allow_blank=True, default="", help_text="非空时仅查询未关闭的告警")
+    activate = serializers.CharField(
+        required=False, allow_blank=True, default="", help_text="非空时仅查询活跃告警，状态为 " + "、".join(AlertStatus.ACTIVATE_STATUS)
+    )
     my_alert = serializers.CharField(required=False, allow_blank=True, default="", help_text="1、true 或 yes 表示仅查询当前用户处理的告警")
     level = serializers.CharField(required=False, allow_blank=True, default="", help_text="告警级别，多个值用逗号分隔")
     status = serializers.CharField(required=False, allow_blank=True, default="", help_text=_ALERT_STATUS_HELP)

@@ -31,6 +31,10 @@ from apps.opspilot.services.attachment_document import (
     DocumentGenre,
     TextRun,
     column_weights,
+)
+from apps.opspilot.services.attachment_document import cover_notes as _cover_notes
+from apps.opspilot.services.attachment_document import document_front as _document_front
+from apps.opspilot.services.attachment_document import (
     document_genre,
     inline_text,
     iter_markdown_blocks,
@@ -39,8 +43,6 @@ from apps.opspilot.services.attachment_document import (
     toc_targets,
     with_emphasis,
 )
-from apps.opspilot.services.attachment_document import cover_notes as _cover_notes
-from apps.opspilot.services.attachment_document import document_front as _document_front
 
 __all__ = [
     "CODE_FILL",
@@ -109,7 +111,7 @@ def merge_ranges(value) -> list[str]:
 
 def render_document_html(content: str, title: str, genre: str = "business_report") -> str:
     kind = document_genre(genre)
-    cover, body = _document_front(content, title, kind)
+    cover, body = _document_front(content, title, kind, page_breaks=True)
     parts = [
         '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">',
         f"<title>{_escape(title)}</title><style>{_DOCUMENT_CSS}</style></head>",
@@ -264,6 +266,7 @@ _DOCUMENT_CSS = """
 @page { size: A4; margin: 25.4mm 31.8mm 25.4mm 31.8mm; }
 body { margin: 0; color: #212121; font-family: "微软雅黑", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif; font-size: 10.5pt; line-height: 1.7; }
 .cover, .toc { page-break-after: always; }
+.page-break { break-after: page; }
 .cover.compact { page-break-after: auto; }
 .cover .eyebrow { margin: 0 0 10px; color: #1565C0; font-size: 12pt; font-weight: 700; text-indent: 0; }
 .cover h1 { margin: 0 0 6px; font-size: 26pt; line-height: 1.25; color: #1A237E; }
@@ -335,6 +338,8 @@ def _html_block(block, *, emphasize: bool = False) -> str:
         return f"<pre><code>{_escape(block[1])}</code></pre>"
     if kind == "hr":
         return "<hr>"
+    if kind == "page_break":
+        return '<div class="page-break"></div>'
     if kind == "table":
         return _html_table(block[1], block[2])
     return ""

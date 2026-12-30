@@ -95,17 +95,19 @@ def parse_alias_payload(raw):
             if not isinstance(item, dict):
                 continue
             page_id = item.get("page_id")
+            if type(page_id) not in (int, str):
+                continue
             try:
                 page_id = int(page_id)
             except (TypeError, ValueError):
                 continue
             aliases = item.get("aliases")
             if isinstance(aliases, list):
-                by_id[page_id] = [str(alias).strip() for alias in aliases if str(alias).strip()]
+                by_id[page_id] = [alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()]
         return by_id
     aliases = payload.get("aliases")
     if isinstance(aliases, list):
-        return {None: [str(alias).strip() for alias in aliases if str(alias).strip()]}
+        return {None: [alias.strip() for alias in aliases if isinstance(alias, str) and alias.strip()]}
     return {}
 
 
@@ -210,10 +212,7 @@ def _invoke_alias_llm(invoke_llm, llm_model_id, prompt, *, budget):
             "output_reserve": ALIAS_ENRICH_OUTPUT_RESERVE,
             "force_json": True,
         }
-    try:
-        return invoke_llm(llm_model_id, prompt, **kwargs)
-    except TypeError:
-        return invoke_llm(llm_model_id, prompt)
+    return invoke_llm(llm_model_id, prompt, **kwargs)
 
 
 def enrich_generation_colloquial_aliases(

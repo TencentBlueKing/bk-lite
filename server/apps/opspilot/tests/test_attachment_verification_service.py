@@ -362,3 +362,33 @@ def test_blank_page_inside_generated_pdf_cannot_be_published(publish, mocker):
     with pytest.raises(ValueError, match="校验"):
         _generate("report.pdf", "Total 260\n\nRisk details")
     assert not publish
+
+
+def test_paged_content_uses_word_page_breaks_and_replays_saved_source(publish):
+    from docx import Document
+
+    saved = []
+    pages = ["## 服务台\n\n只读检查", "## 值班组\n\n复核结果"]
+    scope = {"save_report_source": lambda kind, source: saved.append(source)}
+    _generate("通知.docx", pages, title="通知", scope=scope)
+    (source,) = saved
+    assert isinstance(source["content"], str)
+    _generate(**source)
+    assert len(publish) == 2
+    for data in publish:
+        paragraphs = Document(BytesIO(data)).paragraphs
+        assert [p.text for p in paragraphs if p.text.strip()] == ["通知", "服务台", "只读检查", "值班组", "复核结果"]
+        assert [i for i, p in enumerate(paragraphs) if p._p.xpath('.//w:br[@w:type="page"]')] == [3]
+
+
+@pytest.mark.parametrize("pages", [[], [" ", "\n"]])
+def test_paged_content_empty_document_stays_unpublished(publish, pages):
+    with pytest.raises(ValueError, match="正文不能为空"):
+        _generate("记录.pdf", pages)
+    assert not publish
+
+
+def test_paged_content_does_not_convert_csv_rows_to_pages(publish):
+    with pytest.raises(ValueError, match="PDF"):
+        _generate("清单.csv", ["id", "12"], file_type="csv")
+    assert not publish

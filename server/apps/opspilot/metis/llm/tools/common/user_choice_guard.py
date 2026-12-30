@@ -13,6 +13,7 @@ class AskUserInput(BaseModel):
         default=None,
         description="single_select/multi_select 必填，选项必须来自真实查询结果，至少 2 项；类型很多时也要全部放入，前端会显示下拉框。其他类型必须为 None。禁止用纯文本列出选项。",
     )
+    detail: str = Field(default="", description="和问题一起交付给用户的结果。用户要先看结果再选择时，把所问的结论与必要依据写在这里，涉及计算时给出对应算式和结果。提问前的正文不会保留。仅询问用户偏好或缺少的参数时可留空。")
 
 
 class AskParameterInput(AskUserInput):

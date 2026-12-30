@@ -106,7 +106,9 @@ def _object_item(obj):
 
 
 def _instance_item(obj):
-    return pick_attrs(obj, "id", "name", "monitor_object_id", "ip", "is_active", "node_id", "cmdb_id", "cloud_region_id")
+    item = pick_attrs(obj, "id", "name", "monitor_object_id", "ip", "is_active", "node_id", "cmdb_id", "cloud_region_id")
+    item["interval_seconds"] = obj.interval
+    return item
 
 
 def _policy_item(obj):

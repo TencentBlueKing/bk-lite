@@ -6,6 +6,14 @@ from .types import RunError
 
 SEARCH = "tool_search"
 DEFAULT_SEARCH_LIMIT = 8
+_SOURCE_LABELS = {
+    "openapi_http": "平台业务接口",
+    "ops_analysis_dashboard": "运营分析看板与数据源",
+    "attachment": "附件交付",
+    "python": "工作区计算",
+    "date": "日期时间",
+    "conversation_skill_package": "会话技能包",
+}
 DISCOVERY = {
     "name": SEARCH,
     "active": True,
@@ -38,6 +46,10 @@ class ToolRegistry:
         self.load_endpoints = getattr(session, "discovery_endpoints", None) if "openapi_http" in self.catalog else None
         if self.catalog:
             discovery = DISCOVERY.copy()
+            modules = sorted({spec["module"] for spec in self.catalog.values() if spec.get("module")})
+            if modules:
+                sources = [f"{name}（{_SOURCE_LABELS[name]}）" if name in _SOURCE_LABELS else name for name in modules]
+                discovery["description"] += "可检索模块：" + "、".join(sources) + "。"
             if self.load_endpoints:
                 discovery["description"] += (
                     "按用途、参数或路径也可检索授权接口。endpoints 由 openapi_http 调用，request_schema 描述 body。"
@@ -136,6 +148,8 @@ class ToolRegistry:
 
     async def call(self, name, args, call_id):
         if not call_id or call_id in self.seen or name not in self.active or self.session.terminal is not None:
+            if self.session.terminal is None:
+                self.session.terminal_failed = True
             return {"content": "工具未授权、调用重复或本轮已结束", "stop": True, "error": True}
         self.seen.add(call_id)
         if name == SEARCH:
@@ -147,4 +161,9 @@ class ToolRegistry:
         result = await self.session.call(name, args, call_id)
         if isinstance(result, str):
             result = {"content": result}
+        if result.pop("saved", False):
+            for reader in ("grep", "read_file"):
+                if reader in self.catalog:
+                    self._touch(reader)
+            result["active"] = sorted(self.active)
         return result

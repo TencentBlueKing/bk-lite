@@ -449,7 +449,7 @@ class MonitorPolicyAdminStandaloneQuerySerializer(OpenAPIRequestSerializer):
 
 class MonitorPolicyAdminInstanceQuerySerializer(OpenAPIRequestSerializer):
     published_examples = ({"instance_id": "node-a"},)
-    instance_id = serializers.CharField(max_length=200, help_text="监控实例 ID。")
+    instance_id = serializers.CharField(max_length=200, help_text="监控实例 ID。原样传入 monitor/instances 返回的 data.items[].id，保留全部符号，勿传 name。")
 
 
 class MonitorPolicyAdminPreviewSerializer(OpenAPIRequestSerializer):

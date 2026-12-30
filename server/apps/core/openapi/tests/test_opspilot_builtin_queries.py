@@ -159,7 +159,7 @@ def test_builtin_monitor_queries_keep_each_tenant_org(client):
     observed = []
     page = {"count": 0, "items": [], "page": 1, "page_size": 20}
     snapshot = dict.fromkeys(("avg_cpu", "avg_disk", "avg_memory", "max_cpu", "max_cpu_host", "max_memory", "max_memory_host"))
-    snapshot["host_count"] = 0
+    snapshot.update(host_count=0, cpu_host_count=0, memory_host_count=0, disk_host_count=0)
 
     def scoped(data):
         def query(*args, **kwargs):

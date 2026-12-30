@@ -80,6 +80,7 @@ def test_qa_basic_llm_request_carries_protocol_and_vendor():
     assert request.protocol_type == "anthropic"
     assert request.vendor_type == "anthropic"
     assert request.model == "claude-test"
+    assert request.temperature is None
     assert request.max_output_tokens == 128
 
 

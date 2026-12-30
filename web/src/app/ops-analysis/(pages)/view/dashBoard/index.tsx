@@ -164,6 +164,8 @@ import {
 import {
   buildDashboardCanvasTargetsSection,
   buildDashboardEditStateSection,
+  buildDashboardEditStatusSection,
+  type DashboardEditAction,
 } from '@/app/ops-analysis/utils/dashboardEditContext';
 import {
   claimToolCall,
@@ -438,6 +440,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       dataVariables,
     });
 
+    const lastEditAction = useRef<DashboardEditAction | undefined>(undefined);
     const canvasTarget = getCanvasTarget('dashboard', selectedDashboard, shareMode);
     const getDashboardDraftPayload = useCallback(
       (): CanvasDraftPayload => ({
@@ -476,6 +479,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         );
 
         restoreDraftRefreshInterval(payload, setSavedRefreshInterval);
+        lastEditAction.current = { type: '恢复草稿帧' };
         setLayout(nextLayout);
         setOtherConfig(migratedDraft.other);
         setDefinitions(loadedDefinitions);
@@ -500,6 +504,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       editing: isEditMode && !renderMode && !homepageMode,
       getPayload: getDashboardDraftPayload,
       applyPayload: applyDashboardDraftPayload,
+      onFrameSaved: () => { lastEditAction.current = { type: '手动存帧' }; },
     });
 
     const widgetLayoutItems = useMemo(
@@ -684,6 +689,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setIsCreatingGroupName(false);
       setSaving(false);
       setDashboardReloadVersion(0);
+      lastEditAction.current = undefined;
       setRefreshCause('initial');
       setSavedRefreshInterval(0);
       setFilterSearchVersion(0);
@@ -1255,6 +1261,11 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
             undefined,
             changedAppliedIds(current.layout, grantedSynced),
           );
+          lastEditAction.current = {
+            type: '应用到编辑画布',
+            toolCallId: result.toolCallId,
+            skipped: skips.length,
+          };
           if (!partial) message.success(t('dashboard.aiApplySuccess'));
           void syncDashboardCanvasResources(grantedSynced).then((canvasDataSources) => {
             if (canvasDataSources == null) return;
@@ -1299,6 +1310,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       return {
         app: 'ops-analysis',
         sections: [
+          ...(!shareMode && dashboardId && !loading
+            ? [buildDashboardEditStatusSection(dashboardId, hasUnsavedChanges(), lastEditAction.current)]
+            : []),
           buildDashboardCanvasTargetsSection(layout, mode, dashboardId, canvasWrites.read(dashboardId), canvasIdentity.snapshot()),
           buildDashboardEditStateSection({
             dashboardId: selectedDashboard?.data_id,
@@ -1318,6 +1332,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       homepageMode,
       playbackMode,
       renderMode,
+      loading,
       layout,
       definitions,
       filterValues,
@@ -1523,6 +1538,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           view_sets: serializeDashboardGridStackLayout(layout),
         };
         await saveDashboard(selectedDashboard.data_id, saveData);
+        lastEditAction.current = { type: '正式保存' };
         const previousDefinitions = originalDefinitions;
         const nextDraft = applyChangedDefaultsIfStillOnPrevious(
           previousDefinitions,
@@ -1608,6 +1624,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         ),
       );
 
+      lastEditAction.current = { type: '取消编辑' };
       setLayout([...originalLayout]);
       setOtherConfig({ ...originalOtherConfig });
       setDefinitions([...originalDefinitions]);
@@ -1655,6 +1672,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setUndoStack(moved.undo);
       setRedoStack(moved.redo);
       restoreHistoryEntry(moved.entry);
+      lastEditAction.current = { type: '撤销一步' };
       message.success(t('dashboard.undoAiApplySuccess'));
     }, [undoStack, redoStack, restoreHistoryEntry, t]);
 
@@ -1664,6 +1682,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       setUndoStack(moved.undo);
       setRedoStack(moved.redo);
       restoreHistoryEntry(moved.entry);
+      lastEditAction.current = { type: '重做一步' };
       message.success(t('dashboard.redoSuccess'));
     }, [undoStack, redoStack, restoreHistoryEntry, t]);
 

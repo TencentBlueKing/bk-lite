@@ -50,6 +50,7 @@ interface UseCanvasDraftOptions extends CanvasTarget {
   editing: boolean;
   getPayload: () => CanvasDraftPayload;
   applyPayload: (payload: CanvasDraftPayload) => void;
+  onFrameSaved?: () => void;
 }
 
 export const useCanvasDraft = ({
@@ -60,6 +61,7 @@ export const useCanvasDraft = ({
   editing,
   getPayload,
   applyPayload,
+  onFrameSaved,
 }: UseCanvasDraftOptions) => {
   const resourceId = toCanvasDraftResourceId(canvasId);
   const enabled = Boolean(editing && !shareMode && resourceId && !isBuiltIn);
@@ -106,6 +108,7 @@ export const useCanvasDraft = ({
     setSavingFrame(true);
     try {
       await apiRef.current.saveCheckpoint(resourceType, resourceId, payload);
+      onFrameSaved?.();
       await refreshHistory();
       message.success(t('opsAnalysis.canvasDraft.saveFrameSuccess'));
     } catch (error) {
@@ -118,7 +121,7 @@ export const useCanvasDraft = ({
     } finally {
       setSavingFrame(false);
     }
-  }, [refreshHistory, resourceId, resourceType, savingFrame, t]);
+  }, [onFrameSaved, refreshHistory, resourceId, resourceType, savingFrame, t]);
 
   const restoreFrame = useCallback(
     async (checkpointId: number) => {

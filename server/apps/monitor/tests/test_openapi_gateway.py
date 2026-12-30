@@ -200,11 +200,37 @@ def test_objects_forged_team_is_rejected(tenants):
     assert response.json()["code"] == "SCHEMA_INVALID"
 
 
+def test_catalog_order_matches_gateway_even_when_names_and_ids_disagree(tenants):
+    prefix = uuid.uuid4().hex[:8]
+    for suffix, rank in (("a", 8), ("c", 2), ("b", 2)):
+        MonitorObject.objects.create(name=prefix + suffix, display_name=suffix, order=rank, is_visible=True)
+    response = APIClient().get(OBJECTS_URL, {"keyword": prefix}, **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    assert [row["display_name"] for row in response.json()["data"]["items"]] == ["c", "b", "a"]
+
+    catalog = APIClient().get("/openapi/v1/system-mgmt/openapi-catalog", **_auth(tenants.a.token))
+    summaries = {row["path"]: row["summary"] for row in catalog.json()["data"]["endpoints"] if row["method"] == "GET"}
+    assert "order" in summaries["monitor/objects"] and "id" in summaries["monitor/objects"] and "升序" in summaries["monitor/objects"]
+    assert "sort_order" in summaries["monitor/metrics"] and "采样" in summaries["monitor/metrics"]
+    assert "only_with_data" in summaries["monitor/instances/metrics"] and "count" in summaries["monitor/instances/metrics"]
+
+
+def test_builtin_catalog_describes_sampling_interval_and_instance_policy_id(tenants):
+    response = APIClient().get("/openapi/v1/system-mgmt/openapi-catalog", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    endpoints = {row["path"]: row for row in response.json()["data"]["endpoints"] if row["method"] == "GET"}
+    summary = endpoints["monitor/instances"]["summary"]
+    assert "interval_seconds" in summary and "采集周期" in summary and "秒" in summary
+    policy = endpoints["monitor/policy-admin/instance-policy"]
+    description = policy["request_schema"]["properties"]["instance_id"]["description"]
+    assert "monitor/instances" in description and "items[].id" in description and "name" in description
+
+
 def test_api_tenant_can_list_own_instances(tenants):
     obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
-    own = MonitorInstance.objects.create(id=f"inst-a-{uuid.uuid4().hex[:6]}", name="own", monitor_object=obj)
+    own = MonitorInstance.objects.create(id=f"inst-a-{uuid.uuid4().hex[:6]}", name="own", monitor_object=obj, interval=47)
     MonitorInstanceOrganization.objects.create(monitor_instance=own, organization=tenants.a.team.id)
-    other = MonitorInstance.objects.create(id=f"inst-b-{uuid.uuid4().hex[:6]}", name="other", monitor_object=obj)
+    other = MonitorInstance.objects.create(id=f"inst-b-{uuid.uuid4().hex[:6]}", name="other", monitor_object=obj, interval=120)
     MonitorInstanceOrganization.objects.create(monitor_instance=other, organization=tenants.b.team.id)
     unassigned = MonitorInstance.objects.create(id=f"inst-u-{uuid.uuid4().hex[:6]}", name="none", monitor_object=obj)
     deleted = MonitorInstance.objects.create(
@@ -223,6 +249,13 @@ def test_api_tenant_can_list_own_instances(tenants):
     assert other.id not in ids
     assert unassigned.id not in ids
     assert deleted.id not in ids
+    assert next(item for item in response.json()["data"]["items"] if item["id"] == own.id)["interval_seconds"] == 47
+
+    response_b = APIClient().get(INSTANCES_URL, {"monitor_object_id": obj.id}, **_auth(tenants.b.token))
+    assert response_b.status_code == 200, response_b.json()
+    data_b = response_b.json()["data"]
+    assert data_b["count"] == 1
+    assert [(item["id"], item["interval_seconds"]) for item in data_b["items"]] == [(other.id, 120)]
 
 
 def test_api_tenant_cannot_list_other_org_instances(tenants):
@@ -1540,4 +1573,41 @@ def test_gateway_host_summaries_ignore_foreign_series(tenants, query_worlds, mon
         params = {**window, "instance_ids": ",".join(item.instance.id for item in query_worlds)}
         snapshot = APIClient().get("/openapi/v1/monitor/hosts/snapshot", params, **_auth(tenant.token))
         assert snapshot.status_code == 200, snapshot.json()
-        assert snapshot.json()["data"]["data"]["host_count"] == 1
+        data = snapshot.json()["data"]["data"]
+        assert data["host_count"] == 1
+        assert data["cpu_host_count"] == data["memory_host_count"] == data["disk_host_count"] == 1
+
+
+def test_range_array_encoding_keeps_opaque_instance_ids_scoped(tenants, monkeypatch):
+    from apps.opspilot.metis.llm.tools.openapi_http import _query
+
+    obj = _object("range-array")
+    metric = _metric(obj)
+    ids = ["('alpha',)", "北区,west + /"]
+    for tenant, pk in zip((tenants.a, tenants.b), ids):
+        instance = MonitorInstance.objects.create(id=pk, name=pk, monitor_object=obj)
+        MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenant.team.id)
+
+    monkeypatch.setattr(Metrics, "get_metrics_range", lambda *a, **kw: {"status": "success", "data": {"result": []}})
+    query = {"metric_id": metric.id, "start": "2026-02-05T01:00:00Z", "end": "2026-02-05T01:05:00Z"}
+    client = APIClient()
+    for tenant, own in zip((tenants.a, tenants.b), ids):
+        for requested in ([own], ids, [own] * 5):
+            response = client.get(RANGE_URL + "?" + _query({**query, "instance_ids": requested}), **_auth(tenant.token))
+            assert response.status_code == 200, response.json()
+            items = response.json()["data"]["items"]
+            assert [r["instance_id"] for r in items] == requested
+            assert [r["result"] for r in items] == [pk == own for pk in requested]
+
+    assert _query({"instance_ids": ["a", "b"]}) == "instance_ids=a%2Cb"
+    collision = _query({**query, "instance_ids": ids, "instance_ids[]": ["third"]})
+    response = client.get(RANGE_URL + "?" + collision, **_auth(tenants.a.token))
+    assert response.status_code == 400, response.json()
+    for bad in [
+        {"instance_ids[]": ids, "instance_ids": "a"},
+        {"instance_ids[]": ids * 3},
+        {"instance_ids[]": ids, "team[]": [tenants.b.team.id]},
+        {"instance_id[]": ids},
+    ]:
+        response = client.get(RANGE_URL, {**query, **bad}, **_auth(tenants.a.token))
+        assert response.status_code == 400, response.json()

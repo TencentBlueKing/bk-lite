@@ -11,6 +11,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import StreamingHttpResponse
+from django.test import Client
 from django.utils import timezone
 from django.utils.datastructures import MultiValueDict
 from rest_framework.test import APIRequestFactory, force_authenticate
@@ -401,6 +402,55 @@ def test_serialize_includes_attachments_and_empty_for_old_messages(local_storage
     assert rows[0]["attachments"] == []
     assert rows[1]["attachments"] == [{"id": attachment.id, "name": "notes.txt", "mime": "text/plain", "size": 3, "status": "ready"}]
     assert bare.content == "plain"
+
+
+@pytest.mark.parametrize("source", ["web", "embedded"])
+def test_attachment_routes_authenticate_each_request(local_storage, monkeypatch, settings, source):
+    from apps.system_mgmt.models import User as SystemUser
+
+    # 项目测试默认移除了这两层中间件，直接给视图传 request.user 会漏掉网页认证回归。
+    settings.MIDDLEWARE = (
+        "django.contrib.sessions.middleware.SessionMiddleware",
+        "django.contrib.auth.middleware.AuthenticationMiddleware",
+        "apps.core.middlewares.api_middleware.APISecretMiddleware",
+        "apps.core.middlewares.auth_middleware.AuthMiddleware",
+    )
+    owner = _user("attachment-owner")
+    if source == "web":
+        users = {"web-token": owner, "other-token": _user("other-uploader")}
+        monkeypatch.setattr("apps.core.backends.AuthBackend.authenticate", lambda self, request, token=None, **kwargs: users.get(token))
+        headers = {"HTTP_AUTHORIZATION": "Bearer web-token"}
+    else:
+        SystemUser.objects.create(username=owner.username, domain=owner.domain, group_list=[1], email="owner@example.com")
+        secret = UserAPISecret.generate_api_secret()
+        UserAPISecret.objects.create(username=owner.username, domain=owner.domain, team=1, api_secret=UserAPISecret.hash_api_secret(secret))
+        headers = {"HTTP_API_AUTHORIZATION": secret}
+
+    def client():
+        request_client = Client(**headers)
+        if source == "web":
+            request_client.cookies["current_team"] = "1"
+        return request_client
+
+    url = "/api/v1/opspilot/skill_channel/chat_attachment/"
+    response = client().post(url + "upload/", {"file": SimpleUploadedFile("notes.txt", b"alpha")})
+    assert response.status_code == 200, response.content
+    attachment_id = response.json()["data"]["id"]
+    assert ChatAttachment.objects.get(id=attachment_id).team_id == "1"
+    path = f"{url}{attachment_id}/"
+    assert client().get(path).json()["data"]["status"] == "ready"
+    assert b"".join(client().get(path + "download/").streaming_content) == b"alpha"
+    if source == "web":
+        other_team = client()
+        other_team.cookies["current_team"] = "2"
+        assert other_team.get(path).status_code == 403
+        assert other_team.get(path + "download/").status_code == 403
+        other_user = client()
+        assert other_user.get(path, HTTP_AUTHORIZATION="Bearer other-token").status_code == 403
+        assert other_user.get(path + "download/", HTTP_AUTHORIZATION="Bearer other-token").status_code == 403
+        assert Client(HTTP_AUTHORIZATION="Bearer invalid").get(path).status_code == 401
+    else:
+        assert Client(HTTP_API_AUTHORIZATION="invalid").get(path).status_code == 403
 
 
 def test_login_and_api_secret_can_upload_and_download(local_storage, monkeypatch):

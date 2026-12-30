@@ -44,6 +44,7 @@ from apps.opspilot.services.conversation_skill_package import AUTHORING_EXTRA_KE
 from apps.opspilot.services.history_service import HistoryService
 from apps.opspilot.services.job_output_text import model_visible_text
 from apps.opspilot.services.ppt_master_runtime import remove_conversation_workspace
+from apps.opspilot.services.previous_query import PreviousQueries, query_scope
 from apps.opspilot.services.skill_channel_aibot import append_short_connection_file_links
 from apps.opspilot.services.skill_channel_service import channel_allows_team, resolve_ops_pilot_guest_id
 from apps.opspilot.services.skill_channel_tool_organization import (
@@ -91,9 +92,8 @@ PAGE_CONTEXT_GUIDE = (
     "快照只说明当前屏幕上的筛选项、对象和可见行，不是工具查询结果，也不能代替全量数据。"
     "问题需要指标、趋势、告警、日志或全部对象时，仍须调用对应工具，禁止因已有快照就跳过工具。"
     "快照里的时间范围和 KPI 只用于对齐用户正在看的图表；数值结论以工具结果为准。"
-    "禁止沿用对话历史里过期的时间窗描述。"
-    "若缺少查询对象、对象类型、时间范围或要看的指标/告警类型，必须调用 request_user_choice 让用户选择，"
-    "禁止编造 uvx、CLI 或其它替代排查方案。"
+    "追问可接续前文对象和筛选条件，以本轮要求和相关页面的当前选择为准。"
+    "仍有影响查询的歧义时可用 request_user_choice 澄清。"
 )
 PAGE_CONTEXT_FOCUSED_GUIDE = (
     "本轮用户问题是「{question}」，已定位到图表{names}。"
@@ -1217,7 +1217,9 @@ def _generated_attachment_note(events: list) -> str:
     return "已生成文件：" + "、".join(filenames) if filenames else ""
 
 
-def visible_assistant_text(content: str, *, instructions: list[str] | None = None) -> str:
+def visible_assistant_text(
+    content: str, *, instructions: list[str] | None = None, previous: PreviousQueries | None = None, message: SkillConversationMessage | None = None
+) -> str:
     """给模型的上下文只用可见正文，丢掉计划/工具等 AG-UI 事件。成功生成的文件名保留。"""
     content = model_visible_text(content)
     if not content:
@@ -1225,6 +1227,8 @@ def visible_assistant_text(content: str, *, instructions: list[str] | None = Non
     events = _history_events(content.strip())
     if not events or not isinstance(events[0], dict) or not events[0].get("type"):
         return content
+    if previous is not None and message is not None:
+        previous.collect(events, message)
     parts = []
     inline_activity = False
     message_id = None
@@ -1273,6 +1277,7 @@ def _history_from_conversation(
     document_budget: int | None = None,
     per_file_cap: int | None = None,
     organization_id: int | None = None,
+    previous: PreviousQueries | None = None,
 ) -> list[dict]:
     """从落库会话取出上下文，转成 chat_service 使用的 {event, message}。
 
@@ -1300,7 +1305,7 @@ def _history_from_conversation(
         content = msg.content
         if msg.role == SkillConversationMessage.ROLE_ASSISTANT:
             instructions = []
-            content = visible_assistant_text(content, instructions=instructions)
+            content = visible_assistant_text(content, instructions=instructions, previous=previous if msg is items[-1] else None, message=msg)
             raw.extend({"role": "user", "content": text} for text in instructions)
         suffix = suffixes.get(msg.id)
         if suffix:
@@ -1598,9 +1603,11 @@ def stream_skill_channel_chat(
         per_file_cap=token_budget,
         include_images=include_images,
     )
+    previous = PreviousQueries() if getattr(skill, "enable_conversation_history", False) else None
     params["chat_history"] = _history_from_conversation(
         conversation,
         skill.conversation_window_size or 10,
+        previous=previous,
         document_budget=remaining_budget,
         per_file_cap=token_budget,
         organization_id=organization_id,
@@ -1617,6 +1624,7 @@ def stream_skill_channel_chat(
         team_id=str(get_current_team(request, "0")),
         conversation=conversation,
         attachments=attachments,
+        document_turn=(persist_text, injected_message),
     )
     focused_titles = _focused_titles_from_page_context(persist_text, page_context)
     params["chat_history"] = _history_for_focused_charts(params["chat_history"], focused_titles)
@@ -1660,6 +1668,9 @@ def stream_skill_channel_chat(
         except CallerIdentityError as e:
             return create_error_stream_response(str(e))
     params[CALLER_IDENTITY_CONFIG_KEY] = caller
+    scope = query_scope(conversation.id, channel.id, caller) if previous is not None else None
+    if previous and previous.items and previous.scope == scope:
+        params["previous_queries"] = previous
     # 延迟导入：作业工具会回写会话消息，顶层互引会成环。
     from apps.opspilot.services.job_tool_service import distribute_owner_key, owned_distribute_ids
 
@@ -1691,6 +1702,7 @@ def stream_skill_channel_chat(
         organization_id=organization_id,
         include_message_receipt=include_message_receipt,
         user_message_id=user_row.pk if execution_id else None,
+        receipt_scope=scope,
         execution_id=execution_id,
     )
 
@@ -1712,6 +1724,7 @@ def _wrap_stream_persist_assistant(
     organization_id: int | None = None,
     include_message_receipt: bool = False,
     user_message_id: int | None = None,
+    receipt_scope: str | None = None,
     execution_id: str | None = None,
 ) -> StreamingHttpResponse:
     """包装 SSE：落库 AG-UI 事件数组（或 OpenAI 正文）。失败不影响流式输出。"""
@@ -1741,6 +1754,10 @@ def _wrap_stream_persist_assistant(
                 terminal_frames.clear()
                 yield piece
         finally:
+            if receipt_scope:
+                for event in events:
+                    if event.get("type") == "RUN_FINISHED":
+                        event["query_scope"] = receipt_scope
             content = assemble_assistant_persist_content(events)
             if content:
                 try:

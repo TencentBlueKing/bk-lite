@@ -541,6 +541,13 @@ def test_all_log_gateway_contracts_publish_descriptions_and_examples():
             Draft7Validator(schema).validate(schema["examples"][0])
 
 
+def test_log_search_catalog_explains_order_and_per_event_truncation():
+    from apps.core.openapi.registry import default_registry
+
+    summary = default_registry.find("log", SEARCH_URL.removeprefix("/openapi/v1/log/"), "GET").summary
+    assert "时间降序" in summary and "truncated" in summary
+
+
 def test_log_cursor_expires_and_never_promises_a_page_over_budget(tenants, monkeypatch):
     from apps.log import openapi_service
 

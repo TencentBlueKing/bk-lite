@@ -216,6 +216,7 @@ async def test_report_timeout_keeps_analysis_failed_copy(monkeypatch):
 
     class FakeSession:
         terminal = None
+        terminal_failed = False
         analysis_prefix = ""
         target_operation = False
         expects_file = True

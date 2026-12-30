@@ -9,6 +9,7 @@ from apps.core.utils.web_utils import json_failure, json_success
 from apps.opspilot.memory.identity import resolve_owner_identity
 from apps.opspilot.memory.visibility import get_visible_memories_qs
 from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+from apps.opspilot.metis.llm.common.internal_output import completed_text
 from apps.opspilot.metis.llm.common.llm_client_factory import LLMClientFactory
 from apps.opspilot.metis.llm.common.vendor_tls import vendor_skips_ssl_verify
 from apps.opspilot.models import LLMModel
@@ -118,7 +119,6 @@ class MemorySpaceViewSet(AuthViewSet):
                 model=llm_model.model_name,
                 protocol_type=llm_model.protocol_type,
                 vendor_type=llm_model.vendor.vendor_type if llm_model.vendor_id else "",
-                temperature=0.3,
             )
             client = LLMClientFactory.create_client(llm_request, disable_stream=True)
             # write_rule 转义后作为数据段，防止用户可控内容闭合标签逃逸
@@ -128,7 +128,9 @@ class MemorySpaceViewSet(AuthViewSet):
                 HumanMessage(content=input_text),
             ]
             response = client.invoke(messages)
-            result_text = response.content if hasattr(response, "content") else str(response)
+            result_text = completed_text(response).strip()
+            if not result_text:
+                raise ValueError("模型未返回有效的记忆正文")
             return json_success({"result": result_text})
         except Exception as e:
             logger.exception("记忆写入测试失败")

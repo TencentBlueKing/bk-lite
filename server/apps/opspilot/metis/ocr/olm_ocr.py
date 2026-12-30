@@ -6,6 +6,7 @@ from PIL import Image
 
 from apps.core.logger import opspilot_logger as logger
 from apps.core.utils.ssrf_validator import SSRFValidator
+from apps.opspilot.metis.llm.common.internal_output import require_complete
 from apps.opspilot.metis.llm.common.vendor_tls import sdk_http_options
 
 
@@ -139,17 +140,15 @@ class OlmOcr:
         Returns:
             OCR识别结果文本
         """
-        try:
-            # 使用 OpenAI SDK 发送请求
-            response = self.client.chat.completions.create(
-                model=self.model,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": """总结这张图片信息密度最高的摘要，并原样输出图片中的所有文字内容，要求符合以下条件：
+        response = self.client.chat.completions.create(
+            model=self.model,
+            messages=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": """总结这张图片信息密度最高的摘要，并原样输出图片中的所有文字内容，要求符合以下条件：
 
 第一部分 - 精准命中 RAG 系统检索需求的摘要：
 输出内容应具备高度概括性，适合被知识检索系统高效匹配。
@@ -184,21 +183,18 @@ class OlmOcr:
 
 确保严格遵守以上要求，直接返回识别结果，不需要额外说明。
 """,
-                            },
-                            {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}},
-                        ],
-                    }
-                ],
-                temperature=0.01,
-            )
+                        },
+                        {"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{base64_image}"}},
+                    ],
+                }
+            ],
+        )
 
-            # 提取文本内容
-            if response.choices and len(response.choices) > 0:
-                content = response.choices[0].message.content
-                return content
-            else:
-                return "无法识别文本"
-
-        except Exception as e:
-            logger.error(f"请求失败: {type(e).__name__}: {str(e)}", exc_info=True)
-            return f"请求失败: {str(e)}"
+        if not response.choices:
+            raise ValueError("missing OCR response")
+        choice = response.choices[0]
+        require_complete(getattr(choice, "finish_reason", None))
+        content = choice.message.content
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("empty OCR result")
+        return content

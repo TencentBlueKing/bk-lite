@@ -15,6 +15,7 @@ from apps.monitor.services.host_dashboard import (
     build_host_health_snapshot,
     build_host_instance_rows,
     build_host_resource_snapshot,
+    build_windowed_host_averages,
     fold_host_range_series,
     looks_like_cmdb_instance_locator,
     resolve_instance_storage_ids,
@@ -30,8 +31,8 @@ TS = 1755669600.0
 
 
 def test_average_host_series_means_points_then_hosts():
-    assert average_host_series({"a": [[1, 10], [2, 30]], "b": [[1, 40]]}) == 30.0
-    assert average_host_series({"a": []}) is None
+    assert average_host_series({"a": [[1, 10], [2, 30]], "b": [[1, 40]]}) == (30.0, 2)
+    assert average_host_series({"a": []}) == (None, 0)
 
 
 def test_range_metric_type_rejects_unknown():
@@ -277,6 +278,9 @@ def test_snapshot_has_no_health_fields_and_computes_avg_max():
         host_count=2,
     )
     assert snapshot["host_count"] == 2
+    assert snapshot["cpu_host_count"] == 2
+    assert snapshot["memory_host_count"] == 2
+    assert snapshot["disk_host_count"] == 1
     assert snapshot["avg_cpu"] == 60.0
     assert snapshot["max_cpu"] == 80.0
     assert snapshot["max_cpu_host"] == "web-2 (10.0.0.2)"
@@ -305,3 +309,13 @@ def test_host_health_counts_reporting_alerts_and_no_data():
 
 def test_empty_health_snapshot_has_zero_counts():
     assert build_host_health_snapshot(selected_ids=[], reporting_ids=["h1"], alerting_ids=["h1"]) == EMPTY_HEALTH_SNAPSHOT
+
+
+def test_window_snapshot_reports_per_metric_denominators(monkeypatch):
+    samples = {"cpu": {"a": [[1, 0], [2, 8]], "b": [[1, 10]]}, "disk": {"a": [[1, 20]], "b": []}, "memory": {}}
+    monkeypatch.setattr(HostMetricRangeService, "run", lambda self, metric_type, **kwargs: samples[metric_type])
+    snapshot = build_windowed_host_averages(vm_api=None, instances=[SimpleNamespace(id=k) for k in "abc"], time_range=[1, 2])
+    assert snapshot["host_count"] == 3
+    assert (snapshot["avg_cpu"], snapshot["cpu_host_count"]) == (7.0, 2)
+    assert (snapshot["avg_disk"], snapshot["disk_host_count"]) == (20.0, 1)
+    assert (snapshot["avg_memory"], snapshot["memory_host_count"]) == (None, 0)

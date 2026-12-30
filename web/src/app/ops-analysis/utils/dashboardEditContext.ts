@@ -8,6 +8,21 @@ import type {
   UnifiedFilterDefinition,
 } from '@/app/ops-analysis/types/dashBoard';
 
+export type DashboardEditAction =
+  | { type: '应用到编辑画布'; toolCallId: string; skipped: number }
+  | { type: '正式保存' | '取消编辑' | '手动存帧' | '恢复草稿帧' | '撤销一步' | '重做一步' };
+
+export const buildDashboardEditStatusSection = (
+  dashboardId: string | number,
+  hasUnsavedChanges: boolean,
+  lastAction?: DashboardEditAction,
+): AiContextSection => ({
+  id: 'dashboard-edit-status',
+  label: '仪表盘布局与配置的未保存差异及最近操作（存帧只保留草稿）',
+  priority: 120,
+  content: JSON.stringify({ dashboardId, hasUnsavedChanges, lastAction }),
+});
+
 const TOO_LARGE = '仪表盘编辑配置过长，本轮无法安全搭盘。请先减少组件后再描述调整。';
 const DISPLAY_RESERVE = 2000;
 

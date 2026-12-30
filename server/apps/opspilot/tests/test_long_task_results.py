@@ -53,5 +53,5 @@ async def test_a_markdown_receipt_cannot_complete_an_explicit_word_request():
     msg = ToolMessage(name="generate_attachment_file", tool_call_id="first", content=json.dumps(wrong))
     result = await session._record_result(msg.name, {"filename": "报告.docx"}, "first", msg)
     assert "artifact" not in result and result["error"] and "fake" not in result["content"]
-    assert not session.published_file
+    assert not session.published_files
     assert "可直接下载" not in session.finalize_answer("报告.docx 可直接下载")

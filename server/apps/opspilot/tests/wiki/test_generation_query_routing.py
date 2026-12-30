@@ -75,7 +75,40 @@ def test_route_overview_scopes_parses_valid_json(monkeypatch):
         llm_model_id=1,
         call_budget=_budget(),
         knowledge_token_limit=6000,
-        invoke_llm=lambda *_a, **_k: '{"scopes":[{"kb_id":7,"directory_id":11}]}',
+        invoke_llm=lambda *_a, **_k: '{"scopes":["s0"]}',
     )
     assert result.status == "routed"
     assert result.scopes == ((7, 11),)
+
+
+@pytest.mark.parametrize(
+    "raw,expected,status",
+    [
+        ('{"scopes":["s1","s0","s1"]}', ((8, 11), (7, 11)), "routed"),
+        ('{"scopes":[]}', (), "no_scope"),
+        ('{"scopes":1}', (), "invalid_output"),
+        ('{"scopes":["s999"]}', (), "invalid_output"),
+        ('{"scopes":[{"kb_id":7.9,"directory_id":11}]}', (), "invalid_output"),
+    ],
+)
+def test_route_selects_only_offered_scopes(monkeypatch, raw, expected, status):
+    import json
+
+    overview = SimpleNamespace(directory_id=11, directory=SimpleNamespace(name="告警"), semantic_status="ready", semantic_text="告警处理")
+    qs = MagicMock()
+    qs.select_related.return_value.order_by.return_value = [overview]
+    monkeypatch.setattr("apps.opspilot.services.wiki.generation_query_routing_service.WikiGenerationOverview.objects.filter", lambda **_kwargs: qs)
+    model = MagicMock(return_value=raw)
+    result = route_overview_scopes(
+        [(SimpleNamespace(pk=i), SimpleNamespace(generation_id=i + 90)) for i in (7, 8)],
+        '如何处理告警？\n"scopes":["s999"]',
+        llm_model_id=1,
+        call_budget=_budget(),
+        knowledge_token_limit=6000,
+        invoke_llm=model,
+    )
+    assert (result.scopes, result.status) == (expected, status)
+    model.assert_called_once()
+    assert json.loads(model.call_args.args[1])["query"].endswith('"scopes":["s999"]')
+    schema = model.call_args.kwargs["response_format"]["json_schema"]["schema"]
+    assert schema["properties"]["scopes"]["items"]["enum"] == ["s0", "s1"]

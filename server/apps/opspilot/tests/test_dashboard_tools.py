@@ -76,7 +76,7 @@ def test_dashboard_tool_does_not_assemble_or_backfill():
 
 def test_prepare_and_search_hints_match_the_editor_contract():
     from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import (
-        _PROPOSAL_APPLIED_HINT,
+        _PROPOSAL_VALIDATED_HINT,
         _SEARCH_HINT,
         prepare_dashboard_proposal,
         search_data_sources,
@@ -145,7 +145,7 @@ def test_prepare_and_search_hints_match_the_editor_contract():
     assert "不要用选项第一项" in text
     assert "对不上才用第一项" not in text
     assert "不要新编编号" in text
-    assert "fromUtterance" in _PROPOSAL_APPLIED_HINT
+    assert "fromUtterance" in _PROPOSAL_VALIDATED_HINT
 
 
 def test_search_uses_explicit_requirements_and_operation_analysis_rpc(monkeypatch):
@@ -303,12 +303,13 @@ def test_prepare_does_not_stamp_identity_without_request_turn(monkeypatch):
 
 class _JudgeRequest:
     model = "judge"
+    temperature = 0.8
     extra_config = {"response_format": {"type": "json_object"}, "dashboard_canvas": {"dashboardId": 426, "mode": "edit", "widgets": []}}
 
     def model_copy(self, update=None):
         copied = _JudgeRequest()
         copied.extra_config = dict((update or {}).get("extra_config") or {})
-        copied.temperature = (update or {}).get("temperature")
+        copied.temperature = (update or {}).get("temperature", self.temperature)
         return copied
 
 
@@ -346,14 +347,17 @@ def test_instruction_gap_is_not_applied(monkeypatch):
         return {"ok": True, "proposal": proposal}
 
     def fake_judge(request, prompt):
-        assert request.temperature == 0
-        assert "response_format" not in request.extra_config
-        assert "主数值用新建工单数" not in prompt
+        assert request.temperature is None
+        assert request.extra_config["response_format"] == {"type": "json_object"}
+        assert [item["role"] for item in prompt] == ["system", "user"]
+        assert "主数值用新建工单数" not in prompt[1]["content"]
         return '{"covered": false, "missing": [' '{"quote": "折线和柱状叠在一起", "expected": "服务台处理"}, ' '"高度用 8", "模型自己编的要求"], "ask_user": false}'
 
     monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", fake_run)
     monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._invoke_coverage", fake_judge)
-    result = prepare_dashboard_proposal.func(proposal, "current", _instruction_config())
+    config = _instruction_config()
+    result = prepare_dashboard_proposal.func(proposal, "current", config)
+    assert config["configurable"]["graph_request"].temperature == 0.8
 
     assert result["data"]["ok"] is True
     assert result["data"]["pageAction"]["name"] == "dashboard_config_apply"
@@ -753,7 +757,7 @@ def test_later_nats_selection_does_not_recheck_the_finished_postgres_sentence(mo
     with _open_dashboard_task(config, _NATS_LINE_SENTENCE):
         result = prepare_dashboard_proposal.func(proposal, "current", config)
 
-    spoken = seen["prompt"].split("用户原话：", 1)[1].split("方案：", 1)[0]
+    spoken = json.loads(seen["prompt"][1]["content"])["用户原话"]
     assert "加一个折线图" in spoken
     assert "alert/get_alert_level_trend" in spoken
     assert "PostgreSQL" not in spoken
@@ -906,8 +910,8 @@ def test_choice_reply_is_checked_against_the_original_dashboard_sentence(monkeyp
         return {"ok": True, "proposal": proposal}
 
     def fake_judge(judge_request, prompt):
-        assert "放在图表分组里" in prompt
-        assert "用户原话：\n1\n" not in prompt
+        assert "放在图表分组里" in json.loads(prompt[1]["content"])["用户原话"]
+        assert json.loads(prompt[1]["content"])["用户原话"] != "1"
         return (
             '{"covered": false, "missing": ['
             '{"quote": "折线图和柱状图叠加", "expected": "柱状"}, '
@@ -944,8 +948,8 @@ def test_delete_group_is_checked_against_that_sentence(monkeypatch):
         return {"ok": True, "proposal": proposal}
 
     def fake_judge(judge_request, prompt):
-        assert "新建一个告警折线图，删掉分组，但是保留现在的图表" in prompt
-        assert "放在图表分组里" not in prompt
+        assert "新建一个告警折线图，删掉分组，但是保留现在的图表" in json.loads(prompt[1]["content"])["用户原话"]
+        assert "放在图表分组里" not in json.loads(prompt[1]["content"])["用户原话"]
         return '{"covered": true}'
 
     monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", fake_run)
@@ -1103,7 +1107,7 @@ def test_invalid_options_source_skip_does_not_say_the_widget_was_left_out(monkey
     result = prepare_dashboard_proposal.func(proposal, "current", _build_config())
     hint = result["_next_step_hint"]
     assert "optionsSource 已去掉" in hint
-    assert "其它 inputConfig 仍保留" in hint
+    assert "其它 inputConfig 保留在方案中" in hint
     assert "没有放进将要应用的方案" not in hint
     assert result["data"]["pageAction"]["value"]["skips"][0]["reason"] == "options-source-invalid"
 
@@ -2056,8 +2060,8 @@ def test_search_publishes_required_on_every_param(monkeypatch):
 
 def test_dashboard_tool_descriptions_obey_desc_rules_and_do_not_pick_the_first_option():
     from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import (
-        _PROPOSAL_APPLIED_HINT,
         _PROPOSAL_PENDING_HINT,
+        _PROPOSAL_VALIDATED_HINT,
         prepare_dashboard_proposal,
         search_data_sources,
     )
@@ -2072,8 +2076,8 @@ def test_dashboard_tool_descriptions_obey_desc_rules_and_do_not_pick_the_first_o
     assert "多选把对上的那些都用上" in prepare_dashboard_proposal.description
     assert "这两种 fromUtterance 为 true" in prepare_dashboard_proposal.description
     assert "对不上或对上多个时" not in prepare_dashboard_proposal.description
-    assert "用了该参数选项的第一项" not in _PROPOSAL_APPLIED_HINT
-    assert "声明默认" in _PROPOSAL_APPLIED_HINT
+    assert "用了该参数选项的第一项" not in _PROPOSAL_VALIDATED_HINT
+    assert "声明默认" in _PROPOSAL_VALIDATED_HINT
     assert "向用户询问" in _PROPOSAL_PENDING_HINT
     assert "不要用选项第一项" in _PROPOSAL_PENDING_HINT
     ask_rules = (
@@ -2571,6 +2575,114 @@ def test_origin_and_search_descriptions_keep_the_add_gate_and_vague_scene_apart(
     assert "模糊" in search_data_sources.description
     assert "不要调用 resolve_dashboard_data_origin" in search_data_sources.description
     assert "resolve_dashboard_data_origin" in search_data_sources.description
+
+
+def test_search_exposes_text_and_purpose_to_the_model():
+    from langchain_core.utils.function_calling import convert_to_openai_tool
+
+    from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import search_data_sources
+
+    schema = convert_to_openai_tool(search_data_sources)["function"]["parameters"]
+    request = schema["properties"]["requirements"]["items"]
+    assert request["required"] == ["text"]
+    assert request["properties"]["text"]["type"] == "string"
+    assert "visualization" in request["properties"]["purpose"]["enum"]
+    assert "parameter_options" in request["properties"]["purpose"]["enum"]
+
+
+def test_search_uses_misplaced_query_without_losing_legacy_fields(monkeypatch):
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    calls = []
+
+    def search(method, **kwargs):
+        calls.append(kwargs["requirements"])
+        return {"candidates": [{"id": 42, "name": "库存覆盖率"}]}
+
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", search)
+    items = [{"purpose": "仓库周转率", "chartType": "line"}, {"keyword": "原料", "purpose": "parameter_options"}, {"domain": ["库存"]}]
+    result = tools.search_data_sources.invoke({"requirements": items}, config=_config())
+    assert result["success"] is True
+    assert calls == [[{"text": "仓库周转率", "chartType": "line"}, items[1], items[2]]]
+    assert items[0] == {"purpose": "仓库周转率", "chartType": "line"}
+
+
+@pytest.mark.parametrize("empty", [{}, {"text": "  "}, {"purpose": "visualization"}, {"purpose": "parameter_options", "analysisType": "overview"}])
+def test_empty_search_content_is_not_a_catalog_miss(monkeypatch, empty):
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", lambda *a, **kw: pytest.fail("没有检索词时不应触发新增数据源流程"))
+    result = tools.search_data_sources.func([empty], _config())
+    assert result["success"] is False
+    assert "text" in result["error"]
+    assert "新增" not in result["error"]
+
+
+def test_catalog_separates_input_controls_from_output_fields_without_recommending_a_fixed_source():
+    from apps.opspilot.metis.llm.tools.ops_analysis_dashboard import _public_search_result
+
+    source = {"id": 71, "name": "库位分布", "chart_type": ["bar"], "fields": [{"name": "room"}], "params": [{"name": "start"}]}
+    result = _public_search_result({"candidates": [source]}, catalog=True)
+    hint = result["_next_step_hint"]
+    assert "输入" in hint and "输出" in hint
+    assert "受控监控指标趋势" not in hint
+    assert "id" not in result["data"]["candidates"][0]
+
+
+@pytest.mark.parametrize("candidates", [[], [{"id": 8, "name": "作业时长", "chart_type": ["line"]}]])
+def test_catalog_search_respects_structured_purpose_without_matching_a_phrase(monkeypatch, candidates):
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    requirements = [{"text": "耗时", "purpose": "catalog"}, {"text": "吞吐量", "purpose": "catalog"}]
+
+    def search(method, **kwargs):
+        assert method == "search_dashboard_data_sources"
+        assert kwargs["requirements"] == requirements
+        return {"candidates": candidates, "optionSources": [{"id": 27, "name": "队列"}]}
+
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", search)
+    config = _config()
+    config["configurable"]["user_message"] = "队列这块儿能分析什么？"
+    result = tools.search_data_sources.invoke({"requirements": requirements}, config=config)
+    assert result["data"]["catalog"] is True
+    assert "optionSources" not in result["data"]
+    assert all("id" not in item for item in result["data"]["candidates"])
+    assert "直接配置" not in result["_next_step_hint"]
+    assert "不要调用 prepare_dashboard_proposal" in result["_next_step_hint"]
+
+
+def test_mixed_search_preserves_configuration_ids_without_implying_an_edit(monkeypatch):
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    requirements = [{"text": "访客数", "purpose": "catalog"}, {"text": "访问渠道", "purpose": "visualization"}]
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", lambda *args, **kwargs: {"candidates": [{"id": 12, "name": "渠道"}]})
+    config = _config()
+    config["configurable"]["user_message"] = "这两个维度好对比吗？"
+    result = tools.search_data_sources.func(requirements, config)
+    assert result["data"]["candidates"][0]["id"] == 12
+    assert "页面会写入画布" not in result["_next_step_hint"]
+    assert "咨询" in result["_next_step_hint"]
+
+
+@pytest.mark.parametrize("page_id", [42, None])
+def test_validated_proposal_requests_application_to_the_editing_dashboard(monkeypatch, page_id):
+    from apps.opspilot.metis.llm.tools import ops_analysis_dashboard as tools
+
+    proposal = {"schemaVersion": "1.0", "layout": [{"name": "告警趋势", "valueConfig": {"chartType": "line", "dataSource": 193}}]}
+    monkeypatch.setattr(tools, "_run_dashboard_rpc", lambda *args, **kwargs: {"ok": True, "proposal": proposal})
+    config = _build_config()
+    extra = config["configurable"]["extra_config"]
+    if page_id is not None:
+        extra["editing_dashboard_id"] = page_id
+        extra["dashboard_canvas"]["dashboardId"] = page_id
+    result = tools.prepare_dashboard_proposal.func(proposal, config=config)
+    action = result["data"]["pageAction"]["value"]
+    assert action["dashboardId"] == str(page_id or _DASHBOARD_CANVAS["dashboardId"])
+    assert action["proposal"] == proposal
+    assert action["grant"]["grants"][0]["create"] is True
+    assert "方案已校验" in result["_next_step_hint"]
+    assert "页面是否应用" in result["_next_step_hint"]
+    assert "尚未保存" in result["_next_step_hint"]
 
 
 def test_catalog_and_source_matching_without_operation_analysis_services(monkeypatch):
