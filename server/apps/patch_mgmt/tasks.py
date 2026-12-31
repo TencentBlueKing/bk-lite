@@ -540,7 +540,7 @@ def host_execution_blocked(task, target_id: int) -> bool:
 
 
 def _defer_or_fail_busy_host(task, target_id: int) -> None:
-    from apps.patch_mgmt.config import DISPATCH_TIMEOUT, get_host_task_limits
+    from apps.patch_mgmt.config import get_host_task_limits
     from apps.patch_mgmt.models import GovernanceTaskHost
     from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task
 
@@ -550,13 +550,8 @@ def _defer_or_fail_busy_host(task, target_id: int) -> None:
     now = timezone.now()
     can_wait = is_window and (not task.execution_window_end or now <= task.execution_window_end)
     if is_follow_up:
-        # 赶在派发超时之前放弃，让记录写明是主机忙。
-        can_wait = GovernanceTaskHost.objects.filter(
-            task=task,
-            target_id=target_id,
-            stage="waiting",
-            created_at__gt=now - timedelta(seconds=DISPATCH_TIMEOUT - retry_seconds),
-        ).exists()
+        # 安装最长可以超过派发时限，后续重启和验证要一直等到主机空出来。
+        can_wait = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").exists()
     if can_wait:
         soft_limit, hard_limit = get_host_task_limits(task.task_type)
         execute_governance_host.apply_async(
@@ -679,8 +674,10 @@ def watch_governance_timeouts() -> None:
     )
     for host_id in waiting_ids:
         with transaction.atomic():
-            host = GovernanceTaskHost.objects.select_for_update().get(pk=host_id)
+            host = GovernanceTaskHost.objects.select_for_update().select_related("task").get(pk=host_id)
             if host.stage != "waiting":
+                continue
+            if host.task.parent_task_id and host_execution_blocked(host.task, host.target_id):
                 continue
             host.stage = "failed"
             host.stage_color = "error"
