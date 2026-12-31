@@ -6,7 +6,7 @@
 
 GET 数组参数可使用逗号分隔。若实例 ID 自带逗号，按元素传 `instance_ids[]`，例如 `instance_ids%5B%5D=east%2C3&instance_ids%5B%5D=west` 表示 `["east,3", "west"]`。只有一个元素时也可这样传。同一请求不要混用两种格式。
 
-## 按窗口查询计数器增量
+## 按窗口查询指标统计值与趋势
 
 `POST /openapi/v1/monitor/metrics/query`，使用 JSON 请求体。需要监控中心 `view_list-View` 权限。按令牌组织查找可见对象和实例。业务标签仅用于筛选，无法代替应用授权。门户后端应先核准用户可访问的项目及密钥，不能把共享网关的令牌发给终端用户。
 
@@ -24,12 +24,36 @@ GET 数组参数可使用逗号分隔。若实例 ID 自带逗号，按元素传
 }
 ```
 
-- 必填 `instance_name`、`metric_name`、`window`。可选 `object_name` 用于消歧。窗口支持 5m、15m、30m、1h、6h、24h、7d、30d。
+- 必填 `instance_name`、`metric_name`。时间范围使用截至当前的 `window` 或一对 ISO 8601 整秒时间 `start`、`end`（建议带时区，最长 31 天）。可选 `object_name` 用于消歧。窗口支持 5m、15m、30m、1h、6h、24h、7d、30d。
 - `filters` 最多 8 个已声明业务维度。每个维度接受一个精确字符串或 1～50 个字符串，每个最多 200 字符。同一维度的多个值取并集，维度之间取交集。组合查询受最终查询字节预算限制。
-- `group_by` 最多 4 个已声明业务维度，始终保留实例标识。先对每条原始序列计算一次窗口增量，再按本次请求指定的维度聚合。聚合方式支持 `sum`（默认）、`avg`、`min`、`max`。不会沿用原公式的分组。
-- 仅支持已登记的简单计数器，如 `requests_total_counter{__$labels__}`（名称以 `_counter` 或 `_total` 结尾）、单个 `increase(requests_total_counter{__$labels__}[1h])` 及其外层 `sum(...)` 或 `sum by (...) (...)`。本次窗口替代原回看周期。固定附加筛选、速率、比率和复合公式会被拒绝。调用方不能提交 SQL、PromQL 或自定义选择器。
-- 返回结构与 `instant-by-name` 相同。读取 `data.series[].labels`、`point.timestamp`、`point.value` 和 `data.unit`。空序列表示没有可用数据，`truncated=true` 表示分组结果不完整。窗口可能超出已有历史，接口不保证覆盖完整周期。
+- `group_by` 最多 4 个已声明业务维度，始终保留实例标识。先对每条原始序列计算窗口值，再按本次请求指定的维度聚合。聚合方式支持 `sum`（默认）、`avg`、`min`、`max`。不会沿用原公式的分组。
+- 默认 `query_type=instant`、`function=increase`，支持已登记的简单计数器，如 `requests_total_counter{__$labels__}`（名称以 `_counter` 或 `_total` 结尾）、单个 `increase(requests_total_counter{__$labels__}[1h])` 及其外层 `sum(...)` 或 `sum by (...) (...)`。本次窗口替代原回看周期。固定附加筛选、速率、比率和复合公式会被拒绝。调用方不能提交 SQL、PromQL 或自定义选择器。
+- 即时查询以 end 或当前时间为计算时刻，返回结构与 `instant-by-name` 相同。读取 `data.series[].labels`、`point.timestamp`、`point.value` 和 `data.unit`。空序列表示没有可用数据，`truncated=true` 表示分组结果不完整。窗口可能超出已有历史，接口不保证覆盖完整周期。
 - 成功次数不包含失败次数。统计总请求数或总 Token 时，分别为成功和失败、输入和输出登记简单计数器，分别查询同一窗口后按业务维度汇总。不要把多次滚动窗口结果沿时间相加。
+
+### 速率、平均值、分位数与复合指标
+
+例如，按模型查询最近 7 天的成功请求速率，每 5 分钟取一个点，每个点回看 15 分钟。
+
+```json
+{
+  "object_name": "BifrostGateway",
+  "instance_name": "gateway",
+  "metric_name": "bifrost_request_count_by_model",
+  "query_type": "range",
+  "function": "rate",
+  "window": "7d",
+  "step": "5m",
+  "lookback": "15m",
+  "group_by": ["model"]
+}
+```
+
+- `range` 返回 `data.series[].points[]`（timestamp、value）、`step` 和 `lookback`。步长为正整数秒或 s/m/h/d 时长，默认 5m，最多一天。回看周期可选值同 window，默认等于步长。每条序列的 point 保留最后一个返回点，无点时为 null。首点回看可能使用 start 之前的数据。只统计区间总量请用 instant。
+- 趋势最多每条 10000 点，序列上限取 200 和 100000 除以每条预计点数向下取整的较小值。超限分组会标记 truncated。请缩小筛选范围后重查，不能用截断结果计算总量。
+- `rate` 使用与 increase 相同的计数器模板，返回每秒速率，单位为原单位/s。`avg_over_time` 使用简单 Gauge 选择器，例如 `temperature_gauge{__$labels__}`，跨序列平均请同时设置 `aggregation=avg`。
+- `histogram_quantile` 必须传 0～1 的 quantile，如 0.95。使用简单的 `*_bucket{__$labels__}` 或 histogram_quantile 包裹的 sum by (..., le) (rate/increase(...)) 模板。按 le 合并桶后计算分位，不能筛选或分组 le。登记单位须与桶边界一致。
+- `template` 支持已登记的 1～12 个 sum 或 sum by 包裹的 rate/increase 项、算术运算、数字和 clamp_min，例如 `100 * sum(rate(errors_total{__$labels__}[5m])) / clamp_min(sum(rate(requests_total{__$labels__}[5m])), 1e-9)`。每项均按本次窗口、筛选、分组重算，沿用登记单位。固定选择器、or vector(0) 以及任意外部表达式不支持。复合公式与直方图只支持 sum。标签缺失可能导致序列无法匹配。
 
 ## 指标历史
 

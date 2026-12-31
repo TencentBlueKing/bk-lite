@@ -103,6 +103,16 @@ class NamedInstant(Instant):
     object_name = serializers.CharField(help_text="监控对象名称。")
 
 
+class WindowSeries(InstantSeries):
+    points = MetricPointSerializer(many=True, required=False, help_text="历史查询按时间排列的统计值。")
+
+
+class WindowResult(NamedInstant):
+    series = WindowSeries(many=True, help_text="按维度分组的即时值或趋势。")
+    step = serializers.CharField(required=False, help_text="趋势采样步长。")
+    lookback = serializers.CharField(required=False, help_text="趋势每个点的回看时长。")
+
+
 class Plugin(CatalogEntry):
     collect_type = serializers.CharField(allow_blank=True, help_text="采集类型。")
     collector = serializers.CharField(allow_blank=True, help_text="采集器名称。")
