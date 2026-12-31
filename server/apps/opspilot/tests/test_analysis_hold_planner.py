@@ -85,7 +85,7 @@ def _session(conversation):
         _analysis_request_token=TOKEN,
     )
     session.workspace = SimpleNamespace(
-        offload=lambda call_id, content, limit: content,
+        offload=lambda call_id, content, limit, *, query=False: content,
         result_path=lambda *_: None,
         sandbox=SimpleNamespace(_root=None),
     )
@@ -330,3 +330,16 @@ async def test_canvas_timeout_flushes_before_run_error(monkeypatch):
     with pytest.raises(RunError, match="智能体执行超时"):
         await runner._execute(RunContext(request), events)
     assert flushed == [True]
+
+
+async def test_proposal_repairs_progress_until_the_same_gap_repeats():
+    from langchain_core.messages import ToolMessage
+
+    session, _ = _session("repair-progress")
+    name = "prepare_dashboard_proposal"
+    for n, widget_id in enumerate(("first", "second", "third", "third")):
+        text = _repairable(widget_id)
+        result = ToolMessage(name=name, content=text, tool_call_id=str(n))
+        response = session._tool_response(name, {"proposal": {"layout": [{"i": widget_id}]}}, result, text)
+        assert response["error"]
+        assert response["stop"] == (n == 3)

@@ -268,6 +268,8 @@ def test_detail_forged_team_is_rejected(tenants):
 
 def test_api_tenant_can_list_own_alert_events(tenants):
     alert = _create_alert(tenant=tenants.a, suffix="events")
+    alert.rule_id = "17"
+    alert.save(update_fields=["rule_id"])
     source = AlertSource.objects.create(
         name=f"src-{uuid.uuid4().hex[:8]}",
         source_id=f"src-{uuid.uuid4().hex[:8]}",
@@ -278,6 +280,7 @@ def test_api_tenant_can_list_own_alert_events(tenants):
         source=source,
         raw_data={},
         title="event-1",
+        rule_id="origin-12",
         level="0",
         event_id=f"E-{uuid.uuid4().hex[:8]}",
         start_time=timezone.now(),
@@ -288,6 +291,9 @@ def test_api_tenant_can_list_own_alert_events(tenants):
     assert response.status_code == 200, response.json()
     assert response.json()["data"]["count"] == 1
     assert response.json()["data"]["items"][0]["event_id"] == event.event_id
+    assert response.json()["data"]["items"][0]["source_rule_id"] == "origin-12"
+    details = APIClient().get(DETAIL_URL, {"alert_id": alert.alert_id}, **_auth(tenants.a.token))
+    assert details.json()["data"]["rule_id"] == "17"
 
 
 def test_api_tenant_cannot_list_other_org_alert_events(tenants):
@@ -882,3 +888,29 @@ def test_equal_timestamps_keep_authorized_pages_stable(tenants):
         data = response.json()["data"]
         assert data["count"] == 2
         assert [row["alert_id"] for row in data["items"]] == expected
+
+
+def test_alert_detail_separates_notification_results_from_events(tenants):
+    from apps.alerts.constants.constants import NotifyResultStatus
+    from apps.alerts.models import NotifyResult
+
+    alert = _create_alert(tenant=tenants.a, suffix="notifications")
+    other = _create_alert(tenant=tenants.b, suffix="other")
+    client = APIClient()
+
+    def get_detail():
+        return client.get(DETAIL_URL, {"alert_id": alert.alert_id}, **_auth(tenants.a.token)).json()["data"]
+
+    assert get_detail()["notification_records"] is None
+    for key, kind, status in [
+        (alert.alert_id, "alert", NotifyResultStatus.SUCCESS),
+        (alert.alert_id, "alert", NotifyResultStatus.FAILED),
+        (alert.alert_id, "alert", NotifyResultStatus.PARTIAL_SUCCESS),
+        (alert.alert_id, "incident", NotifyResultStatus.SUCCESS),
+        (other.alert_id, "alert", NotifyResultStatus.SUCCESS),
+    ]:
+        NotifyResult.objects.create(notify_object=key, notify_type=kind, notify_result=status, notify_people=["private-recipient"])
+    data = get_detail()
+    assert data["event_count"] == 0
+    assert data["notification_records"] == {"total": 3, "success": 1, "partial_success": 1, "failed": 1}
+    assert "private-recipient" not in str(data)

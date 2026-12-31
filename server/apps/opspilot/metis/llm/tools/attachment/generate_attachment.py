@@ -208,8 +208,9 @@ def generate_attachment_file(
       After a skill script writes a gif, image, or zip, pass that path here. Copying the file inside the
       sandbox does not give the user a download.
     - genre: "business_report" (default), "official", or "meeting_minutes". Word and PDF only.
-      business_report is an analysis or inspection report. official is 公文、函、请示 or 通知.
-      meeting_minutes is 会议纪要 or 会议记录. Excel ignores this.
+      Use business_report for summaries and analyses, including briefing material for a meeting.
+      Use meeting_minutes for a record of meeting proceedings and official for 公文、函、请示 or 通知.
+      Keep the verified figures, scope and uncertainties consistent with the conversation. Excel ignores genre.
     - header_rows: Excel header row count. Default 1. The last of these rows is the column header.
       Rows above it are titles. Excel only.
     - merges: Excel A1 merge ranges, for example ["A1:C1"]. Omit when nothing should be merged.

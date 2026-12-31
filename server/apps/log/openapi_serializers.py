@@ -23,9 +23,12 @@ class LogSearchQuerySerializer(OpenAPIRequestSerializer):
         required=False,
         default="*",
         max_length=512,
-        help_text="LogsQL。默认匹配全部。单独的 ERROR、WARN 等级别词会同时匹配 level 字段和正文。",
+        help_text='LogsQL。默认匹配全部。裸词检索正文，结构化字段精确匹配用 service:="api" 这样的表达式，字段名取自日志记录的 fields。单独的 ERROR、WARN 等级别词会同时匹配 level 字段和正文。',
     )
     limit = serializers.IntegerField(required=False, default=20, min_value=1, max_value=100, help_text="每页条数，默认 20，最多 100")
+    distinct_by = serializers.CharField(
+        required=False, max_length=64, help_text="按 fields 中指定字段对整个查询窗口去重，只返回 aggregation 统计，省略游标。complete 表示是否覆盖全部行，missing 为无有效键的行数。"
+    )
     cursor = serializers.CharField(
         required=False, default="", allow_blank=True, max_length=512, help_text="首页省略，后续原样传入上一页 next_cursor。15 分钟有效，其他参数保持不变"
     )

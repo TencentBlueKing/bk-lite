@@ -128,7 +128,7 @@ def openapi_query_service_metrics(service_id, start, end, environment="", *, tea
     schema=ApmTraceQuerySerializer,
     response_schema=responses.Traces,
     permission="traces-View",
-    summary=f"查询调用摘要，时间窗最长 1 小时，单次最多 100 条（{_ORG_SCOPE}）",
+    summary=f"查询 APM 分布式追踪列表和调用链摘要，时间窗最长 1 小时，单次最多 100 条（{_ORG_SCOPE}）",
 )
 def openapi_list_traces(
     start,
@@ -159,7 +159,7 @@ def openapi_list_traces(
     schema=ApmTraceDetailQuerySerializer,
     response_schema=responses.TraceDetail,
     permission="traces-View",
-    summary=f"查询单条调用，跨组织按不存在处理（{_ORG_SCOPE}）",
+    summary=f"按 Trace ID 查询 APM 分布式追踪的链路详情，含 span 的父子关系、操作、状态和耗时。报错位置及耗时可与同窗依赖指标核对。跨组织按不存在处理（{_ORG_SCOPE}）",
 )
 def openapi_get_trace(trace_id, *, team=None, user_info=None):
     del user_info

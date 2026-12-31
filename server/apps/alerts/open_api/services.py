@@ -4,9 +4,9 @@ from django.db import IntegrityError, transaction
 from django.db.models import Count, Q
 from rest_framework.exceptions import ValidationError as DRFValidationError
 
-from apps.alerts.constants.constants import AlertShieldMatchType, LogAction, LogTargetType, SessionStatus
+from apps.alerts.constants.constants import AlertShieldMatchType, LogAction, LogTargetType, NotifyResultStatus, SessionStatus
 from apps.alerts.filters.alert import AlertModelFilter
-from apps.alerts.models.alert_operator import AlertShield
+from apps.alerts.models.alert_operator import AlertShield, NotifyResult
 from apps.alerts.models.models import Alert, Event
 from apps.alerts.notification_templates.timefmt import resolve_display_timezone
 from apps.alerts.open_api.errors import AlertsOpenAPIError
@@ -291,7 +291,15 @@ class AlertsOpenAPIService:
             alert = self._base_alert_qs().get(alert_id=alert_id)
         except Alert.DoesNotExist:
             self._not_found()
-        return serialize_alert(alert, detail=True, timezone_name=self._display_timezone())
+        data = serialize_alert(alert, detail=True, timezone_name=self._display_timezone())
+        records = NotifyResult.objects.filter(notify_type="alert", notify_object=alert.alert_id).aggregate(
+            total=Count("id"),
+            success=Count("id", filter=Q(notify_result=NotifyResultStatus.SUCCESS)),
+            partial_success=Count("id", filter=Q(notify_result=NotifyResultStatus.PARTIAL_SUCCESS)),
+            failed=Count("id", filter=Q(notify_result=NotifyResultStatus.FAILED)),
+        )
+        data["notification_records"] = records if records["total"] else None
+        return data
 
     def list_alert_events(self, alert_id, query_params, *, max_page_size=LEGACY_OPENAPI_MAX_PAGE_SIZE):
         self.context.require_feature("Alarms-View")

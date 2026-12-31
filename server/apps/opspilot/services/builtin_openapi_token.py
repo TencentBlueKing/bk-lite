@@ -8,7 +8,13 @@ from django.core.exceptions import ImproperlyConfigured
 from django.db import IntegrityError, transaction
 
 from apps.core.logger import opspilot_logger as logger
-from apps.core.openapi.opspilot_builtin_scope import OPSPILOT_BUILTIN_SYSTEM_ID, OPSPILOT_BUILTIN_TOKEN_NAME, opspilot_builtin_scope
+from apps.core.openapi.opspilot_builtin_scope import (
+    APM_TRACE_ENDPOINTS,
+    OPSPILOT_BUILTIN_SYSTEM_ID,
+    OPSPILOT_BUILTIN_TOKEN_NAME,
+    opspilot_builtin_scope,
+)
+from apps.core.openapi.token_scope import SCOPE_ALL
 from apps.system_mgmt.models import SystemAPIToken
 
 _LABEL = OPSPILOT_BUILTIN_TOKEN_NAME
@@ -33,7 +39,8 @@ def derive_builtin_secret(secret_key: str | None = None) -> str:
     return f"{SystemAPIToken.PREFIX}{digest}"
 
 
-def sync_builtin_openapi_token() -> str:
+def sync_builtin_openapi_token(*, upgrade_trace_scope: bool = False) -> str:
+    """常规初始化保留已有名单。仅在明确升级时给上一版完整默认名单补入链路查询。"""
     secret = derive_builtin_secret()
     secret_hash = SystemAPIToken.hash_secret(secret)
     scope = opspilot_builtin_scope()
@@ -59,15 +66,17 @@ def sync_builtin_openapi_token() -> str:
                 if row is None:
                     logger.warning(_REJECTED_LOG, "create", "IntegrityError")
                     raise BuiltinOpenApiTokenError("内置令牌创建冲突") from None
-                return _update_existing(row, secret_hash, scope)
-            logger.info(_CREATED_LOG, row.system_id, row.pk)
-            return "created"
-        return _update_existing(row, secret_hash, scope)
+            else:
+                logger.info(_CREATED_LOG, row.system_id, row.pk)
+                return "created"
+
+        row.secret_hash = secret_hash
+        if row.scope == SCOPE_ALL or (upgrade_trace_scope and row.scope == _previous_default(scope)):
+            row.scope = scope
+        row.save(update_fields=["secret_hash", "scope", "updated_at"])
+        logger.info(_UPDATED_LOG, row.system_id, row.pk)
+        return "updated"
 
 
-def _update_existing(row, secret_hash: str, scope: dict) -> str:
-    row.secret_hash = secret_hash
-    row.scope = scope
-    row.save(update_fields=["secret_hash", "scope", "updated_at"])
-    logger.info(_UPDATED_LOG, row.system_id, row.pk)
-    return "updated"
+def _previous_default(scope: dict) -> dict:
+    return {**scope, "endpoints": [key for key in scope["endpoints"] if key not in APM_TRACE_ENDPOINTS]}

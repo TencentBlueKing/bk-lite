@@ -446,11 +446,11 @@ def _import_packages(recipe: AgentRecipe, *, skill_domain: str, team_id: int, us
             domain=skill_domain,
             updated_by_domain=skill_domain,
         )
-        bindings.append(_package_binding(row))
+        bindings.append(skill_package_binding(row))
     for package_id in recipe.builtin_packages:
         row = SkillPackage.objects.filter(package_id=package_id, is_build_in=True).first()
         if row is not None:
-            bindings.append(_package_binding(row))
+            bindings.append(skill_package_binding(row))
     return bindings
 
 
@@ -745,7 +745,7 @@ def _package_label(binding: dict, row) -> str:
     return str(binding.get("name") or binding.get("package_id") or "技能包")
 
 
-def _package_binding(row: SkillPackage) -> dict:
+def skill_package_binding(row: SkillPackage) -> dict:
     return {
         **pick_attrs(row, "id", "package_id", "name", "version", "description", "category"),
         "required_tools": row.required_tools or [],

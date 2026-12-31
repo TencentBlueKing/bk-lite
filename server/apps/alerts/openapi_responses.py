@@ -21,7 +21,7 @@ class Alert(Resource):
     content = serializers.CharField(allow_blank=True, help_text="告警正文")
     operator = serializers.ListField(help_text="当前处理人列表")
     owners = serializers.ListField(help_text="关联事件的责任人并集")
-    rule_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="触发规则 ID，未知时为空")
+    rule_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="告警中心策略 ID，未知时为空。上游规则见关联事件的 source_rule_id")
     fingerprint = serializers.CharField(help_text="告警聚合指纹")
     dimensions = serializers.DictField(help_text="聚合维度名及对应取值")
     first_event_time = serializers.CharField(allow_null=True, allow_blank=True, help_text="首次事件时间，用户时区，未知时为空")
@@ -31,6 +31,13 @@ class Alert(Resource):
     updated_at = serializers.CharField(help_text="更新时间，用户时区，格式 YYYY-MM-DD HH:mm:ss")
     event_count = serializers.IntegerField(help_text="关联事件数量")
     duration = serializers.CharField(help_text="持续时长的展示文本，无法计算时为 --")
+
+
+class AlertNotificationCounts(serializers.Serializer):
+    total = serializers.IntegerField(help_text="告警生命周期内的通知记录数。")
+    success = serializers.IntegerField(help_text="投递成功的记录数，不代表用户已读。")
+    partial_success = serializers.IntegerField(help_text="部分成功的记录数。")
+    failed = serializers.IntegerField(help_text="投递失败的记录数。")
 
 
 class AlertDetail(Alert):
@@ -60,9 +67,11 @@ class AlertDetail(Alert):
             "duration": "0s",
             "labels": {},
             "enrichment": {},
+            "notification_records": None,
         },
     )
 
+    notification_records = AlertNotificationCounts(allow_null=True, help_text="通知投递回执统计。null 表示无记录，无法判断实际投递情况。")
     labels = serializers.DictField(help_text="标签名和标签值")
     enrichment = serializers.DictField(help_text="按来源命名空间组织的补充信息")
 
@@ -72,6 +81,7 @@ class Event(Resource):
     description = serializers.CharField(allow_blank=True, help_text="事件描述")
     action = serializers.CharField(help_text="事件动作")
     source = serializers.IntegerField(allow_null=True, help_text="来源记录 ID，未知时为空")
+    source_rule_id = serializers.CharField(allow_null=True, allow_blank=True, help_text="来源系统上报的规则标识，内置监控上报策略 ID，缺失时为空")
     value = serializers.FloatField(allow_null=True, help_text="指标值，单位随指标，未采集时为空")
     start_time = serializers.CharField(help_text="开始时间，用户时区，精确到秒")
     end_time = serializers.CharField(allow_null=True, allow_blank=True, help_text="结束时间，用户时区，未结束时为空")
@@ -131,6 +141,7 @@ class EventPage(PageResponseSerializer):
                     "resource_name": "web-01",
                     "item": "cpu",
                     "event_id": "EVENT-1",
+                    "source_rule_id": "42",
                     "description": "超过 90%",
                     "action": "created",
                     "source": 1,

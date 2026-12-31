@@ -28,7 +28,7 @@ GET /openapi/v1/monitor/metrics/history?monitor_obj_id=1&metric=cpu_usage&start=
 
 OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默认回看 14 天，按默认预算每 2 小时取样一次，预测未来 7 天。普通问答按分区统计变化方向，报告保留风险明细和缺数清单。样本不足时标为未知。具体计算和限制见[趋势分析说明](../../../../docs/openapi-gateway/openapi-gateway.md#趋势调用方与退役)。
 
-发布时通过 `batch_init` 中的 `init_opspilot_builtin_openapi_token` 同步内置令牌。同步更新名单和密钥哈希，保留启用状态及过期时间。使用自定义授权名单的调用方须将历史查询加入名单，并改用新请求和响应结构。
+发布时通过 `batch_init` 中的 `init_opspilot_builtin_openapi_token` 同步内置令牌。新建令牌使用默认名单，重复初始化更新密钥哈希并保留已有指定名单、启用状态及过期时间。已有名单缺少历史查询时，须由管理员按需授权，并改用新请求和响应结构。
 
 ## 可选告警指标
 
@@ -46,6 +46,8 @@ OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默�
 
 ## 目录、实例和告警分页
 
+实例列表的 `count` 为当前组织和筛选条件下的全部登记实例数。`by_monitor_object` 按监控对象 ID 去重统计各类型的实例数，不随分页变化。对象在目录中不可见时仅返回 ID 和数量，名称为 null。
+
 读取实例配置时，可在 `GET /openapi/v1/monitor/instances` 的 `data.items[]` 中查看 `interval_seconds`。例如 `"interval_seconds": 30` 表示该实例配置为每 30 秒采集一次。实际到达时间和相邻点间距可能不同。查询步长由请求的 `step` 指定，告警检查周期由策略决定。
 
 下列 GET 路径均相对 `/openapi/v1/monitor/`。传 `page=1&page_size=20` 获取首页，默认每页 20 条，超过 500 条按 500 返回。单策略和策略管理列表每页最多 50 条，超过上限会被拒绝。翻页期间保持筛选条件不变，以 `page * page_size >= count` 判断结束。
@@ -58,7 +60,7 @@ OpsPilot 普通问答和附件报告都按当前用户权限读取历史。默�
 | `policies/search` | `strategy_list-View` | `data`。按 `name` 精确匹配后按 ID 升序。兼容旧调用，不传分页参数时返回前 200 条 |
 | `instances/metrics` | `view_list-View` | `data.data`。按分组顺序、指标顺序和 ID 升序。传 `only_with_data=true` 时先分页再检查采样，`count` 仍为候选总数，空页后可能还有数据 |
 | `policy-alerts/active` | `view_list-View` | `data.data`。默认按最新时间排序，可传 `order=severity` 按严重度排序，ID 区分同分同时间项。不传分页参数时返回前 10 条。旧参数 `limit` 最多 100，与 `page_size` 同传时取较小值 |
-| `policy-alerts/segments` | `view_list-View` | `data.data`。按开始时间、创建时间、ID 降序。指定 `monitor_obj_id`、`start`、`end`，时间用 ISO 8601，无时区按北京时间解释，包含边界相交的告警 |
+| `policy-alerts/segments` | `view_list-View` | `data.data`。按开始时间、创建时间、ID 降序。指定 `start`、`end` 和 `monitor_obj_id`，或用 `scope=all_authorized` 替代对象 ID 以跨授权对象分页，返回各条的 `monitor_obj_id`。同时指定时按对象 ID 收窄，时间用 ISO 8601，无时区按北京时间解释，包含边界相交的告警。各条的 `active_at_window_end` 表示查询截止时是否仍活动，恰在截止时结束为 false，未来时点或已结束但缺结束事件时间为 null。`status` 为记录当前状态。对象在目录中可见时，空页和非空页都以 query_scope 返回 monitor_object_id 和 monitor_object_name |
 
 例如，`GET /openapi/v1/monitor/policy-alerts/active?page=2&page_size=50` 从第 51 条活动告警开始，读取 `data.data.items`。同一层的 `count`、`max_level` 和指定实例的 `instance_summaries` 汇总全部授权匹配结果。
 

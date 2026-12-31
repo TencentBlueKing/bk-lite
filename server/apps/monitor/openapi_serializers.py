@@ -391,11 +391,16 @@ class MonitorPolicyAlertSegmentQuerySerializer(MonitorPolicyAlertQuerySerializer
             "page_size": 20,
         },
     )
-    monitor_obj_id = serializers.IntegerField(min_value=1, help_text="监控对象 ID，取自监控对象目录。")
+    scope = serializers.ChoiceField(choices=["all_authorized"], required=False, help_text="all_authorized 跨全部授权对象查询。指定 monitor_obj_id 时仅查该类型。")
     start = OpenAPIDateTimeField(help_text="时间窗起点，ISO 8601，与 end 同时提供。无时区按北京时间解释。")
     end = OpenAPIDateTimeField(help_text="时间窗终点，ISO 8601，与 start 同时提供。无时区按北京时间解释。")
     instance_id = serializers.CharField(required=False, allow_blank=True, max_length=200, help_text="监控实例 ID。")
     status = serializers.ListField(child=serializers.CharField(max_length=32), required=False, help_text="告警状态列表，逗号分隔，例如 new。")
+
+    def validate(self, attrs):
+        if "monitor_obj_id" not in attrs and "scope" not in attrs:
+            raise serializers.ValidationError({"monitor_obj_id": "请选择监控对象或指定 scope=all_authorized。"})
+        return super().validate(attrs)
 
 
 POLICY_CHANGE_ACTIONS = (

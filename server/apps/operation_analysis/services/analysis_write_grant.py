@@ -1066,7 +1066,8 @@ def grant_unmet_pending(grant: dict, canvas: dict | None, surface: str) -> list[
     grant = normalize_grant(grant) or {}
     pending = []
     objects = canvas_objects(canvas, surface)
-    if not objects:
+    key = "items" if surface == "screen" else "widgets"
+    if not objects and (not isinstance(canvas, dict) or canvas.get(key) != []):
         return [{"field": "baseline"}]
     stored = {_ident(item): item for item in objects}
     values = grant.get("values") if isinstance(grant.get("values"), dict) else {}

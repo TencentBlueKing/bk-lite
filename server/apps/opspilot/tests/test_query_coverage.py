@@ -167,3 +167,22 @@ def test_gateway_path_matches_returned_list_not_an_unrelated_collection():
     nested = {"items": ["hint"], "page_info": {"count": 1, "page": 1, "page_size": 1, "results": rows}}
     payload = wrap_success({"status": 200, "body": {"data": nested}})
     assert "records_path" not in payload["coverage"]
+
+
+def test_cursor_page_reports_authoritative_continuation_without_copying_cursor():
+    for cursor, expected in [(None, False), ("signed-value", True)]:
+        for extra in [{}, {"limit": 1}]:
+            data = {"items": [{"entry": 7}], "next_cursor": cursor, **extra}
+            page = wrap_success({"status": 200, "body": {"result": True, "data": data}})
+            coverage = page["coverage"]
+            assert coverage["records_path"] == "data.body.data.items"
+            assert coverage["has_next"] is expected
+            assert "truncated" not in coverage and "signed-value" not in str(coverage)
+
+
+def test_statistical_result_does_not_become_an_empty_page():
+    from apps.opspilot.metis.llm.common.tool_failure import attach_coverage
+
+    counts = {"field": "category", "unique": 9, "complete": False}
+    result = {"success": True, "data": {"body": {"data": {"aggregation": counts, "items": [], "limit": 100, "next_cursor": None}}}}
+    assert "coverage" not in attach_coverage(result)

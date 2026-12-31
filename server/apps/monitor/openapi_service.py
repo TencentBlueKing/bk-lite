@@ -4,7 +4,7 @@ from datetime import timedelta
 from ipaddress import ip_address
 
 from django.apps import apps
-from django.db.models import Count, Q
+from django.db.models import Case, Count, F, Q, When
 
 from apps.core.exceptions.base_app_exception import BaseAppException
 from apps.core.openapi.envelope import ErrorCode
@@ -47,8 +47,9 @@ def team_ids(team):
     return ids
 
 
-def page_result(queryset, page, page_size, serialize):
-    total = queryset.count()
+def page_result(queryset, page, page_size, serialize, *, total=None):
+    if total is None:
+        total = queryset.count()
     start = min(total, (page - 1) * page_size)
     rows = list(queryset[start : start + page_size])
     return {
@@ -70,14 +71,18 @@ def list_objects(*, team, page, page_size, keyword):
 
 def list_instances(*, team, page, page_size, keyword, monitor_object_id=None):
     ids = team_ids(team)
-    if not ids:
-        return page_result(MonitorInstance.objects.none(), page, page_size, _instance_item)
     queryset = MonitorInstance.objects.filter(is_deleted=False, monitorinstanceorganization__organization__in=ids).distinct().order_by("id")
     if monitor_object_id:
         queryset = queryset.filter(monitor_object_id=monitor_object_id)
     if keyword:
         queryset = queryset.filter(Q(name__icontains=keyword) | Q(ip__icontains=keyword))
-    return page_result(queryset, page, page_size, _instance_item)
+    counts = list(
+        queryset.order_by("monitor_object_id")
+        .values("monitor_object_id", monitor_object_name=Case(When(monitor_object__is_visible=True, then=F("monitor_object__name"))))
+        .annotate(count=Count("pk", distinct=True))
+    )
+    page_data = page_result(queryset, page, page_size, _instance_item, total=sum(row["count"] for row in counts))
+    return {**page_data, "by_monitor_object": counts}
 
 
 def list_policies(*, team, page, page_size, keyword, monitor_object_id=None):

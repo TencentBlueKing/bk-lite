@@ -209,9 +209,11 @@ const formatCustomTimeRange = (start: dayjs.Dayjs, end: dayjs.Dayjs) => {
   return `${start.format('YYYY-MM-DD HH:mm')} ~ ${end.format('YYYY-MM-DD HH:mm')}`;
 };
 
+type TimeFilterLabels = Pick<FilterTemplateLabels, 'timeRangeLabels' | 'dateRangeLabels'>;
+
 const renderTimeRange = (
   value: FilterValue,
-  labels: FilterTemplateLabels,
+  labels: TimeFilterLabels,
 ): string | null => {
   const normalized = normalizeTimeRangeFilterValue(value);
   if (!normalized?.start || !normalized.end) return null;
@@ -226,7 +228,7 @@ const renderTimeRange = (
 
 const renderDateRange = (
   value: FilterValue,
-  labels: FilterTemplateLabels,
+  labels: TimeFilterLabels,
 ): string | null => {
   if (value == null || !validateDateRangeValue(value).valid) return null;
   const dateValue = value as DateRangeValue;
@@ -235,6 +237,17 @@ const renderDateRange = (
   }
   return labels.dateRangeLabels[dateValue.rangeType] || null;
 };
+
+export const describeAppliedTimeFilters = (
+  definitions: UnifiedFilterDefinition[],
+  appliedValues: Record<string, FilterValue>,
+  labels: TimeFilterLabels,
+): string[] => definitions.flatMap((filter) => {
+  if (!filter.enabled || (filter.type !== 'timeRange' && filter.type !== 'dateRange')) return [];
+  const value = appliedValues[filter.id];
+  const display = filter.type === 'timeRange' ? renderTimeRange(value, labels) : renderDateRange(value, labels);
+  return display ? [`${filter.name || filter.key} · ${display}`] : [];
+});
 
 const renderOrganization = (
   value: FilterValue,

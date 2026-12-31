@@ -44,6 +44,7 @@ it('shows searchable templates and creates a separate agent using portable setti
   fireEvent.click(screen.getByRole('button', { name: 'skill.useTemp' }));
   await waitFor(() => expect(push).toHaveBeenCalledOnce());
   expect(api.createSkill).toHaveBeenCalledWith({
+    template_id: assistant.id,
     name: 'AI智能助手 副本', introduction: '平台运维助手', skill_type: 3, skill_prompt: '当前环境的提示词',
     guide: '您好', enable_conversation_history: true, conversation_window_size: 9,
     temperature: 0.4, show_think: true, enable_suggest: false, enable_query_rewrite: false,

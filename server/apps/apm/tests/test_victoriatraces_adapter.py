@@ -242,6 +242,48 @@ def test_search_pages_newest_first_across_sample_slices_without_skipping_traces(
     assert first_page_id_queries == 2
 
 
+@pytest.mark.parametrize("extra", [False, True])
+def test_trace_cursor_keeps_original_window_for_interleaved_spans(extra):
+    end = timezone.now().replace(microsecond=0)
+    spans = {
+        "a" * 32: [(9, "checkout"), (1, "checkout")],
+        "b" * 32: [(4, "checkout")],
+        "c" * 32: [(12, "checkout"), (2, "billing")],
+        "d" * 32: [(14, "checkout")],
+    }
+
+    if extra:
+        spans["e" * 32] = [(16, "checkout")]
+
+    def read_rows(logs_query, start, stop, limit=None):
+        rows = []
+        for key, entries in spans.items():
+            matches = []
+            for i, (offset, service) in enumerate(entries):
+                instant = end - timedelta(seconds=offset)
+                if start <= instant < stop:
+                    if service == "checkout":
+                        matches.append(instant)
+                    if key in logs_query:
+                        rows.append(_span_row(key, str(i + 1) * 16, instant, service=service))
+            if matches and "stats by (trace_id)" in logs_query:
+                rows.append({"trace_id": key, "matched_at": max(matches).isoformat(), "spans": str(len(matches))})
+        return sorted(rows, key=lambda row: row.get("matched_at", ""), reverse=True)[:limit]
+
+    store = VictoriaTracesTelemetryStore(endpoint="http://traces.test", session=Mock())
+    store._query_rows = read_rows
+    params = dict(started_at=end - timedelta(minutes=1), ended_at=end, service_name="checkout", environment=None, limit=2)
+    first = store.search(TraceSearchQuery(**params))
+    assert first.next_cursor
+    second = store.search(TraceSearchQuery(**params, cursor=first.next_cursor))
+    ids = [item.trace_id for item in (*first.items, *second.items)]
+    if second.next_cursor:
+        third = store.search(TraceSearchQuery(**params, cursor=second.next_cursor))
+        ids.extend(item.trace_id for item in third.items)
+        assert third.next_cursor is None
+    assert ids == list(spans)
+
+
 def test_search_pages_same_timestamp_traces_without_skipping():
     """limit+1 条相同 matched_at、不同 id 的 Trace，翻页必须拿到剩余同时间记录且无重复。"""
 

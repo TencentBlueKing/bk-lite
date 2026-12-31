@@ -55,6 +55,7 @@ from apps.operation_analysis.services.dashboard_origin import (
 from apps.operation_analysis.services.datasource_origin_catalog import capability_detail as datasource_capability_detail
 from apps.operation_analysis.services.datasource_origin_catalog import capability_index as datasource_capability_index
 from apps.operation_analysis.services.screen_editor_catalog import capability_detail, capability_index
+from apps.opspilot.metis.llm.tools.ops_analysis_dashboard.canvas_closeout import attach_canvas_labels
 from apps.opspilot.metis.llm.tools.rpc_identity import resolve_rpc_user_info
 from apps.opspilot.services.skill_channel_tool_organization import OrganizationChoiceRequired
 from apps.rpc.base import AppClient, RpcClient
@@ -1817,12 +1818,9 @@ def flush_held_analysis_delivery(config) -> dict | None:
     hint = "合法组件已在本轮结束时送出。不要再次调用准备工具，也不要说已经修改或已经保存。"
     written = prepared.get("items") if surface == "screen" else prepared.get("layout")
     before = []
-    canvas = None
-    extra = _request_extra(config)
-    if isinstance(extra, dict):
-        canvas = extra.get("screen_canvas") if surface == "screen" else extra.get("dashboard_canvas")
     if isinstance(canvas, dict):
         before = canvas.get("items") if surface == "screen" else canvas.get("widgets")
+    attach_canvas_labels(result, before, written)
     requirement_review = review_analysis_requirements(
         held.get("instruction") or user_message_from_config(config),
         grant=grant,
@@ -2063,6 +2061,8 @@ def _deliver_prepared_analysis(
     if identity:
         value.update(identity)
         value["proposalId"] = proposal_id
+        for key in prepared.keys() & (identity.keys() | {"proposalId"}):
+            prepared[key] = value[key]
     held = {
         "proposalId": proposal_id,
         "taskSeq": (identity or {}).get("taskSeq") or (prior or {}).get("taskSeq") or 1,
@@ -2171,6 +2171,7 @@ def _deliver_prepared_analysis(
     result["delivered"] = True
     hint = "只说明大屏方案中准备应用的内容和跳过的原因。不要再次调用，也不要说已经修改或已经保存。" "页面会直接应用，没有单独的方案确认面板。是否改上画布以页面提示为准。" if screen else _proposal_next_hint(result)
     written = prepared.get("items") if screen else prepared.get("layout")
+    attach_canvas_labels(result, before, written)
     gaps, focus_ids, hint = _follow_up_gaps(
         instruction, written or [], skips, hint, grant=grant, before=before or [], origins=origins or [], review=requirement_review
     )

@@ -3,7 +3,8 @@ from pathlib import Path
 
 from django.db import transaction
 
-from apps.opspilot.models import LLMSkill
+from apps.opspilot.models import LLMSkill, SkillPackage
+from apps.opspilot.services.agent_transfer import skill_package_binding
 
 CHATFLOW_DATA_DIR = Path(__file__).resolve().parent.parent / "management" / "chatflow_data"
 TEMPLATE_DATA_DIR = CHATFLOW_DATA_DIR.parent / "skill_templates"
@@ -36,7 +37,7 @@ class SkillTemplateCatalogService:
         for key, definition in definitions.items():
             skill_id = f"builtin:opspilot:{key}"
             template = LLMSkill.objects.filter(is_template=True, is_builtin=True, skill_id=skill_id).first()
-            if template is None:
+            if template is None and not definition.get("skill_packages"):
                 template = self._legacy_template(definition)
             if template is None:
                 template = LLMSkill()
@@ -46,7 +47,8 @@ class SkillTemplateCatalogService:
             template.is_template = template.is_builtin = True
             template.llm_model = None
             template.team = template.usage_team = []
-            template.skill_params = template.skill_packages = []
+            template.skill_params = []
+            template.skill_packages = definition.get("skill_packages", [])
             template.skill_package_params = {}
             template.memory_space = None
             template.save()
@@ -89,10 +91,31 @@ class SkillTemplateCatalogService:
                 "skill_type": item["check_skill_type"],
                 "tools": [{"name": tool_name, "kwargs": []} for tool_name in item.get("tools", [])],
             }
-        assistant = json.loads((TEMPLATE_DATA_DIR / "ai_assistant.json").read_text(encoding="utf-8"))
-        definitions["ai_assistant"] = {
-            **defaults,
-            **{field: assistant[field] for field in TEMPLATE_CONFIG_FIELDS if field in assistant},
-            "tools": [{"name": tool["name"], "kwargs": []} for tool in assistant["tools"]],
-        }
+        for key in ("ai_assistant", "host_capacity_planning"):
+            data = json.loads((TEMPLATE_DATA_DIR / f"{key}.json").read_text(encoding="utf-8"))
+            definitions[key] = {
+                **defaults,
+                **{field: data[field] for field in TEMPLATE_CONFIG_FIELDS if field in data},
+                "tools": [{"name": tool["name"], "kwargs": []} for tool in data["tools"]],
+                "skill_packages": data.get("skill_packages", []),
+            }
         return definitions
+
+    @staticmethod
+    def package_bindings(template_id: int, domain: str) -> list[dict]:
+        template = LLMSkill.objects.filter(pk=template_id, is_template=True, is_builtin=True).only("skill_packages").first()
+        if template is None:
+            raise ValueError("内置智能体模板不可用")
+        bindings = []
+        for ref in template.skill_packages:
+            package = SkillPackage.objects.filter(
+                domain=domain,
+                is_build_in=True,
+                is_enabled=True,
+                package_id=ref["package_id"],
+                version=ref["version"],
+            ).first()
+            if package is None:
+                raise ValueError("模板依赖的内置技能包缺失或未启用")
+            bindings.append(skill_package_binding(package))
+        return bindings
