@@ -424,6 +424,7 @@ class Command(BaseCommand):
         call_command("init_itsm_integration")
         call_command("backfill_alert_dimensions")
         call_command("backfill_event_default_team")
+        call_command("disable_unassigned_assignment_retry_beat")
 
     def _init_operation_analysis(self):
         """运营分析系统资源初始化"""
