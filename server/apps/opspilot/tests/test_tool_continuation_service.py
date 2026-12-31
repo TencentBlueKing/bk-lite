@@ -557,3 +557,31 @@ async def test_large_gateway_result_retains_host_source_and_only_activates_catal
         assert "预览" in result["content"] and "private-end" not in str(result)
         assert "read_file" in result["active"] and "grep" not in result["active"]
         assert "saved" not in result and "openapi" not in result
+
+
+@pytest.mark.asyncio
+async def test_query_references_are_reusable_only_in_current_python_workspace(offline):
+    from apps.opspilot.metis.llm.tools.python.executor import python_execute_direct
+
+    send, _ = offline
+    pages = [[{"key": 5, "detail": "x" * 90000}, {"key": 6}], [{"key": 6}]]
+    send.side_effect = [
+        (200, json.dumps({"result": True, "data": {"items": items, "page": page, "page_size": 2, "count": 3}})) for page, items in enumerate(pages, 1)
+    ]
+    tools = [openapi_http, python_execute_direct]
+    async with make_session(tools=tools) as session:
+        args = {"method": "GET", "path": "monitor/instances", "body": {"page": 1, "page_size": 2}}
+        first = await session.call("openapi_http", args, "first")
+        assert "query_rows" in first["content"] and first["saved"]
+        assert (await session.call("openapi_http", args, "again"))["content"] == first["content"]
+        args = {**args, "body": {"page": 2, "page_size": 2}}
+        tail = await session.call("openapi_http", args, "tail")
+        assert json.loads(tail["content"])["coverage"]["page_ref"] == "tail"
+        assert (await session.call("openapi_http", args, "repeat"))["content"] == tail["content"]
+        assert send.call_count == 2 and len(session.workspace.sandbox.files()) == 2
+        code = "len({row['key'] for row in query_rows('first', 'tail')})"
+        result = await session.call("python_execute_direct", {"code": code}, "calc")
+        assert not result["error"] and result["content"] == "2"
+    async with make_session(tools=tools) as fresh:
+        result = await fresh.call("python_execute_direct", {"code": code}, "again")
+        assert result["error"] and "FileNotFoundError" in result["content"]

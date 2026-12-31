@@ -110,7 +110,7 @@ _CATALOG_SCOPE = "监控对象是平台目录，各组织看到同一份可见�
     schema=MonitorObjectQuerySerializer,
     response_schema=responses.Objects,
     permission="object-View",
-    summary=f"分页查询可见监控对象，按配置顺序 order 升序，同序按 id 升序（{_CATALOG_SCOPE}）",
+    summary=f"分页查询可见监控对象，按名称查对象类型 ID，按配置顺序 order 升序，同序按 id 升序（{_CATALOG_SCOPE}）",
 )
 def openapi_list_objects(page=1, page_size=20, keyword="", *, team=None, user_info=None):
     del user_info
@@ -123,7 +123,7 @@ def openapi_list_objects(page=1, page_size=20, keyword="", *, team=None, user_in
     schema=MonitorInstanceQuerySerializer,
     response_schema=responses.Instances,
     permission="asset-View",
-    summary=f"分页查询监控实例及采集周期。interval_seconds 为每个实例配置的采集间隔（秒），独立于告警检查周期（{_ORG_SCOPE}）",
+    summary=f"分页查询监控实例及采集周期。count 是筛选后所有类型的登记总数，by_monitor_object 按类型分组。interval_seconds 为每个实例配置的采集间隔（秒），独立于告警检查周期（{_ORG_SCOPE}）",
 )
 def openapi_list_instances(
     page=1,
@@ -699,7 +699,7 @@ _QUERY_SCOPE = "组织口径：按调用人的活动组织和包含子组织标�
     schema=MetricHistoryQuerySerializer,
     response_schema=MetricHistoryResponseSerializer,
     permission="view_list-View",
-    summary=f"按时间窗口和授权实例分页查询指标历史采样点（{_QUERY_SCOPE}）",
+    summary=f"按时间窗口批量查询指标历史采样点，可按实例对照告警前后曲线。省略 instance_ids 时对该类型全部授权实例分页（{_QUERY_SCOPE}）",
 )
 def openapi_metric_history(monitor_obj_id, metric, start, end, step, instance_ids=None, page=1, page_size=20, *, team=None, user_info=None):
     return query_metric_history(
@@ -740,7 +740,7 @@ def openapi_host_snapshot(scope="", instance_ids=None, start=None, end=None, *, 
     schema=MonitorHostTopQuerySerializer,
     response_schema=responses.HostTop,
     permission="view_list-View",
-    summary=f"按明确起止时间排主机资源（{_QUERY_SCOPE}）",
+    summary=f"按明确起止时间排主机资源，榜单仅覆盖时段内有相应采样的主机（{_QUERY_SCOPE}）",
 )
 def openapi_host_top(metric_type, start, end, aggregation="", limit=None, *, team=None, user_info=None):
     return get_host_resource_top_by_time(
@@ -827,12 +827,12 @@ def openapi_active_policy_alerts(
     schema=MonitorPolicyAlertSegmentQuerySerializer,
     response_schema=responses.AlertSegments,
     permission="view_list-View",
-    summary=f"查询策略告警时间段（{_QUERY_SCOPE}）",
+    summary=f"查询与窗口相交的监控策略告警时间段，含已恢复记录。跨对象用 scope=all_authorized，单类用 monitor_obj_id。policy_id 对应监控策略（{_QUERY_SCOPE}）",
 )
 def openapi_policy_alert_segments(
-    monitor_obj_id,
-    start,
-    end,
+    monitor_obj_id=None,
+    start=None,
+    end=None,
     page=1,
     page_size=20,
     instance_ids=None,
@@ -843,12 +843,14 @@ def openapi_policy_alert_segments(
     instance_id="",
     status=None,
     *,
+    scope=None,
     team=None,
     user_info=None,
 ):
     del order, limit
     return query_monitor_alert_segments(
         _present(
+            scope=scope,
             monitor_obj_id=monitor_obj_id,
             start=start,
             end=end,
@@ -954,7 +956,7 @@ def openapi_list_policy_admin_standalone(
     schema=MonitorPolicyAdminStandaloneQuerySerializer,
     response_schema=policy_responses.StandaloneDetail,
     permission="strategy_list-View",
-    summary=f"查看一条单策略的告警条件。组内规则拒绝并带回策略组编号（{_POLICY_ADMIN_SCOPE}）",
+    summary=f"按监控 policy_id 查看单策略的告警阈值、检测周期和通知配置。组内规则拒绝并带回策略组编号（{_POLICY_ADMIN_SCOPE}）",
 )
 def openapi_get_policy_admin_standalone(policy_id, *, team=None, user_info=None):
     return _unwrap_nats(get_standalone_monitor_policy(policy_id=policy_id, user_info=_monitor_actor(user_info, team)))

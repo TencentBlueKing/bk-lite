@@ -105,6 +105,31 @@ def canvas_failures_after_delivery(failures, messages):
     return kept
 
 
+def _component_id(item: dict) -> str:
+    return str(item.get("i") or item.get("id") or "")
+
+
+def _component_label(item: dict) -> str:
+    label = item.get("title") or item.get("name")
+    return label.strip() if isinstance(label, str) and label.strip() != _component_id(item) else ""
+
+
+def attach_canvas_labels(result: dict, before, written) -> None:
+    """差量只含获准写入的字段，缺失的显示名从当前画布取，留在回执里。"""
+    targets = {
+        _component_id(item) for item in [*(written or []), *(result.get("skipped") or [])] if isinstance(item, dict) and not _component_label(item)
+    }
+    labels = {}
+    for item in before or []:
+        if not isinstance(item, dict):
+            continue
+        ident = _component_id(item)
+        if ident and ident in targets and (label := _component_label(item)):
+            labels[ident] = label
+    if labels:
+        result["componentLabels"] = labels
+
+
 def canvas_delivery_notice(messages) -> str:
     data = _delivered_page_action(messages)
     if not data:
@@ -112,26 +137,25 @@ def canvas_delivery_notice(messages) -> str:
     action = data.get("pageAction") if isinstance(data.get("pageAction"), dict) else {}
     proposal = ((action.get("value") or {}).get("proposal") or {}) if isinstance(action.get("value"), dict) else {}
     items = proposal.get("items") if isinstance(proposal.get("items"), list) else proposal.get("layout")
-    names = []
+    labels = data.get("componentLabels") or {}
+
+    def display_name(item):
+        return _component_label(item) or labels.get(_component_id(item)) or "未命名组件"
+
+    names, removed = [], []
     for item in items or []:
-        if not isinstance(item, dict) or item.get("removed") is True:
-            continue
-        label = item.get("title") or item.get("name") or item.get("id") or item.get("i")
-        if isinstance(label, str) and label and label not in names:
-            names.append(label)
-    skipped = []
-    for item in data.get("skipped") or []:
-        if not isinstance(item, dict):
-            continue
-        label = item.get("name") or item.get("i") or item.get("id")
-        if isinstance(label, str) and label and label not in skipped:
-            skipped.append(label)
+        if isinstance(item, dict):
+            target = removed if item.get("removed") is True else names
+            target.append(display_name(item))
+    skipped = list(dict.fromkeys(display_name(item) for item in data.get("skipped") or [] if isinstance(item, dict)))
     notice = _CANVAS_DELIVERED_NOTICE
     if names:
         notice += "这次交给页面的组件是：" + "、".join(names) + "。"
+    if removed:
+        notice += "拟移除的组件：" + "、".join(removed) + "。"
     if skipped:
         notice += "未送出的项：" + "、".join(skipped) + "。"
-    notice += "检索到的数据源不等于已经配置的组件。"
+    notice += "应用结果和筛选范围以页面显示为准。"
     return notice
 
 

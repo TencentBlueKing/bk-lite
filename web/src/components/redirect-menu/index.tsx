@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef } from 'react';
 import { usePathname } from 'next/navigation';
-import { useScreenAwareRouter } from '@/console-layout';
+import { resolveAppLandingHref, useScreenAwareRouter } from '@/console-layout';
 import { useOptionalClientData } from '@/context/client';
 import { usePermissions } from '@/context/permissions';
 import type { MenuItem } from '@/types/index';
@@ -36,7 +36,7 @@ const findMenuUrl = (items: MenuItem[], path: string): string | null => {
 export default function RedirectToFirstMenu() {
   const router = useScreenAwareRouter();
   const pathname = usePathname();
-  const { menus } = usePermissions();
+  const { menus, loading } = usePermissions();
   const clientState = useOptionalClientData();
   const requestedRef = useRef<string | null>(null);
 
@@ -61,7 +61,7 @@ export default function RedirectToFirstMenu() {
     const waitingForApps = Boolean(
       clientState && (clientState.loading || clientState.appConfigLoading) && apps.length === 0,
     );
-    if (waitingForApps) {
+    if (waitingForApps || (clientId === 'opspilot' && loading)) {
       return;
     }
 
@@ -70,7 +70,9 @@ export default function RedirectToFirstMenu() {
     const registeredHit = registeredPath && registeredPath !== `/${clientId}`
       ? findMenuUrl(menus, registeredPath)
       : null;
-    const destination = registeredHit || firstUrl;
+    const destination = clientId === 'opspilot'
+      ? resolveAppLandingHref({ url: registeredHit || '/opspilot' }, window.location.origin, menus).href
+      : registeredHit || firstUrl;
 
     // A second replace for the same target aborts the navigation still in
     // flight, so the landing page stays blank and header clicks never commit.
@@ -79,7 +81,7 @@ export default function RedirectToFirstMenu() {
     }
     requestedRef.current = destination;
     router.replace(destination);
-  }, [clientState, menus, pathname, router]);
+  }, [clientState, loading, menus, pathname, router]);
 
   return null;
 }

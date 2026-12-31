@@ -149,6 +149,7 @@ def python_execute_direct(code: str, config: RunnableConfig) -> str:
     """用 Python 处理本轮工作区文件与工具结果。目标主机或容器节点操作只走授权作业工具。
 
     在 Server 子进程执行，与 Shell、技能 execute 共享本轮工作目录。可使用已有库解析、聚合数据和生成文件，
+    query_rows('页引用1', '页引用2') 按 page_ref 逐页迭代本轮原始记录，同一引用只读一次。跨页去重对合并后的记录按业务键计算。
     用 large_tool_results/<文件名> 读取完整的工具结果。勿用本工具探测或变更 Server 和目标节点。
 
     Args:

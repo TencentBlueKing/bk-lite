@@ -113,3 +113,20 @@ test('the next request on the same task can apply a new proposal', () => {
   };
   assert.equal(canvas.accept(second), true);
 });
+
+test('a new conversation can restart task numbering without accepting delayed or duplicate writes', () => {
+  resetAnalysisTurnForTests();
+  const canvas = createCanvasIdentity();
+  canvas.armRevision();
+  const first = { ...identity, taskSeq: 3, sessionEpoch: canvas.snapshot().sessionEpoch };
+  canvas.markApplied(first);
+  assert.equal(canvas.accept({ ...first, taskSeq: 1, proposalId: 'older' }), false);
+
+  const second = { ...first, requestTurn: bumpAnalysisTurn(), taskSeq: 1, proposalId: 'second' };
+  assert.equal(canvas.accept(second), true);
+  assert.equal(canvas.accept(first), false);
+  assert.equal(canvas.accept({ ...second, proposalId: first.proposalId }), false);
+  canvas.markApplied(second);
+  assert.equal(canvas.snapshot().acceptedTaskSeq, 1);
+  assert.equal(canvas.accept(second), false);
+});

@@ -71,7 +71,7 @@ def _session(*, extra=None, tools=None):
     session = ToolSession(request, emit)
     session._loop = asyncio.get_running_loop()
     session.workspace = SimpleNamespace(
-        offload=lambda call_id, content, limit: content if len(str(content)) <= 800 else str(content)[:800],
+        offload=lambda call_id, content, limit, *, query=False: content if len(str(content)) <= 800 else str(content)[:800],
         result_path=lambda *_: None,
         sandbox=SimpleNamespace(_root=None),
     )

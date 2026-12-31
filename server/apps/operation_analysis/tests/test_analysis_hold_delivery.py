@@ -224,3 +224,47 @@ def test_delivery_claim_allows_only_one_winner():
             thread.join()
         assert winners.count(True) == 1
         assert winners.count(False) == 1
+
+
+async def test_session_repair_merges_with_the_original_held_proposal(monkeypatch):
+    from unittest.mock import MagicMock
+
+    from apps.opspilot.metis.llm.chain.entity import BasicLLMRequest
+    from apps.opspilot.services.pi_tools import ToolSession
+
+    def fake_run(method, **kwargs):
+        layout = kwargs["proposal"]["layout"]
+        if len(layout) == 2:
+            return {
+                "ok": True,
+                "proposal": {"schemaVersion": "1.0", "layout": layout[:1]},
+                "skipped": [{"i": "b", "name": "B", "reason": "unknown_field", "field": "selectedFields", "allowedFields": ["value"]}],
+            }
+        return {"ok": True, "proposal": {"schemaVersion": "1.0", "layout": layout, "proposalId": "old", "taskSeq": 4}}
+
+    monkeypatch.setattr("apps.opspilot.metis.llm.tools.ops_analysis_dashboard._run_dashboard_rpc", fake_run)
+    key = "session-repair"
+    config = _config(message="搭建两个组件", conversation=key)["configurable"]
+    request = BasicLLMRequest(user_message=config["user_message"], extra_config=config["extra_config"], thread_id=key, user_id="alice", model="")
+    with override_settings(CACHES=_locmem(key)):
+        session = ToolSession(request, MagicMock())
+        session.config["configurable"].update({k: v for k, v in config.items() if k != "_analysis_request_token"})
+        session._handlers = {prepare_dashboard_proposal.name: prepare_dashboard_proposal}
+        session._gate_canvas_tools()
+        first = await prepare_dashboard_proposal.ainvoke(
+            {"proposal": {"schemaVersion": "1.0", "layout": [{"i": "a", "name": "A"}, {"i": "b", "name": "B"}]}},
+            config=session.config,
+        )
+        assert first["data"]["failureClass"] == "repairable"
+        second = await prepare_dashboard_proposal.ainvoke(
+            {"proposal": {"schemaVersion": "1.0", "layout": [{"i": "b", "name": "B"}]}},
+            config=session.config,
+        )
+        value = second["data"]["pageAction"]["value"]
+        assert [item["i"] for item in value["proposal"]["layout"]] == ["a", "b"]
+        assert value["proposalId"] == first["data"]["turn"]["proposalId"] == value["proposal"]["proposalId"]
+        assert value["taskSeq"] == value["proposal"]["taskSeq"] == 1
+        other = ToolSession(request, MagicMock())
+        other._handlers = {prepare_dashboard_proposal.name: prepare_dashboard_proposal}
+        other._gate_canvas_tools()
+        assert other.config["configurable"]["_analysis_request_token"] != session.config["configurable"]["_analysis_request_token"]

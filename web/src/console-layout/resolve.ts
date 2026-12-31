@@ -1,5 +1,5 @@
 import { isMenuPathMatch, findMatchedMenuPath } from '@/utils/menuHelpers';
-import { getClientIdFromRoute, mapClientName } from '@/utils/route';
+import { getClientIdFromRoute, mapClientName, PORTAL_HOME_PATH } from '@/utils/route';
 import type { MenuItem } from '@/types/index';
 import {
   APP_TOP_NAV_CHIP_WIDTH_PX,
@@ -270,6 +270,9 @@ export const resolveAppLandingHref = (
   }
   landingPath = landingPath.length > 1 ? landingPath.replace(/\/+$/, '') : landingPath || '/';
   const firstLeaf = findFirstMenuHrefUnderPrefix(menus, prefix);
+  if (prefix === '/opspilot' && !firstLeaf && menuTreeTouchesPrefix(menus, prefix)) {
+    return { mode: 'same-tab', href: PORTAL_HOME_PATH };
+  }
   if (landingPath === prefix) {
     return firstLeaf ? { mode: 'same-tab', href: firstLeaf } : target;
   }

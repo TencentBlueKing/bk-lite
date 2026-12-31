@@ -17,7 +17,7 @@ from apps.opspilot.services.pi_tools import ToolSession
 )
 async def test_http_receipt_preserves_business_status(status, ok, failed):
     session = ToolSession(RunRequest(user_message="查询磁盘"), None)
-    session.workspace = SimpleNamespace(offload=lambda k, content, limit: content, result_path=lambda k: None)
+    session.workspace = SimpleNamespace(offload=lambda k, content, limit, *, query=False: content, result_path=lambda k: None)
     body = {"success": True, "data": {"status": status, "body": {"result": ok}}}
     msg = ToolMessage(name="openapi_http", tool_call_id="call", content=json.dumps(body))
     result = await session._record_result(msg.name, {}, "call", msg)
@@ -42,7 +42,7 @@ async def test_a_markdown_receipt_cannot_complete_an_explicit_word_request():
     question = "基于历史监控数据分析所有主机未来7天是否存在磁盘资源爆满的风险，梳理成word报告"
     session = ToolSession(RunRequest(user_message=question), None)
     session.expects_file = True
-    session.workspace = SimpleNamespace(offload=lambda k, content, limit: content, result_path=lambda k: None)
+    session.workspace = SimpleNamespace(offload=lambda k, content, limit, *, query=False: content, result_path=lambda k: None)
     wrong = {
         "filename": "报告.md",
         "attachment_asset_id": 2,

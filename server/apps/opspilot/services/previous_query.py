@@ -24,24 +24,36 @@ def _object(value):
     return value if isinstance(value, dict) else {}
 
 
-def _parameters(raw):
-    from apps.opspilot.metis.llm.tools.openapi_http import _merge_call_params, _split_path_query
+def _parameters(raw, method):
+    from apps.opspilot.metis.llm.tools.openapi_http import _merge_call_params, _object_params, _split_path_query
 
     args = _object(raw)
-    _, query = _split_path_query(args.get("path"))
-    params = _merge_call_params(_object(args.get("body")), args.get("query"), args.get("params"), query)
+    _, path_query = _split_path_query(args.get("path"))
+    query, params = args.get("query"), args.get("params")
+    if method == "GET":
+        query, params = _object_params(query), _object_params(params)
+    return _merge_call_params(_object(args.get("body")), query, params, path_query)
+
+
+def _window(params):
     # 留下可重查的分页和时间窗口，不复制自由文本过滤条件、凭据或目标清单。
     fields = ("start", "end", "start_time", "end_time", "step", "lookback_days", "horizon_days", "page", "page_size", "limit", "offset")
     return {k: params[k] for k in fields if k in params and re.fullmatch(r"[0-9][0-9+.:TZ -]*[smhd]?", str(params[k]))}
 
 
-def _coverage(raw):
+def _coverage(raw, path):
     envelope = _object(_object(raw).get("data"))
     data = _object(envelope.get("body")).get("data")
     if isinstance(data, list):
         return {"returned": len(data)}
     if not isinstance(data, dict):
         return {}
+    aggregate = data.get("aggregation")
+    if path == "log/search" and isinstance(aggregate, dict):
+        counts = {k: aggregate[k] for k in ("rows", "unique", "missing", "complete") if type(aggregate.get(k)) in (int, bool)}
+        if isinstance(aggregate.get("field"), str) and re.fullmatch(r"[\w.-]{1,64}", aggregate["field"]):
+            counts["field"] = aggregate["field"]
+        return {"aggregation": counts}
     summary = {k: data[k] for k in ("count", "total", "page", "page_size", "host_count", "has_next") if type(data.get(k)) in (int, bool)}
     if isinstance(data.get("items"), list):
         summary["returned"] = len(data["items"])
@@ -74,13 +86,23 @@ class PreviousQueries:
                 queries.append(query)
         if not self.scope:
             return
+        selections = {}
         for key, method, path in queries[-KEEP_RECENT_TOOL_RESULTS:]:
+            params = _parameters(args.get(key), method)
+            coverage = _coverage(results[key], path)
+            selection = {}
+            if "aggregation" in coverage:
+                # 筛选组编号只在这条消息内有效。避免把查询表达式、对象名带入历史。
+                group = (params.get("log_group_id"), params.get("query") or "*")
+                number = selections.setdefault(json.dumps(group, sort_keys=True), len(selections) + 1)
+                selection["selection"] = {"group": number, "filtered": group[1] != "*"}
             self.items.append(
                 {
                     "method": method,
                     "path": path,
-                    "parameters": _parameters(args.get(key)),
-                    "coverage": _coverage(results[key]),
+                    "parameters": _window(params),
+                    "coverage": coverage,
+                    **selection,
                     "message_id": message.pk,
                     "recorded_at": message.created_at.isoformat(),
                 }
@@ -112,4 +134,7 @@ async def restore_previous_queries(session):
     allowed = {(row["method"], row["path"]): row["summary"] for row in await session.discovery_endpoints()}
     queries = [{**item, "source": allowed[key]} for item in previous if (key := (item["method"], item["path"])) in allowed]
     if queries:
-        session.evidence.append({"tool": "openapi_http", "result": "上一轮查询摘要，参数仅列出时间与分页。需要最新值或更多明细时重新查询。", "queries": queries})
+        note = "上一轮查询摘要，参数仅列出时间与分页。需要最新值或更多明细时重新查询。"
+        if any("selection" in item for item in queries):
+            note += "统计的 selection.group 只在本条记录内区分来源与筛选组合，filtered 为真表示还有限定条件。"
+        session.evidence.append({"tool": "openapi_http", "result": note, "queries": queries})

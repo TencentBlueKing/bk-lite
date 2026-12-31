@@ -331,9 +331,7 @@ def _create_monitor_policy_payload(data: dict, operator: str = "api", domain: st
     serializer.is_valid(raise_exception=True)
     policy = serializer.save()
 
-    policy_lifecycle.initialize_policy(
-        policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts
-    )
+    policy_lifecycle.initialize_policy(policy.id, payload.get("schedule"), payload.get("organizations", []), enable_alerts=policy.enable_alerts)
     return policy, MonitorPolicySerializer(policy).data
 
 
@@ -613,6 +611,7 @@ def _get_authorized_monitor_instances(
     *,
     monitor_object_type_id: str | None = None,
     monitor_object_names=None,
+    candidate_ids=None,
 ):
     instance_permissions, cur_team, error = _get_global_monitor_instance_permissions(
         user_info,
@@ -626,6 +625,8 @@ def _get_authorized_monitor_instances(
         is_active=True,
         monitorinstanceorganization__organization__in=list(scope_ids),
     )
+    if candidate_ids is not None:
+        instance_queryset = instance_queryset.filter(id__in=candidate_ids)
     if monitor_obj_id:
         instance_queryset = instance_queryset.filter(monitor_object_id=monitor_obj_id)
     if requested_ids:
@@ -1695,15 +1696,23 @@ def monitor_instance_metrics(query_data: dict, *args, **kwargs):
     }
 
 
+def _active_at_window_end(alert: MonitorAlert, window_end, observed: bool) -> bool | None:
+    if not observed:
+        return None
+    if alert.end_event_time is not None:
+        return alert.end_event_time > window_end
+    return True if alert.status == "new" else None
+
+
 @nats_client.register
 def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     query_data = _normalize_monitor_query_data(query_data)
-    required_fields = ["monitor_obj_id", "start", "end"]
+    across_objects = query_data.get("scope") == "all_authorized" and "monitor_obj_id" not in query_data
+    required_fields = ["start", "end"] if across_objects else ["monitor_obj_id", "start", "end"]
     for field in required_fields:
         if field not in query_data:
             return {"result": False, "data": [], "message": f"缺少必要参数: {field}"}
 
-    monitor_obj_id = str(query_data["monitor_obj_id"])
     user_info = kwargs.get("user_info", {})
 
     try:
@@ -1734,19 +1743,35 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     if scope_error:
         return scope_error
 
-    permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
-    if error:
-        return error
+    candidates = MonitorAlert.objects.filter(Q(start_event_time__lte=end_dt) | Q(start_event_time__isnull=True, created_at__lte=end_dt))
+    candidates = candidates.filter(Q(end_event_time__gte=start_dt) | Q(end_event_time__isnull=True, updated_at__gte=start_dt))
+    if across_objects:
+        scope = {"scope": "all_authorized"}
+        authorized_map, error = _get_authorized_monitor_instances(
+            user_info,
+            scope_ids,
+            requested_ids=instance_ids or None,
+            candidate_ids=None if instance_ids else candidates.values("monitor_instance_id"),
+        )
+        if error:
+            return error
+    else:
+        monitor_obj_id = str(query_data["monitor_obj_id"])
+        permission, error = _get_monitor_instance_permission(monitor_obj_id, user_info)
+        if error:
+            return error
 
-    authorized_qs = _get_authorized_instance_queryset(
-        permission,
-        scope_ids,
-    ).filter(monitor_object_id=monitor_obj_id, is_deleted=False, is_active=True)
-    authorized_map = {str(instance.id): instance for instance in authorized_qs}
+        obj = MonitorObject.objects.filter(id=monitor_obj_id, is_visible=True).values("id", "name").first()
+        scope = {"query_scope": {"monitor_object_id": obj["id"], "monitor_object_name": obj["name"]}} if obj else {}
+        authorized_qs = _get_authorized_instance_queryset(
+            permission,
+            scope_ids,
+        ).filter(monitor_object_id=monitor_obj_id, is_deleted=False, is_active=True)
+        authorized_map = {str(instance.id): instance for instance in authorized_qs}
     if not authorized_map:
         return {
             "result": True,
-            "data": _paginate_items([], page, page_size),
+            "data": {**_paginate_items([], page, page_size), **scope},
             "message": "",
         }
 
@@ -1763,12 +1788,10 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
         return policy_error
 
     queryset = _filter_nats_visible_alerts(
-        MonitorAlert.objects.filter(monitor_instance_id__in=authorized_instance_ids),
+        candidates.filter(monitor_instance_id__in=authorized_instance_ids),
         scope_ids,
         accessible_policy_qs,
     )
-    queryset = queryset.filter(Q(start_event_time__lte=end_dt) | Q(start_event_time__isnull=True, created_at__lte=end_dt))
-    queryset = queryset.filter(Q(end_event_time__gte=start_dt) | Q(end_event_time__isnull=True, updated_at__gte=start_dt))
 
     if status_values:
         queryset = queryset.filter(status__in=status_values)
@@ -1781,10 +1804,19 @@ def query_monitor_alert_segments(query_data: dict, *args, **kwargs):
     total_count = ordered_queryset.count()
     start = min(total_count, (page - 1) * page_size)
     end = start + page_size
-    items = [_build_monitor_alert_segment(alert) for alert in ordered_queryset[start:end]]
+    window_end = timezone.make_aware(end_dt, timezone.get_default_timezone()) if timezone.is_naive(end_dt) else end_dt
+    observed = window_end <= timezone.now()
+    items = []
+    for alert in ordered_queryset[start:end]:
+        item = _build_monitor_alert_segment(alert)
+        item["active_at_window_end"] = _active_at_window_end(alert, window_end, observed)
+        if across_objects:
+            item["monitor_obj_id"] = str(authorized_map[str(item["monitor_instance_id"])].monitor_object_id)
+        items.append(item)
     return {
         "result": True,
         "data": {
+            **scope,
             "count": total_count,
             "page": page,
             "page_size": page_size,

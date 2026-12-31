@@ -5,6 +5,7 @@ from apps.core.openapi.token_scope import MODE_ALLOWLIST, is_canonical_scope
 OPSPILOT_BUILTIN_SYSTEM_ID = "opspilot-built-in"
 OPSPILOT_BUILTIN_TOKEN_NAME = "opspilot-built-in"
 CATALOG_ENDPOINT = "GET system-mgmt/openapi-catalog"
+APM_TRACE_ENDPOINTS = ("GET apm/traces", "GET apm/traces/detail")
 
 OPSPILOT_BUILTIN_ENDPOINTS = (
     "GET cmdb/models",
@@ -23,6 +24,7 @@ OPSPILOT_BUILTIN_ENDPOINTS = (
     "DELETE cmdb/instance-association",
     "GET log/groups",
     "GET log/search",
+    *APM_TRACE_ENDPOINTS,
     "GET alerts/list",
     "GET alerts/detail",
     "GET alerts/events",

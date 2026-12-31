@@ -30,6 +30,7 @@ vi.mock('@/context/client', () => ({
 import { usePathname } from 'next/navigation';
 import { usePermissions } from '@/context/permissions';
 import RedirectToFirstMenu from '../index';
+import type { MenuItem } from '@/types/index';
 import { PORTAL_HOME_PATH } from '@/utils/route';
 
 describe('RedirectToFirstMenu', () => {
@@ -52,33 +53,52 @@ describe('RedirectToFirstMenu', () => {
     expect(replace).toHaveBeenCalledWith(PORTAL_HOME_PATH);
   });
 
-  it('redirects app landing pages to the first accessible menu', () => {
+  const studio: MenuItem = {
+    name: 'bot_list', title: '工作台', url: '/opspilot/studio', icon: '', operation: ['View'],
+    isNotMenuItem: true,
+  };
+  const skill: MenuItem = {
+    name: 'skill_list', title: '智能体', url: '/opspilot/skill', icon: '', operation: ['View'],
+  };
+
+  it('returns to the portal when Studio is the only accessible OpsPilot menu', () => {
     vi.mocked(usePathname).mockReturnValue('/opspilot');
     vi.mocked(usePermissions).mockReturnValue({
-      menus: [{ url: '/opspilot/studio', name: 'studio' } as any],
-      loading: false,
-      permissions: {},
-      hasPermission: () => true,
+      menus: [studio], loading: false, permissions: {}, hasPermission: () => true,
     });
 
     render(<RedirectToFirstMenu />);
 
-    expect(replace).toHaveBeenCalledWith('/opspilot/studio');
+    expect(replace).toHaveBeenCalledWith(PORTAL_HOME_PATH);
   });
 
-  it('keeps screen when redirecting from an app landing page', () => {
-    search = 'screen=true';
+  it('waits for OpsPilot permissions before falling back to the portal', () => {
     vi.mocked(usePathname).mockReturnValue('/opspilot');
     vi.mocked(usePermissions).mockReturnValue({
-      menus: [{ url: '/opspilot/studio', name: 'studio' } as any],
-      loading: false,
-      permissions: {},
-      hasPermission: () => true,
+      menus: [studio], loading: true, permissions: {}, hasPermission: () => false,
     });
 
     render(<RedirectToFirstMenu />);
 
-    expect(replace).toHaveBeenCalledWith('/opspilot/studio?screen=true');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('skips a hidden registered Studio page and preserves screen mode', () => {
+    search = 'screen=true';
+    vi.mocked(usePathname).mockReturnValue('/opspilot');
+    clientState.current = {
+      clientData: [{ name: 'opspilot', url: studio.url }],
+      appConfigList: [],
+      loading: false,
+      appConfigLoading: false,
+    };
+    vi.mocked(usePermissions).mockReturnValue({
+      menus: [studio, skill], loading: false, permissions: {}, hasPermission: () => true,
+    });
+
+    render(<RedirectToFirstMenu />);
+
+    expect(replace).toHaveBeenCalledWith('/opspilot/skill?screen=true');
   });
 
   it('redirects with optimistic menus even while permissions are still loading', () => {

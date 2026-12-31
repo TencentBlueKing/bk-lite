@@ -564,6 +564,13 @@ def attach_coverage(payload: dict[str, Any]) -> dict[str, Any]:
     page_size = _coverage_field(sources, "page_size")
     if total is None or page is None or page_size is None or page < 1 or page_size < 1:
         limit = _coverage_field(sources, "limit")
+        if isinstance(sources[0].get("aggregation"), dict) and not rows:
+            return payload
+        if "next_cursor" in sources[0]:
+            coverage = {"returned": len(rows), "delivered": True, "has_next": bool(sources[0]["next_cursor"])}
+            if limit is not None:
+                coverage["limit"] = limit
+            return _with_page_front(payload, coverage, rows)
         if limit is None or limit < 1:
             return payload
         coverage = {

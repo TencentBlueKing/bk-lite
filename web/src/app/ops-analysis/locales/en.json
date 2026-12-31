@@ -1194,7 +1194,7 @@
       "connect": "Related"
     },
     "editStateTooLarge": "This dashboard's edit configuration is too long to apply safely. Remove some widgets before describing changes.",
-    "aiApplySuccess": "AI changes were applied. You can undo them before saving",
+    "aiApplySuccess": "Applied to the dashboard draft. Changes are unsaved and can be undone.",
     "aiWriteLocked": "Share pages, the homepage, carousel playback, and subscription rendering cannot change this dashboard.",
     "aiTurnSchema": "The proposal shape is wrong. Correct the named fields and submit again.",
     "aiTurnGap": "The proposal still differs from the request. Correct the named fields and submit again.",

@@ -47,7 +47,7 @@ def _omit_blank(params):
     schema=AlertListRequestSerializer,
     response_schema=responses.AlertPage,
     permission="Alarms-View",
-    summary=f"分页查询告警中心列表，默认含历史告警，按创建时间降序。activate=1 仅查活跃告警（{_ORG_SCOPE}）",
+    summary=f"分页查询告警中心列表，默认含历史告警，按创建时间降序。恢复状态仅描述告警，业务影响可按资源和发生时段对照请求记录。activate=1 仅查活跃告警（{_ORG_SCOPE}）",
 )
 def openapi_list_alerts(
     page=1,
@@ -107,7 +107,7 @@ def openapi_list_alerts(
     schema=AlertIdRequestSerializer,
     response_schema=responses.AlertDetail,
     permission="Alarms-View",
-    summary=f"按业务告警 ID 查询告警详情（{_ORG_SCOPE}）",
+    summary=f"按业务告警 ID 查详情和通知回执。rule_id 属于告警中心，event_count 只计事件。notification_records 为空时投递未知，发送成功不代表已读（{_ORG_SCOPE}）",
 )
 def openapi_get_alert(alert_id, *, team=None, user_info=None):
     return _run_alerts_openapi(lambda: _service(team, user_info).get_alert(alert_id))
@@ -119,7 +119,7 @@ def openapi_get_alert(alert_id, *, team=None, user_info=None):
     schema=AlertEventsRequestSerializer,
     response_schema=responses.EventPage,
     permission="Alarms-View",
-    summary=f"按业务告警 ID 分页查询关联事件（{_ORG_SCOPE}）",
+    summary=f"按业务告警 ID 分页查询关联事件与来源规则 source_rule_id。内置监控上报的是监控策略 policy_id（{_ORG_SCOPE}）",
 )
 def openapi_list_alert_events(alert_id, page=1, page_size=20, *, team=None, user_info=None):
     query = {"page": page, "page_size": page_size}

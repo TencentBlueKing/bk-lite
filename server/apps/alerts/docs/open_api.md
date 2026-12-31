@@ -14,7 +14,7 @@
 |---|---|---|
 | GET | `alerts/list` | 筛选字段 |
 | GET | `alerts/detail` | query `alert_id` |
-| GET | `alerts/events` | query `alert_id` |
+| GET | `alerts/events` | query `alert_id`。事件的 `source_rule_id` 属于原始来源，内置监控上报监控策略 ID。列表、详情的 `rule_id` 属于告警中心，两者分别解释 |
 | POST | `alerts/assign` | body `alert_id`、`assignee` |
 | POST | `alerts/acknowledge` | body `alert_id` |
 | POST | `alerts/reassign` | body `alert_id`、`assignee` |
@@ -200,6 +200,8 @@ Query 参数：
 列表响应不包含数据库内部 ID、`labels`、`enrichment` 及事件明细。
 
 ### 3.2 查询告警详情
+
+统一网关 `GET alerts/detail` 还返回 `notification_records`，按告警 ID 统计通知总记录数（total）、成功（success）、部分成功（partial_success）和失败（failed）。与关联事件数量 event_count 分开计算。没有回执时返回 null，无法据此确认是否发送、到达或已读。
 
 - 方法与 URL：`GET /alerts/{alert_id}`
 - 作用：查询单个可见告警的完整信息。
