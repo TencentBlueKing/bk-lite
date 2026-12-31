@@ -64,6 +64,7 @@ Use read-only sub-agents through the host collaboration mechanism when available
 
 - The full combined review scope and any commit list.
 - The requested outcome and paths to the behavior evidence.
+- Apply the [ARD review rules](../../../docs/ard/README.md#开发与评审) in the behavior pass. Trace architecture changes from the implementation even when no ARD file changed. Flag missing or inaccurate updates and cite the relevant code and documentation.
 - The brief: "Report: (a) requested requirements that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Cite the requirement or code evidence for each finding. Under 400 words."
 
 If intent is incomplete, the Behavior axis reports the limit and still checks regressions and runtime correctness.
