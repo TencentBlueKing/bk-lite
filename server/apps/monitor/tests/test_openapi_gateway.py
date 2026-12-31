@@ -28,6 +28,7 @@ from apps.monitor.services.manual_collect import ManualCollectService
 from apps.monitor.services.metrics import Metrics
 from apps.monitor.services.monitor_instance_removal import MonitorInstanceRemovalService
 from apps.monitor.services.node_mgmt import InstanceConfigService
+from apps.monitor.utils.victoriametrics_api import VictoriaMetricsAPI
 from apps.node_mgmt.models import CloudRegion, Node, NodeOrganization
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
@@ -1672,3 +1673,115 @@ def test_range_array_encoding_keeps_opaque_instance_ids_scoped(tenants, monkeypa
     ]:
         response = client.get(RANGE_URL, {**query, **bad}, **_auth(tenants.a.token))
         assert response.status_code == 400, response.json()
+
+
+WINDOW_URL = "/openapi/v1/monitor/metrics/query"
+
+
+@pytest.fixture
+def window_request(tenants):
+    obj = _object(f"obj-{uuid.uuid4().hex[:6]}")
+    metric = _metric(obj)
+    metric.query = "sum by (instance_id, model) (increase(requests_counter{__$labels__}[1h]))"
+    metric.dimensions = [{"name": name} for name in ("instance_id", "model", "customer_id", "virtual_key_id")]
+    metric.unit = "count"
+    metric.save()
+    instance = MonitorInstance.objects.create(id="gateway01", name="gateway", monitor_object=obj)
+    MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=tenants.a.team.id)
+    return {"instance_name": instance.name, "object_name": obj.name, "metric_name": metric.name, "window": "7d"}
+
+
+def test_metric_window_is_scoped_to_tenant(tenants, window_request, monkeypatch):
+    queries = []
+
+    def get_metrics(query):
+        queries.append(query)
+        return {"status": "success", "data": {"result": [{"metric": {"model": "m1"}, "value": [1, "12"]}]}}
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(get_metrics))
+    body = dict(window_request, filters={"customer_id": "c1", "virtual_key_id": ["a.b", "x|y"]}, group_by=["model"])
+    client = APIClient()
+    denied = client.post(WINDOW_URL, body, format="json", **_auth(tenants.b.token))
+    assert denied.status_code == 400 and not queries, denied.json()
+    response = client.post(WINDOW_URL, body, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["series"][0]["point"]["value"] == "12"
+    assert data["unit"] == "count" and "query" not in data
+    (query,) = queries
+    assert "sum by (instance_id, model) (increase(requests_counter{" in query
+    assert 'instance_id=~"gateway01"' in query and 'customer_id="c1"' in query
+    assert r'virtual_key_id=~"a\\.b|x\\|y"' in query
+    assert 'collect_type!="script"' in query and "[7d]" in query and "[1h]" not in query
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"query": "up"},
+        {"sql": "SELECT 1"},
+        {"team": 1},
+        {"window": "90d"},
+        {"aggregation": "invalid"},
+        {"group_by": ["instance_id"]},
+        {"filters": {"unknown": "x"}},
+        {"filters": {"model": []}},
+        {"filters": {"model": ["a"] * 51}},
+        {"filters": {"model": "a\nb"}},
+    ],
+)
+def test_metric_window_rejects_unsafe_input(tenants, window_request, invalid, monkeypatch):
+    calls = []
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(calls.append))
+    response = APIClient().post(WINDOW_URL, {**window_request, **invalid}, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400 and not calls, response.json()
+
+
+def test_metric_window_permission_required(window_request):
+    tenant = _make_tenant(team_name="mon-window-none", username="window-none", domain="none.test.com", grant=False)
+    response = APIClient().post(WINDOW_URL, window_request, format="json", **_auth(tenant.token))
+    assert response.status_code == 403 and response.json()["code"] == "PERM_MISSING"
+
+
+@pytest.mark.parametrize("window", ["24h", "7d", "30d"])
+def test_metric_window_counter_defaults_and_limit(tenants, window_request, monkeypatch, window):
+    Metric.objects.filter(name=window_request["metric_name"]).update(query="input_tokens_total_counter{__$labels__}")
+    monkeypatch.setattr(Metrics, "CARD_QUERY_MAX_SERIES", 1)
+    queries = []
+
+    def get_metrics(query):
+        queries.append(query)
+        return {"status": "success", "data": {"result": [{"value": [1, "10"]}, {"value": [1, "20"]}]}}
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(get_metrics))
+    response = APIClient().post(WINDOW_URL, dict(window_request, window=window), format="json", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    assert data["truncated"] and len(data["series"]) == 1
+    assert "sum by (instance_id) (increase(input_tokens_total_counter{" in queries[0]
+    assert f"[{window}]" in queries[0]
+
+
+@pytest.mark.parametrize("formula", ["cpu{__$labels__}", 'increase(x{__$labels__,model="fixed"}[1h])', "rate(x{__$labels__}[5m])"])
+def test_metric_window_preserves_formula_boundaries(tenants, window_request, monkeypatch, formula):
+    Metric.objects.filter(name=window_request["metric_name"]).update(query=formula)
+    calls = []
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(calls.append))
+    response = APIClient().post(WINDOW_URL, window_request, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400 and not calls, response.json()
+
+
+def test_metric_window_rejects_oversized_query_before_vm(tenants, window_request, monkeypatch):
+    calls = []
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(calls.append))
+    body = dict(window_request, filters={"model": [str(i) + "模" * 150 for i in range(50)]})
+    response = APIClient().post(WINDOW_URL, body, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400 and not calls
+    assert "长度限制" in response.json()["message"]
+
+
+def test_metric_window_upstream_error_does_not_return_zero(tenants, window_request, monkeypatch):
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", lambda self, query: {"status": "error", "error": "private upstream details"})
+    response = APIClient().post(WINDOW_URL, window_request, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400
+    assert response.json()["message"] == "指标查询失败"
