@@ -25,10 +25,10 @@ ARD 按代码组织模块入口、数据流和依赖证据。当前代码、配�
 | [celery-runtime](modules/celery-runtime.md) | 周期调度、任务路由、队列归属与并发预算 |
 | [rum](modules/rum.md) | 浏览器采集、会话与追踪、回放授权、告警和投递 |
 | [workflow](modules/workflow.md) | 定义与发布、触发、执行、产物和完成通知 |
-| [frontend](modules/frontend.md) | Web、移动端与嵌入式对话 |
-| [agents](modules/agents.md) | 采集、主机执行与安装 |
-| [algorithms](modules/algorithms.md) | 训练入口与服务构建 |
-| [infra-deployment](modules/infra-deployment.md) | 部署单元、启动与异步队列 |
+| [frontend](modules/frontend.md) | Web 控制台、移动端与嵌入式对话的身份和请求路径 |
+| [agents](modules/agents.md) | 控制器安装、采集进程、主机与区域执行、结果回传 |
+| [algorithms](modules/algorithms.md) | 训练入口与数据下载、模型产物、服务构建与推理 |
+| [infra-deployment](modules/infra-deployment.md) | 部署单元、进程启动、就绪、队列与外部依赖 |
 
 ## 图件与历史分析
 
