@@ -1804,7 +1804,7 @@ def test_metric_window_rate_range(tenants, window_request, monkeypatch):
     query, start, end, step = calls[0]
     assert end - start == 604800 and step == data["step"] == data["lookback"] == "300s"
     assert 'customer_id="c1"' in query and "rate(requests_counter{" in query and "[300s]" in query
-    assert data["series"][0] == {"labels": {"model": "a"}, "points": [{"timestamp": 1, "value": "2"}]}
+    assert data["series"][0] == {"labels": {"model": "a"}, "points": [{"timestamp": 1, "value": "2"}], "point": {"timestamp": 1, "value": "2"}}
     assert data["truncated"] and len(data["series"]) == 49 and data["unit"] == "count/s"
 
 

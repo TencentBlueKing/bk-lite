@@ -221,6 +221,8 @@ def query_metric_window(
     if result.get("result") is False:
         return result
     if ranged:
+        for series in result["series"]:
+            series["point"] = series["points"][-1] if series["points"] else None
         result.update(step=step, lookback=lookback)
     result.update(metric_id=metric.id, instance_id=instance.id, unit=unit)
     return _attach_name_fields(result, prepared)

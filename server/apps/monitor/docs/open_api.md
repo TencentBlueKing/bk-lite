@@ -49,7 +49,7 @@ GET 数组参数可使用逗号分隔。若实例 ID 自带逗号，按元素传
 }
 ```
 
-- `range` 返回 `data.series[].points[]`（timestamp、value）、`step` 和 `lookback`。步长为正整数秒或 s/m/h/d 时长，默认 5m，最多一天。回看周期可选值同 window，默认等于步长。首点回看可能使用 start 之前的数据。只统计区间总量请用 instant。
+- `range` 返回 `data.series[].points[]`（timestamp、value）、`step` 和 `lookback`。步长为正整数秒或 s/m/h/d 时长，默认 5m，最多一天。回看周期可选值同 window，默认等于步长。每条序列的 point 保留最后一个返回点，无点时为 null。首点回看可能使用 start 之前的数据。只统计区间总量请用 instant。
 - 趋势最多每条 10000 点，序列上限取 200 和 100000 除以每条预计点数向下取整的较小值。超限分组会标记 truncated。请缩小筛选范围后重查，不能用截断结果计算总量。
 - `rate` 使用与 increase 相同的计数器模板，返回每秒速率，单位为原单位/s。`avg_over_time` 使用简单 Gauge 选择器，例如 `temperature_gauge{__$labels__}`，跨序列平均请同时设置 `aggregation=avg`。
 - `histogram_quantile` 必须传 0～1 的 quantile，如 0.95。使用简单的 `*_bucket{__$labels__}` 或 histogram_quantile 包裹的 sum by (..., le) (rate/increase(...)) 模板。按 le 合并桶后计算分位，不能筛选或分组 le。登记单位须与桶边界一致。

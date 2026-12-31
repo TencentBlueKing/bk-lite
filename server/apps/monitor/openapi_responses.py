@@ -103,8 +103,7 @@ class NamedInstant(Instant):
     object_name = serializers.CharField(help_text="监控对象名称。")
 
 
-class WindowSeries(MetricSeriesSerializer):
-    point = MetricPointSerializer(required=False, allow_null=True, help_text="即时查询的统计值。")
+class WindowSeries(InstantSeries):
     points = MetricPointSerializer(many=True, required=False, help_text="历史查询按时间排列的统计值。")
 
 
