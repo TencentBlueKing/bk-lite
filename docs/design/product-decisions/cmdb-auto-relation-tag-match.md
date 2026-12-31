@@ -1,7 +1,6 @@
 # CMDB 自动关联标签匹配产品决策记忆
 
 - 最近更新：2026-12-09
-- 当前规格：`specs/changes/cmdb-auto-relation-tag-match/spec.md`
 
 ## 产品定位
 
@@ -43,4 +42,3 @@
 ## 决策来源
 
 - 用户确认方案 A（应用普通字段对目标 tag key）。
-- `specs/changes/cmdb-auto-relation-tag-match/spec.md`

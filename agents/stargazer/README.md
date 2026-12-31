@@ -3,8 +3,7 @@
 Stargazer 是配置采集与业务监控采集代理。运行形态为单个无状态 Sanic 服务；不再启动
 ARQ Worker，也不把 Redis 当作任务队列。
 
-完整设计见
-[`specs/changes/stargazer-stateless-async-collection/spec.md`](../../specs/changes/stargazer-stateless-async-collection/spec.md)。
+参见[采集与执行架构](../../docs/ard/modules/agents.md)和 [JetStream 发布手册](../../docs/operations/stargazer-jetstream.md)。
 
 ## 启动
 

@@ -1,7 +1,6 @@
 # SSL 证书采集产品决策记忆
 
 - 最近更新：2026-09-16
-- 当前规格：`specs/changes/cmdb-ssl-cer-collection/spec.md`
 
 ## 产品定位
 

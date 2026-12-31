@@ -1,7 +1,6 @@
 # 节点管理安装维护页产品决策记忆
 
 - 最近更新：2026-12-28
-- 当前规格：`specs/changes/node-mgmt-install-page/spec.md`
 
 ## 产品定位
 
@@ -56,7 +55,7 @@
 - 2026-11-27 产品确认：按收口方案写成规格，先不实现。
 - 2026-11-27 产品确认：批量命令的到期、台数和版本可以调整。到期从创建时间重算，不从调整时刻另起。
 - 2026-11-27 产品确认：页签从左到右为远程任务、手动安装、批量命令。
-- 2026-11-30 产品确认：维护页上架时，Windows 批量命令进入「批量命令」页签，复制和撤销与 Linux 相同。向导交付见 `specs/changes/node-mgmt-windows-bulk-install/spec.md`。
+- 2026-11-30 产品确认：维护页上架时，Windows 批量命令进入「批量命令」页签，复制和撤销与 Linux 相同。向导交付见 [历史记录 node-mgmt-windows-bulk-install](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-windows-bulk-install/spec.md)。
 - 2026-12-01 产品确认：调整版本对已经发出去的旧命令生效，下一次接入安装新版本。Windows 批次与 Linux 批次同页签，复制时带引导程序和短命令。
 - 2026-12-01 产品确认：三条列表各自按交付字段筛选。新的卸载任务记下当时的控制器版本。
 - 2026-12-28 产品确认：手动安装记录里的 IP 作为主机管理 IP，心跳使用它，不受 30 分钟令牌有效期限制。

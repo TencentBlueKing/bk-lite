@@ -1,16 +1,16 @@
 ---
 name: code-review
-description: Review committed or uncommitted changes along two axes — repository standards and the originating capability contract or change spec. Use for a branch, PR, or work-in-progress review.
+description: Review committed or uncommitted changes along two axes — repository standards and the requested behavior. Use for a branch, PR, or work-in-progress review.
 ---
 
 Two-axis review of the complete requested diff, including staged, unstaged, and relevant untracked files for work in progress:
 
 - **Standards** — does the code conform to this repo's documented coding standards?
-- **Spec** — does the code faithfully implement the originating capability contract, change spec, or ticket?
+- **Behavior** — does the code implement the user’s requested behavior and preserve existing contracts?
 
-Both axes run as **parallel sub-agents** so they don't pollute each other's context, then this skill aggregates their findings.
+When delegation is available and authorized, run the axes as parallel read-only sub-agents. Otherwise perform separate passes. The main agent verifies and aggregates findings.
 
-The issue tracker should have been provided to you — run `$setup-matt-pocock-skills` if `docs/agents/issue-tracker.md` is missing.
+Use the task’s poteto-mode route. A review does not require an Issue or a spec. Output in the conversation by default; persist only a necessary, explicitly requested record under `docs/reviews/<topic>/`.
 
 ## Process
 
@@ -22,18 +22,13 @@ For work in progress, capture `git status --short`, `git diff --cached`, `git di
 
 Confirm an explicit fixed point resolves with `git rev-parse <fixed-point>`. Confirm the combined scope is non-empty; a bad ref or empty scope should fail here, not inside the sub-agents.
 
-### 2. Identify the spec source
+### 2. Identify the behavior sources
 
-Look for the originating spec, in this order:
-
-1. A local spec or ticket path the user passed.
-2. A contract or change spec under `specs/capabilities/` or `specs/changes/` matching the changed surface.
-3. A referenced implementation design under `specs/`.
-4. If nothing is found, ask the user where the spec is. If they say there isn't one, the **Spec** sub-agent will skip and report "no spec available".
+Start with the user's request and confirmed decisions. Read relevant code, configuration, callers, and tests, then `docs/ard/`, `docs/design/product-decisions/`, or `docs/adr/` where they describe the changed surface. Distinguish intended behavior from existing behavior. If intent cannot be established, state that limitation and review observable correctness; do not stop merely because there is no spec.
 
 ### 3. Identify the standards sources
 
-Anything in the repo that documents how code should be written, such as `CODING_STANDARDS.md` or `CONTRIBUTING.md`.
+Read root `AGENTS.md`, the relevant `docs/engineering/` sections, and the changed module's local instructions. Use current code and tests to verify which rules apply.
 
 On top of whatever the repo documents, the Standards axis always carries the **smell baseline** below — a fixed set of Fowler code smells (_Refactoring_, ch.3) that applies even when a repo documents nothing. Two rules bind it:
 
@@ -50,14 +45,14 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 - **Repeated Switches** — the same `switch`/`if`-cascade on the same type recurs across the change. → replace with polymorphism, or one map both sites share.
 - **Shotgun Surgery** — one logical change forces scattered edits across many files in the diff. → gather what changes together into one module.
 - **Divergent Change** — one file or module is edited for several unrelated reasons. → split so each module changes for one reason.
-- **Speculative Generality** — abstraction, parameters, or hooks added for needs the spec doesn't have. → delete it; inline back until a real need shows.
+- **Speculative Generality** — abstraction, parameters, or hooks added for needs the user did not request. → delete it; inline back until a real need shows.
 - **Message Chains** — long `a.b().c().d()` navigation the caller shouldn't depend on. → hide the walk behind one method on the first object.
 - **Middle Man** — a class or function that mostly just delegates onward. → cut it, call the real target direct.
 - **Refused Bequest** — a subclass or implementer that ignores or overrides most of what it inherits. → drop the inheritance, use composition.
 
-### 4. Spawn both sub-agents in parallel
+### 4. Review both axes
 
-Spawn the Standards and Spec sub-agents in parallel using the available collaboration mechanism.
+Use read-only sub-agents through the host collaboration mechanism when available and authorized; otherwise run both passes locally.
 
 **Standards sub-agent prompt** — include:
 
@@ -65,17 +60,18 @@ Spawn the Standards and Spec sub-agents in parallel using the available collabor
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full — the sub-agent has no other access to it.
 - The brief: "Report — per file/hunk where relevant — (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls — documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
 
-**Spec sub-agent prompt** — include:
+**Behavior sub-agent prompt** — include:
 
 - The full combined review scope and any commit list.
-- The path or fetched contents of the spec.
-- The brief: "Report: (a) requirements the spec asked for that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Quote the spec line for each finding. Under 400 words."
+- The requested outcome and paths to the behavior evidence.
+- Apply the [ARD review rules](../../../docs/ard/README.md#开发与评审) in the behavior pass. Trace architecture changes from the implementation even when no ARD file changed. Flag missing or inaccurate updates and cite the relevant code and documentation.
+- The brief: "Report: (a) requested requirements that are missing or partial; (b) behaviour in the diff that wasn't asked for (scope creep); (c) requirements that look implemented but where the implementation looks wrong. Cite the requirement or code evidence for each finding. Under 400 words."
 
-If the spec is missing, skip the Spec sub-agent and note this in the final report.
+If intent is incomplete, the Behavior axis reports the limit and still checks regressions and runtime correctness.
 
 ### 5. Aggregate
 
-Present the two reports under `## Standards` and `## Spec` headings, verbatim or lightly cleaned. Do **not** merge or rerank findings — the two axes are deliberately separate (see _Why two axes_).
+Independently verify the findings against the diff, then present the two reports under `## Standards` and `## Behavior` headings, with evidence. Do **not** merge or rerank findings — the two axes are deliberately separate (see _Why two axes_).
 
 End with a one-line summary: total findings per axis, and the worst issue _within each axis_ (if any). Don't pick a single winner across axes — that's the reranking the separation exists to prevent.
 
@@ -83,7 +79,7 @@ End with a one-line summary: total findings per axis, and the worst issue _withi
 
 A change can pass one axis and fail the other:
 
-- Code that follows every standard but implements the wrong thing → **Standards pass, Spec fail.**
-- Code that does exactly what the issue asked but breaks the project's conventions → **Spec pass, Standards fail.**
+- Code that follows every standard but implements the wrong thing → **Standards pass, Behavior fail.**
+- Code that does exactly what the issue asked but breaks the project's conventions → **Behavior pass, Standards fail.**
 
 Reporting them separately stops one axis from masking the other.

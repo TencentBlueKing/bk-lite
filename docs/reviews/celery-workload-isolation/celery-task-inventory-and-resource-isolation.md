@@ -1,8 +1,8 @@
 # Celery 全量任务清单与低内存资源隔离建议
 
-> 历史调研归档：本文针对旧 `dd39ab8c23`，不代表最新上游部署。当前182项任务、原生prefork和既有专用消费者见[最新清单](celery-current-task-inventory.md)，实施以[当前设计](../../../openspec/changes/isolate-celery-workload-runtime/design.md)为准。
+> 历史调研归档：本文针对旧 `dd39ab8c23`，不代表最新上游部署。当前182项任务、原生prefork和既有专用消费者见[最新清单](celery-current-task-inventory.md)，实施以[当前设计](../../ard/modules/celery-runtime.md)为准。
 
-> 当前实施设计以 [统一弹性架构计划](../../../openspec/changes/isolate-celery-workload-runtime/design.md) 与 [实施任务](../../../openspec/changes/isolate-celery-workload-runtime/tasks.md) 为准：四类独立执行池、可配置 MIN/MAX、所有 MAX 的总预算约束，仅改运行架构。本文保留前期调查与方案比较；其中旧拓扑、固定并发和业务优化建议不构成本次实施要求。
+> 当前实施设计以 [Celery 运行架构](../../ard/modules/celery-runtime.md) 与 [实施任务](../../validation/celery-runtime.md) 为准：四类独立执行池、可配置 MIN/MAX、所有 MAX 的总预算约束，仅改运行架构。本文保留前期调查与方案比较；其中旧拓扑、固定并发和业务优化建议不构成本次实施要求。
 
 - 分析日期：2026-10-30；基线提交见配套 JSON。
 - 场景：整机通常为 **16–32GB，数据库、图库、消息代理、后端等所有组件同机部署**。
@@ -325,31 +325,31 @@ CPU专池能减少同进程GIL竞争，但同机CPU、内存和图库仍共享�
 
 | 真实任务名 / 定义入口 | 作用与实际触发 | 实时 / 耗时 / 并发 / 内存 | 执行类 |
 |---|---|---|---|
-| `apps.opspilot.tasks.general_embed`<br>[源码](../../../server/apps/opspilot/tasks.py#L251) | 文档批量向量化和索引；文档上传/批量重新处理 | 低 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.retrain_all`<br>[源码](../../../server/apps/opspilot/tasks.py#L259) | 整个知识库重新向量化；用户知识库重建 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.invoke_document_to_es`<br>[源码](../../../server/apps/opspilot/tasks.py#L338) | 单文档删除旧索引并重建；历史消息导入异步；批量嵌入中直调 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.sync_web_page_knowledge`<br>[源码](../../../server/apps/opspilot/tasks.py#L515) | 下载网页、更新文档并嵌入；动态：网页知识模型配置 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs`<br>[源码](../../../server/apps/opspilot/tasks.py#L583) | 批量文档生成问答；问答API/序列化器 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.generate_answer`<br>[源码](../../../server/apps/opspilot/tasks.py#L666) | 已有问答生成/更新答案；用户问答API | 中 / 高 / 中 / 中 | B |
-| `apps.opspilot.tasks.rebuild_graph_community_by_instance`<br>[源码](../../../server/apps/opspilot/tasks.py#L692) | 重建知识图谱社区；用户图谱API | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_graph`<br>[源码](../../../server/apps/opspilot/tasks.py#L711) | 创建知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.update_graph`<br>[源码](../../../server/apps/opspilot/tasks.py#L732) | 增量更新知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_json`<br>[源码](../../../server/apps/opspilot/tasks.py#L753) | JSON批量问答写入与嵌入；用户导入API | 中 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_custom`<br>[源码](../../../server/apps/opspilot/tasks.py#L975) | 自定义问答批量写入与嵌入；用户问答API | 中 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.create_qa_pairs_by_chunk`<br>[源码](../../../server/apps/opspilot/tasks.py#L1006) | 分块内容通过LLM生成问答；用户问答API | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.chat_flow_celery_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1078) | 执行周期ChatFlow，可能有LLM和工具链；动态：工作流周期节点 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.chat_flow_test_execute_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1108) | 配置页工作流测试，完整执行引擎；用户测试API | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.update_graph_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1133) | 更新图谱进度；GraphUtils直接调用；未见异步投递 | 中 / 低 / 中 / 低 | B |
-| `apps.opspilot.tasks.process_wechat_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1238) | 企微消息执行ChatFlow并回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_enterprise_wechat_aibot_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1259) | 企微智能机器人执行ChatFlow后投递回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_enterprise_wechat_aibot_reply`<br>[源码](../../../server/apps/opspilot/tasks.py#L1290) | 发送已生成文本并标记完成；消息任务/渠道快速回复 | 高 / 中 / 高 / 中 | I |
-| `apps.opspilot.tasks.process_dingtalk_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1304) | 钉钉消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_wechat_official_message`<br>[源码](../../../server/apps/opspilot/tasks.py#L1357) | 公众号消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
-| `apps.opspilot.tasks.process_memory_write_cache`<br>[源码](../../../server/apps/opspilot/tasks.py#L1378) | 写记忆缓存，达阈值同步调用LLM整理写入；工作流记忆节点 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.flush_memory_write_cache_for_node`<br>[源码](../../../server/apps/opspilot/tasks.py#L1464) | 遍历节点目标并同步刷新记忆；Bot更新异步/全局刷新中直调 | 低 / 高 / 中 / 高 | B |
-| `apps.opspilot.tasks.flush_all_pending_memory_write_cache`<br>[源码](../../../server/apps/opspilot/tasks.py#L1497) | 遍历全量待刷新分组并同步刷新；静态：每日00:00 | 低 / 高 / 低 / 高 | B |
-| `apps.opspilot.tasks.process_memory_write`<br>[源码](../../../server/apps/opspilot/tasks.py#L1857) | LLM处理记忆后写存储；工作流异步/缓存缺少标识时直调 | 中 / 高 / 高 / 高 | B |
-| `apps.opspilot.tasks.cleanup_expired_workflow_attachments_task`<br>[源码](../../../server/apps/opspilot/tasks.py#L1881) | 清理超过3天的工作流附件；静态：每日03:00 | 低 / 高 / 低 / 中 | B |
+| `apps.opspilot.tasks.general_embed`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L251) | 文档批量向量化和索引；文档上传/批量重新处理 | 低 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.retrain_all`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L259) | 整个知识库重新向量化；用户知识库重建 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.invoke_document_to_es`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L338) | 单文档删除旧索引并重建；历史消息导入异步；批量嵌入中直调 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.sync_web_page_knowledge`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L515) | 下载网页、更新文档并嵌入；动态：网页知识模型配置 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L583) | 批量文档生成问答；问答API/序列化器 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.generate_answer`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L666) | 已有问答生成/更新答案；用户问答API | 中 / 高 / 中 / 中 | B |
+| `apps.opspilot.tasks.rebuild_graph_community_by_instance`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L692) | 重建知识图谱社区；用户图谱API | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_graph`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L711) | 创建知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.update_graph`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L732) | 增量更新知识图谱；图谱序列化器 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_json`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L753) | JSON批量问答写入与嵌入；用户导入API | 中 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_custom`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L975) | 自定义问答批量写入与嵌入；用户问答API | 中 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.create_qa_pairs_by_chunk`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1006) | 分块内容通过LLM生成问答；用户问答API | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.chat_flow_celery_task`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1078) | 执行周期ChatFlow，可能有LLM和工具链；动态：工作流周期节点 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.chat_flow_test_execute_task`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1108) | 配置页工作流测试，完整执行引擎；用户测试API | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.update_graph_task`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1133) | 更新图谱进度；GraphUtils直接调用；未见异步投递 | 中 / 低 / 中 / 低 | B |
+| `apps.opspilot.tasks.process_wechat_message`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1238) | 企微消息执行ChatFlow并回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_enterprise_wechat_aibot_message`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1259) | 企微智能机器人执行ChatFlow后投递回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_enterprise_wechat_aibot_reply`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1290) | 发送已生成文本并标记完成；消息任务/渠道快速回复 | 高 / 中 / 高 / 中 | I |
+| `apps.opspilot.tasks.process_dingtalk_message`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1304) | 钉钉消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_wechat_official_message`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1357) | 公众号消息执行ChatFlow及回复；渠道回调 | 高 / 高 / 高 / 高 | A |
+| `apps.opspilot.tasks.process_memory_write_cache`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1378) | 写记忆缓存，达阈值同步调用LLM整理写入；工作流记忆节点 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.flush_memory_write_cache_for_node`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1464) | 遍历节点目标并同步刷新记忆；Bot更新异步/全局刷新中直调 | 低 / 高 / 中 / 高 | B |
+| `apps.opspilot.tasks.flush_all_pending_memory_write_cache`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1497) | 遍历全量待刷新分组并同步刷新；静态：每日00:00 | 低 / 高 / 低 / 高 | B |
+| `apps.opspilot.tasks.process_memory_write`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1857) | LLM处理记忆后写存储；工作流异步/缓存缺少标识时直调 | 中 / 高 / 高 / 高 | B |
+| `apps.opspilot.tasks.cleanup_expired_workflow_attachments_task`<br>[源码](https://github.com/TencentBlueKing/bk-lite/blob/dd39ab8c23dcbf29b0548e2a9347bb24c9880fe3/server/apps/opspilot/tasks.py#L1881) | 清理超过3天的工作流附件；静态：每日03:00 | 低 / 高 / 低 / 中 | B |
 
 ### system_mgmt（3 个）
 

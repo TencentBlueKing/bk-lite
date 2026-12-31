@@ -1,18 +1,14 @@
 ---
 name: implement
-description: Use only when the user explicitly invokes implement or asks to execute a durable change spec or ticket set; ordinary clear edits use the repository fast path.
+description: Implement an explicitly requested scope using the repository poteto-mode playbook and fresh verification.
 ---
 
-Implement the work described by the user in the spec or tickets.
+Use the task's poteto-mode playbook; this skill does not introduce another delivery route. Derive acceptance from the user's request and current code, configuration, tests, and relevant ARD or engineering rules. Do not require a spec or ticket before starting.
 
-Use `$tdd` where possible, at pre-agreed seams.
+For architecture changes, follow the [ARD workflow](../../../docs/ard/README.md#开发与评审). Read the affected module before editing. Check the final diff and update the affected ARD in the same change, even when the generated index stays the same.
 
-Run typechecking and focused tests regularly. Follow the repository's verification matrix; use the full suite when the change's risk or documented contract requires it.
+Use `$tdd` at applicable seams. Run focused checks throughout the work and follow the repository verification matrix. Review the complete requested working-tree diff before closeout and fix accepted findings.
 
-Once the implementation is ready but still uncommitted, use `$code-review` to review the complete working-tree diff. Address every accepted finding before closeout.
+Immediately before claiming completion, rerun the checks that prove the requested behavior and inspect their output. Update only lasting facts changed by the implementation, at the locations in root `AGENTS.md`.
 
-Immediately before claiming completion, rerun the task-appropriate checks that prove the requested behaviour and inspect their output. Evidence from an earlier session or commit is stale.
-
-Update every affected capability contract in the same change. If the work came from a local change spec or tickets, update their status and completion evidence without moving or archiving them.
-
-Follow the repository's branch and closeout rules to commit and push the verified work. Do not create a release or tag unless the user explicitly asks.
+Commit, push, create or modify Issues/PRs only within the user's authorization. Otherwise deliver the verified local changes and review in the conversation.

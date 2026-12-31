@@ -322,7 +322,6 @@ class CollectDriverTypes:
 from apps.cmdb.node_configs.base import BaseNodeParams
 from apps.cmdb.node_configs.ssh.base import SSHNodeParamsMixin
 
-
 class TomcatNodeParams(SSHNodeParamsMixin, BaseNodeParams):
     """Tomcat 采集节点配置"""
     
@@ -347,7 +346,6 @@ class TomcatNodeParams(SSHNodeParamsMixin, BaseNodeParams):
 
 ```python
 from apps.cmdb.node_configs.base import BaseNodeParams
-
 
 class MysqlNodeParams(BaseNodeParams):
     supported_model_id = "mysql"
@@ -579,7 +577,6 @@ class BaseCollect(object):
 from apps.cmdb.collection.collect_tasks import BaseCollect
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
 
-
 class MiddlewareCollect(BaseCollect):
     COLLECT_PLUGIN = MiddlewareCollectMetrics  # 指定采集插件
 ```
@@ -644,7 +641,6 @@ class CollectBase(metaclass=ABCMeta):
 from apps.cmdb.collection.collect_tasks import BaseCollect
 from apps.cmdb.collection.collect_plugin.middleware import MiddlewareCollectMetrics
 
-
 class MiddlewareCollect(BaseCollect):
     """中间件采集任务（包括 Tomcat、Nginx 等）"""
     COLLECT_PLUGIN = MiddlewareCollectMetrics
@@ -677,7 +673,6 @@ from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.constants import MIDDLEWARE_METRIC_MAP
 import codecs
 import json
-
 
 class MiddlewareCollectMetrics(CollectBase):
     """中间件采集插件"""
@@ -993,7 +988,6 @@ COLLECT_OBJ_TREE = [
 from apps.cmdb.node_configs.base import BaseNodeParams
 from apps.cmdb.node_configs.ssh.base import SSHNodeParamsMixin
 
-
 class TomcatNodeParams(SSHNodeParamsMixin, BaseNodeParams):
     """Tomcat 采集节点配置"""
     supported_model_id = "tomcat"
@@ -1151,7 +1145,6 @@ def format_metrics(self):
 ```python
 from apps.cmdb.node_configs.base import BaseNodeParams
 
-
 class AliyunNodeParams(BaseNodeParams):
     supported_model_id = "aliyun_account"
     plugin_name = "aliyun_info"
@@ -1181,7 +1174,6 @@ class AliyunNodeParams(BaseNodeParams):
 ```python
 from apps.cmdb.collection.collect_plugin.base import CollectBase
 from apps.cmdb.collection.constants import ALIYUN_COLLECT_CLUSTER
-
 
 class AliyunCollectMetrics(CollectBase):
     @property
@@ -1395,7 +1387,6 @@ CollectBase (metaclass=ABCMeta)
 - 数据库类型：`mysql.py`, `databases.py`
 - 云厂商类型：`aliyun.py`, `qcloud.py`, `aws.py`
 
-
 ## 可选接入周期错峰
 
 当前仅 `host_info`、`snmp_facts`、`snmp_topo` 启用服务端固定相位，用户周期不变。
@@ -1406,4 +1397,4 @@ CollectBase (metaclass=ABCMeta)
 已有 Telegraf 周期插件接入时增加登记，补 `test_collection_offset_service.py` 与
 `test_collection_offset_config_pure.py` 中的保存/渲染测试；特殊目标口径需要同时核对
 `target_count`。新建通道的偏移由服务端分配，表单不可提供；更新/重试保留已有值。
-详细范围、存量策略、测试与发布顺序见 `specs/changes/cmdb-collection-offset-stagger/spec.md`。
+详细范围、存量策略、测试与发布顺序见 [历史记录 cmdb-collection-offset-stagger](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-collection-offset-stagger/spec.md)。

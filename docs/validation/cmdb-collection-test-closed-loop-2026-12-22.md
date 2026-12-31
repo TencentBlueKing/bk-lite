@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-22
 >
-> 规格：`specs/changes/cmdb-collection-test-closed-loop/spec.md`
 >
 > 分支：`enhance/cmdb-collect-detail-sync-wait`
 >

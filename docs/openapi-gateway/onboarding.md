@@ -20,7 +20,7 @@ BK-Lite 统一网关把对外 API 收口到 `https://<平台地址>/openapi/v1/<
 
 两者的对外契约一致（同一入口、同一凭据、同一错误码），差别只在注册方式：外部服务写 NATS KV（秒级生效、不发版），内部接口用装饰器声明（随版本发布）。
 
-> 设计依据与契约冻结清单见 `specs/changes/openapi-unified-gateway/design.md`；
+> 设计依据与契约冻结清单见 `docs/openapi-gateway/openapi-gateway.md`；
 > 内部接入的代码级说明另见 `server/apps/core/openapi/README.md`。
 
 ---
@@ -311,7 +311,6 @@ def gateway_identity_middleware(request):
 ```
 
 `X-On-Behalf-Of` 为 **deprecated**：共存期行为不变（仅个人令牌 `api_token` 场景网关继续回显该头），不参与鉴权。新集成应使用系统 Token + acting 头；同一集成方不得把本机制与系统 Token 混用于同一业务流。
-
 
 **三条禁令**
 
@@ -651,7 +650,7 @@ TENANT_ISOLATION_COVERAGE = {
 - [ ] schema 字段命名与全平台一致（组织概念统一字段名，不把内部 NATS 字段名直接透传为对外契约）；
 - [ ] 每条查询经过组织过滤，写操作校验目标归属；
 - [ ] 已发布字段未被改名 / 收紧 / 删除——**破坏性变更必须以新 path（或新版本段）发布**；请求 schema 只能新增可选字段，响应只能新增字段；
-- [ ] 说明模块职责、现有能力为何不足、通用性和已知调用方。遵守[分类型准入要求](../../specs/capabilities/openapi-gateway.md#8-各模块的开放边界与验收)。
+- [ ] 说明模块职责、现有能力为何不足、通用性和已知调用方。遵守[分类型准入要求](openapi-gateway.md#8-各模块的开放边界与验收)。
 - [ ] 嵌套字段有说明，示例通过校验。列表可翻页，连续流支持游标，时序有窗口和预算。验证空页、超限和相同排序值。
 - [ ] 说明失败时的稳定错误码、重试条件和审计证据。副作用操作有重放测试，异步任务可查询终态及失败原因。
 - [ ] 双租户测试已登记；`team_free` 有豁免理由与断言测试；
@@ -670,10 +669,9 @@ bash server/scripts/check_openapi.sh tencent/master
 bash server/scripts/check_openapi.sh tencent/master --affected 'GET alerts/list'
 ```
 
-第二种调用适用于处理函数之外的业务逻辑变动，可重复提供 `--affected`。在合并请求正文中也可单独写一行 `OpenAPI-Affects: GET alerts/list`，每行一个方法和路径，CI 读取后纳入检查。需要更新清单时追加 `--inventory ../specs/changes/openapi-governance/inventory.md`，输出路径按 `server/` 解析。实际差异以合并请求的目标提交为准。
+第二种调用适用于处理函数之外的业务逻辑变动，可重复提供 `--affected`。在合并请求正文中也可单独写一行 `OpenAPI-Affects: GET alerts/list`，每行一个方法和路径，CI 读取后纳入检查。需要本地清单时先在 `server/` 下执行 `mkdir -p tmp`，再追加 `--inventory tmp/openapi-inventory.md`。实际差异以合并请求的目标提交为准。
 
 每个变更端点至少跑一次成功响应。优先在网关测试中通过 APIClient 发请求。直接测试业务返回的用例可用 `assert_response_contract("POST workflow/trigger", result)`，仍需保留网关鉴权和组织验证。外部服务须按同一分类附服务方验证记录。
-
 
 ```bash
 # 已暴露的内部端点清单（含 schema 内省）

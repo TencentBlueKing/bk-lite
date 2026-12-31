@@ -95,7 +95,7 @@ Web、NATS、各池 worker 真实就绪后等待 75 秒。两个版本同步跑 
 
 在相同测试镜像单独运行只消费 `dashboard_report_render` 的 prefork worker，每 2 秒采样，共 6 次。最大并发 2、最低 1 时空闲 PSS 中位数为 338.42 MiB。绕过启动器实验性设置最低 0 后仍有主进程，PSS 为 310.17 MiB。仅用不存在的执行 ID 验证取件，未启动 Chromium。这些数值不代表实际渲染峰值或整容器的增量。
 
-订阅扫描和超时处理走 `state`，两项清理走 `background`。只有渲染和发送使用渲染队列。本轮按[报表规格](../../specs/changes/dashboard-report-subscription/spec.md#11-chromium-与-pdf)在共享池中单独限制渲染并发。
+订阅扫描和超时处理走 `state`，两项清理走 `background`。只有渲染和发送使用渲染队列。本轮按[报表规格](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/dashboard-report-subscription/spec.md#11-chromium-与-pdf)在共享池中单独限制渲染并发。
 
 ## 验证环境与步骤
 

@@ -1,7 +1,6 @@
 # 节点管理 Windows 远程安装产品决策记忆
 
 - 最近更新：2026-11-13
-- 当前规格：`specs/changes/windows-controller-remote-install/spec.md`
 
 ## 产品定位
 

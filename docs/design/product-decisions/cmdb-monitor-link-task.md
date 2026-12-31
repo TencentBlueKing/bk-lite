@@ -1,9 +1,6 @@
 # CMDB ↔ 监控同步任务产品决策记忆
 
 - 最近更新：2026-11-20
-- 正向规格：`specs/changes/cmdb-monitor-link-task/spec.md`（implemented）
-- 反向规格：`specs/changes/monitor-cmdb-link-task/spec.md`（implemented）
-- 成功后续步规格：`specs/changes/cmdb-monitor-success-link/spec.md`（implemented）
 
 ## 产品定位
 
@@ -31,10 +28,6 @@
 - 导入只要约本次新建的实例。更新已有实例不进后续同步。超过 100 条只带走前 100 条，与任务上限一致。
 
 ## 实现计划
-
-- 正向：`specs/changes/cmdb-monitor-link-task/plan.md`
-- 反向：`specs/changes/monitor-cmdb-link-task/plan.md`
-- 成功后续步：`specs/changes/cmdb-monitor-success-link/plan.md`
 
 ## 明确后置
 

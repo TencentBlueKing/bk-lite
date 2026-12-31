@@ -1,6 +1,5 @@
 """告警丰富和通知使用云区域显示名。
 
-对照 specs/changes/alert-cmdb-cloud-display/spec.md U20–U33、S1–S20。
 """
 
 import json

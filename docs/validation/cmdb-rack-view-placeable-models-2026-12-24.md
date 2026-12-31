@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-24
 >
-> 规格：`specs/changes/cmdb-rack-view-placeable-models/spec.md`
 >
 > 分支：`feat/cmdb-rack-view-placeable-models`，基于 `upstream/master` `8fcecc470c`
 >

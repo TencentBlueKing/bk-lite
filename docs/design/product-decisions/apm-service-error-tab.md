@@ -1,7 +1,6 @@
 # APM 服务详情错误 Tab 产品决策记忆
 
 - 最近更新：2026-09-11
-- 当前规格：`specs/changes/apm-service-error-breakdown/spec.md`、`specs/capabilities/apm-function-list.md`
 
 ## 产品定位
 

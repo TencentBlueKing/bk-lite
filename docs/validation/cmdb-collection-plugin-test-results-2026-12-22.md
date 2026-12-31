@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-22
 >
-> 规格：`specs/changes/cmdb-collection-test-closed-loop/spec.md`
 >
 > 过程记录：`docs/validation/cmdb-collection-test-closed-loop-2026-12-22.md`
 >

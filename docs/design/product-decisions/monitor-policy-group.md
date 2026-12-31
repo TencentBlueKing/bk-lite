@@ -1,7 +1,6 @@
 # 监控策略组产品决策记忆
 
 - 最近更新：2026-11-18
-- 当前规格：`specs/changes/monitor-policy-group/需求文档.md`
 
 ## 产品定位
 
@@ -60,4 +59,4 @@
 
 ## 决策来源
 
-2026-10-08 对策略组规格和交互原型的审查，并确认策略组按对象建且规则按插件生效。2026-10-10 确认通知方式和通知人按组设置、写入每条策略，并确认策略组可以整组生效或停用。同日确认文档向现有产品对齐：单策略列表保留新建和是否生效，实例页与策略组实例列表只展示旧策略是否仍在告警。2026-10-20 确认处理人与通知放在策略组同一处，写入每条策略的 `handlers`，只作为之后新告警的默认处理人。2026-10-22 确认检测配置分层：组级频率与无数据、规则级连续周期和告警名称，无数据按插件写入承载规则。2026-10-26 确认规则修改改为独立页面，复用单策略编辑里的定义指标和告警条件；组织、实例范围、频率、通知和处理人仍只在策略组上改。2026-10-27 确认规则详情可以单独设置无数据，规则列表标明这条规则是否开启；组上调整无数据时覆盖该组全部规则，这个覆盖是合理的。需求见 `specs/changes/monitor-policy-group/需求文档.md` 与 `specs/changes/monitor-policy-group-detection-config/spec.md`。2026-11-18 确认 Default 组织在部署时按对象生成默认组，其他组织仍在第一次需要时生成；策略组只属于一个组织；「包含子组织」只放大查看范围。见 `specs/changes/monitor-policy-group-default-init/spec.md`。
+2026-10-08 对策略组规格和交互原型的审查，并确认策略组按对象建且规则按插件生效。2026-10-10 确认通知方式和通知人按组设置、写入每条策略，并确认策略组可以整组生效或停用。同日确认文档向现有产品对齐：单策略列表保留新建和是否生效，实例页与策略组实例列表只展示旧策略是否仍在告警。2026-10-20 确认处理人与通知放在策略组同一处，写入每条策略的 `handlers`，只作为之后新告警的默认处理人。2026-10-22 确认检测配置分层：组级频率与无数据、规则级连续周期和告警名称，无数据按插件写入承载规则。2026-10-26 确认规则修改改为独立页面，复用单策略编辑里的定义指标和告警条件；组织、实例范围、频率、通知和处理人仍只在策略组上改。2026-10-27 确认规则详情可以单独设置无数据，规则列表标明这条规则是否开启；组上调整无数据时覆盖该组全部规则，这个覆盖是合理的。需求见 [历史记录 monitor-policy-group · 需求文档](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/monitor-policy-group/需求文档.md) 与 [历史记录 monitor-policy-group-detection-config](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/monitor-policy-group-detection-config/spec.md)。2026-11-18 确认 Default 组织在部署时按对象生成默认组，其他组织仍在第一次需要时生成；策略组只属于一个组织；「包含子组织」只放大查看范围。见 [历史记录 monitor-policy-group-default-init](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/monitor-policy-group-default-init/spec.md)。

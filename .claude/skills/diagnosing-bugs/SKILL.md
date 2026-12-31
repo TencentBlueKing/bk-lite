@@ -1,6 +1,6 @@
 ---
 name: diagnosing-bugs
-description: Diagnosis loop for hard, unclear, recurring, cross-module, async/concurrency, data-flow, consistency, and performance bugs. Use when the user asks to diagnose, debug, troubleshoot, or fix a defect whose local fast path lacks a proven cause.
+description: Diagnosis loop for hard, unclear, recurring, cross-module, async/concurrency, data-flow, consistency, and performance bugs. Use when the user asks to diagnose, debug, troubleshoot, or fix a defect whose cause is not yet proven.
 ---
 
 # Diagnosing Bugs
@@ -12,7 +12,7 @@ When exploring the codebase, read `CONTEXT.md` (if it exists) to get a clear men
 ### Architecture evidence routing
 
 For BK-Lite `server/` defects, read
-[`docs/design-docs/agent-architecture-evidence.md`](../../../docs/design-docs/agent-architecture-evidence.md)
+[`docs/ard/README.md`](../../../docs/ard/README.md)
 when its repair/diagnosis trigger criteria match. Use the selected current diagram and core flow to
 choose a feedback-loop seam; do not read a target diagram before the current path is understood.
 
