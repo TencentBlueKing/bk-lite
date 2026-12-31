@@ -265,6 +265,8 @@ def _compute_remediation(
     if reboot_task:
         host = index.host(reboot_task, target_id)
         reboot_stage = host.stage if host else None
+        if reboot_stage == "reboot_failed":
+            return RemediationStatus.FAILED
         return RemediationStatus.SCHEDULED if reboot_stage == "waiting" else "rebooting"
 
     # 安装后无需重启会直接创建验证任务；验证完成前仍属于治理中。
@@ -286,6 +288,17 @@ def _compute_remediation(
     )
     if failed_verify and _task_finished_after_evaluation(failed_verify, evaluated_at):
         return RemediationStatus.FAILED
+
+    failed_reboot = index.latest(
+        target_id,
+        patch_id,
+        GovernanceTaskType.REBOOT,
+        (GovernanceTaskStatus.FAILED, GovernanceTaskStatus.PARTIAL_SUCCESS),
+    )
+    if failed_reboot and _task_finished_after_evaluation(failed_reboot, evaluated_at):
+        reboot_host = index.host(failed_reboot, target_id)
+        if reboot_host and reboot_host.stage == "reboot_failed":
+            return RemediationStatus.FAILED
 
     # 已完成的安装任务按 host stage 推断下一步
     install_task = index.latest(

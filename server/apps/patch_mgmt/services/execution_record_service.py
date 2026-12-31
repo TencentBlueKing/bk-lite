@@ -189,7 +189,7 @@ def _step_status(task_type: str, stage: str) -> str:
         return "cancelled"
     if stage in {"failed", "reboot_failed", "pending_confirmation"}:
         return "failed"
-    if stage in {"installing", "rebooting", "scanning", "reconciling"}:
+    if stage in {"installing", "rebooting", "scanning", "reconciling", "reboot_recovering"}:
         return "running"
     if stage == "waiting":
         return "waiting"
@@ -598,10 +598,14 @@ def _skipped_step_reason(
                     "Reboot was not executed; verification is skipped for this record",
                 )
         if reboot and reboot[-1]["status"] == "failed":
-            return reason(
+            skipped, skip_reason = reason(
                 "message.skip.reboot_failed_no_verify",
                 "Reboot failed; verification was not executed",
             )
+            reboot_reason = str(reboot[-1].get("reason") or "").strip()
+            if reboot_reason:
+                skip_reason = f"{skip_reason}：{reboot_reason}"
+            return skipped, skip_reason
         if reboot and reboot[-1]["status"] == "cancelled":
             return reason(
                 "message.skip.reboot_cancelled_no_verify",

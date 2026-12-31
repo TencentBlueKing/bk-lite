@@ -2239,6 +2239,22 @@ def _read_boot_marker(
     return lines[0][:128] if lines else ""
 
 
+def inspect_reboot_recovery(
+    target: PatchTarget,
+    host: GovernanceTaskHost,
+    execution_id: str,
+) -> tuple[str, str]:
+    """沿真实执行链路判断重启后是否恢复，返回 (结果, 用户可见原因)。"""
+    current_marker = _read_boot_marker(target, execution_id=execution_id)
+    if not current_marker:
+        return "unreachable", "重启后执行链路不可用，继续等待主机恢复"
+    if not host.boot_marker_before:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if current_marker == host.boot_marker_before:
+        return "marker_unchanged", "主机执行链路已恢复，但启动标识未变化，继续等待"
+    return "recovered", "主机已恢复"
+
+
 def _parse_linux_reboot_check_result(result: dict[str, Any]) -> tuple[Optional[bool], str]:
     """解析 Linux 重启探测协议，返回 (是否需要重启, 说明)。"""
     if not isinstance(result, dict):
@@ -3360,16 +3376,17 @@ def reconcile_reboot_host(
     target: PatchTarget,
 ) -> str:
     """只读核验重启结果，绝不再次下发重启命令。"""
-    if not _check_host_reachable(target):
-        return "running"
-    current_marker = _read_boot_marker(
+    status, reason = inspect_reboot_recovery(
         target,
+        host,
         execution_id=f"reconcile-reboot:{task.id}:{target.id}",
     )
-    if not host.boot_marker_before or not current_marker:
-        return "unknown"
-    if current_marker == host.boot_marker_before:
-        return "running"
+    if status != "recovered":
+        if host.reason != reason:
+            GovernanceTaskHost.objects.filter(pk=host.pk, stage="reconciling").update(reason=reason)
+        if status == "unreachable":
+            return "running"
+        return "unknown" if status == "marker_unreadable" else "running"
     _record_host_result(
         host,
         stage="pending_reboot",
@@ -3387,8 +3404,25 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
 
     try:
         task = GovernanceTask.objects.get(pk=task_id)
+    except GovernanceTask.DoesNotExist:
+        logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
+        return
+    try:
         target = PatchTarget.objects.get(pk=target_id)
-    except (GovernanceTask.DoesNotExist, PatchTarget.DoesNotExist):
+    except PatchTarget.DoesNotExist:
+        host = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="reconciling").first()
+        if host is not None and task.task_type == GovernanceTaskType.REBOOT:
+            _record_host_result(
+                host,
+                stage="reboot_failed",
+                stage_color="error",
+                reason="重启后目标主机已不存在，无法确认恢复",
+                failed_stage="reboot",
+                can_retry=True,
+            )
+            if _finalize_task_status(task):
+                _run_terminal_followups(task)
+            return
         logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
         return
 
@@ -3883,22 +3917,3 @@ def run_governance_task(task: GovernanceTask) -> None:
         task.id,
         task.status,
     )
-
-
-def _check_host_reachable(target: PatchTarget) -> bool:
-    """快速 TCP 端口探测，判断主机是否可达（不认证）。"""
-    import socket
-
-    if target.os_type == OSType.WINDOWS:
-        port = target.winrm_port or 5985
-    else:
-        port = target.ssh_port or 22
-
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(5)
-        s.connect((target.ip, port))
-        s.close()
-        return True
-    except Exception:
-        return False
