@@ -185,6 +185,12 @@ def _task_finished_after_evaluation(task: GovernanceTask, evaluated_at) -> bool:
     return (task.finished_at or task.created_at) > evaluated_at
 
 
+def _task_finished_before(task: GovernanceTask, later_task: GovernanceTask | None) -> bool:
+    if later_task is None:
+        return False
+    return (task.finished_at or task.created_at) < (later_task.finished_at or later_task.created_at)
+
+
 def _is_reboot_completed(target_id: int) -> bool:
     """检查该主机是否已有完成的 reboot 任务。"""
     return GovernanceTask.objects.filter(
@@ -286,8 +292,15 @@ def _compute_remediation(
         GovernanceTaskType.VERIFY,
         (GovernanceTaskStatus.FAILED, GovernanceTaskStatus.PARTIAL_SUCCESS),
     )
+    latest_completed_install = index.latest(
+        target_id,
+        patch_id,
+        GovernanceTaskType.INSTALL,
+        (GovernanceTaskStatus.COMPLETED,),
+    )
     if failed_verify and _task_finished_after_evaluation(failed_verify, evaluated_at):
-        return RemediationStatus.FAILED
+        if not _task_finished_before(failed_verify, latest_completed_install):
+            return RemediationStatus.FAILED
 
     failed_reboot = index.latest(
         target_id,
@@ -297,7 +310,7 @@ def _compute_remediation(
     )
     if failed_reboot and _task_finished_after_evaluation(failed_reboot, evaluated_at):
         reboot_host = index.host(failed_reboot, target_id)
-        if reboot_host and reboot_host.stage == "reboot_failed":
+        if reboot_host and reboot_host.stage == "reboot_failed" and not _task_finished_before(failed_reboot, latest_completed_install):
             return RemediationStatus.FAILED
 
     # 已完成的安装任务按 host stage 推断下一步

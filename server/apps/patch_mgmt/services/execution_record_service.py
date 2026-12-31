@@ -674,11 +674,11 @@ def build_risk_item_detail(
     verify_reason = localize_assessment_reason(request, str((verification or {}).get("reason") or ""))
     if verify_reason:
         for step in steps:
-            if step["key"] != GovernanceTaskType.VERIFY:
+            if step["key"] != GovernanceTaskType.VERIFY or not step["attempts"]:
                 continue
-            for attempt in step["attempts"]:
-                if attempt["status"] == "completed":
-                    attempt["reason"] = verify_reason
+            last_attempt = step["attempts"][-1]
+            if last_attempt["status"] == "completed":
+                last_attempt["reason"] = verify_reason
     default_patch = _default_patch_label(request)
     return {
         **item,

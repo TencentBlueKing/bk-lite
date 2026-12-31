@@ -2241,12 +2241,12 @@ def _boot_marker_command(os_type: str) -> str:
     return "cat /proc/sys/kernel/random/boot_id"
 
 
-def _read_boot_marker(
+def _probe_boot_marker(
     target: PatchTarget,
     execution_id: str,
     timeout: int = 30,
-) -> str:
-    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+) -> tuple[str, str]:
+    """读取启动标识，并区分执行链路不可用与标识读不到。"""
     command = _boot_marker_command(target.os_type)
     try:
         result = _execute_command(
@@ -2259,11 +2259,28 @@ def _read_boot_marker(
         if isinstance(exc, SoftTimeLimitExceeded):
             raise
         logger.warning("读取启动标识失败 target=%s: %s", target.id, exc)
-        return ""
+        return "", "unreachable"
+    if not isinstance(result, dict):
+        return "", "unreachable"
+    if result.get("error") and not str(result.get("stdout") or "").strip():
+        return "", "unreachable"
     if not _is_success(result):
-        return ""
+        return "", "marker_unreadable"
     lines = str(result.get("stdout") or "").strip().splitlines()
-    return lines[0][:128] if lines else ""
+    marker = lines[0][:128] if lines else ""
+    if not marker:
+        return "", "marker_unreadable"
+    return marker, "ok"
+
+
+def _read_boot_marker(
+    target: PatchTarget,
+    execution_id: str,
+    timeout: int = 30,
+) -> str:
+    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+    marker, _status = _probe_boot_marker(target, execution_id=execution_id, timeout=timeout)
+    return marker
 
 
 def inspect_reboot_recovery(
@@ -2272,9 +2289,11 @@ def inspect_reboot_recovery(
     execution_id: str,
 ) -> tuple[str, str]:
     """沿真实执行链路判断重启后是否恢复，返回 (结果, 用户可见原因)。"""
-    current_marker = _read_boot_marker(target, execution_id=execution_id)
-    if not current_marker:
+    current_marker, probe_status = _probe_boot_marker(target, execution_id=execution_id)
+    if probe_status == "unreachable":
         return "unreachable", "重启后执行链路不可用，继续等待主机恢复"
+    if probe_status == "marker_unreadable" or not current_marker:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
     if not host.boot_marker_before:
         return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
     if current_marker == host.boot_marker_before:
