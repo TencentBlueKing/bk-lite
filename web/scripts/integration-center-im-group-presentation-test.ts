@@ -37,6 +37,14 @@ assert.equal(zh.system.integrationCenter.checkGroupCapability, '检查群协作�
 assert.equal(zh.system.integrationCenter.checkGroupCapabilitySuccess, '群协作基础能力检查通过');
 assert.match(zh.system.integrationCenter.imGroupFeishuPermissionHint, /im:chat:create/);
 assert.match(zh.system.integrationCenter.imGroupFeishuPermissionHint, /im:message:send_as_bot/);
+assert.match(detailPage, /provider_key === 'teams'/);
+assert.match(zh.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
+assert.match(en.system.integrationCenter.imGroupTeamsPermissionHint, /Entra/);
+for (const scope of ["User.Read", "User.Read.All", "Chat.Create", "ChatMember.ReadWrite.All", "Chat.ReadBasic.All", "ChatMessage.Send"]) {
+  const pattern = new RegExp(scope.replaceAll(".", "\\."));
+  assert.match(zh.system.integrationCenter.imGroupTeamsPermissionHint, pattern);
+  assert.match(en.system.integrationCenter.imGroupTeamsPermissionHint, pattern);
+}
 assert.equal(en.system.integrationCenter.checkGroupCapability, 'Check group collaboration');
 
 console.log('IM group integration-center presentation contract passed');

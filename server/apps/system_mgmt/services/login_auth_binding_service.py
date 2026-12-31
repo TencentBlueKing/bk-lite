@@ -116,6 +116,7 @@ def login_with_binding(
     bk_token: str = "",
     evidence_mode: str = "",
     jsapi_code_type: str = "",
+    redirect_uri: str = "",
 ):
     from apps.system_mgmt.nats.login import get_user_login_token
 
@@ -147,6 +148,7 @@ def login_with_binding(
         bk_token=bk_token,
         evidence_mode=evidence_mode,
         jsapi_code_type=jsapi_code_type,
+        redirect_uri=redirect_uri,
     )
     if not result.success:
         # 外部 API 失败（AD/Feishu/WeChat 拒绝或网络错误），记 ERROR 触发运维告警。

@@ -15,7 +15,7 @@ from apps.system_mgmt.services.login_auth_binding_service import serialize_publi
 
 
 @nats_client.register
-def login_with_binding(binding_id, auth_code="", username="", password="", bk_token="", evidence_mode="", jsapi_code_type=""):
+def login_with_binding(binding_id, auth_code="", username="", password="", bk_token="", evidence_mode="", jsapi_code_type="", redirect_uri=""):
     return _login_with_binding_service(
         binding_id,
         auth_code,
@@ -24,6 +24,7 @@ def login_with_binding(binding_id, auth_code="", username="", password="", bk_to
         bk_token=bk_token,
         evidence_mode=evidence_mode,
         jsapi_code_type=jsapi_code_type,
+        redirect_uri=redirect_uri,
     )
 
 
@@ -35,6 +36,7 @@ def _login_with_binding_service(
     bk_token="",
     evidence_mode="",
     jsapi_code_type="",
+    redirect_uri="",
 ):
     try:
         return execute_login_with_binding(
@@ -45,6 +47,7 @@ def _login_with_binding_service(
             bk_token=bk_token,
             evidence_mode=evidence_mode,
             jsapi_code_type=jsapi_code_type,
+            redirect_uri=redirect_uri,
         )
     except (TypeError, ValueError):
         return {"result": False, "message": "Invalid login auth binding id"}

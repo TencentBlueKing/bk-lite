@@ -45,6 +45,9 @@ def test_login_with_binding_转发_auth_code_及可选凭据(client):
             "username": "alice",
             "password": "secret",
             "bk_token": "",
+            "evidence_mode": "",
+            "jsapi_code_type": "",
+            "redirect_uri": "",
         },
     )
 
@@ -60,6 +63,9 @@ def test_login_with_binding_转发_bk_token(client):
             "username": "",
             "password": "",
             "bk_token": "bk-cookie",
+            "evidence_mode": "",
+            "jsapi_code_type": "",
+            "redirect_uri": "",
         },
     )
 

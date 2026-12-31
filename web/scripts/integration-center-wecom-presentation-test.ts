@@ -81,9 +81,12 @@ const teamsEn = readFileSync(
   'utf8',
 );
 assert.match(teamsZh, /name:\s*Microsoft Teams/);
-assert.match(teamsZh, /企业 Microsoft 365 工作租户 Teams 接入，用于 IM 通知。/);
+assert.match(teamsZh, /企业 Microsoft 365 工作租户 Teams 接入，支持登录认证、用户同步、通知渠道和群协作。/);
 assert.match(teamsEn, /name:\s*Microsoft Teams/);
-assert.match(teamsEn, /Microsoft 365 work-tenant Teams integration for IM notifications\./);
+assert.match(
+  teamsEn,
+  /Microsoft 365 work-tenant Teams integration for login authentication, user sync, notifications, and group collaboration\./,
+);
 assert.match(teamsZh, /id:\n\s+label:\s*Graph 用户 ID/);
 assert.match(teamsZh, /mail:\n\s+label:\s*邮箱/);
 assert.match(teamsZh, /userPrincipalName:\n\s+label:\s*用户主体名称/);
