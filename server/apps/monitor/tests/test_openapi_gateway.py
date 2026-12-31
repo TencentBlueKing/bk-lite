@@ -1785,3 +1785,91 @@ def test_metric_window_upstream_error_does_not_return_zero(tenants, window_reque
     response = APIClient().post(WINDOW_URL, window_request, format="json", **_auth(tenants.a.token))
     assert response.status_code == 400
     assert response.json()["message"] == "指标查询失败"
+
+
+def test_metric_window_rate_range(tenants, window_request, monkeypatch):
+    calls = []
+
+    def fetch(query, start, end, step):
+        calls.append((query, start, end, step))
+        return {"status": "success", "data": {"result": [{"metric": {"model": "a", "__name__": "hidden"}, "values": [[1, "2"]]}] * 50}}
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_range", staticmethod(fetch))
+    body = dict(window_request, query_type="range", step="5m", function="rate", group_by=["model"], filters={"customer_id": "c1"})
+    client = APIClient()
+    assert client.post(WINDOW_URL, body, format="json", **_auth(tenants.b.token)).status_code == 400 and not calls
+    response = client.post(WINDOW_URL, body, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    data = response.json()["data"]
+    query, start, end, step = calls[0]
+    assert end - start == 604800 and step == data["step"] == data["lookback"] == "300s"
+    assert 'customer_id="c1"' in query and "rate(requests_counter{" in query and "[300s]" in query
+    assert data["series"][0] == {"labels": {"model": "a"}, "points": [{"timestamp": 1, "value": "2"}]}
+    assert data["truncated"] and len(data["series"]) == 49 and data["unit"] == "count/s"
+
+
+@pytest.mark.parametrize(
+    "formula,options,fragment",
+    [
+        ("cpu_gauge{__$labels__}", {"function": "avg_over_time", "aggregation": "avg"}, "avg by (instance_id) (avg_over_time(cpu_gauge"),
+        (
+            "latency_bucket{__$labels__}",
+            {"function": "histogram_quantile", "quantile": 0.95},
+            "histogram_quantile(0.95, sum by (instance_id, le) (rate(latency_bucket",
+        ),
+        (
+            "100 * sum(rate(errors_total{__$labels__}[5m])) / clamp_min(sum(rate(all_total{__$labels__}[5m])), 1e-9)",
+            {"function": "template"},
+            "100 * sum by (instance_id) (rate(errors_total",
+        ),
+    ],
+)
+def test_metric_window_custom_period(tenants, window_request, monkeypatch, formula, options, fragment):
+    Metric.objects.filter(name=window_request["metric_name"]).update(query=formula)
+    calls = []
+
+    def fetch(query, time):
+        calls.append((query, time))
+        return {"status": "success", "data": {"result": []}}
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", staticmethod(fetch))
+    window_request.pop("window")
+    body = dict(window_request, start="2026-01-01T00:00:00Z", end="2026-01-01T01:00:00Z", filters={"model": "m"}, **options)
+    response = APIClient().post(WINDOW_URL, body, format="json", **_auth(tenants.a.token))
+    assert response.status_code == 200, response.json()
+    query, until = calls[0]
+    assert fragment in query and until == 1767229200
+    assert query.count("[3600s]") == query.count('instance_id=~"gateway01"') == query.count('model="m"') == formula.count("__$labels__")
+    assert response.json()["data"]["series"] == []
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"start": "2026-01-01T00:00:00Z"},
+        {"step": "1m"},
+        {"query_type": "range", "step": "1s"},
+        {"query_type": "range", "step": "2h,up"},
+        {"function": "histogram_quantile", "quantile": 2},
+        {"function": "histogram_quantile", "quantile": 0.9},
+        {"quantile": 0.9},
+        {"function": "avg_over_time"},
+        {"function": "rate()"},
+        {"query_type": "range", "lookback": "bad"},
+    ],
+)
+def test_metric_window_rejects_invalid_combinations(tenants, window_request, monkeypatch, invalid):
+    def fail(*args, **kwargs):
+        pytest.fail("invalid query reached VM")
+
+    monkeypatch.setattr(VictoriaMetricsAPI, "_do_request", fail)
+    response = APIClient().post(WINDOW_URL, dict(window_request, **invalid), format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400, response.json()
+
+
+@pytest.mark.parametrize("extra", ["up", "e3", "other_total{}", 'sum(rate(x{model="a"}[5m]))'])
+def test_metric_window_template_requires_every_selector_to_be_scoped(tenants, window_request, monkeypatch, extra):
+    Metric.objects.filter(name=window_request["metric_name"]).update(query=f"sum(rate(ok_total{{__$labels__}}[5m])) + {extra}")
+    monkeypatch.setattr(VictoriaMetricsAPI, "query_form", lambda *a: pytest.fail("unscoped term reached VM"))
+    response = APIClient().post(WINDOW_URL, dict(window_request, function="template"), format="json", **_auth(tenants.a.token))
+    assert response.status_code == 400
