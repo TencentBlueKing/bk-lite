@@ -27,6 +27,7 @@ import {
   collectMenuUrls,
   extractPermissions,
   filterMenusByPermission,
+  hideOpsPilotStudio,
 } from '@/context/menuAccess';
 
 interface Permissions {
@@ -181,11 +182,12 @@ export const PermissionsProvider = ({ children }: { children: ReactNode }) => {
         collectMenuUrls(menusToFilter),
       );
       requestGuard.commitIfCurrent(requestId, () => {
+        const menus = routeClientId === 'opspilot' ? hideOpsPilotStudio(filteredMenus) : filteredMenus;
         clientMenuCacheRef.current[routeClientId] = {
-          menus: filteredMenus,
+          menus,
           permissions: parsedPermissions,
         };
-        setMenuItems(filteredMenus);
+        setMenuItems(menus);
         setPermissions(parsedPermissions);
         setMenuClientId(routeClientId);
         setLoading(false);

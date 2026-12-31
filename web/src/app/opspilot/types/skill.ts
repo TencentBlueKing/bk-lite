@@ -253,6 +253,7 @@ export interface SkillTemplate extends SkillTemplateSettings {
 }
 
 export interface CreateSkillPayload extends SkillTemplateSettings {
+  template_id?: number;
   name: string;
   introduction: string;
   team?: number[] | string[];

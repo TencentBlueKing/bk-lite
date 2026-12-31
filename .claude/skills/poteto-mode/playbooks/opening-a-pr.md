@@ -1,5 +1,7 @@
 ### Opening a PR
 
+**BK-Lite gate.** Run this playbook only within the user’s authorized commit, push, and Issue/PR scope. Follow root `AGENTS.md` for the fork, target branch, linked Issue, labels, and merge requirements. Otherwise report `skip: local delivery only` and hand back verified local changes.
+
 Invoked at the end of every other playbook.
 
 **Worktree.** Work from a git worktree off main. Subagents inherit it. Multiple `Task` calls on the same branch each get their own worktree, or `git fetch && git reset --hard origin/<branch>` between them. Dirty branch with unrelated work: patch out, fresh worktree, apply. Snarled worktree: reset from main, redo minimally.

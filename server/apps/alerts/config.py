@@ -41,8 +41,9 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.alerts.tasks.tasks.dispatch_pending_alert_notification_deliveries",
         "schedule": crontab(minute="*"),
     },
-    "beat_retry_unassigned_assignment": {
-        "task": "apps.alerts.tasks.tasks.beat_retry_unassigned_assignment",
-        "schedule": crontab(minute="*/5"),
-    },
+    # 周期扫描未分派告警并重试分派。规则变更不回溯历史告警，先停用该节拍；任务实现保留。
+    # "beat_retry_unassigned_assignment": {
+    #     "task": "apps.alerts.tasks.tasks.beat_retry_unassigned_assignment",
+    #     "schedule": crontab(minute="*/5"),
+    # },
 }

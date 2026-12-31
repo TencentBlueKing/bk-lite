@@ -25,7 +25,7 @@ RUM 原始事件、会话或回放。会话数、错误会话、国家、设备�
 
 准备改读聚合库的是这些结果：APM 的入口 RED 与可用性 SLO；RUM 的浏览次数、JS 错误次数
 和 Web Vitals。策略、慢请求、Apdex、延迟 SLO、下钻和拓扑仍以 VictoriaTraces 为准。
-读取代码的落地范围见[聚合层变更](../../specs/changes/observability-aggregate-metrics/spec.md)。
+读取代码的落地范围见[聚合层变更](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/observability-aggregate-metrics/spec.md)。
 
 聚合库停掉或连不上时，VictoriaTraces 和 VictoriaLogs 照常入库。读聚合层的页面显示降级
 或缺数据，不把缺数据展示成 0，也不在故障时改去扫描明细库。只有查询窗口的起点早于聚合

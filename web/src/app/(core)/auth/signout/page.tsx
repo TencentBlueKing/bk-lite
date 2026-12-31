@@ -6,6 +6,7 @@ import { signOut, useSession } from "next-auth/react";
 import { clearAuthToken } from '@/utils/crossDomainAuth';
 import { resolveThirdLoginFlag } from '@/utils/authRedirect';
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
+import { clearConsoleChromeLayoutSession } from '@/console-layout/storage';
 
 export default function SignoutPage() {
   const { data: session, status } = useSession();
@@ -28,6 +29,7 @@ export default function SignoutPage() {
     try {
       setIsLoading(true);
       clearUserTeamPreference();
+      clearConsoleChromeLayoutSession();
 
       // Call logout API for server-side cleanup
       await fetch("/api/auth/federated-logout", {

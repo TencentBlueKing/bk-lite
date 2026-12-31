@@ -23,6 +23,7 @@ from asgiref.sync import async_to_sync
 from celery.exceptions import SoftTimeLimitExceeded
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.core.logger import patch_mgmt_logger as logger
@@ -62,6 +63,7 @@ from apps.patch_mgmt.services.offline_catalog import (
     OfflineCatalogError,
     offline_catalog_is_available,
 )
+from apps.patch_mgmt.services.requirement_decision import boot_marker_changed, load_rebooted_install_host_ids
 from apps.patch_mgmt.services.target_execution_route import TargetTransport, resolve_target_execution_route
 from apps.patch_mgmt.services.target_node_context import is_container_target
 from apps.patch_mgmt.services.windows_dotnet import parse_windows_dotnet_release, windows_dotnet_decision, windows_dotnet_release_command
@@ -77,6 +79,7 @@ WINDOWS_PATCH_STAGE_DIR = "C:/Windows/Temp/bk-lite-patches"
 WINDOWS_OFFLINE_CATALOG_PATH = f"{WINDOWS_PATCH_STAGE_DIR}/{WINDOWS_OFFLINE_CATALOG_NAME}"
 ANSIBLE_TASK_POLL_INTERVAL_SECONDS = 1
 ANSIBLE_TASK_QUERY_TIMEOUT_SECONDS = 30
+BOOT_MARKER_RETRY_INTERVAL_SECONDS = 5
 ANSIBLE_ADHOC_MAX_TIMEOUT_SECONDS = 3600
 # Linux 常见的单参数上限为 128 KiB；保留一半余量给执行器和系统环境差异。
 LINUX_ASSESS_COMMAND_MAX_BYTES = 64 * 1024
@@ -142,6 +145,9 @@ def _extract_ansible_command_result(task_result: dict[str, Any], target_host: st
     }
     if error:
         normalized["error"] = str(error)
+    # 主机连不上时执行器也会补 exit_code=1，单独标出来，避免和命令失败混淆。
+    if str(host_result.get("raw_status") or "").upper().startswith("UNREACHABLE"):
+        normalized["unreachable"] = True
     return normalized
 
 
@@ -1994,6 +2000,33 @@ def _is_success(result: dict[str, Any]) -> bool:
     return True
 
 
+def _rewrite_verify_success_reason(host: GovernanceTaskHost, target: PatchTarget, execution_id: str) -> None:
+    """验证成功后把主机原因改成评估结论，扫描原文留在日志。"""
+    try:
+        task_id = int(str(execution_id).split(":", 1)[0])
+    except (TypeError, ValueError):
+        return
+    task = GovernanceTask.objects.filter(pk=task_id, task_type=GovernanceTaskType.VERIFY).first()
+    if task is None:
+        return
+    reasons = []
+    seen = set()
+    for entry in task.result_snapshot or []:
+        if int(entry.get("host_id") or 0) != target.id:
+            continue
+        text = str(entry.get("reason") or "").strip()
+        if text and text not in seen:
+            seen.add(text)
+            reasons.append(text)
+    if not reasons:
+        return
+    reason = "；".join(reasons)
+    if host.reason == reason:
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk, stage="completed").update(reason=reason, updated_at=timezone.now())
+    host.reason = reason
+
+
 def _result_reason(result: dict[str, Any]) -> str:
     if not isinstance(result, dict):
         return str(result)[:512]
@@ -2214,12 +2247,12 @@ def _boot_marker_command(os_type: str) -> str:
     return "cat /proc/sys/kernel/random/boot_id"
 
 
-def _read_boot_marker(
+def _probe_boot_marker(
     target: PatchTarget,
     execution_id: str,
     timeout: int = 30,
-) -> str:
-    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+) -> tuple[str, str]:
+    """读取启动标识，并区分执行链路不可用与标识读不到。"""
     command = _boot_marker_command(target.os_type)
     try:
         result = _execute_command(
@@ -2232,11 +2265,74 @@ def _read_boot_marker(
         if isinstance(exc, SoftTimeLimitExceeded):
             raise
         logger.warning("读取启动标识失败 target=%s: %s", target.id, exc)
-        return ""
+        return "", "unreachable"
+    if not isinstance(result, dict) or result.get("unreachable"):
+        return "", "unreachable"
+    stdout = str(result.get("stdout") or "").strip()
+    exit_code = result.get("exit_code")
+    command_failed = exit_code is not None and int(exit_code) != 0
+    if result.get("error") and not stdout and not command_failed:
+        return "", "unreachable"
     if not _is_success(result):
-        return ""
+        return "", "marker_unreadable"
     lines = str(result.get("stdout") or "").strip().splitlines()
-    return lines[0][:128] if lines else ""
+    marker = lines[0][:128] if lines else ""
+    if not marker:
+        return "", "marker_unreadable"
+    return marker, "ok"
+
+
+def _read_boot_marker(
+    target: PatchTarget,
+    execution_id: str,
+    timeout: int = 30,
+) -> str:
+    """读取目标机当前启动标识；失败返回空串，不执行任何写操作。"""
+    marker, _status = _probe_boot_marker(target, execution_id=execution_id, timeout=timeout)
+    return marker
+
+
+def _store_host_boot_marker(host: GovernanceTaskHost, execution_id: str, attempts: int = 1, mark_missing: bool = False) -> None:
+    """把当前启动标识写到主机记录，供之后判断是否已经重启。"""
+    target = PatchTarget.objects.filter(pk=host.target_id).first()
+    if target is None:
+        return
+    marker = _read_boot_marker(target, execution_id)
+    for attempt in range(2, attempts + 1):
+        if marker:
+            break
+        time.sleep(BOOT_MARKER_RETRY_INTERVAL_SECONDS)
+        marker = _read_boot_marker(target, f"{execution_id}:{attempt}")
+    if not marker:
+        # 读不到标识时仍记下这次安装在等重启，避免之后评估把它当成没装过。
+        if mark_missing:
+            GovernanceTaskHost.objects.filter(pk=host.pk, error_code="").update(
+                error_code="install_boot_marker_unavailable",
+                updated_at=timezone.now(),
+            )
+            if not host.error_code:
+                host.error_code = "install_boot_marker_unavailable"
+        return
+    GovernanceTaskHost.objects.filter(pk=host.pk).update(boot_marker_before=marker, updated_at=timezone.now())
+    host.boot_marker_before = marker
+
+
+def inspect_reboot_recovery(
+    target: PatchTarget,
+    host: GovernanceTaskHost,
+    execution_id: str,
+) -> tuple[str, str]:
+    """沿真实执行链路判断重启后是否恢复，返回 (结果, 用户可见原因)。"""
+    current_marker, probe_status = _probe_boot_marker(target, execution_id=execution_id)
+    if probe_status == "unreachable":
+        return "unreachable", "重启后执行链路不可用，继续等待主机恢复"
+    if probe_status == "marker_unreadable" or not current_marker:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if not host.boot_marker_before:
+        return "marker_unreadable", "重启后启动标识不可用，继续等待主机恢复"
+    if not boot_marker_changed(host.boot_marker_before, current_marker):
+        return "marker_unchanged", "主机执行链路已恢复，但启动标识未变化，继续等待"
+    return "recovered", "主机已恢复"
 
 
 def _parse_linux_reboot_check_result(result: dict[str, Any]) -> tuple[Optional[bool], str]:
@@ -2280,6 +2376,17 @@ def _execute_reboot(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         return
     host.boot_marker_before = _read_boot_marker(target, execution_id)
     host.save(update_fields=["boot_marker_before", "updated_at"])
+    if not host.boot_marker_before:
+        _record_host_result(
+            host,
+            stage="reboot_failed",
+            stage_color="error",
+            reason="重启前未能读取启动标识，未下发重启命令",
+            failed_stage="reboot",
+            error_code="boot_marker_unavailable",
+            can_retry=True,
+        )
+        return
     command = _reboot_command(target.os_type)
     try:
         result = _execute_command(
@@ -3089,13 +3196,14 @@ def _record_install_reboot_result(
 ) -> None:
     """按安装后的重启探测三态回写主机阶段。"""
     if reboot_required is True:
-        _record_host_result(
+        if _record_host_result(
             host,
             stage="pending_reboot",
             stage_color="warning",
             exit_code=exit_code,
             reason=f"安装完成，检测到需要重启（{check_reason}）",
-        )
+        ):
+            _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3, mark_missing=True)
         return
     if reboot_required is False:
         _record_host_result(
@@ -3106,7 +3214,7 @@ def _record_install_reboot_result(
             reason=f"安装完成，无需重启（{check_reason}）",
         )
         return
-    _record_host_result(
+    if _record_host_result(
         host,
         stage="pending_reboot",
         stage_color="warning",
@@ -3114,7 +3222,8 @@ def _record_install_reboot_result(
         reason=f"安装完成，但无法判断是否需要重启，已转为待重启（{check_reason}）",
         failed_stage="reboot_check",
         error_code="reboot_requirement_unknown",
-    )
+    ):
+        _store_host_boot_marker(host, f"install-marker:{host.task_id}:{host.target_id}", attempts=3, mark_missing=True)
 
 
 def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id: str, timeout: int) -> None:
@@ -3170,6 +3279,16 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
                 execution_id=execution_id,
             )
     elif _is_assess_success(result):
+        # 只有还在等重启的主机才需要多探测一次，用来识别平台外的重启；须先于合规汇总写入。
+        awaiting_hosts = list(
+            GovernanceTaskHost.objects.filter(
+                target_id=target.id,
+                stage="pending_reboot",
+                task__task_type=GovernanceTaskType.INSTALL,
+            ).filter(Q(boot_marker_before__gt="") | Q(error_code__in=("install_boot_marker_unavailable", "reboot_requirement_unknown")))
+        )
+        if len(load_rebooted_install_host_ids(awaiting_hosts)) < len(awaiting_hosts):
+            _store_host_boot_marker(host, execution_id)
         written = _record_host_result(
             host,
             stage="completed",
@@ -3179,6 +3298,7 @@ def _execute_assess(target: PatchTarget, host: GovernanceTaskHost, execution_id:
         )
         if written:
             _update_binding_after_assess(target, success=True, result=result, execution_id=execution_id)
+            _rewrite_verify_success_reason(host, target, execution_id)
     else:
         written = _record_host_result(
             host,
@@ -3360,16 +3480,17 @@ def reconcile_reboot_host(
     target: PatchTarget,
 ) -> str:
     """只读核验重启结果，绝不再次下发重启命令。"""
-    if not _check_host_reachable(target):
-        return "running"
-    current_marker = _read_boot_marker(
+    status, reason = inspect_reboot_recovery(
         target,
+        host,
         execution_id=f"reconcile-reboot:{task.id}:{target.id}",
     )
-    if not host.boot_marker_before or not current_marker:
-        return "unknown"
-    if current_marker == host.boot_marker_before:
-        return "running"
+    if status != "recovered":
+        if host.reason != reason:
+            GovernanceTaskHost.objects.filter(pk=host.pk, stage="reconciling").update(reason=reason)
+        if status == "unreachable":
+            return "running"
+        return "unknown" if status == "marker_unreadable" else "running"
     _record_host_result(
         host,
         stage="pending_reboot",
@@ -3387,8 +3508,25 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
 
     try:
         task = GovernanceTask.objects.get(pk=task_id)
+    except GovernanceTask.DoesNotExist:
+        logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
+        return
+    try:
         target = PatchTarget.objects.get(pk=target_id)
-    except (GovernanceTask.DoesNotExist, PatchTarget.DoesNotExist):
+    except PatchTarget.DoesNotExist:
+        host = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="reconciling").first()
+        if host is not None and task.task_type == GovernanceTaskType.REBOOT:
+            _record_host_result(
+                host,
+                stage="reboot_failed",
+                stage_color="error",
+                reason="重启后目标主机已不存在，无法确认恢复",
+                failed_stage="reboot",
+                can_retry=True,
+            )
+            if _finalize_task_status(task):
+                _run_terminal_followups(task)
+            return
         logger.warning("结果核验对象不存在 task=%s target=%s", task_id, target_id)
         return
 
@@ -3445,7 +3583,8 @@ def reconcile_host_result(task_id: int, target_id: int) -> None:
             reason="结果核验窗口已结束，仍无法确认实际执行结果，请人工确认",
             failed_stage=task.task_type,
             error_code=f"{task.task_type}_result_unknown",
-            can_retry=False,
+            # 重启结果不明按失败展示，要留重试入口；安装可能已生效，不能直接重装。
+            can_retry=task.task_type == GovernanceTaskType.REBOOT,
         )
 
     if _finalize_task_status(task):
@@ -3510,7 +3649,7 @@ def handle_host_execution_timeout(task_id: int, target_id: int) -> None:
         cancel_windows_host_jobs(task_id, target_id, scan=True)
     if should_reconcile:
         reconcile_governance_host.apply_async(args=[task_id, target_id])
-    _finalize_task_status(task)
+    finalize_governance_task(task.id)
 
 
 def _finalize_task_status(task: GovernanceTask) -> bool:
@@ -3594,6 +3733,14 @@ def is_chain_overdue(task: GovernanceTask, now=None) -> bool:
 def _schedule_auto_reboot(install_task: GovernanceTask) -> None:
     """install 任务开启自动重启时，为安装成功的主机创建 reboot 任务。"""
     if is_chain_overdue(install_task):
+        reason = "治理链路已超过时限，未自动重启。请手动重启后再验证。"
+        install_task.host_results.filter(stage="pending_reboot").exclude(
+            error_code="reboot_requirement_unknown",
+        ).update(
+            error_code="chain_overdue",
+            reason=reason,
+            updated_at=timezone.now(),
+        )
         logger.warning(
             "[auto_reboot] install_task=%s 治理链路已超期，不再创建新的自动重启任务",
             install_task.id,
@@ -3604,6 +3751,18 @@ def _schedule_auto_reboot(install_task: GovernanceTask) -> None:
         for h in install_task.host_results.filter(stage="pending_reboot").exclude(
             error_code="reboot_requirement_unknown",
         )
+    ]
+    # 这台主机已经有未结束的重启时，不再另建一次。
+    successful_target_ids = [
+        target_id
+        for target_id in successful_target_ids
+        if not GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            task__task_type=GovernanceTaskType.REBOOT,
+        )
+        .exclude(stage__in=("completed", "failed", "cancelled", "reboot_failed", "pending_confirmation"))
+        .exists()
     ]
     if not successful_target_ids:
         return
@@ -3788,6 +3947,24 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
             host.stage,
         )
         return
+    from apps.patch_mgmt.tasks import host_execution_blocked
+
+    if host_execution_blocked(task, target_id):
+        GovernanceTaskHost.objects.filter(pk=host.pk, stage=running_stage, execution_token=host.execution_token).update(
+            stage="waiting",
+            stage_color="default",
+            started_at=None,
+            stage_started_at=None,
+            stage_deadline_at=None,
+            execution_token="",
+            updated_at=timezone.now(),
+        )
+        logger.info(
+            "[run_governance_host] 领取后发现主机忙，退回等待 task_id=%s target_id=%s",
+            task.id,
+            target_id,
+        )
+        return
 
     from apps.patch_mgmt.config import get_stage_timeout
 
@@ -3812,6 +3989,11 @@ def run_governance_host(task: GovernanceTask, target_id: int) -> None:
                         requirement__patch_id__in=selected_patch_ids,
                         status=RequirementAssessmentStatus.MISSING,
                     ).values_list("requirement__patch_id", flat=True)
+                )
+                from apps.patch_mgmt.services.requirement_decision import remediable_unknown_pairs
+
+                remediable_patch_ids.update(
+                    patch_id for host_id, patch_id in remediable_unknown_pairs({target_id: binding}, selected_patch_ids) if host_id == target_id
                 )
             if not selected_patch_ids or remediable_patch_ids != set(selected_patch_ids):
                 _record_host_result(
@@ -3883,22 +4065,3 @@ def run_governance_task(task: GovernanceTask) -> None:
         task.id,
         task.status,
     )
-
-
-def _check_host_reachable(target: PatchTarget) -> bool:
-    """快速 TCP 端口探测，判断主机是否可达（不认证）。"""
-    import socket
-
-    if target.os_type == OSType.WINDOWS:
-        port = target.winrm_port or 5985
-    else:
-        port = target.ssh_port or 22
-
-    try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.settimeout(5)
-        s.connect((target.ip, port))
-        s.close()
-        return True
-    except Exception:
-        return False

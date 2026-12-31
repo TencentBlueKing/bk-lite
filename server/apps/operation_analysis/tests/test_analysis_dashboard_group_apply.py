@@ -145,7 +145,36 @@ def test_group_all_seven_widgets_delivers_groups_with_membership_grant(monkeypat
         [ToolMessage(content=json.dumps(result, ensure_ascii=False), name="prepare_dashboard_proposal", tool_call_id="group-all")]
     )
     assert "已经分组" not in notice
+    assert all(item["name"] in notice and item["i"] not in notice for item in WIDGETS)
+    assert all("name" not in item for item in proposal["layout"])
     assert (result.get("data") or {}).get("delivered") is True
+
+
+def test_delta_notice_names_changes_and_removals_without_extending_the_write(monkeypatch):
+    _patch(monkeypatch)
+    widgets = [{**item, "i": f"draft-{item['i']}"} for item in WIDGETS]
+    changes = [
+        {"i": "draft-w1", "w": 6},
+        {"i": "draft-w2", "removed": True},
+        {"i": "draft-w3", "name": "已安装插件"},
+    ]
+    grant = _grant(
+        {"target": "draft-w1", "fields": ["w"]},
+        {"target": "draft-w2", "fields": ["removed"], "delete": True},
+        {"target": "draft-w3", "fields": ["name"]},
+    )
+    with override_settings(CACHES=_locmem("delta-notice")):
+        config = _config("缩窄主机总数，去掉实例总数，插件总数改名为已安装插件", "conv-delta", grant, _canvas(widgets))
+        result = prepare_dashboard_tool.func({"schemaVersion": "1.0", "layout": changes}, "current", config)
+    assert result.get("success") is True, result
+    proposal, _ = _delivered(result)
+    assert {item["i"]: item for item in proposal["layout"]} == {item["i"]: item for item in changes}
+    notice = canvas_delivery_notice(
+        [ToolMessage(content=json.dumps(result, ensure_ascii=False), name="prepare_dashboard_proposal", tool_call_id="delta")]
+    )
+    assert "主机总数" in notice and "已安装插件" in notice
+    assert "拟移除的组件：实例总数" in notice
+    assert all(word not in notice for word in ("draft-", "插件总数", "告警排行", "已移除"))
 
 
 def test_partial_grouping_only_changes_granted_widgets(monkeypatch):

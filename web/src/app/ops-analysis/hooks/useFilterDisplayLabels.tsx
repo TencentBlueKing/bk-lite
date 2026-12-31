@@ -157,32 +157,9 @@ export const FilterDisplayLabelLoaders = ({
     ));
 };
 
-export const useFilterDisplayLabels = (
-  definitions: UnifiedFilterDefinition[],
-  enabled: boolean,
-  store: FilterOptionLabelStore,
-): {
-  labels: FilterTemplateLabels;
-} => {
+export const useTimeFilterLabels = () => {
   const { t } = useTranslation();
-  const shareMode = useShareMode();
-  const shareOrganization = useShareOrganization();
-  const userInfo = useContext(UserInfoContext);
-  const pathname = usePathname();
   const timeRanges = useTimeRangeList();
-  const subscribe = useCallback((listener: () => void) => (
-    enabled ? store.subscribe(listener) : subscribeNop()
-  ), [enabled, store]);
-  const getSnapshot = useCallback(
-    () => (enabled ? store.getSnapshot() : store.getServerSnapshot()),
-    [enabled, store],
-  );
-  const labelSnapshot = useSyncExternalStore(
-    subscribe,
-    getSnapshot,
-    store.getServerSnapshot,
-  );
-
   const timeRangeLabels = useMemo(() => {
     const next: Record<number, string> = {};
     timeRanges.forEach((item) => {
@@ -203,6 +180,35 @@ export const useFilterDisplayLabels = (
     last_30_days: t('dateRange.last_30_days'),
     last_90_days: t('dateRange.last_90_days'),
   }), [t]);
+
+  return useMemo(() => ({ timeRangeLabels, dateRangeLabels }), [timeRangeLabels, dateRangeLabels]);
+};
+
+export const useFilterDisplayLabels = (
+  definitions: UnifiedFilterDefinition[],
+  enabled: boolean,
+  store: FilterOptionLabelStore,
+): {
+  labels: FilterTemplateLabels;
+} => {
+  const { t } = useTranslation();
+  const shareMode = useShareMode();
+  const shareOrganization = useShareOrganization();
+  const userInfo = useContext(UserInfoContext);
+  const pathname = usePathname();
+  const { timeRangeLabels, dateRangeLabels } = useTimeFilterLabels();
+  const subscribe = useCallback((listener: () => void) => (
+    enabled ? store.subscribe(listener) : subscribeNop()
+  ), [enabled, store]);
+  const getSnapshot = useCallback(
+    () => (enabled ? store.getSnapshot() : store.getServerSnapshot()),
+    [enabled, store],
+  );
+  const labelSnapshot = useSyncExternalStore(
+    subscribe,
+    getSnapshot,
+    store.getServerSnapshot,
+  );
 
   const separator = t('dashboard.filterTokenSeparator', '、');
   const formatPair = useCallback((left: string, right: string) => (

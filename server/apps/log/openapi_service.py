@@ -50,7 +50,7 @@ def _event_marker(row):
     return salted_hmac("log.search.boundary", json.dumps(row, sort_keys=True), algorithm="sha256").hexdigest()
 
 
-def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="", user_info=None):
+def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="", user_info=None, distinct_by=""):
     start, end = _aware(start), _aware(end)
     if end <= start:
         return {"result": False, "message": "开始时间必须早于结束时间"}
@@ -60,6 +60,10 @@ def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="
     if group is None:
         return {"result": False, "message": "日志分组不存在"}
     start, end = format_rfc3339_utc(start), format_rfc3339_utc(end)
+    if distinct_by:
+        if cursor:
+            return _rejected("去重按整个查询窗口计算，请省略分页游标")
+        return _distinct_values(group, start, end, query, distinct_by)
     # 绑定完整查询和当前授权，游标本身不含查询、分组规则或日志内容。
     scope = json.dumps([user_info, sorted(team_ids(team)), group.id, group.rule, start, end, query, limit], sort_keys=True)
     salt = "log.search.page." + scope
@@ -72,6 +76,18 @@ def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="
     limit = min(limit, VictoriaLogsConstants.QUERY_LIMIT_MAX - 1, MAX_SEARCH_ROWS - offset)
     if limit < 1:
         return _rejected("日志存储单次查询上限不足以支持翻页")
+    rows = _read_page(group, start, end, query, offset, limit, marker)
+    if not isinstance(rows, list):
+        return rows
+    next_cursor = None
+    if len(rows) > limit:
+        if offset + limit >= MAX_SEARCH_ROWS:
+            return _rejected(f"单个查询窗口最多读取 {MAX_SEARCH_ROWS} 条，请缩短窗口或增加过滤条件")
+        next_cursor = signing.dumps([offset + limit, _event_marker(rows[limit])], salt=salt)
+    return {"items": [_public_event(row) for row in rows[:limit]], "limit": limit, "has_more": bool(next_cursor), "next_cursor": next_cursor}
+
+
+def _read_page(group, start, end, query, offset, limit, marker):
     try:
         rows = SearchService.search_logs(
             query or "*",
@@ -83,17 +99,37 @@ def search_logs(*, team, log_group_id, start, end, query="*", limit=20, cursor="
             page_offset=offset,
         )
     except Exception:
-        return {"result": False, "message": "日志查询失败"}
+        return _rejected("日志查询失败")
     if not isinstance(rows, list):
-        return {"result": False, "message": "日志查询失败"}
+        return _rejected("日志查询失败")
     if marker and (not rows or _event_marker(rows[0]) != marker):
         return _rejected("日志结果已变化，请从首页重试")
-    next_cursor = None
-    if len(rows) > limit:
-        if offset + limit >= MAX_SEARCH_ROWS:
-            return _rejected(f"单个查询窗口最多读取 {MAX_SEARCH_ROWS} 条，请缩短窗口或增加过滤条件")
-        next_cursor = signing.dumps([offset + limit, _event_marker(rows[limit])], salt=salt)
-    return {"items": [_public_event(row) for row in rows[:limit]], "limit": limit, "has_more": bool(next_cursor), "next_cursor": next_cursor}
+    return rows
+
+
+def _distinct_values(group, start, end, query, field):
+    values = set()
+    offset = missing = 0
+    marker = None
+    while offset < MAX_SEARCH_ROWS:
+        size = min(VictoriaLogsConstants.QUERY_LIMIT_MAX - 1, MAX_SEARCH_ROWS - offset)
+        if size < 1:
+            return _rejected("日志存储单次查询上限不足以支持翻页")
+        rows = _read_page(group, start, end, query, offset, size, marker)
+        if not isinstance(rows, list):
+            return rows
+        for row in rows[:size]:
+            value = row.get(field) if isinstance(row, dict) else None
+            if field in _SKIPPED_FIELDS or not isinstance(value, (int, str, bool, float)) or value == "":
+                missing += 1
+            else:
+                values.add((type(value), value))
+        offset += min(size, len(rows))
+        marker = _event_marker(rows[size]) if len(rows) > size else None
+        if not marker:
+            break
+    counts = {"field": field, "rows": offset, "missing": missing, "unique": len(values), "complete": marker is None}
+    return {"aggregation": counts, "items": [], "limit": MAX_SEARCH_ROWS, "has_more": False, "next_cursor": None}
 
 
 def _owned_group(team, log_group_id):

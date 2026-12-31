@@ -1,6 +1,6 @@
 """渲染器契约测试（unit，无 DB / 无 NATS）。
 
-覆盖 spec.md「验证」节：四类坏条目跳过、未知字段前向兼容、
+验证范围：四类坏条目跳过、未知字段前向兼容、
 gateway_versions 过滤、fail-closed 各分支、Traefik 配置结构。
 """
 

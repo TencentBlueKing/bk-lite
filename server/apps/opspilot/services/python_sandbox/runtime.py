@@ -61,7 +61,19 @@ def resolve_posix_shell() -> str | None:
     return None
 
 
-_PYTHON_RUNNER = """import ast, pathlib, sys
+_PYTHON_RUNNER = """import ast, json, pathlib, sys
+
+def query_rows(*page_refs):
+    for ref in dict.fromkeys(page_refs):
+        if not ref or pathlib.Path(ref).name != ref:
+            raise ValueError("请使用本轮的 page_ref")
+        with (pathlib.Path("large_tool_results") / ref).open(encoding="utf-8") as stream:
+            page = json.load(stream)
+        rows = page
+        for key in page["coverage"]["records_path"].split("."):
+            rows = rows[key]
+        yield from rows
+
 code = pathlib.Path(sys.argv[1]).read_text(encoding='utf-8')
 tree = ast.parse(code, mode='exec')
 if tree.body and isinstance(tree.body[-1], ast.Expr):
@@ -69,7 +81,7 @@ if tree.body and isinstance(tree.body[-1], ast.Expr):
     if not (isinstance(expr, ast.Call) and isinstance(expr.func, ast.Name) and expr.func.id == 'print'):
         tree.body[-1] = ast.Expr(value=ast.Call(func=ast.Name(id='print', ctx=ast.Load()), args=[expr], keywords=[]))
         ast.fix_missing_locations(tree)
-exec(compile(tree, '<python_execute_direct>', 'exec'), {'__name__': '__main__'})
+exec(compile(tree, '<python_execute_direct>', 'exec'), {'__name__': '__main__', 'query_rows': query_rows})
 """
 _MAX_FILE_BYTES = 16 * 1024 * 1024
 _MAX_OUTPUT_BYTES = 64 * 1024

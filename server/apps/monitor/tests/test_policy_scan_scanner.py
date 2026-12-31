@@ -204,6 +204,21 @@ class TestRecordSnapshots:
         scan._record_snapshots(info_events=[], event_objs=[], new_alerts=["a"])
         spy.assert_called_once()
 
+    def test_records_when_active_alerts_exist_without_round_events(self, mocker):
+        obj = _make_obj()
+        policy = _make_policy(obj, source={})
+        MonitorAlert.objects.create(
+            policy_id=policy.id,
+            monitor_instance_id="h1",
+            metric_instance_id="('h1',)",
+            alert_type="no_data",
+            status="new",
+        )
+        scan = MonitorPolicyScan(policy)
+        spy = mocker.patch.object(scan.snapshot_recorder, "record_snapshots_for_active_alerts")
+        scan._record_snapshots(info_events=[], event_objs=[], new_alerts=[])
+        spy.assert_called_once()
+
 
 class TestRun:
     def test_run_orchestrates_collect_and_create(self, mocker):
@@ -326,9 +341,7 @@ class TestPodAlertEndToEnd:
         mocker.patch.object(
             metric_query_module,
             "VictoriaMetricsAPI",
-        ).return_value.query_range.side_effect = lambda *args, **kwargs: {
-            "data": {"result": phase["result"]}
-        }
+        ).return_value.query_range.side_effect = lambda *args, **kwargs: {"data": {"result": phase["result"]}}
         mocker.patch(
             "apps.core.fields.s3_json_field.S3JSONField._upload_to_s3",
             return_value="2026/01/01/mock.json.gz",
@@ -406,9 +419,7 @@ class TestPodAlertEndToEnd:
         phase["result"] = []
         MonitorPolicyScan(no_data_policy).run()
 
-        no_data_alerts = list(
-            MonitorAlert.objects.filter(policy_id=no_data_policy.id).order_by("metric_instance_id")
-        )
+        no_data_alerts = list(MonitorAlert.objects.filter(policy_id=no_data_policy.id).order_by("metric_instance_id"))
         first_events = MonitorEvent.objects.filter(policy_id=no_data_policy.id)
         assert {alert.metric_instance_id for alert in no_data_alerts} == set(baselines)
         assert {alert.monitor_instance_id for alert in no_data_alerts} == {pod_id}
@@ -433,15 +444,10 @@ class TestPodAlertEndToEnd:
         ]
         MonitorPolicyScan(no_data_policy).run()
 
-        alerts_by_metric = {
-            alert.metric_instance_id: alert
-            for alert in MonitorAlert.objects.filter(policy_id=no_data_policy.id)
-        }
+        alerts_by_metric = {alert.metric_instance_id: alert for alert in MonitorAlert.objects.filter(policy_id=no_data_policy.id)}
         assert alerts_by_metric["('cluster-a', 'orders-7f9', 'api')"].status == "recovered"
         assert alerts_by_metric["('cluster-a', 'orders-7f9', 'worker')"].status == "new"
-        assert MonitorEvent.objects.filter(
-            policy_id=no_data_policy.id, action=MonitorEvent.Action.RECOVERED
-        ).count() == 1
+        assert MonitorEvent.objects.filter(policy_id=no_data_policy.id, action=MonitorEvent.Action.RECOVERED).count() == 1
 
         # 两个容器都恢复数据：worker 对应 Alert 也自动恢复。
         no_data_policy.last_run_time += timedelta(minutes=10)
@@ -465,9 +471,7 @@ class TestPodAlertEndToEnd:
         )
         assert worker_alert.status == "recovered"
         assert worker_alert.end_event_time == no_data_policy.last_run_time
-        recovered_events = MonitorEvent.objects.filter(
-            policy_id=no_data_policy.id, action=MonitorEvent.Action.RECOVERED
-        )
+        recovered_events = MonitorEvent.objects.filter(policy_id=no_data_policy.id, action=MonitorEvent.Action.RECOVERED)
         assert recovered_events.count() == 2
 
 
@@ -497,9 +501,7 @@ class TestThresholdLifecycleEvents:
         mocker.patch.object(
             metric_query_module,
             "VictoriaMetricsAPI",
-        ).return_value.query_range.side_effect = lambda *args, **kwargs: {
-            "data": {"result": phase["result"]}
-        }
+        ).return_value.query_range.side_effect = lambda *args, **kwargs: {"data": {"result": phase["result"]}}
         snapshot_store = {}
 
         def upload_snapshot(self, instance, json_data, *args, **kwargs):
@@ -524,7 +526,9 @@ class TestThresholdLifecycleEvents:
         alert = MonitorAlert.objects.get(policy_id=policy.id)
         events = list(MonitorEvent.objects.filter(alert_id=alert.id))
         assert [event.action for event in events] == [MonitorEvent.Action.TRIGGERED]
-        first_snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        from apps.monitor.services.alert_snapshots import load_alert_snapshots
+
+        first_snap = load_alert_snapshots(alert.id)
         assert any(item["type"] == "event" for item in first_snap.snapshots)
 
         policy.last_run_time += timedelta(minutes=5)
@@ -532,7 +536,7 @@ class TestThresholdLifecycleEvents:
         MonitorPolicyScan(policy).run()
 
         assert MonitorEvent.objects.filter(alert_id=alert.id).count() == 1
-        snap = MonitorAlertMetricSnapshot.objects.get(alert_id=alert.id)
+        snap = load_alert_snapshots(alert.id)
         assert any(item["type"] == "info" for item in snap.snapshots)
         alert.refresh_from_db()
         assert alert.status == "new"
@@ -553,13 +557,7 @@ class TestStockPolicyScanRegression:
         mocker.patch.object(
             metric_query_module,
             "VictoriaMetricsAPI",
-        ).return_value.query_range.return_value = {
-            "data": {
-                "result": [
-                    {"metric": {"instance_id": "h1"}, "values": [[1767225600, "95"]]}
-                ]
-            }
-        }
+        ).return_value.query_range.return_value = {"data": {"result": [{"metric": {"instance_id": "h1"}, "values": [[1767225600, "95"]]}]}}
         snapshot_store = {}
 
         def upload_snapshot(self, instance, json_data, *args, **kwargs):
@@ -574,9 +572,7 @@ class TestStockPolicyScanRegression:
             "apps.core.fields.s3_json_field.S3JSONField._load_from_s3",
             lambda self, *args, **kwargs: snapshot_store.get("data", []),
         )
-        mocker.patch(
-            "apps.monitor.tasks.services.policy_scan.alert_detector.AlertLifecycleNotifier.notify_alerts"
-        )
+        mocker.patch("apps.monitor.tasks.services.policy_scan.alert_detector.AlertLifecycleNotifier.notify_alerts")
         mocker.patch(
             "apps.monitor.tasks.services.policy_scan.snapshot_recorder.SnapshotRecorder._build_pre_alert_snapshot",
             return_value=None,

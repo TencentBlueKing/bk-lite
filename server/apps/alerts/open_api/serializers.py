@@ -1,8 +1,8 @@
 from apps.alerts.notification_templates.timefmt import format_template_datetime
 from apps.alerts.open_api.errors import AlertsOpenAPIError
 from apps.alerts.serializers.alert import AlertModelSerializer
-from apps.core.utils.projection import pick_attrs
 from apps.alerts.utils.suppression_windows import serialize_suppression_time
+from apps.core.utils.projection import pick_attrs
 
 _ALLOWED_ORDERING = {"created_at", "-created_at"}
 
@@ -117,6 +117,7 @@ def serialize_event(event, timezone_name=None) -> dict:
         "status": event.status,
         "source": _get_event_source(event),
         "source_name": _get_event_source_name(event),
+        "source_rule_id": getattr(event, "rule_id", None),
         **pick_attrs(event, "resource_id", "resource_type", "resource_name", "item", "value"),
         "start_time": _format_datetime(event.start_time, timezone_name),
         "end_time": _format_datetime(event.end_time, timezone_name),

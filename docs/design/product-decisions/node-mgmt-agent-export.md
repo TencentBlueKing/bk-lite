@@ -1,7 +1,6 @@
 # 节点管理 Agent 清单导出产品决策记忆
 
 - 最近更新：2026-09-28
-- 当前规格：`specs/changes/node-mgmt-agent-export/spec.md`
 
 ## 产品定位
 
@@ -51,4 +50,3 @@
 
 - 2026-09-28 需求设计确认：集合 C、固定列 A、组件展平 A、同步 Excel、上限 5000。
 - 2026-09-28 交互确认：导出下拉对齐 CMDB，不抄字段选择弹窗；全部=当前筛选结果。
-- `specs/changes/node-mgmt-agent-export/spec.md`

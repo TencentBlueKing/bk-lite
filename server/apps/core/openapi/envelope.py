@@ -1,6 +1,6 @@
 """OpenAPI 统一网关响应契约：envelope 与机器可读错误码。
 
-契约来源：specs/changes/openapi-unified-gateway/design.md 3.8 与第 8 章冻结清单。
+契约来源：docs/openapi-gateway/openapi-gateway.md。
 错误码为对外冻结契约：只允许新增（additive），不得改名、复用或删除。
 TIMEOUT、BUSINESS_REJECTED、SCOPE_DENIED 为实现期增补项。
 """

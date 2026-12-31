@@ -1,8 +1,6 @@
 # CMDB 服务树产品决策记忆
 
 - 最近更新：2026-09-22
-- 当前规格：`specs/changes/cmdb-service-tree/spec.md`
-- 展示稿：`docs/design/product-decisions/cmdb-service-tree-preview.html`
 
 ## 产品定位
 
@@ -45,4 +43,3 @@
 
 - 用户于 2026-09-16 逐项确认拆分、入口、分配/转移、导入与范围，并在左树右表展示稿上确认形态。
 - 用户于 2026-09-22 撤回内置业务分组：从应用拓扑服务树逻辑和模型设计中去掉，场景未定前不动。
-- `specs/changes/cmdb-service-tree/spec.md`

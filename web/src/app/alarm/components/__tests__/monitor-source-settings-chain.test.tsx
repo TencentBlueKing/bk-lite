@@ -6,7 +6,7 @@ import ShieldModal from '../../(pages)/settings/shieldStrategy/components/operat
 import CorrelationModal from '../../(pages)/settings/correlationRules/components/operateModal';
 import EnrichmentModal from '../../(pages)/settings/alertEnrichment/components/operateModal';
 import ActionModal from '../../(pages)/settings/actionRules/components/operateModal';
-import fieldOperatorContract from '../../../../../../specs/changes/alert-rule-types/field-operator-test-matrix.json';
+import fieldOperatorContract from '../../../../../../server/apps/alerts/tests/fixtures/field-operator-test-matrix.json';
 
 const api = vi.hoisted(() => ({
   getChannelList: vi.fn(), getNotificationTemplateOptions: vi.fn(),

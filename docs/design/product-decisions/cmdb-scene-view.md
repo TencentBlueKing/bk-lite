@@ -1,7 +1,6 @@
 # CMDB 场景视图产品决策记忆
 
 - 最近更新：2026-08-27
-- 当前规格：`specs/changes/cmdb-scene-view/spec.md`
 
 ## 产品定位
 
@@ -44,4 +43,3 @@
 ## 决策来源
 
 - 用户于 2026-08-27 逐项确认模型优先、三层可见范围、AND/OR 默认 AND、空结果不解释、分析与列表口径，并批准冻结。
-- `specs/changes/cmdb-scene-view/spec.md`

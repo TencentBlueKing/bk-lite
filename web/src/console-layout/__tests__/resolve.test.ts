@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
+import { PORTAL_HOME_PATH } from '@/utils/route';
 import type { MenuItem } from '@/types/index';
 import {
   buildAppTopSideNavGroups,
@@ -63,11 +64,11 @@ const jobMenus: MenuItem[] = [
 ];
 
 describe('console chrome layout resolve', () => {
-  it('defaults unknown storage values to classic', () => {
+  it('defaults unknown storage values to app-top', () => {
     expect(normalizeConsoleChromeLayout('app-top')).toBe('app-top');
     expect(normalizeConsoleChromeLayout('classic')).toBe('classic');
-    expect(normalizeConsoleChromeLayout('side')).toBe('classic');
-    expect(normalizeConsoleChromeLayout(null)).toBe('classic');
+    expect(normalizeConsoleChromeLayout('side')).toBe('app-top');
+    expect(normalizeConsoleChromeLayout(null)).toBe('app-top');
   });
 
   it('forces classic chrome on exception routes', () => {
@@ -252,6 +253,20 @@ describe('console chrome layout resolve', () => {
     expect(shouldStayOnCurrentAppPage(true, { mode: 'same-tab', href: '/cmdb/assetSearch' })).toBe(true);
     expect(shouldStayOnCurrentAppPage(false, { mode: 'same-tab', href: '/cmdb/assetSearch' })).toBe(false);
     expect(shouldStayOnCurrentAppPage(true, { mode: 'new-tab', href: 'https://mail.example' })).toBe(false);
+  });
+
+  it('uses a visible OpsPilot landing page or the portal when Studio is hidden', () => {
+    const origin = 'https://lite.example';
+    const studio = { ...opspilotMenus[0], isNotMenuItem: true };
+    const skill = opspilotMenus[1];
+    const wiki = menu({ name: 'wiki_list', url: '/opspilot/wiki' });
+    const landing = (url: string, items: MenuItem[]) => resolveAppLandingHref({ url }, origin, items).href;
+
+    expect(landing(skill.url, [studio, wiki, skill])).toBe(skill.url);
+    expect(landing(studio.url, [studio, wiki])).toBe(wiki.url);
+    expect(landing('/opspilot', [studio])).toBe(PORTAL_HOME_PATH);
+    expect(landing(skill.url, [studio])).toBe(PORTAL_HOME_PATH);
+    expect(landing(skill.url, [])).toBe('/opspilot');
   });
 
   it('lands 节点管理 on the cloud-region list instead of a hasDetail child', () => {

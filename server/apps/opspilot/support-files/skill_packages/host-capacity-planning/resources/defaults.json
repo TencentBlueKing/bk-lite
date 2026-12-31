@@ -1,0 +1,52 @@
+{
+  "profile": "通用基线",
+  "days": 7,
+  "cpu": {
+    "low": 35,
+    "high": 75,
+    "add": 4,
+    "floor": 2,
+    "retain": 0.5
+  },
+  "mem": {
+    "low": 35,
+    "high": 75,
+    "add": 4,
+    "floor": 4,
+    "retain": 0.5
+  },
+  "protect_sizes": [
+    "2C4G"
+  ],
+  "exclude": [],
+  "fields": {
+    "cpu_core": "cpu_core",
+    "memory": "memory",
+    "monitor_id": "monitor_id",
+    "ip_addr": "ip_addr",
+    "cloud": "cloud",
+    "resource_id": "resource_id",
+    "hostname": "hostname",
+    "region": "region",
+    "instance_type": "instance_type",
+    "database": "database",
+    "currency": "currency",
+    "period": "period"
+  },
+  "memory_unit": "GiB",
+  "object": "Host",
+  "metrics": {
+    "cpu": "cpu_usage_total",
+    "mem": "mem_used_percent",
+    "disk": "disk_used_percent"
+  },
+  "relations": {
+    "applications": "system_contains_application",
+    "hosts": "application_run_host"
+  },
+  "protect_database": true,
+  "require_database_flag": false,
+  "strict_clouds": [],
+  "catalog": [],
+  "rates": []
+}

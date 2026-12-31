@@ -1,6 +1,5 @@
 """资产实例数量按数据权限过滤。
 
-对照 specs/changes/cmdb-asset-instance-count-permission/spec.md。
 不断言内部辅助函数名。计数、列表总数和统计入口必须看到同一授权范围。
 本文件不复用 test_instance_views 里把权限映射一律放行的 mock。
 """

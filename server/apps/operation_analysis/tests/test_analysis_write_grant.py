@@ -421,3 +421,13 @@ def test_screen_and_dashboard_grants_do_not_share_foreign_fields():
         surface="screen",
     )
     assert screen["items"] == [{"id": "cpu", "title": "负载"}]
+
+
+def test_empty_canvas_needs_creation_but_absent_canvas_lacks_a_baseline():
+    from apps.operation_analysis.services.analysis_write_grant import grant_unmet_pending
+
+    create = grant(grants=[{"target": "*", "fields": ["*"], "create": True}])
+    for surface, key in (("dashboard", "widgets"), ("screen", "items")):
+        assert grant_unmet_pending(create, {key: []}, surface) == [{"i": "*", "field": "create"}]
+        for canvas in (None, {}, {key: [{}]}):
+            assert grant_unmet_pending(create, canvas, surface) == [{"field": "baseline"}]

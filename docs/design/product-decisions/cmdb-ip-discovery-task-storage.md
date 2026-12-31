@@ -1,8 +1,7 @@
 # IP 发现任务存储产品决策记忆
 
 - 最近更新：2026-12-22
-- 当前规格：`specs/changes/cmdb-immediate-collection/spec.md`
-- UUID 契约：`specs/changes/cmdb-instance-uuid/FOLLOWUP_REMEDIATION_PLAN.md`
+- UUID 契约：[历史记录 cmdb-instance-uuid · FOLLOWUP_REMEDIATION_PLAN](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-instance-uuid/FOLLOWUP_REMEDIATION_PLAN.md)
 
 ## 产品定位
 

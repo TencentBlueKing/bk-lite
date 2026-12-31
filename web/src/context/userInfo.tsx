@@ -16,6 +16,13 @@ import {
 } from '@/utils/userTeamPreference';
 import { hasModulePrivilege } from '@/utils/moduleAccess';
 import { bindConsoleActivity, createConsoleIdleClock } from '@/utils/consoleIdleClock';
+import { useConsoleLayout } from '@/console-layout';
+import {
+  CONSOLE_CHROME_LAYOUT_STORAGE_KEY,
+  persistConsoleChromeLayout,
+  readStoredConsoleChromeLayoutOwner,
+  resolveLoginConsoleChromeLayout,
+} from '@/console-layout/storage';
 
 const INCLUDE_CHILDREN_COOKIE = 'include_children';
 const STABLE_SCOPE_KEY = 'stable';
@@ -52,6 +59,8 @@ const readIdleDeadline = (value: unknown) => (
 
 export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { get, post } = useApiClient();
+  const { setLayout } = useConsoleLayout();
+  const setLayoutRef = useLatestRef(setLayout);
   const pathname = usePathname();
   const { data: session, status } = useSession();
   const { isCheckingAuth, token } = useAuth();
@@ -85,6 +94,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const pendingScopeKeyRef = useRef<string | null>(null);
   const pathRef = useRef(pathname);
   const activeSessionIdentityRef = useLatestRef(sessionUserIdentity);
+  const layoutRestoredIdentityRef = useRef('');
 
   const fetchLoginInfo = useCallback(async (expectedSessionIdentity: string) => {
     const requestVersion = ++requestVersionRef.current;
@@ -116,6 +126,24 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setUsername(username || sessionUsername || 'admin');
       setDisplayName(display_name || sessionUsername || 'User');
       setIdleDeadline(readIdleDeadline(data.idle_deadline));
+
+      if (layoutRestoredIdentityRef.current !== expectedSessionIdentity) {
+        let localLayout: string | null = null;
+        try {
+          localLayout = window.localStorage.getItem(CONSOLE_CHROME_LAYOUT_STORAGE_KEY);
+        } catch {
+          localLayout = null;
+        }
+        const nextLayout = resolveLoginConsoleChromeLayout({
+          localLayout,
+          localOwnerId: readStoredConsoleChromeLayoutOwner(),
+          currentUserId,
+          savedLayout: data.console_layout,
+        });
+        setLayoutRef.current(nextLayout);
+        persistConsoleChromeLayout(nextLayout, currentUserId);
+        layoutRestoredIdentityRef.current = expectedSessionIdentity;
+      }
 
       if (groupList?.length) {
         const flattenedGroups = convertTreeDataToGroupOptions(groupList);
@@ -166,7 +194,7 @@ export const UserInfoProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         setLoading(false);
       }
     }
-  }, [get, sessionUsername]);
+  }, [get, sessionUsername, setLayoutRef]);
 
   useEffect(() => {
     setIncludeChildrenState(Cookies.get(INCLUDE_CHILDREN_COOKIE) === '1');

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import fnmatch
 import hashlib
+import json
 import re
 import uuid
 from pathlib import Path
@@ -16,7 +17,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from apps.opspilot.metis.llm.chain.skill_sandbox import SkillSandboxMixin
 from apps.opspilot.services.ppt_master_runtime import discard_ppt_run, execution_guidance
 from apps.opspilot.services.python_sandbox.result_backend import RESULT_PATH
-from apps.opspilot.services.python_sandbox.runtime import PythonSandbox
+from apps.opspilot.services.python_sandbox.runtime import PythonSandbox, SandboxUnavailable
 from apps.opspilot.services.python_sandbox.skill_backend import LocalSkillBackend
 from apps.opspilot.services.python_sandbox.virtual_paths import to_virtual_path
 from apps.opspilot.services.skill_executor.shell_guard import prepare_execute_command, validate_command
@@ -211,20 +212,51 @@ class Workspace(SkillSandboxMixin):
         path = self._result_file(call_id)
         return path if path in self._saved else None
 
-    def offload(self, call_id, content, token_limit):
+    @staticmethod
+    def _query_page(text):
+        if '"records_path"' not in text:
+            return None
+        page = json.loads(text)
+        path = page.get("coverage", {}).get("records_path")
+        if not path:
+            return None
+        rows = page
+        for key in path.split("."):
+            rows = rows[key]
+        return page, rows
+
+    def offload(self, call_id, content, token_limit, *, query=False):
         if isinstance(content, list):
             text = "\n".join(block["text"] for block in content if isinstance(block, dict) and block.get("type") == "text")
         elif isinstance(content, str):
             text = content
         else:
             return content
-        if len(text) <= token_limit * 4:
+        page = self._query_page(text) if query and isinstance(content, str) else None
+        inline = len(text) <= token_limit * 4
+        if inline and page is None:
             return content
         path = self._result_file(call_id)
         if path in self._saved:
             raise ValueError("本轮工具结果已保存，禁止覆盖")
-        self.sandbox.write_workspace_file(path, text.encode("utf-8"))
+        try:
+            self.sandbox.write_workspace_file(path, text.encode("utf-8"))
+        except (SandboxUnavailable, OSError, ValueError):
+            if inline:
+                return content
+            raise
         self._saved.add(path)
+        if page is not None:
+            payload, rows = page
+            ref = Path(path).name
+            payload["coverage"]["page_ref"] = ref
+            if inline:
+                return json.dumps(payload, ensure_ascii=False)
+            preview = json.dumps({"coverage": payload["coverage"], "sample": rows[:1]}, ensure_ascii=False)[:512]
+            return (
+                f"完整结果 {len(text)} 字符，可用 read_file 或 grep 读取 {path}，Python 相对路径 `{path.lstrip('/')}`。"
+                f"python_execute_direct 可用 query_rows('{ref}', ...) 合并所选页原始记录后统一统计。以下仅预览。\n{preview}"
+            )
         notice = (
             f"Tool result too large, the result of this tool call was saved in the filesystem at this path: {path}\n"
             f"完整结果共 {len(text)} 字符，文件工具用上方路径 read_file 分段读取或 grep 搜索。"

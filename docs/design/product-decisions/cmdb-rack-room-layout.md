@@ -1,8 +1,6 @@
 # CMDB 机房机柜布局产品决策记忆
 
 - 最近更新：2026-12-24
-- 当前规格：`specs/changes/cmdb-rack-view-placeable-models/spec.md`
-- 前序规格：`specs/changes/cmdb-rack-room-layout-editing/spec.md`
 
 ## 产品定位
 
@@ -46,7 +44,11 @@
 - 2026-08-14：曾在放置/移出时同步写机柜 `row`/`col`；现网模型只维护 `location`，布局写入不再带这两个字段。
 - 2026-12-24：曾把可上架设备限定为 `switch` / `router` / `firewall` / `loadbalance` / `physcial_server`。现改为按机柜包含关联和两个 U 位字段判定。
 
+## 升级边界
+
+存量环境由 `model_init` 补上安全设备缺失字段和机柜关联。已有实例不会自动填 U 或自动上架。验证见 `server/apps/cmdb/tests/test_rack_placeable_models.py`。
+
 ## 决策来源
 
-- 2026-08-14 产品讨论，规格 `specs/changes/cmdb-rack-room-layout-editing/spec.md`。
-- 2026-12-24 产品讨论，规格 `specs/changes/cmdb-rack-view-placeable-models/spec.md`。
+- 2026-08-14 产品讨论，规格 机房与机柜布局编辑。
+- 2026-12-24 产品讨论，规格 可上架模型判定。

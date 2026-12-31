@@ -1,7 +1,6 @@
 # 节点采集器操作产品决策记忆
 
 - 最近更新：2026-12-07
-- 当前规格：`specs/changes/node-mgmt-collector-operation-split/spec.md`
 
 ## 产品定位
 
@@ -35,7 +34,7 @@
 
 ## 已替代决策
 
-- 2026-12-07 早先把启动、停止、重启收成一套，停止即暂不下发。已替代。原因：进程暂停和采集器停止是两件不同的事，安装/更新也属于采集器这一类。见 `specs/changes/node-mgmt-collector-start-stop-uninstall/spec.md` 的被替代说明。
+- 2026-12-07 早先把启动、停止、重启收成一套，停止即暂不下发。已替代。原因：进程暂停和采集器停止是两件不同的事，安装/更新也属于采集器这一类。见 [历史记录 node-mgmt-collector-start-stop-uninstall](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-collector-start-stop-uninstall/spec.md) 的被替代说明。
 
 ## 决策来源
 

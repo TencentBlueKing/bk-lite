@@ -1,7 +1,6 @@
 # 应用用户习惯产品决策记忆
 
 - 最近更新：2026-08-17
-- 当前规格：`specs/changes/app-user-habits/spec.md`
 
 ## 产品定位
 

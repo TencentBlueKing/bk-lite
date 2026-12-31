@@ -13,7 +13,7 @@
 
 ## 已确认范围
 
-- 一对一 `im_notification` 已交付：集成实例、连接测试、账号关联，以及按关联结果发送。关联规则见 `specs/capabilities/im-account-association.md`。
+- 一对一 `im_notification` 已交付：集成实例、连接测试、账号关联，以及按关联结果发送。关联规则见 `docs/design/product-decisions/im-account-association.md`。
 - 发送形态对齐 WeOps 通知：一个委托工作账号对多个收件人分别建立 1:1 私聊（多次一对一，不是群发）。
 - 本次交付登录页 Entra 授权码 `login_auth`、扁平 `user_sync`，以及事故协同 `im_group`。
 - Bot、Tab SSO、在 Teams 里打开控制台仍不做。

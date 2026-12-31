@@ -42,7 +42,15 @@ class Instance(serializers.Serializer):
     cloud_region_id = serializers.IntegerField(allow_null=True, help_text="云区域 ID，未配置为 null。")
 
 
+class InstanceCount(serializers.Serializer):
+    monitor_object_id = serializers.IntegerField(help_text="所属监控对象 ID。")
+    monitor_object_name = serializers.CharField(allow_null=True, help_text="目录可见时的对象名，不可见时为 null。")
+    count = serializers.IntegerField(help_text="当前筛选下该类型的实例总数，与页码无关。")
+
+
 class Instances(CatalogPage):
+    published_examples = ({"count": 0, "page": 1, "page_size": 20, "items": [], "by_monitor_object": []},)
+    by_monitor_object = InstanceCount(many=True, help_text="当前筛选下按监控对象统计的实例数，合计等于 count。")
     items = Instance(many=True, help_text="所属组织可见的实例，按 ID 升序。")
 
 
@@ -305,8 +313,10 @@ class InstanceMetrics(QueryResult):
 
 
 class Segment(serializers.Serializer):
+    active_at_window_end = serializers.BooleanField(required=False, allow_null=True, help_text="该告警在查询截止时是否仍活动，未来或结束时间不明时为 null。status 为当前记录状态。")
+    monitor_obj_id = serializers.CharField(required=False, help_text="跨对象查询时返回对应的监控对象 ID。")
     id = serializers.IntegerField(help_text="告警 ID。")
-    policy_id = serializers.IntegerField(allow_null=True, help_text="来源策略 ID。")
+    policy_id = serializers.IntegerField(allow_null=True, help_text="来源监控策略 ID。策略组有独立的组 ID。")
     monitor_instance_id = serializers.CharField(allow_blank=True, help_text="触发告警的监控实例 ID。")
     monitor_instance_name = serializers.CharField(allow_blank=True, help_text="监控实例名称。")
     metric_instance_id = serializers.CharField(allow_blank=True, help_text="指标中的实例标识。")
@@ -323,7 +333,14 @@ class Segment(serializers.Serializer):
     updated_at = serializers.CharField(allow_null=True, help_text="告警更新时间，ISO 8601。")
 
 
+class MonitorQueryScope(serializers.Serializer):
+    monitor_object_id = serializers.IntegerField(help_text="本次查询的监控对象 ID。")
+    monitor_object_name = serializers.CharField(help_text="目录中的监控对象名称。")
+
+
 class SegmentPage(PageResponseSerializer):
+    scope = serializers.CharField(required=False, help_text="all_authorized 表示跨全部授权监控对象查询。")
+    query_scope = MonitorQueryScope(required=False, help_text="目录中可见的查询对象，空页也返回。")
     items = Segment(many=True, help_text="按开始时间、创建时间和 ID 降序的告警时间段。")
 
 

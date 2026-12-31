@@ -965,16 +965,20 @@ class ToolSession:
             return
         from apps.operation_analysis.services.analysis_ai_harness import (
             ANALYSIS_TOOLS,
-            CHOICE_TOOL,
+            DASHBOARD_PREPARE_TOOL,
+            SCREEN_PREPARE_TOOL,
             ToolExecutionPlan,
             ToolExecutionStep,
             ensure_dashboard_prepare_follows_search,
         )
 
         names = set(self._handlers)
-        planned = [name for name in names if name in ANALYSIS_TOOLS or name == CHOICE_TOOL]
-        if not planned:
+        # 候选目录里的澄清工具不表示本轮已选择暂停提问。
+        other_surface = DASHBOARD_PREPARE_TOOL if screen else SCREEN_PREPARE_TOOL
+        planned = [name for name in names if name in ANALYSIS_TOOLS and name != other_surface]
+        if not names & ANALYSIS_TOOLS:
             return
+        self.config["configurable"]["_analysis_request_token"] = uuid.uuid4().hex
         gated = ensure_dashboard_prepare_follows_search(
             ToolExecutionPlan(goal="本轮", steps=[ToolExecutionStep(objective="本轮", tools=planned)]),
             names,
@@ -985,7 +989,7 @@ class ToolSession:
             config=self.config,
         )
         allowed = {tool for step in gated.steps for tool in step.tools}
-        blocked = (ANALYSIS_TOOLS | {CHOICE_TOOL}) - allowed
+        blocked = ANALYSIS_TOOLS - allowed
         if not blocked:
             return
         for name in blocked:
@@ -1534,11 +1538,13 @@ class ToolSession:
             )
         return await self._record_result(name, args, call_id, result)
 
-    async def _offload_result(self, call_id: str, result: ToolMessage) -> ToolMessage:
+    async def _offload_result(self, call_id: str, result: ToolMessage, *, query=False) -> ToolMessage:
         from apps.opspilot.services.python_sandbox.runtime import SandboxUnavailable
 
         try:
-            content = await asyncio.to_thread(self.workspace.offload, call_id, result.content, result_token_limit_for_request(self.request))
+            content = await asyncio.to_thread(
+                self.workspace.offload, call_id, result.content, result_token_limit_for_request(self.request), query=query
+            )
         except (SandboxUnavailable, OSError, ValueError):
             return result.model_copy(update={"status": "error", "content": "工具已运行，但完整结果保存失败，请检查原任务记录，不要重新提交。"})
         saved = result.model_copy(update={"content": content})
@@ -1571,7 +1577,7 @@ class ToolSession:
         if read:
             if failed:
                 reason = ("query_failure", name, json.dumps(args, sort_keys=True, ensure_ascii=False))
-        elif failed:
+        elif failed and name not in _CANVAS_WRITE_TOOLS:
             reason = ("failure", name, args.get("method"), args.get("path")) if name == "openapi_http" else ("failure", name)
         elif name == "shell_execute" and literal_shell_output(self._handlers.get(name), args):
             reason = ("local", name)
@@ -1722,10 +1728,14 @@ class ToolSession:
         delivered, result, text = self._deliver_generated_attachment(name, result)
         if delivered:
             return delivered
-        if name == "openapi_http" and not result.response_metadata.get("query_reused"):
-            result.response_metadata = {**result.response_metadata, "openapi_success": openapi_result_success(text)}
-        if name not in {"read_file", "grep"} | _CANVAS_WRITE_TOOLS:
-            result = await self._offload_result(call_id, result)
+        reused = name == "openapi_http" and result.response_metadata.get("query_reused")
+        query = False
+        if name == "openapi_http" and not reused:
+            success = openapi_result_success(text)
+            result.response_metadata = {**result.response_metadata, "openapi_success": success}
+            query = success is True and self.builtin_http and self._http_read(args)
+        if not reused and name not in {"read_file", "grep"} | _CANVAS_WRITE_TOOLS:
+            result = await self._offload_result(call_id, result, query=query)
         self.messages.append(result)
         await self._apply_recorded_question(capability)
         response = self._tool_response(name, args, result, text)

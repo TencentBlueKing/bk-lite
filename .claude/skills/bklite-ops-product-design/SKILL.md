@@ -9,11 +9,11 @@ description: Use when proposing or reviewing BK-Lite operations-product modules,
 
 Design a usable operational closed loop for real customer environments. Do not confuse an MVP with a demo, and do not import every mature-product feature into the MVP.
 
-**REQUIRED SUB-SKILL:** Use `$grill-with-docs` when the design contains unresolved consequential choices. Use `$to-spec` only after the conversation is aligned and the user explicitly asks for a durable change spec.
+Use the repository poteto-mode route. Resolve consequential choices in the conversation; use `$grill-with-docs` only when explicitly requested. Keep confirmed product decisions under `docs/design/product-decisions/`. Describe implemented architecture in `docs/ard/` only after checking code, configuration, and tests.
 
 ## Workflow
 
-1. Read the repository `AGENTS.md`, the target specification, related code/docs, and recent commits.
+1. Read the repository `AGENTS.md`, the requested outcome, related code/docs, and recent commits.
 2. Read `docs/design/product-decisions/global-product-principles.md`.
 3. If a matching module memory exists under `docs/design/product-decisions/`, read it before forming recommendations.
 4. Separate evidence into:
@@ -30,7 +30,7 @@ Design a usable operational closed loop for real customer environments. Do not c
    - **MVP improvement**: materially improves usability or operability without changing product positioning.
    - **Later**: mature governance, optimization, analytics, or convenience capability.
    - **Confirm**: cannot be resolved from repository facts or decision memory.
-10. After approval, update the design spec and applicable decision memory using [references/decision-memory-guide.md](references/decision-memory-guide.md).
+10. Within the approved scope, update applicable decision memory using [references/decision-memory-guide.md](references/decision-memory-guide.md).
 
 ## Judgment Rules
 
@@ -41,11 +41,11 @@ Design a usable operational closed loop for real customer environments. Do not c
 - Distinguish unsupported capability, unmapped configuration, inapplicable objects, and execution failure.
 - Define state transitions, cancellation semantics, degraded paths, authorization, audit events, and acceptance scenarios.
 - Verify unstable vendor lifecycle, product, or protocol facts from primary sources before using them.
-- Do not edit code or specs until the design section being changed is approved.
+- Respect the approved scope. Do not seek approval again for decisions the user has already made.
 
 ## Output Shape
 
-Start with the product judgment, then list blockers and MVP improvements. Keep later items short. End with one question or a concrete approved edit, not a generic checklist dump.
+Start with the product judgment, then list blockers and MVP improvements. Keep later items short. End with unresolved product decisions, if any, or the concrete approved edit. Do not manufacture a question when the scope is settled.
 
 ## Red Flags
 

@@ -67,6 +67,8 @@ import {
 } from '@/app/ops-analysis/types/dashBoard';
 import { DirItem } from '@/app/ops-analysis/types';
 import { useDataSourceManager } from '@/app/ops-analysis/hooks/useDataSource';
+import { useTimeFilterLabels } from '@/app/ops-analysis/hooks/useFilterDisplayLabels';
+import { describeAppliedTimeFilters } from '@/app/ops-analysis/utils/filterTemplate';
 import { useUnifiedFilter } from '@/app/ops-analysis/hooks/useUnifiedFilter';
 import { useDashBoardApi } from '@/app/ops-analysis/api/dashBoard';
 import {
@@ -246,6 +248,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
     playbackMode = false,
   }, ref) => {
     const { t } = useTranslation();
+    const timeFilterLabels = useTimeFilterLabels();
     const labelStoredFilters = useCallback(
       (filters: UnifiedFilterDefinition[]) =>
         relabelApplicationTopologyFilters({ filters }, {
@@ -1255,7 +1258,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           if (JSON.stringify(nextOther) !== JSON.stringify(current.otherConfig)) setOtherConfig(nextOther);
           if (nextInterval !== current.savedRefreshInterval) setSavedRefreshInterval(nextInterval);
           canvasIdentityRef.current.markApplied(identity);
-          const partial = skips.length > 0 || Boolean(applied.warnings?.length) || diffs.some((item) => item.kind === 'spill');
+          const partial = skips.length > 0 || Boolean(applied.warnings?.length)
+            || diffs.some((item) => item.kind === 'spill')
+            || restored.restored.some((item) => item.kind !== 'derived');
           write.finish(
             partial ? 'partial' : 'applied',
             undefined,
@@ -1263,10 +1268,15 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
           );
           lastEditAction.current = {
             type: '应用到编辑画布',
+            partial,
             toolCallId: result.toolCallId,
             skipped: skips.length,
           };
-          if (!partial) message.success(t('dashboard.aiApplySuccess'));
+          if (!partial) {
+            const ranges = describeAppliedTimeFilters(grantedFilters, grantedValues, timeFilterLabels);
+            if (ranges.length) message.success([t('dashboard.aiApplySuccess'), ...ranges].join(' · '));
+            else message.success(t('dashboard.aiApplySuccess'));
+          }
           void syncDashboardCanvasResources(grantedSynced).then((canvasDataSources) => {
             if (canvasDataSources == null) return;
             const latest = applyProposalRef.current;
@@ -1292,6 +1302,7 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       syncFilterStateAfterLayoutChange,
       syncFilterValuesWithDefinitions,
       syncLayoutFilterBindings,
+      timeFilterLabels,
       t,
     ]);
 
@@ -1311,7 +1322,12 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
         app: 'ops-analysis',
         sections: [
           ...(!shareMode && dashboardId && !loading
-            ? [buildDashboardEditStatusSection(dashboardId, hasUnsavedChanges(), lastEditAction.current)]
+            ? [buildDashboardEditStatusSection(
+              dashboardId,
+              hasUnsavedChanges(),
+              lastEditAction.current,
+              describeAppliedTimeFilters(appliedFilterDefinitions, appliedFilterValues, timeFilterLabels),
+            )]
             : []),
           buildDashboardCanvasTargetsSection(layout, mode, dashboardId, canvasWrites.read(dashboardId), canvasIdentity.snapshot()),
           buildDashboardEditStateSection({
@@ -1340,6 +1356,9 @@ const Dashboard = forwardRef<DashboardRef, DashboardProps>(
       savedRefreshInterval,
       selectedDashboard?.data_id,
       selectedDashboard?.name,
+      appliedFilterDefinitions,
+      appliedFilterValues,
+      timeFilterLabels,
       canvasIdentity,
     ]);
 

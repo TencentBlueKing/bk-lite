@@ -10,10 +10,18 @@ from datetime import timedelta
 import pytest
 from django.utils import timezone
 
+from apps.alerts.config import CELERY_BEAT_SCHEDULE
 from apps.alerts.constants.constants import AlertStatus
 from apps.alerts.models import AlertOutbox
 from apps.alerts.models.models import Alert
 from apps.alerts.tasks.tasks import UNASSIGNED_RETRY_BATCH, beat_retry_unassigned_assignment
+
+
+def test_unassigned_retry_is_not_on_beat_schedule():
+    """周期兜底已停用：Beat 配置不再注册未分派重试任务。"""
+    assert "beat_retry_unassigned_assignment" not in CELERY_BEAT_SCHEDULE
+    scheduled_tasks = {entry["task"] for entry in CELERY_BEAT_SCHEDULE.values()}
+    assert "apps.alerts.tasks.tasks.beat_retry_unassigned_assignment" not in scheduled_tasks
 
 
 def _make_alert(alert_id, status=AlertStatus.UNASSIGNED, **over):

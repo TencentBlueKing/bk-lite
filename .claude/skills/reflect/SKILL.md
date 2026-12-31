@@ -46,9 +46,9 @@ Move any Accepted item that a lint rule, script, metadata flag, or runtime check
 
 Present the synthesizer's full Accepted / Rejected / Backlog output and wait for explicit approval before applying any Accepted edit. The user picks the subset and may redirect routings. Skill changes affect every future agent in the org. Do not auto-apply.
 
-File each Backlog item to your team's devex or backlog tracker without waiting. Only the Accepted list waits for approval.
+Present Backlog items in the conversation. File them externally only when the user authorizes that action under the root AGENTS.md.
 
-Never edit a skill under `plugins/cache/`. Before approval, show its destination, `.cursor/skills/<skill>/` or `~/.cursor/skills/<skill>/`. After approval, copy the skill folder there and edit the copy. Never open a PR or push.
+Never edit a skill under `plugins/cache/`. Before approval, show the intended destination. Use `.claude/skills/<skill>/` for a shared repository skill and the host personal directory for a personal skill. After approval, edit the selected copy. Never open a PR or push.
 
 Follow each approved row's Routing exactly:
 

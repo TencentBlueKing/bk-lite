@@ -209,9 +209,8 @@ class MonitorPolicyScan:
     def _record_snapshots(self, info_events, event_objs, new_alerts):
         """记录告警生命周期快照"""
         has_active_alerts = bool(self.active_alerts) or bool(new_alerts)
-        has_snapshot_data = bool(info_events) or bool(event_objs) or bool(new_alerts)
 
-        if has_active_alerts and has_snapshot_data:
+        if has_active_alerts:
             self._execute_step(
                 "Create metric snapshots",
                 self.snapshot_recorder.record_snapshots_for_active_alerts,

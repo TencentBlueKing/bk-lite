@@ -1,6 +1,6 @@
 """出站 SSRF 语义 — 行为覆盖（公开 seam）。
 
-Seams（与 specs/changes/outbound-ssrf-whitelist-semantics 一致）:
+Seams:
 - SSRFValidator.validate / validate_llm_endpoint / validate_callback
 - is_valid_webhook_url
 - network_whitelist_cache 读写与失效

@@ -40,6 +40,7 @@ from apps.monitor.services.alert_handlers import (
 )
 from apps.monitor.services.alert_lifecycle_events import record_lifecycle_events
 from apps.monitor.services.alert_lifecycle_notify import AlertLifecycleNotifier
+from apps.monitor.services.alert_snapshots import load_alert_snapshots
 from apps.monitor.services.chart_unit import convert_snapshots_copy, resolve_chart_unit
 from apps.monitor.services.policy_baseline import PolicyBaselineService
 from apps.monitor.services.policy_methods import resolve_result_unit
@@ -420,13 +421,8 @@ class MonitorAlertViewSet(
                     threshold_unit,
                 )
 
-        # 2. 查询该告警的快照记录
-        try:
-            snapshot_obj = MonitorAlertMetricSnapshot.objects.get(
-                alert_id=alert_obj.id,
-                policy_id=alert_obj.policy_id,
-            )
-        except MonitorAlertMetricSnapshot.DoesNotExist:
+        loaded = load_alert_snapshots(alert_obj.id, policy_id=alert_obj.policy_id)
+        if loaded.status == "missing":
             if MonitorAlertMetricSnapshot.objects.filter(alert_id=alert_obj.id).exists():
                 return WebUtils.response_error("告警快照不存在", status_code=404)
             return WebUtils.response_success(
@@ -437,16 +433,7 @@ class MonitorAlertViewSet(
                 }
             )
 
-        # 3. 从 S3 加载快照数据（S3JSONField 自动处理）
-        try:
-            snapshots_data = snapshot_obj.snapshots  # 自动从 S3 下载并解析
-            # 如果 S3 加载失败返回 None，使用空列表
-            if snapshots_data is None:
-                snapshots_data = []
-        except Exception as e:
-            # S3 读取异常时记录日志并返回空列表
-            logger.error(f"Failed to load snapshots from S3 for alert {alert_id}: {e}")
-            snapshots_data = []
+        snapshots_data = loaded.snapshots if loaded.snapshots is not None else []
 
         snapshots_data = convert_snapshots_copy(
             snapshots_data,

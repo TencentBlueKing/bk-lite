@@ -270,6 +270,30 @@ def test_api_tenant_cannot_list_other_org_instances(tenants):
     assert other.id not in ids
 
 
+def test_instances_count_by_object_uses_filtered_tenant_not_page(tenants):
+    prefix = uuid.uuid4().hex
+    visible = _object(f"visible-{prefix}")
+    hidden = _object(f"hidden-{prefix}", visible=False)
+    for i, obj in enumerate([visible, visible, hidden, visible, visible]):
+        name = f"{prefix}-{i}" if i != 4 else "unrelated"
+        instance = MonitorInstance.objects.create(id=f"{prefix}-{i}", name=name, monitor_object=obj)
+        MonitorInstanceOrganization.objects.create(monitor_instance=instance, organization=(tenants.b if i == 3 else tenants.a).team.id)
+
+    def query(tenant, **extra):
+        params = {"keyword": prefix, "page_size": 1, **extra}
+        return APIClient().get(INSTANCES_URL, params, **_auth(tenant.token)).json()["data"]
+
+    result = query(tenants.a, page=2)
+    assert result["count"] == 3 and len(result["items"]) == 1
+    assert result["by_monitor_object"] == [
+        {"monitor_object_id": visible.id, "monitor_object_name": visible.name, "count": 2},
+        {"monitor_object_id": hidden.id, "monitor_object_name": None, "count": 1},
+    ]
+    assert query(tenants.a, monitor_object_id=visible.id)["count"] == 2
+    assert query(tenants.b)["by_monitor_object"] == [{"monitor_object_id": visible.id, "monitor_object_name": visible.name, "count": 1}]
+    assert query(tenants.b, monitor_object_id=hidden.id)["by_monitor_object"] == []
+
+
 def test_instances_forged_team_is_rejected(tenants):
     response = APIClient().get(INSTANCES_URL, {"team": str(tenants.b.team.id)}, **_auth(tenants.a.token))
 
@@ -1558,6 +1582,43 @@ def test_gateway_alerts_paginate_only_authorized_rows(tenants, query_worlds, pat
             assert (data["count"], data["page"], data["page_size"]) == (2, page, 1)
             ids.extend(row["id"] for row in data["items"])
         assert ids == list(MonitorAlert.objects.filter(policy_id=world.policy.id).order_by("-id").values_list("id", flat=True))
+
+
+def test_segment_window_across_authorized_objects(tenants, query_worlds):
+    from datetime import datetime, timezone
+
+    from apps.monitor.models.monitor_policy import MonitorAlert
+
+    url = "/openapi/v1/monitor/policy-alerts/segments"
+    local, foreign = query_worlds
+    extra = _policy_world(tenants.a)
+    for tenant, world in ((tenants.a, local), (tenants.b, foreign), (tenants.a, extra)):
+        MonitorAlert.objects.create(
+            policy_id=world.policy.id,
+            monitor_instance_id=world.instance.id,
+            organizations=[tenant.team.id],
+            level="warning",
+            start_event_time=datetime(2026, 1, 1, 12, tzinfo=timezone.utc),
+        )
+
+    window = {"start": "2026-01-01T12:00:00Z", "end": "2026-01-01T12:01:00Z"}
+    assert APIClient().get(url, window, **_auth(tenants.a.token)).status_code == 400
+    params = {**window, "scope": "all_authorized", "page_size": 1}
+    for tenant, expected in ((tenants.a, [extra, local]), (tenants.b, [foreign])):
+        for page, world in enumerate(expected, start=1):
+            response = APIClient().get(url, {**params, "page": page}, **_auth(tenant.token))
+            assert response.status_code == 200, response.json()
+            data = response.json()["data"]["data"]
+            assert data["count"] == len(expected)
+            assert data["scope"] == "all_authorized"
+            assert [(i["monitor_obj_id"], i["policy_id"]) for i in data["items"]] == [(str(world.obj.id), world.policy.id)]
+
+    narrow = APIClient().get(url, {**params, "monitor_obj_id": extra.obj.id}, **_auth(tenants.a.token))
+    assert narrow.json()["data"]["data"]["count"] == 1
+    assert narrow.json()["data"]["data"]["query_scope"]["monitor_object_id"] == extra.obj.id
+    filtered = APIClient().get(url, {**params, "instance_ids": local.instance.id}, **_auth(tenants.a.token))
+    assert filtered.json()["data"]["data"]["count"] == 1
+    assert filtered.json()["data"]["data"]["items"][0]["monitor_instance_id"] == local.instance.id
 
 
 def test_gateway_host_summaries_ignore_foreign_series(tenants, query_worlds, monkeypatch):

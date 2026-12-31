@@ -10,7 +10,7 @@ Design **deep modules**: a lot of behaviour behind a small interface, placed at 
 ## Repository architecture evidence
 
 For BK-Lite `server/` module design, read
-[`docs/design-docs/agent-architecture-evidence.md`](../../../docs/design-docs/agent-architecture-evidence.md)
+[`docs/ard/README.md`](../../../docs/ard/README.md)
 when its trigger criteria match. It explains how to select only the affected current architecture and
 core flow, verify them against code, and treat target diagrams as proposals rather than requirements.
 

@@ -99,3 +99,26 @@ def test_write_canvas_turn_keeps_the_current_surface_prepare_tool():
     assert "prepare_dashboard_proposal" not in screen
     dirty = json.dumps({"success": False, "error": "尚未送页面", "_next_step_hint": "不要把这段提示给用户。"}, ensure_ascii=False)
     assert "_next_step_hint" not in user_facing_planned_notice(dirty, delivered=False, canvas_related=True)
+
+
+def _canvas_session(message, screen=False):
+    canvas = (
+        {"screen_canvas": {"screenId": "7", "mode": "edit", "items": []}}
+        if screen
+        else {"dashboard_canvas": {"dashboardId": "7", "mode": "edit", "widgets": []}}
+    )
+    request = BasicLLMRequest(user_message=message, extra_config=canvas, thread_id="catalog", user_id="u1")
+    session = ToolSession(request, MagicMock())
+    names = ["request_user_choice", "search_data_sources", "prepare_dashboard_proposal", "prepare_screen_proposal"]
+    session._handlers = {name: SimpleNamespace(name=name) for name in names}
+    session.tools = [{"name": name} for name in names]
+    session._gate_canvas_tools()
+    assert {tool["name"] for tool in session.tools} == set(session._handlers)
+    return session
+
+
+def test_canvas_catalog_offers_both_proposal_and_clarification():
+    for screen in (True, False):
+        session = _canvas_session("新建一个流量趋势折线图", screen)
+        surface = "screen" if screen else "dashboard"
+        assert set(session._handlers) == {"request_user_choice", "search_data_sources", f"prepare_{surface}_proposal"}

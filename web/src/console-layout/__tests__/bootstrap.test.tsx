@@ -9,6 +9,7 @@ describe('ConsoleLayoutBootstrap', () => {
     const markup = renderToStaticMarkup(<ConsoleLayoutBootstrap />);
     expect(markup).toContain('id="bklite-console-layout-bootstrap"');
     expect(markup).toContain("localStorage.getItem('console-chrome-layout')");
+    expect(markup).toContain("localStorage.getItem('console-chrome-layout')==='classic'?'classic':'app-top'");
     expect(markup).not.toContain("localStorage.getItem('theme')");
   });
 });

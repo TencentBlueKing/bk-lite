@@ -1,6 +1,6 @@
 # 七个平台凭据设计与采集测试记录
 
-日期：2026-09-24。对应设计：`specs/changes/cmdb-seven-platform-credentials/spec.md`。
+日期：2026-09-24。对应设计：[历史记录 cmdb-seven-platform-credentials](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-seven-platform-credentials/spec.md)。
 
 ## 当前结论
 

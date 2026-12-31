@@ -1,6 +1,6 @@
 """外部服务链路测试（integration，需 DB，无需真实 NATS）。
 
-覆盖 spec.md「验证」节：provider 端点保护、ForwardAuth 与 invoke 的
+验证范围：provider 端点保护、ForwardAuth 与 invoke 的
 401 逐字段同构、required_roles 空数组语义、身份头注入。
 """
 

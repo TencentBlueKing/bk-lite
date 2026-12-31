@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-29
 >
-> 规格：`specs/changes/cmdb-collect-task-hosts-lookup/spec.md`
 >
 > 分支：`fix/p398-1355-collect-task-hosts`，含扫描保持内联、任务 ID 只接受正整数的跟进修复
 >

@@ -1,8 +1,7 @@
 # 运营分析 Flow 仪表盘产品决策记忆
 
 - 最近更新：2026-09-03
-- 当前规格：`specs/changes/ops-analysis-flow-dashboard/spec.md`
-- 后续图表：`specs/changes/ops-analysis-node-graph/spec.md`
+- 后续图表：[历史记录 ops-analysis-node-graph](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/ops-analysis-node-graph/spec.md)
 
 ## 产品定位
 

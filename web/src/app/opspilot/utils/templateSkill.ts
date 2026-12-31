@@ -72,6 +72,7 @@ export function buildTemplateSkillPayload(
   catalog: CatalogToolRef[],
 ): CreateSkillPayload {
   return {
+    template_id: template.id,
     name: nextTemplateSkillName(template.name, takenNames),
     introduction: template.introduction,
     skill_type: template.skill_type,

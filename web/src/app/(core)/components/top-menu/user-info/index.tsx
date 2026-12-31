@@ -21,6 +21,7 @@ import type { Group } from '@/types/index';
 import { moduleRootPath } from '@/app/(core)/orgScopeRefresh';
 import UserInformation from './userInformation'
 import { clearUserTeamPreference } from '@/utils/userTeamPreference';
+import { clearConsoleChromeLayoutSession } from '@/console-layout/storage';
 import useApiClient from '@/utils/request';
 import { containsAuthorizedGroup, hasModulePrivilege } from '@/utils/moduleAccess';
 import { useOperableGroupTree } from '@/hooks/useOperableGroupTree';
@@ -218,6 +219,7 @@ const UserInfo: React.FC = () => {
   const federatedLogout = useCallback(async () => {
     setIsLoading(true);
     clearUserTeamPreference();
+    clearConsoleChromeLayoutSession();
     try {
       // Call logout API for server-side cleanup
       await fetch('/api/auth/federated-logout', {

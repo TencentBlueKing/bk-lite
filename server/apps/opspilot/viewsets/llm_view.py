@@ -96,6 +96,7 @@ from apps.opspilot.services.skill_memory_service import (
 )
 from apps.opspilot.services.skill_package.importer import DEFAULT_SKILL_PACKAGE_ROOT, SkillPackageImporter
 from apps.opspilot.services.skill_package.runtime import build_skill_package_prompt, build_skill_package_strategy, hydrate_skill_packages
+from apps.opspilot.services.skill_template_catalog import SkillTemplateCatalogService
 from apps.opspilot.services.tool_connection_vault import (
     VaultActor,
     VaultSaveRejected,
@@ -232,6 +233,14 @@ class LLMViewSet(PinMixin, AuthViewSet):
             if self.loader:
                 message = message.format(validate_msg=validate_msg)
             return JsonResponse({"result": False, "message": message})
+        if "template_id" in params:
+            template_id = params["template_id"]
+            if type(template_id) is not int or not 0 < template_id < 2**63:
+                return JsonResponse({"result": False, "message": "智能体模板编号无效"}, status=400)
+            try:
+                params["skill_packages"] = SkillTemplateCatalogService.package_bindings(template_id, request.user.domain)
+            except ValueError as exc:
+                return JsonResponse({"result": False, "message": str(exc)}, status=400)
         params.setdefault("enable_conversation_history", True)
         supplied_prompt = params.get("skill_prompt")
         if not isinstance(supplied_prompt, str) or not supplied_prompt.strip():

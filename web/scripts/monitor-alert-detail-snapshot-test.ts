@@ -13,7 +13,9 @@ import {
   decorateAlertSnapshotChartData,
   resolveAlertConditionChartUnit,
   resolveAlertDetailChartUnit,
-  resolveAlertDetailMetric
+  resolveAlertDetailMetric,
+  collectAlertOperationMarkers,
+  expandAlertChartXAxisDomain
 } from '../src/app/monitor/(pages)/event/alert/alertDetailUtils';
 
 const thresholdSnapshots = [
@@ -816,6 +818,25 @@ assert.equal(
 
 assert.equal(alertConditionTabLabel('a', '错误率'), 'a 错误率');
 assert.equal(alertConditionTabLabel('b', ''), 'b');
+
+const operationMarkers = collectAlertOperationMarkers(
+  [
+    { action: 'triggered', event_time: '1970-01-01T00:01:40Z' },
+    { action: 'claimed', event_time: '1970-01-01T00:03:20Z' },
+    { action: 'closed', event_time: '1970-01-01T00:06:40Z' },
+  ],
+  { claimed: '认领', assigned: '分派', reassigned: '转派', closed: '关闭' }
+);
+assert.deepEqual(operationMarkers, [
+  { time: 200, label: '认领' },
+  { time: 400, label: '关闭' },
+]);
+assert.deepEqual(
+  expandAlertChartXAxisDomain([100, 320], operationMarkers),
+  [100, 400]
+);
+assert.deepEqual(expandAlertChartXAxisDomain([100, 320], []), [100, 320]);
+assert.deepEqual(collectAlertOperationMarkers([], { claimed: '认领' }), []);
 
 const mixedQueries = [
   { ref: 'a', source: 'formula', metric_name: '使用率比', role: 'level' },

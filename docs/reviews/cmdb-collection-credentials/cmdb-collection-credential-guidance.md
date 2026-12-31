@@ -3,7 +3,7 @@
 > 范围：CMDB 专业采集任务的凭据填写说明、协议专用表单、服务端校验、加密存储、节点管理下发与 Stargazer 消费。
 >
 > 产品取舍和验收规则以
-> [`specs/changes/cmdb-collection-credential-guidance/spec.md`](../../../specs/changes/cmdb-collection-credential-guidance/spec.md)
+> [历史记录](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-collection-credential-guidance/spec.md)
 > 为准；本文用于快速理解当前设计和实现链路。
 >
 > 文档状态：已实现，最近核对 2026-07-29。
@@ -364,7 +364,7 @@ flowchart TD
 
 | 想了解 | 入口 |
 |---|---|
-| 完整需求、产品取舍和验收标准 | `specs/changes/cmdb-collection-credential-guidance/spec.md` |
+| 完整需求、产品取舍和验收标准 | [历史记录 cmdb-collection-credential-guidance](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/cmdb-collection-credential-guidance/spec.md) |
 | 当前实现全景 | 本文 |
 | 前端静态凭据描述 | `web/.../components/credentialDescriptors.ts` |
 | 帮助解析接口 | `web/.../components/credentialHelp.ts` |

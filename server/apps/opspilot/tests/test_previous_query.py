@@ -136,3 +136,26 @@ async def test_no_catalog_fetch_during_a_choice_or_incomplete_answer(terminal):
         async with session:
             assert not session.evidence
             discover.assert_not_called()
+
+
+def test_aggregate_keeps_numeric_result_and_distinguishes_filters_without_replaying_them():
+    frames = []
+    for i, query in enumerate(["*", "private-filter", "private-filter"]):
+        row = events()[:3]
+        for item in row:
+            item["toolCallId"] = str(i)
+        step = row[2]["value"]
+        step.update(tool_call_id=str(i), openapi={"method": "GET", "path": "log/search"})
+        params = {"start": 10000, "end": 20000, "query": query, "log_group_id": "private-group", "distinct_by": "sku"}
+        row[0]["delta"] = json.dumps({"params": json.dumps(params)})
+        aggregate = {"field": "sku", "rows": 10, "unique": 5, "missing": 1, "complete": True}
+        row[1]["content"] = json.dumps({"data": {"body": {"data": {"aggregation": aggregate, "items": []}}}})
+        frames.extend(row)
+    frames.append({"type": "RUN_FINISHED", "query_scope": "scope"})
+    previous = PreviousQueries()
+    previous.collect(frames, SimpleNamespace(pk=1, created_at=timezone.now()))
+    first, second, third = previous.items
+    assert first["parameters"] == {"start": 10000, "end": 20000}
+    assert first["coverage"]["aggregation"] == aggregate
+    assert first["selection"] != second["selection"] == third["selection"]
+    assert "private-" not in str(previous.items)

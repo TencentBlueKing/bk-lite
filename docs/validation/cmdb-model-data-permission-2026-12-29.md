@@ -2,9 +2,7 @@
 
 > 执行日期：2026-12-29
 >
-> 规格：`specs/changes/cmdb-model-data-permission/spec.md`
 >
-> 测试方案：`specs/changes/cmdb-model-data-permission/test-plan.md`
 >
 > 前一份报告：`docs/validation/cmdb-model-data-permission-2026-12-28.md`
 >

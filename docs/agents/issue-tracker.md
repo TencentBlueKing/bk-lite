@@ -1,9 +1,7 @@
-# 本地 Change 与 Ticket 约定
+# Issue 与 PR 授权
 
-- 一个 material feature 一个目录：`specs/changes/<feature-slug>/`。
-- 主规格固定为 `spec.md`。
-- 状态使用 `draft | ready | in-progress | done | cancelled`。
-- 只有工作超出一个上下文窗口或存在真实阻塞边时才创建 `tickets/`。
-- Ticket 路径为 `tickets/<NN>-<slug>.md`，按依赖顺序编号。
-- 不创建 proposal、design、plan、delta、tasks sidecar，不发布外部 issue。
-- 完成后原地更新状态，不 archive。
+日常任务在对话中维护进度，不创建本地 spec、计划或 ticket 文件。
+
+用户明确授权 Issue/PR 交付后，按根 [AGENTS.md](../../AGENTS.md) 的 PR 规范执行。已有 Issue 直接关联；没有对应 Issue 时，在已授权范围内补充一张，并只打一个 `type:*` 标签。创建、修改、评论 Issue/PR 都是外部写入，技能默认步骤不能代替用户授权。
+
+本地实现、验证、评审不以 Issue/PR 存在为前提。只做本地工作的任务以已验证的工作区改动交付。

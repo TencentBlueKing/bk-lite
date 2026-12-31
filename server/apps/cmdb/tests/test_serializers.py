@@ -1,6 +1,6 @@
 """CMDB 序列化器校验覆盖测试（采集工具/字段分组）。
 
-对照 specs/capabilities/legacy-prd-cmdb-自动发现.md：采集协议凭据校验、字段分组增改批量校验。
+采集协议凭据校验、字段分组增改批量校验。
 """
 
 from apps.cmdb.serializers.collect_tool import CollectToolExecuteSerializer, IpmiCredentialSerializer, SnmpCredentialSerializer

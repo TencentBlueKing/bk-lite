@@ -1,7 +1,6 @@
 # 节点管理批量安装命令产品决策记忆
 
 - 最近更新：2026-11-30
-- 当前规格：`specs/changes/node-mgmt-bulk-install-command/spec.md`、`specs/changes/node-mgmt-windows-bulk-install/spec.md`
 
 ## 产品定位
 
@@ -43,12 +42,12 @@
 
 - 第一版只做 Linux。2026-11-30 改为同时交付 Windows x86_64 自行分发。原因：现场不能只依赖 WinRM 远程安装。
 - 有效期只从 1、3、5、7 天里选，最长 7 天，页面不手填。2026-11-27 改为整天数，页面可选天、月、年，最长 1095 天。原因：镜像模板至少要按年接入。
-- 安装记录和批量命令的维护页先不做、入口和权限另议。2026-11-27 改为由 `specs/changes/node-mgmt-install-page/spec.md` 承接。原因：有效期放到 1095 天后，命令和安装任务需要能找回。
+- 安装记录和批量命令的维护页先不做、入口和权限另议。2026-11-27 改为由 [历史记录 node-mgmt-install-page](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-install-page/spec.md) 承接。原因：有效期放到 1095 天后，命令和安装任务需要能找回。
 
 ## 决策来源
 
 - 2026-11-23 产品确认：机器自报主机名，IP 由 `--node_ip` 传入；正在安装和已经安装都提示重复。
 - 2026-11-23 产品确认：批量命令与手动安装共用三步安装页，选中后替换主机表。
 - 2026-11-23 规格落定时补上的安全边界：有效期最长 7 天，失败尝试 5 倍停用。同日把页面改成固定选项：台数默认 100，有效期默认 3 天。2026-11-27 有效期改为最长 1095 天；失败 5 倍停用仍保留。
-- 2026-11-27 产品确认：有效期底层按天，页面选择天、月、年。安装维护页同日另写成规格，见 `specs/changes/node-mgmt-install-page/spec.md`。
+- 2026-11-27 产品确认：有效期底层按天，页面选择天、月、年。安装维护页同日另写成规格，见 [历史记录 node-mgmt-install-page](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-install-page/spec.md)。
 - 2026-11-30 产品确认：补上 Windows 自行分发。页面给出引导程序和短命令，受理规则与 Linux 相同。安装维护页本身仍按原规格做，上架时 Windows 批次进入批量命令页签。

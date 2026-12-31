@@ -6,6 +6,7 @@ import {
 } from './contract';
 
 export const CONSOLE_CHROME_LAYOUT_STORAGE_KEY = 'console-chrome-layout';
+export const CONSOLE_CHROME_LAYOUT_OWNER_KEY = 'console-chrome-layout-owner';
 export const CONSOLE_SIDE_NAV_STORAGE_KEY = 'console-side-nav';
 
 export const normalizeConsoleSideNavMode = (value: unknown): ConsoleSideNavMode => (
@@ -33,27 +34,73 @@ export const persistConsoleSideNavMode = (mode: ConsoleSideNavMode) => {
   }
 };
 
-export const normalizeConsoleChromeLayout = (value: unknown): ConsoleChromeLayout => (
-  value === 'app-top' ? 'app-top' : DEFAULT_CONSOLE_CHROME_LAYOUT
+export const isConsoleChromeLayout = (value: unknown): value is ConsoleChromeLayout => (
+  value === 'classic' || value === 'app-top'
 );
 
-export const readStoredConsoleChromeLayout = (): ConsoleChromeLayout => {
+export const normalizeConsoleChromeLayout = (value: unknown): ConsoleChromeLayout => (
+  isConsoleChromeLayout(value) ? value : DEFAULT_CONSOLE_CHROME_LAYOUT
+);
+
+const readStorageItem = (key: string): string | null => {
   if (typeof window === 'undefined') {
-    return DEFAULT_CONSOLE_CHROME_LAYOUT;
+    return null;
   }
   try {
-    return normalizeConsoleChromeLayout(
-      window.localStorage.getItem(CONSOLE_CHROME_LAYOUT_STORAGE_KEY),
-    );
+    return window.localStorage.getItem(key);
   } catch {
-    return DEFAULT_CONSOLE_CHROME_LAYOUT;
+    return null;
   }
 };
 
-export const persistConsoleChromeLayout = (layout: ConsoleChromeLayout) => {
+export const readStoredConsoleChromeLayout = (): ConsoleChromeLayout => (
+  normalizeConsoleChromeLayout(readStorageItem(CONSOLE_CHROME_LAYOUT_STORAGE_KEY))
+);
+
+export const readStoredConsoleChromeLayoutOwner = (): string | null => {
+  const owner = readStorageItem(CONSOLE_CHROME_LAYOUT_OWNER_KEY);
+  return owner || null;
+};
+
+export const persistConsoleChromeLayout = (layout: ConsoleChromeLayout, ownerId?: string) => {
   try {
     window.localStorage.setItem(CONSOLE_CHROME_LAYOUT_STORAGE_KEY, layout);
+    if (ownerId) {
+      window.localStorage.setItem(CONSOLE_CHROME_LAYOUT_OWNER_KEY, ownerId);
+    }
   } catch {
     // Storage may be unavailable in hardened/private browser contexts.
   }
+};
+
+export const clearConsoleChromeLayoutSession = () => {
+  try {
+    window.localStorage.removeItem(CONSOLE_CHROME_LAYOUT_STORAGE_KEY);
+    window.localStorage.removeItem(CONSOLE_CHROME_LAYOUT_OWNER_KEY);
+  } catch {
+    // Storage may be unavailable in hardened/private browser contexts.
+  }
+};
+
+export const resolveLoginConsoleChromeLayout = ({
+  localLayout,
+  localOwnerId,
+  currentUserId,
+  savedLayout,
+}: {
+  localLayout: string | null;
+  localOwnerId: string | null;
+  currentUserId: string;
+  savedLayout: unknown;
+}): ConsoleChromeLayout => {
+  if (localOwnerId === currentUserId && isConsoleChromeLayout(localLayout)) {
+    return localLayout;
+  }
+  if (isConsoleChromeLayout(savedLayout)) {
+    return savedLayout;
+  }
+  if (!localOwnerId && isConsoleChromeLayout(localLayout)) {
+    return localLayout;
+  }
+  return DEFAULT_CONSOLE_CHROME_LAYOUT;
 };

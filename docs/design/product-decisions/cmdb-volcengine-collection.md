@@ -1,7 +1,6 @@
 # 火山引擎 CMDB 采集产品决策记忆
 
 - 最近更新：2026-11-25
-- 当前规格：`specs/changes/cmdb-volcengine-collection/spec.md`
 
 ## 产品定位
 

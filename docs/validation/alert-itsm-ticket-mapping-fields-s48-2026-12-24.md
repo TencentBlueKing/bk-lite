@@ -2,7 +2,6 @@
 
 > 执行日期：2026-12-24
 >
-> 规格：`specs/changes/alert-itsm-ticket-mapping-fields/spec.md` 场景 48
 >
 > 结论：未通过。真实 ITSM 已能建单，但按当前口径把监控源列表写入字符串表单字段时，ITSM 拒绝创建。告警没有生成可打开的工单。
 

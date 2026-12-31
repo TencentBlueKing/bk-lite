@@ -1,7 +1,6 @@
 # 日志提取器 Grok 类型产品决策记忆
 
 - 最近更新：2026-11-16
-- 当前规格：`specs/changes/log-extractor-grok/spec.md`（implemented，2026-11-16）；基线为 `specs/changes/log-file-extractor/spec.md`、`specs/changes/log-extractor-passive-collect/spec.md`
 
 ## 产品定位
 
@@ -49,6 +48,6 @@ Grok 是日志提取器的第七种提取类型，目标是降低「从文本中
 
 - 需求：日志中心新增 Grok 模式，降低日志字段提取的配置门槛。
 - 用户确认（2026-11-16）：第一版首要目标是降低配置门槛，可接受与 Logstash 的个别差异，采用自维护模式库展开为 `parse_regex`。
-- 用户要求（2026-11-16）：结合项目现状与竞品先出一版最推荐方案；随后批准 `specs/changes/log-extractor-grok/spec.md` 并要求实施。
+- 用户要求（2026-11-16）：结合项目现状与竞品先出一版最推荐方案；随后批准 [历史记录 log-extractor-grok](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/log-extractor-grok/spec.md) 并要求实施。
 - 竞品参照：阿里云 SLS `grok()` 展开为正则交 `e_regex`；Graylog 从消息创建 Grok 提取器并测试、仅命名捕获；Elastic ingest `pattern_definitions` / ECS 字段名；Datadog 辅助规则与样本匹配状态；Loki `pattern` 占位符解析器。
 - 外部事实：vectordotdev/vrl v0.25.0 `Cargo.toml`（`grok = { version = "2.1" }`）、`src/stdlib/parse_grok.rs`、`parse_groks.rs`；grok crate 2.1.0 默认特性为 `onig`。

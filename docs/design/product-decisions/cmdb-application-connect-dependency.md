@@ -1,7 +1,6 @@
 # CMDB 应用依赖产品决策记忆
 
 - 最近更新：2026-09-18
-- 当前规格：`specs/changes/cmdb-application-connect-dependency/spec.md`
 
 ## 产品定位
 
@@ -37,4 +36,3 @@
 ## 决策来源
 
 - 用户于 2026-09-18 确认方案二：connect n:n、服务身份模型、第一期只做种子。
-- `specs/changes/cmdb-application-connect-dependency/spec.md`

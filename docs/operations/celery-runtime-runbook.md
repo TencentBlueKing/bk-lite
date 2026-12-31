@@ -131,7 +131,7 @@ CELERY_RUNTIME_INTEGRATION=1 uv run --extra dev pytest --noconftest -c /dev/null
   apps/core/tests/test_celery_runtime_integration.py -q
 ```
 
-macOS历史结果采用测试专用fork模式；2026-11-04已补充独立Linux AMD64运行层、真实Redis/PostgreSQL和迁移回滚探针验收。发布仍须完成`make test`、目标完整业务镜像兼容性、真实负载时延和整机容量，以及真实混合版本/唯一Beat切换演练。具体环境与边界见[实施记录](../../openspec/changes/isolate-celery-workload-runtime/implementation-evidence.md)。
+macOS历史结果采用测试专用fork模式；2026-11-04已补充独立Linux AMD64运行层、真实Redis/PostgreSQL和迁移回滚探针验收。发布仍须完成`make test`、目标完整业务镜像兼容性、真实负载时延和整机容量，以及真实混合版本/唯一Beat切换演练。具体环境与边界见[实施记录](../validation/celery-runtime.md)。
 
 ### Linux运行层及迁移回滚验收
 

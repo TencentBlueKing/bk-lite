@@ -367,7 +367,10 @@ def _add_docx_table(document, header, rows) -> None:
     table = document.add_table(rows=1 + len(rows), cols=len(weights))
     table.autofit = False
     total_weight = sum(weights) or 1
-    widths = [_USABLE_MM * weight / total_weight for weight in weights]
+    # 每列先留出四个汉字与单元格边距，再按内容分配余下宽度。
+    minimum = min(18, _USABLE_MM / len(weights))
+    available = _USABLE_MM - minimum * len(weights)
+    widths = [minimum + available * weight / total_weight for weight in weights]
     _set_docx_table_borders(table)
     _write_docx_row(table.rows[0], header, header=True)
     for row_index, row in enumerate(rows, start=1):

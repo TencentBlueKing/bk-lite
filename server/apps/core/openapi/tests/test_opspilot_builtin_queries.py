@@ -6,8 +6,9 @@ from unittest.mock import patch
 import pytest
 
 from apps.cmdb.open_api.services import serialize_instance
-from apps.core.openapi.opspilot_builtin_scope import CATALOG_ENDPOINT
+from apps.core.openapi.opspilot_builtin_scope import CATALOG_ENDPOINT, opspilot_builtin_scope
 from apps.core.openapi.testing import acting_headers, bearer, create_api_tenant, create_system_tenant
+from apps.opspilot.harness.tool_search import EndpointIndex
 from apps.system_mgmt.models import Group, Menu, Role
 from apps.system_mgmt.models import User as SystemUser
 
@@ -74,6 +75,23 @@ def test_catalog_returns_permission_intersection_without_itself(client):
     assert "GET cmdb/instances" in paths
     assert rows
     assert {"method", "path", "summary", "request_schema"} <= set(rows[0])
+    search = next(row for row in rows if row["path"] == "log/search")
+    assert ':="' in search["request_schema"]["properties"]["query"]["description"]
+
+
+def test_builtin_trace_queries_require_acting_users_menu(client):
+    team = Group.objects.create(name=f"apm-{uuid.uuid4().hex[:8]}")
+    user, token = create_system_tenant(team.id, scope=opspilot_builtin_scope())
+    headers = acting_headers(token, user, team.id)
+    assert client.get(CATALOG_URL, **headers).json()["data"]["endpoints"] == []
+    assert client.get("/openapi/v1/apm/traces/detail", {"trace_id": "a" * 32}, **headers).status_code == 403
+    _grant(SystemUser.objects.get(username=user.username, domain=user.domain), "apm", ["traces-View"])
+    rows = client.get(CATALOG_URL, **headers).json()["data"]["endpoints"]
+    assert {(row["method"], row["path"]) for row in rows} == {("GET", "apm/traces"), ("GET", "apm/traces/detail")}
+    index = EndpointIndex({}, rows)
+    assert "GET apm/traces" in index.search("分布式追踪")
+    assert index.search("链路详情")[:1] == ["GET apm/traces/detail"]
+    assert "GET apm/traces/detail" in index.search("span")
 
 
 def test_builtin_cmdb_queries_keep_each_tenant_org(client):

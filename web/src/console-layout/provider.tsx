@@ -20,6 +20,7 @@ import {
   persistConsoleChromeLayout,
   persistConsoleSideNavMode,
   readStoredConsoleChromeLayout,
+  readStoredConsoleChromeLayoutOwner,
   readStoredConsoleSideNavMode,
 } from './storage';
 import { resolveEffectiveChromeLayout } from './resolve';
@@ -59,7 +60,7 @@ export const ConsoleLayoutProvider = ({ children }: { children: ReactNode }) => 
   const setLayout = useCallback((nextLayout: ConsoleChromeLayout) => {
     setLayoutState(nextLayout);
     applyConsoleChromeLayout(nextLayout);
-    persistConsoleChromeLayout(nextLayout);
+    persistConsoleChromeLayout(nextLayout, readStoredConsoleChromeLayoutOwner() || undefined);
     window.__BK_LITE_CONSOLE_LAYOUT__ = nextLayout;
   }, []);
 

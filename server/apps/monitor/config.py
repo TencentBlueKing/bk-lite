@@ -25,4 +25,8 @@ CELERY_BEAT_SCHEDULE = {
         "task": "apps.monitor.tasks.vault_credential.reconcile_vault_credentials_task",
         "schedule": beat_crontab(minute="*/10"),
     },
+    "archive_ended_alert_snapshots": {
+        "task": "apps.monitor.tasks.alert_snapshot_archive.archive_ended_alert_snapshots",
+        "schedule": beat_crontab(minute="*/5"),
+    },
 }

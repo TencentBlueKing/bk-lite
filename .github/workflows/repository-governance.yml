@@ -1,0 +1,27 @@
+name: Repository governance
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  repository:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: 校验 Agent 入口、文档目录和链接
+        run: python3 .github/scripts/check_repository.py --base "$BASE_SHA"
+      - name: 校验 ARD 代码索引
+        run: python3 .github/scripts/generate_ard.py --check

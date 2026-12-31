@@ -22,8 +22,9 @@ from apps.core.logger import safe_exception_info, safe_log_value
 from apps.core.utils.current_team_scope import resolve_current_team_data_scope
 from apps.core.utils.permission_utils import check_instance_permission, get_permissions_rules
 from apps.monitor.constants.permission import PermissionConstants
-from apps.monitor.models import MonitorAlert, MonitorAlertMetricSnapshot, MonitorInstance
+from apps.monitor.models import MonitorAlert, MonitorInstance
 from apps.monitor.services.alert_access import accessible_monitor_policies, visible_monitor_alerts_for_request
+from apps.monitor.services.alert_snapshots import load_alert_snapshots
 from apps.monitor.services.chart_unit import convert_snapshots_copy, resolve_chart_unit
 from apps.operation_analysis.services.application3d.constants import (
     APPLICATION3D_ALARM_PAGE_SIZE,
@@ -421,19 +422,15 @@ class Application3DQueryService:
             return cls._metric_result(application_id, alarm_id, "permission_denied")
         alert, policy = detail_scope
 
-        snapshot = MonitorAlertMetricSnapshot.objects.filter(
-            alert_id=alert.id,
-            policy_id=alert.policy_id,
-        ).first()
-        if snapshot is None:
+        loaded = load_alert_snapshots(alert.id, policy_id=alert.policy_id)
+        if loaded.status == "missing":
             return cls._metric_result(application_id, alarm_id, "no_snapshot")
+        if loaded.status == "unreadable" or loaded.snapshots is None:
+            return cls._metric_result(application_id, alarm_id, "failure", error_code="metric_source_failure")
         try:
-            raw_snapshots = snapshot.snapshots
-            if raw_snapshots is None:
-                return cls._metric_result(application_id, alarm_id, "failure", error_code="metric_source_failure")
             chart_unit = cls._policy_chart_unit(policy)
             source_unit = getattr(policy, "calculation_unit", "") or getattr(policy, "metric_unit", "")
-            converted = convert_snapshots_copy(raw_snapshots, source_unit or chart_unit, chart_unit)
+            converted = convert_snapshots_copy(loaded.snapshots, source_unit or chart_unit, chart_unit)
             points = cls._snapshot_points(converted)
         except Exception:
             logger.exception("application3D metric snapshot conversion failed for alert %s", alarm_id)

@@ -177,6 +177,25 @@ const getChartValueKeys = (data: ChartData[]): string[] => {
   return Array.from(keys);
 };
 
+export type GapBreakThreshold = (
+  previousTime: number,
+  nextTime: number,
+  medianInterval: number,
+) => number;
+
+const exceedsGapThreshold = (
+  previousTime: number,
+  nextTime: number,
+  medianInterval: number,
+  threshold?: GapBreakThreshold,
+): boolean => {
+  const interval = nextTime - previousTime;
+  const limit = threshold
+    ? threshold(previousTime, nextTime, medianInterval)
+    : medianInterval * 2;
+  return interval > limit;
+};
+
 const getMedianInterval = (times: number[]): number => {
   const intervals = times
     .slice(1)
@@ -191,7 +210,10 @@ const getMedianInterval = (times: number[]): number => {
   return intervals[Math.floor(intervals.length / 2)];
 };
 
-export const deriveFinitePointGapIntervals = (data: ChartData[]): GapInterval[] => {
+export const deriveFinitePointGapIntervals = (
+  data: ChartData[],
+  threshold?: GapBreakThreshold,
+): GapInterval[] => {
   const gaps: GapInterval[] = [];
 
   getChartValueKeys(data).forEach((key) => {
@@ -204,7 +226,7 @@ export const deriveFinitePointGapIntervals = (data: ChartData[]): GapInterval[] 
     times.slice(1).forEach((time, index) => {
       const previousTime = times[index];
       const interval = time - previousTime;
-      if (interval > medianInterval * 2) {
+      if (exceedsGapThreshold(previousTime, time, medianInterval, threshold)) {
         gaps.push({
           start: previousTime,
           end: time,
@@ -262,6 +284,7 @@ export const getChartDataWithGapBreaks = (
   data: ChartData[],
   gaps: GapInterval[] = [],
   xAxisDomain?: [number, number],
+  threshold?: GapBreakThreshold,
 ): ChartData[] => {
   const visibleXAxisDomain = resolveVisibleXAxisDomain(data, xAxisDomain);
   const syntheticPoints = new Map<number, ChartData>();
@@ -283,7 +306,7 @@ export const getChartDataWithGapBreaks = (
 
     times.slice(1).forEach((time, index) => {
       const previousTime = times[index];
-      if (time - previousTime > medianInterval * 2) {
+      if (exceedsGapThreshold(previousTime, time, medianInterval, threshold)) {
         const breakTime = (previousTime + time) / 2;
         setSyntheticValue(breakTime, key, null);
       }
@@ -370,6 +393,7 @@ export const getRenderedGapIntervals = (
   data: ChartData[],
   gaps: GapInterval[] = [],
   xAxisDomain?: [number, number],
+  threshold?: GapBreakThreshold,
 ): GapInterval[] => {
   const visibleXAxisDomain = resolveVisibleXAxisDomain(data, xAxisDomain);
   const reportedGaps = mergeGapIntervalsForDisplay(
@@ -386,7 +410,7 @@ export const getRenderedGapIntervals = (
   // 后端区间是缺失采样点；视觉边界取有效点与缺失点的中点，避免背景压住折线或留下生硬白缝。
   return visibleReportedGaps.length
     ? visibleReportedGaps
-    : deriveFinitePointGapIntervals(data);
+    : deriveFinitePointGapIntervals(data, threshold);
 };
 
 export const attachGapIntervals = (

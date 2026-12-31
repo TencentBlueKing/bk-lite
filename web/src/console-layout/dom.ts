@@ -1,4 +1,4 @@
-import type { ConsoleChromeLayout } from './contract';
+import { DEFAULT_CONSOLE_CHROME_LAYOUT, type ConsoleChromeLayout } from './contract';
 
 export const applyConsoleChromeLayout = (layout: ConsoleChromeLayout) => {
   const root = document.documentElement;
@@ -9,7 +9,7 @@ export const applyConsoleChromeLayout = (layout: ConsoleChromeLayout) => {
 
 export const getAppliedConsoleChromeLayout = (): ConsoleChromeLayout => {
   if (typeof window === 'undefined') {
-    return 'classic';
+    return DEFAULT_CONSOLE_CHROME_LAYOUT;
   }
-  return window.__BK_LITE_CONSOLE_LAYOUT__ === 'app-top' ? 'app-top' : 'classic';
+  return window.__BK_LITE_CONSOLE_LAYOUT__ === 'classic' ? 'classic' : DEFAULT_CONSOLE_CHROME_LAYOUT;
 };

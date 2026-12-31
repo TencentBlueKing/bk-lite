@@ -1,8 +1,7 @@
 # 节点管理探针错误日志产品决策记忆
 
 - 最近更新：2026-12-02
-- 当前规格：`specs/changes/node-mgmt-probe-error-log/spec.md`
-- 下一期规格：`specs/changes/node-mgmt-probe-log-beats-vector/spec.md`
+- 下一期规格：[历史记录 node-mgmt-probe-log-beats-vector](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-probe-log-beats-vector/spec.md)
 
 ## 产品定位
 
@@ -51,5 +50,5 @@
 
 - 2026-12-01 需求讨论：入口放在抽屉页签，只看 Telegraf 的 `E!` / `W!`，由执行器用 Go 读取。
 - 2026-12-02 方案审核：修正文件名、超时语义、合并位置和行规则，补充覆盖范围、按配置 ID 定位和脱敏。同日实现前核对：失败响应沿用现有 RPC 的 `code` 字段并由服务端读原始响应；绑定配置超过 5 个整次失败；接口禁止缓存。
-- `specs/changes/node-mgmt-probe-error-log/spec.md`
-- 2026-12-02 产品确认：下一期按日志家族扩展，先做四个 Beats 和 Vector。2026-12-03 确认 Ansible-Executor 和 NATS-Executor 一并纳入。同日按镜像里的二进制版本核对官方源码：Linux Beats 9.1.5 与 Windows 包所用的 `elastic-agent-libs` v0.24.0 / v0.26.2 / v0.40.0 行格式一致；Linux Vector 0.34.0 与 Windows Vector 0.55.0 的 stderr 文本格式一致。见 `specs/changes/node-mgmt-probe-log-beats-vector/spec.md`。
+
+- 2026-12-02 产品确认：下一期按日志家族扩展，先做四个 Beats 和 Vector。2026-12-03 确认 Ansible-Executor 和 NATS-Executor 一并纳入。同日按镜像里的二进制版本核对官方源码：Linux Beats 9.1.5 与 Windows 包所用的 `elastic-agent-libs` v0.24.0 / v0.26.2 / v0.40.0 行格式一致；Linux Vector 0.34.0 与 Windows Vector 0.55.0 的 stderr 文本格式一致。见 [历史记录 node-mgmt-probe-log-beats-vector](https://github.com/TencentBlueKing/bk-lite/blob/517f0dbc2c40616253f1152fa07d2be418746aaa/specs/changes/node-mgmt-probe-log-beats-vector/spec.md)。

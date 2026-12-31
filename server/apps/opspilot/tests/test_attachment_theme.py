@@ -314,3 +314,13 @@ def test_unsafe_link_stays_text():
     document = Document(BytesIO(payload))
     paragraph = next(item for item in document.paragraphs if "点我" in item.text)
     assert "javascript:" not in paragraph._p.xml
+
+
+def test_docx_short_cells_keep_room_next_to_long_descriptions():
+    detail = "一段需要自然换行的说明文字" * 14
+    content = f"| 名称 | 日期 | 状态 | 描述 |\n| --- | --- | --- | --- |\n| 出库 | 2026-05-20 | 处理完成 | {detail} |"
+    table = Document(BytesIO(build_attachment_bytes(content, "docx", title="交接记录"))).tables[0]
+    widths = [c.width.mm for c in table.rows[1].cells]
+    assert min(widths) >= 17 and max(widths) == widths[-1]
+    assert 145 < sum(widths) < 147
+    assert table.rows[1].cells[-1].text == detail

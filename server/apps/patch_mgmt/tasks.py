@@ -370,7 +370,7 @@ def execute_governance_task(self, task_id: int) -> None:
     from apps.patch_mgmt.constants import GovernanceTaskStatus
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost, PatchTarget
     from apps.patch_mgmt.services.governance_convergence import reconcile_stale_history
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task
     from apps.patch_mgmt.utils.i18n import patch_message
 
     try:
@@ -387,7 +387,24 @@ def execute_governance_task(self, task_id: int) -> None:
             logger.error("[execute_governance_task] 任务不存在: task_id=%s", task_id)
             return
 
-    reconcile_stale_history(limit=1000, target_ids=task.target_list)
+    targets = {target.id: target for target in PatchTarget.objects.filter(pk__in=task.target_list or [])}
+    if task.status == GovernanceTaskStatus.PENDING:
+        # 先建齐主机记录再对账：对账可能触发自动重启，重启任务要看得到本任务才会等待。
+        recorded_ids = set(GovernanceTaskHost.objects.filter(task=task).values_list("target_id", flat=True))
+        for target_id in dict.fromkeys(task.target_list or []):
+            if target_id in recorded_ids:
+                continue
+            target = targets.get(target_id)
+            GovernanceTaskHost.objects.create(
+                task=task,
+                target_id=target_id,
+                target_name=target.name if target else "",
+                target_ip=target.ip if target else "",
+                stage="waiting",
+                stage_color="default",
+            )
+
+    reconcile_stale_history(limit=1000, target_ids=task.target_list, continue_chain=True)
     task.refresh_from_db()
     if task.status not in (GovernanceTaskStatus.PENDING,):
         logger.info(
@@ -413,24 +430,13 @@ def execute_governance_task(self, task_id: int) -> None:
         len(task.target_list or []),
     )
 
-    targets = {target.id: target for target in PatchTarget.objects.filter(pk__in=task.target_list or [])}
     existing_hosts = {host.target_id: host for host in GovernanceTaskHost.objects.filter(task=task)}
     soft_limit, hard_limit = get_host_task_limits(task.task_type)
     dispatched = 0
 
     for target_id in task.target_list or []:
         target = targets.get(target_id)
-        host = existing_hosts.get(target_id)
-        if host is None:
-            host = GovernanceTaskHost.objects.create(
-                task=task,
-                target_id=target_id,
-                target_name=target.name if target else "",
-                target_ip=target.ip if target else "",
-                stage="waiting",
-                stage_color="default",
-            )
-            existing_hosts[target_id] = host
+        host = existing_hosts[target_id]
 
         if target is None:
             GovernanceTaskHost.objects.filter(pk=host.pk, stage="waiting").update(
@@ -473,13 +479,113 @@ def execute_governance_task(self, task_id: int) -> None:
             )
 
     if dispatched == 0:
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
+
+
+def host_execution_blocked(task, target_id: int) -> bool:
+    """这台主机上是否已有应先执行的其他补丁任务。"""
+    from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
+    from apps.patch_mgmt.models import GovernanceTaskHost
+
+    is_window = task.execution_mode == "window"
+    is_follow_up = task.parent_task_id is not None
+    # 自动重启和验证是上一步的延续，先于还没开始的窗口任务；其余按创建先后。
+    ahead = Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id)
+    if is_follow_up:
+        ahead &= ~Q(stage="waiting", task__execution_mode="window", task__parent_task__isnull=True)
+    elif is_window:
+        ahead |= Q(task__parent_task__isnull=False)
+    # 立即安装还没结束时，重启先等它。还没开始的窗口安装不挡住重启。
+    if task.task_type == GovernanceTaskType.REBOOT:
+        ahead |= Q(task__task_type=GovernanceTaskType.INSTALL) & ~Q(stage="waiting", task__execution_mode="window")
+    blocked = (
+        GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+        )
+        .exclude(task_id=task.id)
+        .exclude(
+            stage__in=(
+                "completed",
+                "failed",
+                "cancelled",
+                "reboot_failed",
+                "pending_confirmation",
+            )
+        )
+        # 安装任务的待重启是在等用户；重启任务的待重启表示主机正在重启，仍算忙。
+        .exclude(Q(stage="pending_reboot") & ~Q(task__task_type=GovernanceTaskType.REBOOT))
+        .filter(ahead)
+    )
+    if blocked.exists():
+        return True
+    # 已经领走、正在执行的其他任务，即使创建得更晚，也不能再并行下发。
+    return (
+        GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            stage__in=("scanning", "installing", "rebooting", "reconciling", "reboot_recovering"),
+        )
+        .exclude(task_id=task.id)
+        .exists()
+        or GovernanceTaskHost.objects.filter(
+            target_id=target_id,
+            task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
+            task__task_type=GovernanceTaskType.REBOOT,
+            stage="pending_reboot",
+        )
+        .exclude(task_id=task.id)
+        .exists()
+    )
+
+
+def _defer_or_fail_busy_host(task, target_id: int) -> None:
+    from apps.patch_mgmt.config import get_host_task_limits
+    from apps.patch_mgmt.models import GovernanceTaskHost
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task
+
+    is_window = task.execution_mode == "window"
+    is_follow_up = task.parent_task_id is not None
+    retry_seconds = 10
+    now = timezone.now()
+    can_wait = is_window and (not task.execution_window_end or now <= task.execution_window_end)
+    if is_follow_up:
+        # 安装最长可以超过派发时限，后续重启和验证要一直等到主机空出来。
+        can_wait = GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").exists()
+    if can_wait:
+        if is_follow_up:
+            GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
+                last_heartbeat_at=now,
+                updated_at=now,
+            )
+        soft_limit, hard_limit = get_host_task_limits(task.task_type)
+        execute_governance_host.apply_async(
+            args=[task.id, target_id],
+            countdown=retry_seconds,
+            soft_time_limit=soft_limit,
+            time_limit=hard_limit,
+        )
+        logger.info(
+            "[execute_governance_host] 主机忙，稍后重试 task_id=%s target_id=%s",
+            task.id,
+            target_id,
+        )
+        return
+    GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
+        stage="failed",
+        stage_color="error",
+        failed_stage="dispatch",
+        error_code="host_busy",
+        reason="主机正在执行其他补丁任务，未能在允许时间内开始",
+        can_retry=True,
+        updated_at=timezone.now(),
+    )
+    finalize_governance_task(task.id)
 
 
 @shared_task(max_retries=0)
 def execute_governance_host(task_id: int, target_id: int) -> None:
     """执行治理任务中的一台主机；不自动重试有副作用的操作。"""
-    from apps.patch_mgmt.constants import GovernanceTaskStatus
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
     from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task, handle_host_execution_timeout, run_governance_host
     from apps.patch_mgmt.utils.i18n import patch_message
@@ -511,45 +617,14 @@ def execute_governance_host(task_id: int, target_id: int) -> None:
             )
             return
 
-        blocking = (
-            GovernanceTaskHost.objects.filter(
-                target_id=target_id,
-                task__status__in=GovernanceTaskStatus.ACTIVE_STATES,
-            )
-            .exclude(task_id=task.id)
-            .exclude(
-                stage__in=(
-                    "completed",
-                    "failed",
-                    "cancelled",
-                    "pending_reboot",
-                    "reboot_failed",
-                    "pending_confirmation",
-                )
-            )
-            .filter(Q(task__created_at__lt=task.created_at) | Q(task__created_at=task.created_at, task_id__lt=task.id))
-            .exists()
-        )
-        if blocking:
-            if task.execution_mode == "window" and (not task.execution_window_end or timezone.now() <= task.execution_window_end):
-                execute_governance_host.apply_async(args=[task.id, target_id], countdown=10)
-                logger.info(
-                    "[execute_governance_host] 主机忙，窗口任务稍后重试 task_id=%s target_id=%s",
-                    task.id,
-                    target_id,
-                )
-                return
-            GovernanceTaskHost.objects.filter(task=task, target_id=target_id, stage="waiting").update(
-                stage="failed",
-                stage_color="error",
-                failed_stage="dispatch",
-                error_code="host_busy",
-                reason="主机正在执行其他补丁任务，未能在允许时间内开始",
-                can_retry=True,
-                updated_at=timezone.now(),
-            )
+        if host_execution_blocked(task, target_id):
+            _defer_or_fail_busy_host(task, target_id)
             return
         run_governance_host(task, target_id)
+        # 领取之后再看一次：检查通过到领取之间，另一台任务可能已经开始。
+        current = GovernanceTaskHost.objects.filter(task=task, target_id=target_id).first()
+        if current and current.stage == "waiting" and host_execution_blocked(task, target_id):
+            _defer_or_fail_busy_host(task, target_id)
     except SoftTimeLimitExceeded:
         logger.warning(
             "[execute_governance_host] 主机子任务触发 soft time limit: task_id=%s target_id=%s",
@@ -575,7 +650,7 @@ def watch_governance_timeouts() -> None:
     from apps.patch_mgmt.config import DISPATCH_TIMEOUT, RECONCILE_TIMEOUT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost
-    from apps.patch_mgmt.services.patch_execution_service import _finalize_task_status, cancel_windows_host_jobs
+    from apps.patch_mgmt.services.patch_execution_service import cancel_windows_host_jobs, finalize_governance_task
     from apps.patch_mgmt.services.windows_package import expire_stale_windows_package_uploads
     from apps.patch_mgmt.utils.i18n import patch_message
 
@@ -604,8 +679,13 @@ def watch_governance_timeouts() -> None:
     )
     for host_id in waiting_ids:
         with transaction.atomic():
-            host = GovernanceTaskHost.objects.select_for_update().get(pk=host_id)
+            host = GovernanceTaskHost.objects.select_for_update().select_related("task").get(pk=host_id)
             if host.stage != "waiting":
+                continue
+            if host.task.parent_task_id and (
+                host_execution_blocked(host.task, host.target_id)
+                or (host.last_heartbeat_at and host.last_heartbeat_at > now - timedelta(seconds=DISPATCH_TIMEOUT))
+            ):
                 continue
             host.stage = "failed"
             host.stage_color = "error"
@@ -690,7 +770,7 @@ def watch_governance_timeouts() -> None:
             reconcile_governance_host.apply_async(args=[task_id, target_id])
 
     for task in GovernanceTask.objects.filter(pk__in=changed_task_ids):
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
 
     # 只收敛已被父 worker 领取的任务；PENDING -> RUNNING 只能由父任务入口完成，
     # 否则巡检会让仍在 Celery 队列中的父任务误以为已启动并跳过子任务派发。
@@ -703,7 +783,7 @@ def watch_governance_timeouts() -> None:
         .order_by("id")[:500]
     )
     for task in inconsistent_tasks:
-        _finalize_task_status(task)
+        finalize_governance_task(task.id)
 
 
 @shared_task(max_retries=0)
@@ -842,7 +922,7 @@ def verify_pending_reboot_hosts() -> None:
     from apps.patch_mgmt.config import REBOOT_VERIFY_MAX_WAIT
     from apps.patch_mgmt.constants import GovernanceTaskStatus, GovernanceTaskType
     from apps.patch_mgmt.models import GovernanceTask, GovernanceTaskHost, PatchTarget
-    from apps.patch_mgmt.services.patch_execution_service import _check_host_reachable, _finalize_task_status, _read_boot_marker
+    from apps.patch_mgmt.services.patch_execution_service import finalize_governance_task, inspect_reboot_recovery
 
     now = timezone.now()
     _recycle_expired_reboot_recovering_leases(now)
@@ -870,30 +950,8 @@ def verify_pending_reboot_hosts() -> None:
         if wait_duration < min_wait:
             continue
 
-        if wait_duration > max_wait:
-            host.stage = "reboot_failed"
-            host.stage_color = "error"
-            host.reason = f"重启后主机超过 {REBOOT_VERIFY_MAX_WAIT // 60} 分钟未恢复"
-            host.can_retry = True
-            host.failed_stage = "reboot"
-            host.save(
-                update_fields=[
-                    "stage",
-                    "stage_color",
-                    "reason",
-                    "can_retry",
-                    "failed_stage",
-                    "updated_at",
-                ]
-            )
-            logger.warning(
-                "[verify_pending_reboot_hosts] 主机 %s 超时未恢复，标记失败",
-                host.target_name,
-            )
-            _finalize_task_status(host.task)
-            continue
-
-        if not _claim_pending_reboot_host(host, now):
+        # 逐台探测可能很久，租约要从认领这台主机时算起。
+        if not _claim_pending_reboot_host(host, timezone.now()):
             continue
 
         recovered = False
@@ -902,29 +960,71 @@ def verify_pending_reboot_hosts() -> None:
             try:
                 target = PatchTarget.objects.get(pk=host.target_id)
             except PatchTarget.DoesNotExist:
-                continue
-
-            if not _check_host_reachable(target):
-                logger.info(
-                    "[verify_pending_reboot_hosts] 主机 %s 尚未恢复，等待下次轮询",
-                    host.target_name,
+                host.stage = "reboot_failed"
+                host.stage_color = "error"
+                host.reason = "重启后目标主机已不存在，无法确认恢复"
+                host.can_retry = True
+                host.failed_stage = "reboot"
+                host.save(
+                    update_fields=[
+                        "stage",
+                        "stage_color",
+                        "reason",
+                        "can_retry",
+                        "failed_stage",
+                        "updated_at",
+                    ]
                 )
+                logger.warning(
+                    "[verify_pending_reboot_hosts] 目标已删除 task_id=%s target_id=%s failed_stage=reboot error_type=target_missing",
+                    host.task_id,
+                    host.target_id,
+                )
+                finalize_governance_task(host.task_id)
+                recovered = True
                 continue
 
-            current_marker = _read_boot_marker(
+            recovery_status, recovery_reason = inspect_reboot_recovery(
                 target,
+                host,
                 execution_id=f"reboot-verify:{host.task_id}:{host.target_id}",
             )
-            if not host.boot_marker_before or not current_marker:
-                logger.warning(
-                    "[verify_pending_reboot_hosts] 主机 %s 启动标识不可用，继续等待",
-                    host.target_name,
-                )
-                continue
-            if current_marker == host.boot_marker_before:
-                logger.info(
-                    "[verify_pending_reboot_hosts] 主机 %s 已可达但启动标识未变化，继续等待",
-                    host.target_name,
+            if recovery_status != "recovered":
+                if wait_duration > max_wait:
+                    host.stage = "reboot_failed"
+                    host.stage_color = "error"
+                    host.reason = f"{recovery_reason}；重启后主机超过 {REBOOT_VERIFY_MAX_WAIT // 60} 分钟未恢复"
+                    host.can_retry = True
+                    host.failed_stage = "reboot"
+                    host.save(
+                        update_fields=[
+                            "stage",
+                            "stage_color",
+                            "reason",
+                            "can_retry",
+                            "failed_stage",
+                            "updated_at",
+                        ]
+                    )
+                    logger.warning(
+                        "[verify_pending_reboot_hosts] 超时未恢复 task_id=%s target_id=%s failed_stage=reboot error_type=%s",
+                        host.task_id,
+                        host.target_id,
+                        recovery_status,
+                    )
+                    finalize_governance_task(host.task_id)
+                    recovered = True
+                    continue
+                if host.reason != recovery_reason:
+                    GovernanceTaskHost.objects.filter(
+                        pk=host.pk,
+                        stage=_REBOOT_RECOVERING_STAGE,
+                    ).update(reason=recovery_reason)
+                logger.debug(
+                    "[verify_pending_reboot_hosts] 尚未确认恢复 task_id=%s target_id=%s status=%s",
+                    host.task_id,
+                    host.target_id,
+                    recovery_status,
                 )
                 continue
 
@@ -982,9 +1082,34 @@ def verify_pending_reboot_hosts() -> None:
                     continue
                 recovered = True
 
-            _finalize_task_status(host.task)
+            finalize_governance_task(host.task_id)
             if created_verify_id:
-                execute_governance_task.delay(created_verify_id)
+                try:
+                    execute_governance_task.delay(created_verify_id)
+                except Exception as exc:  # noqa: BLE001
+                    logger.exception(
+                        "[verify_pending_reboot_hosts] 验证任务投递失败 task_id=%s verify_task=%s failed_stage=%s error_type=%s",
+                        host.task_id,
+                        created_verify_id,
+                        "dispatch",
+                        type(exc).__name__,
+                    )
+                    failed_at = timezone.now()
+                    with transaction.atomic():
+                        GovernanceTask.objects.filter(pk=created_verify_id, status=GovernanceTaskStatus.PENDING).update(
+                            status=GovernanceTaskStatus.FAILED,
+                            finished_at=failed_at,
+                            updated_at=failed_at,
+                        )
+                        GovernanceTaskHost.objects.filter(task_id=created_verify_id, stage="waiting").update(
+                            stage="failed",
+                            stage_color="error",
+                            failed_stage="dispatch",
+                            reason="验证任务投递失败",
+                            can_retry=True,
+                            updated_at=failed_at,
+                        )
+                    continue
             logger.info(
                 "[verify_pending_reboot_hosts] 主机 %s 已恢复，创建验证任务 %s",
                 host.target_name,

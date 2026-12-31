@@ -4,7 +4,7 @@ import base64
 import json
 import math
 import os
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -584,7 +584,7 @@ class VictoriaTracesTelemetryStore:
             filters.append(f"duration:>={int(query.min_duration_ms * 1_000_000)}")
         if query.max_duration_ms is not None:
             filters.append(f"duration:<={int(query.max_duration_ms * 1_000_000)}")
-        selected, matched_at_by_id, span_counts, _truncated = self._sample_trace_ids(
+        selected, matched_at_by_id, span_counts, truncated = self._sample_trace_ids(
             filters,
             started_at=query.started_at,
             ended_at=ended_at,
@@ -596,7 +596,8 @@ class VictoriaTracesTelemetryStore:
         traces, _omitted = self._fetch_topology_traces(
             selected,
             started_at=query.started_at,
-            ended_at=ended_at,
+            # 游标只缩小候选查询。截断详情会让上一页的请求以较早的 Span 再次入选。
+            ended_at=query.ended_at if cursor_id is not None else ended_at,
             span_counts=span_counts,
             fields_pipe=_trace_structure_fields_pipe(),
         )
@@ -606,17 +607,24 @@ class VictoriaTracesTelemetryStore:
             detail = traces_by_id.get(trace_id)
             if detail is None:
                 continue
-            matching_span = self._matching_span(detail, query)
-            if matching_span is None:
+            matches = list(self._matching_spans(detail, query))
+            if not matches:
                 continue
-            matched_at = matched_at_by_id.get(trace_id) or min(span.started_at for span in detail.spans)
-            summaries.append((matched_at, self._summary(detail, matching_span)))
+            matched_at = matched_at_by_id.get(trace_id) or matches[0].started_at
+            if cursor_id is not None:
+                matched_at = max(span.started_at for span in matches)
+            summaries.append((matched_at, self._summary(detail, matches[0])))
         summaries.sort(key=lambda item: (item[0], item[1].trace_id), reverse=True)
         if cursor_id is not None and cursor_us is not None:
             summaries = [item for item in summaries if _before_cursor(item[0], item[1].trace_id, cursor_us, cursor_id)]
         page_pairs = summaries[: query.limit]
         page_items = tuple(summary for _, summary in page_pairs)
-        next_cursor = _encode_cursor(page_pairs[-1][0], page_pairs[-1][1].trace_id) if len(summaries) > query.limit and page_pairs else None
+        next_cursor = None
+        if len(summaries) > query.limit:
+            next_cursor = _encode_cursor(page_pairs[-1][0], page_pairs[-1][1].trace_id)
+        elif truncated and cursor_id is not None and selected:
+            # 交叠请求可能占满候选页，保留尚未扫描的更早记录。
+            next_cursor = _encode_cursor(matched_at_by_id[selected[-1]], selected[-1])
         return TracePage(items=page_items, next_cursor=next_cursor)
 
     def search_spans(self, query: SpanSearchQuery) -> SpanPage:
@@ -1799,7 +1807,8 @@ class VictoriaTracesTelemetryStore:
                 if matched_at is None or not _before_cursor(matched_at, trace_id, cursor_us, cursor_id):
                     continue
             trace_ids.append(trace_id)
-        truncated = len(trace_ids) > limit
+        # 复合游标的边界行也会占用存储端返回条数，过滤后仍可能有更早的数据。
+        truncated = len(trace_ids) > limit or (cursor_id is not None and collected > limit)
         selected_ids = trace_ids[:limit]
         return selected_ids, matched_at_by_id, {trace_id: span_counts.get(trace_id, 0) for trace_id in selected_ids}, truncated
 
@@ -2407,7 +2416,7 @@ class VictoriaTracesTelemetryStore:
         )
 
     @staticmethod
-    def _matching_span(detail: TraceDetail, query: TraceSearchQuery) -> SpanDetail | None:
+    def _matching_spans(detail: TraceDetail, query: TraceSearchQuery) -> Iterator[SpanDetail]:
         for span in detail.spans:
             if query.service_name is not None and normalize_identity(span.service_name) != normalize_identity(query.service_name):
                 continue
@@ -2425,8 +2434,7 @@ class VictoriaTracesTelemetryStore:
                 continue
             if query.max_duration_ms is not None and span.duration_ms > query.max_duration_ms:
                 continue
-            return span
-        return None
+            yield span
 
     @staticmethod
     def _summary(detail: TraceDetail, matching_span: SpanDetail) -> TraceSummary:
