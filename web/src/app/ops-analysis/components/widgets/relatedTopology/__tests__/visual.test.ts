@@ -1,12 +1,18 @@
+import { readFileSync } from 'node:fs';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
 
 import {
   RELATED_TOPOLOGY_CANVAS_STYLE,
   RELATED_TOPOLOGY_DEFAULT_CHROME,
+  RELATED_TOPOLOGY_EDGE_MARKER,
   RELATED_TOPOLOGY_SCREEN_CANVAS_STYLE,
   RELATED_TOPOLOGY_SCREEN_DARK_CHROME,
   RELATED_TOPOLOGY_VISUAL,
   relatedTopologyCanvasStyle,
+  relatedTopologyEdgeMarker,
   relatedTopologyGraphChrome,
 } from '../visual';
 
@@ -51,6 +57,8 @@ describe('related topology graph chrome', () => {
     expect(RELATED_TOPOLOGY_DEFAULT_CHROME.labelFill).toBe('var(--color-text-1)');
     expect(RELATED_TOPOLOGY_DEFAULT_CHROME.edgeLabelFill).toBe('var(--color-text-2)');
     expect(RELATED_TOPOLOGY_DEFAULT_CHROME.edgeLabelRectFill).toBe('var(--color-bg-1)');
+    expect(RELATED_TOPOLOGY_DEFAULT_CHROME.edgeStroke).toBe('var(--color-border-3)');
+    expect(RELATED_TOPOLOGY_DEFAULT_CHROME.edgeStroke).not.toBe('var(--color-border-2)');
     expect(RELATED_TOPOLOGY_DEFAULT_CHROME.cardDefaultBody.fill).not.toBe(
       RELATED_TOPOLOGY_VISUAL.card.defaultBody.fill,
     );
@@ -70,6 +78,9 @@ describe('related topology graph chrome', () => {
     expect(RELATED_TOPOLOGY_SCREEN_DARK_CHROME.edgeStroke).toBe(
       'rgba(168, 196, 228, 0.78)',
     );
+    expect(RELATED_TOPOLOGY_SCREEN_DARK_CHROME.edgeStroke).not.toBe(
+      RELATED_TOPOLOGY_DEFAULT_CHROME.edgeStroke,
+    );
     expect(RELATED_TOPOLOGY_SCREEN_DARK_CHROME.edgeLabelFill).toBe(
       'rgba(211, 225, 241, 0.92)',
     );
@@ -79,5 +90,36 @@ describe('related topology graph chrome', () => {
     expect(RELATED_TOPOLOGY_SCREEN_DARK_CHROME.edgeLabelRectFill).not.toBe(
       '#fcfeff',
     );
+  });
+
+  it('draws a readable arrowhead in the same stroke as the edge', () => {
+    expect(RELATED_TOPOLOGY_EDGE_MARKER.name).toBe('block');
+    expect(RELATED_TOPOLOGY_EDGE_MARKER.width).toBeGreaterThanOrEqual(10);
+    expect(RELATED_TOPOLOGY_EDGE_MARKER.height).toBeGreaterThanOrEqual(8);
+    expect(relatedTopologyEdgeMarker(RELATED_TOPOLOGY_DEFAULT_CHROME.edgeStroke)).toEqual({
+      name: 'block',
+      width: 10,
+      height: 8,
+      fill: 'var(--color-border-3)',
+      stroke: 'var(--color-border-3)',
+    });
+    expect(
+      relatedTopologyEdgeMarker(RELATED_TOPOLOGY_SCREEN_DARK_CHROME.edgeStroke),
+    ).toEqual({
+      name: 'block',
+      width: 10,
+      height: 8,
+      fill: 'rgba(168, 196, 228, 0.78)',
+      stroke: 'rgba(168, 196, 228, 0.78)',
+    });
+
+    const graphViewSource = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), '../graphView.tsx'),
+      'utf8',
+    );
+    expect(graphViewSource).toContain('relatedTopologyEdgeMarker(chrome.edgeStroke)');
+    expect(graphViewSource).toContain('zIndex: RELATED_TOPOLOGY_EDGE_Z_INDEX');
+    expect(graphViewSource).not.toContain("name: 'classic'");
+    expect(graphViewSource).not.toContain('size: 6');
   });
 });

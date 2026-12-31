@@ -102,6 +102,7 @@ const RelatedTopology = ({ instUuid, chartThemeMode }: RelatedTopologyProps) => 
       <RelatedTopologyGraphView
         model={graph}
         chartThemeMode={chartThemeMode}
+        shareMode={Boolean(shareMode)}
         onRefresh={load}
       />
     </div>

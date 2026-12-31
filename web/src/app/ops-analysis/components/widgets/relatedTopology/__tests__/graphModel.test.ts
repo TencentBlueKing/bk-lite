@@ -119,7 +119,7 @@ describe('alertCardStroke', () => {
 });
 
 describe('buildRelatedTopologyGraph', () => {
-  it('keeps a single center, left neighbor, and unmapped vs noisy badge state', () => {
+  it('keeps a single center, right downstream neighbor, and unmapped vs noisy badge state', () => {
     const graph = buildRelatedTopologyGraph(payload());
     expect(graph.empty).toBe(false);
     expect(graph.nodes.map((node) => node.id)).toEqual([CENTER, NEIGHBOR]);
@@ -127,7 +127,8 @@ describe('buildRelatedTopologyGraph', () => {
     const neighbor = graph.nodes.find((node) => node.id === NEIGHBOR)!;
     expect(center.isCenter).toBe(true);
     expect(center.x).toBe(0);
-    expect(neighbor.x).toBeLessThan(0);
+    expect(center.y).toBe(0);
+    expect(neighbor.x).toBeGreaterThan(0);
     expect(formatAlertBadgeText(center.alertCount)).toBe('3');
     expect(formatAlertBadgeText(neighbor.alertCount)).toBeNull();
     expect(neighbor.monitorId).toBe('');
@@ -193,6 +194,248 @@ describe('buildRelatedTopologyGraph', () => {
         }),
       ]),
     );
+    const iface = graph.nodes.find((node) => node.id === INTERFACE)!;
+    const peer = graph.nodes.find((node) => node.id === PEER)!;
+    expect(iface.x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap);
+    expect(peer.x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap * 2);
+  });
+
+  it('lays upstream on the left and downstream on the right so arrows read left to right', () => {
+    const SYSTEM = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const APP = CENTER;
+    const HOST = NEIGHBOR;
+    const graph = buildRelatedTopologyGraph(
+      payload({
+        src_result: {
+          inst_uuid: APP,
+          inst_name: '订单网关',
+          model_id: 'application',
+          model_name: '应用',
+          children: [
+            {
+              inst_uuid: HOST,
+              inst_name: 'host-01',
+              model_id: 'host',
+              model_name: '主机',
+              asst_id: 'run',
+              asst_name: '运行于',
+              children: [],
+            },
+          ],
+        },
+        dst_result: {
+          inst_uuid: APP,
+          inst_name: '订单网关',
+          model_id: 'application',
+          model_name: '应用',
+          children: [
+            {
+              inst_uuid: SYSTEM,
+              inst_name: '订单中心',
+              model_id: 'system',
+              model_name: '应用系统',
+              asst_id: 'contains',
+              asst_name: '包含',
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+    const system = graph.nodes.find((node) => node.id === SYSTEM)!;
+    const app = graph.nodes.find((node) => node.id === APP)!;
+    const host = graph.nodes.find((node) => node.id === HOST)!;
+    expect(app.x).toBe(0);
+    expect(app.y).toBe(0);
+    expect(system.x).toBeLessThan(0);
+    expect(host.x).toBeGreaterThan(0);
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: SYSTEM,
+          target: APP,
+          label: '包含',
+        }),
+        expect.objectContaining({
+          source: APP,
+          target: HOST,
+          label: '运行于',
+        }),
+      ]),
+    );
+  });
+
+  it('increases hop distance on both sides without overlapping columns', () => {
+    const SRC_HOP2 = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    const DST_HOP2 = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
+    const graph = buildRelatedTopologyGraph(
+      payload({
+        src_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: NEIGHBOR,
+              inst_name: 'edge-switch',
+              children: [
+                {
+                  inst_uuid: SRC_HOP2,
+                  inst_name: 'src-hop-2',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+        dst_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: INTERFACE,
+              inst_name: 'iface',
+              children: [
+                {
+                  inst_uuid: DST_HOP2,
+                  inst_name: 'dst-hop-2',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const byId = Object.fromEntries(graph.nodes.map((node) => [node.id, node]));
+    expect(byId[CENTER].x).toBe(0);
+    expect(byId[NEIGHBOR].x).toBe(RELATED_TOPOLOGY_VISUAL.columnGap);
+    expect(byId[SRC_HOP2].x).toBe(RELATED_TOPOLOGY_VISUAL.columnGap * 2);
+    expect(byId[INTERFACE].x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap);
+    expect(byId[DST_HOP2].x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap * 2);
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: CENTER, target: NEIGHBOR }),
+        expect.objectContaining({ source: NEIGHBOR, target: SRC_HOP2 }),
+        expect.objectContaining({ source: INTERFACE, target: CENTER }),
+        expect.objectContaining({ source: DST_HOP2, target: INTERFACE }),
+      ]),
+    );
+  });
+
+  it('keeps a bidirectional neighbor on one side and both semantic edges', () => {
+    const graph = buildRelatedTopologyGraph(
+      payload({
+        src_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: NEIGHBOR,
+              inst_name: 'edge-switch',
+              asst_name: '连接',
+              children: [],
+            },
+          ],
+        },
+        dst_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: NEIGHBOR,
+              inst_name: 'edge-switch',
+              asst_name: '连接',
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+    const neighbors = graph.nodes.filter((node) => node.id === NEIGHBOR);
+    expect(neighbors).toHaveLength(1);
+    expect(neighbors[0].x).toBe(RELATED_TOPOLOGY_VISUAL.columnGap);
+    expect(graph.edges).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ source: CENTER, target: NEIGHBOR }),
+        expect.objectContaining({ source: NEIGHBOR, target: CENTER }),
+      ]),
+    );
+  });
+
+  it('keeps a closer downstream hop on the right when the same node is farther upstream', () => {
+    const MID = INTERFACE;
+    const graph = buildRelatedTopologyGraph(
+      payload({
+        src_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: NEIGHBOR,
+              inst_name: 'edge-switch',
+              children: [],
+            },
+          ],
+        },
+        dst_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: MID,
+              inst_name: 'iface',
+              children: [
+                {
+                  inst_uuid: NEIGHBOR,
+                  inst_name: 'edge-switch',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    );
+    const neighbor = graph.nodes.find((node) => node.id === NEIGHBOR)!;
+    expect(neighbor.x).toBe(RELATED_TOPOLOGY_VISUAL.columnGap);
+  });
+
+  it('moves a closer upstream hop to the left when the same node is farther downstream', () => {
+    const MID = INTERFACE;
+    const graph = buildRelatedTopologyGraph(
+      payload({
+        src_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: MID,
+              inst_name: 'iface',
+              children: [
+                {
+                  inst_uuid: NEIGHBOR,
+                  inst_name: 'edge-switch',
+                  children: [],
+                },
+              ],
+            },
+          ],
+        },
+        dst_result: {
+          inst_uuid: CENTER,
+          inst_name: 'core-host',
+          children: [
+            {
+              inst_uuid: NEIGHBOR,
+              inst_name: 'edge-switch',
+              children: [],
+            },
+          ],
+        },
+      }),
+    );
+    const neighbor = graph.nodes.find((node) => node.id === NEIGHBOR)!;
+    expect(neighbor.x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap);
   });
 
   it('uses English association fallbacks when asst_name is absent and no translator is passed', () => {
@@ -255,7 +498,7 @@ describe('buildRelatedTopologyGraph', () => {
     );
     const graph = buildRelatedTopologyGraph(payload());
     const neighbor = graph.nodes.find((node) => node.id === NEIGHBOR)!;
-    expect(neighbor.x).toBe(-RELATED_TOPOLOGY_VISUAL.columnGap);
+    expect(neighbor.x).toBe(RELATED_TOPOLOGY_VISUAL.columnGap);
   });
 
   it('reuses the system topology canvas, grid, and card chrome', () => {
@@ -289,7 +532,7 @@ describe('relatedNodeCardAppearance', () => {
     expect(quiet.body.fill).toBe('var(--color-bg-1)');
     expect(quiet.body.stroke).toBe('var(--color-border-1)');
     expect(quiet.body.fill).not.toBe(RELATED_TOPOLOGY_VISUAL.card.defaultBody.fill);
-    expect(quiet.body.strokeDasharray).toBeUndefined();
+    expect(quiet.body.strokeDasharray).toBe('none');
     expect(unmapped.body.fill).not.toBe(quiet.body.fill);
     expect(String(unmapped.body.fill)).not.toMatch(/success|green/i);
     expect(String(unmapped.body.stroke)).not.toMatch(/success|green/i);
@@ -364,6 +607,7 @@ describe('relatedNodeCardAppearance', () => {
       RELATED_TOPOLOGY_SCREEN_DARK_CHROME.unmappedFill,
     );
     expect(unmapped.body.strokeDasharray).toBe('4 3');
+    expect(center.body.strokeDasharray).toBe('none');
     expect(center.body.stroke).toBe(
       RELATED_TOPOLOGY_SCREEN_DARK_CHROME.cardActiveBody.stroke,
     );

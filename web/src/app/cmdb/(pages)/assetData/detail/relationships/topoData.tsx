@@ -10,10 +10,18 @@ import {
   lookupFirstLevel,
   resolveTopoEdgeEndpoints,
 } from './topoLevelIndex';
+import {
+  TOPO_HORIZONTAL_GAP,
+  resolveTopoChildPosition,
+  resolveTopoExpandButtons,
+  resolveTopoExpandEdge,
+  resolveTopoLevelX,
+  topoExpandButtonMatchesSide,
+} from './topoLayout';
 
 const CONFIG = {
   verticalGap: 100,
-  horizontalGap: 400,
+  horizontalGap: TOPO_HORIZONTAL_GAP,
   defaultWidth: 200,
   defaultHeight: 80,
   maxExpandedLevel: 3,
@@ -164,7 +172,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
     const nodeData = node.getData();
     const isExpanded = nodeData.expanded;
     const level = nodeData.level; // 获取节点层级（1, 2, 3...）
-    const isSrcBtn = target.getAttribute('name') === 'expandBtnL';
+    const expandBtnName = target.getAttribute('name');
 
     // 切换折叠状态
     node.setData({ expanded: !isExpanded });
@@ -239,11 +247,14 @@ export const InitNode: React.FC<TopoDataProps> = ({
             if (!isBidirectional && child_all_predecessors.includes(nodeId)) return;
           }
 
-          // 通过isSrc判断子节点是放在左边还是右边
-          const childX = isSrc
-            ? parentPosition.x - CONFIG.horizontalGap
-            : parentPosition.x + CONFIG.horizontalGap;
-          const childY = startY + index * verticalGap;
+          const childPosition = resolveTopoChildPosition(
+            isSrc,
+            parentPosition.x,
+            startY + index * verticalGap,
+            CONFIG.horizontalGap,
+          );
+          const childX = childPosition.x;
+          const childY = childPosition.y;
 
           // 收集节点
           nodesToAdd.push({
@@ -272,14 +283,14 @@ export const InitNode: React.FC<TopoDataProps> = ({
                 title: showModelName(child.model_id),
               },
               expandBtnL: {
-                stroke: '',
-                fill: 'transparent',
-                d: getExpandBtnPath(false, false),
+                stroke: !isSrc && child.has_more ? 'var(--color-border-3)' : '',
+                fill: !isSrc && child.has_more ? 'var(--color-bg-1)' : 'transparent',
+                d: getExpandBtnPath(!isSrc && !!child.has_more, false),
               },
               expandBtnR: {
-                stroke: child.has_more ? 'var(--color-border-3)' : '',
-                fill: child.has_more ? 'var(--color-bg-1)' : 'transparent',
-                d: getExpandBtnPath(child.has_more, false),
+                stroke: isSrc && child.has_more ? 'var(--color-border-3)' : '',
+                fill: isSrc && child.has_more ? 'var(--color-bg-1)' : 'transparent',
+                d: getExpandBtnPath(isSrc && !!child.has_more, false),
               },
             },
             data: {
@@ -295,30 +306,20 @@ export const InitNode: React.FC<TopoDataProps> = ({
             },
           });
 
-          // 收集边端点
-          const sourceAnchor = isSrc
-            ? { name: 'left', args: { dy: 7 } }  // 左侧节点，从左边连接
-            : { name: 'right', args: { dx: 7 } }; // 右侧节点，从右边连接，向下偏移4像素避开按钮(按钮在33.6px，中心在40px，偏移到44px)
-
-          // 回指边的目标锚点：根据目标节点位置设置，避开按钮（按钮在 refY: 0.42，约33.6px）
-          // 箭头指向按钮上方（约0.25-0.3位置，即20-24px），避开按钮区域
-          const targetAnchor = isSrc
-            ? { name: 'left', args: { dy: -10 } }  // 左侧节点，箭头指向左侧，向上偏移避开按钮
-            : { name: 'right', args: { dx: 7, dy: -10 } }; // 右侧节点，箭头指向右侧，向上偏移避开按钮
+          const { source: expandSource, target: expandTarget } = resolveTopoExpandEdge({
+            isSrc,
+            isBidirectional,
+            parentId: nodeId,
+            childId,
+          });
 
           // 收集边
           edgesToAdd.push(
             isBidirectional
               // 双向边
               ? {
-                source: {
-                  cell: nodeId,
-                  anchor: sourceAnchor,
-                },
-                target: {
-                  cell: childId,
-                  anchor: targetAnchor, // 设置目标锚点，让箭头指向按钮上方
-                },
+                source: expandSource,
+                target: expandTarget,
                 // test6.11双向边使用多段平滑曲线
                 connector: {
                   name: 'reverse-curve',
@@ -345,11 +346,8 @@ export const InitNode: React.FC<TopoDataProps> = ({
               }
               // 单向边
               : {
-                source: {
-                  cell: nodeId,
-                  anchor: sourceAnchor,
-                },
-                target: childId,
+                source: expandSource,
+                target: expandTarget,
                 // test6.11单向边使用多段平滑曲线
                 connector: {
                   name: "normal"
@@ -398,7 +396,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
     }
 
     // 切换折叠按钮状态
-    const btnSelector = isSrcBtn ? 'expandBtnL' : 'expandBtnR';
+    const btnSelector = expandBtnName === 'expandBtnL' ? 'expandBtnL' : 'expandBtnR';
     node.setAttrs({
       [btnSelector]: {
         d: isExpanded
@@ -421,8 +419,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
           const childLevel = childData.level || currentLevel + 1;
           const isSrcNode = childData.isSrc;
 
-          // 如果子节点是源节点，则显示子节点；如果子节点是目标节点，则隐藏子节点；
-          if ((isSrcBtn && isSrcNode) || (!isSrcBtn && !isSrcNode)) {
+          if (topoExpandButtonMatchesSide(expandBtnName, isSrcNode)) {
             // 如果当前节点是展开状态，则隐藏子节点；如果当前节点是收起状态，则显示子节点；
             if (isExpanded) {
               // childLevel > currentLevel 说明子节点是父级或祖先，不应该被隐藏
@@ -581,12 +578,12 @@ export const InitNode: React.FC<TopoDataProps> = ({
           const startY = parentPos.y - totalHeight / 2;
 
           children.forEach((child, index) => {
-            nodePositions[child.id] = {
-              x: isSrc
-                ? parentPos.x - CONFIG.horizontalGap
-                : parentPos.x + CONFIG.horizontalGap,
-              y: startY + index * verticalGap
-            };
+            nodePositions[child.id] = resolveTopoChildPosition(
+              isSrc,
+              parentPos.x,
+              startY + index * verticalGap,
+              CONFIG.horizontalGap,
+            );
           });
         });
       } else {
@@ -595,7 +592,7 @@ export const InitNode: React.FC<TopoDataProps> = ({
 
         currentLevelNodes.forEach((nodeInfo, index) => {
           nodePositions[nodeInfo.id] = {
-            x: isSrc ? -CONFIG.horizontalGap * (level - 1) : CONFIG.horizontalGap * (level - 1),
+            x: resolveTopoLevelX(isSrc, level, CONFIG.horizontalGap),
             y: startY + index * verticalGap,
           };
         });
@@ -626,8 +623,14 @@ export const InitNode: React.FC<TopoDataProps> = ({
 
     const currentLevel = Number(lookupFirstLevel(levelIndex, id));
     const isExpanded = currentLevel < CONFIG.maxExpandedLevel;
-    const hasLeftBtn = (currentLevel === 1 && hasSrc) || (currentLevel !== 1 && isSrc && has_more)
-    const hasRightBtn = (currentLevel === 1 && hasDst) || (currentLevel !== 1 && !isSrc && has_more) || node.has_more;
+    const { hasLeftBtn, hasRightBtn } = resolveTopoExpandButtons({
+      currentLevel,
+      isSrc,
+      hasSrc,
+      hasDst,
+      hasChildren: has_more,
+      hasMore: !!node.has_more,
+    });
 
     nodes.push({
       id,
